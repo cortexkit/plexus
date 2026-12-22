@@ -60,11 +60,12 @@ seconds.
 ## Which computers ask for the lease
 
 Entorhinal gives an unheld role to the first computer that asks, so Plexus asks
-only while this computer could do the work. It needs a ready watch mirror, the
-GitHub and relay keys, and the connections and poll grants for the watches. A
-connection counts while it is active or degraded: a failed health probe passes on
-its own and must not move the role. One that needs a new sign-in, is pending or
-revoked, or is missing makes the computer ineligible.
+only while this computer could do the work. It needs a ready watch mirror (its
+local copy of the watches every computer shares), the GitHub and relay keys, and
+the connections and poll grants for the watches. A connection counts while it is
+active or degraded: a later health probe can clear `degraded` without anyone
+acting, so one failed probe must not move the role. A connection that needs a new
+sign-in, is pending or revoked, or is missing makes the computer ineligible.
 [Provisioning](../rollout/github-watch-provisioning.md) sets those up on another
 computer. A computer that doesn't qualify never opens the lease route; health
 then reports `candidate: false` with a `candidateReason`.

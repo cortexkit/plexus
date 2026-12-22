@@ -269,8 +269,8 @@ impl PlexusStore {
             for WatchRequirements { key, owner, operator_polls, outside_poll } in rows {
                 for (connection, action) in &operator_polls {
                     // A failed health probe marks a connection degraded until a later
-                    // one succeeds. That passes on its own, so it must not move the
-                    // role to another computer. Every other status needs a person.
+                    // probe succeeds. Nobody has to act on that, so it must not move
+                    // the role to another computer. Every other status needs a person.
                     if !conn.query_row("SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2 AND status IN ('active','degraded'))",
                         (&owner, connection), |r| r.get::<_, bool>(0))? {
                         result.missing_connection = true;
