@@ -1634,7 +1634,7 @@ async fn role_describe_route_lists_required_ops_and_is_cacheable() {
     assert_eq!(first.body, second.body);
     assert_eq!(
         format!("{:x}", Sha256::digest(&first.body)),
-        "0c4a4e5c436fc4f282bfeadca6e02922d53be2bca567947f63ecfd31268d5ca3",
+        "43661ac45bbeed1f86aa071d2dd06ed333f78c773909ea1e5bbd776bca4e97a1",
         "role.describe bytes changed"
     );
     let body = serde_json::from_slice(&first.body).unwrap();

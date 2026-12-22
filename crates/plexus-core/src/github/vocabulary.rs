@@ -1,6 +1,9 @@
 //! The vault's released GitHub action definitions, independent of local grants.
+use super::agent_policy::AgentPolicy;
+use super::facade::effects::{effects_for_kind, optional_effect, reads_for_kind, REQUEST_KINDS};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
@@ -14,6 +17,9 @@ const RELEASES: &[&str] = &[
     ),
     include_str!(
         "../../../plexus-module/tests/fixtures/github-vocabulary-v1.1/github-vocabulary.json"
+    ),
+    include_str!(
+        "../../../plexus-module/tests/fixtures/github-vocabulary-v1.3/github-vocabulary.json"
     ),
 ];
 
@@ -67,6 +73,52 @@ impl ActionBinding {
 
     pub fn covers(&self, kind: &str) -> bool {
         self.kinds.contains(kind)
+    }
+}
+
+/// The newest carried vocabulary as a policy that binds no bot.
+///
+/// Once the vault decides by its own bot grants, no signed policy says which
+/// GitHub requests exist: a new computer never had one, and an older one keeps
+/// its last. This has the policy's shape, so that both modes check, match and
+/// serve requests with the same code.
+pub fn rules() -> super::agent_policy::ActivePolicy {
+    let text = RELEASES.last().expect("a vocabulary is carried");
+    let sha256 = format!("{:x}", Sha256::digest(text));
+    let release: Value = serde_json::from_str(text).expect("pinned GitHub vocabulary parses");
+    let newest = VERSIONS.last().expect("a vocabulary is carried");
+    let actions: Vec<_> = REQUEST_KINDS
+        .iter()
+        .filter(|action| {
+            let kinds = effects_for_kind(action)
+                .iter()
+                .chain(reads_for_kind(action).unwrap_or_default());
+            check_versions([newest], action, None, kinds.copied()).is_ok()
+        })
+        .map(|action| {
+            let legs = effects_for_kind(action)
+                .iter()
+                .map(|kind| json!({"kind":kind, "optional":optional_effect(action, kind)}));
+            json!({"action":action, "legs":legs.collect::<Vec<_>>()})
+        })
+        .collect();
+    let policy = json!({
+        "schema":"ck-agent-policy/v1", "version":1, "issued_at_unix_secs":0,
+        "root_key_id":"0".repeat(16), "bindings":[],
+        "rule_sets":{"github":{
+            "rule_set":"github", "revision":1,
+            "source":{"release":release["rules_release"], "sha256":sha256},
+            "extractor":release["matcher_version"], "hosts":release["hosts"],
+            "redirect_hosts":release["redirect_hosts"], "kinds":release["kinds"],
+            "actions":actions,
+        }},
+    });
+    super::agent_policy::ActivePolicy {
+        policy: AgentPolicy::parse(&policy.to_string())
+            .expect("the pinned GitHub vocabulary has the policy's kinds"),
+        policy_sha256: sha256,
+        manifest_version: 0,
+        rollout: None,
     }
 }
 
@@ -248,6 +300,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!(newest.digest(), next.actions[0].definition_digest);
+    }
+
+    /// A vault in grants mode decides by digests, so the newest version must not
+    /// change one that a caller may still send.
+    #[test]
+    fn a_newer_version_keeps_every_digest_of_the_one_before() {
+        let [.., before, newest] = VERSIONS.as_slice() else {
+            panic!("two versions are carried");
+        };
+        for action in &before.actions {
+            let kinds = action.definition.iter().map(String::as_str);
+            let digest = Some(action.definition_digest.as_str());
+            assert!(
+                check_versions([newest], &action.id, digest, kinds).is_ok(),
+                "{}",
+                action.id
+            );
+        }
+    }
+
+    /// The rules for grants mode: every bot request Plexus knows, and reads by
+    /// their own kind before the one for all other repository paths.
+    #[test]
+    fn the_vocabularys_rules_serve_every_bot_request_and_read() {
+        use crate::github::agent_policy::{check_github, SuffixMatch};
+        let catalog: crate::manifest::AppManifest = serde_json::from_str(
+            &subc_jsonc::jsonc_to_json(include_str!("../../../../catalog/github_rest.jsonc"))
+                .unwrap(),
+        )
+        .unwrap();
+        let rules = rules();
+        let checked = check_github(&rules.policy, &catalog.actions_baseline);
+        let mut every: Vec<_> = REQUEST_KINDS
+            .iter()
+            .map(|kind| (*kind).to_string())
+            .collect();
+        every.sort_unstable();
+        assert_eq!(checked.served, every, "{:?}", checked.unserved);
+        for (path, kind) in [
+            ("commits/6f1c2e0/status", "github.commit.status"),
+            ("compare/main...topic", "github.repo.read_other"),
+        ] {
+            let args = json!({"owner":"org","repo":"repo","path":path});
+            assert_eq!(
+                rules.policy.match_repo_get_suffix("org/repo", &args),
+                SuffixMatch::Unique(kind)
+            );
+            assert!(checked.serves_kind(kind), "{kind}");
+            let binding = check_suffix(kind, None, "org/repo", &args).unwrap();
+            assert_eq!(binding.action(), kind);
+        }
     }
 
     #[test]

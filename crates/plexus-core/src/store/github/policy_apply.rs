@@ -11,8 +11,9 @@ use std::collections::BTreeSet;
 
 type Checked<'a> = (&'a ActivePolicy, &'a CheckedGitHub);
 
-/// Plan the policy's rules for the bots of the mode the vault is in: the ones
-/// the signed policy binds, or in grants mode the ones the vault's grants bind.
+/// Plan for the bots of the mode the vault is in: the ones the signed policy
+/// binds, or the ones its own bot grants bind. For the second the caller gives
+/// the rules of the carried vocabulary.
 fn plan_for_mode(
     conn: &Connection,
     checked: Option<Checked<'_>>,
@@ -20,7 +21,7 @@ fn plan_for_mode(
     now: i64,
 ) -> rusqlite::Result<ApplyPlan> {
     let mut plan = match checked {
-        Some(checked) if crate::storage::github_bot_grants::last_seen_grants(conn)? => {
+        Some((_, checked)) if crate::storage::github_bot_grants::last_seen_grants(conn)? => {
             plan::derive(Source::Granted(checked, &view.bound_bots()), view, now)
         }
         checked => plan::derive(Source::Policy(checked), view, now),
@@ -79,6 +80,7 @@ impl PlexusStore {
         let (remaining, bindings_changed) = self.inner.with_overview_write(|conn| {
             let now = now_ms();
             let before = read_view(conn)?;
+            let grants_mode = crate::storage::github_bot_grants::last_seen_grants(conn)?;
             let mut plan = plan_for_mode(conn, Some(checked), &before, now)?;
             if !plan.enabled || !plan.has_eligible_agents() {
                 return Ok((plan, false));
@@ -108,7 +110,10 @@ impl PlexusStore {
             }
             let mut bindings_changed = false;
             for row in plan.agents.iter().filter(|row| row.target.is_some()) {
-                apply_agent(conn, row, checked.0, &before, now)?;
+                apply_agent(conn, row, &before, now)?;
+                if !grants_mode {
+                    record_applied(conn, row, checked.0, now)?;
+                }
                 bindings_changed |= !row.add_repos.is_empty() || !row.remove_repos.is_empty();
             }
             let mut remaining = plan_for_mode(conn, Some(checked), &read_view(conn)?, now)?;
@@ -260,7 +265,6 @@ pub(in crate::storage) fn read_view(conn: &Connection) -> rusqlite::Result<Store
 fn apply_agent(
     conn: &Connection,
     row: &AgentChange,
-    active: &ActivePolicy,
     before: &StoreView,
     now: i64,
 ) -> rusqlite::Result<()> {
@@ -310,6 +314,13 @@ fn apply_agent(
                  VALUES (?1,?2,?3,?4,'write',?5,'invoke',NULL,?6,?7,?8)",
                 params![grant.id, target.principal, target.connection, crate::github::AFT_PRINCIPAL, json, generation, now, row.agent],
             )?;
+        } else if !row.add_selectors.is_empty() {
+            // Only more actions: the generation stays, because a receipt in
+            // flight reads a changed one as a revocation.
+            conn.execute(
+                "UPDATE grants SET action_selectors=?3 WHERE principal=?1 AND grant_id=?2",
+                params![target.principal, grant.id, encode(&grant.selectors)?],
+            )?;
         }
     }
     if !row.add_repos.is_empty() || !row.remove_repos.is_empty() {
@@ -348,7 +359,15 @@ fn apply_agent(
             )?;
         }
     }
-    reconcile_owner_policies(conn, target, handle, row.derived_grant.as_ref(), now)?;
+    reconcile_owner_policies(conn, target, handle, now)
+}
+
+fn record_applied(
+    conn: &Connection,
+    row: &AgentChange,
+    active: &ActivePolicy,
+    now: i64,
+) -> rusqlite::Result<()> {
     let grant_ids: Vec<_> = row.derived_grant.iter().map(|grant| &grant.id).collect();
     conn.execute(
         "INSERT INTO policy_applied (service,agent,policy_version,policy_sha256,manifest_version,grant_ids,applied_at_ms)
@@ -389,12 +408,11 @@ fn reconcile_owner_policies(
     conn: &Connection,
     target: &plan::Target,
     handle: &str,
-    grant: Option<&plan::DerivedGrant>,
     now: i64,
 ) -> rusqlite::Result<()> {
-    let writes: Vec<_> = grant
-        .into_iter()
-        .flat_map(|grant| &grant.selectors)
+    let writes: Vec<_> = target
+        .selectors
+        .iter()
         .filter(|action| !action.starts_with("github."))
         .collect();
     // Retire only untouched allows we created. An operator can have since

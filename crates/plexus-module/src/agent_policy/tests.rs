@@ -177,20 +177,25 @@ fn null_policy_reads_as_none_and_unknown_method_reads_as_absent() {
     )));
     let vault = Vault::new(no_policy());
     assert!(refresh(&state, &vault));
-    assert_eq!(
-        health(&state),
-        json!({"state":"none","version":null,"policy_sha256":null,"served":[],"unserved":[],
-            "apply":{"enabled":false,"applied_version":null,"plan":{"agents":[],"unchanged_agents":0}},
-            "imports":{"imported":[],"pending":[],"conflicts":[]},"token_legs":{"broad":0,"narrowed":0}})
-    );
+    let expect = |label: &str| {
+        let mut status = health(&state);
+        let vocabulary = status.as_object_mut().unwrap().remove("vocabulary");
+        assert_eq!(
+            vocabulary.unwrap()["unserved"],
+            json!([{"name":"node_repository","reason":"policy_kind_not_catalogued"}])
+        );
+        assert_eq!(
+            status,
+            json!({"state":label,"version":null,"policy_sha256":null,"served":[],"unserved":[],
+                "apply":{"enabled":false,"applied_version":null,"plan":{"agents":[],"unchanged_agents":0}},
+                "imports":{"imported":[],"pending":[],"conflicts":[]},
+                "token_legs":{"broad":0,"narrowed":0,"without_action":{}}})
+        );
+    };
+    expect("none");
     vault.reply(json!({"code":"unknown_method"}));
     assert!(!refresh(&state, &vault));
-    assert_eq!(
-        health(&state),
-        json!({"state":"absent","version":null,"policy_sha256":null,"served":[],"unserved":[],
-            "apply":{"enabled":false,"applied_version":null,"plan":{"agents":[],"unchanged_agents":0}},
-            "imports":{"imported":[],"pending":[],"conflicts":[]},"token_legs":{"broad":0,"narrowed":0}})
-    );
+    expect("absent");
 }
 
 #[test]

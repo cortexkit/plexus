@@ -676,7 +676,7 @@ pub trait CkcredRoutePeer: Send + Sync {
         identity: &str,
         kind: &str,
         resource: &str,
-        policy_version: i64,
+        policy_version: Option<i64>,
         binding: Option<&crate::github::vocabulary::ActionBinding>,
     ) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
         let mut params = policy_token::params(identity, kind, resource, policy_version);
@@ -1311,7 +1311,7 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         identity: &str,
         kind: &str,
         resource: &str,
-        policy_version: i64,
+        policy_version: Option<i64>,
         binding: Option<&crate::github::vocabulary::ActionBinding>,
     ) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
         self.call_policy_token(

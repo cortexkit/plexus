@@ -104,6 +104,8 @@ pub struct DerivedGrant {
 pub(crate) struct Target {
     pub principal: String,
     pub connection: String,
+    /// Every action the rules give this Fonso, granted here before or not.
+    pub selectors: BTreeSet<String>,
     pub revoke: Vec<(String, String)>,
     pub next_grant_generation: Option<i64>,
 }
@@ -152,9 +154,10 @@ impl StoreView {
 #[derive(Clone, Copy)]
 pub(crate) enum Source<'a> {
     Policy(Option<(&'a ActivePolicy, &'a CheckedGitHub)>),
-    /// The signed policy's rules for the bots the vault's grants bind. The
-    /// policy's own bindings no longer count once the vault is in grants mode.
-    Granted((&'a ActivePolicy, &'a CheckedGitHub), &'a [Binding]),
+    /// The served requests for the bots the vault's grants bind. The vault
+    /// decides which of them a bot may make, so a bot gets every one here and
+    /// loses none.
+    Granted(&'a CheckedGitHub, &'a [Binding]),
     Grants(&'a [Binding]),
     Rollback(&'a [Binding]),
 }
@@ -162,8 +165,7 @@ pub(crate) enum Source<'a> {
 pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPlan {
     let checked = match source {
         Source::Policy(checked) => checked,
-        Source::Granted(checked, _) => Some(checked),
-        Source::Grants(_) | Source::Rollback(_) => None,
+        _ => None,
     };
     let mut plan = ApplyPlan {
         enabled: store.enabled,
@@ -177,24 +179,23 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
     let writes;
     let (bindings, wanted) = match source {
         Source::Policy(None) => return plan,
-        Source::Policy(Some((active, checked))) | Source::Granted((active, checked), _) => {
+        Source::Granted(checked, bindings) => {
+            selectors = agent_selectors(checked);
+            writes = writes_of(&selectors);
+            let wanted = Wanted {
+                selectors: &selectors,
+                writes: &writes,
+                version: None,
+                now,
+            };
+            (bindings, Some(wanted))
+        }
+        Source::Policy(Some((active, checked))) => {
             let Some(rules) = &active.policy.rule_sets.github else {
                 return plan;
             };
-            selectors = invoke_selectors(
-                checked
-                    .served
-                    .iter()
-                    .filter_map(|action| primary_action(action)),
-            )
-            .into_iter()
-            .filter(|action| checked.served_kinds.contains(*action))
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>();
-            writes = selectors
-                .iter()
-                .filter(|name| !name.starts_with("github."))
-                .collect::<Vec<_>>();
+            selectors = agent_selectors(checked);
+            writes = writes_of(&selectors);
             plan.module_layer = rules
                 .kinds
                 .iter()
@@ -206,16 +207,12 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
                 .map(|kind| kind.kind.clone())
                 .collect();
             plan.module_layer.sort_unstable();
-            let bindings = match source {
-                Source::Granted(_, bindings) => bindings,
-                _ => active.policy.bindings.as_slice(),
-            };
             (
-                bindings,
+                active.policy.bindings.as_slice(),
                 Some(Wanted {
                     selectors: &selectors,
                     writes: &writes,
-                    version: active.policy.version,
+                    version: Some(active.policy.version),
                     now,
                 }),
             )
@@ -347,7 +344,10 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
         if let Some(handle) = enabled.filter(|_| row.conflicts.is_empty()) {
             plan_bindings(&mut row, store, handle, &desired);
             if let Some(wanted) = &wanted {
-                plan_agent(&mut row, store, handle, wanted);
+                match wanted.version {
+                    Some(version) => plan_agent(&mut row, store, handle, wanted, version),
+                    None => plan_granted(&mut row, store, handle, wanted),
+                }
             } else if matches!(source, Source::Rollback(_)) && !store.enabled {
                 row.add_repos.clear();
             }
@@ -363,8 +363,95 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
 struct Wanted<'a> {
     selectors: &'a BTreeSet<String>,
     writes: &'a [&'a String],
-    version: i64,
+    /// The signed policy's version, or none when the vault's grants bind.
+    version: Option<i64>,
     now: i64,
+}
+
+/// The actions a Fonso's own grant names: the served writes with their lookups.
+fn agent_selectors(checked: &CheckedGitHub) -> BTreeSet<String> {
+    invoke_selectors(
+        checked
+            .served
+            .iter()
+            .filter_map(|action| primary_action(action)),
+    )
+    .into_iter()
+    .filter(|action| checked.served_kinds.contains(*action))
+    .map(str::to_owned)
+    .collect()
+}
+
+fn writes_of(selectors: &BTreeSet<String>) -> Vec<&String> {
+    selectors
+        .iter()
+        .filter(|name| !name.starts_with("github."))
+        .collect()
+}
+
+/// Add what a bot doesn't have yet. The person's own narrowing stays: a policy
+/// row that is already there keeps its effect, and a revoked id isn't reused.
+fn plan_granted(
+    row: &mut AgentChange,
+    store: &StoreView,
+    handle: &GithubHandle,
+    wanted: &Wanted<'_>,
+) {
+    let id = format!(
+        "policy:github:{}:{}:grants",
+        row.agent, handle.connection_id
+    );
+    let grants = || {
+        store.grants.iter().filter(|grant| {
+            grant.agent == row.agent
+                && grant.principal == handle.connection_principal
+                && grant.connection == handle.connection_id
+        })
+    };
+    let held: BTreeSet<_> = grants()
+        .filter(|grant| grant.expires_at.is_none_or(|at| at > wanted.now))
+        .flat_map(|grant| &grant.selectors)
+        .collect();
+    let missing: Vec<_> = wanted
+        .selectors
+        .iter()
+        .filter(|action| !held.contains(action))
+        .cloned()
+        .collect();
+    let allow: Vec<_> = wanted
+        .writes
+        .iter()
+        .filter(|action| {
+            !store.policies.contains_key(&(
+                row.agent.clone(),
+                handle.connection_id.clone(),
+                (**action).clone(),
+            ))
+        })
+        .map(|action| (*action).clone())
+        .collect();
+    if missing.is_empty() && allow.is_empty() {
+        return;
+    }
+    if !missing.is_empty() {
+        let own = grants().find(|grant| grant.id == id);
+        let mut selectors = own.map_or_else(BTreeSet::new, |grant| grant.selectors.clone());
+        selectors.extend(missing.iter().cloned());
+        row.derived_grant = Some(DerivedGrant {
+            insert: own.is_none(),
+            id,
+            selectors,
+        });
+    }
+    row.add_selectors = missing;
+    row.allow_policies = allow;
+    row.target = Some(Target {
+        principal: handle.connection_principal.clone(),
+        connection: handle.connection_id.clone(),
+        selectors: wanted.selectors.clone(),
+        revoke: Vec::new(),
+        next_grant_generation: Some(1),
+    });
 }
 
 fn plan_bindings(
@@ -388,6 +475,7 @@ fn plan_agent(
     store: &StoreView,
     handle: &GithubHandle,
     wanted: &Wanted<'_>,
+    version: i64,
 ) {
     let applies_here = |grant: &StoredGrant| {
         grant.principal == handle.connection_principal && grant.connection == handle.connection_id
@@ -399,7 +487,10 @@ fn plan_agent(
         .map(|record| &record.grant_ids);
     let was_derived = |grant: &StoredGrant| previous_ids.is_some_and(|ids| ids.contains(&grant.id));
     let is_hand = |grant: &StoredGrant| {
-        grant.id.starts_with("github-import:") || grant.id.starts_with("github-grant:")
+        grant.id.starts_with("github-import:")
+            || grant.id.starts_with("github-grant:")
+            // Left by a time when the vault decided by its own grants.
+            || (grant.id.starts_with("policy:github:") && grant.id.ends_with(":grants"))
     };
     row.allow_policies = wanted
         .writes
@@ -452,7 +543,7 @@ fn plan_agent(
             id: keep.map(|grant| grant.id.clone()).unwrap_or_else(|| {
                 format!(
                     "policy:github:{}:{}:v{}",
-                    row.agent, handle.connection_id, wanted.version
+                    row.agent, handle.connection_id, version
                 )
             }),
             selectors: wanted.selectors.clone(),
@@ -462,6 +553,7 @@ fn plan_agent(
     row.target = Some(Target {
         principal: handle.connection_principal.clone(),
         connection: handle.connection_id.clone(),
+        selectors: wanted.selectors.clone(),
         // A planned bot write records the highest authorizing agent-grant
         // generation and checks it again before dispatch. Invalidate that
         // receipt even if the replacement grant differs only by id.

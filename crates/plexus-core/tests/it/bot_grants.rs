@@ -154,7 +154,7 @@ fn producer_once_refusal_is_permanent_and_keeps_vault_grants_mode() {
         }
     }
     let failure = Vault
-        .policy_token("github_app:plex-alfonso", "comment", "org/r", 1, None)
+        .policy_token("github_app:plex-alfonso", "comment", "org/r", None, None)
         .unwrap_err();
     assert_eq!(failure.error.mode, PolicyTokenMode::Grants);
     assert_eq!(failure.error.failure, PolicyTokenFailure::ApprovalRequired);

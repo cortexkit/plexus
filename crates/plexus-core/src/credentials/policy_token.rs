@@ -9,9 +9,20 @@ pub(super) const OPERATION: &str = "credential.policy_token";
 pub(super) const ACTION_CAPABILITY: &str = "policy-token-action/v1";
 const ACTION_REQUIRED: &str = "action_required";
 
-pub(super) fn params(identity: &str, kind: &str, resource: &str, policy_version: i64) -> Value {
-    json!({"identity":identity, "service":"github", "kind":kind, "resource":resource,
-        "policy_version":policy_version})
+/// `policy_version` is the signed policy the caller applied. A vault in grants
+/// mode has none to compare, so the member is left out then.
+pub(super) fn params(
+    identity: &str,
+    kind: &str,
+    resource: &str,
+    policy_version: Option<i64>,
+) -> Value {
+    let mut params =
+        json!({"identity":identity, "service":"github", "kind":kind, "resource":resource});
+    if let Some(version) = policy_version {
+        params["policy_version"] = json!(version);
+    }
+    params
 }
 
 pub(super) fn include_action(params: &mut Value, binding: Option<&ActionBinding>, supported: bool) {
@@ -351,7 +362,7 @@ mod tests {
             [kind],
         )
         .unwrap();
-        let legacy = params("github_app:plex-alfonso", kind, "org/r", 2);
+        let legacy = params("github_app:plex-alfonso", kind, "org/r", Some(2));
         let catalog = json!([
             {"module_id":"claustrum", "state":"stopped", "capabilities":{"provides":[ACTION_CAPABILITY]}},
             {"module_id":"other-module", "state":"running", "capabilities":{"provides":[ACTION_CAPABILITY]}}
@@ -389,7 +400,12 @@ mod tests {
             let expected = match name {
                 "issue_none_kind" => {
                     assert_eq!(
-                        params("github_app:plex-alfonso", "add_issue_comment", "org/r", 2),
+                        params(
+                            "github_app:plex-alfonso",
+                            "add_issue_comment",
+                            "org/r",
+                            Some(2)
+                        ),
                         case["params"]
                     );
                     let token = result.unwrap();

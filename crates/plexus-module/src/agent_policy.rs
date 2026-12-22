@@ -9,6 +9,7 @@ use plexus_core::github::agent_policy::{
     check_github, read_active, ActivePolicy, ApplyPlan, CheckedGitHub, PolicyRollout, ReadFailure,
     WatchNotice,
 };
+use plexus_core::github::vocabulary;
 use plexus_core::manifest::AppManifest;
 use plexus_core::storage::github_bot_grants::{BindingsKept, RoutingMode};
 use serde::Serialize;
@@ -53,14 +54,12 @@ struct Checked {
 impl Checked {
     fn new(active: ActivePolicy, catalog: Arc<AppManifest>) -> Self {
         let github = check_github(&active.policy, &catalog.actions_baseline);
-        let mut checked = Self {
+        Self {
             active: Arc::new(active),
             github,
             catalog,
             logged_unserved: BTreeSet::new(),
-        };
-        checked.log_unserved();
-        checked
+        }
     }
 
     fn check_new_catalog(&mut self, catalog: &Arc<AppManifest>) {
@@ -69,7 +68,6 @@ impl Checked {
         if !Arc::ptr_eq(&self.catalog, catalog) {
             self.github = check_github(&self.active.policy, &catalog.actions_baseline);
             self.catalog = Arc::clone(catalog);
-            self.log_unserved();
         }
     }
 
@@ -87,6 +85,10 @@ impl Checked {
 pub(crate) struct Snapshot {
     observation: Observation,
     checked: Option<Checked>,
+    /// The carried GitHub vocabulary, checked like a policy. It gives the rules
+    /// once the vault decides by its own bot grants. What it doesn't serve is
+    /// known when Plexus is built, so health shows it and no line is logged.
+    vocabulary: Option<Checked>,
     catalog_unreadable: bool,
     logged_absence: bool,
     last_reply_was_none: bool,
@@ -130,6 +132,10 @@ impl Snapshot {
             "policy_sha256": checked.map(|c| &c.active.policy_sha256),
             "served": checked.map_or(&[][..], |c| c.github.served.as_slice()),
             "unserved": checked.map_or(&[][..], |c| c.github.unserved.as_slice()),
+            "vocabulary": self.vocabulary.as_ref().map(|carried| json!({
+                "sha256": carried.active.policy_sha256,
+                "unserved": carried.github.unserved,
+            })),
             "apply": self.apply.clone().unwrap_or_else(empty_apply_status),
             "imports": self.imports,
             "token_legs": self.token_legs,
@@ -227,6 +233,14 @@ impl Snapshot {
         if let Some(catalog) = catalog {
             if let Some(checked) = &mut self.checked {
                 checked.check_new_catalog(catalog);
+                checked.log_unserved();
+            }
+            match &mut self.vocabulary {
+                Some(vocabulary) => vocabulary.check_new_catalog(catalog),
+                None => {
+                    let rules = vocabulary::rules();
+                    self.vocabulary = Some(Checked::new(rules, Arc::clone(catalog)));
+                }
             }
             was_unreadable
         } else {
@@ -244,20 +258,28 @@ impl Snapshot {
         self.observation = Observation::Unreadable;
     }
 
-    fn plan_input(&self) -> Option<(Arc<ActivePolicy>, CheckedGitHub)> {
-        self.checked
-            .as_ref()
+    /// The rules that say which GitHub requests exist in this mode.
+    fn rules(&self, mode: RoutingMode) -> Option<&Checked> {
+        match mode {
+            RoutingMode::Grants => self.vocabulary.as_ref(),
+            RoutingMode::Policy | RoutingMode::Fenced => self.checked.as_ref(),
+        }
+    }
+
+    fn plan_input(&self, mode: RoutingMode) -> Option<(Arc<ActivePolicy>, CheckedGitHub)> {
+        self.rules(mode)
             .map(|checked| (Arc::clone(&checked.active), checked.github.clone()))
     }
 }
 
 pub(crate) fn preview(state: &ModuleState) -> Result<ApplyPlan, Value> {
+    let mode = state.store().github_bot_routing_mode();
     let checked = state
         .health
         .agent_policy
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .plan_input();
+        .plan_input(mode);
     state
         .store()
         .github_policy_preview(
@@ -290,6 +312,7 @@ pub(crate) fn set_enabled(state: &ModuleState, enabled: bool) -> Value {
 }
 
 fn update_apply(state: &ModuleState, apply: bool) {
+    let mode = state.store().github_bot_routing_mode();
     let (checked, current) = {
         let snapshot = state
             .health
@@ -297,8 +320,8 @@ fn update_apply(state: &ModuleState, apply: bool) {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         (
-            snapshot.plan_input(),
-            snapshot.current_reply && !snapshot.catalog_unreadable,
+            snapshot.plan_input(mode),
+            (snapshot.current_reply || mode == RoutingMode::Grants) && !snapshot.catalog_unreadable,
         )
     };
     let checked = checked
@@ -311,7 +334,7 @@ fn update_apply(state: &ModuleState, apply: bool) {
         Ok(mut plan) => {
             if let Some(checked) = checked.filter(|_| {
                 apply
-                    && state.store().github_bot_routing_mode() != RoutingMode::Fenced
+                    && mode != RoutingMode::Fenced
                     && current
                     && plan.enabled
                     && plan.has_eligible_agents()

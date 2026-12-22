@@ -713,38 +713,72 @@ fn import_new_app(store: &PlexusStore) {
     ));
 }
 
-/// Once the vault decides by its own grants, the signed policy never binds a
-/// new bot. It still says which writes exist, and the bot needs that permission
-/// here before the vault is asked for a key at all.
+/// What a computer does when the vault's own grants bind the imported bot: it
+/// binds the repository and gives the bot every request that the carried
+/// vocabulary serves. The vault decides each one when it is asked for the key.
+fn bind_by_the_vaults_grants(store: &PlexusStore) {
+    use plexus_core::agent_registry::BotResidence;
+    use plexus_core::github::agent_policy::{bot_grants::ActiveBotGrants, check_github};
+
+    let bindings = signed_policy(3, &[], the_imported_bot()).0.policy.bindings;
+    let view = ActiveBotGrants::Grants {
+        generation: 1,
+        bindings,
+    };
+    store
+        .observe_github_bot_grants(&view, None, &|_| BotResidence::Local)
+        .unwrap()
+        .unwrap();
+    let rules = plexus_core::github::vocabulary::rules();
+    let checked = check_github(&rules.policy, &github_manifest().manifest.actions_baseline);
+    store.apply_github_policy((&rules, &checked)).unwrap();
+    // Every later read of the same view leaves the bot as it is.
+    let again = store.apply_github_policy((&rules, &checked)).unwrap();
+    assert!(!again.has_eligible_agents(), "{again:?}");
+}
+
 #[test]
 fn a_bot_first_bound_by_the_vaults_grants_can_write() {
-    use plexus_core::agent_registry::BotResidence;
-    use plexus_core::github::agent_policy::bot_grants::ActiveBotGrants;
-
     let fixture = with_imported_bot("vault-import-grants", |store| {
         store.set_github_policy_apply(true).unwrap();
         import_new_app(store);
-        let frozen = signed_policy(3, &["issue_create", "comment"], json!([]));
-        let bindings = signed_policy(3, &[], the_imported_bot()).0.policy.bindings;
-        store
-            .observe_github_bot_grants(
-                &ActiveBotGrants::Grants {
-                    generation: 1,
-                    bindings,
-                },
-                Some(&frozen.0.policy),
-                &|_| BotResidence::Local,
-            )
-            .unwrap()
-            .unwrap();
-        store.apply_github_policy((&frozen.0, &frozen.1)).unwrap();
-        // Every later read of the same view leaves the bot as it is.
-        let again = store.apply_github_policy((&frozen.0, &frozen.1)).unwrap();
-        assert!(!again.has_eligible_agents());
+        bind_by_the_vaults_grants(store);
     });
+    let own: Vec<_> = fixture
+        .store
+        .list_grants("direct", "github-handle-app-fixture")
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.grant_id.starts_with("policy:github:"))
+        .flat_map(|row| row.action_selectors)
+        .collect();
+    assert!(own.contains(&"add_reaction".to_string()), "{own:?}");
     let (reply, calls) = send(&fixture, "grants-issue-create", wire("v14-issue-create"));
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     assert_eq!(actions(&calls), ["create_issue"]);
+}
+
+/// The person's own narrowing outlives every refresh of the vault's view.
+#[test]
+fn a_block_the_person_set_stays_when_the_vaults_grants_bind_the_bot() {
+    let fixture = with_imported_bot("vault-grants-block", |store| {
+        store.set_github_policy_apply(true).unwrap();
+        import_new_app(store);
+        store
+            .insert_policy(&plexus_core::storage::PolicyInput {
+                policy_id: "person-block".into(),
+                principal: "agent-fixture".into(),
+                connection_id: "github-handle-app-fixture".into(),
+                action_selector: "create_issue".into(),
+                effect: "block".into(),
+                expires_at: None,
+            })
+            .unwrap();
+        bind_by_the_vaults_grants(store);
+    });
+    let (reply, calls) = send(&fixture, "blocked-create", wire("v14-issue-create"));
+    assert_eq!(reply["result"]["status"], "refused", "{reply}");
+    assert!(actions(&calls).is_empty());
 }
 
 #[test]

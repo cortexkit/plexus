@@ -423,8 +423,8 @@ async fn bot_grants_switch_and_revoke_notices_reread_and_move_binding_generation
         json!([{"agent_id":AGENT,"app_handle_id":"app-fixture","repository":SECOND_REPO}]);
     let by_agent = json!({"op":"bindings.read_for_agent","agent_id":AGENT});
     assert_eq!(
-        f.send("github", by_agent).await,
-        json!({"result":{"repo_binding_generation":start + 2,"bindings":bindings}})
+        f.send("github", by_agent).await["result"],
+        json!({"repo_binding_generation":start + 2,"bindings":bindings})
     );
     let list = json!({"action":"github.bindings.list"});
     assert_eq!(
@@ -481,11 +481,51 @@ async fn bot_absent_from_frozen_policy_mints_grants_tokens_for_covered_legs() {
             "credential.policy_token".into(),
             json!({
                 "identity": IDENTITY, "service": "github", "kind": "add_issue_comment", "resource": REPO,
-                "policy_version": 1, "action": "comment", "action_digest": COMMENT_DIGEST,
+                "action": "comment", "action_digest": COMMENT_DIGEST,
             })
         )]
     );
     assert_eq!(f.transport.requests().len(), 1);
+}
+
+/// A new computer never had a signed policy. The vault's grants bind its bots,
+/// and the carried vocabulary says which requests exist.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_any_signed_policy_the_vocabulary_serves_the_bots_the_vault_binds() {
+    let f = Fixture::with_policy(true, no_policy());
+    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
+    grants_token(&f);
+    assert!(refresh(&f.state, f.vault.as_ref()));
+    let reply = f.write("no-policy-comment", comment()).await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    for path in [
+        "",
+        "issues/42",
+        "commits/6f1c2e0/status",
+        "compare/main...topic",
+    ] {
+        let reply = f.read_root(path).await;
+        assert_eq!(reply["result"]["status"], 200, "{path} {reply}");
+    }
+    let named: Vec<_> = f
+        .vault
+        .calls()
+        .into_iter()
+        .map(|(_, args)| {
+            assert!(args.get("policy_version").is_none(), "{args}");
+            args["action"].clone()
+        })
+        .collect();
+    assert_eq!(
+        json!(named),
+        json!([
+            "comment",
+            "github.repo.get",
+            "github.issue.get",
+            "github.commit.status",
+            "github.repo.read_other"
+        ])
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -593,7 +633,7 @@ fn draft_timeline_narrows_as_a_named_catalog_leg() {
     let status = health(&f.state);
     assert_eq!(
         status["token_legs"],
-        json!({"narrowed":1,"broad":0,"without_action":{}})
+        json!({"narrowed":1,"broad":0,"without_action":{"github.issue_timeline.list":1}})
     );
 }
 
@@ -730,11 +770,19 @@ fn poll_actor_timeline(f: &Fixture) -> TriggerEvent {
         .unwrap()
 }
 
+fn name_the_timeline_action(args: &mut Value) {
+    args["action"] = json!(ACTOR_TIMELINE_ACTION);
+    args["action_digest"] =
+        json!("aeabe3beee7581ebae14e88f4c932bc9b8e36191840c4c57548ddaf17e39cbf2");
+}
+
 #[test]
 fn poll_actor_timeline_uses_only_the_narrowed_handle_token() {
     let f = issue_search_fixture();
     let event = poll_actor_timeline(&f);
-    assert_eq!(f.vault.calls(), [narrowed(ACTOR_TIMELINE_ACTION, 6)]);
+    let (op, mut args) = narrowed(ACTOR_TIMELINE_ACTION, 6);
+    name_the_timeline_action(&mut args);
+    assert_eq!(f.vault.calls(), [(op, args)]);
     assert_eq!(event.actor_logins, Some(vec!["timeline-reviewer".into()]));
     let timeline = f
         .transport
@@ -793,9 +841,8 @@ fn poll_actor_timeline_requires_a_grants_token_without_an_applied_policy() {
         }
         let event = poll_actor_timeline(&f);
         let (op, mut args) = narrowed(ACTOR_TIMELINE_ACTION, 6);
-        args["action"] = json!(ACTOR_TIMELINE_ACTION);
-        args["action_digest"] =
-            json!("aeabe3beee7581ebae14e88f4c932bc9b8e36191840c4c57548ddaf17e39cbf2");
+        name_the_timeline_action(&mut args);
+        args.as_object_mut().unwrap().remove("policy_version");
         assert_eq!(f.vault.calls(), [(op, args)]);
         if token_is_grants {
             assert_eq!(event.actor_logins, Some(vec!["timeline-reviewer".into()]));

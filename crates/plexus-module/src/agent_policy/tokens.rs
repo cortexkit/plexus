@@ -154,7 +154,7 @@ impl Tokens {
         // Minting may wait on GitHub. Do not use its answer if the
         // checked policy or the applied row moved during that wait.
         let require_current = || -> Result<(), BotCredentialFailure> {
-            let current = self.snapshot().checked.as_ref().is_some_and(|c| {
+            let current = self.snapshot().rules(mode).is_some_and(|c| {
                 c.active.policy_sha256 == active.policy_sha256 && c.github.serves_kind(kind)
             });
             if !current
@@ -199,7 +199,9 @@ impl Tokens {
             let count = counts.entry(kind.to_owned()).or_default();
             *count = count.saturating_add(1);
         }
-        match peer.policy_token(identity, kind, resource, version, binding) {
+        // The vocabulary has no policy version for the vault to compare.
+        let policy_version = (mode == RoutingMode::Policy).then_some(version);
+        match peer.policy_token(identity, kind, resource, policy_version, binding) {
             Ok(token) => {
                 require_current()?;
                 if mode == RoutingMode::Grants && token.mode != PolicyTokenMode::Grants {
@@ -281,7 +283,7 @@ impl GithubPolicyTokens for Tokens {
         }
         let (active, kind) = {
             let snapshot = self.snapshot();
-            let checked = snapshot.checked.as_ref().ok_or(Transient)?;
+            let checked = snapshot.rules(mode).ok_or(Transient)?;
             // A repo.get suffix does not use the repository-root kind. Match
             // its actual path and query before asking the vault for anything.
             let kind = if action == "github.repo.get"
@@ -330,7 +332,7 @@ impl GithubPolicyTokens for Tokens {
             self.refuse_policy(agent, "waiting for the vault bot grants view");
             return Err(BotCredentialDenial::Transient.into());
         }
-        let checked = self.snapshot().checked.as_ref().map(|checked| {
+        let checked = self.snapshot().rules(mode).map(|checked| {
             (
                 Arc::clone(&checked.active),
                 checked.github.serves_kind(kind),
@@ -367,8 +369,9 @@ impl GithubPolicyTokens for Tokens {
         args: &Value,
         digest: Option<&str>,
     ) -> Result<ActionBinding, &'static str> {
+        let mode = self.store.github_bot_routing_mode();
         let snapshot = self.snapshot();
-        let checked = snapshot.checked.as_ref().ok_or(vocabulary::UNSUPPORTED)?;
+        let checked = snapshot.rules(mode).ok_or(vocabulary::UNSUPPORTED)?;
         match checked
             .active
             .policy
@@ -399,7 +402,7 @@ impl GithubPolicyTokens for Tokens {
             || RepoGetFailure::new(BotCredentialDenial::ActionDigestUnsupported.into(), None);
         let (active, kind) = {
             let snapshot = self.snapshot();
-            let Some(checked) = &snapshot.checked else {
+            let Some(checked) = snapshot.rules(mode) else {
                 if mode == RoutingMode::Grants {
                     return Err(transient());
                 }
