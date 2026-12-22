@@ -115,9 +115,7 @@ pub(crate) fn envelope(
     // Review and dequeue notices start at v1 with a normalized body, unlike the legacy
     // events whose v1 body is the vendor object. Do not reshape that body.
     if is_normalized_notice(event_name) {
-        return crate::jcs::canonicalize_exact_integers(item)
-            .map(|bytes| String::from_utf8(bytes).expect("JCS is UTF-8"))
-            .map_err(EventKeyError::Canonicalization);
+        return canonical_text(item);
     }
     let event_kind = GithubEventKind::parse(event_name)?;
     let at_creation = at_creation(item);
@@ -254,16 +252,11 @@ pub(crate) fn envelope(
                     })
                     .unwrap_or(Value::Null)
             });
-        let author = item
-            .get("user")
-            .filter(|user| user.get("login").is_some())
-            .or_else(|| item.get("author"))
-            .unwrap_or(&Value::Null);
+        let author = item_author(item);
         body["author"] = author["login"].clone();
-        body["author_is_agent_bot"] = json!(bound_credential_reference.map(|reference| {
-            crate::github::credential::bot_login(reference)
-                .is_some_and(|login| crate::github::is_bot_author(author, &login))
-        }));
+        body["author_is_agent_bot"] = json!(
+            bound_credential_reference.map(|reference| is_bound_bot_author(author, reference))
+        );
         match actor {
             ActorAttribution::Known(logins) => body["actor_logins"] = json!(logins),
             ActorAttribution::Unknown { code, .. } => {
@@ -322,7 +315,57 @@ pub(crate) fn envelope(
             body["base_ref"] = item.pointer("/base/ref").cloned().unwrap_or(Value::Null);
         }
     }
-    crate::jcs::canonicalize_exact_integers(&body)
+    canonical_text(&body)
+}
+
+/// The account object that opened an issue or pull request.
+fn item_author(item: &Value) -> &Value {
+    item.get("user")
+        .filter(|user| user.get("login").is_some())
+        .or_else(|| item.get("author"))
+        .unwrap_or(&Value::Null)
+}
+
+fn is_bound_bot_author(author: &Value, credential_reference: &str) -> bool {
+    crate::github::credential::bot_login(credential_reference)
+        .is_some_and(|login| crate::github::is_bot_author(author, &login))
+}
+
+/// Decide `author_is_agent_bot` again, for a repository binding other than the
+/// one the envelope was built with. Returns the new envelope, or `None` when
+/// its bytes can stay as they are.
+///
+/// `body_v1` is the vendor object the envelope was built from. It can be
+/// missing, because a large one doesn't travel between computers. The
+/// envelope's own `author` login is enough then: a bot's login ends in
+/// `[bot]`, and GitHub doesn't allow brackets in the login of any other
+/// account, so an equal login can only be the bot itself.
+pub(crate) fn rebind_author(
+    body_v2: &str,
+    body_v1: Option<&str>,
+    credential_reference: &str,
+) -> Result<Option<String>, EventKeyError> {
+    let Ok(mut body @ Value::Object(_)) = serde_json::from_str::<Value>(body_v2) else {
+        return Ok(None);
+    };
+    let item = body_v1.and_then(|item| serde_json::from_str::<Value>(item).ok());
+    let is_agent_bot = match (&item, body.get("author")) {
+        (Some(item), _) => is_bound_bot_author(item_author(item), credential_reference),
+        (None, Some(login)) => is_bound_bot_author(
+            &json!({"login": login, "type": "Bot"}),
+            credential_reference,
+        ),
+        (None, None) => return Ok(None),
+    };
+    if body.get("author_is_agent_bot") == Some(&json!(is_agent_bot)) {
+        return Ok(None);
+    }
+    body["author_is_agent_bot"] = json!(is_agent_bot);
+    canonical_text(&body).map(Some)
+}
+
+fn canonical_text(body: &Value) -> Result<String, EventKeyError> {
+    crate::jcs::canonicalize_exact_integers(body)
         .map(|bytes| String::from_utf8(bytes).expect("JCS is UTF-8"))
         .map_err(EventKeyError::Canonicalization)
 }

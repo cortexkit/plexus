@@ -29,7 +29,18 @@ use crate::{bus::reconnect_backoff, health::HealthState, ModuleState};
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const IDLE: Duration = Duration::from_secs(30);
 const PUBLISH_BATCH: u32 = 16;
+/// How long an event the store refused waits before the server sends it again.
+///
+/// A waiting event keeps one of the consumer's `max_ack_pending` slots. The
+/// server fills the other slots with new events, and a waiting event costs one
+/// attempt per delay, so up to 31 failing events leave a slot that the healthy
+/// ones pass through. With 32 failing at once nothing new arrives, but by then
+/// the store is refusing practically everything; those events come back, and
+/// free their slots, within one delay of the store working again.
+const COMMIT_RETRY: Duration = Duration::from_secs(30);
 const MODULE: &str = "plexus";
+/// The store refused one event. Every other code from `commit` ends the round.
+const COMMIT_EVENT: &str = "commit_event";
 
 /// Name the failed step and log the bus client's own reason. The reason
 /// strings carry subjects and server replies, never credentials.
@@ -214,7 +225,7 @@ pub(super) async fn commit(
             key: Some(event.event_key),
             code: "invalid_event_identity",
         }),
-        Err(_) => Err("commit_event"),
+        Err(_) => Err(COMMIT_EVENT),
     })
     .await
     .map_err(|_| "commit_event_join")?
@@ -240,13 +251,15 @@ pub(super) async fn consume(
     mut messages: jetstream::consumer::push::Messages,
     db: &Arc<PlexusStore>,
     health: &HealthState,
+    commit_retry: Duration,
 ) -> &'static str {
+    let mut commit_failing = false;
     while let Some(message) = messages.next().await {
         let Ok(message) = message else {
             return "receive_event";
         };
         match commit(db, &message).await {
-            Ok(CommitOutcome::Committed) => {}
+            Ok(CommitOutcome::Committed) => commit_failing = false,
             Ok(CommitOutcome::Rejected { key, code }) => {
                 if message
                     .double_ack_with(jetstream::AckKind::Term)
@@ -257,6 +270,23 @@ pub(super) async fn consume(
                 }
                 plexus_core::diag!(warn bus: "GitHub hub event rejected ({code}): {}", rejection_id(&message, key));
                 health.note_github_hub_rejection();
+                continue;
+            }
+            // The store refused this one event. Ending the round would also stop
+            // the publisher and the watch sync, and without the watch sync this
+            // computer can't keep or get the watching role. So only this event
+            // waits, uncommitted and unacknowledged, for another delivery.
+            Err(code @ COMMIT_EVENT) => {
+                if message
+                    .ack_with(jetstream::AckKind::Nak(Some(commit_retry)))
+                    .await
+                    .is_err()
+                {
+                    return "nak_event";
+                }
+                if !std::mem::replace(&mut commit_failing, true) {
+                    plexus_core::diag!(warn bus: "GitHub hub event not stored ({code}): {}; it will be delivered again", rejection_id(&message, None));
+                }
                 continue;
             }
             Err(code) => return code,
@@ -382,7 +412,7 @@ async fn run_connection(
     *failures = 0;
     outage_logged.store(false, Ordering::Relaxed);
     tokio::select! {
-        code = consume(messages, store, health) => code,
+        code = consume(messages, store, health, COMMIT_RETRY) => code,
         _ = publish_loop(&js, store, outage_logged) => "hub_publisher_stopped",
         _ = crate::fleet_watches::run(&js, &box_id, state) => "hub_watch_sync_stopped",
         _ = changes.changed() => "hub_connection_replaced",

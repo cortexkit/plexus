@@ -2,11 +2,17 @@
 
 use super::{event_outbox, new_id, PlexusStore, StoreError};
 use event_outbox::{EventHeaders, KeyedEventIdentity};
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 pub(super) const OMITTED_V1: i64 = 1;
 pub(super) const OMITTED_V2: i64 = 2;
+
+/// The v1 body of an outbox row `o` joined to its trigger event `e`, or NULL
+/// when the exact published bytes are no longer available.
+const STORED_BODY_V1: &str = "CASE WHEN o.digest_v1='' THEN NULL
+    WHEN typeof(COALESCE(o.body_v1,e.payload))='text'
+      THEN COALESCE(o.body_v1,e.payload) END";
 
 /// Computers can run different versions during a rollout. Mark each new field
 /// `#[serde(default)]` so newer consumers can read records from older publishers.
@@ -111,6 +117,42 @@ fn pending_event(row: &Row<'_>) -> rusqlite::Result<HubEvent> {
     })
 }
 
+/// What this computer's own binding changes about an event; `None` keeps the
+/// value the event already has.
+#[derive(Default)]
+struct LocalAddress {
+    agent: Option<String>,
+    body_v2: Option<String>,
+    digest_v2: Option<String>,
+}
+
+/// The computer that watches GitHub fills the agent header and
+/// `author_is_agent_bot` from its own bindings, but a Fonso's bot is bound only
+/// where that Fonso lives. Notices go to this computer's own Fonsos, so its
+/// enabled binding for the repository decides both.
+fn address_locally(
+    conn: &Connection,
+    identity: &KeyedEventIdentity<'_>,
+    body_v1: Option<&str>,
+    body_v2: Option<&str>,
+) -> rusqlite::Result<LocalAddress> {
+    let Some((agent, reference)) = event_outbox::agent_binding(conn, identity)? else {
+        return Ok(LocalAddress::default());
+    };
+    let body_v2 = match body_v2 {
+        Some(body) => crate::event_envelope::rebind_author(body, body_v1, &reference)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?,
+        None => None,
+    };
+    Ok(LocalAddress {
+        agent: Some(agent),
+        digest_v2: body_v2
+            .as_ref()
+            .map(|body| crate::jcs::sha256_hex(body.as_bytes())),
+        body_v2,
+    })
+}
+
 impl PlexusStore {
     pub async fn hub_events_committed(&self) {
         self.hub_events_ready.notified().await;
@@ -120,15 +162,13 @@ impl PlexusStore {
     pub fn pending_hub_events(&self, limit: u32) -> Result<Vec<HubEvent>, StoreError> {
         self.inner.with_read(|conn| {
             let mut query = conn.prepare(
-                "SELECT o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,o.pr,
+                &format!("SELECT o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,o.pr,
                         o.branch,o.conclusion,o.agent,o.digest_v1,o.envelope_v2,o.digest_v2,
-                        CASE WHEN o.digest_v1='' THEN NULL
-                          WHEN typeof(COALESCE(o.body_v1,e.payload))='text'
-                            THEN COALESCE(o.body_v1,e.payload) END AS body_v1,
+                        {STORED_BODY_V1} AS body_v1,
                         e.principal,e.connection_id,e.subscription_id,e.vendor_event_id,e.payload_hash,
                         e.observed_at_ms,e.activity_at_ms,e.item_kind,e.actor_logins,e.actor_unknown_reason
                  FROM event_outbox o JOIN trigger_events e ON e.event_id=o.event_id
-                 WHERE o.hub_phase=0 ORDER BY o.created_at_ms,o.event_key LIMIT ?1",
+                 WHERE o.hub_phase=0 ORDER BY o.created_at_ms,o.event_key LIMIT ?1"),
             )?;
             let rows = query.query_map([limit], pending_event)?;
             rows.collect()
@@ -147,24 +187,45 @@ impl PlexusStore {
         })
     }
 
-    /// Commit the record and local notice eligibility together. Only acknowledge
-    /// a stored delivery after `Committed`; invalid identities never enter SQLite.
+    /// Commit the record and local notice eligibility together, addressed to
+    /// this computer's own Fonsos. Only acknowledge a stored delivery after
+    /// `Committed`; invalid identities never enter SQLite.
     pub fn consume_hub_event(&self, event: &HubEvent) -> Result<HubConsumeOutcome, StoreError> {
         if event_outbox::validate_identity(&event.identity()).is_err() {
             return Ok(HubConsumeOutcome::InvalidIdentity);
         }
         let changed = self.inner.with_conn_fenced(|conn| {
-            let phase: Option<i64> = conn.query_row(
-                "SELECT hub_phase FROM event_outbox WHERE event_key=?1",
-                [&event.event_key], |r| r.get(0),
+            let known: Option<(i64, bool)> = conn.query_row(
+                "SELECT hub_phase, published_at_ms IS NULL AND published_v2_at_ms IS NULL
+                 FROM event_outbox WHERE event_key=?1",
+                [&event.event_key], |r| Ok((r.get(0)?, r.get(1)?)),
             ).optional()?;
-            if let Some(phase) = phase {
+            if let Some((phase, unpublished)) = known {
                 // The watcher already has the bytes. Its consumer can arrive
                 // before the publisher has stamped the hub acknowledgement.
-                if phase != 2 {
-                    conn.execute("UPDATE event_outbox SET hub_phase=2 WHERE event_key=?1", [&event.event_key])?;
+                if phase == 2 {
+                    return Ok(false);
                 }
-                return Ok(phase != 2);
+                // The binding can have changed since the row was inserted. A
+                // notice that already went out keeps the bytes it was sent with.
+                let local = if unpublished {
+                    let (body_v1, body_v2) = conn.query_row(
+                        &format!("SELECT {STORED_BODY_V1},o.envelope_v2 FROM event_outbox o
+                            LEFT JOIN trigger_events e ON e.event_id=o.event_id WHERE o.event_key=?1"),
+                        [&event.event_key],
+                        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
+                    )?;
+                    address_locally(conn, &event.identity(), body_v1.as_deref(), body_v2.as_deref())?
+                } else {
+                    LocalAddress::default()
+                };
+                conn.execute(
+                    "UPDATE event_outbox SET hub_phase=2, agent=COALESCE(?2,agent),
+                        envelope_v2=COALESCE(?3,envelope_v2), digest_v2=COALESCE(?4,digest_v2)
+                     WHERE event_key=?1",
+                    params![event.event_key,local.agent,local.body_v2,local.digest_v2],
+                )?;
+                return Ok(true);
             }
             let id = new_id("event");
             let now = crate::now_ms();
@@ -185,6 +246,9 @@ impl PlexusStore {
             if stored == 0 {
                 return Ok(false);
             }
+            let local = address_locally(
+                conn, &event.identity(), event.body_v1.as_deref(), event.body_v2.as_deref(),
+            )?;
             let h = &event.headers;
             conn.execute(
                 "INSERT INTO event_outbox (event_key,event_id,event_name,repo_id,change,repo,project,pr,
@@ -192,8 +256,11 @@ impl PlexusStore {
                     hub_phase,hub_omitted_bodies,hub_item_number)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,2,?17,?18)",
                 params![event.event_key,id,event.event_name,event.repo_id,event.change,h.repo,h.project,h.pr,
-                    h.branch,h.conclusion,now,event.body_v2,event.digest_v2,event.body_v1,event.digest_v1,
-                    event.agent,event.omitted_bodies,event.item_number],
+                    h.branch,h.conclusion,now,
+                    local.body_v2.as_ref().or(event.body_v2.as_ref()),
+                    local.digest_v2.as_ref().or(event.digest_v2.as_ref()),
+                    event.body_v1,event.digest_v1,
+                    local.agent.as_ref().or(event.agent.as_ref()),event.omitted_bodies,event.item_number],
             )?;
             Ok(true)
         })?;
