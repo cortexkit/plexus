@@ -25,6 +25,8 @@ unchanged; it is routing context, not an identity check for the caller or sender
 and contains no email address, subject or body. If the machine id is unknown, the
 card omits `scope` rather than carrying a partial value. A paired caller's card
 never has `scope`: `consent_request.paired` records that unchanged shape.
+`consent_request.local_single_recipient` is the only recorded card from which an app
+may offer a standing rule: one address in `To`, and empty `Cc` and `Bcc` lines.
 
 The apps read addresses from the guaranteed prefix of the Send-once
 `transient_preview.text`: line 1 is `From: <address>`, followed by always-present

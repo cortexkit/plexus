@@ -1693,6 +1693,25 @@ async fn email_send_recordings() {
         });
         recordings["consent_request"][name] = json!({"method":"consent.request","params":card});
     }
+
+    // Apps offer a standing rule only from a card like this: one recipient, no copies.
+    let single = Fixture::new(true, "pending");
+    let args = json!({"to":[TO], "subject":"Status", "body":"First line.\nSecond line."});
+    assert!(matches!(
+        single.authorize(args),
+        Err(Denial::ActionRequestCreated { .. })
+    ));
+    let mut card = single.cards.filed.lock().unwrap()[0].clone();
+    assert_eq!(
+        card["transient_preview"]["text"],
+        "From: fixture@example.test\nTo: zoe@example.com\nCc: \nBcc: \nSubject: Status\n\nFirst line.\nSecond line."
+    );
+    assert_eq!(card["scope"], expected_send_scope());
+    card["expires_in_ms"] = json!(60_000);
+    card["dedup_key"] = json!("req_mail_fixture");
+    card["requester_ref"] = json!("req_mail_fixture");
+    recordings["consent_request"]["local_single_recipient"] =
+        json!({"method":"consent.request","params":card});
     pin_recordings(recordings);
 }
 

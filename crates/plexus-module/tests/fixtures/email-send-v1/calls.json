@@ -58,6 +58,64 @@
         "urgency": "normal"
       }
     },
+    "local_single_recipient": {
+      "method": "consent.request",
+      "params": {
+        "args_digest": "sha256:1ad00f0d682528463d63fe8a8f7b84c1a1968c282fdb3163a13dfede8b2c7db2",
+        "dedup_key": "req_mail_fixture",
+        "default": "deny",
+        "expires_in_ms": 60000,
+        "facts": [
+          {
+            "label": "Action",
+            "value": "Send message"
+          },
+          {
+            "label": "Effect",
+            "value": "Changes data"
+          },
+          {
+            "label": "Signature",
+            "value": "None added"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "approve",
+            "label": "Send",
+            "once": true
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Don't send"
+          }
+        ],
+        "prompt": "Allow Send message to run once on Gmail with the arguments shown? It changes data in Gmail.",
+        "requester_ref": "req_mail_fixture",
+        "scope": {
+          "computer": "0123456789abcdef0123456789abcdef",
+          "connection_id": "gmail-work",
+          "operation": "gmail.send"
+        },
+        "target": {
+          "kind": "service",
+          "label": "Gmail"
+        },
+        "title": "Send message on Gmail",
+        "transient_preview": {
+          "complete": true,
+          "label": "What it sends",
+          "text": "From: fixture@example.test\nTo: zoe@example.com\nCc: \nBcc: \nSubject: Status\n\nFirst line.\nSecond line."
+        },
+        "urgency": "normal"
+      }
+    },
     "paired": {
       "method": "consent.request",
       "params": {
