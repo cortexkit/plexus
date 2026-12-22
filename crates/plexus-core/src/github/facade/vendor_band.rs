@@ -1,6 +1,6 @@
 //! Revalidate receipt authority, authorize ownership reads, and dispatch each
 //! repository-bound mutation only after those reads complete.
-use super::{effects, gates, taxonomy};
+use super::{effects, gates, read_back, taxonomy};
 use crate::credentials::CredentialSource;
 use crate::github::moved_bot::MovedBot;
 use crate::github::pagination::{self, WalkError};
@@ -10,6 +10,7 @@ use crate::governance::{
     facade_origin, AuthorizationRequest, CatalogDenial, Denial, GovernanceEngine, ReceiptApproval,
     ReceiptClaim,
 };
+use crate::storage::github_bot_reads_store::BotReadAdmission;
 use crate::storage::PlexusStore;
 use crate::transport::Transport;
 use serde_json::{json, Value};
@@ -116,6 +117,13 @@ fn leg_args<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     })
 }
 
+#[derive(Clone, Copy)]
+enum ReadPurpose {
+    Ownership,
+    ReadBack { run_deadline_ms: Option<u64> },
+}
+
+#[allow(clippy::too_many_arguments)]
 fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     reply: &gates::GateReply,
@@ -124,6 +132,7 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     args: Value,
     clock: &dyn Fn() -> i64,
     moved: Option<&MovedBot<'_>>,
+    purpose: ReadPurpose,
 ) -> Result<Value, taxonomy::Failure> {
     let expires_at = row.claim_lease_expires_at.ok_or("store_failure")?;
     let check_lease = || {
@@ -141,7 +150,11 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         .as_ref()
         .and_then(|mapped| mapped.canonical["repository"].as_str())
         .ok_or("store_failure")?;
-    let args = leg_args(engine, handle, action, &args, "G8")?;
+    let gate = match purpose {
+        ReadPurpose::Ownership => "G8",
+        ReadPurpose::ReadBack { .. } => "G10",
+    };
+    let args = leg_args(engine, handle, action, &args, gate)?;
     if action == "github.issue_comments.list"
         && (args.get("per_page").and_then(Value::as_u64) != Some(pagination::PER_PAGE as u64)
             || args.get("page").and_then(Value::as_u64).is_none())
@@ -152,19 +165,52 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         AuthorizationRequest::new(&reply.caller_principal, &handle.connection_id, action, args)
             .with_bound_agent(&row.agent_id, &handle.app_handle_id);
     let request = with_reply_scope(request, reply);
-    let request = facade_origin::request(request, approval(row));
+    let (approval, run_deadline_ms, internal_binding) = match purpose {
+        ReadPurpose::Ownership => (approval(row), None, None),
+        ReadPurpose::ReadBack { run_deadline_ms } => {
+            // The caller's action digest identifies the released write
+            // definition, which may omit this GET. Use the released GET
+            // definition; the module and agent still need grants for it.
+            let binding = crate::github::vocabulary::internal_read_binding(action)
+                .ok_or(crate::github::vocabulary::UNSUPPORTED)?;
+            (None, run_deadline_ms, Some(binding))
+        }
+    };
+    let request = facade_origin::request(request, approval);
     check_residence(moved, row)?;
     let reservation = engine
         .authorize(request)
-        .map_err(|denial| taxonomy::denied(&denial, "G8"))?;
-    check_lease()?;
+        .map_err(|denial| taxonomy::denied(&denial, gate))?;
+    if internal_binding.is_some() {
+        let admitted = check_lease().and_then(|()| {
+            match engine.store().reserve_github_bot_read(
+                &handle.app_handle_id,
+                1,
+                crate::storage::now_ms(),
+            ) {
+                Ok(BotReadAdmission::Reserved) => Ok(()),
+                // Without a budgeted GET the write outcome is still unknown.
+                Ok(BotReadAdmission::Exhausted { .. }) => Err("outcome_unknown".into()),
+                Err(_) => Err("store_failure".into()),
+            }
+        });
+        if let Err(failure) = admitted {
+            engine
+                .store()
+                .abandon_reservation(&reservation.principal, &reservation.reservation_id)
+                .map_err(|_| "store_failure")?;
+            return Err(failure);
+        }
+    } else {
+        check_lease()?;
+    }
     let result = engine.revalidate_and_dispatch_github_leg(
         &reservation,
         &row.agent_id,
         &handle.app_handle_id,
         repository,
-        None,
-        reply.action_binding.as_ref(),
+        run_deadline_ms,
+        internal_binding.as_ref().or(reply.action_binding.as_ref()),
     );
     check_lease()?;
     taxonomy::dispatched(result)
@@ -987,6 +1033,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 page_args,
                 clock,
                 moved,
+                ReadPurpose::Ownership,
             ) {
                 Ok(value) => Ok(value),
                 Err(code) => {
@@ -1035,6 +1082,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 json!({"owner":args["owner"], "repo":args["repo"], "pull_number":number}),
                 clock,
                 moved,
+                ReadPurpose::Ownership,
             ) {
                 Ok(value) => value,
                 Err(code) => return fail_read(reply, "G8", code),
@@ -1062,7 +1110,16 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         } else {
             args.clone()
         };
-        let value = match read(engine, reply, &row, action, read_args, clock, moved) {
+        let value = match read(
+            engine,
+            reply,
+            &row,
+            action,
+            read_args,
+            clock,
+            moved,
+            ReadPurpose::Ownership,
+        ) {
             Ok(value) => value,
             Err(code)
                 if mapped.request_kind == "issue_edit"
@@ -1462,91 +1519,103 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 &responses,
             );
         }
-        match taxonomy::dispatched(dispatch) {
-            Ok(value) => {
-                let value = {
-                    let repository = format!(
-                        "{}/{}",
-                        response_args["owner"].as_str().unwrap_or(""),
-                        response_args["repo"].as_str().unwrap_or("")
-                    );
-                    match write_response(
-                        &mapped.request_kind,
-                        action,
-                        &login,
-                        &repository,
-                        value,
-                        &response_args,
-                    ) {
-                        Ok(value) => value,
-                        Err(code) if code == "outcome_unknown" => {
-                            receipt_update(
-                                store.mark_github_outcome_unknown(
-                                    &agent,
-                                    nonce,
-                                    claim_owner,
-                                    crate::storage::now_ms(),
-                                ),
-                                "mark outcome_unknown",
-                                &agent,
-                                nonce,
-                            );
-                            return json!({"status":"outcome_unknown"});
-                        }
-                        Err(code) => return fail(reply, "G10", code.into()),
-                    }
-                };
-                let durable_value = if mapped.request_kind == "issue_edit" {
-                    json!({"__plexus_response":value,"__plexus_issue_read":issue_read})
-                } else if mapped.request_kind == "stack_unstack" && value.is_null() {
-                    // An empty response means the stack dissolved, not that
-                    // the effect was left unfinished.
-                    json!({"__plexus_response":null})
-                } else {
-                    value.clone()
-                };
-                if store
-                    .finish_github_effect(
-                        &agent,
-                        nonce,
-                        claim_owner,
-                        index,
-                        &durable_value,
-                        crate::storage::now_ms(),
-                    )
-                    .ok()
-                    != Some(true)
-                {
-                    eprintln!(error storage: "GitHub effect persistence failed for receipt {agent}/{nonce}, effect {index}");
-                    if let Err(error) = store.mark_github_outcome_unknown(
-                        &agent,
-                        nonce,
-                        claim_owner,
-                        crate::storage::now_ms(),
-                    ) {
-                        eprintln!(error storage: "mark GitHub receipt {agent}/{nonce} outcome_unknown failed: {error}");
-                    }
-                    reply.gate = "G10";
-                    return json!({"status":"outcome_unknown"});
-                }
-                responses.push((action, value));
-            }
-            Err(code) if code.code == "outcome_unknown" => {
-                receipt_update(
-                    store.mark_github_outcome_unknown(
-                        &agent,
-                        nonce,
-                        claim_owner,
-                        crate::storage::now_ms(),
-                    ),
-                    "mark outcome_unknown",
+        let write_outcome = taxonomy::dispatched(dispatch).and_then(|value| {
+            write_response(
+                &mapped.request_kind,
+                action,
+                &login,
+                repository,
+                value,
+                &response_args,
+            )
+            .map_err(taxonomy::Failure::from)
+        });
+        let mark_unknown = || {
+            receipt_update(
+                store.mark_github_outcome_unknown(
                     &agent,
                     nonce,
-                );
-                return json!({"status":"outcome_unknown"});
+                    claim_owner,
+                    crate::storage::now_ms(),
+                ),
+                "mark outcome_unknown",
+                &agent,
+                nonce,
+            );
+            json!({"status":"outcome_unknown"})
+        };
+        let (value, confirmed) = match write_outcome {
+            Ok(value) => (value, false),
+            Err(code) if code.code == "outcome_unknown" => {
+                // Keep the claim and dispatch marker until the read decides
+                // the effect. The terminal unknown state cannot be reopened.
+                let observed =
+                    read_back::Target::for_write(action, &mapped.args).and_then(|target| {
+                        let current = read(
+                            engine,
+                            reply,
+                            &row,
+                            target.action,
+                            target.args.clone(),
+                            clock,
+                            moved,
+                            ReadPurpose::ReadBack { run_deadline_ms },
+                        )
+                        .ok()?;
+                        target.observe(&response_args, current)
+                    });
+                match observed {
+                    Some(read_back::Observation::Confirmed(value)) => (value, true),
+                    Some(read_back::Observation::NotObserved) => {
+                        match store.release_github_claim_after_read_back(
+                            &agent,
+                            nonce,
+                            claim_owner,
+                            index,
+                            &reservation.request_id,
+                            crate::storage::now_ms(),
+                        ) {
+                            Ok(true) => return state_not_observed(reply, &responses),
+                            result => {
+                                receipt_update(result, "release after read-back", &agent, nonce)
+                            }
+                        }
+                        return mark_unknown();
+                    }
+                    None => return mark_unknown(),
+                }
             }
             Err(code) => return fail(reply, "G10", code),
+        };
+        let durable_value = if mapped.request_kind == "issue_edit" {
+            json!({"__plexus_response":value,"__plexus_issue_read":issue_read})
+        } else if mapped.request_kind == "stack_unstack" && value.is_null() {
+            // An empty response means the stack dissolved, not that
+            // the effect was left unfinished.
+            json!({"__plexus_response":null})
+        } else {
+            value.clone()
+        };
+        if store
+            .finish_github_effect(
+                &agent,
+                nonce,
+                claim_owner,
+                index,
+                &durable_value,
+                crate::storage::now_ms(),
+            )
+            .ok()
+            != Some(true)
+        {
+            eprintln!(error storage: "GitHub effect persistence failed for receipt {agent}/{nonce}, effect {index}");
+            reply.gate = "G10";
+            return mark_unknown();
         }
+        if confirmed {
+            reply.confirmed_write_request_id = Some(reservation.request_id);
+        }
+        responses.push((action, value));
     }
     // The projection is stored as the receipt's outcome, so a same-nonce replay
     // returns exactly this reply without contacting GitHub again.
@@ -1572,6 +1641,25 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         eprintln!(error storage: "GitHub completion persistence failed for receipt {agent}/{nonce}; all effects are durable");
     }
     reply.gate = "G10";
+    result
+}
+
+fn state_not_observed(reply: &mut gates::GateReply, responses: &[(&str, Value)]) -> Value {
+    let code = read_back::STATE_NOT_OBSERVED;
+    reply.gate = "G10";
+    reply.refusal_code = Some(code.into());
+    let mut result = json!({
+        "status":"refused", "refusal_code":code, "retry_same_nonce":true,
+        // The gh shim repeats the call on `retry_same_nonce` and shows this
+        // sentence only if the repeats don't settle it.
+        "detail":{"message":"GitHub didn't show the change yet. It may still happen. Check GitHub before you run the command again."}
+    });
+    if !responses.is_empty() {
+        result["legs_sent"] = json!(responses
+            .iter()
+            .map(|(action, _)| action)
+            .collect::<Vec<_>>());
+    }
     result
 }
 
