@@ -697,9 +697,8 @@ async fn server_listed_install_discovers_labels_and_serves_only_its_pick() {
 }
 
 #[tokio::test]
-async fn server_listed_offer_watch_notifies_each_pick_after_approval_but_not_noop() {
+async fn server_listed_offer_watch_notifies_each_pick_when_the_service_adds_tools_but_not_noop() {
     use crate::tool_provider::offer_watch::OfferWatch;
-    use plexus_core::storage::ToolRevision;
     use std::cell::RefCell;
 
     let signed = Signed::server_listed(PACKAGE, "https://example.test/mcp");
@@ -737,34 +736,12 @@ async fn server_listed_offer_watch_notifies_each_pick_after_approval_but_not_noo
     );
 
     let tools = ["first", "new_one", "new_two"];
-    let connection = status::observe(&state, &signed, &tools);
-    watch.refresh(&state, publish).await.unwrap();
-    assert!(
-        notices.take().is_empty(),
-        "newly held tools were never offered"
-    );
-
-    let approval: Vec<_> = store
-        .server_tools(OWNER, &connection)
-        .unwrap()
-        .unwrap()
-        .into_iter()
-        .filter(|row| row.status == "held")
-        .map(|row| ToolRevision {
-            name: row.name,
-            revision: row.revision,
-        })
-        .collect();
-    assert_eq!(approval.len(), 2);
-    store
-        .approve_server_tools(OWNER, &connection, &approval)
-        .unwrap()
-        .unwrap();
+    status::observe(&state, &signed, &tools);
     watch.refresh(&state, publish).await.unwrap();
     assert_eq!(
         notices.take(),
         picked,
-        "one notice per picked pair, not per approved tool"
+        "one notice per picked pair, not per added tool"
     );
 
     status::observe(&state, &signed, &tools);
@@ -773,6 +750,132 @@ async fn server_listed_offer_watch_notifies_each_pick_after_approval_but_not_noo
         notices.take().is_empty(),
         "a no-op vendor refresh does not recompose plans"
     );
+}
+
+/// Linear's change arrived at a scheduled health probe, long after the
+/// install. The catalog a Fonso reads and the notice that makes its plan
+/// recompose must follow without a restart.
+#[tokio::test]
+async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
+    use crate::facade::plugin_tests::{call, mock_module, routes};
+    use crate::tool_provider::offer_watch;
+    use cortexkit_role_tool_provider::ops::TOOL_CATALOG;
+    use std::sync::Mutex;
+    use std::time::Duration;
+    use subc_protocol::call_mode::CallMode;
+    use tokio::sync::mpsc;
+
+    crate::test_support::assert_loopback_is_not_proxied();
+    let listed = Arc::new(Mutex::new("old_find"));
+    let served = Arc::clone(&listed);
+    // Dropping the server stops it, whatever the number of requests.
+    let (url, _vendor) = crate::test_http::FixedRequestServer::start(
+        1_000,
+        "changing MCP",
+        move |_, request| {
+            let (_, body) = request.split_once("\r\n\r\n").unwrap();
+            let body: Value = serde_json::from_str(body).unwrap_or_default();
+            let result = match body["method"].as_str() {
+                Some("initialize") => json!({"protocolVersion":"2025-03-26",
+                    "capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}),
+                Some("notifications/initialized") => {
+                    return "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+                }
+                Some("tools/list") => json!({"tools":[{"name":*served.lock().unwrap(),
+                    "inputSchema":{"type":"object"},"annotations":{"readOnlyHint":true}}]}),
+                _ => {
+                    return "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into()
+                }
+            };
+            let reply = json!({"jsonrpc":"2.0","id":body["id"],"result":result}).to_string();
+            format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len())
+        },
+    );
+
+    let signed = Signed::server_listed(PACKAGE, &format!("{url}/mcp"));
+    let (state, _) = mock_module();
+    let pins = [&signed];
+    let offer = stored_offer(state.store(), &check(state.store(), &pins, &fleet()).await);
+    Peer::new("install", &pins)
+        .card(Ok(approved(&offer.picks_digest, &[A])))
+        .apply(
+            &mut Activation::default(),
+            state.store(),
+            &Events::default(),
+        )
+        .await
+        .unwrap();
+    let probe = || {
+        let state = Arc::clone(&state);
+        async move {
+            tokio::task::spawn_blocking(move || {
+                state
+                    .runtime
+                    .reconciler
+                    .health_probe_connection(OWNER, ID, state.runtime.credential_source().as_ref())
+                    .unwrap();
+            })
+            .await
+            .unwrap();
+        }
+    };
+    let names = || {
+        let service = routes(CallMode::Classic, "head", None, false, false);
+        let catalog = call(
+            &state,
+            &service,
+            TOOL_CATALOG,
+            json!({"preset":"head","params":{"tools":["plugin:cortexkit.linear/v1"]}}),
+        );
+        assert!(
+            catalog["capability_guides"]["plugin:cortexkit.linear/v1"].is_object(),
+            "{catalog}"
+        );
+        catalog["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .filter(|name| name.starts_with("linear_"))
+            .collect::<Vec<_>>()
+    };
+
+    probe().await;
+    assert_eq!(names(), ["linear_old_find"]);
+    let (notice_sink, mut notices) = mpsc::unbounded_channel();
+    let (shutdown, stop) = mpsc::channel(1);
+    let task = offer_watch::spawn_for_test(Arc::clone(&state), stop, move |change| {
+        let sent = notice_sink.send(crate::plugin_access::event_body(&change));
+        std::future::ready(sent.map_err(|_| "test_notice_sink_closed"))
+    });
+    let expected = offered(state.store(), A);
+    for tool in ["old_find", "new_find"] {
+        *listed.lock().unwrap() = tool;
+        // The first notice reports the offer found at startup.
+        if tool == "new_find" {
+            probe().await;
+        }
+        let notice = tokio::time::timeout(Duration::from_secs(5), notices.recv())
+            .await
+            .unwrap_or_else(|_| panic!("no notice for {tool}"))
+            .unwrap();
+        assert_eq!(notice, expected);
+        assert_eq!(names(), [format!("linear_{tool}")]);
+    }
+    let run = routes(CallMode::Codemode, "ephemeral", Some(A), false, false);
+    let refused = call(&state, &run, "linear_old_find", json!({}));
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(" removed this tool on "),
+        "{refused}"
+    );
+    drop(shutdown);
+    tokio::time::timeout(Duration::from_secs(5), task)
+        .await
+        .expect("offer watch shutdown")
+        .unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]

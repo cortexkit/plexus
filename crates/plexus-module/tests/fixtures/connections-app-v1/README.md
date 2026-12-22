@@ -25,6 +25,13 @@ recorded frames, not additional fields on the wire.
   clear. Only a server-listed connection with a completed listing has `tools`.
   This includes a completed empty listing, with both counts zero. Desktop,
   phone, and paired-computer overviews show the same counts.
+  `tools.last_change` is the newest change of the server's list: `at_ms` and
+  how many tools it `added`, `changed` and `removed`. It is absent while the
+  list is still the one first found. Approving a tool, switching one off or
+  relabelling one is not such a change. The samples set `at_ms` to a fixed time.
+- `overview-tools-changed.json`: the service behind a plugin installed from the
+  catalog replaced its whole list, 81 tools gone and 135 new. The new tools are
+  usable at once, without an approval: `usable` is 135 and `held` is 0.
 - `overview-enabled-for.json`: the body of `connections.overview {}` with a
   catalog plugin no Fonso may use (`plugin-ck__linear`, 0), a catalog plugin
   enabled for three Fonsos (`plugin-ck__notes`, 3), a program on this computer
@@ -136,6 +143,15 @@ command, and adds only one selected remote server at a time. For an inline
 header, `needs_vault_key` means the app must send the value to the vault first.
 The preview and the Service Connections request never carry that value.
 
+## Which tools wait for approval
+
+New and changed tools of a plugin installed from the catalog are usable at once,
+under the same rules as on the day of installation. A tool that changed asks
+again even if the person had chosen "Always allow" for its earlier form. New
+and changed tools of a server the person added wait for approval, as the held
+tools in these samples do. Tools that return credentials, and tools whose
+reviewed recipients no longer match, are held on every connection.
+
 ## Server tool review from a phone
 
 `phone-tools-pinned.json` and `phone-tools-held.json` are two `connections.tools`
@@ -163,4 +179,5 @@ PLEXUS_REGENERATE_PHONE_TOOLS_FIXTURES=1 cargo test --locked -p plexus-module --
 Each test regenerates its own samples and refreshes the shared `SHA256SUMS`.
 In compare mode the tests check their captures byte for byte.
 Existing overview and watch captures changed only by adding the `tools`
-member to listed connection rows and updating the digests derived from them.
+member to listed connection rows, then `last_change` to rows whose list
+changed, and updating the digests derived from them.

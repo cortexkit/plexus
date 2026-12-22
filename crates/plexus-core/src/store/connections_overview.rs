@@ -62,6 +62,9 @@ struct ConnectionRow {
 struct ToolCounts {
     usable: i64,
     held: i64,
+    /// Absent while the list is still the one first found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_change: Option<super::ToolListChange>,
 }
 
 /// What an added local server's row adds: the adapter server and the program
@@ -295,13 +298,17 @@ const TOOL_COUNTS_ARGS: [&str; 3] = [
 ];
 
 fn tool_counts(conn: &Connection) -> rusqlite::Result<BTreeMap<(String, String), ToolCounts>> {
+    let mut changes = super::catalog_store::latest_tool_list_changes(conn)?;
     let mut statement = conn.prepare(TOOL_COUNTS_SQL)?;
     let rows = statement.query_map(TOOL_COUNTS_ARGS, |row| {
+        let key = (row.get(0)?, row.get(1)?);
+        let last_change = changes.remove(&key);
         Ok((
-            (row.get(0)?, row.get(1)?),
+            key,
             ToolCounts {
                 usable: row.get(2)?,
                 held: row.get(3)?,
+                last_change,
             },
         ))
     })?;

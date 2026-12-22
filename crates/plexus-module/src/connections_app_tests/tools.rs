@@ -10,6 +10,8 @@ const APPROVE: &str = "connections.tools.approve";
 const SET: &str = "connections.tools.set";
 const ID: &str = "server-demo";
 const URL: &str = "https://example.test/mcp";
+/// When every sample's tool list changed: 21 December 2026, 12:00 UTC.
+pub(super) const CHANGED_AT_MS: i64 = 1_797_854_400_000;
 
 struct Server {
     reconciler: CatalogReconciler,
@@ -161,6 +163,11 @@ fn sample(method: &str, params: Value, frame: &Frame) -> Value {
 pub(super) async fn capture_many_tools() -> [(&'static str, Value); 3] {
     let mut rig = Rig::new();
     let (_server, _tools) = many_tools(&rig);
+    rig.state
+        .store()
+        .date_tool_list_changes_for_test(CHANGED_AT_MS)
+        .unwrap();
+    let last_change = json!({"at_ms":CHANGED_AT_MS,"added":135,"changed":0,"removed":1});
     rig.bind(Some("alfonso-desktop")).await;
     let updated = rig
         .call(
@@ -170,7 +177,10 @@ pub(super) async fn capture_many_tools() -> [(&'static str, Value); 3] {
         .await;
     assert_eq!(updated.header.ty, FrameType::Response);
     let held = body(&rig.call(OVERVIEW, json!({})).await);
-    assert_eq!(overview_row(&held)["tools"], json!({"usable":0,"held":135}));
+    assert_eq!(
+        overview_row(&held)["tools"],
+        json!({"usable":0,"held":135,"last_change":last_change})
+    );
     let params = approve_params(&mut rig, |row| row["status"] == "held").await;
     assert_eq!(params["tools"].as_array().unwrap().len(), 135);
     let (id, check, wire) = begin_check(&mut rig, APPROVE, params.clone()).await;
@@ -194,7 +204,8 @@ pub(super) async fn capture_many_tools() -> [(&'static str, Value); 3] {
     let none_held = body(&rig.call(OVERVIEW, json!({})).await);
     assert_eq!(
         overview_row(&none_held)["tools"],
-        json!({"usable":135,"held":0})
+        json!({"usable":135,"held":0,"last_change":last_change}),
+        "an approval does not change the server's list"
     );
     let mut approval = sample(APPROVE, params, &approved);
     approval["confirm"] = sample_frame(&check);
@@ -312,6 +323,11 @@ async fn overview_counts_match_the_usable_and_approvable_tools_on_all_app_routes
 
     let read = |name| tool(name, json!({"readOnlyHint":true}));
     server.list(&[read("active"), read("off"), read("removed")]);
+    assert_eq!(
+        overview_row(&body(&rig.call(OVERVIEW, json!({})).await))["tools"],
+        json!({"usable":3,"held":0}),
+        "a first listing is not a change"
+    );
     server.list(&[
         read("active"),
         read("off"),
@@ -320,6 +336,10 @@ async fn overview_counts_match_the_usable_and_approvable_tools_on_all_app_routes
         read("get_connection_string"),
         read("notify"),
     ]);
+    rig.state
+        .store()
+        .date_tool_list_changes_for_test(CHANGED_AT_MS)
+        .unwrap();
     for name in ["off", "off_held"] {
         let changed = rig
             .call(SET, json!({"connection_id":ID,"tool":name,"off":true}))
@@ -372,7 +392,8 @@ async fn overview_counts_match_the_usable_and_approvable_tools_on_all_app_routes
         let overview = body(&rig.call(OVERVIEW, json!({})).await);
         assert_eq!(
             overview_row(&overview)["tools"],
-            json!({"usable":1,"held":approvable})
+            json!({"usable":1,"held":approvable,
+                "last_change":{"at_ms":CHANGED_AT_MS,"added":4,"changed":0,"removed":1}})
         );
     }
 
@@ -383,15 +404,23 @@ async fn overview_counts_match_the_usable_and_approvable_tools_on_all_app_routes
 }
 
 #[tokio::test]
-async fn watch_wakes_after_approval_and_a_new_held_tool() {
+async fn watch_wakes_after_approval_a_new_held_tool_and_a_replaced_one() {
+    let counts = |overview: &Value| {
+        let tools = &overview_row(overview)["tools"];
+        let last = &tools["last_change"];
+        json!([
+            tools["usable"],
+            tools["held"],
+            last["added"],
+            last["changed"],
+            last["removed"]
+        ])
+    };
     let mut rig = Rig::new();
     let server = Server::new(rig.state.store());
     rig.bind(Some("alfonso-desktop")).await;
     let initial = body(&rig.call(OVERVIEW, json!({})).await);
-    assert_eq!(
-        overview_row(&initial)["tools"],
-        json!({"usable":1,"held":1})
-    );
+    assert_eq!(counts(&initial), json!([1, 1, 1, 0, 0]));
     let params = approve_params(&mut rig, |row| row["status"] == "held").await;
     let revisions = serde_json::from_value::<Vec<_>>(params["tools"].clone()).unwrap();
     let watch = rig
@@ -407,10 +436,7 @@ async fn watch_wakes_after_approval_and_a_new_held_tool() {
         .unwrap()
         .unwrap();
     let approved = watch_overview(&mut rig, watch, &initial["digest"]).await;
-    assert_eq!(
-        overview_row(&approved)["tools"],
-        json!({"usable":2,"held":0})
-    );
+    assert_eq!(counts(&approved), json!([2, 0, 1, 0, 0]));
 
     // This discovery adds a new held tool without changing the usable count.
     server.refresh_with_extra(
@@ -418,10 +444,15 @@ async fn watch_wakes_after_approval_and_a_new_held_tool() {
         Some(tool("extra", json!({"readOnlyHint":true}))),
     );
     let discovered = watch_overview(&mut rig, watch, &approved["digest"]).await;
-    assert_eq!(
-        overview_row(&discovered)["tools"],
-        json!({"usable":2,"held":1})
+    assert_eq!(counts(&discovered), json!([2, 1, 1, 0, 0]));
+
+    // One held tool replaces another: only the recorded change differs.
+    server.refresh_with_extra(
+        Some(false),
+        Some(tool("another", json!({"readOnlyHint":true}))),
     );
+    let replaced = watch_overview(&mut rig, watch, &discovered["digest"]).await;
+    assert_eq!(counts(&replaced), json!([2, 1, 1, 0, 1]));
     assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
 }
 

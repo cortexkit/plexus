@@ -630,6 +630,7 @@ pub use server_tools::{
     ServerToolAnswerShape, ServerToolRow, ServerToolsListing, ToolChoice, ToolChoiceLabel,
     ToolRefusal, ToolRevision,
 };
+pub(super) use tool_changes::latest_tool_list_changes;
 pub use tool_changes::{ToolListChange, ToolRemoval};
 
 pub(super) const CATALOG_ACTION_COLUMNS: &str = concat!(

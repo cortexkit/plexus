@@ -552,6 +552,94 @@ fn email_policy_precedence_before_recording() {
     }
 }
 
+/// The service behind a catalog mail plugin changes its send tool. A send
+/// that ran under an email rule before the change needs a card afterwards,
+/// exactly as for a person without a rule, and a block rule stays.
+#[test]
+fn a_changed_send_tool_loses_its_email_allow_rules() {
+    use plexus_core::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
+    let f = Fixture::new(false, "pending");
+    let db = rusqlite::Connection::open(f.scratch.path()).unwrap();
+    db.execute_batch(
+        "UPDATE app_manifests SET plugin_package='@cortexkit/plugin-gmail' WHERE key='gmail';
+         INSERT INTO catalog_plugin_installs
+            (package,version,manifest_sha256,archive_sha256,key,connection_id,generation_id)
+         VALUES ('@cortexkit/plugin-gmail','1.0.0','manifest','archive','gmail','gmail-work','one');
+         DELETE FROM catalog_actions;",
+    )
+    .unwrap();
+    let manifest = plexus_core::ingest_value(manifest()).unwrap().manifest;
+    let list = |annotations: Value| {
+        let send = DiscoveredAction {
+            name: ACTION.into(),
+            title: None,
+            description: None,
+            input_schema: json!({"type":"object", "required":["to"], "properties":{
+                "to":{"type":"array","items":{"type":"string"}},
+                "cc":{"type":"array","items":{"type":"string"}},
+                "bcc":{"type":"array","items":{"type":"string"}},
+                "subject":{"type":"string"}, "body":{"type":"string"},
+                "includeSignature":{"type":"boolean"}}}),
+            annotations: annotations.as_object().cloned(),
+            output_schema: None,
+        };
+        plexus_core::CatalogReconciler::new(
+            f.rig.state.store().clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        )
+        .reconcile(
+            OWNER,
+            &McpConnection::new(CONNECTION, "https://example.test/mcp"),
+            &manifest,
+            &[send],
+        )
+        .unwrap();
+    };
+    list(json!({"readOnlyHint":false}));
+    let allow = f.add(&Recipients::Anyone, RuleEffect::Allow);
+    let block = f.add(
+        &Recipients::Exact("blocked@example.com".into()),
+        RuleEffect::Deny,
+    );
+    assert!(f.authorize(args()).is_ok(), "the rule covers this send");
+    assert!(f.cards.filed.lock().unwrap().is_empty());
+
+    // Listing the same tool again keeps the rule.
+    list(json!({"readOnlyHint":false}));
+    assert!(f.authorize(args()).is_ok());
+
+    list(json!({"readOnlyHint":false,"openWorldHint":true}));
+    assert_eq!(
+        f.store().email_rule_revoked(OWNER, &allow.rule_id).unwrap(),
+        Some(true)
+    );
+    assert!(matches!(
+        f.authorize(args()),
+        Err(Denial::ActionRequestCreated { .. })
+    ));
+    assert_send_card(&f.cards.filed.lock().unwrap()[0], false);
+    assert_eq!(
+        f.store().email_rule_revoked(OWNER, &block.rule_id).unwrap(),
+        Some(false)
+    );
+    let mut blocked = args();
+    blocked["to"] = json!(["blocked@example.com"]);
+    assert_eq!(
+        f.authorize(blocked).unwrap_err().reason_code(),
+        "target_denied"
+    );
+    let reason: String = db
+        .query_row(
+            "SELECT reason_code FROM audit_journal WHERE rule_id=?1 AND action='rule_revoke'",
+            [&allow.rule_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(reason, "plugin_tool_changed");
+    assert!(f.transport.requests().is_empty());
+}
+
 fn generic_rule(
     f: &Fixture,
     holder: RuleHolder,

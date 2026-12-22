@@ -308,6 +308,54 @@ async fn read_tools(rig: &mut Rig) -> Value {
     json!({"request":{"method":TOOLS,"params":params},"reply":sample_frame(&reply)})
 }
 
+/// Linear's own case: the service behind a catalog plugin replaced its whole
+/// list, 81 tools gone and 135 new, and every new one is usable at once.
+async fn capture_replaced_list() -> Value {
+    let read = |name: String| DiscoveredAction {
+        name,
+        title: None,
+        description: None,
+        input_schema: json!({"type":"object"}),
+        annotations: json!({"readOnlyHint":true}).as_object().cloned(),
+        output_schema: None,
+    };
+    let mut rig = signed_in_rig(Rig::new()).await;
+    accept_listing(
+        &rig,
+        &(0..81)
+            .map(|n| read(format!("old_{n:03}")))
+            .collect::<Vec<_>>(),
+    );
+    let before = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(row(&before)["tools"], json!({"usable":81,"held":0}));
+    let watch = rig
+        .request(
+            17,
+            3,
+            json!({"method":WATCH,"params":{"digest":before["digest"]}}),
+        )
+        .await;
+    accept_listing(
+        &rig,
+        &(0..135)
+            .map(|n| read(format!("new_{n:03}")))
+            .collect::<Vec<_>>(),
+    );
+    step(&mut rig, watch, &before["digest"]).await;
+    assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
+    rig.state
+        .store()
+        .date_tool_list_changes_for_test(tools::CHANGED_AT_MS)
+        .unwrap();
+    let after = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(
+        row(&after)["tools"],
+        json!({"usable":135,"held":0,"last_change":{
+            "at_ms":tools::CHANGED_AT_MS,"added":135,"changed":0,"removed":81}})
+    );
+    after
+}
+
 async fn capture_listing() -> Value {
     let mut rig = signed_in_rig(Rig::new()).await;
     let before = body(&rig.call(OVERVIEW, json!({})).await);
@@ -421,11 +469,12 @@ async fn listing_survives_reopening_the_store_without_tool_rows() {
     );
 }
 
-pub(super) async fn capture() -> [(&'static str, Value); 2] {
+pub(super) async fn capture() -> [(&'static str, Value); 3] {
     let (before, signed_in, tools_list) = inputs();
     [
         (SAMPLE, record(before, signed_in, tools_list).await),
         ("plugin-tools-listing.json", capture_listing().await),
+        ("overview-tools-changed.json", capture_replaced_list().await),
     ]
 }
 

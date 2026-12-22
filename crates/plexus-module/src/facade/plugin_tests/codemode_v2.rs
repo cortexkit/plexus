@@ -4,7 +4,7 @@
 
 use super::*;
 use cortexkit_role_tool_provider::TOOL_RESULT_V1_CAPABILITY;
-use plexus_core::storage::{ToolChoice, ToolRevision};
+use plexus_core::storage::ToolChoice;
 use plexus_core::transport::MockResponse;
 
 const VERSION: &str = "plugin-codemode-v2";
@@ -345,7 +345,7 @@ async fn learned_outline_joins_the_description_without_holding_the_tool() {
         format!("{}, next }}", LEARNED.strip_suffix(" }").unwrap())
     );
 
-    // A switched-off or held tool does not learn.
+    // A switched-off tool does not learn.
     let learn = |state: &ModuleState| {
         state
             .store()
@@ -394,24 +394,8 @@ async fn learned_outline_joins_the_description_without_holding_the_tool() {
         .unwrap()
         .input_schema = json!({"type": "object", "properties": {"title": {"type": "string"}}});
     changed.rediscover(&state);
-    assert_eq!(row(&state).status, "held");
-    assert!(!learn(&state));
-
-    // Approving the changed tool moves its pins, so learning starts again.
-    let revision = row(&state).revision;
-    state
-        .store()
-        .approve_server_tools(
-            OWNER,
-            &connection,
-            &[ToolRevision {
-                name: "search".into(),
-                revision,
-            }],
-        )
-        .unwrap()
-        .unwrap();
-    state.runtime.plugin_tools.replace(state.store());
+    // The changed tool is active at its new pins, so learning starts again.
+    assert_eq!(row(&state).status, "active");
     let reset = recorded_on(&state, &routes, negotiated(), None, catalog_request()).await;
     assert_eq!(
         search_entry(&reset)["description"],

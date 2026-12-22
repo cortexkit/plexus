@@ -15,7 +15,7 @@ pub(super) struct ToolNames<'a> {
 }
 
 /// One change of a connection's tool list, with how many tools it touched.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct ToolListChange {
     pub at_ms: i64,
     pub added: u32,
@@ -78,6 +78,36 @@ pub(super) fn record_tool_list_change(
     Ok(Some(change))
 }
 
+/// Reads a [`ToolListChange`] from the columns of [`CHANGE_COLUMNS`], which
+/// start at `first`.
+fn read_change(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<ToolListChange> {
+    Ok(ToolListChange {
+        at_ms: row.get(first)?,
+        added: row.get(first + 1)?,
+        changed: row.get(first + 2)?,
+        removed: row.get(first + 3)?,
+    })
+}
+
+const CHANGE_COLUMNS: &str = "changed_at_ms, json_array_length(added),
+    json_array_length(changed), json_array_length(removed)";
+
+/// The newest change of every connection that has one, by principal and
+/// connection id.
+pub(in crate::storage) fn latest_tool_list_changes(
+    conn: &rusqlite::Connection,
+) -> rusqlite::Result<std::collections::BTreeMap<(String, String), ToolListChange>> {
+    conn.prepare(&format!(
+        "SELECT principal, connection_id, {CHANGE_COLUMNS} FROM connection_tool_changes
+         WHERE change_id IN (SELECT MAX(change_id) FROM connection_tool_changes
+             GROUP BY principal, connection_id)"
+    ))?
+    .query_map([], |row| {
+        Ok(((row.get(0)?, row.get(1)?), read_change(row, 2)?))
+    })?
+    .collect()
+}
+
 fn day_in_words(date: &str, current_year: &str) -> Option<String> {
     const MONTHS: [&str; 12] = [
         "January",
@@ -105,6 +135,19 @@ fn day_in_words(date: &str, current_year: &str) -> Option<String> {
 }
 
 impl PlexusStore {
+    /// Give every recorded change the same time, so a recorded sample does
+    /// not depend on when the test ran.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn date_tool_list_changes_for_test(&self, at_ms: i64) -> Result<(), StoreError> {
+        self.inner.with_overview_write(|conn| {
+            conn.execute(
+                "UPDATE connection_tool_changes SET changed_at_ms=?1",
+                [at_ms],
+            )?;
+            Ok(())
+        })
+    }
+
     /// The newest recorded change of a connection's tool list, or `None` when
     /// it has not changed since its first listing.
     pub fn latest_tool_list_change(
@@ -114,19 +157,12 @@ impl PlexusStore {
     ) -> Result<Option<ToolListChange>, StoreError> {
         self.inner.with_read(|conn| {
             conn.query_row(
-                "SELECT changed_at_ms, json_array_length(added), json_array_length(changed),
-                    json_array_length(removed)
-                 FROM connection_tool_changes WHERE principal=?1 AND connection_id=?2
-                 ORDER BY change_id DESC LIMIT 1",
+                &format!(
+                    "SELECT {CHANGE_COLUMNS} FROM connection_tool_changes
+                     WHERE principal=?1 AND connection_id=?2 ORDER BY change_id DESC LIMIT 1"
+                ),
                 (principal, connection),
-                |row| {
-                    Ok(ToolListChange {
-                        at_ms: row.get(0)?,
-                        added: row.get(1)?,
-                        changed: row.get(2)?,
-                        removed: row.get(3)?,
-                    })
-                },
+                |row| read_change(row, 0),
             )
             .optional()
         })

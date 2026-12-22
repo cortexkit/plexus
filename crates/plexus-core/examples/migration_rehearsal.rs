@@ -316,6 +316,7 @@ fn run_with(path: &str, seed: bool) {
         "trigger_events",
         "connection_labels",
         "label_grants",
+        "connection_tool_choices",
     ]
     .into_iter()
     .filter(|table| before.contains_key(*table))
@@ -530,6 +531,28 @@ fn run_with(path: &str, seed: bool) {
         .prepare("SELECT settled_outcome FROM action_requests LIMIT 1")
         .is_ok();
     println!("  action_requests.settled_outcome present: {settled_outcome_present}");
+    let tool_changes: i64 = conn
+        .query_row("SELECT COUNT(*) FROM connection_tool_changes", [], |row| {
+            row.get(0)
+        })
+        .expect("migration 97 must create the tool list history");
+    println!("  connection_tool_changes rows: {tool_changes}");
+    if version_before < 97 {
+        assert_eq!(
+            tool_changes, 0,
+            "nothing says when an existing tool list changed"
+        );
+        let held: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM catalog_actions WHERE status='quarantined'
+                    AND quarantine_reason IN
+                        ('new_tool_requires_approval','tool_changed_requires_approval')",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        println!("  server-listed tools held for approval, left to the next discovery: {held}");
+    }
     for (index, predicate) in [
         (
             "idx_event_outbox_pending_v1",
@@ -1360,6 +1383,71 @@ mod seeded_rehearsal_tests {
             stdout.contains("second migration run: unchanged"),
             "{stdout}"
         );
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    #[test]
+    fn seeded_schema_96_backup_adds_an_empty_tool_list_history() {
+        const NAME: &str =
+            "seeded_rehearsal_tests::seeded_schema_96_backup_adds_an_empty_tool_list_history";
+        const ENV: &str = "PLEXUS_SEEDED_96_BACKUP";
+        if let Ok(path) = std::env::var(ENV) {
+            let copy = private_source_copy(&path);
+            let path = copy.path().to_str().unwrap();
+            run(path);
+            // The migration leaves a held tool alone: only the server's current
+            // list may make it active.
+            let held: (String, String) = open_existing(path)
+                .unwrap()
+                .query_row(
+                    "SELECT status, quarantine_reason FROM catalog_actions WHERE name='held'",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!(
+                held,
+                ("quarantined".into(), "new_tool_requires_approval".into())
+            );
+            return;
+        }
+        let source = plexus_core::test_scratch::Scratch::database("seeded-schema-96");
+        let path = source.path().to_str().unwrap();
+        let inner = cortexkit_store::open_sqlite(&plexus_store_descriptor(path)).unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        let boundary = migrations.iter().take_while(|m| m.version <= 96).count();
+        inner.migrate("plexus", &migrations[..boundary]).unwrap();
+        inner.with_conn_fenced(|conn| conn.execute_batch(
+            "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms,tool_listing)
+             VALUES ('direct','plugin-linear','linear','active',1,2,'listed');
+             INSERT INTO catalog_actions (principal,connection_id,name,schema_json,schema_hash,
+                 risk,severity,status,quarantine_reason,first_seen_at_ms,last_seen_at_ms,generation,tool_annotations_hash)
+             VALUES ('direct','plugin-linear','held','{}','hash','read','S2','quarantined',
+                     'new_tool_requires_approval',1,2,1,'annotation-hash');
+             INSERT INTO connection_tool_choices VALUES ('direct','plugin-linear','held',1,'write',3,'desktop');"
+        )).unwrap();
+        drop(inner);
+        let before = std::fs::read(path).unwrap();
+        let output = bounded_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, path),
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for line in [
+            "schema version: 96 ->",
+            "connection_tool_changes rows: 0",
+            "left to the next discovery: 1",
+            "tables with row drift: 0",
+            "second migration run: unchanged",
+        ] {
+            assert!(stdout.contains(line), "{line}: {stdout}");
+        }
         assert_eq!(std::fs::read(path).unwrap(), before);
     }
 
