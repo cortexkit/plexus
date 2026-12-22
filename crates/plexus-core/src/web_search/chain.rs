@@ -1304,7 +1304,7 @@ impl WebSearchService {
                         prices_results: stored.prices_results,
                         occurred_at_ms: self.now_ms(),
                         attribution: Some(&attribution),
-                        budget_request_id: budget_hold.as_ref().map(|hold| hold.request_id()),
+                        budget_request_id: Some(budget_request.request_id()),
                     },
                 )
             } else {
