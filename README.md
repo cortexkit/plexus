@@ -5,10 +5,10 @@
 > Breaking changes will happen between versions, including changes to its settings,
 > stored data and interfaces. Pin an exact version if you depend on it.
 
-plexus is the connectors plane for CortexKit. It gives Fonsos structured,
-credentialed access to external services such as GitHub, Linear, Notion, Exa
-and Google Calendar, without ever handing them a credential. It runs as
-`ck-plexus`, a module supervised by the
+plexus is the connectors plane for CortexKit. It gives Fonsos (the long-lived
+AI partners of the Alfonso app) structured, credentialed access to external
+services such as GitHub, Linear, Notion, Exa and Google Calendar, without ever
+handing them a credential. It runs as `ck-plexus`, a module supervised by the
 [subconscious](https://github.com/cortexkit/subconscious) daemon (`ck-subc`).
 
 Each vendor is a reviewed manifest in `catalog/`, reached over REST, a remote
