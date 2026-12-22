@@ -168,15 +168,23 @@ impl PlexusStore {
             }
             let id = new_id("event");
             let now = crate::now_ms();
-            conn.execute(
+            // This computer may hold the event without an outbox row: stored
+            // before the outbox existed, or its notice row was pruned first. A
+            // computer that has just taken over the watch lacks that history
+            // and can publish the event again. It was already told here.
+            let stored = conn.execute(
                 "INSERT INTO trigger_events (event_id,principal,connection_id,subscription_id,
                     vendor_event_id,payload_hash,payload,kind,observed_at_ms,created_at_ms,
                     item_kind,activity_at_ms,actor_logins,actor_unknown_reason,event_key)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,'event',?8,?9,?10,?11,?12,?13,?14)",
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,'event',?8,?9,?10,?11,?12,?13,?14)
+                 ON CONFLICT DO NOTHING",
                 params![id,event.principal,event.connection_id,event.subscription_id,event.vendor_event_id,
                     event.payload_hash,event.body_v1.as_deref().unwrap_or("{}"),event.observed_at_ms,now,
                     event.item_kind,event.activity_at_ms,event.actor_logins,event.actor_unknown_reason,event.event_key],
             )?;
+            if stored == 0 {
+                return Ok(false);
+            }
             let h = &event.headers;
             conn.execute(
                 "INSERT INTO event_outbox (event_key,event_id,event_name,repo_id,change,repo,project,pr,

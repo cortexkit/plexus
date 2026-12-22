@@ -142,6 +142,50 @@ fn hub_migration_preserves_published_versions_and_queues_only_pending_records() 
     assert_eq!(notices[0].0.notice_agent.as_deref(), Some("agent"));
 }
 
+/// After a handover the new watcher can publish an event this computer stored
+/// long ago. Refusing it would block every later event behind it.
+#[test]
+fn an_event_stored_without_its_notice_row_is_accepted_and_not_told_again() {
+    for (case, sql) in [
+        ("same key", "DELETE FROM event_outbox"),
+        (
+            "same content, stored before events had keys",
+            "DELETE FROM event_outbox; UPDATE trigger_events SET event_key=NULL",
+        ),
+    ] {
+        let store = store();
+        subscription(&store, "a", "ordered_timestamp");
+        commit(
+            &store,
+            "a",
+            &[input(
+                &json!({"number":1}),
+                &format!("{:064x}", 1),
+                &headers("p"),
+            )],
+        );
+        let event = store.pending_hub_events(1).unwrap().remove(0);
+        store
+            .inner
+            .with_conn_fenced(|conn| conn.execute_batch(sql))
+            .unwrap();
+        assert_eq!(
+            store.consume_hub_event(&event).unwrap(),
+            crate::storage::hub_events::HubConsumeOutcome::Committed,
+            "{case}"
+        );
+        for version in [1, 2] {
+            assert!(
+                store
+                    .drain_event_outbox_version_after(10, version, None)
+                    .unwrap()
+                    .is_empty(),
+                "{case}: a known event must not be told again"
+            );
+        }
+    }
+}
+
 #[test]
 fn keyset_drain_pages_ties_strictly_and_uses_partial_searches() {
     let store = store();
