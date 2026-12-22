@@ -737,6 +737,7 @@ async fn the_overview_row_names_the_program_and_never_its_environment() {
             "state": "active", "enabled_for": 0, "kind": "local", "server": SERVER, "command": "npx",
             "args": ["-y", "@acme/mcp-files", "/home/example/notes"],
             "server_digest": digest(&first_entry()),
+            "tools": {"usable":2,"held":0},
         })
     );
 }

@@ -256,7 +256,7 @@ mod counted_store;
 mod connections_overview;
 #[path = "store/queued_store.rs"]
 mod queued_store;
-pub use connections_overview::{ConnectionsOverview, OverviewChanges};
+pub use connections_overview::{connection_display_name, ConnectionsOverview, OverviewChanges};
 
 #[path = "store/relay.rs"]
 pub mod relay;
