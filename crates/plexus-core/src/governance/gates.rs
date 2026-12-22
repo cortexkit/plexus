@@ -1054,6 +1054,9 @@ where
                     // back to a normal preview at filing time.
                     transient_preview: email.as_ref().map(|(_, preview)| preview),
                     email_preview: email.as_ref().map(|(_, preview)| preview),
+                    email_scope: email
+                        .as_ref()
+                        .and_then(|_| self.local_email_scope(&request.connection_id)),
                 };
                 let length = crate::consent_card::local_request_wire_bound(&preview, &offer);
                 let limit = subc_protocol::MAX_FRAME_BODY_LEN as usize;

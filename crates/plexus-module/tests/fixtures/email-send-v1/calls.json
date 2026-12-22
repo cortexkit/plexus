@@ -40,6 +40,11 @@
         ],
         "prompt": "Allow Send message to run once on Gmail with the arguments shown? It changes data in Gmail.",
         "requester_ref": "req_mail_fixture",
+        "scope": {
+          "computer": "0123456789abcdef0123456789abcdef",
+          "connection_id": "gmail-work",
+          "operation": "gmail.send"
+        },
         "target": {
           "kind": "service",
           "label": "Gmail"
@@ -479,6 +484,11 @@
             ],
             "prompt": "Allow Send message to run once on Gmail with the arguments shown? It changes data in Gmail.",
             "requester_ref": "req_mail_fixture",
+            "scope": {
+              "computer": "0123456789abcdef0123456789abcdef",
+              "connection_id": "gmail-work",
+              "operation": "gmail.send"
+            },
             "target": {
               "kind": "service",
               "label": "Gmail"

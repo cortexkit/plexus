@@ -141,6 +141,9 @@ pub struct ParkedApproval<'a> {
     /// server-listed plugin tools that opt in to a temporary preview.
     pub transient_preview: Option<&'a TransientPreview>,
     pub(crate) email_preview: Option<&'a TransientPreview>,
+    /// Local Gmail sends name their connection and computer for the apps. Other
+    /// cards, and sends whose machine id is not known yet, leave this unset.
+    pub(crate) email_scope: Option<email::EmailScope<'a>>,
 }
 
 /// The `consent.request` body for one call held for approval.
@@ -243,6 +246,7 @@ pub(crate) fn request_body(
             parked.args,
             preview,
             parked.transient_preview.is_some(),
+            parked.email_scope,
         );
     }
     body
@@ -1005,6 +1009,7 @@ mod tests {
         ParkedApproval {
             transient_preview: None,
             email_preview: None,
+            email_scope: None,
             complete_preview: false,
             request_id: "req-1",
             dedup_key: "reserved:broca:call-1",
@@ -1072,6 +1077,53 @@ mod tests {
         let text = preview_text(&args);
         assert!(text.chars().count() <= PREVIEW_TEXT_MAX_CHARS, "{text}");
         assert!(text.contains('…'));
+    }
+
+    #[test]
+    fn gmail_scope_is_part_of_the_measured_wire_body() {
+        let args = json!({"to": ["recipient@example.com"]});
+        let preview = TransientPreview {
+            label: "What it sends",
+            text: "From: sender@example.com\nTo: recipient@example.com\nCc: \nBcc: \nSubject: \n\n"
+                .into(),
+        };
+        let mut unscoped = parked(&args, "write");
+        unscoped.transient_preview = Some(&preview);
+        unscoped.email_preview = Some(&preview);
+        let mut expected = consent_request_body(&unscoped);
+        assert!(expected.get("scope").is_none());
+
+        let scope = json!({
+            "operation": "gmail.send",
+            "connection_id": "gmail-work",
+            "computer": "computer-1",
+        });
+        let mut scoped = unscoped.clone();
+        scoped.email_scope = Some(email::EmailScope {
+            connection_id: "gmail-work",
+            computer: "computer-1",
+        });
+        assert_eq!(consent_request_body(&scoped)["scope"], scope);
+        expected["scope"] = scope;
+        let wire_len = |body: Value| {
+            serde_json::to_vec(&json!({"method": CONSENT_REQUEST, "params": body}))
+                .unwrap()
+                .len()
+        };
+        assert_eq!(
+            consent_request_wire_len(&scoped),
+            wire_len(expected.clone())
+        );
+
+        let offer = crate::storage::target_rules::RuleOffer::once(
+            crate::storage::target_rules::LocalRuleHolder::Module,
+            &crate::storage::target_rules::Declaration::default(),
+        );
+        expected["require_presence"] = json!(true);
+        assert_eq!(
+            local_request_wire_bound(&scoped, &offer),
+            wire_len(expected)
+        );
     }
 
     #[test]

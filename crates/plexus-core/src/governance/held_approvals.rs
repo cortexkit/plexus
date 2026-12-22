@@ -344,6 +344,9 @@ where
             expires_in_ms,
             transient_preview: preview.as_ref(),
             email_preview: email.as_ref(),
+            email_scope: email
+                .as_ref()
+                .and_then(|_| self.local_email_scope(&request.connection_id)),
         };
         if let Err(error) = cards.file(
             &self.store,

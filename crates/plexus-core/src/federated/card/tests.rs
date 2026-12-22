@@ -417,6 +417,7 @@ fn expiry_preview_and_other_requester_members_reuse_the_local_body() {
                 expires_in_ms: expiry,
                 transient_preview: None,
                 email_preview: None,
+                email_scope: None,
             });
             let mut federated = card.body.clone();
             for key in ["prompt", "options", "default"] {
@@ -485,6 +486,7 @@ fn local_request_body_keeps_legacy_members_and_sentence() {
         expires_in_ms: 42_000,
         transient_preview: None,
         email_preview: None,
+        email_scope: None,
     });
     assert_eq!(
         body,
