@@ -69,11 +69,16 @@ fi
 # This is the graded-sample shape: the newest sample per name decides, and older
 # samples are history rather than verdicts.
 #
-# Socket Security is excluded: it is a third-party app, not our gate, and its
-# verdict is not what "main is green" means here.
-if ! checks="$("$OPERATOR_GH" api "repos/$repo_slug/commits/$sha/check-runs" \
+# Only the CI workflow counts. Other workflows can run on the same commit, such
+# as a release test whose publish job is always skipped, and third-party apps
+# report there too; none of them says whether main would be green.
+if ! ci_suites="$("$OPERATOR_GH" api "repos/$repo_slug/actions/workflows/ci.yml/runs?head_sha=$sha&per_page=100" \
         --hostname github.com \
-        --jq '[.check_runs[] | select(.app.slug == "github-actions")]
+        --jq '[.workflow_runs[].check_suite_id] | tojson' 2>/dev/null)" ||
+    [[ ! "$ci_suites" =~ ^\[[0-9,]*\]$ ]] ||
+    ! checks="$("$OPERATOR_GH" api "repos/$repo_slug/commits/$sha/check-runs?per_page=100" \
+        --hostname github.com \
+        --jq '[.check_runs[] | select(.check_suite.id as $suite | '"$ci_suites"' | index($suite))]
               | group_by(.name)
               | map(sort_by(.started_at) | last)
               | .[] | "\(.name)\t\(.conclusion // "pending")"' 2>/dev/null)"; then

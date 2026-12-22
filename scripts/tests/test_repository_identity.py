@@ -42,7 +42,11 @@ class RepositoryIdentityTests(Scratch):
         write_executable(self.tools / "gh", '''#!/bin/sh
 printf '%s\n' "$*" >> "$GH_CALLS"
 case "$1:$2" in
-  api:repos/*/commits/*/check-runs) printf '%b\n' "${MOCK_VERDICTS:-Test (ubuntu)\tsuccess}" ;;
+  api:repos/*/actions/workflows/ci.yml/runs*)
+    if [ -n "${MOCK_RUNS_JSON:-}" ]; then printf '%s' "$MOCK_RUNS_JSON" | jq -r "$6"; else echo '[1]'; fi ;;
+  api:repos/*/commits/*/check-runs*)
+    if [ -n "${MOCK_CHECKS_JSON:-}" ]; then printf '%s' "$MOCK_CHECKS_JSON" | jq -r "$6"
+    else printf '%b\n' "${MOCK_VERDICTS:-Test (ubuntu)\tsuccess}"; fi ;;
   api:repos/*)
     [ "${MOCK_API_FAILURE:-0}" = 0 ] || exit 1
     case "$2" in
@@ -107,6 +111,30 @@ exec "{real_git}" "$@"
         result = self.hook(MOCK_VERDICTS="Unrelated app\\tsuccess")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("Test (ubuntu)", result.stderr)
+
+    def test_only_the_ci_workflow_decides_whether_main_may_move(self):
+        def check(name, conclusion, suite, started="2026-01-01T00:00:00Z"):
+            return {"name": name, "conclusion": conclusion, "started_at": started,
+                    "app": {"slug": "github-actions"}, "check_suite": {"id": suite}}
+
+        def push(ci_suites, checks):
+            return self.hook(
+                MOCK_RUNS_JSON=json.dumps({"workflow_runs": [{"check_suite_id": s} for s in ci_suites]}),
+                MOCK_CHECKS_JSON=json.dumps({"check_runs": checks}))
+
+        green = [check(name, "success", 7) for name in REQUIRED_TEST_CHECKS]
+        release_test = [check("Publish", "skipped", 8), check("Build", "failure", 8)]
+        accepted = push([7], green + release_test)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        # The same results count once they belong to a CI run, and the newest
+        # result of a job decides.
+        self.assertEqual(push([7, 8], green + release_test).returncode, 1)
+        self.assertEqual(push([7], green + [check("Lint", "skipped", 7)]).returncode, 1)
+        rerun = check(REQUIRED_TEST_CHECKS[0], "failure", 7, "2026-01-01T01:00:00Z")
+        self.assertEqual(push([7], green + [rerun]).returncode, 1)
+        # Green jobs of another workflow can't stand in for a missing CI run.
+        self.assertEqual(push([8], green).returncode, 1)
+        self.assertEqual(push([], green).returncode, 1)
 
     def test_hook_refuses_one_missing_or_skipped_native_shard(self):
         target = "Test (windows-arm64 / workspace-rest)"

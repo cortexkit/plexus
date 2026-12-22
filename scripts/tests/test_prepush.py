@@ -148,6 +148,7 @@ exit "${REMOTE_RC:-0}"
             f"printf '{name}\\tsuccess\\n'\n"
             for name in json.loads((SCRIPTS / 'ci-test-checks.json').read_text())[1:])
         write_executable(tools / 'gh', f'''#!/bin/sh
+case "$2" in */actions/workflows/ci.yml/runs*) echo '[1]'; exit 0 ;; esac
 printf 'Test (ubuntu)\t%s\n' "${{CI_CONCLUSION:-success}}"
 {native_successes}''')
         self.commit()
