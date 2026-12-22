@@ -9,6 +9,7 @@ use std::sync::Mutex;
 #[derive(Default)]
 struct StandIn {
     running: AtomicBool,
+    silent: AtomicBool,
     seen: Mutex<BTreeMap<String, Value>>,
     calls: Mutex<Vec<String>>,
 }
@@ -25,6 +26,9 @@ impl Peer for StandIn {
         assert_eq!(owner, "astrocyte");
         let id = params["producer_ref"].as_str().unwrap().to_owned();
         self.calls.lock().unwrap().push(id.clone());
+        if self.silent.load(Ordering::Relaxed) {
+            return Err(ModuleCallError::NoAnswer);
+        }
         match id.as_str() {
             "refused" => Err(ModuleCallError::Refused {
                 code: "fixture".into(),
@@ -88,6 +92,34 @@ fn restart_and_owner_recovery_preserve_exact_payload_for_redelivery() {
     assert!(store.pending_usage(1).unwrap().is_empty());
     assert_eq!(*peer.calls.lock().unwrap(), ["lost-reply", "lost-reply"]);
     assert_eq!(peer.seen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_silent_tracker_is_asked_once_per_pass_and_no_report_blocks_the_others() {
+    let path = Scratch::database("usage-silent");
+    let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy());
+    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let peer = Arc::new(StandIn::default());
+    peer.running.store(true, Ordering::Relaxed);
+    peer.silent.store(true, Ordering::Relaxed);
+    for id in ["a", "b", "c"] {
+        enqueue(&store, id);
+    }
+    let mut drain = UsageDrain::with_peer(store.clone(), peer.clone());
+    assert_eq!(drain.pass(&|| 123).unwrap(), Some(Duration::from_secs(1)));
+    assert_eq!(*peer.calls.lock().unwrap(), ["a"]);
+    // The next pass begins with a report that hasn't been tried yet.
+    assert_eq!(drain.pass(&|| 1_123).unwrap(), Some(Duration::from_secs(2)));
+    assert_eq!(*peer.calls.lock().unwrap(), ["a", "b"]);
+
+    assert_eq!(drain.pass(&|| 3_123).unwrap(), Some(Duration::from_secs(4)));
+    assert_ne!(drain.unreachable_failures, 0, "a new report must wait too");
+
+    peer.silent.store(false, Ordering::Relaxed);
+    assert_eq!(drain.pass(&|| 9_123).unwrap(), None);
+    assert!(store.pending_usage(5).unwrap().is_empty());
+    assert_eq!(drain.unreachable_failures, 0);
+    assert!(!drain.outage_warned);
 }
 
 #[test]

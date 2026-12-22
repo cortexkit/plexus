@@ -48,7 +48,9 @@ pub struct UsageDrain {
     store: Arc<PlexusStore>,
     peer: Arc<dyn Peer>,
     next: Option<Instant>,
-    owner_absent_failures: u32,
+    /// Consecutive times the Tracker was missing or didn't answer. While it is
+    /// not zero, the whole queue waits and new reports don't wake it.
+    unreachable_failures: u32,
     outage_warned: bool,
 }
 
@@ -62,7 +64,7 @@ impl UsageDrain {
             store,
             peer,
             next: Some(Instant::now()),
-            owner_absent_failures: 0,
+            unreachable_failures: 0,
             outage_warned: false,
         }
     }
@@ -71,7 +73,7 @@ impl UsageDrain {
     /// this branch. Scheduler ticks do not read the outbox or the catalog.
     pub async fn ready(&self) {
         tokio::select! {
-            _ = self.store.usage_outbox.ready.notified(), if self.owner_absent_failures == 0 => {},
+            _ = self.store.usage_outbox.ready.notified(), if self.unreachable_failures == 0 => {},
             _ = async {
                 match self.next {
                     Some(next) => tokio::time::sleep_until(next).await,
@@ -102,10 +104,13 @@ impl UsageDrain {
     fn pass(&mut self, now_ms: &impl Fn() -> i64) -> Result<Option<Duration>, StoreError> {
         let rows = self.store.pending_usage(BATCH)?;
         let Some(first) = rows.first() else {
-            self.owner_absent_failures = 0;
+            self.unreachable_failures = 0;
             return Ok(None);
         };
         if first.next_attempt_at_ms > now_ms() {
+            // Every queued report waits for its own retry. A new one may wake
+            // the queue.
+            self.unreachable_failures = 0;
             return Ok(Some(delay_until(first.next_attempt_at_ms, now_ms())));
         }
 
@@ -117,12 +122,11 @@ impl UsageDrain {
                 if matches!(reason, MissingOwner::Unavailable) {
                     self.note_outage();
                 }
-                let delay = Duration::from_millis(retry_ms(self.owner_absent_failures));
-                self.owner_absent_failures = self.owner_absent_failures.saturating_add(1);
+                let delay = Duration::from_millis(retry_ms(self.unreachable_failures));
+                self.unreachable_failures = self.unreachable_failures.saturating_add(1);
                 return Ok(Some(delay));
             }
         };
-        self.owner_absent_failures = 0;
 
         let mut more_possible = rows.len() == BATCH as usize;
         let mut next = None;
@@ -143,10 +147,19 @@ impl UsageDrain {
             // redelivery differ from an already recorded first delivery, and
             // the Tracker would quarantine it instead of acknowledging it.
             let reply = self.peer.ingest(&owner, params);
-            match &reply {
-                Err(ModuleCallError::NoAnswer) => self.note_outage(),
-                _ => self.outage_warned = false,
+            if matches!(reply, Err(ModuleCallError::NoAnswer)) {
+                // The scheduler waits for each call. Don't let every queued
+                // report wait out its own timeout. Moving this one back lets
+                // the next pass begin with another report.
+                self.note_outage();
+                let retry_at = now_ms().saturating_add(retry_ms(row.failures) as i64);
+                self.store.reschedule_usage(&row, retry_at)?;
+                let delay = Duration::from_millis(retry_ms(self.unreachable_failures));
+                self.unreachable_failures = self.unreachable_failures.saturating_add(1);
+                return Ok(Some(delay));
             }
+            self.outage_warned = false;
+            self.unreachable_failures = 0;
             // An acknowledged first delivery and an exact redelivery are both
             // durable. Quarantine means Plexus reused an ID with different
             // content, which retrying cannot repair.
