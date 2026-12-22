@@ -7,8 +7,10 @@
       "extensions": {
         "io.cortexkit": {
           "auth": {
-            "method": "oauth",
-            "oauth_profile": "mcp"
+            "method": "api_key",
+            "key_provider": "pagerduty",
+            "header": "Authorization",
+            "prefix": "Token token="
           }
         }
       }

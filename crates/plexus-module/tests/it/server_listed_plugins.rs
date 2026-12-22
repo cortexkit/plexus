@@ -72,7 +72,14 @@ async fn vercel_package_passes_catalog_consumer_check() {
 
 #[tokio::test]
 async fn pagerduty_package_passes_catalog_consumer_check() {
-    check_package("pagerduty", "PagerDuty", "https://mcp.pagerduty.com/mcp").await;
+    // PagerDuty's OAuth accepts only clients on its own list, so this one uses an API key.
+    check_package_with_needs(
+        "pagerduty",
+        "PagerDuty (US)",
+        "https://mcp.pagerduty.com/mcp",
+        json!([{"provider": "pagerduty"}]),
+    )
+    .await;
 }
 
 #[tokio::test]

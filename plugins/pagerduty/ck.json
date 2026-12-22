@@ -3,8 +3,8 @@
   "name": "@cortexkit/plugin-pagerduty",
   "version": "1.0.0",
   "kind": "plugin",
-  "title": "PagerDuty",
-  "summary": "Work with PagerDuty incidents, services and on-call schedules.",
+  "title": "PagerDuty (US)",
+  "summary": "Work with PagerDuty incidents, services and on-call schedules (US service region).",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
@@ -14,18 +14,18 @@
   "files": [
     {
       "path": "mcp.json",
-      "sha256": "c70ae01217e22b1bbe2db360219bd90e5128140da5cbed17c3a7b2e187597a9f",
-      "bytes": 366
+      "sha256": "b88b794934ca54d3ccad54917717f0f77a392700c8fd841ea9d925801a058c83",
+      "bytes": 450
     },
     {
       "path": "plugin.json",
-      "sha256": "d574b464d34f6d41cf76bf442c9e44686e54ccdb8ae4dd286e19fc5f825c0cd5",
-      "bytes": 256
+      "sha256": "c7a755d45e864a4af221fd36554fedddbecf2d509c04f3a32ddc6eca7dd52b5e",
+      "bytes": 281
     },
     {
       "path": "skills/pagerduty-guide/SKILL.md",
-      "sha256": "8542d8c09e2542e8871b01356f2d575babb990668b7e6fe961715bf7b0f8c4c7",
-      "bytes": 405
+      "sha256": "40977ce3a25c926588b85016fef1fbd3489959fba78393e2f59ed8980edd1c15",
+      "bytes": 724
     }
   ],
   "body": {
