@@ -373,13 +373,8 @@ async fn check_package_review(
     assert_eq!(result["needs"], needs);
 
     let member = |path| members.iter().find(|(name, _)| *name == path).unwrap().1;
-    if dir.join("upstream.json").exists() {
-        let portable: Value = serde_json::from_slice(member("plugin.json")).unwrap();
-        assert_eq!(portable["version"], ck["version"], "{plugin}");
-    } else {
-        let version = if plugin == "notion" { "1.0.1" } else { "1.0.0" };
-        assert_eq!(ck["version"], version, "{plugin}");
-    }
+    let portable: Value = serde_json::from_slice(member("plugin.json")).unwrap();
+    assert_eq!(portable["version"], ck["version"], "{plugin}");
     let capability = &ck["body"]["capability"];
     assert_eq!(capability["tag"], plugin_capability_tag(&name, 1).unwrap());
     assert_eq!(ck["title"], title);
