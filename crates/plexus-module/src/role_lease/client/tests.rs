@@ -329,6 +329,90 @@ async fn github_watch_keeps_its_lease_through_a_failed_store_read() {
     rig.finish().await;
 }
 
+fn set_status(store: &PlexusStore, status: &str) {
+    store
+        .set_connection_health("direct", "conn-github", status, &json!({}))
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_watch_keeps_its_lease_while_a_connection_is_degraded() {
+    let (credentials, mut reads) = WatchCredentials::new();
+    let mut rig = Pending::for_github_watch(credentials, None)
+        .await
+        .open()
+        .await;
+    credential_read(&mut reads, OPERATOR_GITHUB).await;
+    rig.hold().await;
+    let decisions = rig.role.decisions();
+
+    set_status(&rig.store, "degraded");
+    // Each check starts with this read, so a later one proves that an earlier
+    // check saw the degraded connection and finished.
+    for _ in 0..3 {
+        rig.ready.send_replace(true);
+        credential_read(&mut reads, OPERATOR_GITHUB).await;
+    }
+    assert!(
+        !decisions.has_changed().unwrap(),
+        "a failed health probe moved the role"
+    );
+    assert!(rig.role.begin_act().is_ok());
+    let watch = rig.role.health_status();
+    assert_eq!(watch["candidate"], true, "{watch}");
+    assert_eq!(watch["lease"]["holding"], true, "{watch}");
+    rig.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_watch_gives_up_when_a_connection_needs_a_person() {
+    for status in ["auth_required", "pending", "revoked"] {
+        let (credentials, mut reads) = WatchCredentials::new();
+        let mut rig = Pending::for_github_watch(credentials, None)
+            .await
+            .open()
+            .await;
+        credential_read(&mut reads, OPERATOR_GITHUB).await;
+        rig.hold().await;
+
+        if status == "revoked" {
+            rig.store
+                .revoke_connection("direct", "conn-github")
+                .unwrap();
+        } else {
+            set_status(&rig.store, status);
+        }
+        rig.ready.send_replace(true);
+        rig.decision(false).await;
+        assert!(rig.role.begin_act().is_err(), "{status}");
+        wait_until("the reason is published", || {
+            rig.role.health_status()["candidateReason"] == "github_connection_unavailable"
+        })
+        .await;
+        rig.finish().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_with_a_degraded_connection_may_ask_for_the_github_watch() {
+    let (credentials, _reads) = WatchCredentials::new();
+    let store = Arc::new(crate::test_support::open_memory_store("lease-degraded"));
+    for (connection, _) in GITHUB_POLL_CONNECTIONS {
+        store
+            .insert_connection("direct", connection, "github", "active", &json!({}))
+            .unwrap();
+    }
+    grant_github_polls(&store);
+    set_status(&store, "degraded");
+    // Opening requires the lease request to arrive.
+    let rig = Pending::for_github_watch(credentials, Some(store))
+        .await
+        .open()
+        .await;
+    assert_eq!(rig.role.health_status()["candidate"], true);
+    rig.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_role_watch_requires_mirror_keys_connections_and_grants() {
     let rig = Rig::new(1_000).await;

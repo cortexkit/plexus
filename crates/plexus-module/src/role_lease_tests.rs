@@ -462,7 +462,10 @@ fn watch_github_health_non_candidate_is_ok() {
         assert_eq!(value["status"], "ok");
         assert!(value["summary"].is_null());
         assert!(value["detail"].is_null());
-        assert_eq!(value["metrics"]["watchGithub"]["state"], "unknown");
+        assert_eq!(
+            value["metrics"]["watchGithub"]["state"],
+            if peer_held { "not_held" } else { "unknown" }
+        );
         assert_eq!(value["metrics"]["watchGithub"]["held_elsewhere"], peer_held);
         assert_eq!(value["metrics"]["watchGithub"]["candidate"], false);
         assert_eq!(
@@ -655,14 +658,17 @@ fn entorhinal_hub_reads_through_real_reader() {
         let home = Arc::new(RoleLease::new(peer));
         let (_scratch, state) = fixture(home.clone());
         for (reply, expected_state, may_serve, preserve_snapshot) in steps {
-            let before = home.health_status();
+            let watch_health = || {
+                serde_json::to_value(health_report(&state)).unwrap()["metrics"]["watchGithub"]
+                    .clone()
+            };
+            let before = watch_health();
             assert_eq!(home.refresh().unwrap(), reply);
             assert_eq!(home.held(), may_serve, "{reply}");
-            let health = serde_json::to_value(health_report(&state)).unwrap();
-            let claim = &health["metrics"]["watchGithub"];
+            let claim = watch_health();
             assert_eq!(claim["state"], expected_state, "{reply}");
             if preserve_snapshot {
-                assert_eq!(claim, &before, "stale read changed the snapshot: {reply}");
+                assert_eq!(claim, before, "stale read changed the snapshot: {reply}");
             } else {
                 assert_eq!(claim["source"], "hub", "{reply}");
                 assert_eq!(claim["epoch"], reply["epoch"], "{reply}");
@@ -692,7 +698,8 @@ fn entorhinal_local_lease_reads_through_real_reader() {
         ("held_read", "held", true),
         ("released_read", "not_held", false),
     ] {
-        let answer = reply(case);
+        // Recorded for another role; only the name differs.
+        let answer = github_watch_answer(reply(case));
         let home = Arc::new(RoleLease::new(Double::new(vec![Ok(answer.clone())])));
         let (_scratch, state) = fixture(home.clone());
         assert_eq!(home.refresh().unwrap(), answer);
