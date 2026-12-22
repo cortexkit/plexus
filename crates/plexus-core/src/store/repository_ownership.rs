@@ -674,7 +674,8 @@ mod tests {
             let projects = if self.owned {
                 json!([{"projectId":"P","name":"test","roots":[],"implicit":false,"refKind":"local",
                     "rootRecords":[{"root":"/test","identity":"unbound","approval":{"state":"unapproved"},
-                    "remotes":[{"name":"origin","owner":"owner","repo":"repo","owned":true}]}]}])
+                    "remotes":[{"name":"origin","owner":"owner","repo":"repo","owned":true}]}]},
+                    {"projectId":"Q","name":"test","roots":[],"implicit":false,"refKind":"local"}])
             } else {
                 json!([])
             };

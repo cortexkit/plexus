@@ -213,6 +213,8 @@ fn reconcile_with_budget(
     let mut repos: Vec<_> = repos.into_iter().collect();
     resume_order(&mut repos, resume_after);
     let mut resolved = BTreeMap::new();
+    // Read once, and only when a label might have to go.
+    let mut enumerated: Option<Option<EnumerateReply>> = None;
     for ((owner, repo), watches) in repos {
         let resolution = registry.resolve_remote(&owner, &repo);
         resolved.insert((owner.clone(), repo.clone()), resolution.clone());
@@ -232,8 +234,16 @@ fn reconcile_with_budget(
             }
             let target = match &resolution {
                 RemoteResolution::Found(project) => Some(Some(project.as_str())),
+                // Watches are shared between computers, and entorhinal answers
+                // only for the projects on this one. A label naming a project
+                // it doesn't know was set on another computer, so it stays.
                 RemoteResolution::None | RemoteResolution::Ambiguous
-                    if watch.source.as_deref() == Some("entorhinal") =>
+                    if watch.source.as_deref() == Some("entorhinal")
+                        && enumerated
+                            .get_or_insert_with(|| registry.enumerate())
+                            .as_ref()
+                            .zip(watch.project_id.as_deref())
+                            .is_some_and(|(reply, project)| knows_project(reply, project)) =>
                 {
                     Some(None)
                 }
@@ -254,7 +264,10 @@ fn reconcile_with_budget(
     report.unconfirmed_hand.sort();
     report.deferred_hand = hand.into_iter().collect();
     if !report.unanswered {
-        match registry.enumerate().and_then(owned_repositories) {
+        match enumerated
+            .unwrap_or_else(|| registry.enumerate())
+            .and_then(owned_repositories)
+        {
             Some(remotes) => {
                 let mut remotes: Vec<_> = remotes.into_iter().collect();
                 resume_order(&mut remotes, resume_after);
@@ -341,6 +354,13 @@ fn reconcile_with_budget(
     report.changed += store.reconcile_ci_cadence()?;
     report.changed += store.retire_replaced_repository_watches()?;
     Ok(report)
+}
+
+fn knows_project(reply: &EnumerateReply, project: &str) -> bool {
+    reply
+        .projects
+        .iter()
+        .any(|known| known.project_id == project)
 }
 
 fn owned_repositories(
