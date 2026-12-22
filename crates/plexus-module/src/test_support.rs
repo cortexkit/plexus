@@ -425,3 +425,35 @@ pub(crate) fn open_memory_store(_label: impl Into<String>) -> plexus_core::Plexu
     ))
     .expect("open the scratch test store")
 }
+
+use cortexkit_role_agent_data::Op;
+
+/// Record that this computer is receiving `agent`'s bot: the import is staged
+/// and the move is neither activated nor aborted.
+pub(crate) fn stage_arriving_bot(store: &plexus_core::PlexusStore, agent: &str) {
+    store
+        .github_move_import(
+            &arriving_move(Op::Import, agent),
+            None,
+            serde_json::json!({}),
+        )
+        .unwrap();
+}
+
+/// End the move [`stage_arriving_bot`] recorded.
+pub(crate) fn abort_arriving_bot(store: &plexus_core::PlexusStore, agent: &str) {
+    store
+        .github_move_abort(&arriving_move(Op::Abort, agent))
+        .unwrap();
+}
+
+fn arriving_move(op: Op, agent: &str) -> cortexkit_role_agent_data::request::Request {
+    cortexkit_role_agent_data::request::Request::decode(
+        op.method(),
+        &serde_json::json!({
+            "cutId":"0123456789abcdef0123456789abcdef",
+            "refs":[{"ref_kind":"agent","ref":agent}]
+        }),
+    )
+    .unwrap()
+}

@@ -432,6 +432,7 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
                         "agents" => {
                             agents.pending = true;
                             state.runtime.github_bot_package.agents_changed.notify_one();
+                            state.runtime.app_import_wake.notify_one();
                         }
                         _ => {}
                     }

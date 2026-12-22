@@ -328,6 +328,9 @@ fn spawn_with_reconnect_delay(
                             state.runtime.catalog_plugin_wakes.vault.notify_one();
                             blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), plexus_core::storage::now_ms(), true));
                         }
+                        _ = state.runtime.app_import_wake.notified() => {
+                            blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), plexus_core::storage::now_ms(), false));
+                        }
                         _ = tick.tick() => {
                             let now = plexus_core::storage::now_ms();
                             if reconcile.due(now) {

@@ -117,21 +117,41 @@ transitions are logged.
 
 Where a Fonso lives comes from `AgentRegistry::bot_residence`, read fresh from
 Agents and Projects. Only `Local` admits, and this store's own record of a move
-must not have frozen or released the bot. App keys can be in the vaults of
-several computers; because a Fonso lives on one at a time, one computer sets up
-its bot and files its repository cards. While a Fonso is moving, neither does.
+must agree. App keys can be in the vaults of several computers; because a Fonso
+lives on one at a time, one computer sets up its bot and files its repository
+cards.
+
+A computer that shares with no other gets the status `unclaimed`. When that answer
+is known, fresh, at epoch 0 and without a holder or an open move, no other computer
+can hold the Fonso, and it counts as `Local`. Any other `unclaimed` answer says
+nothing about where the Fonso lives.
+
+While a Fonso is moving, neither computer sets its bot up. The old one has frozen
+or released it. The new one keeps it staged until the move is activated or
+aborted, although Agents and Projects can already place the Fonso there: a row
+written in between would make the activation refuse for good. The end of the move
+wakes the App import, the repository cards and the grants view.
 
 A command a person runs refuses before it asks for Verify it's you: `agent_moved` when
 the Fonso lives elsewhere or its bot was archived, `agent_moving` (retryable)
 during a move, and `stale_authority` (retryable) when Agents and Projects can't
-answer. Import, bind and onboard check again after the confirmation. Background
-setup skips the bot, logs the first skip per bot, and tries again on its normal
-schedule.
+answer or doesn't list the Fonso here. Import, bind and onboard check again after
+the confirmation.
 
-A vault grants view may list a bot whose Fonso lives elsewhere. Plexus leaves
-that bot out and applies the rest, in grants mode and after a return to policy
-mode. A listed bot whose Fonso lives here but has no enabled handle refuses the
-view, because its setup is incomplete. If the residence is unknown, the previous
+Background setup skips the bot, logs the first skip per bot and tries again: the
+App import after 15 minutes when the Fonso isn't here, or when agents change, and
+after a minute when it is moving or can't be placed. Each call to Agents and
+Projects is bounded to 3 seconds, and a pass stops asking after the first call
+that gets no answer. A refused or unreadable answer for one Fonso doesn't stop
+the others.
+
+A vault grants view may list a bot that isn't set up on this computer. Plexus
+leaves a bot out when its Fonso lives elsewhere, was deleted or is unknown to
+Agents and Projects, and applies the rest. That holds in grants mode, where the
+vault's list decides the bindings, and when the vault returns to policy mode, where
+the signed bot policy does. A bot that is moving keeps the bindings it has. A listed bot whose
+Fonso lives here but has no enabled handle refuses the view, because its setup is
+incomplete. If Agents and Projects can't say where the Fonso lives, the previous
 bindings stay and the next pass tries again.
 
 ## Fixtures

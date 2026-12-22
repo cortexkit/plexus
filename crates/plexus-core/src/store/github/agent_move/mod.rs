@@ -128,6 +128,26 @@ pub(in crate::storage) fn bot_move_gate(
     .optional()
 }
 
+/// [`bot_move_gate`] for setting the bot up rather than acting as it. It also
+/// covers the computer that is receiving the bot. From `imported` on that
+/// computer keeps a fingerprint of the bot's rows, and Entorhinal can name it
+/// as the Fonso's home before it asks for the activation. A handle, grant or
+/// binding written in between would make the activation refuse for good.
+pub(in crate::storage) fn bot_setup_gate(
+    conn: &Connection,
+    agent: &str,
+) -> rusqlite::Result<Option<BotMoveGate>> {
+    let arriving: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_moves WHERE agent_id=?1 AND step='imported')",
+        [agent],
+        |row| row.get(0),
+    )?;
+    if arriving {
+        return Ok(Some(BotMoveGate::Moving));
+    }
+    bot_move_gate(conn, agent)
+}
+
 pub(super) fn repository_reserved(conn: &Connection, repository: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_move_repositories WHERE repository=?1)",
@@ -136,7 +156,7 @@ pub(super) fn repository_reserved(conn: &Connection, repository: &str) -> rusqli
     )
 }
 
-pub(super) fn handle_move_gate(
+pub(super) fn handle_setup_gate(
     conn: &Connection,
     handle: &str,
 ) -> rusqlite::Result<Option<BotMoveGate>> {
@@ -148,7 +168,7 @@ pub(super) fn handle_move_gate(
         )
         .optional()?;
     match agent {
-        Some(agent) => bot_move_gate(conn, &agent),
+        Some(agent) => bot_setup_gate(conn, &agent),
         None => Ok(None),
     }
 }
@@ -158,7 +178,7 @@ pub(super) fn bind_gate(
     handle: &str,
     repositories: &[String],
 ) -> rusqlite::Result<Option<&'static str>> {
-    if let Some(gate) = handle_move_gate(conn, handle)? {
+    if let Some(gate) = handle_setup_gate(conn, handle)? {
         return Ok(Some(gate.code()));
     }
     for repository in repositories {
@@ -536,6 +556,14 @@ impl PlexusStore {
         self.inner.with_read(|conn| bot_move_gate(conn, agent))
     }
 
+    /// Whether a move keeps this Fonso's bot from being set up here now.
+    pub fn github_bot_setup_gate(
+        &self,
+        agent: &str,
+    ) -> Result<Option<BotMoveGate>, cortexkit_store::StoreError> {
+        self.inner.with_read(|conn| bot_setup_gate(conn, agent))
+    }
+
     pub(crate) fn github_move_bind_gate(
         &self,
         handle: &str,
@@ -706,7 +734,8 @@ impl PlexusStore {
     }
 
     pub fn github_move_abort(&self, request: &Request) -> Decision<Value> {
-        self.inner
+        let result = self
+            .inner
             .with_conn_fenced(|conn| {
                 continue_cut!(conn, request);
                 if Record::read(conn, cut(request))?.is_none() {
@@ -727,7 +756,11 @@ impl PlexusStore {
                 }
                 Ok(Ok(reply))
             })
-            .map_err(store_failure)?
+            .map_err(store_failure)?;
+        if result.is_ok() {
+            self.wake_github_bot_package();
+        }
+        result
     }
 
     pub fn github_move_release(&self, request: &Request) -> Decision<Value> {

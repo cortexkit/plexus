@@ -76,6 +76,9 @@ async fn dispatch_live(
 ) -> Result<Value, ErrorBody> {
     let result = dispatch(state.store(), peers, body).await?;
     let envelope: Envelope = serde_json::from_slice(body).expect("dispatch decoded the envelope");
+    if envelope.method == Op::Activate.method() || envelope.method == Op::Abort.method() {
+        crate::bot_setup::move_settled(state);
+    }
     // Either reply can settle a lost activation reply in the driver. Repair
     // an installed cut's router entry before reporting that it is ready.
     let activating =

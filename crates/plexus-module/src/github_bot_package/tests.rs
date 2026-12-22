@@ -676,3 +676,30 @@ async fn worker_runs_at_startup_on_retry_on_agent_and_binding_wakes_and_hourly()
     drop(stop);
     task.await.unwrap();
 }
+
+/// The move keeps a fingerprint of the arriving bot's rows, the package decision
+/// included, so a pass in between must not write one.
+#[test]
+fn an_arriving_bot_gets_no_decision_until_its_move_ends() {
+    let mut rig = Rig::new();
+    rig.link();
+    crate::test_support::stage_arriving_bot(&rig.store, AGENT);
+    let (counts, retry) = rig.pass([]);
+    assert_eq!(counts, Counts::default());
+    assert!(!retry, "the end of the move wakes the pass");
+    assert!(rig.row().is_none());
+
+    // Take the wake that linking the repository left.
+    let woken = || {
+        futures_util::FutureExt::now_or_never(std::pin::pin!(rig
+            .store
+            .github_bot_binding_changed()))
+        .is_some()
+    };
+    woken();
+    assert!(!woken());
+    crate::test_support::abort_arriving_bot(&rig.store, AGENT);
+    assert!(woken(), "the end of the move wakes the worker");
+    rig.pass([register(REGISTERED_APPROVED), ensure(1, ENSURED)]);
+    assert!(rig.row().unwrap().acked);
+}

@@ -18,10 +18,29 @@ pub enum PrefrontalRouteError {
     Transport,
 }
 
+/// Why a call brought no usable reply, for a caller that has to tell a silent
+/// module from one that answered with a refusal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AnswerFailure {
+    /// The module was not reached, or did not answer in time.
+    NoAnswer,
+    /// It answered with an error, whose code is kept where the route has it,
+    /// or with something that isn't JSON.
+    Refused(Option<String>),
+}
+
 /// Narrow route seam used by the prefrontal adapter. Production code supplies
 /// the subc peer; tests can exercise the operation shape without a daemon.
 pub trait PrefrontalRoutePeer: Send + Sync {
     fn call(&self, operation: &str, params: Value) -> Result<Value, PrefrontalRouteError>;
+
+    /// [`Self::call`] that says whether the module answered at all.
+    fn call_answered(&self, operation: &str, params: Value) -> Result<Value, AnswerFailure> {
+        self.call(operation, params).map_err(|error| match error {
+            PrefrontalRouteError::Refused => AnswerFailure::Refused(None),
+            _ => AnswerFailure::NoAnswer,
+        })
+    }
 }
 
 /// Production route peer backed by the shared subc Rust client. Its long-lived
@@ -488,6 +507,22 @@ fn route_error(failure: RouteCallFailure) -> PrefrontalRouteError {
 impl PrefrontalRoutePeer for SubcPrefrontalRoutePeer {
     fn call(&self, operation: &str, params: Value) -> Result<Value, PrefrontalRouteError> {
         self.call_value(operation, params).map_err(route_error)
+    }
+
+    fn call_answered(&self, operation: &str, params: Value) -> Result<Value, AnswerFailure> {
+        let body = self
+            .call_raw_at(
+                self.target.clone(),
+                operation,
+                params,
+                None,
+                self.call_timeout,
+            )
+            .map_err(|failure| match failure {
+                RouteCallFailure::Module(body) => AnswerFailure::Refused(Some(body.code)),
+                _ => AnswerFailure::NoAnswer,
+            })?;
+        serde_json::from_slice(&body).map_err(|_| AnswerFailure::Refused(None))
     }
 }
 

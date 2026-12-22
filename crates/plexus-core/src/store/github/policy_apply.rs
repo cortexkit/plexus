@@ -155,7 +155,7 @@ fn hold_moves(conn: &Connection, plan: &mut ApplyPlan) -> rusqlite::Result<()> {
     // Skip these agents before appending revocations. Waiting for a binding
     // trigger to refuse would leave a journal entry for a rolled-back plan.
     for row in plan.agents.iter_mut().filter(|row| row.target.is_some()) {
-        if let Some(gate) = super::agent_move::bot_move_gate(conn, &row.agent)? {
+        if let Some(gate) = super::agent_move::bot_setup_gate(conn, &row.agent)? {
             row.held = Some(gate.code());
             row.target = None;
             continue;

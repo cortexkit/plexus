@@ -118,6 +118,8 @@ impl AttestedApp<'_> {
     }
 
     /// Retry an incomplete installation proof whose durable cooldown has elapsed.
+    /// The caller has just found that the Fonso lives here; `lives_here` asks
+    /// again after the vault read, because the Fonso can move away during it.
     pub fn reprobe(
         &self,
         store: &PlexusStore,
@@ -125,9 +127,6 @@ impl AttestedApp<'_> {
         now: i64,
         lives_here: &dyn Fn() -> bool,
     ) -> Result<bool, cortexkit_store::StoreError> {
-        if !lives_here() {
-            return Ok(false);
-        }
         let item = self.inventory_handle();
         let handle = import_handle(&item);
         let next = now.saturating_add(REPROBE_INTERVAL_MS);

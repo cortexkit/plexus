@@ -13,6 +13,7 @@ use cortexkit_store::StoreError;
 use plexus_core::agent_registry::{AgentLookup, AgentRegistry, Residence};
 use plexus_core::diag;
 use plexus_core::github_identity::SubcPrefrontalRoutePeer;
+use plexus_core::storage::github_store::agent_move::BotMoveGate;
 use plexus_core::storage::{
     github_bot_package::{Decision, DecisionRow},
     PlexusStore,
@@ -169,6 +170,11 @@ impl Pass<'_> {
             {
                 continue;
             }
+            // A decision written while the bot is staged or frozen would change
+            // rows the move compares. The end of the move wakes this pass.
+            if self.store.github_bot_setup_gate(&agent)? == Some(BotMoveGate::Moving) {
+                continue;
+            }
             let Some(desired) = self.desired(&agent, has_link) else {
                 // A missing verdict is not a removal, even when a binding disappeared.
                 self.retry |= row.map_or(has_link, |row| {
@@ -230,7 +236,7 @@ impl Pass<'_> {
     /// Whether the instance may run here now: Agents and Projects confirms
     /// that the Fonso lives here, and no move has frozen its bot.
     fn runs_here(&self, agent: &str) -> Result<bool, StoreError> {
-        Ok(self.store.github_bot_move_gate(agent)?.is_none()
+        Ok(self.store.github_bot_setup_gate(agent)?.is_none()
             && self.registry.residence(agent) == Residence::Local)
     }
 

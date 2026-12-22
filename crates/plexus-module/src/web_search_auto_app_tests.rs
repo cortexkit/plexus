@@ -381,22 +381,23 @@ fn failed_installation_proof_leaves_handle_disabled() {
 /// once Agents and Projects answers.
 #[test]
 fn an_app_is_imported_only_where_its_fonso_lives() {
-    for elsewhere in [
-        BotResidence::Remote(None),
-        BotResidence::Archived(None),
-        BotResidence::Moving,
-        BotResidence::Unavailable,
+    for (elsewhere, wait) in [
+        (BotResidence::Remote(None), PROBE_INTERVAL),
+        (BotResidence::Archived(None), PROBE_INTERVAL),
+        (BotResidence::NotHere, PROBE_INTERVAL),
+        (BotResidence::Moving, MIN_RETRY_MS),
+        (BotResidence::Unavailable, MIN_RETRY_MS),
     ] {
         let mut f = Fixture::new(AgentLookup::Known, true);
         f.registry.set_bot_residence(AGENT, elsewhere.clone());
         f.attest_at(0);
         assert!(f.handle().is_none(), "{elsewhere:?}");
         assert!(f.imports()["pending"].as_array().unwrap().is_empty());
-        assert!(!f.watcher.due(MIN_RETRY_MS - 1));
-        assert!(f.watcher.due(MIN_RETRY_MS), "looked at again on schedule");
+        assert!(!f.watcher.due(wait - 1), "{elsewhere:?}");
+        assert!(f.watcher.due(wait), "{elsewhere:?}");
 
         f.registry.set_bot_residence(AGENT, BotResidence::Local);
-        f.attest_at(MIN_RETRY_MS);
+        f.attest_at(wait);
         assert_eq!(f.handle().unwrap().0.status, "enabled", "{elsewhere:?}");
         assert_eq!(f.imports()["imported"], json!([SLUG]));
     }
@@ -420,6 +421,73 @@ fn a_fonso_leaving_during_the_vault_read_is_not_imported() {
         .github_control_reader = Some(reader);
     f.attest();
     assert!(f.handle().is_none());
+}
+
+/// The Fonso leaves while the vault lists the installation for a second try.
+#[test]
+fn a_fonso_leaving_during_a_reprobe_is_not_enabled() {
+    struct Leaves(Arc<StubAgentRegistry>);
+    impl InstallationReader for Leaves {
+        fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
+            self.0.set_bot_residence(AGENT, BotResidence::Moving);
+            Ok(InstallationRepositories::selected(["org/one"]))
+        }
+    }
+    let mut f = Fixture::new(AgentLookup::Known, false);
+    f.attest_at(FIRST_PROBE);
+    assert_eq!(f.handle().unwrap().0.status, "disabled");
+    let reader = Arc::new(Leaves(f.registry.clone()));
+    Arc::get_mut(&mut f.state)
+        .unwrap()
+        .runtime
+        .github_control_reader = Some(reader);
+    f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
+    assert_eq!(f.handle().unwrap().0.status, "disabled");
+}
+
+/// Two Apps in the vault and an Entorhinal that doesn't answer.
+#[test]
+fn an_unanswered_call_ends_the_import_pass() {
+    use plexus_core::agent_registry::{AgentRegistry, NoAnswer};
+    struct Silent {
+        calls: AtomicUsize,
+        lookup_answers: bool,
+    }
+    impl AgentRegistry for Silent {
+        fn lookup(&self, _: &str) -> AgentLookup {
+            unreachable!("the import must notice a missing answer")
+        }
+        fn try_lookup(&self, _: &str) -> Result<AgentLookup, NoAnswer> {
+            if self.lookup_answers {
+                return Ok(AgentLookup::Known);
+            }
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(NoAnswer)
+        }
+        fn try_bot_residence(&self, _: &str) -> Result<BotResidence, NoAnswer> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(NoAnswer)
+        }
+    }
+    let mut reply = vault_case("github_app_attestation");
+    let rows = reply["result"]["credentials"].as_array_mut().unwrap();
+    let mut second = rows[0].clone();
+    second["id"] = json!("github_app:second-app");
+    second["github_app"]["slug"] = json!("second-app");
+    second["github_app"]["agent"] = json!("agent_0123456789abcdee");
+    rows.push(second);
+    for lookup_answers in [false, true] {
+        let mut f = Fixture::new(AgentLookup::Known, true);
+        let registry = Arc::new(Silent {
+            calls: AtomicUsize::new(0),
+            lookup_answers,
+        });
+        Arc::get_mut(&mut f.state).unwrap().runtime.agent_registry = registry.clone();
+        f.reconcile(&reply);
+        assert_eq!(registry.calls.load(Ordering::SeqCst), 1);
+        assert!(f.handle().is_none());
+        assert!(f.watcher.due(17 + MIN_RETRY_MS));
+    }
 }
 
 #[test]
