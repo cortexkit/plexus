@@ -114,8 +114,8 @@
     // NO time filter of any kind — measured against the live surface — so there
     // is no bound to send and a windowed cursor cannot express it at all.
     //
-    // sorted_head inverts the method: ask the vendor to ORDER, read the first
-    // page, and compare locally against the stored watermark. The constants
+    // sorted_head inverts the method: ask the vendor to ORDER, read from the
+    // head, and compare locally against the stored watermark. The constants
     // below are what make that sound. `sort: updated` is the field the cursor
     // reads, and `direction: desc` puts the newest first so the page that
     // arrives is the head rather than the tail — with `asc` the first page would
@@ -124,25 +124,29 @@
     //
     // `state: all` because a pull request that is merged or closed between polls
     // has still changed, and omitting it would silently drop exactly the updates
-    // most worth seeing. perPage is the page depth the saturation guard measures
-    // against: after the first poll, a full page whose oldest timestamp is at
-    // or newer than the watermark records a coverage gap, because unseen changes
-    // may remain beyond the page, including edits tied at the boundary instant.
-    // A short page, or one reaching strictly before the watermark, records no gap.
+    // most worth seeing. The first poll reads the full depth in one call because
+    // it emits every item it sees. Later polls read perPage items at a time: a
+    // short page or a timestamp strictly before the watermark ends the scan.
+    // A full scan of depth items ending at or after the watermark records a gap:
+    // unseen changes may remain, including edits tied at the watermark.
     {
       "name": "list_pull_requests",
       "risk": "read",
       "poll": {
         "item_kind": "pull_request",
         "cursor_kind": "sorted_head",
-          "request_page_size_field": "perPage",
+        "request_page_size_field": "perPage",
         "timestamp_field": "updated_at",
         "tiebreaker_id_field": "number",
+        "sorted_head_pagination": {
+          "request_page_field": "page",
+          "depth": 100
+        },
         "request_constants": {
           "sort": "updated",
           "direction": "desc",
           "state": "all",
-          "perPage": 100
+          "perPage": 10
         }
       }
     },

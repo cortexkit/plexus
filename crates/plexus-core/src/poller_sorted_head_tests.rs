@@ -13,6 +13,7 @@ fn head_shape(items_field: Option<&str>) -> PollShape {
         item_count_ceiling: None,
         item_kind: "issue".to_string(),
         pagination: None,
+        sorted_head_pagination: None,
         request_page_size_field: Some("perPage".to_string()),
         request_since_field: None,
         request_constants: Some(std::collections::BTreeMap::from([(

@@ -17,6 +17,7 @@ fn shape(page_size: u64) -> PollShape {
         item_count_ceiling: None,
         item_kind: "issue".to_string(),
         pagination: None,
+        sorted_head_pagination: None,
         request_page_size_field: Some("perPage".to_string()),
     }
 }

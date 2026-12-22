@@ -1723,11 +1723,12 @@ mod tests {
                 event_name: crate::event_key::GITHUB_PR_CHANGED,
                 repo_id: Some(101),
             };
+            let watch = f.watch();
+            let advance = SyncTokenStrategy::new(None).derive(&watch.cursor_state, &response);
             let result = TestPoller::new(f.engine.clone()).complete(
                 PRINCIPAL,
-                &f.watch(),
-                &SyncTokenStrategy::new(None),
-                Some(&response),
+                &watch,
+                advance,
                 f.now,
                 Some("pull_request"),
                 None,
@@ -3580,7 +3581,8 @@ mod tests {
                     "unchangedBoundaryReplay": 0,
                     "alreadyDelivered": 0,
                     "carriedOverJob": 1,
-                    "outsideWatchFiltered": 0
+                    "outsideWatchFiltered": 0,
+                    "duplicateWithinPoll": 0
                 },
                 "lateRowsBySubscription": {},
                 "credentialNeedsRepairByConnection": {}
@@ -3838,7 +3840,8 @@ mod tests {
                     "unchangedBoundaryReplay": 0,
                     "alreadyDelivered": 0,
                     "carriedOverJob": 0,
-                    "outsideWatchFiltered": 0
+                    "outsideWatchFiltered": 0,
+                    "duplicateWithinPoll": 0
                 },
                 "lateRowsBySubscription": {},
                 "credentialNeedsRepairByConnection": {}

@@ -11,6 +11,7 @@
 mod accounting;
 mod budget;
 mod ci_runs;
+mod sorted_head;
 pub(crate) use accounting::forget_subscription;
 pub use accounting::{poll_accounting_metrics, DropReason};
 pub(crate) use budget::enter_watched_call;
@@ -31,7 +32,7 @@ use crate::governance::{
     AuthorizationRequest, CredentialDenial, Denial, GovernanceEngine, PollAuthorizationRefusal,
     TransportOutcome,
 };
-use crate::manifest::PollShape;
+use crate::manifest::{PollShape, SortedHeadPagination};
 use crate::storage::{
     event_outbox::{
         RepoIdUpdate, RepoResolutionAdmission, RETENTION_MAX_WINDOW_MS as MAX_WINDOW_MS,
@@ -43,6 +44,7 @@ use crate::storage::{
 };
 use crate::transport::Transport;
 use plexus_probe::{ActionInvoker, ProbeError, ProbeSandbox, ProbeValue, ReturnSchema};
+use sorted_head::SortedHeadScan;
 
 /// Stored-cursor and request-argument field used by the sync-token strategy.
 const CURSOR_TOKEN_KEY: &str = "sync_token";
@@ -462,7 +464,7 @@ impl OrderedTimestampStrategy {
     }
 }
 
-/// Sorted head: read the newest page a vendor will sort, and emit what is newer
+/// Sorted head: read from the head of a vendor-sorted list, and emit what is newer
 /// than the last thing seen.
 ///
 /// Exists because some vendor list endpoints cannot be asked for a WINDOW.
@@ -473,23 +475,22 @@ impl OrderedTimestampStrategy {
 /// single vendor difference is why pull requests were unwatchable.
 ///
 /// The method inverts: instead of asking the vendor to filter, ask it to ORDER,
-/// take the first page, and filter locally against the stored watermark. The
+/// start at the first page, and filter locally against the stored watermark. The
 /// manifest must declare the ordering as `request_constants` (same rule as
 /// ordered-timestamp), because an unordered first page would be an arbitrary
 /// subset that still advanced the watermark.
 ///
-/// THE COST, AND THE GUARD THAT MAKES IT HONEST. A bounded page can overflow: if
-/// more items change between two polls than fit on one page, the surplus falls
+/// A bounded scan can overflow: if more items change than fit in the scan, the surplus falls
 /// off the bottom before it is ever seen, and the advancing watermark guarantees
 /// no later poll asks for it. That is silent event loss, and it is invisible
 /// from the outside -- the feed keeps delivering, just not everything.
 ///
 /// It is detectable, and this is the load-bearing part: if the OLDEST item on
-/// a full page is at or newer than the watermark, unseen changes may remain
-/// beyond its edge, including edits within the watermark's timestamp instant.
+/// the last full page is at or newer than the watermark, unseen changes may remain
+/// beyond the configured depth, including edits within the watermark's timestamp instant.
 /// The strategy reports that interval as a coverage gap rather than pretending
 /// to completeness it cannot claim. A caller
-/// seeing repeated `sorted_head_page_saturated` gaps should raise `perPage` or
+/// seeing repeated `sorted_head_page_saturated` gaps should raise the depth or
 /// shorten the cadence.
 ///
 /// Not applied on the first poll: with no prior watermark there is no coverage
@@ -504,6 +505,8 @@ pub struct SortedHeadStrategy {
     /// than this is the vendor's complete answer, so nothing can lie beyond its
     /// edge no matter how new every item is.
     page_size: usize,
+    page_size_field: String,
+    pagination: Option<SortedHeadPagination>,
 }
 
 /// Reason recorded when a full page does not reach strictly before the watermark.
@@ -529,12 +532,14 @@ impl SortedHeadStrategy {
         // both the name and a positive integer behind it, so a shape reaching
         // here without one is refused rather than silently defaulted -- a default
         // would restore exactly the false-gap behaviour this field exists to end.
-        let page_size = declared_page_size(poll)? as usize;
+        let page_size = usize::try_from(declared_page_size(poll)?).ok()?;
         Some(Self {
             items_field: non_empty_trimmed(poll.items_field.as_deref()).map(str::to_string),
             timestamp_field: timestamp_field.to_string(),
             tiebreaker_id_field: tiebreaker_id_field.to_string(),
             page_size,
+            page_size_field: non_empty_trimmed(poll.request_page_size_field.as_deref())?.into(),
+            pagination: poll.sorted_head_pagination.clone(),
         })
     }
 
@@ -560,18 +565,14 @@ impl SortedHeadStrategy {
             ))),
         }
     }
-}
 
-impl CursorStrategy for SortedHeadStrategy {
-    /// No arguments. The ordering comes from the manifest's `request_constants`
-    /// and the container from the subscription's `fixed_args`; this strategy has
-    /// no bound to send, which is the entire reason it exists.
-    fn build_args(&self, _cursor_state: &Value) -> Result<Value, CursorError> {
-        Ok(json!({}))
-    }
-
-    fn derive(&self, cursor_state: &Value, response: &Value) -> Result<CursorAdvance, CursorError> {
-        let items = self.items(response)?;
+    fn derive_items(
+        &self,
+        cursor_state: &Value,
+        items: &[Value],
+        page_full: bool,
+        mut seen: Option<&mut BTreeSet<String>>,
+    ) -> Result<CursorAdvance, CursorError> {
         let prior_ms = read_i64(cursor_state, WATERMARK_MS_KEY)?;
         let prior_id = cursor_state
             .get(WATERMARK_ID_KEY)
@@ -627,6 +628,13 @@ impl CursorStrategy for SortedHeadStrategy {
                 max_ms = Some(timestamp_ms);
                 max_id = Some(tiebreaker_id.clone());
             }
+            if seen
+                .as_mut()
+                .is_some_and(|seen| !seen.insert(tiebreaker_id.clone()))
+            {
+                dropped.push((tiebreaker_id, DropReason::DuplicateWithinPoll));
+                continue;
+            }
 
             // Items strictly past the watermark are established events. Items
             // exactly on it are ambiguous because some vendors expose timestamps
@@ -675,7 +683,6 @@ impl CursorStrategy for SortedHeadStrategy {
         // reports a gap every time all of its items changed, which is ordinary
         // for a small collection, so false gaps appear over windows containing
         // no real changes, or only one.
-        let page_full = items.len() >= self.page_size;
         let coverage_gap = match (prior_ms, oldest_ms) {
             (Some(watermark_ms), Some(oldest)) if page_full && oldest >= watermark_ms => {
                 Some(CoverageGap {
@@ -717,9 +724,32 @@ impl CursorStrategy for SortedHeadStrategy {
             coverage_gap,
         })
     }
+}
+
+impl CursorStrategy for SortedHeadStrategy {
+    fn build_args(&self, cursor_state: &Value) -> Result<Value, CursorError> {
+        let mut args = json!({});
+        if let Some(pagination) = &self.pagination {
+            args[&pagination.request_page_field] = json!(1);
+            // The first read emits its entire head rather than just setting a
+            // watermark. Preserve that depth in one call for unseeded watches.
+            if read_i64(cursor_state, WATERMARK_MS_KEY)?.is_none() {
+                args[&self.page_size_field] = json!(pagination.depth);
+            }
+        }
+        Ok(args)
+    }
+
+    fn derive(&self, cursor_state: &Value, response: &Value) -> Result<CursorAdvance, CursorError> {
+        let items = self.items(response)?;
+        self.derive_items(cursor_state, items, items.len() >= self.page_size, None)
+    }
 
     fn owned_keys(&self) -> Vec<String> {
-        Vec::new()
+        self.pagination
+            .iter()
+            .map(|pagination| pagination.request_page_field.clone())
+            .collect()
     }
 
     fn state_keys(&self) -> Vec<String> {
@@ -1959,6 +1989,10 @@ where
             }
         }
         let mut combined_response: Option<Value> = None;
+        let mut sorted_head_scan = poll_shape
+            .as_ref()
+            .filter(|_| subscription.cursor_kind == "sorted_head")
+            .and_then(|shape| SortedHeadScan::new(shape, &subscription.cursor_state));
         let mut pages = 0;
         let mut seen_cursors = std::collections::BTreeSet::new();
         if let Some(cursor) = pagination
@@ -2011,6 +2045,24 @@ where
                     return cycle;
                 }
             };
+            if let Some(scan) = &mut sorted_head_scan {
+                let advance = match scan.push(response.as_ref()) {
+                    Ok(None) => {
+                        scan.next_page(&mut args);
+                        continue;
+                    }
+                    result => result.map(|advance| advance.expect("finished sorted-head scan")),
+                };
+                return self.complete(
+                    principal,
+                    subscription,
+                    advance,
+                    observed_at_ms,
+                    poll_shape.as_ref().map(|shape| shape.item_kind.as_str()),
+                    None,
+                    repository.as_ref(),
+                );
+            }
             let mut coverage_gap = None;
             let mut resume = None;
             if let (Some(pagination), Some(shape)) = (pagination, poll_shape.as_ref()) {
@@ -2087,15 +2139,24 @@ where
                 inner: strategy.as_ref(),
                 resume,
             };
+            let advance = match response.as_ref() {
+                Some(response) if pagination.is_some() => {
+                    drained.derive(&subscription.cursor_state, response)
+                }
+                Some(response) => strategy.derive(&subscription.cursor_state, response),
+                // A bodyless success advances nothing but still clears the failure streak.
+                None => Ok(CursorAdvance {
+                    cursor_state: subscription.cursor_state.clone(),
+                    events: Vec::new(),
+                    items_examined: 0,
+                    dropped: Vec::new(),
+                    coverage_gap: None,
+                }),
+            };
             return self.complete(
                 principal,
                 subscription,
-                if pagination.is_some() {
-                    &drained
-                } else {
-                    strategy.as_ref()
-                },
-                response.as_ref(),
+                advance,
                 observed_at_ms,
                 poll_shape.as_ref().map(|shape| shape.item_kind.as_str()),
                 coverage_gap,
@@ -2724,8 +2785,8 @@ where
         }
     }
 
-    /// Commit a definitive success: derive the next cursor and events from the
-    /// response and write both atomically. A response that cannot be parsed is
+    /// Commit a definitive success: write the derived cursor and events
+    /// atomically. A response that cannot be parsed is
     /// not a success to advance past — it suspends the subscription so the gap
     /// is visible rather than silently skipped.
     #[allow(clippy::too_many_arguments)]
@@ -2733,8 +2794,7 @@ where
         &self,
         principal: &str,
         subscription: &TriggerSubscription,
-        strategy: &dyn CursorStrategy,
-        response: Option<&Value>,
+        advance: Result<CursorAdvance, CursorError>,
         observed_at_ms: i64,
         // What the reviewed manifest says this action yields. Threaded from the
         // caller rather than re-read here, so the kind stamped on an event comes
@@ -2744,26 +2804,15 @@ where
         repository: Option<&PollRepository>,
     ) -> PollCycle {
         let store = self.engine.store();
-        let mut advance = match response {
-            Some(response) => match strategy.derive(&subscription.cursor_state, response) {
-                Ok(advance) => advance,
-                Err(error) => {
-                    return self.suspend(
-                        principal,
-                        &subscription.subscription_id,
-                        &format!("{RESPONSE_SHAPE_INVALID}: {error:?}"),
-                    )
-                }
-            },
-            // A completed read with no body records nothing but still clears the
-            // failure streak and stamps the success, keeping the current cursor.
-            None => CursorAdvance {
-                cursor_state: subscription.cursor_state.clone(),
-                events: Vec::new(),
-                items_examined: 0,
-                dropped: Vec::new(),
-                coverage_gap: None,
-            },
+        let mut advance = match advance {
+            Ok(advance) => advance,
+            Err(error) => {
+                return self.suspend(
+                    principal,
+                    &subscription.subscription_id,
+                    &format!("{RESPONSE_SHAPE_INVALID}: {error:?}"),
+                )
+            }
         };
         if let Some(reason) = coverage_gap {
             // An ascending drain leaves its unobserved tail at or after the

@@ -1,4 +1,5 @@
 mod liveness_tests;
+mod sorted_head_pagination;
 use super::*;
 
 #[test]
@@ -223,6 +224,7 @@ fn strategy_resolution_by_cursor_kind() {
         item_count_ceiling: None,
         item_kind: "issue".to_string(),
         pagination: None,
+        sorted_head_pagination: None,
         request_page_size_field: None,
         request_since_field: None,
         request_constants: Some(Default::default()),
@@ -258,6 +260,7 @@ fn ordered_shape() -> PollShape {
         item_count_ceiling: None,
         item_kind: "issue".to_string(),
         pagination: None,
+        sorted_head_pagination: None,
         request_page_size_field: None,
         request_since_field: None,
         request_constants: Some(Default::default()),
@@ -590,6 +593,7 @@ fn ordered_timestamp_honours_manifest_field_names() {
         item_count_ceiling: None,
         item_kind: "issue".to_string(),
         pagination: None,
+        sorted_head_pagination: None,
         request_page_size_field: None,
         request_since_field: Some("after".to_string()),
         request_constants: Some(Default::default()),
