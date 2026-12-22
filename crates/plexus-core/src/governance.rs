@@ -1057,6 +1057,8 @@ pub struct DispatchOutcome {
     /// Optional vendor retry delay in milliseconds, when the transport supplied one.
     pub retry_after_ms: Option<u64>,
     pub error_signal: Option<crate::manifest::ErrorSignal>,
+    /// See [`crate::transport::TransportResponse::rejected_query`].
+    pub(crate) rejected_query: Option<crate::transport::RejectedQuery>,
     pub outcome: TransportOutcome,
 }
 
@@ -1093,6 +1095,7 @@ impl DispatchOutcome {
         Self {
             retry_after_ms: None,
             error_signal: None,
+            rejected_query: None,
             reconciliation: None,
             reservation_id: reservation.reservation_id.clone(),
             transmission: TransmissionState::NotSent,
@@ -2784,6 +2787,7 @@ where
                     DispatchOutcome {
                         retry_after_ms: response.retry_after_ms,
                         error_signal: response.error_signal,
+                        rejected_query: response.rejected_query.clone(),
                         reconciliation: None,
                         reservation_id: reservation.reservation_id.clone(),
                         transmission: response.transmission,
@@ -2836,6 +2840,7 @@ where
         let dispatch = DispatchOutcome {
             retry_after_ms: response.retry_after_ms,
             error_signal: response.error_signal,
+            rejected_query: response.rejected_query.clone(),
             reconciliation,
             reservation_id: reservation.reservation_id.clone(),
             transmission: response.transmission,
@@ -2919,6 +2924,7 @@ where
                 saved_email_rule: None,
                 retry_after_ms: None,
                 error_signal: None,
+                rejected_query: None,
                 outcome: TransportOutcome::NotSent {
                     code: crate::scope::APPROVED_WAITING.into(),
                     message:

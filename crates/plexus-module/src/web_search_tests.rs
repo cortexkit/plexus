@@ -85,7 +85,7 @@ async fn code_lookup_guard_preserves_argument_validation() {
         .search(
             Principal::Direct,
             json!({
-                "query": "site:docs.rs tokio", "max_results": 0
+                "query": "site:docs.rs tokio", "max_results": 2.5
             }),
         )
         .await;
@@ -993,7 +993,7 @@ async fn a_bad_argument_is_refused_by_field_before_the_vendor() {
     let fixture = Fixture::new("invalid");
     for (arguments, field) in [
         (json!({"query": ""}), "query"),
-        (json!({"query": "q", "max_results": 21}), "max_results"),
+        (json!({"query": "q", "max_results": "21"}), "max_results"),
         (
             json!({"query": "q", "include_domains": ["https://docs.rs"]}),
             "include_domains",

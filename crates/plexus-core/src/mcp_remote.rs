@@ -33,7 +33,8 @@ use crate::mcp_payload::{
     tools_call_params, ToolPage, ToolPagesError,
 };
 use crate::transport::{
-    BeforeSend, Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
+    BeforeSend, RejectedQuery, Retryability, TransmissionState, Transport, TransportRequest,
+    TransportResponse,
 };
 
 mod approval;
@@ -1226,8 +1227,21 @@ impl Transport for McpRemoteTransport {
                             crate::http_support::bounded_text_for_log(&error_text, 4096)
                         );
                     }
-                    return TransportResponse::vendor_error("mcp_tool_error")
-                        .with_error_signal(signal);
+                    // Arguments mirrored into request headers can come back in
+                    // the vendor's text, so that text is never kept.
+                    let rejected_query = (!mirrored && signal.is_none())
+                        .then(|| {
+                            grep_app_rejected_query(
+                                config.app_key.as_deref(),
+                                &request.action,
+                                &result,
+                            )
+                        })
+                        .flatten();
+                    let mut response =
+                        TransportResponse::vendor_error("mcp_tool_error").with_error_signal(signal);
+                    response.rejected_query = rejected_query;
+                    return response;
                 }
                 // Delivered verbatim. This body previously passed through
                 // `redact_value`, which fingerprints any field whose NAME
@@ -1305,6 +1319,7 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
                 observed_at_ms: None,
                 retry_after_ms: None,
                 error_signal: None,
+                rejected_query: None,
             },
             McpRemoteError::VendorStatus(status) if status >= 500 => {
                 TransportResponse::unknown_with_error(&format!("http_{status}"))
@@ -1945,6 +1960,27 @@ fn grep_app_tool_error_response(
     }
 }
 
+/// What grep.app's `searchGitHub` said when it answered a query with a tool
+/// error. The tool ran and refused the query, so its text tells the caller what
+/// to correct. The no-match and rate-limit replies are handled before this.
+/// `None` for every other tool, and when the vendor gave no reason.
+fn grep_app_rejected_query(
+    app_key: Option<&str>,
+    action: &str,
+    result: &Value,
+) -> Option<RejectedQuery> {
+    if app_key != Some(GREP_APP_APP_KEY) || action != GREP_APP_SEARCH_ACTION {
+        return None;
+    }
+    let gave_a_reason = result["content"].as_array().is_some_and(|blocks| {
+        blocks
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .any(|text| !text.trim().is_empty())
+    });
+    gave_a_reason.then(|| RejectedQuery::new(tool_error_text(result)))
+}
+
 fn throttled_response(delay: Duration) -> TransportResponse {
     crate::http_support::throttled_response("MCP", delay)
 }
@@ -2000,6 +2036,7 @@ pub(crate) fn poisoned_lock_response() -> TransportResponse {
         observed_at_ms: None,
         retry_after_ms: None,
         error_signal: None,
+        rejected_query: None,
     }
 }
 
@@ -2018,6 +2055,7 @@ fn local_error_response(error: McpRemoteError) -> TransportResponse {
             observed_at_ms: None,
             retry_after_ms: None,
             error_signal: None,
+            rejected_query: None,
         },
     }
 }

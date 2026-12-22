@@ -64,7 +64,7 @@ impl CardWaitCancellation {
         }
     }
 
-    fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         *self.cancelled.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -144,8 +144,9 @@ pub(super) fn caller_key(audit: &CallAudit) -> String {
     .to_string()
 }
 
+/// The time source for waits inside a call that a CANCEL must end at once.
 #[derive(Default)]
-pub(super) struct WaitClock {
+pub(crate) struct WaitClock {
     #[cfg(any(test, feature = "test-support"))]
     simulated: Option<SimulatedClock>,
 }
@@ -157,7 +158,17 @@ struct SimulatedClock {
 }
 
 impl WaitClock {
-    pub(super) fn now(&self) -> Instant {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulated(
+        now: Arc<dyn Fn() -> Instant + Send + Sync>,
+        sleep: Arc<dyn Fn(Duration) + Send + Sync>,
+    ) -> Self {
+        Self {
+            simulated: Some(SimulatedClock { now, sleep }),
+        }
+    }
+
+    pub(crate) fn now(&self) -> Instant {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(simulated) = &self.simulated {
             return (simulated.now)();
@@ -165,7 +176,8 @@ impl WaitClock {
         Instant::now()
     }
 
-    fn sleep(&self, token: &CardWaitCancellation, duration: Duration) {
+    /// Wait for `duration`, or until `token` is cancelled.
+    pub(crate) fn sleep(&self, token: &CardWaitCancellation, duration: Duration) {
         if duration.is_zero() || token.is_cancelled() {
             return;
         }
@@ -184,7 +196,8 @@ fn wait_cutoff(deadline: Instant) -> Instant {
         .unwrap_or(deadline)
 }
 
-pub(super) fn dispatch_fits(deadline: Instant, now: Instant) -> bool {
+/// Whether a whole vendor attempt still fits before `deadline`.
+pub(crate) fn dispatch_fits(deadline: Instant, now: Instant) -> bool {
     deadline.saturating_duration_since(now) >= super::WEB_SEARCH_ATTEMPT_BOUND
 }
 
@@ -325,7 +338,7 @@ impl WebSearchService {
         now: Arc<dyn Fn() -> Instant + Send + Sync>,
         sleep: Arc<dyn Fn(Duration) + Send + Sync>,
     ) -> Self {
-        self.card_wait_clock.simulated = Some(SimulatedClock { now, sleep });
+        self.card_wait_clock = WaitClock::simulated(now, sleep);
         self
     }
 

@@ -97,6 +97,14 @@ pub(crate) enum SearchDenial {
 /// delay.
 pub(crate) const DEFAULT_VENDOR_RETRY_AFTER_MS: u64 = 30_000;
 
+/// A rate-limit message with the wait spelled out in whole seconds, rounded
+/// up, because a model may read only the sentence and not `retry_after_ms`.
+pub(crate) fn with_retry_delay(message: &str, retry_after_ms: u64) -> String {
+    let seconds = retry_after_ms.div_ceil(1_000).max(1);
+    let unit = if seconds == 1 { "second" } else { "seconds" };
+    format!("{message}; try again in {seconds} {unit}")
+}
+
 /// The one connection that backs a search for `caller`, with its catalog
 /// action. Candidates are resolved through `connection_for_invoke`, the same
 /// owner resolution the governance engine applies, so the connection checked

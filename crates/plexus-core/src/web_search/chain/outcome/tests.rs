@@ -11,6 +11,7 @@ fn dispatch(outcome: TransportOutcome, retry_after_ms: Option<u64>) -> DispatchO
         retryability: Retryability::Terminal,
         retry_after_ms,
         error_signal: None,
+        rejected_query: None,
         outcome,
     }
 }

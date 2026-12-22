@@ -264,7 +264,7 @@ fn refusals_name_their_code_and_what_to_do() {
 #[test]
 fn code_lookup_refusal_renders_the_source_search_alternatives() {
     assert_eq!(
-        rendered(plexus_core::web_search::WebSearchRefusal::CodeLookup.to_wire()),
+        rendered(plexus_core::web_search::WebSearchRefusal::CodeLookup { next_step: None }.to_wire()),
         "web_search was refused (web_search_code_lookup): web_search doesn't look up source code. For public repositories use github_code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git."
     );
 }

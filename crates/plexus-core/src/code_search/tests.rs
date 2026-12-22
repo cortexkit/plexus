@@ -398,7 +398,7 @@ fn vendor_throttle_uses_retry_after_field_not_message_text_and_audits_reason() {
             refusal.to_wire(),
             json!({"error": {
                 "code": "rate_limited",
-                "message": "code search rate limit reached; retry after retry_after_ms",
+                "message": format!("code search rate limit reached; try again in {} seconds", expected_retry_after_ms / 1_000),
                 "retry_after_ms": expected_retry_after_ms
             }})
         );
@@ -710,4 +710,407 @@ fn embedded_credential_spans_are_redacted_in_search_audit() {
     let requests = f.transport.requests();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].args["query"].as_str() == Some(query.as_str()));
+}
+
+#[test]
+fn a_result_count_limits_the_files_shown_and_says_more_were_found() {
+    let f = Fixture::new();
+    f.grant("direct");
+    for (asked, shown, cut) in [(3, 3, true), (10, 10, false), (100, 10, false)] {
+        let response = f
+            .service
+            .search_scoped(
+                &f.engine,
+                "direct",
+                json!({"query": "with_capacity", "max_results": asked})
+                    .as_object()
+                    .unwrap(),
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(response.matches.len(), shown, "asked for {asked}");
+        assert_eq!(response.truncated, cut, "asked for {asked}");
+        assert_eq!(reply::render(&response).contains("Results truncated."), cut);
+    }
+    assert!(f.transport.requests()[0].args.get("max_results").is_none());
+}
+
+/// What the vendor's tool says about a query reaches the caller, as one short
+/// line. A failure of any other kind keeps the fixed message.
+#[test]
+fn a_query_the_vendor_rejects_is_refused_with_its_reason() {
+    let f = Fixture::new();
+    f.grant("direct");
+    let refused = |text: &str| {
+        f.transport.set_response(MockResponse::QueryRejected {
+            text: text.to_owned(),
+        });
+        f.search("direct", None).unwrap_err().to_wire()
+    };
+    assert_eq!(
+        refused("Error executing query: invalid repeat count: `{1,410}`"),
+        json!({"error": {
+            "code": "invalid_query",
+            "field": "query",
+            "message": "The code search service rejected this query: Error executing query: invalid repeat count: `{1,410}`"
+        }})
+    );
+    let token = format!("ghp_{}", "a".repeat(36));
+    let long = refused(&format!(
+        "bad\r\n\tpattern\u{1b}[31m {token} {}",
+        "é".repeat(400)
+    ));
+    let quoted = long["error"]["message"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("The code search service rejected this query: ")
+        .unwrap();
+    assert!(
+        quoted.starts_with("bad pattern [31m [redacted] é"),
+        "{quoted}"
+    );
+    assert_eq!(quoted.chars().count(), 300);
+    assert!(!quoted.contains(char::is_control));
+    let nothing_left = refused("\u{0}\n");
+    assert_eq!(nothing_left["error"]["code"], "backend_unavailable");
+    let db = rusqlite::Connection::open(f.path.path()).unwrap();
+    let row: (String, String, String) = db
+        .query_row(
+            "SELECT decision, outcome, reason_code FROM audit_journal WHERE gate = 'code_search' ORDER BY journal_id LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        row,
+        ("allow".into(), "failed".into(), "invalid_query".into())
+    );
+}
+
+/// A clock that only waits move, and the total time waited on it.
+struct ManualWait {
+    start: Instant,
+    waited_ms: Arc<std::sync::atomic::AtomicU64>,
+}
+
+impl ManualWait {
+    fn install(f: &mut Fixture) -> Self {
+        let wait = Self {
+            start: Instant::now(),
+            waited_ms: Arc::default(),
+        };
+        let (start, read, add) = (wait.start, wait.waited_ms.clone(), wait.waited_ms.clone());
+        f.service = CodeSearchService::with_clock(Arc::new(|| 1_790_000_000_000))
+            .with_wait_clock_for_test(
+                Arc::new(move || {
+                    start + Duration::from_millis(read.load(std::sync::atomic::Ordering::SeqCst))
+                }),
+                Arc::new(move |delay| {
+                    add.fetch_add(
+                        delay.as_millis() as u64,
+                        std::sync::atomic::Ordering::SeqCst,
+                    );
+                }),
+            );
+        wait
+    }
+
+    fn waited_ms(&self) -> u64 {
+        self.waited_ms.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn throttled(retry_after_ms: u64) -> MockResponse {
+    MockResponse::Throttled {
+        retry_after_ms: Some(retry_after_ms),
+        message: "slow down".into(),
+    }
+}
+
+fn waiting_call<'a>(
+    scope: Option<&'a CallScope>,
+    deadline: Instant,
+    cancellation: Option<Arc<CardWaitCancellation>>,
+) -> CodeSearchCall<'a> {
+    CodeSearchCall {
+        principal: "direct",
+        scope,
+        relay_origin: None,
+        federated: None,
+        federated_wait: None,
+        throttle_wait: Some(ThrottleWait {
+            deadline,
+            cancellation,
+        }),
+    }
+}
+
+/// One search that waited out a vendor rate limit writes one search row, for
+/// its last attempt; each attempt keeps its own dispatch row.
+#[test]
+fn a_short_vendor_rate_limit_is_waited_out_once() {
+    let query = json!({"query": "with_capacity"});
+    let success = MockResponse::Success(reply::tests::captured_reply());
+    for (second, code, outcome) in [
+        (success, "code_search_dispatched", "completed"),
+        (throttled(7_001), "rate_limited", "failed"),
+    ] {
+        let mut f = Fixture::new();
+        f.grant("direct");
+        let wait = ManualWait::install(&mut f);
+        f.transport
+            .set_response_sequence_for_method(ACTION, "", vec![throttled(30_000), second]);
+        let result = f.service.search_call(
+            &f.engine,
+            query.as_object().unwrap(),
+            waiting_call(None, wait.start + Duration::from_secs(110), None),
+        );
+        if code == "rate_limited" {
+            let error = &result.unwrap_err().to_wire()["error"];
+            assert_eq!(error["code"], "rate_limited");
+            assert_eq!(error["retry_after_ms"], 7_001);
+            assert_eq!(
+                error["message"],
+                "code search rate limit reached; try again in 8 seconds"
+            );
+        } else {
+            assert_eq!(result.unwrap().matches.len(), 10);
+        }
+        assert_eq!(wait.waited_ms(), 30_000, "one wait, however the retry ends");
+        let requests = f.transport.requests();
+        assert_eq!(requests.len(), 2);
+        let db = rusqlite::Connection::open(f.path.path()).unwrap();
+        let rows = |gate: &str| -> Vec<(Option<String>, String, String)> {
+            db.prepare("SELECT request_id, reason_code, outcome FROM audit_journal WHERE gate = ?1 ORDER BY journal_id")
+                .unwrap()
+                .query_map([gate], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        assert_eq!(
+            rows("code_search"),
+            [(
+                Some(requests[1].request_id.clone()),
+                code.to_owned(),
+                outcome.to_owned()
+            )]
+        );
+        let dispatches = rows("dispatch");
+        assert_eq!(dispatches.len(), 2);
+        for ((request_id, ..), request) in dispatches.iter().zip(&requests) {
+            assert_eq!(request_id.as_ref(), Some(&request.request_id));
+        }
+    }
+}
+
+#[test]
+fn a_vendor_rate_limit_is_refused_at_once_when_the_call_cannot_wait() {
+    let mut flow = CallScope {
+        owner: "direct".into(),
+        scope_ref: "flow-1".into(),
+        scope_epoch: 1,
+        kind: Some("worker".into()),
+        parent: None,
+        parent_state: None,
+        agent_id: None,
+        flow_id: Some("flow-1".into()),
+        delegates: true,
+        owner_authorized: true,
+    };
+    let query = json!({"query": "with_capacity"});
+    for case in ["flow", "long", "deadline", "own limit", "control"] {
+        let mut f = Fixture::new();
+        f.grant("direct");
+        let wait = ManualWait::install(&mut f);
+        let mut budget = Duration::from_secs(110);
+        let mut delay = 30_000;
+        flow.flow_id = (case == "flow").then(|| "flow-1".into());
+        match case {
+            "long" => delay = 30_001,
+            "deadline" => budget = Duration::from_secs(90),
+            "own limit" => {
+                f.store
+                    .set_web_search_limits(
+                        BACKEND,
+                        WebSearchLimits {
+                            per_caller_per_minute: 1,
+                            per_backend_per_minute: 10,
+                        },
+                    )
+                    .unwrap();
+                f.search("direct", None).unwrap();
+            }
+            _ => {}
+        }
+        f.transport.set_response(throttled(delay));
+        let sent_before = f.transport.requests().len();
+        let refusal = f
+            .service
+            .search_call(
+                &f.engine,
+                query.as_object().unwrap(),
+                waiting_call(Some(&flow), wait.start + budget, None),
+            )
+            .unwrap_err();
+        assert_eq!(refusal.code, "rate_limited", "{case}");
+        let (waited, sent) = match case {
+            "control" => (30_000, 2),
+            "own limit" => (0, 0),
+            _ => (0, 1),
+        };
+        assert_eq!(wait.waited_ms(), waited, "{case}");
+        assert_eq!(f.transport.requests().len() - sent_before, sent, "{case}");
+    }
+}
+
+/// The wait runs on the real clock here, so only the cancellation can end it
+/// before its 30 seconds are over.
+#[test]
+fn a_cancelled_call_stops_waiting_for_the_rate_limit() {
+    struct WaitStarted(std::sync::Mutex<std::sync::mpsc::Sender<()>>);
+    impl crate::governance::ConsentWaitHook for WaitStarted {
+        fn before_wait(&self) {
+            self.0.lock().unwrap().send(()).unwrap();
+        }
+        fn after_wait(&self) {}
+    }
+    let mut f = Fixture::new();
+    f.grant("direct");
+    f.transport.set_response(throttled(30_000));
+    let (started, waiting) = std::sync::mpsc::channel();
+    f.engine = f
+        .engine
+        .with_consent_wait_hook(Arc::new(WaitStarted(std::sync::Mutex::new(started))));
+    let token = Arc::new(CardWaitCancellation::default());
+    let canceller = token.clone();
+    let cancel = std::thread::spawn(move || {
+        waiting
+            .recv_timeout(crate::bounded::HANG_GUARD)
+            .expect("the search waits");
+        canceller.cancel();
+    });
+    let query = json!({"query": "with_capacity"});
+    let began = Instant::now();
+    let refusal = f
+        .service
+        .search_call(
+            &f.engine,
+            query.as_object().unwrap(),
+            waiting_call(None, began + Duration::from_secs(110), Some(token)),
+        )
+        .unwrap_err();
+    assert!(
+        began.elapsed() < Duration::from_secs(30),
+        "the cancellation must end the wait"
+    );
+    cancel.join().unwrap();
+    assert_eq!(refusal.code, "rate_limited");
+    assert_eq!(
+        f.transport.requests().len(),
+        1,
+        "a cancelled search is not sent again"
+    );
+}
+
+/// The real MCP transport against a local vendor: while one search waits, its
+/// connection is free for another caller, who meets the same rate limit
+/// without a request and is answered at once. The waiting search then goes
+/// through, and a query the vendor's tool rejects comes back with its reason.
+#[test]
+fn a_waiting_search_leaves_its_connection_to_other_callers() {
+    use crate::http_support::TransportClock;
+    use crate::mcp_remote::{McpRemoteConfig, McpRemoteTransport};
+    use crate::transport::{TransmissionState, TransportRequest};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = calls.clone();
+    let vendor = crate::test_http::KeepAliveServer::start(Duration::from_secs(5), move |wire| {
+        let rpc: Value = serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+        let (status, body) = match rpc["method"].as_str().unwrap() {
+            "server/discover" => ("400 Bad Request", String::new()),
+            "notifications/initialized" => ("202 Accepted", String::new()),
+            "initialize" => (
+                "200 OK",
+                json!({"jsonrpc": "2.0", "id": rpc["id"], "result": {}}).to_string(),
+            ),
+            _ => {
+                let error = |text: &str| json!({"isError": true, "content": [{"type": "text", "text": text}]});
+                let result = match seen.fetch_add(1, Ordering::SeqCst) {
+                    0 => error(
+                        include_str!("../../tests/fixtures/grep_app/rate_limit_tool_error.txt")
+                            .trim(),
+                    ),
+                    1 => reply::tests::captured_reply(),
+                    _ => error("invalid repeat count: `{1,410}`"),
+                };
+                (
+                    "200 OK",
+                    json!({"jsonrpc": "2.0", "id": rpc["id"], "result": result}).to_string(),
+                )
+            }
+        };
+        format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+    });
+    let clock = TransportClock::manual();
+    let transport = Arc::new(McpRemoteTransport::default().with_clock(clock.clone()));
+    transport.register_config(
+        "grep",
+        McpRemoteConfig::new(format!("http://{}/mcp", vendor.address())).with_app_key(BACKEND),
+    );
+    let f = Fixture::new();
+    f.grant("direct");
+    let engine = GovernanceEngine::new(
+        f.store.clone(),
+        Arc::new(StubCredentialSource::default()),
+        transport.clone(),
+    );
+    let others = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (now, sleep, answers) = (clock.clone(), clock.clone(), others.clone());
+    let service = CodeSearchService::default().with_wait_clock_for_test(
+        Arc::new(move || now.now()),
+        Arc::new(move |delay| {
+            let other = Transport::dispatch(
+                transport.as_ref(),
+                TransportRequest {
+                    request_id: "other".into(),
+                    connection_id: "grep".into(),
+                    action: ACTION.into(),
+                    args: json!({"query": "x"}),
+                    input_schema: None,
+                    credential_fingerprint: String::new(),
+                    consent: Default::default(),
+                    vendor_approval: Default::default(),
+                },
+                &crate::credentials::ResolvedCredential::anonymous(),
+            );
+            answers
+                .lock()
+                .unwrap()
+                .push((other.transmission, other.error_code));
+            sleep.sleep(delay);
+        }),
+    );
+    let search = || {
+        service.search_call(
+            &engine,
+            json!({"query": "with_capacity"}).as_object().unwrap(),
+            waiting_call(None, clock.now() + Duration::from_secs(110), None),
+        )
+    };
+    assert_eq!(search().unwrap().matches.len(), 10);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        *others.lock().unwrap(),
+        [(TransmissionState::NotSent, Some("throttled".to_owned()))]
+    );
+    assert_eq!(
+        search().unwrap_err().to_wire()["error"]["message"],
+        "The code search service rejected this query: invalid repeat count: `{1,410}`"
+    );
 }

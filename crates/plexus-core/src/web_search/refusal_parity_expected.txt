@@ -50,17 +50,17 @@ connection_unusable_ask_first Web reply | {"error":{"code":"web_search_unavailab
 connection_unusable_ask_first Web audit | direct | direct | - | - | - | - | - | deny | web_search_unavailable | not_sent | {"served_by":null,"skipped":[{"provider":"exa","reason":"connection_unusable"}]} | pub fn with_capacity | - | - | -
 connection_unusable_ask_first Code reply | {"error":{"code":"backend_unavailable","message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
 connection_unusable_ask_first Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | deny | backend_unavailable | not_sent | {} | pub fn with_capacity | - | - | -
-rate_limited Web reply | {"error":{"code":"rate_limited","message":"web search rate limit reached; retry after retry_after_ms","retry_after_ms":60000}}
+rate_limited Web reply | {"error":{"code":"rate_limited","message":"web search rate limit reached; try again in 60 seconds","retry_after_ms":60000}}
 rate_limited Web audit | direct | direct | - | - | - | - | - | deny | rate_limited | not_sent | {"served_by":null,"skipped":[{"provider":"exa","reason":"rate_limited"}]} | pub fn with_capacity | - | - | -
-rate_limited Code reply | {"error":{"code":"rate_limited","message":"code search rate limit reached; retry after retry_after_ms","retry_after_ms":60000}}
+rate_limited Code reply | {"error":{"code":"rate_limited","message":"code search rate limit reached; try again in 60 seconds","retry_after_ms":60000}}
 rate_limited Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | deny | rate_limited | not_sent | {} | pub fn with_capacity | - | - | -
 vendor_throttled Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"throttled"}],"message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
 vendor_throttled Web audit | direct | direct | exa | exa_rest | search | read | S1 | allow | web_search_unavailable | failed | {"served_by":null,"skipped":[{"provider":"exa","reason":"throttled"}]} | pub fn with_capacity | - | - | request_id
-vendor_throttled Code reply | {"error":{"code":"rate_limited","message":"code search rate limit reached; retry after retry_after_ms","retry_after_ms":12000}}
+vendor_throttled Code reply | {"error":{"code":"rate_limited","message":"code search rate limit reached; try again in 12 seconds","retry_after_ms":12000}}
 vendor_throttled Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | allow | rate_limited | failed | {} | pub fn with_capacity | - | - | request_id
 vendor_throttled_no_delay Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"throttled"}],"message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
 vendor_throttled_no_delay Web audit | direct | direct | exa | exa_rest | search | read | S1 | allow | web_search_unavailable | failed | {"served_by":null,"skipped":[{"provider":"exa","reason":"throttled"}]} | pub fn with_capacity | - | - | request_id
-vendor_throttled_no_delay Code reply | {"error":{"code":"rate_limited","message":"code search rate limit reached; retry after retry_after_ms","retry_after_ms":30000}}
+vendor_throttled_no_delay Code reply | {"error":{"code":"rate_limited","message":"code search rate limit reached; try again in 30 seconds","retry_after_ms":30000}}
 vendor_throttled_no_delay Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | allow | rate_limited | failed | {} | pub fn with_capacity | - | - | request_id
 vendor_failed Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"unavailable"}],"message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
 vendor_failed Web audit | direct | direct | exa | exa_rest | search | read | S1 | allow | web_search_unavailable | failed | {"served_by":null,"skipped":[{"provider":"exa","reason":"unavailable"}]} | pub fn with_capacity | - | - | request_id

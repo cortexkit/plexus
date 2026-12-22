@@ -349,3 +349,61 @@ fn synthetic_corpus_classification_matches_explicit_decisions() {
     );
     println!("synthetic corpus: {} rows; {counts:?}", rows.len());
 }
+
+#[test]
+fn a_repository_filter_names_the_next_call() {
+    let call = |query: &str, repo: &str| {
+        Some(format!(
+            "Call github_code_search with {}",
+            json!({"query": query, "repo": repo})
+        ))
+    };
+    for (query, expected) in [
+        (
+            r#"site:github.com/openai/codex "DEFAULT_STREAM_IDLE_TIMEOUT_MS" "second""#,
+            Some(
+                r#"Call github_code_search with {"query":"DEFAULT_STREAM_IDLE_TIMEOUT_MS","repo":"openai/codex"}"#
+                    .to_owned(),
+            ),
+        ),
+        (
+            r#""fn main" SITE:https://www.github.com/a/b/blob/main/lib.rs?plain=1"#,
+            call("fn main", "a/b"),
+        ),
+        (
+            "\"\" \"path\\to\n\u{1}x\" site:github.com/a/b/tree/main",
+            call("path\\to\n\u{1}x", "a/b"),
+        ),
+        (
+            "site:github.com/a/b/ how to install",
+            Some("For its issues, pull requests or README, use gh.".to_owned()),
+        ),
+        // The closing quote is missing, so nothing was quoted.
+        (
+            "site:github.com/a/b \"half",
+            Some("For its issues, pull requests or README, use gh.".to_owned()),
+        ),
+        ("site:github.com/a/b/blob/main/lib.rs", None),
+        (r#"site:github.com/a "phrase""#, None),
+        (r#"site:github.com/a/b/issues "phrase""#, None),
+        (r#"https://github.com/a/b "phrase""#, None),
+        (r#"site:docs.rs/tokio "phrase""#, None),
+        (r#""site:github.com/a/b" "phrase""#, None),
+        ("site:github.com/a/b\u{202e} \"phrase\"", None),
+    ] {
+        assert_eq!(super::next_step(query), expected, "{query}");
+    }
+}
+
+/// Text that is redacted when the query is stored is not said back either.
+#[test]
+fn a_secret_is_never_repeated_in_the_next_call() {
+    let token = format!("ghp_{}", "a".repeat(36));
+    for query in [
+        format!("site:github.com/a/b \"{token}\""),
+        format!("site:github.com/a/b \"leaked token={token} here\""),
+        format!("site:github.com/a/{token} \"phrase\""),
+    ] {
+        assert_eq!(super::next_step(&query), None, "{query}");
+    }
+}

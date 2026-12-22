@@ -5,6 +5,7 @@ pub mod query;
 pub mod reply;
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
@@ -16,6 +17,7 @@ use crate::storage::RelayOrigin;
 use crate::transport::Transport;
 use crate::web_search::facade::{self, SearchDenial, SearchTarget, SearchTool};
 use crate::web_search::limiter::{default_limits, CallerKey, RateLimiter};
+use crate::web_search::{dispatch_fits, CardWaitCancellation, WaitClock};
 
 pub use query::CodeSearchQuery;
 pub use reply::CodeSearchResponse;
@@ -24,6 +26,13 @@ pub const BACKEND: &str = "grep_app";
 pub const ACTION: &str = "searchGitHub";
 pub const TOOL_NAME: &str = "github_code_search";
 pub(crate) const DISPLAY_LABEL: &str = "GitHub code search";
+
+/// The longest vendor rate limit a search waits out inside the call. A longer
+/// one is handed to the caller to retry.
+const MAX_THROTTLE_WAIT: Duration = Duration::from_secs(30);
+
+/// Most characters of the vendor's own text a refusal quotes.
+const MAX_VENDOR_QUOTE_CHARS: usize = 300;
 
 const TARGET: SearchTarget = SearchTarget {
     tool: SearchTool::Code,
@@ -83,6 +92,8 @@ pub struct CodeSearchRefusal {
     governance: Option<Box<crate::governance::Denial>>,
     code: RefusalCode,
     field: Option<String>,
+    /// Said instead of the code's fixed sentence.
+    message: Option<String>,
     retry_after_ms: Option<u64>,
     /// Boxed: the typed refusal is large and rarely present.
     grant: Option<Box<GrantRefusal>>,
@@ -94,6 +105,7 @@ impl CodeSearchRefusal {
             governance: None,
             code,
             field: None,
+            message: None,
             retry_after_ms: None,
             grant: None,
         }
@@ -110,6 +122,34 @@ impl CodeSearchRefusal {
             ..Self::new(RefusalCode::InvalidQuery)
         }
     }
+
+    /// The vendor ran the search tool and rejected the query. Its reason is
+    /// the only thing that tells the caller what to correct, so quote it as one
+    /// short line. It is still vendor text, so a credential in it is removed.
+    /// `None` when nothing readable is left to quote.
+    fn rejected_by_vendor(reason: &str) -> Option<Self> {
+        let (reason, _) = crate::secret_input::redact_secret_shaped_words(reason);
+        let reason = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+        let reason = crate::text::bounded_label(&reason, MAX_VENDOR_QUOTE_CHARS)?;
+        Some(Self {
+            message: Some(format!(
+                "The code search service rejected this query: {reason}"
+            )),
+            ..Self::invalid("query")
+        })
+    }
+
+    fn rate_limited(retry_after_ms: u64) -> Self {
+        Self {
+            message: Some(facade::with_retry_delay(
+                "code search rate limit reached",
+                retry_after_ms,
+            )),
+            retry_after_ms: Some(retry_after_ms),
+            ..Self::new(RefusalCode::RateLimited)
+        }
+    }
+
     pub fn to_wire(&self) -> Value {
         if let Some(denial) = &self.governance {
             return crate::web_search::federated::denial_wire(denial);
@@ -123,7 +163,7 @@ impl CodeSearchRefusal {
                 "a policy blocks code search on the granted backend; an operator must change that policy"
             }
             RefusalCode::RateLimited => {
-                "code search rate limit reached; retry after retry_after_ms"
+                "code search rate limit reached"
             }
             RefusalCode::InvalidQuery => "a code search argument is invalid; see field",
             RefusalCode::BackendAmbiguous => {
@@ -138,6 +178,7 @@ impl CodeSearchRefusal {
             }
             RefusalCode::BackendUnavailable => crate::transport::OPERATOR_DIAGNOSTIC_MESSAGE,
         };
+        let message = self.message.as_deref().unwrap_or(message);
         let mut error = json!({"code": self.code.as_str(), "message": message});
         if let Some(field) = &self.field {
             error["field"] = json!(field);
@@ -163,9 +204,31 @@ impl CodeSearchRefusal {
     }
 }
 
+/// How long a search may wait for a vendor rate limit to end, from the
+/// admitted request, never from tool arguments.
+pub struct ThrottleWait {
+    /// When the caller must have its reply.
+    pub deadline: Instant,
+    /// Ends the wait at once when the caller cancels.
+    pub cancellation: Option<Arc<CardWaitCancellation>>,
+}
+
+/// Facts about one call from the admitted route, never from tool arguments.
+pub struct CodeSearchCall<'a> {
+    pub principal: &'a str,
+    pub scope: Option<&'a CallScope>,
+    pub relay_origin: Option<&'a RelayOrigin>,
+    pub federated: Option<&'a crate::federated::FederatedCaller>,
+    /// The federated route's `held-reply/v1` declaration and reply deadline.
+    pub federated_wait: Option<(bool, Instant)>,
+    /// `None` refuses a vendor rate limit at once.
+    pub throttle_wait: Option<ThrottleWait>,
+}
+
 pub struct CodeSearchService {
     limiter: RateLimiter,
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    wait_clock: WaitClock,
 }
 
 impl Default for CodeSearchService {
@@ -179,7 +242,19 @@ impl CodeSearchService {
         Self {
             limiter: RateLimiter::default(),
             clock,
+            wait_clock: WaitClock::default(),
         }
+    }
+
+    /// Run waits for a vendor rate limit on a test's own clock.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_wait_clock_for_test(
+        mut self,
+        now: Arc<dyn Fn() -> Instant + Send + Sync>,
+        sleep: Arc<dyn Fn(Duration) + Send + Sync>,
+    ) -> Self {
+        self.wait_clock = WaitClock::simulated(now, sleep);
+        self
     }
 
     pub fn search_scoped<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
@@ -190,7 +265,18 @@ impl CodeSearchService {
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
     ) -> Result<CodeSearchResponse, CodeSearchRefusal> {
-        self.search_with_authority(engine, caller, arguments, scope, relay_origin, None)
+        self.search_call(
+            engine,
+            arguments,
+            CodeSearchCall {
+                principal: caller,
+                scope,
+                relay_origin,
+                federated: None,
+                federated_wait: None,
+                throttle_wait: None,
+            },
+        )
     }
 
     pub fn search_federated<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
@@ -214,35 +300,51 @@ impl CodeSearchService {
         arguments: &Map<String, Value>,
         scope: Option<&CallScope>,
         relay_origin: Option<&RelayOrigin>,
-        wait: Option<(bool, std::time::Instant)>,
+        wait: Option<(bool, Instant)>,
     ) -> Result<CodeSearchResponse, CodeSearchRefusal> {
-        let mut authority = crate::web_search::federated::SearchAuthorization::new(
-            caller,
-            SearchTool::Code,
-            arguments,
-        )
-        .map_err(CodeSearchRefusal::governance)?;
-        authority.wait = wait;
-        self.search_with_authority(
+        self.search_call(
             engine,
-            "reserved:callosum",
             arguments,
-            scope,
-            relay_origin,
-            Some(authority),
+            CodeSearchCall {
+                principal: "reserved:callosum",
+                scope,
+                relay_origin,
+                federated: Some(caller),
+                federated_wait: wait,
+                throttle_wait: None,
+            },
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn search_with_authority<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
+    /// Run one search with everything the admitted route says about the call.
+    pub fn search_call<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         &self,
         engine: &GovernanceEngine<C, T>,
-        caller: &str,
         arguments: &Map<String, Value>,
-        scope: Option<&CallScope>,
-        relay_origin: Option<&RelayOrigin>,
-        mut authority: Option<crate::web_search::federated::SearchAuthorization>,
+        call: CodeSearchCall<'_>,
     ) -> Result<CodeSearchResponse, CodeSearchRefusal> {
+        let CodeSearchCall {
+            principal: caller,
+            scope,
+            relay_origin,
+            federated,
+            federated_wait,
+            throttle_wait,
+        } = call;
+        let mut authority = federated
+            .map(|caller| {
+                crate::web_search::federated::SearchAuthorization::new(
+                    caller,
+                    SearchTool::Code,
+                    arguments,
+                )
+                .map(|mut authority| {
+                    authority.wait = federated_wait;
+                    authority
+                })
+                .map_err(CodeSearchRefusal::governance)
+            })
+            .transpose()?;
         let mut audit = facade::SearchAudit::new(
             SearchTool::Code,
             caller,
@@ -261,6 +363,13 @@ impl CodeSearchService {
             let agent = resolve_call_agent(scope);
             let now = (self.clock)();
             let is_flow = scope.is_some_and(|scope| scope.flow_id.is_some());
+            // Automations stops waiting for a flow's call after 30 seconds, and
+            // a paired computer that did not declare held replies may also stop
+            // early, so neither is made to wait.
+            let mut throttle_wait = throttle_wait.filter(|_| {
+                !is_flow
+                    && (federated.is_none() || federated_wait.is_some_and(|(declared, _)| declared))
+            });
             // Find the granted connection first: the rate buckets are shared
             // (the global grep.app bucket serves every caller), so a caller
             // with no grant must be refused before it can spend from them.
@@ -344,10 +453,7 @@ impl CodeSearchService {
                     limits,
                     now,
                 )
-                .map_err(|retry_after_ms| CodeSearchRefusal {
-                    retry_after_ms: Some(retry_after_ms),
-                    ..CodeSearchRefusal::new(RefusalCode::RateLimited)
-                })?;
+                .map_err(CodeSearchRefusal::rate_limited)?;
             if let Some(authority) = authority.as_mut() {
                 engine
                     .consume_federated_search(authority)
@@ -371,29 +477,53 @@ impl CodeSearchService {
             if let Some(origin) = relay_origin {
                 request = request.with_relay_origin(origin.clone());
             }
-            let reservation = engine
-                .authorize(if let Some(authority) = &authority {
-                    authority.bind(federated_request.unwrap_or(request))
-                } else {
-                    request
-                })
-                .map_err(|denial| {
+            let request = if let Some(authority) = &authority {
+                authority.bind(federated_request.unwrap_or(request))
+            } else {
+                request
+            };
+            // At most two attempts: the second follows a rate limit that was
+            // waited out. Each is authorized afresh, since access can end during
+            // the wait, and leaves its own engine rows. The search's one row
+            // describes the last attempt, as a web search's does when it moves
+            // on to another provider.
+            let body = loop {
+                let reservation = engine.authorize(request.clone()).map_err(|denial| {
                     if authority.is_some() {
                         return CodeSearchRefusal::governance(denial);
                     }
                     refusal_from(facade::denial_for(&denial, grant_target(caller)))
                 })?;
-            audit.request_id = Some(reservation.request_id.clone());
-            let dispatched = engine.revalidate_and_dispatch(&reservation);
-            audit.transmission = Some(dispatched.transmission);
-            let body = facade::vendor_body(
-                SearchTool::Code,
-                BACKEND,
-                &connection.connection_id,
-                &dispatched,
-            )
-            .map_err(refusal_from)?;
-            reply::parse_reply(&body).map_err(|error| {
+                audit.request_id = Some(reservation.request_id.clone());
+                let dispatched = engine.revalidate_and_dispatch(&reservation);
+                audit.transmission = Some(dispatched.transmission);
+                if let Some(refusal) = dispatched.rejected_query.as_ref().and_then(|rejected| {
+                    CodeSearchRefusal::rejected_by_vendor(rejected.vendor_text())
+                }) {
+                    return Err(refusal);
+                }
+                match facade::vendor_body(
+                    SearchTool::Code,
+                    BACKEND,
+                    &connection.connection_id,
+                    &dispatched,
+                ) {
+                    Ok(body) => break body,
+                    Err(SearchDenial::Throttled { retry_after_ms })
+                        if throttle_wait.take().is_some_and(|wait| {
+                            self.wait_out_throttle(
+                                engine,
+                                &wait,
+                                Duration::from_millis(retry_after_ms),
+                            )
+                        }) =>
+                    {
+                        audit.new_attempt();
+                    }
+                    Err(denial) => return Err(refusal_from(denial)),
+                }
+            };
+            reply::parse_reply_within(&body, query.match_limit()).map_err(|error| {
                 eprintln!(warn governance: "{TOOL_NAME} reply unreadable: {error}");
                 unavailable()
             })
@@ -422,6 +552,28 @@ impl CodeSearchService {
         );
         outcome
     }
+
+    /// Wait for a vendor rate limit to end, and say whether to try again.
+    ///
+    /// No lock is held here: the transport released the connection when the
+    /// attempt ended, so other searches still reach it and other connections
+    /// are unaffected. The call's work slot is given back during the wait, as
+    /// it is while a person answers a consent card.
+    fn wait_out_throttle<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
+        &self,
+        engine: &GovernanceEngine<C, T>,
+        wait: &ThrottleWait,
+        delay: Duration,
+    ) -> bool {
+        let fits = |start: Instant| dispatch_fits(wait.deadline, start);
+        if delay > MAX_THROTTLE_WAIT || !fits(self.wait_clock.now() + delay) {
+            return false;
+        }
+        let token = wait.cancellation.clone().unwrap_or_default();
+        engine.park_for_consent(|| self.wait_clock.sleep(&token, delay));
+        // Getting a work slot back can also take time.
+        !token.is_cancelled() && fits(self.wait_clock.now())
+    }
 }
 
 fn unavailable() -> CodeSearchRefusal {
@@ -448,10 +600,9 @@ fn refusal_from(denial: SearchDenial) -> CodeSearchRefusal {
         SearchDenial::Ambiguous => CodeSearchRefusal::new(RefusalCode::BackendAmbiguous),
         SearchDenial::AskFirst => CodeSearchRefusal::new(RefusalCode::AskFirst),
         SearchDenial::Quarantined => CodeSearchRefusal::new(RefusalCode::BackendQuarantined),
-        SearchDenial::Throttled { retry_after_ms } => CodeSearchRefusal {
-            retry_after_ms: Some(retry_after_ms),
-            ..CodeSearchRefusal::new(RefusalCode::RateLimited)
-        },
+        SearchDenial::Throttled { retry_after_ms } => {
+            CodeSearchRefusal::rate_limited(retry_after_ms)
+        }
         SearchDenial::ConsentUnavailable { .. } => {
             CodeSearchRefusal::new(RefusalCode::ConsentUnavailable)
         }

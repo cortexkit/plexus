@@ -503,7 +503,7 @@ fn validation_and_code_lookup_precede_all_provider_work() {
                 .as_object()
                 .unwrap()
         ),
-        Err(WebSearchRefusal::CodeLookup)
+        Err(WebSearchRefusal::CodeLookup { next_step: None })
     );
     assert_eq!(count.load(Ordering::SeqCst), 0);
     assert!(transport.requests().is_empty());

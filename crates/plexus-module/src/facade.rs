@@ -1324,24 +1324,21 @@ fn facade_tool_reply_inner(
             })
         }
         (manifest::CODE_SEARCH_TOOL, _) => blocking_section(|| {
-            let outcome = if let Some(caller) = &federated_caller {
-                state.runtime.code_search.search_federated_held(
-                    &state.runtime.engine,
-                    caller,
-                    arguments,
-                    route_scope.as_ref(),
-                    relay_origin.as_ref(),
-                    Some((federated_held_reply, held_deadline)),
-                )
-            } else {
-                state.runtime.code_search.search_scoped(
-                    &state.runtime.engine,
-                    &principal_key,
-                    arguments,
-                    route_scope.as_ref(),
-                    relay_origin.as_ref(),
-                )
-            };
+            let outcome = state.runtime.code_search.search_call(
+                &state.runtime.engine,
+                arguments,
+                plexus_core::code_search::CodeSearchCall {
+                    principal: &principal_key,
+                    scope: route_scope.as_ref(),
+                    relay_origin: relay_origin.as_ref(),
+                    federated: federated_caller.as_ref(),
+                    federated_wait: Some((federated_held_reply, held_deadline)),
+                    throttle_wait: Some(plexus_core::code_search::ThrottleWait {
+                        deadline: held_deadline,
+                        cancellation: budget.cancel.clone(),
+                    }),
+                },
+            );
             match outcome {
                 Ok(response) => json!({"result": response}),
                 Err(refusal) => refusal.to_wire(),

@@ -120,10 +120,9 @@ impl WebSearchQuery {
 
         let max_results = match arguments.get("max_results") {
             None | Some(Value::Null) => DEFAULT_MAX_RESULTS,
-            Some(value) => match value.as_u64() {
-                Some(count) if (1..=u64::from(MAX_RESULTS_LIMIT)).contains(&count) => count as u8,
-                _ => return Err(invalid("max_results")),
-            },
+            Some(value) => {
+                clamped_count(value, MAX_RESULTS_LIMIT).ok_or_else(|| invalid("max_results"))?
+            }
         };
 
         let include_domains = match arguments.get("include_domains") {
@@ -159,6 +158,15 @@ impl WebSearchQuery {
             recency,
         })
     }
+}
+
+/// A result count within `1..=max`: a whole number outside that range becomes
+/// its nearer end. `None` for anything that is not a whole number.
+pub(crate) fn clamped_count(value: &Value, max: u8) -> Option<u8> {
+    // Every whole number a u64 or i64 cannot hold is far outside the range, so
+    // the rounding in f64 cannot change which end it becomes.
+    let count = value.as_f64().filter(|count| count.fract() == 0.0)?;
+    Some(count.clamp(1.0, f64::from(max)) as u8)
 }
 
 /// Accept a bare DNS hostname (`example.com`, `docs.rs`) and return it
@@ -228,24 +236,34 @@ mod tests {
     }
 
     #[test]
+    fn a_whole_result_count_outside_the_range_becomes_its_nearer_end() {
+        for (asked, used) in [
+            (json!(-3), 1),
+            (json!(0), 1),
+            (json!(1), 1),
+            (json!(20), 20),
+            (json!(21), 20),
+            (json!(u64::MAX), 20),
+        ] {
+            let query = parse(json!({"query": "q", "max_results": asked})).unwrap();
+            assert_eq!(query.max_results, used, "{asked}");
+        }
+    }
+
+    #[test]
     fn each_bad_argument_is_refused_by_its_own_name() {
         assert_eq!(field(parse(json!({}))), "query");
         assert_eq!(field(parse(json!({"query": "   "}))), "query");
         assert_eq!(field(parse(json!({"query": 7}))), "query");
         assert_eq!(field(parse(json!({"query": "x".repeat(501)}))), "query");
         assert!(parse(json!({"query": "x".repeat(500)})).is_ok());
-        assert_eq!(
-            field(parse(json!({"query": "q", "max_results": 0}))),
-            "max_results"
-        );
-        assert_eq!(
-            field(parse(json!({"query": "q", "max_results": 21}))),
-            "max_results"
-        );
-        assert_eq!(
-            field(parse(json!({"query": "q", "max_results": 2.5}))),
-            "max_results"
-        );
+        for count in [json!(2.5), json!("8"), json!(true), json!([8])] {
+            assert_eq!(
+                field(parse(json!({"query": "q", "max_results": count}))),
+                "max_results",
+                "{count}"
+            );
+        }
         for domain in [
             "https://docs.rs",
             "docs.rs/tokio",

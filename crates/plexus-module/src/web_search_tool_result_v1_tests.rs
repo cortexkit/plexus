@@ -412,7 +412,8 @@ async fn handler_reply_fixtures_match_bytes() {
     assert_eq!(parsed["errorCode"], "web_search_code_lookup");
     assert_eq!(
         parsed["structuredContent"],
-        plexus_core::web_search::WebSearchRefusal::CodeLookup.to_wire()["error"]
+        plexus_core::web_search::WebSearchRefusal::CodeLookup { next_step: None }.to_wire()
+            ["error"]
     );
 
     let directory =

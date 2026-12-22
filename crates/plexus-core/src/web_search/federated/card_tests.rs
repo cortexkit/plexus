@@ -674,3 +674,57 @@ fn rate_limited_code_search_keeps_its_answer_until_the_bucket_refills() {
     assert_eq!(state(&f, 1), "consumed");
     assert_eq!(f.engine.transport().requests().len(), 2);
 }
+
+/// A paired computer's search waits out a vendor rate limit only if its route
+/// declared that it can hold a reply, and the retry runs on the same consent.
+#[test]
+fn a_rate_limited_code_search_retries_on_one_consent_when_the_route_holds_replies() {
+    use crate::code_search::{CodeSearchCall, CodeSearchService, ThrottleWait, ACTION};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    for (declared, sent) in [(true, 2), (false, 1)] {
+        let (mut f, requester) = setup(Tool::Code);
+        let waited_ms = Arc::new(AtomicU64::new(0));
+        let (start, read, add) = (Instant::now(), waited_ms.clone(), waited_ms.clone());
+        f.code = CodeSearchService::with_clock(Arc::new(|| NOW)).with_wait_clock_for_test(
+            Arc::new(move || start + Duration::from_millis(read.load(Ordering::SeqCst))),
+            Arc::new(move |delay| {
+                add.fetch_add(delay.as_millis() as u64, Ordering::SeqCst);
+            }),
+        );
+        pending(&f, &requester, &args());
+        requester.answer(0, "answered", Some("allow_once"));
+        f.engine.transport().set_response_sequence_for_method(
+            ACTION,
+            "",
+            vec![
+                crate::MockResponse::Throttled {
+                    retry_after_ms: Some(30_000),
+                    message: "slow down".into(),
+                },
+                crate::MockResponse::Success(json!({"content": []})),
+            ],
+        );
+        let result = f.code.search_call(
+            &f.engine,
+            args().as_object().unwrap(),
+            CodeSearchCall {
+                principal: "reserved:callosum",
+                scope: Some(&scope()),
+                relay_origin: None,
+                federated: Some(&caller()),
+                federated_wait: Some((declared, start + Duration::from_secs(110))),
+                throttle_wait: Some(ThrottleWait {
+                    deadline: start + Duration::from_secs(110),
+                    cancellation: None,
+                }),
+            },
+        );
+        assert_eq!(result.is_ok(), declared, "{result:?}");
+        assert_eq!(f.engine.transport().requests().len(), sent);
+        assert_eq!(
+            waited_ms.load(Ordering::SeqCst),
+            if declared { 30_000 } else { 0 }
+        );
+        assert_eq!(state(&f, 0), "consumed");
+    }
+}

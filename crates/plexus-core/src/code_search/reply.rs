@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const MAX_MATCHES: usize = 20;
+pub(crate) const MAX_MATCHES: u8 = 20;
 const MAX_LINES_PER_MATCH: usize = 100;
 // Leave room for match headers, blank separators and the truncation notice.
 const MAX_TOTAL_CODE_LINES: usize = 1800;
@@ -36,6 +36,15 @@ pub struct CodeSearchResponse {
 }
 
 pub fn parse_reply(body: &Value) -> Result<CodeSearchResponse, &'static str> {
+    parse_reply_within(body, MAX_MATCHES)
+}
+
+/// Parse at most `max_matches` file matches, marking the reply truncated when
+/// the vendor sent more.
+pub(crate) fn parse_reply_within(
+    body: &Value,
+    max_matches: u8,
+) -> Result<CodeSearchResponse, &'static str> {
     if body.get("isError").and_then(Value::as_bool) == Some(true) {
         return Err("vendor refused");
     }
@@ -58,7 +67,7 @@ pub fn parse_reply(body: &Value) -> Result<CodeSearchResponse, &'static str> {
         if text == "No results found for your query." {
             continue;
         }
-        if response.matches.len() == MAX_MATCHES {
+        if response.matches.len() == usize::from(max_matches) {
             response.truncated = true;
             break;
         }
@@ -333,7 +342,7 @@ pub(super) mod tests {
         let first = captured_reply()["content"][0].clone();
         let response = parse_reply(&json!({"content":vec![first; 30]})).unwrap();
         assert!(response.truncated);
-        assert!(response.matches.len() <= MAX_MATCHES);
+        assert!(response.matches.len() <= usize::from(MAX_MATCHES));
         assert!(render(&response).len() <= MAX_TEXT_BYTES);
         let body = json!({"content":[{"type":"text","text":format!("Repository: o/r\nPath: a.rs\n--- Snippet 1 (Line 1) ---\n{}", "é".repeat(40_000))}]});
         assert!(parse_reply(&body).unwrap().truncated);

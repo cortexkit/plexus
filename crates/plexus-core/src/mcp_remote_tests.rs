@@ -363,3 +363,31 @@ fn discovered_tools_keep_an_object_output_schema() {
     .unwrap();
     assert_eq!(unlisted.output_schema, None);
 }
+
+/// Only GitHub code search keeps the vendor's words for a tool error, and only
+/// in the field it reads: every caller still gets the fixed message.
+#[test]
+fn only_grep_app_keeps_the_text_of_a_rejected_query() {
+    let result = json!({"isError": true, "content": [{"type": "text", "text": "bad repeat"}]});
+    let kept = grep_app_rejected_query(Some(GREP_APP_APP_KEY), GREP_APP_SEARCH_ACTION, &result)
+        .expect("a query the vendor's tool rejected");
+    assert_eq!(kept.vendor_text(), "bad repeat");
+    assert!(!format!("{kept:?}").contains("bad repeat"));
+    for (app, action) in [
+        (None, GREP_APP_SEARCH_ACTION),
+        (Some("other_app"), GREP_APP_SEARCH_ACTION),
+        (Some(GREP_APP_APP_KEY), "otherAction"),
+    ] {
+        assert_eq!(grep_app_rejected_query(app, action, &result), None);
+    }
+    for silent in [
+        json!({"isError": true}),
+        json!({"isError": true, "content": [{"type": "text", "text": " "}]}),
+    ] {
+        assert_eq!(
+            grep_app_rejected_query(Some(GREP_APP_APP_KEY), GREP_APP_SEARCH_ACTION, &silent),
+            None,
+            "there is nothing to quote"
+        );
+    }
+}

@@ -384,7 +384,7 @@ fn cached_code_lookup_is_refused_before_cache_access() {
     assert_eq!(response.results, vec![result]);
     assert_eq!(
         service.search(&engine, "direct", refused.as_object().unwrap(),),
-        Err(WebSearchRefusal::CodeLookup),
+        Err(WebSearchRefusal::CodeLookup { next_step: None }),
         "a cached source-code query must be refused rather than served"
     );
     assert!(transport.requests().is_empty());
@@ -739,4 +739,29 @@ fn ordinary_hyphenated_words_are_not_redacted_in_search_audit() {
     let summary: Value = serde_json::from_str(&summary).unwrap();
     // An absent redaction flag is the journal's existing representation of false.
     assert!(!summary["query_redacted"].as_bool().unwrap_or(false));
+}
+
+#[test]
+fn the_code_lookup_refusal_ends_with_the_next_call() {
+    let (engine, transport) = granted_exa_engine("code-lookup-next-call");
+    let refusal = WebSearchService::exa()
+        .search(
+            &engine,
+            "direct",
+            json!({"query": "site:github.com/openai/codex \"IDLE_TIMEOUT_MS\""})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap_err()
+        .to_wire();
+    let error = refusal["error"].as_object().unwrap();
+    assert_eq!(error["code"], "web_search_code_lookup");
+    assert_eq!(error.len(), 2, "the refusal keeps its members: {refusal}");
+    assert!(
+        error["message"].as_str().unwrap().ends_with(
+            r#"For a commit, use git. Call github_code_search with {"query":"IDLE_TIMEOUT_MS","repo":"openai/codex"}"#
+        ),
+        "{refusal}"
+    );
+    assert!(transport.requests().is_empty());
 }

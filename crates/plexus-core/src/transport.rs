@@ -311,6 +311,32 @@ pub struct TransportResponse {
     pub retry_after_ms: Option<u64>,
     /// Fixed manifest-declared signal; never raw vendor diagnostics.
     pub error_signal: Option<crate::manifest::ErrorSignal>,
+    /// Why the GitHub code search vendor rejected a query, in its own words.
+    /// Only `github_code_search` reads this. `error_message` stays the fixed
+    /// phrase, so no other caller is shown vendor text.
+    pub(crate) rejected_query: Option<RejectedQuery>,
+}
+
+/// Raw vendor text explaining a rejected search query. It is untrusted: the
+/// reader must shorten and clean it before showing it. `Debug` leaves the text
+/// out, so logging a response or an outcome does not copy it.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct RejectedQuery(String);
+
+impl RejectedQuery {
+    pub(crate) fn new(text: String) -> Self {
+        Self(text)
+    }
+
+    pub(crate) fn vendor_text(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for RejectedQuery {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("RejectedQuery(..)")
+    }
 }
 
 impl TransportResponse {
@@ -353,6 +379,7 @@ impl TransportResponse {
             observed_at_ms: None,
             retry_after_ms: None,
             error_signal: None,
+            rejected_query: None,
         }
     }
 
@@ -391,6 +418,7 @@ impl TransportResponse {
             observed_at_ms: None,
             retry_after_ms: None,
             error_signal: None,
+            rejected_query: None,
         }
     }
 
@@ -412,6 +440,7 @@ impl TransportResponse {
             observed_at_ms: None,
             retry_after_ms: None,
             error_signal: None,
+            rejected_query: None,
         }
     }
 
@@ -429,6 +458,7 @@ impl TransportResponse {
             observed_at_ms: None,
             retry_after_ms: None,
             error_signal: None,
+            rejected_query: None,
         }
     }
 }
@@ -509,6 +539,10 @@ pub enum MockResponse {
     Throttled {
         retry_after_ms: Option<u64>,
         message: String,
+    },
+    /// The vendor's tool ran and answered that it rejects the query.
+    QueryRejected {
+        text: String,
     },
     OutcomeUnknown,
     TransientNotSent {
@@ -731,6 +765,7 @@ impl Transport for MockTransport {
                 observed_at_ms: None,
                 retry_after_ms: None,
                 error_signal: None,
+                rejected_query: None,
             },
             MockResponse::VendorError { code, .. } => TransportResponse::vendor_error(&code),
             MockResponse::Throttled {
@@ -747,6 +782,11 @@ impl Transport for MockTransport {
                 observed_at_ms: None,
                 retry_after_ms: retry_after_ms.filter(|delay| *delay != 0),
                 error_signal: None,
+                rejected_query: None,
+            },
+            MockResponse::QueryRejected { text } => TransportResponse {
+                rejected_query: Some(RejectedQuery::new(text)),
+                ..TransportResponse::vendor_error("mcp_tool_error")
             },
             MockResponse::OutcomeUnknown => TransportResponse::unknown(),
             MockResponse::TransientNotSent { .. } => TransportResponse::transient_not_sent(),
@@ -829,6 +869,7 @@ mod tests {
             observed_at_ms: None,
             retry_after_ms: None,
             error_signal: None,
+            rejected_query: None,
         };
         assert_eq!(response.provider_auth_status(), Some(401));
 
@@ -844,6 +885,7 @@ mod tests {
                 observed_at_ms: None,
                 retry_after_ms: None,
                 error_signal: None,
+                rejected_query: None,
             };
             assert_eq!(response.provider_auth_status(), None);
         }

@@ -59,6 +59,7 @@ pub use backend::{
     TinyFishRestBackend, WebSearchBackend, WebSearchResult, ZaiMcpBackend, EXCERPT_MAX_CHARS,
 };
 pub use cache::{CacheKey, ResultCache, CACHE_CAPACITY, CACHE_TTL_MS};
+pub(crate) use card_wait::{dispatch_fits, WaitClock};
 pub use card_wait::{CardWaitCancellation, SearchCall, WEB_SEARCH_REPLY_MAX_MS};
 pub use chain::{ProviderSkip, SkipReason, WEB_SEARCH_ATTEMPT_BOUND, WEB_SEARCH_CHAIN_DEADLINE};
 pub use limiter::{
@@ -117,7 +118,10 @@ pub enum WebSearchRefusal {
         field: String,
     },
     /// Source-code targets belong to code search, local dependency source, or git.
-    CodeLookup,
+    CodeLookup {
+        /// A sentence naming the exact next call, when the query states one.
+        next_step: Option<String>,
+    },
     PerCallApprovalUnsupported,
     ConsentUnavailable {
         action: String,
@@ -147,7 +151,7 @@ impl WebSearchRefusal {
             Self::BackendAmbiguous => "backend_ambiguous",
             Self::WebSearchUnavailable { .. } => "web_search_unavailable",
             Self::InvalidQuery { .. } => "invalid_query",
-            Self::CodeLookup => "web_search_code_lookup",
+            Self::CodeLookup { .. } => "web_search_code_lookup",
             Self::PerCallApprovalUnsupported => "policy_ask_first",
             Self::ConsentUnavailable { .. } => "consent_unavailable",
         }
@@ -160,7 +164,7 @@ impl WebSearchRefusal {
             Self::PolicyBlocked => {
                 "a policy blocks web search on the granted backend; an operator must change that policy"
             }
-            Self::RateLimited { .. } => "web search rate limit reached; retry after retry_after_ms",
+            Self::RateLimited { .. } => "web search rate limit reached",
             Self::BackendUnavailable { .. } => crate::transport::OPERATOR_DIAGNOSTIC_MESSAGE,
             Self::RoutingUnavailable => {
                 "web search provider selection is unavailable right now; retry shortly"
@@ -180,7 +184,7 @@ impl WebSearchRefusal {
                 "more than one connection could serve this web search; an operator must leave one"
             }
             Self::InvalidQuery { .. } => "a web search argument is invalid; see field",
-            Self::CodeLookup => "web_search doesn't look up source code. For public repositories use github_code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git.",
+            Self::CodeLookup { .. } => "web_search doesn't look up source code. For public repositories use github_code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git.",
             Self::ConsentUnavailable { .. } => "flows cannot request consent for this action",
             Self::PerCallApprovalUnsupported => "Searches cannot be approved per call; set the search policy to allow or block.",
         }
@@ -191,13 +195,18 @@ impl WebSearchRefusal {
         if let Self::Governance(denial) = self {
             return federated::denial_wire(denial);
         }
-        let message = if let Self::SpendApprovalPending(detail) = self {
+        let message = match self {
             // Negotiated tool results show the model only the rendered message,
             // not the structured detail. Include the exact runnable argument.
-            format!("{} Once they allow it, call web_search with {} to run it; nothing runs until you do.",
-                self.message(), json!({"resume_id": detail.resume_id}))
-        } else {
-            self.message().to_owned()
+            Self::SpendApprovalPending(detail) => format!("{} Once they allow it, call web_search with {} to run it; nothing runs until you do.",
+                self.message(), json!({"resume_id": detail.resume_id})),
+            Self::RateLimited { retry_after_ms } => {
+                facade::with_retry_delay(self.message(), *retry_after_ms)
+            }
+            Self::CodeLookup {
+                next_step: Some(next_step),
+            } => format!("{} {next_step}", self.message()),
+            _ => self.message().to_owned(),
         };
         let mut error = json!({"code": self.code(), "message": message});
         match self {
@@ -236,7 +245,7 @@ impl WebSearchRefusal {
             | Self::NotGranted
             | Self::PolicyBlocked
             | Self::BackendAmbiguous
-            | Self::CodeLookup
+            | Self::CodeLookup { .. }
             | Self::InvalidArguments
             | Self::ResumeUnavailable
             | Self::PerCallApprovalUnsupported => {}
@@ -711,7 +720,9 @@ impl WebSearchService {
 
         // Refuse before charging quota or reading old cached source-search results.
         if code_lookup::classify(&query).is_some() {
-            return Err(WebSearchRefusal::CodeLookup);
+            return Err(WebSearchRefusal::CodeLookup {
+                next_step: code_lookup::next_step(&query.query),
+            });
         }
 
         self.run_chain(engine, &query, now_ms, audit)

@@ -739,3 +739,101 @@ async fn tool_display_code_search_samples_come_from_the_real_handler() {
     assert_eq!(refused["body"]["retryable"], false);
     check_sample("code-search-refused.json", &refused);
 }
+
+/// A caller's CANCEL ends the wait for a vendor rate limit. Until then the
+/// waiting search holds no work slot, so other requests keep running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_ends_the_rate_limit_wait_which_holds_no_work_slot() {
+    let f = Fixture::new();
+    f.transport.set_response(MockResponse::Throttled {
+        retry_after_ms: Some(30_000),
+        message: "slow down".into(),
+    });
+    let mut runtime = f.runtime();
+    runtime.engine = runtime
+        .engine
+        .with_consent_wait_hook(Arc::new(crate::request_execution::ConsentWaitCapacity));
+    let state = Arc::new(ModuleState {
+        runtime,
+        health: Arc::new(crate::health::HealthState::new()),
+    });
+    let routes = Arc::new(RouteBindings::new());
+    routes
+        .insert_mode(41, 1, Principal::Direct, None, CallMode::Classic)
+        .unwrap();
+    let frame = |kind, body| {
+        Frame::build_with_version(
+            PROTOCOL_VERSION,
+            kind,
+            Flags::new(false, Priority::Interactive, false),
+            41,
+            1,
+            7,
+            body,
+        )
+        .unwrap()
+    };
+    let (writer, mut responses) = mpsc::channel(1);
+    let request = json!({"name": manifest::CODE_SEARCH_TOOL, "arguments": {"query": "x"}});
+    crate::tool_dispatch::handle_frame(
+        frame(FrameType::Request, serde_json::to_vec(&request).unwrap()),
+        &writer,
+        &state,
+        &routes,
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
+        while f.transport.requests().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the search reaches the vendor");
+    let slots = tokio::time::timeout(
+        crate::bounded::HANG_GUARD,
+        routes
+            .blocking
+            .clone()
+            .acquire_many_owned(crate::routes::MAX_BLOCKING_REQUESTS as u32),
+    )
+    .await
+    .expect("the waiting search gives its work slot back")
+    .unwrap();
+    assert!(
+        responses.try_recv().is_err(),
+        "the search must still be waiting"
+    );
+    drop(slots);
+    crate::tool_dispatch::handle_frame(
+        frame(FrameType::Cancel, Vec::new()),
+        &writer,
+        &state,
+        &routes,
+    )
+    .await
+    .unwrap();
+    let reply: Value = serde_json::from_slice(
+        &recv_within(
+            responses.recv(),
+            crate::bounded::HANG_GUARD,
+            "cancelled code search reply",
+        )
+        .await
+        .body,
+    )
+    .unwrap();
+    assert_eq!(reply["errorCode"], "rate_limited", "{reply}");
+    assert!(
+        reply["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("try again in 30 seconds"),
+        "{reply}"
+    );
+    assert_eq!(
+        f.transport.requests().len(),
+        1,
+        "a cancelled search is not sent again"
+    );
+}

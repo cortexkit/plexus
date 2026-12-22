@@ -2,7 +2,10 @@
 
 use serde_json::{json, Map, Value};
 
+use super::reply::MAX_MATCHES;
 use super::CodeSearchRefusal;
+use crate::web_search::query::clamped_count;
+
 const MAX_FILTER_CHARS: usize = 500;
 
 pub struct CodeSearchQuery {
@@ -13,6 +16,10 @@ pub struct CodeSearchQuery {
     repo: Option<String>,
     path: Option<String>,
     language: Option<Vec<String>>,
+    /// The most file matches to return. The tool's schema does not declare it,
+    /// but models pass it because `web_search` has it. The vendor has no such
+    /// option, so the limit is applied to the vendor's reply.
+    max_results: Option<u8>,
 }
 
 impl CodeSearchQuery {
@@ -21,7 +28,14 @@ impl CodeSearchQuery {
         for field in args.keys() {
             if !matches!(
                 field.as_str(),
-                "query" | "regex" | "match_case" | "whole_words" | "repo" | "path" | "language"
+                "query"
+                    | "regex"
+                    | "match_case"
+                    | "whole_words"
+                    | "repo"
+                    | "path"
+                    | "language"
+                    | "max_results"
             ) {
                 return Err(invalid(field));
             }
@@ -66,6 +80,12 @@ impl CodeSearchQuery {
                 )
             }
         };
+        let max_results = match args.get("max_results") {
+            None | Some(Value::Null) => None,
+            Some(value) => {
+                Some(clamped_count(value, MAX_MATCHES).ok_or_else(|| invalid("max_results"))?)
+            }
+        };
         Ok(Self {
             query: query.to_string(),
             regex: boolean("regex")?,
@@ -74,7 +94,13 @@ impl CodeSearchQuery {
             repo: string("repo")?,
             path: string("path")?,
             language,
+            max_results,
         })
+    }
+
+    /// The most file matches the reply may show.
+    pub(crate) fn match_limit(&self) -> u8 {
+        self.max_results.unwrap_or(MAX_MATCHES)
     }
 
     /// The filters the caller set, for the search's audit row: each search
@@ -100,6 +126,9 @@ impl CodeSearchQuery {
         }
         if let Some(language) = &self.language {
             filters.insert("language".into(), language.clone().into());
+        }
+        if let Some(max_results) = self.max_results {
+            filters.insert("max_results".into(), max_results.into());
         }
         filters
     }
@@ -165,6 +194,22 @@ mod tests {
     }
 
     #[test]
+    fn an_undeclared_result_count_is_clamped_and_never_sent() {
+        for (asked, limit) in [
+            (json!(null), 20),
+            (json!(-1), 1),
+            (json!(0), 1),
+            (json!(5), 5),
+            (json!(100), 20),
+        ] {
+            let args = json!({"query":"x", "max_results":asked});
+            let query = CodeSearchQuery::parse(args.as_object().unwrap()).unwrap();
+            assert_eq!(query.match_limit(), limit, "{asked}");
+            assert!(query.vendor_args().get("max_results").is_none());
+        }
+    }
+
+    #[test]
     fn invalid_arguments_are_refused() {
         for (args, field) in [
             (json!({"query":"foo", "useRegexp":true}), "useRegexp"),
@@ -178,6 +223,9 @@ mod tests {
             (json!({}), "query"),
             (json!({"query":"x", "regex":"true"}), "regex"),
             (json!({"query":"x", "language":[1]}), "language"),
+            (json!({"query":"x", "max_results":2.5}), "max_results"),
+            (json!({"query":"x", "max_results":"5"}), "max_results"),
+            (json!({"query":"x", "maxResults":5}), "maxResults"),
             (json!({"query":"x", "language":vec!["Rust";11]}), "language"),
         ] {
             let error = CodeSearchQuery::parse(args.as_object().unwrap())
