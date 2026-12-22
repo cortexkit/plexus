@@ -15,6 +15,7 @@ async fn confirm_revoke(method: &str, summary: &str) {
         json!({"result":{"state":"granted"}})
     );
     take(&notices);
+    let a = instance(&store, A);
     let before = live_grant_rows(&path);
     let permission_list = Call::start(&state, &cingulate, json!({"method":"permissions.list"}))
         .reply()
@@ -101,7 +102,7 @@ async fn confirm_revoke(method: &str, summary: &str) {
     assert!(!live_grant_rows(&path)
         .iter()
         .any(|row| row.1.as_deref() == Some(A)));
-    assert_eq!(take(&notices), [notice(A, "none")]);
+    assert_eq!(take(&notices), [notice(A, "none", &a)]);
     assert_eq!(
         Call::start(&state, &direct, body.clone()).reply().await,
         absent

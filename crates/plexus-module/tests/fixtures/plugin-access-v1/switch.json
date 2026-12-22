@@ -1,6 +1,7 @@
 {
   "get_granted": {
     "result": {
+      "grant_instance": "<grant-instance>",
       "state": "granted"
     }
   },
@@ -17,6 +18,8 @@
   "plugin_access_changed": {
     "body": {
       "agent_id": "agent_0000000000000001",
+      "cause": "granted",
+      "grant_instance": "<grant-instance>",
       "package": "@cortexkit/plugin-notion",
       "state": "granted",
       "summary": "Finds pages in a workspace.",
