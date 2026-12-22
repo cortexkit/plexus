@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-vercel",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Vercel",
   "summary": "Check Vercel projects, deployments and logs.",
@@ -13,13 +13,18 @@
   },
   "files": [
     {
+      "path": "assets/icon.png",
+      "sha256": "2aa302bb59c807264e729ce5ca24c56ea42fc202d4afe4fe202a49f5e7d86e70",
+      "bytes": 3923
+    },
+    {
       "path": "mcp.json",
       "sha256": "19375eba60280030bb9a670927bb7105c1c1a1e1a8ff1dc900ccfd52ca7bff77",
       "bytes": 357
     },
     {
       "path": "plugin.json",
-      "sha256": "9f5dedf2a2b077c9a3873aa93ca9f607dc451ec828c335c3b85045c833d95396",
+      "sha256": "069f1312be0b49cec1afb6af5eeba0d518fc86c7da098da83489667d945ea675",
       "bytes": 232
     },
     {

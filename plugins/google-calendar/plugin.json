@@ -3,6 +3,6 @@
   "name": "google-calendar",
   "displayName": "Google Calendar",
   "description": "Find and manage events in Google Calendar.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

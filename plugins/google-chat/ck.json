@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-google-chat",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Google Chat",
   "summary": "Find messages and manage reading and notifications in Google Chat.",
@@ -13,13 +13,18 @@
   },
   "files": [
     {
+      "path": "assets/icon.png",
+      "sha256": "3a6ca35ed1cd36ac610a67adeaf08b27541684504b641dcc94c9825930f3f67b",
+      "bytes": 29004
+    },
+    {
       "path": "mcp.json",
       "sha256": "a383d0194ed6a57e3e21a8834828b04d4faec8e0a37b22336fdba55a171f3b92",
       "bytes": 792
     },
     {
       "path": "plugin.json",
-      "sha256": "dc54bc509391191e5e71d42c79dfa29fd5fb65ed15f02107f48724e3af0ea276",
+      "sha256": "ba36d66cbae6e04a6f10631df90542d08444889a0bf08553256e45f4f91bca01",
       "bytes": 264
     },
     {

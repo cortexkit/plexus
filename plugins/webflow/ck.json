@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-webflow",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Webflow",
   "summary": "Manage Webflow sites and content collections.",
@@ -13,13 +13,18 @@
   },
   "files": [
     {
+      "path": "assets/icon.png",
+      "sha256": "f502e7852c6902a0897c73a73fefde071ff559ad279929866c8328de235c69e7",
+      "bytes": 7182
+    },
+    {
       "path": "mcp.json",
       "sha256": "a4e8abe3d575a249e64d8b21f4a460bac75e46b439ccfaabc419cf79d325b81d",
       "bytes": 362
     },
     {
       "path": "plugin.json",
-      "sha256": "f2b43c54f17b9587a5d361064c0f1880a31bdeba383b70b17e3cd505abfbfe86",
+      "sha256": "b9fc14e48d8ed943ab6646ba3fe3019cbb39cb2643ffcb4d22e93acf5bcfc638",
       "bytes": 235
     },
     {

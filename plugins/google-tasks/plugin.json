@@ -3,6 +3,6 @@
   "name": "google-tasks",
   "displayName": "Google Tasks",
   "description": "Read and manage tasks and lists in Google Tasks.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

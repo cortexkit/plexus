@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-google-gmail",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Gmail",
   "summary": "Read Gmail, work with drafts, and organize messages and threads.",
@@ -13,13 +13,18 @@
   },
   "files": [
     {
+      "path": "assets/icon.png",
+      "sha256": "496b90aadfbcedc99100b59b37dfbb25a08196bcbd778256de6352a723b463a6",
+      "bytes": 28156
+    },
+    {
       "path": "mcp.json",
       "sha256": "d38899ea3236e71b7ba13bf22ebc045e1435fe67ddf6fd2fed5590345a3e0c43",
       "bytes": 816
     },
     {
       "path": "plugin.json",
-      "sha256": "3c03ba61727547be7a1b4d405a848ae809569b2036b78dd27ae64c7c12267b6d",
+      "sha256": "014e14dc21cdfdd3ba91aa987fd1d95fbd3fad695cfa1e3fd5acebfe3c131808",
       "bytes": 257
     },
     {

@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-google-slides",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Google Slides",
   "summary": "Read and edit presentations in Google Slides.",
@@ -13,13 +13,18 @@
   },
   "files": [
     {
+      "path": "assets/icon.png",
+      "sha256": "ccfa750d12046db03e7cf120a4174882fa74387d4ad3fc25098d8e597aae49ed",
+      "bytes": 39680
+    },
+    {
       "path": "mcp.json",
       "sha256": "6ab179d7d4b3b19b27a9ceb3a103da9505c740dee4c29cb5cf86dc9f8a0d762d",
       "bytes": 498
     },
     {
       "path": "plugin.json",
-      "sha256": "b1c9a487f78ead9ee4314bccf4a4b72bbdaaa1ff604de707916052fbf41eb58b",
+      "sha256": "c6da57bea73de56d61ba1bf5d210e03bbb3e33b1ae5fac156aca87912a6f2703",
       "bytes": 247
     },
     {

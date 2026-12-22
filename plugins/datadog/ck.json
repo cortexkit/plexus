@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-datadog",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "Datadog (US1)",
   "summary": "Investigate logs, metrics, and incidents in Datadog US1.",
@@ -23,13 +23,18 @@
       "bytes": 147
     },
     {
+      "path": "assets/icon.png",
+      "sha256": "675b0e04fac5a0026f38e23e04e43201eaee4f1918a73cf65eb3c36f842267b8",
+      "bytes": 42332
+    },
+    {
       "path": "mcp.json",
       "sha256": "0e0d775248aedd796dc029962ff3d4b6a08a15ff3f563bbcca6e3745366fd3b4",
       "bytes": 367
     },
     {
       "path": "plugin.json",
-      "sha256": "afd0aa6071d31ee6feb1ad3343d820bea9d0e01f96e54c2d9b7f273372d8bab8",
+      "sha256": "666a648d30420178161af71be157353a1a1be99a3c1eb3c560b28ed1630b033f",
       "bytes": 267
     },
     {

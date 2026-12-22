@@ -40,10 +40,9 @@
     "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
   },
   "datadog": {
-    "none": {
-      "link": "https://www.datadoghq.com/legal/terms/",
-      "reason": "Datadog's Terms of Use require prior written consent to use the marks displayed on its site."
-    }
+    "sha256": "675b0e04fac5a0026f38e23e04e43201eaee4f1918a73cf65eb3c36f842267b8",
+    "source": "https://play-lh.googleusercontent.com/Q5ICznddz5-D3K2Cp_QgoSAbdAnqqWGQw2GYajAF4BrBE3ev_7qW3eb7y5LwpQak1dyYg_ovn5YSkGKeg5aX=w512-h512",
+    "source_sha256": "fb4a81e22f45af8deb6150401f2668364c063d33b2795a5e219660f03de7586b"
   },
   "figma": {
     "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
@@ -52,58 +51,57 @@
     "source_sha256": "79615c11b3a407d978753ce79359a7f1f765cd3332066a61f49ea637031298a0"
   },
   "gitlab": {
-    "none": {
-      "link": "https://about.gitlab.com/handbook/marketing/brand-experience/trademark-guidelines/",
-      "reason": "GitLab does not generally allow use of its logos and says requests for use in integrations' product interfaces will generally be refused."
-    }
+    "sha256": "40993c812004f7c1d4fdc5f3b6cf8b038aa3955ad1a5e0d4a03aad8f81c71959",
+    "source": "https://raw.githubusercontent.com/gitlabhq/gitlabhq/d7b9a6176ab4e279465ba3ee09922cde2b74de47/app/assets/images/logo.svg",
+    "source_sha256": "911de323fa0def29aaf817fca33916653fc92f3ff31647ac41d2c39bbe243edb"
   },
   "google-calendar": {
-    "none": {
-      "link": "https://www.google.com/permissions/logos-trademarks/",
-      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
-    }
+    "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
+    "sha256": "327026aa3e8f7a262334288af9004ddb374060ea22211ae34889090157c998a9",
+    "source": "https://ssl.gstatic.com/images/branding/productlogos/calendar_2026/v1/web-512dp/logo_calendar_2026_color_2x_web_512dp.png",
+    "source_sha256": "f34c9dbd0a2361d22678a7ee042fd515415dcb54f26516fc8ec574f1fa0dcdbc"
   },
   "google-chat": {
-    "none": {
-      "link": "https://www.google.com/permissions/logos-trademarks/",
-      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
-    }
+    "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
+    "sha256": "3a6ca35ed1cd36ac610a67adeaf08b27541684504b641dcc94c9825930f3f67b",
+    "source": "https://ssl.gstatic.com/images/branding/productlogos/chat_2026/v1/web-512dp/logo_chat_2026_color_2x_web_512dp.png",
+    "source_sha256": "19c48316b8bcf4ab81bc5a36e35b4a3a0dfbaa07d565ca6522539b28792cdbec"
   },
   "google-docs": {
-    "none": {
-      "link": "https://www.google.com/permissions/logos-trademarks/",
-      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
-    }
+    "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
+    "sha256": "b5c3fb9a21765dac2e59b0a66b606f52614a4e024362f0b85dbcaffe09083865",
+    "source": "https://ssl.gstatic.com/images/branding/productlogos/docs_2026/v1/web-512dp/logo_docs_2026_color_2x_web_512dp.png",
+    "source_sha256": "41f707846c88d12bbf1be16200a759f72724a31232b1e70716b11f28a36bb735"
   },
   "google-drive": {
-    "none": {
-      "link": "https://www.google.com/permissions/logos-trademarks/",
-      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
-    }
+    "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
+    "sha256": "bf4008b9a5ed1e023c37927afa1c92cc4ac0d6e459793734161844554bdedceb",
+    "source": "https://ssl.gstatic.com/images/branding/productlogos/drive_2026/v1/web-512dp/logo_drive_2026_color_2x_web_512dp.png",
+    "source_sha256": "06d0601a2217aba3992d5db103cb5192fc89234a5814e19614fbe26c58a74cdc"
   },
   "google-gmail": {
-    "none": {
-      "link": "https://www.google.com/permissions/logos-trademarks/",
-      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
-    }
+    "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
+    "sha256": "496b90aadfbcedc99100b59b37dfbb25a08196bcbd778256de6352a723b463a6",
+    "source": "https://ssl.gstatic.com/images/branding/productlogos/gmail_2026/v1/web-512dp/logo_gmail_2026_color_2x_web_512dp.png",
+    "source_sha256": "da5ae5d407f9401a96dbdce773bb9a46192d16e8753321e9c36a5f251b159791"
   },
   "google-sheets": {
-    "none": {
-      "link": "https://www.google.com/permissions/logos-trademarks/",
-      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
-    }
+    "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
+    "sha256": "7c2ace2e31dd971f9550094d93f121941bce7b3cafbb1fa4919bee4add75b22d",
+    "source": "https://ssl.gstatic.com/images/branding/productlogos/sheets_2026/v1/web-512dp/logo_sheets_2026_color_2x_web_512dp.png",
+    "source_sha256": "6bc3b4a380796e37ea772ad9c620c74762e9d3a5c5b8bf4403f70eb75d59a3ae"
   },
   "google-slides": {
-    "none": {
-      "link": "https://www.google.com/permissions/logos-trademarks/",
-      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
-    }
+    "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
+    "sha256": "ccfa750d12046db03e7cf120a4174882fa74387d4ad3fc25098d8e597aae49ed",
+    "source": "https://ssl.gstatic.com/images/branding/productlogos/slides_2026/v1/web-512dp/logo_slides_2026_color_2x_web_512dp.png",
+    "source_sha256": "d1fc9953cfd5b6ee9d86ed41315c127c6d9ad06e1e6ca06ab528c625c35fe196"
   },
   "google-tasks": {
-    "none": {
-      "link": "https://www.google.com/permissions/logos-trademarks/",
-      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
-    }
+    "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
+    "sha256": "422059e2a14f9e51bf81217073387d939bf1b92aaf1bc1d0e0469f3f3552edb6",
+    "source": "https://ssl.gstatic.com/images/branding/productlogos/tasks_2026/v1/web-512dp/logo_tasks_2026_color_2x_web_512dp.png",
+    "source_sha256": "96ffc5fadaceabe17a3ee3c879bc5937b9a3743071e9d2dd11f4b3db3df0c7cc"
   },
   "granola": {
     "sha256": "ef50c7f9ff3e3bfec672094999a51b4eb63600aa23414483618ff5675061fbf3",
@@ -150,10 +148,9 @@
     "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
   },
   "pagerduty": {
-    "none": {
-      "link": "https://www.pagerduty.com/website-terms-of-use/",
-      "reason": "PagerDuty's website terms prohibit other use of marks displayed on its site."
-    }
+    "sha256": "53a2f7c704c8dea25ecef50a7505ca7adebb23196b18b336fe2d8f97df3706af",
+    "source": "https://www.pagerduty.com/favicon/prod/icon.svg",
+    "source_sha256": "cd5e1aab481e30ae9b874aa652011560aae097e411b38c76426743caf0518291"
   },
   "paypal": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -185,10 +182,9 @@
     "source_sha256": "e5935afc31e5084860e5ddafae804b0620d38345bd09250c9ef081edae0ef733"
   },
   "slack": {
-    "none": {
-      "link": "https://slack.com/terms-of-service/slack-brand",
-      "reason": "Slack's brand terms prohibit distribution of its logos and require a written license for most uses."
-    }
+    "sha256": "7735633d19e01d5b3d59c55fb341ad894a2b84b351709b4f5720599c30a1ebc7",
+    "source": "https://play-lh.googleusercontent.com/C9w-zv2PzpS-Rr9L8PUveRfv36lfYiB2kPKiEy45ucveIYMCoUW1nKQls5VxXSJyUsNxC_s7nFqpIAbqlLbSKA=w512-h512",
+    "source_sha256": "1f4326c20819c5856f1e5146ac91a7ffc17717e3eb01b0729d9b142bf4fdde4e"
   },
   "stripe": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -207,16 +203,15 @@
     "source_sha256": "4c98567d3c74ff2b9d256d97a9dc04284c19d5b5c3894701a0a19b467b2a1830"
   },
   "vercel": {
-    "none": {
-      "link": "https://vercel.com/geist/brands.md",
-      "reason": "Vercel requires written permission for uses beyond truthful descriptions or customer identification and attribution even for permitted uses."
-    }
+    "note": "Vercel's black tile, 460 px, centred with a transparent margin; the untiled black mark disappears on dark.",
+    "sha256": "2aa302bb59c807264e729ce5ca24c56ea42fc202d4afe4fe202a49f5e7d86e70",
+    "source": "https://avatars.githubusercontent.com/u/14985020?s=460&v=4",
+    "source_sha256": "b6b2a5a1d17838a1b706ce3022176ff89bf4306b7c6e1fed9808edee6b78d501"
   },
   "webflow": {
-    "none": {
-      "link": "https://webflow.com/legal/trademark-usage-policy",
-      "reason": "Webflow permits non-stylized referential use; other uses, including this stand-alone catalog icon, need permission unless otherwise allowed."
-    }
+    "sha256": "f502e7852c6902a0897c73a73fefde071ff559ad279929866c8328de235c69e7",
+    "source": "https://dhygzobemt712.cloudfront.net/Logo/Social_Square_Blue.svg",
+    "source_sha256": "1d0a4b22e94c0c82503a44e2a94e4b993e12ced6c39f482ec04047acbdbd6091"
   },
   "wix": {
     "note": "Wix's own tiled Website Builder app icon. Wix publishes its stylized name as its mark; no separate product glyph was found.",

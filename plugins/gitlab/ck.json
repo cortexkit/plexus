@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-gitlab",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "GitLab",
   "summary": "Work with GitLab projects, issues, and merge requests.",
@@ -13,13 +13,18 @@
   },
   "files": [
     {
+      "path": "assets/icon.png",
+      "sha256": "40993c812004f7c1d4fdc5f3b6cf8b038aa3955ad1a5e0d4a03aad8f81c71959",
+      "bytes": 15676
+    },
+    {
       "path": "mcp.json",
       "sha256": "eb23274d2743c60296d867506514fe77a123c3cef3d6bd75a997228a3b0fca1c",
       "bytes": 363
     },
     {
       "path": "plugin.json",
-      "sha256": "bd76ff782963644606db100d655206903defe3ef2c6965238e84695f4bed8187",
+      "sha256": "9546e1bd4faf1d401b9e88ba65571553b81ba8ae7a2d40e98b58448772762757",
       "bytes": 242
     },
     {

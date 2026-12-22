@@ -3,6 +3,6 @@
   "name": "gitlab",
   "displayName": "GitLab",
   "description": "Work with GitLab projects, issues, and merge requests.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

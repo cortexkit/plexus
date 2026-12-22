@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-google-docs",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Google Docs",
   "summary": "Read and edit documents in Google Docs.",
@@ -13,13 +13,18 @@
   },
   "files": [
     {
+      "path": "assets/icon.png",
+      "sha256": "b5c3fb9a21765dac2e59b0a66b606f52614a4e024362f0b85dbcaffe09083865",
+      "bytes": 32694
+    },
+    {
       "path": "mcp.json",
       "sha256": "5a63e9db9967b57119f18448b1e4f709a68449b0c894493faf10a3f5af57acfc",
       "bytes": 490
     },
     {
       "path": "plugin.json",
-      "sha256": "276d88b90a0f84452895436a009bf19cf6cd2aa006681bbbf864b5a9cbee95fd",
+      "sha256": "bee69c3a3751a2335924bb6ac34e8b533cb622574601c25378b364add1779d9f",
       "bytes": 237
     },
     {

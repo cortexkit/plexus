@@ -3,6 +3,6 @@
   "name": "google-slides",
   "displayName": "Google Slides",
   "description": "Read and edit presentations in Google Slides.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

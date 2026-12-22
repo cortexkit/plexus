@@ -3,6 +3,6 @@
   "name": "google-drive",
   "displayName": "Google Drive",
   "description": "Find, read, and manage files in Google Drive.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

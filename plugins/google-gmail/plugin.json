@@ -3,6 +3,6 @@
   "name": "google-gmail",
   "displayName": "Gmail",
   "description": "Read Gmail, work with drafts, and organize messages and threads.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

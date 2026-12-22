@@ -3,6 +3,6 @@
   "name": "google-docs",
   "displayName": "Google Docs",
   "description": "Read and edit documents in Google Docs.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }
