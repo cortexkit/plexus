@@ -25,7 +25,7 @@ impl PlexusStore {
         next_probe_at_ms: i64,
     ) -> Result<Option<ProbeClaim>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            if super::agent_move::bot_move_gate(conn, &handle.agent_id)?.is_some() {
+            if super::agent_move::bot_setup_gate(conn, &handle.agent_id)?.is_some() {
                 return Ok(None);
             }
             let claim = conn.query_row(
@@ -58,7 +58,7 @@ impl PlexusStore {
         proven_at: i64,
     ) -> Result<bool, StoreError> {
         let wrote = self.inner.with_overview_write(|conn| {
-            if super::agent_move::bot_move_gate(conn, &handle.agent_id)?.is_some() {
+            if super::agent_move::bot_setup_gate(conn, &handle.agent_id)?.is_some() {
                 return Ok(false);
             }
             let wrote = conn.execute(
@@ -87,6 +87,78 @@ impl PlexusStore {
 mod tests {
     use super::*;
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
+
+    fn pending_handle(store: &PlexusStore) -> GithubHandle {
+        let handle = GithubHandle {
+            app_handle_id: "pending".into(),
+            agent_id: "agent-pending".into(),
+            app_id: 42,
+            installation_id: None,
+            credential_reference: "github_app:pending".into(),
+            credential_generation: 0,
+            status: "disabled".into(),
+            proven_at: None,
+            connection_principal: "direct".into(),
+            connection_id: "github-handle-pending".into(),
+        };
+        store
+            .insert_connection(
+                "direct",
+                &handle.connection_id,
+                "github_rest",
+                "active",
+                &serde_json::json!({}),
+            )
+            .unwrap();
+        store.put_github_handle(&handle).unwrap();
+        store.sql_for_test(|conn| {
+            conn.execute("INSERT INTO github_attested_probe VALUES ('pending',1)", [])
+        });
+        handle
+    }
+
+    /// A move that arrives before or during the installation read. The staged
+    /// bot's rows must stay as they are until the move is activated.
+    #[test]
+    fn an_arriving_bot_is_neither_claimed_for_a_probe_nor_enabled_by_one() {
+        for during_the_read in [false, true] {
+            let scratch = crate::test_scratch::Scratch::database("attested-probe-move");
+            let store = PlexusStore::open(&crate::storage::plexus_store_descriptor(
+                scratch.to_str().unwrap(),
+            ))
+            .unwrap();
+            let handle = pending_handle(&store);
+            let stage = || {
+                store.sql_for_test(|conn| {
+                    conn.execute(
+                        "INSERT INTO agent_moves(cut_id,agent_id,side,step,refs)
+                         VALUES ('cut-1','agent-pending','receiver','imported','[]')",
+                        [],
+                    )
+                });
+            };
+            if during_the_read {
+                let claim = store
+                    .claim_attested_probe(&handle, 1, 901)
+                    .unwrap()
+                    .unwrap();
+                stage();
+                assert!(!store.complete_attested_probe(&handle, claim, 2).unwrap());
+            } else {
+                stage();
+                assert!(store
+                    .claim_attested_probe(&handle, 1, 901)
+                    .unwrap()
+                    .is_none());
+            }
+            let (stored, _) = store
+                .github_handle_and_bindings("pending")
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.status, "disabled");
+            assert!(stored.proven_at.is_none());
+        }
+    }
 
     #[test]
     fn intentional_disable_removes_retry_eligibility_even_during_a_probe() {

@@ -1898,8 +1898,8 @@ impl PlexusStore {
             let mut planned = std::collections::BTreeMap::new();
             for row in rows {
                 // The caller checked where the Fonso lives before this
-                // transaction. A move can freeze or release the bot since.
-                if let Some(gate) = agent_move::bot_move_gate(tx, &row.handle.agent_id)? {
+                // transaction. A move can have started, arrived or ended since.
+                if let Some(gate) = agent_move::bot_setup_gate(tx, &row.handle.agent_id)? {
                     return refuse(gate.code().into());
                 }
                 if attested.is_some() {
@@ -2768,7 +2768,7 @@ impl PlexusStore {
             if !exists {
                 return refuse("agent_handle_unknown".into());
             }
-            if let Some(gate) = agent_move::handle_move_gate(tx, app_handle_id)? {
+            if let Some(gate) = agent_move::handle_setup_gate(tx, app_handle_id)? {
                 return refuse(gate.code().into());
             }
             let current: Option<String> = tx.query_row(

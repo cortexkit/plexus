@@ -2,7 +2,7 @@
 
 use super::{
     epoch_to_sql,
-    github_store::{policy_apply, rewrite_filters},
+    github_store::{agent_move, policy_apply, rewrite_filters},
     PlexusStore, StoreError,
 };
 use crate::agent_registry::BotResidence;
@@ -177,9 +177,10 @@ impl PlexusStore {
             .map(|agent| {
                 let home = match residence(agent) {
                     BotResidence::Local => Home::Here,
-                    BotResidence::Remote(_) | BotResidence::Archived(_) | BotResidence::Moving => {
-                        Home::Elsewhere
-                    }
+                    BotResidence::Remote(_)
+                    | BotResidence::Archived(_)
+                    | BotResidence::Moving
+                    | BotResidence::NotHere => Home::Elsewhere,
                     BotResidence::Unavailable => Home::Unknown,
                 };
                 (agent.to_owned(), home)
@@ -207,6 +208,19 @@ fn reconcile(
     let plan = plan::derive(source, before, super::now_ms());
     let mut desired = BTreeMap::new();
     for row in plan.agents {
+        // Activating, aborting or releasing the move decides this bot's
+        // bindings. Until then they stay as they are, and the view is read
+        // again when the move settles.
+        if matches!(
+            agent_move::bot_setup_gate(conn, &row.agent)?,
+            Some(agent_move::BotMoveGate::Moving)
+        ) {
+            if let Some(handle) = &row.handle {
+                let kept = before.bindings.iter().filter(|(_, held)| *held == handle);
+                desired.extend(kept.map(|(repo, _)| (repo.clone(), handle.clone())));
+            }
+            continue;
+        }
         let home = match row.held {
             // A handle disabled after its Fonso was looked up has no answer.
             Some(_) => homes.get(&row.agent).unwrap_or(&Home::Unknown),

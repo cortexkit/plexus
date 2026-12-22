@@ -1,5 +1,6 @@
 use super::{MIN_RETRY_MS, OWNER};
 use crate::agent_policy::{ImportIssue, ImportStatus};
+use crate::bot_setup::{Placement, Placements};
 use crate::ModuleState;
 use plexus_core::agent_registry::AgentLookup;
 use plexus_core::credentials::valid_credential_id;
@@ -10,6 +11,9 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const HEALTH_LIMIT_PER_KIND: usize = 10;
+/// How often to look again at an App whose Fonso isn't on this computer. A move
+/// that ends here and a change of agents wake the import sooner.
+const ELSEWHERE_RETRY_MS: i64 = 15 * 60 * 1000;
 
 #[derive(Default)]
 pub(super) struct Reconciler {
@@ -63,9 +67,10 @@ impl Reconciler {
             .retain(|(slug, _)| candidates.contains_key(slug.as_str()));
         let mut health = ImportStatus::default();
         let mut next_retry = None;
+        let placements = Placements::new(state, "App import");
         for (slug, candidate) in candidates {
             let outcome = match candidate {
-                Ok(app) => reconcile_app(state, &app, clock),
+                Ok(app) => reconcile_app(state, &app, &placements, clock),
                 Err(reason) => {
                     self.log_once(slug, reason);
                     continue;
@@ -166,7 +171,12 @@ fn existing_outcome(existing: ExistingAttestedApp) -> Outcome {
     }
 }
 
-fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() -> i64) -> Outcome {
+fn reconcile_app(
+    state: &ModuleState,
+    app: &AttestedApp<'_>,
+    placements: &Placements<'_>,
+    clock: &dyn Fn() -> i64,
+) -> Outcome {
     let retry = |reason| Outcome::Pending(reason, Some(clock().saturating_add(MIN_RETRY_MS)));
     let current = || match app.existing(state.store()) {
         Ok(Some(existing)) => existing_outcome(existing),
@@ -180,16 +190,32 @@ fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() ->
         Ok(None) => false,
         Err(_) => return retry("import_store_failed"),
     };
-    let lives_here = || crate::bot_setup::admits(state, "App import", app.agent);
-    let not_local = || Outcome::NotLocal(clock().saturating_add(MIN_RETRY_MS));
-    match state.runtime.agent_registry.lookup(app.agent) {
-        AgentLookup::Known => {}
-        AgentLookup::Retired => return retry("agent_retired"),
-        AgentLookup::Unknown => return retry("agent_unknown"),
-        AgentLookup::Unavailable => return retry("agent_registry_unavailable"),
+    let placed = std::cell::Cell::new(Placement::Later);
+    let lives_here = || {
+        placed.set(placements.place(app.agent));
+        placed.get() == Placement::Here
+    };
+    let not_local = |placement| {
+        Outcome::NotLocal(clock().saturating_add(match placement {
+            Placement::Elsewhere => ELSEWHERE_RETRY_MS,
+            Placement::Here | Placement::Later => MIN_RETRY_MS,
+        }))
+    };
+    if placements.unanswered() {
+        return retry("agent_registry_unavailable");
+    }
+    match state.runtime.agent_registry.try_lookup(app.agent) {
+        Ok(AgentLookup::Known) => {}
+        Ok(AgentLookup::Retired) => return retry("agent_retired"),
+        Ok(AgentLookup::Unknown) => return retry("agent_unknown"),
+        Ok(AgentLookup::Unavailable) => return retry("agent_registry_unavailable"),
+        Err(_) => {
+            placements.note_unanswered();
+            return retry("agent_registry_unavailable");
+        }
     }
     if !lives_here() {
-        return not_local();
+        return not_local(placed.get());
     }
     let Some(reader) = crate::github_control_reader(state) else {
         return retry("installation_repositories_unavailable");
@@ -224,7 +250,9 @@ fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() ->
         }
         Ok(AttestedImport::AlreadyImported) => current(),
         Err(code) => match code.as_str() {
-            control::AGENT_NOT_LOCAL | "agent_moving" | "agent_moved" => not_local(),
+            control::AGENT_NOT_LOCAL => not_local(placed.get()),
+            "agent_moving" => not_local(Placement::Later),
+            "agent_moved" => not_local(Placement::Elsewhere),
             "handle_identity_conflict" => Outcome::Conflict("handle_identity_conflict"),
             "handle_import_conflict" => Outcome::Conflict("handle_import_conflict"),
             _ => retry("import_store_failed"),
@@ -235,4 +263,6 @@ fn reconcile_app(state: &ModuleState, app: &AttestedApp<'_>, clock: &dyn Fn() ->
 fn wake_binders(state: &ModuleState) {
     state.health.agent_policy_wake.notify_one();
     state.runtime.manifest_binding_wake.notify_one();
+    // A grants view that listed the bot before this import was refused.
+    state.health.agent_policy_wakes.read.notify_one();
 }

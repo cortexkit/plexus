@@ -685,7 +685,13 @@ async fn bot_setup_is_refused_before_confirming_unless_the_fonso_lives_here() {
                 BotResidence::Unavailable,
                 "stale_authority",
                 true,
-                "Agents and Projects",
+                "can't say where",
+            ),
+            (
+                BotResidence::NotHere,
+                "stale_authority",
+                true,
+                "doesn't list this Fonso",
             ),
         ] {
             // A probe runs on the handle the bind case imports.
@@ -713,27 +719,28 @@ async fn bot_setup_is_refused_before_confirming_unless_the_fonso_lives_here() {
     }
 }
 
-/// While a bot moves away, Agents and Projects can still place its Fonso
+/// While a bot moves away or arrives, Agents and Projects can place its Fonso
 /// here. This store's own record of the move refuses the setup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bot_setup_is_refused_for_a_frozen_or_released_bot() {
+async fn bot_setup_is_refused_for_a_frozen_released_or_arriving_bot() {
     for method in [
         manifest::GITHUB_IMPORT_OP,
         manifest::GITHUB_BIND_OP,
         manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
     ] {
-        for (step, handle, code) in [
-            ("freezing", None, "agent_moving"),
-            ("exported", None, "agent_moving"),
-            ("released", Some(HANDLE), "agent_moved"),
+        for (side, step, handle, code) in [
+            ("source", "freezing", None, "agent_moving"),
+            ("source", "exported", None, "agent_moving"),
+            ("source", "released", Some(HANDLE), "agent_moved"),
+            ("receiver", "imported", None, "agent_moving"),
         ] {
             let case = Case::new(method);
             rusqlite::Connection::open(&case.path)
                 .unwrap()
                 .execute(
                     "INSERT INTO agent_moves(cut_id,agent_id,side,step,refs,app_handle_id)
-                     VALUES ('cut-1','agent-confirm','source',?1,'[]',?2)",
-                    (step, handle),
+                     VALUES ('cut-1','agent-confirm',?1,?2,'[]',?3)",
+                    (side, step, handle),
                 )
                 .unwrap();
             let before = case.snapshot(true);

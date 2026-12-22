@@ -253,6 +253,8 @@ pub struct ModuleRuntime {
     /// One cursor and whole-pass lock for hourly and bus-woken ownership checks.
     pub ownership_resume: Arc<plexus_core::repository_ownership::OwnershipResume>,
     pub(crate) manifest_binding_wake: Arc<tokio::sync::Notify>,
+    /// Look again at the vault's Apps: a move ended here, or agents changed.
+    pub(crate) app_import_wake: Arc<tokio::sync::Notify>,
     pub(crate) route_facts: Arc<crate::bus::RouteFactBus>,
     pub github_handle_credentials: Option<Arc<dyn HandleCredentialProvider>>,
     /// Optional read-only installation peer for management ceremonies.
@@ -400,6 +402,7 @@ impl ModuleRuntime {
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             manifest_binding_wake: Default::default(),
+            app_import_wake: Default::default(),
             github_handle_credentials,
             github_control_reader: None,
             endpoint_override: None,
@@ -479,6 +482,7 @@ impl ModuleRuntime {
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             manifest_binding_wake: Default::default(),
+            app_import_wake: Default::default(),
             route_facts: Default::default(),
             github_handle_credentials: None,
             github_control_reader: None,
@@ -563,6 +567,7 @@ impl ModuleRuntime {
             github_control_reader: None,
             endpoint_override,
             manifest_binding_wake: Default::default(),
+            app_import_wake: Default::default(),
             route_facts: Default::default(),
             web_search: Arc::new(
                 WebSearchService::production().with_stored_order_router_for_test(),
@@ -776,7 +781,10 @@ fn production_agent_registry(connection_file: &Path) -> Arc<dyn AgentRegistry> {
         "agent registry",
         "entorhinal",
     ) {
-        Some(peer) => Arc::new(EntorhinalAgentRegistry::new(Arc::new(peer))),
+        // Background passes ask about one Fonso after another.
+        Some(peer) => Arc::new(EntorhinalAgentRegistry::new(Arc::new(
+            peer.with_call_timeout(std::time::Duration::from_secs(3)),
+        ))),
         None => Arc::new(FailClosedAgentRegistry),
     }
 }

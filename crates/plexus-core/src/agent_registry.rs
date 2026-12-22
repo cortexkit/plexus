@@ -14,7 +14,7 @@ use cortexkit_agent_identity::{AgentResolveReply, AgentStatus, GoneReason};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::github_identity::PrefrontalRoutePeer;
+use crate::github_identity::{AnswerFailure, PrefrontalRoutePeer};
 
 /// The Entorhinal management operation that resolves an agent registry id.
 pub const AGENT_RESOLVE_OPERATION: &str = "agent.resolve";
@@ -46,8 +46,18 @@ pub enum BotResidence {
     Remote(Option<AgentResidence>),
     Archived(Option<String>),
     Moving,
+    /// Entorhinal definitely doesn't place the Fonso on this computer, but names
+    /// no other place: it was deleted, its id is unknown, or its holder has no
+    /// box id.
+    NotHere,
+    /// Entorhinal couldn't be asked, refused, or gave no usable answer.
     Unavailable,
 }
+
+/// Entorhinal didn't answer: it wasn't reached, or the call timed out. Asking
+/// about another Fonso right away would most likely wait as long again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NoAnswer;
 
 /// The registry's set-time verdict for a requested delivery agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +85,18 @@ pub trait AgentRegistry: Send + Sync {
     /// unavailable residence cannot authorize remote work.
     fn remote_residence(&self, _agent_id: &str) -> Option<AgentResidence> {
         None
+    }
+
+    /// [`Self::lookup`] for a pass over many Fonsos, which stops at the first
+    /// call that brings no answer.
+    fn try_lookup(&self, agent_id: &str) -> Result<AgentLookup, NoAnswer> {
+        Ok(self.lookup(agent_id))
+    }
+
+    /// [`Self::bot_residence`] for a pass over many Fonsos, which stops at the
+    /// first call that brings no answer.
+    fn try_bot_residence(&self, agent_id: &str) -> Result<BotResidence, NoAnswer> {
+        Ok(self.bot_residence(agent_id))
     }
 
     fn bot_residence(&self, agent_id: &str) -> BotResidence {
@@ -226,13 +248,19 @@ impl<P> EntorhinalAgentRegistry<P> {
 
 impl<P: PrefrontalRoutePeer + 'static> AgentRegistry for EntorhinalAgentRegistry<P> {
     fn lookup(&self, agent_id: &str) -> AgentLookup {
-        let Ok(reply) = self.peer.call(
+        self.try_lookup(agent_id)
+            .unwrap_or(AgentLookup::Unavailable)
+    }
+
+    fn try_lookup(&self, agent_id: &str) -> Result<AgentLookup, NoAnswer> {
+        match self.peer.call_answered(
             AGENT_RESOLVE_OPERATION,
             serde_json::json!({ "agent_id": agent_id }),
-        ) else {
-            return AgentLookup::Unavailable;
-        };
-        resolve_agent_lookup_reply(agent_id, &reply)
+        ) {
+            Ok(reply) => Ok(resolve_agent_lookup_reply(agent_id, &reply)),
+            Err(AnswerFailure::NoAnswer) => Err(NoAnswer),
+            Err(AnswerFailure::Refused(_)) => Ok(AgentLookup::Unavailable),
+        }
     }
 
     fn remote_residence(&self, agent_id: &str) -> Option<AgentResidence> {
@@ -257,21 +285,50 @@ impl<P: PrefrontalRoutePeer + 'static> AgentRegistry for EntorhinalAgentRegistry
     }
 
     fn bot_residence(&self, agent_id: &str) -> BotResidence {
-        let Some(row) = self
-            .where_reply(agent_id)
-            .filter(|row| row.known && !row.stale)
-        else {
-            return BotResidence::Unavailable;
+        self.try_bot_residence(agent_id)
+            .unwrap_or(BotResidence::Unavailable)
+    }
+
+    fn try_bot_residence(&self, agent_id: &str) -> Result<BotResidence, NoAnswer> {
+        let reply = match self.peer.call_answered(
+            AGENT_WHERE_OPERATION,
+            serde_json::json!({"agent_id": agent_id}),
+        ) {
+            Ok(reply) => reply,
+            Err(AnswerFailure::NoAnswer) => return Err(NoAnswer),
+            Err(AnswerFailure::Refused(code)) => {
+                return Ok(refused_residence(code.as_deref()));
+            }
         };
-        match row.status.as_str() {
-            "held_here" => BotResidence::Local,
-            "held_elsewhere" => row.remote().map_or(BotResidence::Unavailable, |remote| {
-                BotResidence::Remote(Some(remote))
-            }),
-            "archived" => BotResidence::Archived(row.archive_id),
-            "moving" => BotResidence::Moving,
-            _ => BotResidence::Unavailable,
-        }
+        Ok(decode_bot_residence(&reply))
+    }
+}
+
+/// Entorhinal answers `agent.where` with a refusal, not a location, for an
+/// agent that was deleted and for an id its identity log doesn't have. An agent
+/// this computer holds is always in its log, so both say it isn't here.
+fn refused_residence(code: Option<&str>) -> BotResidence {
+    match code {
+        Some("gone" | "unknown_agent") => BotResidence::NotHere,
+        _ => BotResidence::Unavailable,
+    }
+}
+
+fn decode_bot_residence(reply: &Value) -> BotResidence {
+    if let Some(code) = reply.get("error").unwrap_or(reply).get("code") {
+        return refused_residence(code.as_str());
+    }
+    let Some(row) = ResidenceRow::decode(reply).filter(|row| row.known && !row.stale) else {
+        return BotResidence::Unavailable;
+    };
+    match row.status.as_str() {
+        "held_here" => BotResidence::Local,
+        "held_elsewhere" => row.remote().map_or(BotResidence::NotHere, |remote| {
+            BotResidence::Remote(Some(remote))
+        }),
+        "archived" => BotResidence::Archived(row.archive_id),
+        "moving" => BotResidence::Moving,
+        _ => BotResidence::Unavailable,
     }
 }
 
@@ -507,6 +564,87 @@ mod tests {
         }
         *peer.reply.lock().unwrap() = Err(PrefrontalRouteError::Transport);
         assert_eq!(registry.residence("agent-1"), Residence::Unknown);
+    }
+
+    /// Only silence says nothing about the Fonso. A deleted or unknown Fonso and
+    /// one held elsewhere definitely aren't on this computer.
+    #[test]
+    fn a_definite_absence_is_told_apart_from_no_answer() {
+        use serde_json::json;
+
+        struct Answers(Result<Value, AnswerFailure>);
+        impl PrefrontalRoutePeer for Answers {
+            fn call(&self, _: &str, _: Value) -> Result<Value, PrefrontalRouteError> {
+                unreachable!("the registry asks for the refusal code")
+            }
+            fn call_answered(&self, _: &str, _: Value) -> Result<Value, AnswerFailure> {
+                self.0.clone()
+            }
+        }
+        let place = |answer| {
+            let registry = EntorhinalAgentRegistry::new(Arc::new(Answers(answer)));
+            let placed = registry.try_bot_residence("agent-1");
+            assert_eq!(
+                registry.bot_residence("agent-1"),
+                placed.clone().unwrap_or(BotResidence::Unavailable)
+            );
+            placed
+        };
+        let recorded: Value = serde_json::from_str(include_str!(
+            "../../plexus-module/tests/fixtures/entorhinal-agent-sessions/agent-sessions-v1/where.json"
+        ))
+        .unwrap();
+        let unknown_agent = recorded[1]["reply"].clone();
+        assert_eq!(unknown_agent["code"], "unknown_agent");
+        let hub: Value = serde_json::from_str(include_str!(
+            "../../plexus-module/tests/fixtures/entorhinal-agent-sessions/agent-sessions-v1/where-hub.json"
+        ))
+        .unwrap();
+        let without_a_box = hub[1]["reply"].clone();
+        assert_eq!(without_a_box["result"]["status"], "held_elsewhere");
+        assert!(without_a_box["result"].get("holder_box").is_none());
+
+        for absent in [
+            Ok(unknown_agent),
+            Ok(json!({"error":{"code":"gone","message":"gone"}})),
+            Ok(without_a_box.clone()),
+            Err(AnswerFailure::Refused(Some("gone".into()))),
+            Err(AnswerFailure::Refused(Some("unknown_agent".into()))),
+        ] {
+            assert_eq!(
+                place(absent.clone()),
+                Ok(BotResidence::NotHere),
+                "{absent:?}"
+            );
+        }
+        let mut stale = without_a_box;
+        stale["result"]["stale"] = json!(true);
+        for unclear in [
+            Ok(stale),
+            Ok(recorded[0]["reply"].clone()),
+            Ok(json!({"result":"unreadable"})),
+            Err(AnswerFailure::Refused(Some("unavailable".into()))),
+            Err(AnswerFailure::Refused(None)),
+        ] {
+            assert_eq!(
+                place(unclear.clone()),
+                Ok(BotResidence::Unavailable),
+                "{unclear:?}"
+            );
+        }
+        assert_eq!(place(Err(AnswerFailure::NoAnswer)), Err(NoAnswer));
+
+        for (answer, looked_up) in [
+            (Err(AnswerFailure::NoAnswer), Err(NoAnswer)),
+            (
+                Err(AnswerFailure::Refused(None)),
+                Ok(AgentLookup::Unavailable),
+            ),
+        ] {
+            let registry = EntorhinalAgentRegistry::new(Arc::new(Answers(answer)));
+            assert_eq!(registry.try_lookup("agent-1"), looked_up);
+            assert_eq!(registry.lookup("agent-1"), AgentLookup::Unavailable);
+        }
     }
 
     #[test]

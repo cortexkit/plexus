@@ -191,6 +191,8 @@ fn a_listed_bot_living_elsewhere_does_not_stop_the_other_bindings() {
         || BotResidence::Remote(None),
         || BotResidence::Archived(None),
         || BotResidence::Moving,
+        // The vault still lists a Fonso that was deleted.
+        || BotResidence::NotHere,
     ] {
         let store = store();
         store
@@ -311,10 +313,98 @@ fn a_return_to_policy_mode_skips_a_bot_living_elsewhere() {
     assert_eq!(store.github_bot_routing_mode(), RoutingMode::Fenced);
     assert!(matches!(back(&local), Err(BindingsKept::Refused(_))));
 
-    back(&|_| BotResidence::Remote(None)).unwrap();
+    back(&|_| BotResidence::NotHere).unwrap();
     assert_eq!(store.github_bot_routing_mode(), RoutingMode::Policy);
     assert!(bound_here(&store, REPO));
     assert!(!bound_here(&store, "octo-owner/grants-only"));
     // With policy mode restored, nothing asks where a Fonso lives.
     back(&|_| panic!("policy mode doesn't rebuild bindings")).unwrap();
+}
+
+/// Record a move of `agent` at `step`, as this computer's side of it.
+fn stage_move(store: &PlexusStore, agent: &str, side: &str, step: &str) {
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO agent_moves(cut_id,agent_id,side,step,refs) VALUES ('cut-1',?1,?2,?3,'[]')",
+            [agent, side, step],
+        )
+    });
+}
+
+/// Agents and Projects can place an arriving Fonso here before its bot is
+/// activated. The view must neither wait for that bot nor touch its rows.
+#[test]
+fn a_view_leaves_a_moving_bot_alone_and_updates_the_others() {
+    let arriving = store();
+    stage_move(&arriving, "agent-elsewhere", "receiver", "imported");
+    arriving
+        .observe_github_bot_grants(&view_with_an_unimported_bot(REPO), None, &local)
+        .unwrap()
+        .unwrap();
+    assert!(bound_here(&arriving, REPO));
+    assert!(!bound_here(&arriving, ELSEWHERE_REPO));
+
+    let leaving = store();
+    leaving
+        .observe_github_bot_grants(&grants_view(&[REPO]), None, &local)
+        .unwrap()
+        .unwrap();
+    stage_move(&leaving, AGENT, "source", "prepared");
+    leaving
+        .observe_github_bot_grants(&grants_view(&["octo-owner/alternate"]), None, &local)
+        .unwrap()
+        .unwrap();
+    assert!(
+        bound_here(&leaving, REPO),
+        "a frozen bot keeps its bindings"
+    );
+    assert!(!bound_here(&leaving, "octo-owner/alternate"));
+}
+
+fn grants_mode() -> Fixture {
+    let f = Fixture::new();
+    f.store
+        .observe_github_bot_grants(
+            &ActiveBotGrants::Grants {
+                generation: 1,
+                bindings: vec![],
+            },
+            None,
+            &local,
+        )
+        .unwrap()
+        .unwrap();
+    *f.vault.reply.lock().unwrap() = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/bot-grants-switch-v1/proposal-filed.json"
+    ))
+    .unwrap();
+    f
+}
+
+#[test]
+fn a_grants_proposal_is_not_even_read_for_a_fonso_living_elsewhere() {
+    let mut f = grants_mode();
+    f.elsewhere.borrow_mut().insert(AGENT.into());
+    f.discover();
+    assert_eq!(f.reader.calls.get(), 0, "its installation was read");
+    assert_eq!(f.vault.proposals(), 0);
+    f.elsewhere.borrow_mut().clear();
+    f.discover();
+    assert_eq!(f.vault.proposals(), 1);
+}
+
+#[test]
+fn a_fonso_leaving_between_two_grants_proposals_stops_the_second() {
+    let mut f = grants_mode();
+    f.repositories(&["octo-owner/first", "octo-owner/second"]);
+    let asked = std::rc::Rc::new(Cell::new(0));
+    let count = asked.clone();
+    // It lives here for the pass, the installation and the first repository.
+    f.gate = Box::new(move |_| {
+        count.set(count.get() + 1);
+        count.get() <= 3
+    });
+    f.discover();
+    assert_eq!(asked.get(), 4);
+    assert_eq!(f.vault.proposals(), 1);
 }

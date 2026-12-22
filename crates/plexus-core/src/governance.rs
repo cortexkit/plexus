@@ -1937,7 +1937,9 @@ where
                 archive,
             })),
             Some(BotResidence::Moving) => Err(Denial::AgentMove(BotMoveGate::Moving)),
-            Some(BotResidence::Unavailable) => Err(Denial::AgentResidenceUnavailable),
+            Some(BotResidence::NotHere | BotResidence::Unavailable) => {
+                Err(Denial::AgentResidenceUnavailable)
+            }
         }
     }
 

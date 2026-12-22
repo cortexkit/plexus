@@ -11,6 +11,9 @@ use plexus_core::storage::github_bot_grants::RoutingMode;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
+/// How soon to discover again after Agents and Projects didn't answer.
+const UNANSWERED_RETRY: Duration = Duration::from_secs(60);
+
 struct NoCards;
 
 impl BindingCards for NoCards {
@@ -87,8 +90,8 @@ fn spawn_every(
                 let Some(reader) = crate::github_control_reader(&state) else {
                     return;
                 };
-                let lives_here =
-                    |agent: &str| crate::bot_setup::admits(&state, "repository binding", agent);
+                let placements = crate::bot_setup::Placements::new(&state, "repository binding");
+                let lives_here = |agent: &str| placements.admits(agent);
                 let now = plexus_core::storage::now_ms();
                 let mut pass = ApprovalPass {
                     store: state.store(),
@@ -101,8 +104,9 @@ fn spawn_every(
                 let result = if let Some(event) = event.filter(|_| mode == RoutingMode::Policy) {
                     pass.notice(event, now)
                 } else if due(last_discovery, now, DISCOVERY_INTERVAL) {
-                    last_discovery = Some(now);
-                    pass.discover(now)
+                    let result = pass.discover(now);
+                    last_discovery = Some(discovered_at(now, placements.unanswered()));
+                    result
                 } else {
                     pass.follow_ready(now)
                 };
@@ -125,6 +129,16 @@ fn spawn_every(
     })
 }
 
+/// The time to count the next discovery from. A pass that Agents and Projects
+/// left unanswered didn't look at every bot, so it is repeated soon.
+fn discovered_at(now: i64, unanswered: bool) -> i64 {
+    if unanswered {
+        now.saturating_sub((DISCOVERY_INTERVAL - UNANSWERED_RETRY).as_millis() as i64)
+    } else {
+        now
+    }
+}
+
 fn due(last: Option<i64>, now: i64, interval: Duration) -> bool {
     last.is_none_or(|last| now.saturating_sub(last) >= interval.as_millis() as i64)
 }
@@ -143,6 +157,11 @@ mod tests {
         assert!(due(None, 0, DISCOVERY_INTERVAL));
         assert!(!due(Some(1), 900_000, DISCOVERY_INTERVAL));
         assert!(due(Some(1), 900_001, DISCOVERY_INTERVAL));
+        for (unanswered, wait) in [(false, 900_000), (true, 60_000)] {
+            let last = Some(discovered_at(1_000_000, unanswered));
+            assert!(!due(last, 1_000_000 + wait - 1, DISCOVERY_INTERVAL));
+            assert!(due(last, 1_000_000 + wait, DISCOVERY_INTERVAL));
+        }
     }
 
     struct Vault {
@@ -290,6 +309,10 @@ mod tests {
             assert_eq!(reader.0.load(Ordering::SeqCst), 0);
         }
         registry.set_bot_residence("test-agent", BotResidence::Local);
+        crate::test_support::stage_arriving_bot(state.store(), "test-agent");
+        discovered().await;
+        assert_eq!(reader.0.load(Ordering::SeqCst), 0, "its move isn't over");
+        crate::test_support::abort_arriving_bot(state.store(), "test-agent");
         let task = spawn_every(state.clone(), receiver, Duration::from_millis(10));
         until(|| reader.0.load(Ordering::SeqCst) == 1).await;
         assert!(!peer.watches.lock().unwrap().is_empty());

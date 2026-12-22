@@ -434,17 +434,20 @@ fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool
             .map(|checked| Arc::clone(&checked.active))
     };
     if let Ok(grants) = grants {
+        const WORK: &str = "binding from the vault";
+        let placements = crate::bot_setup::Placements::new(state, WORK);
         let error = match state.store().observe_github_bot_grants(
             &grants,
             policy.as_ref().map(|active| &active.policy),
             &|agent| {
-                let residence = state.runtime.agent_registry.bot_residence(agent);
+                let residence = placements.residence(agent);
                 let skipped = match residence {
                     BotResidence::Local => None,
                     BotResidence::Unavailable => Some("its residence is unknown"),
+                    BotResidence::NotHere => Some("Agents and Projects doesn't list it here"),
                     _ => Some("it lives elsewhere"),
                 };
-                crate::bot_setup::note(state, "binding from the vault", agent, skipped);
+                crate::bot_setup::note(state, WORK, agent, skipped);
                 residence
             },
         ) {

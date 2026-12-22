@@ -128,6 +128,7 @@ async fn agents_snapshot_and_bursts_run_one_full_sweep_per_sixty_seconds() {
         runtime,
         health: Arc::new(crate::health::HealthState::new()),
     });
+    let app_import_wake = state.runtime.app_import_wake.clone();
     let bus = InMemoryBus::new(InMemoryConfig::default());
     bus.put(
         "agents",
@@ -147,6 +148,8 @@ async fn agents_snapshot_and_bursts_run_one_full_sweep_per_sixty_seconds() {
     });
     until(|| registry.requests().len() == 2).await;
     assert_eq!(registry.requests(), ["agent-a", "agent-z"]);
+    // A change of agents can bring home the Fonso of an App the import skipped.
+    app_import_wake.notified().await;
     for generation in 2..20 {
         bus.put(
             "agents",

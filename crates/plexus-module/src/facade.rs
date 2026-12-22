@@ -2262,14 +2262,18 @@ fn bot_cut_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
     }
 }
 
-pub(super) fn bot_residence_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
+fn bot_residence_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
+    bot_cut_refusal(state, agent)
+        .or_else(|| residence_refusal(state.runtime.agent_registry.bot_residence(agent)))
+}
+
+pub(super) fn residence_refusal(
+    residence: plexus_core::agent_registry::BotResidence,
+) -> Option<Value> {
     use plexus_core::{
         agent_registry::BotResidence, storage::github_store::agent_move::BotMoveGate,
     };
-    if let Some(refusal) = bot_cut_refusal(state, agent) {
-        return Some(refusal);
-    }
-    match state.runtime.agent_registry.bot_residence(agent) {
+    match residence {
         BotResidence::Local => None,
         BotResidence::Remote(remote) => Some(bot_move_refusal(&BotMoveGate::Moved {
             holder_box: remote.map(|remote| remote.holder_box),
@@ -2280,7 +2284,7 @@ pub(super) fn bot_residence_refusal(state: &ModuleState, agent: &str) -> Option<
             archive,
         })),
         BotResidence::Moving => Some(bot_move_refusal(&BotMoveGate::Moving)),
-        BotResidence::Unavailable => Some(
+        BotResidence::NotHere | BotResidence::Unavailable => Some(
             json!({"error":{"code":"stale_authority","dimension":"residence",
             "message":"Could not confirm the Fonso's current residence","transmission":"not_sent","retryable":true}}),
         ),
