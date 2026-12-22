@@ -213,6 +213,8 @@ class CiParityTests(Scratch):
             shutil.copy2(REPO / relative, checkout / relative)
         tools = self.tmp / 'bin'
         log = self.tmp / 'commands'
+        # The CI mode refuses any host but Linux; these tests run on every one.
+        write_executable(tools / 'uname', '#!/bin/sh\necho Linux\n')
         write_executable(tools / 'rustup', '#!/bin/sh\necho "rustup $* home=$RUSTUP_HOME" >> "$COMMAND_LOG"\n')
         write_executable(tools / 'bash', '''#!/bin/sh
 echo "$*" >> "$COMMAND_LOG"
