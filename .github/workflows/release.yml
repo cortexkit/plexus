@@ -99,11 +99,15 @@ jobs:
           - target: linux-x64
             runner: ubuntu-latest
             rust_target: x86_64-unknown-linux-gnu
+            notices_target: x86_64-unknown-linux-gnu.2.28
+            notices_linker: zig
             zig_sha256: 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239
             zigbuild_sha256: c636e4f72b6f40a40ddf0414c8c6056f78b87eea3be0edf01f08d65fa028a373
           - target: linux-arm64
             runner: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
+            notices_target: aarch64-unknown-linux-gnu.2.28
+            notices_linker: zig
             zig_sha256: 958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f
             zigbuild_sha256: 5917d5416884cba0f23c2653016f7f2df2ec04e74eb6b259598fecc066f8c429
           - target: windows-x64
@@ -178,10 +182,11 @@ jobs:
         run: python scripts/release/assets.py check-glibc "$RELEASE_DIR/ck-plexus" "$RELEASE_DIR/ck-plexus-admin"
 
       - name: Generate third-party notices for both programs
-        uses: cortexkit/commons/.github/actions/third-party-notices@1ea438a063c3b98a566cbf6f8e8b99b2ae873d2e
+        uses: cortexkit/commons/.github/actions/third-party-notices@e36fa565524e713f5c04b8fd5cb64c5f213291cf
         with:
           manifest-paths: crates/plexus-module/Cargo.toml
-          target: ${{ matrix.rust_target }}
+          target: ${{ matrix.notices_target || matrix.rust_target }}
+          linker: ${{ matrix.notices_linker || '' }}
           program-name: Plexus
           output: target/release-notices/THIRD-PARTY-NOTICES.md
 
@@ -218,20 +223,22 @@ jobs:
           done
 
       - name: Check third-party notices in the ck-plexus ZIP
-        uses: cortexkit/commons/.github/actions/third-party-notices@1ea438a063c3b98a566cbf6f8e8b99b2ae873d2e
+        uses: cortexkit/commons/.github/actions/third-party-notices@e36fa565524e713f5c04b8fd5cb64c5f213291cf
         with:
           mode: check
           manifest-paths: crates/plexus-module/Cargo.toml
-          target: ${{ matrix.rust_target }}
+          target: ${{ matrix.notices_target || matrix.rust_target }}
+          linker: ${{ matrix.notices_linker || '' }}
           program-name: Plexus
           archive: target/release-assets/ck-plexus-${{ matrix.target }}.zip
 
       - name: Check third-party notices in the ck-plexus-admin ZIP
-        uses: cortexkit/commons/.github/actions/third-party-notices@1ea438a063c3b98a566cbf6f8e8b99b2ae873d2e
+        uses: cortexkit/commons/.github/actions/third-party-notices@e36fa565524e713f5c04b8fd5cb64c5f213291cf
         with:
           mode: check
           manifest-paths: crates/plexus-module/Cargo.toml
-          target: ${{ matrix.rust_target }}
+          target: ${{ matrix.notices_target || matrix.rust_target }}
+          linker: ${{ matrix.notices_linker || '' }}
           program-name: Plexus
           archive: target/release-assets/ck-plexus-admin-${{ matrix.target }}.zip
 
