@@ -185,7 +185,7 @@ jobs:
         run: python scripts/release/assets.py check-glibc "$RELEASE_DIR/ck-plexus" "$RELEASE_DIR/ck-plexus-admin"
 
       - name: Generate third-party notices for both programs
-        uses: cortexkit/commons/.github/actions/third-party-notices@e36fa565524e713f5c04b8fd5cb64c5f213291cf
+        uses: cortexkit/commons/.github/actions/third-party-notices@eab5798f49b5b69b9a16d1ea7dd845980ca7ccf0
         with:
           manifest-paths: crates/plexus-module/Cargo.toml
           target: ${{ matrix.notices_target || matrix.rust_target }}
@@ -226,7 +226,7 @@ jobs:
           done
 
       - name: Check third-party notices in the ck-plexus ZIP
-        uses: cortexkit/commons/.github/actions/third-party-notices@e36fa565524e713f5c04b8fd5cb64c5f213291cf
+        uses: cortexkit/commons/.github/actions/third-party-notices@eab5798f49b5b69b9a16d1ea7dd845980ca7ccf0
         with:
           mode: check
           manifest-paths: crates/plexus-module/Cargo.toml
@@ -236,7 +236,7 @@ jobs:
           archive: target/release-assets/ck-plexus-${{ matrix.target }}.zip
 
       - name: Check third-party notices in the ck-plexus-admin ZIP
-        uses: cortexkit/commons/.github/actions/third-party-notices@e36fa565524e713f5c04b8fd5cb64c5f213291cf
+        uses: cortexkit/commons/.github/actions/third-party-notices@eab5798f49b5b69b9a16d1ea7dd845980ca7ccf0
         with:
           mode: check
           manifest-paths: crates/plexus-module/Cargo.toml
