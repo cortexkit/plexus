@@ -184,6 +184,11 @@ pub(super) fn with_deadline<R>(until: Option<Instant>, run: impl FnOnce() -> R) 
     )
 }
 
+#[cfg(test)]
+pub(super) fn expire_deadline() {
+    LIMITS.with(|limits| limits.borrow_mut().deadline = Some(Instant::now()));
+}
+
 /// One vendor leg the scheduler is waiting on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LegInFlight {

@@ -20,10 +20,11 @@ pub enum DropReason {
     AlreadyDelivered,
     CarriedOverJob,
     OutsideWatchFiltered,
+    DuplicateWithinPoll,
 }
 
 impl DropReason {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::OlderThanWatermark,
         Self::InitialBaseline,
         Self::UnchangedObservation,
@@ -31,6 +32,7 @@ impl DropReason {
         Self::AlreadyDelivered,
         Self::CarriedOverJob,
         Self::OutsideWatchFiltered,
+        Self::DuplicateWithinPoll,
     ];
 
     fn slot(self) -> usize {
@@ -42,6 +44,7 @@ impl DropReason {
             Self::AlreadyDelivered => 4,
             Self::CarriedOverJob => 5,
             Self::OutsideWatchFiltered => 6,
+            Self::DuplicateWithinPoll => 7,
         }
     }
 
@@ -54,6 +57,7 @@ impl DropReason {
             Self::AlreadyDelivered => "alreadyDelivered",
             Self::CarriedOverJob => "carriedOverJob",
             Self::OutsideWatchFiltered => "outsideWatchFiltered",
+            Self::DuplicateWithinPoll => "duplicateWithinPoll",
         }
     }
 }
@@ -399,7 +403,7 @@ mod tests {
             counters.snapshot(),
             json!({
                 "itemsExamined": 6, "eventsInserted": 1, "identityViolations": 1,
-                "droppedByReason": {"olderThanWatermark": 0, "initialBaseline": 0, "unchangedObservation": 0, "unchangedBoundaryReplay": 0, "alreadyDelivered": 4, "carriedOverJob": 0, "outsideWatchFiltered": 0},
+                "droppedByReason": {"olderThanWatermark": 0, "initialBaseline": 0, "unchangedObservation": 0, "unchangedBoundaryReplay": 0, "alreadyDelivered": 4, "carriedOverJob": 0, "outsideWatchFiltered": 0, "duplicateWithinPoll": 0},
                 "lateRowsBySubscription": {},
                 "credentialNeedsRepairByConnection": {}
             })

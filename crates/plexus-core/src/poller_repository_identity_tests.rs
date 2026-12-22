@@ -131,7 +131,8 @@ impl Fixture {
                     schema: json!({"type":"object","properties":{
                         "owner":{"type":"string"},"repo":{"type":"string"},"since":{"type":"string"},
                         "orderBy":{"type":"string"},"direction":{"type":"string"},"perPage":{"type":"integer"},
-                        "after":{"type":"string"},"sort":{"type":"string"},"state":{"type":"string"}},"required":["owner","repo"]}),
+                         "after":{"type":"string"},"sort":{"type":"string"},"state":{"type":"string"},
+                         "page":{"type":"number"}},"required":["owner","repo"]}),
                     schema_hash: format!("current-{action}"), risk: "read".into(), severity: "S2".into(), ask_first: false,
                     status: "active".into(), quarantine_reason: None, reconciliation: None,
                 }).unwrap();

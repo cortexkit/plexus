@@ -91,6 +91,8 @@ fn drop_ledger_sorted_head_identity() {
         timestamp_field: "updated_at".into(),
         tiebreaker_id_field: "id".into(),
         page_size: 30,
+        page_size_field: "perPage".into(),
+        pagination: None,
     });
     assert_eq!(
         advance.dropped,

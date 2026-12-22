@@ -6831,7 +6831,8 @@ fn skipped_watermark_item_balances_the_drop_ledger() {
                 "unchangedBoundaryReplay": 0,
                 "alreadyDelivered": 1,
                 "carriedOverJob": 0,
-                "outsideWatchFiltered": 0
+                "outsideWatchFiltered": 0,
+                "duplicateWithinPoll": 0
             },
             "lateRowsBySubscription": {},
             "credentialNeedsRepairByConnection": {}

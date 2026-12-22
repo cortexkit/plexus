@@ -750,6 +750,10 @@ pub struct PollShape {
     /// which retain single-page behavior until their poll shape is upgraded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pagination: Option<PollPagination>,
+    /// Optional numbered pages for a sorted-head poll. Without this block the
+    /// poll reads only the page declared in `request_constants`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sorted_head_pagination: Option<SortedHeadPagination>,
 }
 
 /// Vendor cursor wiring, separate from the durable timestamp watermark.
@@ -760,6 +764,13 @@ pub struct PollPagination {
     /// JSON pointer to the opaque cursor in the response (for example
     /// `/pageInfo/endCursor`). It is used only after a full page.
     pub response_cursor_pointer: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SortedHeadPagination {
+    pub request_page_field: String,
+    pub depth: usize,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -1574,6 +1585,27 @@ fn validate(manifest: &AppManifest, source: ManifestSource) -> Result<(), Manife
                     )));
                 }
             }
+            if let Some(pagination) = &poll.sorted_head_pagination {
+                let page_size = poll
+                    .request_page_size_field
+                    .as_deref()
+                    .and_then(|key| poll.request_constants.as_ref()?.get(key))
+                    .and_then(Value::as_u64);
+                let page_key = &pagination.request_page_field;
+                if poll.cursor_kind != CursorKind::SortedHead
+                    || page_key.trim().is_empty()
+                    || page_size.is_none_or(|size| size == 0 || size > pagination.depth as u64)
+                    || poll
+                        .request_constants
+                        .as_ref()
+                        .is_some_and(|constants| constants.contains_key(page_key))
+                {
+                    return Err(ManifestError::InvalidField(format!(
+                        "action '{}' poll.sorted_head_pagination requires sorted_head, a distinct page request key, and a positive declared page size no greater than depth",
+                        action.name
+                    )));
+                }
+            }
             if let CursorKind::SortedHead = poll.cursor_kind {
                 // Same fields the ordered-timestamp shape needs, for the same
                 // reason: a wrong or absent name reads zero events from a
@@ -2211,6 +2243,81 @@ mod tests {
         ingest_value(value.clone()).expect("nested reviewed property");
         value["resource_filters"]["optional"] = serde_json::json!(["scope..repo"]);
         assert!(ingest_value(value).is_err());
+    }
+
+    #[test]
+    fn shipped_github_catalog_opts_only_pull_requests_into_numbered_pages() {
+        let manifest = ingest_value(load_catalog("github.jsonc")).unwrap().manifest;
+        let pull_requests = manifest
+            .actions_baseline
+            .iter()
+            .find(|action| action.name == "list_pull_requests")
+            .unwrap()
+            .poll
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            pull_requests.sorted_head_pagination,
+            Some(SortedHeadPagination {
+                request_page_field: "page".into(),
+                depth: 100,
+            })
+        );
+        assert_eq!(
+            pull_requests.request_constants.as_ref().unwrap()["perPage"],
+            10
+        );
+        let issues = manifest
+            .actions_baseline
+            .iter()
+            .find(|action| action.name == "list_issues")
+            .unwrap()
+            .poll
+            .as_ref()
+            .unwrap();
+        assert_eq!(issues.cursor_kind, CursorKind::OrderedTimestamp);
+        assert!(issues.sorted_head_pagination.is_none());
+        assert_eq!(
+            issues.pagination.as_ref().unwrap().request_cursor_field,
+            "after"
+        );
+        assert_eq!(issues.request_constants.as_ref().unwrap()["perPage"], 30);
+    }
+
+    #[test]
+    fn sorted_head_pagination_requires_a_distinct_page_field_and_positive_depth_at_least_page_size()
+    {
+        use serde_json::json;
+
+        let mut source = rest_manifest_value();
+        source["actions_baseline"][0]["poll"] = json!({
+            "cursor_kind": "sorted_head", "item_kind": "pull_request", "timestamp_field": "updated_at",
+            "tiebreaker_id_field": "number", "request_page_size_field": "perPage",
+            "request_constants": {"perPage": 10, "sort": "updated"},
+            "sorted_head_pagination": {"request_page_field": "page", "depth": 10}
+        });
+        ingest_value(source.clone()).expect("page size may equal depth");
+        for (field, invalid) in [
+            ("/sorted_head_pagination/depth", json!(0)),
+            ("/sorted_head_pagination/depth", json!(9)),
+            ("/request_constants/perPage", json!(0)),
+            ("/sorted_head_pagination/request_page_field", json!(" ")),
+            (
+                "/sorted_head_pagination/request_page_field",
+                json!("perPage"),
+            ),
+            ("/cursor_kind", json!("ordered_timestamp")),
+        ] {
+            let mut value = source.clone();
+            *value["actions_baseline"][0]["poll"]
+                .pointer_mut(field)
+                .unwrap() = invalid;
+            assert!(
+                matches!(ingest_value(value), Err(ManifestError::InvalidField(message))
+                if message.contains("sorted_head_pagination")),
+                "should refuse {field}"
+            );
+        }
     }
 
     #[test]
