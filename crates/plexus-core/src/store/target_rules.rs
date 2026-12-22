@@ -13,8 +13,8 @@ use rusqlite::{params, Row, Transaction};
 #[path = "target_rules/offer.rs"]
 mod offer;
 pub(crate) use offer::{
-    Declaration, PairedRuleHolder, PairedRuleOffer, RuleOffer, ALWAYS_ACTION, ALWAYS_EXACT,
-    ALWAYS_SCOPE,
+    Declaration, OfferedRule, PairedRuleHolder, PairedRuleOffer, RuleOffer, ALWAYS_ACTION,
+    ALWAYS_EXACT, ALWAYS_SCOPE,
 };
 
 /// A standing rule's holder. `AnyLocal` covers calls from agents on this
@@ -777,7 +777,7 @@ impl RevokeReason {
     }
 }
 
-fn owner_rule_actor(owner: &str) -> AuditActor<'_> {
+pub(super) fn owner_rule_actor(owner: &str) -> AuditActor<'_> {
     AuditActor {
         kind: "direct",
         principal: owner,

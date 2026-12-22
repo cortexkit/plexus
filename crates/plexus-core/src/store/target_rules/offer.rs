@@ -1,7 +1,7 @@
 use super::{LocalRuleHolder, RuleHolder, RuleTarget};
 use crate::consent_card::{OPTION_APPROVE, OPTION_DENY};
 use crate::federated::card::CallerIdentity;
-use crate::manifest::{ActionWords, TargetDeclaration};
+use crate::manifest::{ActionWords, TargetDeclaration, TargetKind};
 use crate::targets::{Target, TargetScope};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,6 +156,45 @@ impl RuleOffer {
             self.choices.insert(ALWAYS_ACTION.into(), vec![rule]);
         }
         self
+    }
+
+    /// Offer a lasting email rule for `address`, already in the form a rule
+    /// stores. It is kept as an ordinary offered rule, but an answer saves it
+    /// as an email rule: a generic rule never lets mail out.
+    pub(crate) fn offer_email_rule(
+        &mut self,
+        owner: &str,
+        connection: &str,
+        action: &str,
+        address: String,
+    ) {
+        let rule = self.rule(
+            owner,
+            connection,
+            action,
+            RuleTarget::Target {
+                kind: TargetKind::Email,
+                scope: TargetScope::Exact,
+                value: address,
+            },
+        );
+        self.choices.insert(ALWAYS_EXACT.into(), vec![rule]);
+    }
+
+    /// The sender, rule and recipient address of an offered email rule.
+    pub(crate) fn email_rule(&self) -> Option<(&crate::email::Account, &OfferedRule, &str)> {
+        let sender = self.email_sender.as_ref()?;
+        let [rule] = self.choices.get(ALWAYS_EXACT)?.as_slice() else {
+            return None;
+        };
+        match &rule.target {
+            RuleTarget::Target {
+                kind: TargetKind::Email,
+                scope: TargetScope::Exact,
+                value,
+            } => Some((sender, rule, value)),
+            _ => None,
+        }
     }
 }
 

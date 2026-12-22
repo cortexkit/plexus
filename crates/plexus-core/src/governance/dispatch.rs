@@ -226,6 +226,7 @@ where
                                 transmission: TransmissionState::NotSent,
                                 retryability,
                                 read_retry_override: None,
+                                saved_email_rule: None,
                                 outcome: TransportOutcome::NotSent {
                                     code: denial.reason_code().to_string(),
                                     message: "credential could not be resolved".to_string(),

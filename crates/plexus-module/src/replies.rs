@@ -63,7 +63,19 @@ pub(super) fn map_contains_secret_input(value: &serde_json::Map<String, Value>) 
 
 pub(super) const CONSENT_PENDING_TEXT: &str = "Waiting for the user to approve <service> <action>. The request has gone to them. End your turn now; you will be resumed with the answer, and then you should run this same call again.";
 
+/// Say in a refusal that the person's answer saved a lasting email rule before
+/// the send was refused. The code and every other member stay as they are.
+pub(super) fn with_saved_email_rule(mut reply: Value, address: &str) -> Value {
+    let note = plexus_core::governance::saved_email_rule_note(address, false);
+    let reason = reply["error"]["message"].as_str().unwrap_or_default();
+    reply["error"]["message"] = json!(format!("{note}: {reason}"));
+    reply
+}
+
 pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
+    if let plexus_core::Denial::AfterSavedEmailRule { address, denial } = denial {
+        return with_saved_email_rule(denial_response(denial), address);
+    }
     if let plexus_core::Denial::AgentMove(gate) = denial {
         return crate::facade::bot_move_refusal(gate);
     }
@@ -180,6 +192,7 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
 pub(super) fn dispatch_response(outcome: DispatchOutcome) -> Value {
     #[cfg(test)]
     let outcome = remaining_tool_guard_tests::stable_dispatch_identity(outcome);
+    let saved_email_rule = outcome.saved_email_rule_note();
     let (transmission, result, message) = match outcome.outcome {
         TransportOutcome::Completed { response } => ("completed", response, None),
         TransportOutcome::VendorFailed { code, message } => {
@@ -210,7 +223,10 @@ pub(super) fn dispatch_response(outcome: DispatchOutcome) -> Value {
         body["result"]["reconciliation"] = json!(reconciliation);
     }
     if let Some(message) = message {
-        body["result"]["message"] = Value::String(message);
+        body["result"]["message"] = Value::String(match saved_email_rule {
+            Some(note) => format!("{note}: {message}"),
+            None => message,
+        });
     }
     body
 }

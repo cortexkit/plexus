@@ -1536,6 +1536,9 @@ fn verify_denial_audit(
     }
 
     let expected_gate = match denial {
+        Denial::AfterSavedEmailRule { denial, .. } => {
+            return verify_denial_audit(store, audit_principals, request_id, denial)
+        }
         Denial::Resolver(_) => "resolver",
         Denial::BotActionRequiresFacade => "catalog",
         Denial::Connection(_) => "connection",

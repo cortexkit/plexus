@@ -4,7 +4,8 @@ use crate::storage::target_rules::{
 };
 use crate::text::{bounded_label, shorten_label};
 
-const LABEL_CHARS: usize = 200;
+/// The longest option label a card carries, in characters.
+pub(super) const LABEL_CHARS: usize = 200;
 
 fn option(id: &str, label: &str) -> Value {
     json!({"id":id, "label":label, "effect":if id == OPTION_DENY { "decline" } else { "grant" }})
@@ -45,11 +46,24 @@ pub(super) fn offered_request_body(
     let mut options = vec![option(OPTION_APPROVE, "Allow once")];
     options.extend(standing_rule_options(offer, &holder, &fallback));
     options.push(option(OPTION_DENY, "Don't allow"));
-    local_request_body(
+    let mut body = local_request_body(
         parked,
         json!(options),
         offer.words.is_none().then_some(fallback),
-    )
+    );
+    // An email card replaces the options above with its own.
+    if parked.email_preview.is_some() && parked.transient_preview.is_some() {
+        if let Some(always) = offer
+            .email_rule()
+            .and_then(|(_, _, address)| super::email::always_option(address))
+        {
+            body["options"]
+                .as_array_mut()
+                .expect("card options array")
+                .insert(1, always);
+        }
+    }
+    body
 }
 
 pub(crate) fn standing_rule_options<H>(

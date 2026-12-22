@@ -550,6 +550,11 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
             })
     }
 
+    fn supports_option_presence(&self) -> bool {
+        self.catalog_modules(std::time::Duration::from_secs(2))
+            .is_ok_and(|modules| cingulate_supports_option_presence(&modules))
+    }
+
     fn call_unscoped(
         &self,
         operation: &str,
@@ -583,6 +588,13 @@ fn cingulate_supports_card_presence(modules: &Value) -> bool {
 
 fn cingulate_supports_transient_preview(modules: &Value) -> bool {
     cingulate_provides(modules, crate::consent_card::transient_preview::CAPABILITY)
+}
+
+fn cingulate_supports_option_presence(modules: &Value) -> bool {
+    cingulate_provides(
+        modules,
+        crate::consent_card::email::OPTION_PRESENCE_CAPABILITY,
+    )
 }
 
 fn cingulate_provides(modules: &Value, capability: &str) -> bool {
@@ -797,6 +809,24 @@ mod tests {
         let mut other = entry(None, true, &advertised);
         other["module_id"] = serde_json::json!("hippocampus");
         assert!(!reads(other));
+    }
+
+    #[test]
+    fn option_presence_needs_its_own_advertised_capability() {
+        let reads = |state: &str, provides: &[&str]| {
+            cingulate_supports_option_presence(&serde_json::json!([{
+                "module_id": "cingulate",
+                "nonce_verified": true,
+                "state": state,
+                "capabilities": {"provides": provides},
+            }]))
+        };
+        assert!(reads("running", &["option-presence/v1"]));
+        assert!(!reads("stopped", &["option-presence/v1"]));
+        assert!(!reads(
+            "running",
+            &["consent-card-picks/v1", "transient-preview-once/v1"]
+        ));
     }
 
     /// A route wait may be reached from a plain thread, a multi-thread Tokio

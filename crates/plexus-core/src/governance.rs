@@ -780,6 +780,13 @@ pub enum Denial {
         action: String,
     },
     EmailSendCardRequired,
+    /// The answer to a send card saved a lasting email rule for `address`, and
+    /// the send was then refused for the reason in `denial`. Codes and retry
+    /// advice are those of the inner denial; only the message adds the rule.
+    AfterSavedEmailRule {
+        address: String,
+        denial: Box<Denial>,
+    },
     FederatedConsentDenied,
     FederatedPairingEnded,
     FederatedLivenessUnavailable,
@@ -892,12 +899,14 @@ impl Denial {
     pub fn reason_code(&self) -> &str {
         match self {
             Self::ActionUnavailable { code } => code,
+            Self::AfterSavedEmailRule { denial, .. } => denial.reason_code(),
             _ => self.static_reason_code(),
         }
     }
 
     pub(crate) fn static_reason_code(&self) -> &'static str {
         match self {
+            Self::AfterSavedEmailRule { denial, .. } => denial.static_reason_code(),
             Self::GithubWatchNotHeld { .. } => GITHUB_WATCH_NOT_HELD,
             Self::RequestDeadlineExceeded => "request_deadline_exceeded",
             Self::PluginToolUnavailable => "plugin_tool_unavailable",
@@ -1006,6 +1015,7 @@ impl Denial {
     /// request whose approval remains valid.
     pub(crate) fn clears_by_waiting(&self) -> bool {
         match self {
+            Self::AfterSavedEmailRule { denial, .. } => denial.clears_by_waiting(),
             Self::StoreFailure
             | Self::FederatedLivenessUnavailable
             | Self::Resolver(ResolverDenial::StoreFailure)
@@ -1042,13 +1052,38 @@ pub struct DispatchOutcome {
     // A read can start a fresh dispatch even when the previous reservation
     // or write receipt cannot be retried.
     pub(crate) read_retry_override: Option<bool>,
+    /// The address of the lasting email rule that this send's card answer saved.
+    pub(crate) saved_email_rule: Option<String>,
     /// Optional vendor retry delay in milliseconds, when the transport supplied one.
     pub retry_after_ms: Option<u64>,
     pub error_signal: Option<crate::manifest::ErrorSignal>,
     pub outcome: TransportOutcome,
 }
 
+/// Plain words for a reply about an email that did not go out, or may not have,
+/// after the person's answer saved a rule for `address`.
+pub fn saved_email_rule_note(address: &str, unknown: bool) -> String {
+    let result = if unknown {
+        "it is unknown whether this email was sent"
+    } else {
+        "this email was not sent"
+    };
+    format!("The rule that always allows emails to {address} is saved, but {result}")
+}
+
 impl DispatchOutcome {
+    /// What the caller must know besides the outcome itself: a lasting rule was
+    /// saved although this send did not complete.
+    pub fn saved_email_rule_note(&self) -> Option<String> {
+        if matches!(self.outcome, TransportOutcome::Completed { .. }) {
+            return None;
+        }
+        let unknown = execution_from_dispatch(self) == crate::consent_card::OUTCOME_UNKNOWN;
+        self.saved_email_rule
+            .as_deref()
+            .map(|address| saved_email_rule_note(address, unknown))
+    }
+
     fn not_sent(
         reservation: &Reservation,
         code: String,
@@ -1063,6 +1098,7 @@ impl DispatchOutcome {
             transmission: TransmissionState::NotSent,
             retryability,
             read_retry_override: None,
+            saved_email_rule: None,
             outcome: TransportOutcome::NotSent { code, message },
         }
     }
@@ -1443,6 +1479,7 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         Denial::GrantRefusal(refusal) | Denial::PluginAgentGrantAbsent(refusal) => {
             return refusal.code().into()
         }
+        Denial::AfterSavedEmailRule { denial, .. } => return pipeline_denial(denial, gate),
         Denial::GithubWatchNotHeld { .. } => GITHUB_WATCH_NOT_HELD,
         Denial::RequestDeadlineExceeded => "request_deadline_exceeded",
         Denial::PluginToolUnavailable => "plugin_tool_unavailable",
@@ -1690,6 +1727,9 @@ where
     /// The daemon's machine id, supplied after HELLO. Local Gmail send cards
     /// omit their app routing scope until this is known.
     machine_id: Option<String>,
+    /// Whether a local Gmail send card may offer "Always allow emails to …".
+    /// See [`GovernanceEngine::with_email_rule_option`].
+    email_cards_offer_rules: bool,
     safety_settings: crate::safety_settings::SafetySettings,
     consent_wait_hook: Option<Arc<dyn ConsentWaitHook>>,
     /// Asked with the connection an act would use; answers the denial when the
@@ -1769,6 +1809,7 @@ where
             scope_reader: self.scope_reader.clone(),
             consent_cards: self.consent_cards.clone(),
             machine_id: self.machine_id.clone(),
+            email_cards_offer_rules: self.email_cards_offer_rules,
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             dispatch_guard: self.dispatch_guard.clone(),
@@ -1799,6 +1840,7 @@ where
             scope_reader: None,
             consent_cards: None,
             machine_id: None,
+            email_cards_offer_rules: false,
             safety_settings: Default::default(),
             consent_wait_hook: None,
             dispatch_guard: None,
@@ -1984,6 +2026,16 @@ where
     /// cards filed before it is known omit `scope` rather than blocking the send.
     pub fn with_machine_id(mut self, machine_id: Option<String>) -> Self {
         self.machine_id = machine_id;
+        self
+    }
+
+    /// Let a local Gmail send card with one recipient offer to save a lasting
+    /// email rule for that address. This is the only switch for that option. It
+    /// is off by default and the module does not turn it on yet: the desktop
+    /// and phone apps still have to show the option. When on, Approvals must
+    /// also advertise `option-presence/v1`.
+    pub fn with_email_rule_option(mut self, offered: bool) -> Self {
+        self.email_cards_offer_rules = offered;
         self
     }
 
@@ -2737,6 +2789,7 @@ where
                         transmission: response.transmission,
                         retryability: Retryability::Terminal,
                         read_retry_override: None,
+                        saved_email_rule: None,
                         outcome: TransportOutcome::VendorFailed {
                             code: "handle_credential_rejected".into(),
                             message: "installation token rejected".into(),
@@ -2788,6 +2841,7 @@ where
             transmission: response.transmission,
             retryability: response.retryability,
             read_retry_override: lost_github_watch.then_some(true),
+            saved_email_rule: None,
             outcome,
         };
         self.maybe_report_decision_outcome(reservation, dispatch, terminal)
@@ -2862,6 +2916,7 @@ where
                 transmission: TransmissionState::NotSent,
                 retryability: Retryability::AutoRetryable,
                 read_retry_override: None,
+                saved_email_rule: None,
                 retry_after_ms: None,
                 error_signal: None,
                 outcome: TransportOutcome::NotSent {
@@ -3591,6 +3646,7 @@ fn credential_denial(error: &CredentialError) -> Denial {
 
 fn gate_for_denial(denial: &Denial) -> &'static str {
     match denial {
+        Denial::AfterSavedEmailRule { denial, .. } => gate_for_denial(denial),
         Denial::Resolver(_) => "resolver",
         Denial::BotActionRequiresFacade => "catalog",
         Denial::OwnershipProofMissing => "facade",

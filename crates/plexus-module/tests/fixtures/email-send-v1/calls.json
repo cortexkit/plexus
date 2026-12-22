@@ -9,14 +9,6 @@
         "expires_in_ms": 60000,
         "facts": [
           {
-            "label": "Action",
-            "value": "Send message"
-          },
-          {
-            "label": "Effect",
-            "value": "Changes data"
-          },
-          {
             "label": "Signature",
             "value": "None added"
           }
@@ -38,7 +30,7 @@
             "label": "Don't send"
           }
         ],
-        "prompt": "Allow Send message to run once on Gmail with the arguments shown? It changes data in Gmail.",
+        "prompt": "Send this email with Gmail?",
         "requester_ref": "req_mail_fixture",
         "scope": {
           "computer": "0123456789abcdef0123456789abcdef",
@@ -49,10 +41,10 @@
           "kind": "service",
           "label": "Gmail"
         },
-        "title": "Send message on Gmail",
+        "title": "Send email with Gmail",
         "transient_preview": {
           "complete": true,
-          "label": "What it sends",
+          "label": "Email",
           "text": "From: fixture@example.test\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
         },
         "urgency": "normal"
@@ -67,14 +59,6 @@
         "expires_in_ms": 60000,
         "facts": [
           {
-            "label": "Action",
-            "value": "Send message"
-          },
-          {
-            "label": "Effect",
-            "value": "Changes data"
-          },
-          {
             "label": "Signature",
             "value": "None added"
           }
@@ -96,7 +80,7 @@
             "label": "Don't send"
           }
         ],
-        "prompt": "Allow Send message to run once on Gmail with the arguments shown? It changes data in Gmail.",
+        "prompt": "Send this email with Gmail?",
         "requester_ref": "req_mail_fixture",
         "scope": {
           "computer": "0123456789abcdef0123456789abcdef",
@@ -107,11 +91,11 @@
           "kind": "service",
           "label": "Gmail"
         },
-        "title": "Send message on Gmail",
+        "title": "Send email with Gmail",
         "transient_preview": {
           "complete": true,
-          "label": "What it sends",
-          "text": "From: fixture@example.test\nTo: zoe@example.com\nCc: \nBcc: \nSubject: Status\n\nFirst line.\nSecond line."
+          "label": "Email",
+          "text": "From: fixture@example.test\nTo: zoe@example.com\nSubject: Status\n\nFirst line.\nSecond line."
         },
         "urgency": "normal"
       }
@@ -163,7 +147,7 @@
         "title": "Send message on Gmail",
         "transient_preview": {
           "complete": true,
-          "label": "What it sends",
+          "label": "Email",
           "text": "From: fixture@example.test\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
         },
         "urgency": "normal"
@@ -511,14 +495,6 @@
             "expires_in_ms": 60000,
             "facts": [
               {
-                "label": "Action",
-                "value": "Send message"
-              },
-              {
-                "label": "Effect",
-                "value": "Changes data"
-              },
-              {
                 "label": "Signature",
                 "value": "None added"
               }
@@ -540,7 +516,7 @@
                 "label": "Don't send"
               }
             ],
-            "prompt": "Allow Send message to run once on Gmail with the arguments shown? It changes data in Gmail.",
+            "prompt": "Send this email with Gmail?",
             "requester_ref": "req_mail_fixture",
             "scope": {
               "computer": "0123456789abcdef0123456789abcdef",
@@ -551,10 +527,10 @@
               "kind": "service",
               "label": "Gmail"
             },
-            "title": "Send message on Gmail",
+            "title": "Send email with Gmail",
             "transient_preview": {
               "complete": true,
-              "label": "What it sends",
+              "label": "Email",
               "text": "From: fixture@example.test\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line."
             },
             "urgency": "normal"

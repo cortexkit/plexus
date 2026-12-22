@@ -5,7 +5,7 @@ use super::target_rules::{
 };
 use super::*;
 use crate::email::{Account, Recipients, SignIn};
-use crate::governance::Denial;
+use crate::governance::{CatalogDenial, ConnectionDenial, Denial};
 use crate::manifest::{AppManifest, TargetKind};
 use crate::{rule_journal, targets::Target};
 use rusqlite::{params, Row, Transaction};
@@ -18,6 +18,17 @@ pub struct ReviewedAccount {
     pub credential_id: String,
     pub account_id: String,
     pub address: String,
+}
+
+impl ReviewedAccount {
+    pub(crate) fn new(connection: &str, account: &Account) -> Self {
+        Self {
+            connection_id: connection.into(),
+            credential_id: account.credential_id.clone(),
+            account_id: account.account_id.clone(),
+            address: account.address.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -77,14 +88,7 @@ impl PlexusStore {
         approved: Option<&str>,
     ) -> Result<TargetRuleMatches, Denial> {
         let matches = |conn: &Connection| {
-            let holder = super::target_rules::LocalRuleHolder::new(agent).as_rule_holder();
-            let denies = super::target_rules::match_generic_denies_on(
-                conn, owner, connection, action, &holder, recipients,
-            )?;
-            if denies.first_deny().is_some() {
-                return Ok(denies);
-            }
-            match_rules_on(conn, owner, connection, action, agent, account, recipients)
+            match_rules_and_denies_on(conn, owner, connection, action, agent, account, recipients)
         };
         if let Some(id) = approved {
             self.inner.with_conn_fenced(|tx| {
@@ -137,28 +141,7 @@ impl PlexusStore {
                 Ok(scopes) => scopes,
                 Err(error) => return Ok(Err(error)),
             };
-            let now = now_ms();
-            let rows = scopes
-                .into_iter()
-                .map(|(connection_id, account, actions)| {
-                    add_rule(
-                        tx,
-                        owner,
-                        actor,
-                        EmailRule {
-                            rule_id: new_id("plxe"),
-                            connection_id,
-                            agent_id: agent.into(),
-                            account,
-                            actions,
-                            recipients: recipients.clone(),
-                            effect,
-                            created_at_ms: now,
-                        },
-                    )
-                })
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(Ok(rows))
+            add_reviewed_rules(tx, owner, scopes, agent, recipients, effect, actor).map(Ok)
         })
     }
 
@@ -251,6 +234,75 @@ impl PlexusStore {
             RevokeRuleOutcome::Unchanged
         })
     }
+}
+
+/// Save the lasting rule a send card offered, inside the transaction that
+/// approves the request. The sign-ins are the current ones: a sender that
+/// changed since the card was filed refuses the answer.
+pub(super) fn save_offered_rule_on(
+    tx: &Transaction<'_>,
+    (sender, offered, address): (&Account, &target_rules::OfferedRule, &str),
+    sign_ins: &[SignIn],
+) -> rusqlite::Result<Result<(), Denial>> {
+    let agent = offered
+        .holder
+        .agent_id()
+        .ok_or(rusqlite::Error::InvalidQuery)?;
+    let review = ReviewedAccount::new(&offered.connection, sender);
+    let scopes = match reviewed_actions(tx, &offered.owner, &[review], sign_ins)? {
+        // A rule that leaves out the held action would not cover the next send.
+        Ok(scopes)
+            if scopes
+                .iter()
+                .all(|(_, _, actions)| actions.contains(&offered.action)) =>
+        {
+            scopes
+        }
+        Ok(_) | Err(SaveEmailRulesError::ActionUnavailable) => {
+            return Ok(Err(Denial::Catalog(CatalogDenial::Disabled)));
+        }
+        Err(SaveEmailRulesError::ScopeChanged(changes)) => {
+            let gone = changes
+                .iter()
+                .any(|change| change.reason == CONNECTION_GONE);
+            return Ok(Err(if gone {
+                Denial::Connection(ConnectionDenial::NotFound)
+            } else {
+                Denial::EmailSenderUnverified
+            }));
+        }
+    };
+    add_reviewed_rules(
+        tx,
+        &offered.owner,
+        scopes,
+        agent,
+        &Recipients::Exact(address.into()),
+        RuleEffect::Allow,
+        target_rules::owner_rule_actor(&offered.owner),
+    )?;
+    Ok(Ok(()))
+}
+
+/// Everything that can stop or allow a send: a generic deny rule first, then
+/// the email rules. Generic allow rules never count for mail.
+pub(super) fn match_rules_and_denies_on(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+    agent: Option<&str>,
+    account: &Account,
+    recipients: &[Target],
+) -> rusqlite::Result<TargetRuleMatches> {
+    let holder = target_rules::LocalRuleHolder::new(agent).as_rule_holder();
+    let denies = target_rules::match_generic_denies_on(
+        conn, owner, connection, action, &holder, recipients,
+    )?;
+    if denies.first_deny().is_some() {
+        return Ok(denies);
+    }
+    match_rules_on(conn, owner, connection, action, agent, account, recipients)
 }
 
 pub(super) fn match_rules_on(
@@ -355,6 +407,8 @@ fn load_connections(
     .collect()
 }
 
+const CONNECTION_GONE: &str = "connection_gone";
+
 type ReviewedScopes = Vec<(String, Account, Vec<String>)>;
 
 fn reviewed_actions(
@@ -374,7 +428,7 @@ fn reviewed_actions(
         let Some((connection, manifest)) =
             load_connections(conn, owner, Some(&review.connection_id))?.pop()
         else {
-            changes.push(changed("connection_gone"));
+            changes.push(changed(CONNECTION_GONE));
             continue;
         };
         let sign_in = connection.sign_in(sign_ins);
@@ -422,6 +476,38 @@ fn reviewed_actions(
     } else {
         Ok(scopes)
     })
+}
+
+fn add_reviewed_rules(
+    tx: &Transaction<'_>,
+    owner: &str,
+    scopes: ReviewedScopes,
+    agent: &str,
+    recipients: &Recipients,
+    effect: RuleEffect,
+    actor: AuditActor<'_>,
+) -> rusqlite::Result<Vec<EmailRule>> {
+    let now = now_ms();
+    scopes
+        .into_iter()
+        .map(|(connection_id, account, actions)| {
+            add_rule(
+                tx,
+                owner,
+                actor,
+                EmailRule {
+                    rule_id: new_id("plxe"),
+                    connection_id,
+                    agent_id: agent.into(),
+                    account,
+                    actions,
+                    recipients: recipients.clone(),
+                    effect,
+                    created_at_ms: now,
+                },
+            )
+        })
+        .collect()
 }
 
 fn add_rule(

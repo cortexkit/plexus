@@ -26,13 +26,18 @@ and contains no email address, subject or body. If the machine id is unknown, th
 card omits `scope` rather than carrying a partial value. A paired caller's card
 never has `scope`: `consent_request.paired` records that unchanged shape.
 `consent_request.local_single_recipient` is the only recorded card from which an app
-may offer a standing rule: one address in `To`, and empty `Cc` and `Bcc` lines.
+may offer a standing rule: one address in `To`, and no `Cc` or `Bcc` line.
+
+A local card with `scope` reads like the Apple Mail send card: `prompt` is
+`Send this email with Gmail?`, `title` is `Send email with Gmail`, and `facts` has
+no `Action` or `Effect`. A paired caller's card keeps its own prompt, title and
+facts, because Approvals reads that prompt as an action phrase.
 
 The apps read addresses from the guaranteed prefix of the Send-once
-`transient_preview.text`: line 1 is `From: <address>`, followed by always-present
-`To: `, `Cc: ` and `Bcc: ` lines in that order, then `Subject: `, an empty line and
-the body. Multiple addresses are joined with `, `; an unused recipient line is
-empty after its label (for example, an unused line is exactly `Cc: `). In these
+`transient_preview.text`: `From: <address>`, `To: `, `Cc: `, `Bcc: ` and `Subject: `
+lines in that order, then an empty line and the body. `From`, `To` and `Subject` are
+always present; `Cc` and `Bcc` are left out when nobody is in them. Multiple
+addresses are joined with `, `. The preview's `label` is `Email`. In these
 Send-once cards the email itself appears only in `transient_preview`, which
 Approvals does not store.
 
@@ -68,3 +73,23 @@ the sort order of their generated IDs.
 Regenerate on Linux with
 `PLEXUS_REGENERATE_EMAIL_SEND_FIXTURES=1 cargo test --locked -p plexus-module email_send_recordings`.
 The test also writes and verifies `SHA256SUMS`.
+
+## The card that offers a lasting rule
+
+`always-allow.json` records the path of the third option, "Always allow emails
+to `<address>`":
+
+- `consent_request` is the filed card. Its options are "Send", the new one and
+  "Don't send". Only the new option has `require_presence: true`, so "Send"
+  stays one press.
+- `answer` holds the two members Plexus requires when it reads the answered
+  card back. The Approvals stand-in supplies them. An `always_exact` answer
+  without `presence: "verified"` saves nothing and sends nothing.
+- `permissions_list` is the saved rule as the Permissions page lists it. It is
+  the same row that `rules.add` saves for this address.
+
+Plexus files this card only for a Fonso (an agent) on the same computer, for a message
+with exactly one address in `to` and none in `cc` or `bcc`, and only when
+Approvals advertises both `transient-preview-once/v1` and `option-presence/v1`.
+The option is switched off in Plexus for now, so no shipped build files it yet.
+Every other card stays as recorded in `calls.json`.

@@ -4,6 +4,7 @@ use crate::transport::{Retryability, TransmissionState};
 fn dispatch(outcome: TransportOutcome, retry_after_ms: Option<u64>) -> DispatchOutcome {
     DispatchOutcome {
         read_retry_override: None,
+        saved_email_rule: None,
         reservation_id: "fixture".into(),
         reconciliation: None,
         transmission: TransmissionState::Sent,
