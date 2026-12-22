@@ -35,228 +35,36 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
         serde_json::to_value(provides).unwrap()
     );
 
-    // Pin the registration HELLO bytes. Build provenance changes with
-    // the checkout and dependency pins, so mask just its value in the raw JSON.
-    let body: ModuleHelloBody = serde_json::from_slice(&frame.body).unwrap();
-    let raw = std::str::from_utf8(&frame.body).unwrap();
-    let provenance = format!(
-        "\"provenance\":{}",
-        serde_json::to_string(&body.manifest.provenance).unwrap()
-    );
-    assert_eq!(raw.matches(&provenance).count(), 1);
-    let full = raw.replacen(&provenance, "\"provenance\":null", 1);
-    // Keep the earlier pins comparable to HELLO without the skills surface.
-    let skills_event = body
-        .manifest
-        .events
-        .as_ref()
-        .unwrap()
-        .iter()
-        .find(|event| event.name == plexus_core::event_key::PLUGIN_SKILLS_CHANGED)
-        .unwrap();
-    let event_bytes = format!(",{}", serde_json::to_string(skills_event).unwrap());
-    assert_eq!(full.matches(&event_bytes).count(), 1);
-    let mut before_skills = full.replacen(&event_bytes, "", 1);
-    for role in &body.manifest.provides {
-        if let subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } = role {
-            for name in [crate::plugin_skills::LIST, crate::plugin_skills::READ] {
-                let operation = operations
-                    .iter()
-                    .find(|operation| operation.name == name)
-                    .unwrap();
-                assert_eq!(
-                    operation.kind,
-                    subc_protocol::manifest::ManagementOperationKind::Query
-                );
-                let bytes = format!("{},", serde_json::to_string(operation).unwrap());
-                assert_eq!(before_skills.matches(&bytes).count(), 1);
-                before_skills = before_skills.replacen(&bytes, "", 1);
-            }
-        }
+    // Every other member is pinned as a readable file, so that a change of the
+    // manifest shows up in review line by line. Build provenance changes with
+    // the checkout and the dependency pins.
+    let mut hello = body;
+    assert!(hello["manifest"]["provenance"].is_object());
+    hello["manifest"]["provenance"] = Value::Null;
+    if std::env::var_os("PLEXUS_REGENERATE_REGISTRATION_HELLO").is_some() {
+        let text = serde_json::to_string_pretty(&hello).unwrap() + "\n";
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/registration-hello.json"
+        );
+        std::fs::write(path, text).unwrap();
+        return;
     }
-    // Remove the agent-data/v1 participant from pins that predate its capability and role.
-    let move_capability = format!(
-        ",{}",
-        serde_json::to_string(cortexkit_role_agent_data::PROVIDES).unwrap()
-    );
-    let move_role = format!(
-        ",{}",
-        serde_json::to_string(&crate::agent_move::provider_role()).unwrap()
-    );
-    assert_eq!(full.matches(&move_capability).count(), 1);
-    assert_eq!(full.matches(&move_role).count(), 1);
-    let mut comparable = before_skills
-        .replacen(&move_capability, "", 1)
-        .replacen(&move_role, "", 1);
-    // The GitHub watch provisioning operations are newer than every pin below
-    // except the full one, so take their declarations out first.
-    for name in [
-        crate::manifest::ADMIN_GITHUB_WATCH_EXPORT_OP,
-        crate::manifest::ADMIN_GITHUB_WATCH_PROVISION_OP,
-    ] {
-        let operation = body
-            .manifest
-            .provides
-            .iter()
-            .find_map(|role| match role {
-                subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } => {
-                    operations.iter().find(|op| op.name == name)
-                }
-                _ => None,
-            })
-            .unwrap();
-        let declaration = format!("{},", serde_json::to_string(operation).unwrap());
-        assert_eq!(comparable.matches(&declaration).count(), 1, "{name}");
-        comparable = comparable.replacen(&declaration, "", 1);
-        let listed = format!(",\"{name}\"");
-        assert!(comparable.matches(&listed).count() <= 1, "{name}");
-        comparable = comparable.replacen(&listed, "", 1);
+    let recorded: Value =
+        serde_json::from_str(include_str!("../tests/fixtures/registration-hello.json")).unwrap();
+    if hello != recorded {
+        let [now, before] =
+            [&hello, &recorded].map(|value| serde_json::to_string_pretty(value).unwrap());
+        let difference = now
+            .lines()
+            .zip(before.lines())
+            .enumerate()
+            .find(|(_, (now, before))| now != before);
+        panic!(
+            "the registration HELLO changed; first difference (line, now, recorded): {difference:?}. \
+             If the change is meant, run this test with PLEXUS_REGENERATE_REGISTRATION_HELLO=1 and review the file."
+        );
     }
-    assert_eq!(
-        body.manifest.display_name.as_deref(),
-        Some("Service Connections")
-    );
-    assert_eq!(body.manifest.module_name.as_deref(), Some("Plexus"));
-    // Keep the earlier compatibility pins comparable to the declaration before
-    // email sender discovery was added to the management and phone surfaces.
-    let email_operation = body
-        .manifest
-        .provides
-        .iter()
-        .find_map(|role| {
-            if let subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } =
-                role
-            {
-                operations
-                    .iter()
-                    .find(|op| op.name == crate::connections_app::EMAIL_SENDERS)
-            } else {
-                None
-            }
-        })
-        .unwrap();
-    let operation_bytes = format!("{},", serde_json::to_string(email_operation).unwrap());
-    let phone_bytes = format!("{},", serde_json::to_string(&json!({"surface":"management", "name":crate::connections_app::EMAIL_SENDERS, "audience":["phone"]})).unwrap());
-    assert_eq!(comparable.matches(&operation_bytes).count(), 1);
-    assert_eq!(comparable.matches(&phone_bytes).count(), 1);
-    // plugin_access_changed bodies gained optional title and summary members.
-    // Take their schemas out before the earlier pins, which predate them.
-    let plugin_schema =
-        plexus_core::event_body_schema::for_event(plexus_core::event_key::PLUGIN_ACCESS_CHANGED, 1)
-            .unwrap();
-    let mut before_labels = comparable.clone();
-    for member in ["title", "summary"] {
-        let schema = serde_json::to_string(&plugin_schema["properties"][member]).unwrap();
-        let bytes = format!(",\"{member}\":{schema}");
-        assert_eq!(before_labels.matches(&bytes).count(), 1, "{member}");
-        before_labels = before_labels.replacen(&bytes, "", 1);
-    }
-    // tool-catalog-dynamic/v1 is the newest capability and doctor/v1 the one
-    // before it. Leave both out of every earlier compatibility pin; the last
-    // pin covers the whole manifest.
-    let dynamic_capability = ",\"tool-catalog-dynamic/v1\"";
-    assert_eq!(before_labels.matches(dynamic_capability).count(), 1);
-    let before_dynamic = before_labels.replacen(dynamic_capability, "", 1);
-    let doctor_capability = ",\"doctor/v1\"]";
-    assert_eq!(before_dynamic.matches(doctor_capability).count(), 1);
-    let before_doctor = before_dynamic.replacen(doctor_capability, "]", 1);
-    let before_email =
-        before_doctor
-            .replacen(&operation_bytes, "", 1)
-            .replacen(&phone_bytes, "", 1);
-    let replaces_capability = ",\"ck-catalog-consumer-check-replaces/v1\"";
-    assert_eq!(before_email.matches(replaces_capability).count(), 1);
-    let before_replaces = before_email.replacen(replaces_capability, "", 1);
-    assert_eq!(
-        plexus_core::jcs::sha256_hex(before_replaces.as_bytes()),
-        "44f202c0854f4a044ab776772cc135ceacf84ef479e457e12a19070b34e788a9",
-        "registration HELLO bytes without the replaces capability changed"
-    );
-    let mut before_tools = before_replaces;
-    for added in [",\"grant-revoke/v1\"", ",\"tool-views/v1\""] {
-        assert_eq!(comparable.matches(added).count(), 1);
-        before_tools = before_tools.replacen(added, "", 1);
-    }
-    for operation in [
-        crate::plugin_access::REVOKE,
-        plexus_core::permissions::REVOKE_METHOD,
-        crate::manifest::ADMIN_REVOKE_GRANT_OP,
-        crate::app_ops::REMOVE_MCP,
-    ] {
-        let declaration = format!(",\"{operation}\"");
-        assert_eq!(before_tools.matches(&declaration).count(), 1);
-        before_tools = before_tools.replacen(&declaration, "", 1);
-    }
-    let operations = body
-        .manifest
-        .provides
-        .iter()
-        .find_map(|role| {
-            if let subc_protocol::manifest::ProviderRole::ManagementSurface { operations, .. } =
-                role
-            {
-                Some(operations)
-            } else {
-                None
-            }
-        })
-        .unwrap();
-    for (name, kind) in [
-        (
-            "connections.tools",
-            subc_protocol::manifest::ManagementOperationKind::Query,
-        ),
-        (
-            "connections.tools.approve",
-            subc_protocol::manifest::ManagementOperationKind::Mutate,
-        ),
-        (
-            "connections.tools.set",
-            subc_protocol::manifest::ManagementOperationKind::Mutate,
-        ),
-        (
-            crate::app_ops::ADD_MCP,
-            subc_protocol::manifest::ManagementOperationKind::Mutate,
-        ),
-        (
-            crate::app_ops::REMOVE_MCP,
-            subc_protocol::manifest::ManagementOperationKind::Mutate,
-        ),
-    ] {
-        let operation = operations
-            .iter()
-            .find(|operation| operation.name == name)
-            .unwrap();
-        assert_eq!(operation.kind, kind);
-        let addition = format!("{},", serde_json::to_string(operation).unwrap());
-        assert_eq!(before_tools.matches(&addition).count(), 1);
-        before_tools = before_tools.replacen(&addition, "", 1);
-    }
-    assert_eq!(
-        plexus_core::jcs::sha256_hex(before_tools.as_bytes()),
-        "9280efc49988ee0a9eb5369833eb9a3db06d428cd9dc0f1f8867ac78ce6b02ff",
-        "registration HELLO bytes after removing the documented compatibility additions changed"
-    );
-    assert_eq!(
-        plexus_core::jcs::sha256_hex(before_doctor.as_bytes()),
-        "feb146fac7ca4c45ae0d01a117a269ef426237db8c93edf5bb19c8f753021356",
-        "registration HELLO bytes outside build provenance and the final doctor capability changed"
-    );
-    assert_eq!(
-        plexus_core::jcs::sha256_hex(comparable.as_bytes()),
-        "66598bf7b2ad88682aabbef9d63b2fe4451a821ca57a7e673ae81dff15155556",
-        "registration HELLO bytes outside build provenance and the agent-data participant changed"
-    );
-    assert_eq!(
-        plexus_core::jcs::sha256_hex(before_skills.as_bytes()),
-        "a45352bc1600d6148aaa972aac96e1d65aa343c7cf7311c1e0e6335d64298743",
-        "registration HELLO bytes outside build provenance and the plugin skills surface changed"
-    );
-    assert_eq!(
-        plexus_core::jcs::sha256_hex(full.as_bytes()),
-        "86dfb76a1dec01163d35bef51feaf9865a7c1564536c0c2a81b4ee4d029a7190",
-        "registration HELLO bytes outside build provenance changed"
-    );
 }
 
 #[tokio::test]

@@ -3,7 +3,9 @@
 
 use super::*;
 use bus_fixture::{BusFixture, CredentialProvider, ACCOUNT};
+use futures_util::StreamExt;
 use plexus_core::{
+    storage::catalog_plugins::{PluginAccessState, PluginGrantOutcome, PluginPairChange},
     test_scratch::Scratch,
     web_search::{routing::RouteFactPublisher, WebSearchService},
 };
@@ -181,14 +183,10 @@ async fn github_notice_matches_captured_030_publisher_bytes() {
     );
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn plugin_access_grant_notice_matches_captured_publication() {
-    use futures_util::StreamExt;
-    use plexus_core::storage::catalog_plugins::{PluginAccessState, PluginGrantOutcome};
-
-    let _serial = LIVE.lock().await;
-    let rig = LiveRig::start(false).await;
-    let session = rig.session().await;
+async fn plugin_access_capture(
+    rig: &LiveRig,
+    session: &BusSession,
+) -> (RouteFactBus, async_nats::Subscriber) {
     // Capture either stream so a misplaced live publication is compared too.
     rig.admin
         .create_stream(async_nats::jetstream::stream::Config {
@@ -199,34 +197,25 @@ async fn plugin_access_grant_notice_matches_captured_publication() {
         .await
         .unwrap();
     let client = session.client.as_ref().unwrap().connection().client();
-    let mut messages = client
+    let messages = client
         .subscribe("ck.box_example.>".to_owned())
         .await
         .unwrap();
     client.flush().await.unwrap();
-
-    let (_scratch, store) = tests::test_store("live-plugin-access-notice");
-    crate::plugin_access::tests::install(&store, "v1", true);
-    let agent = "agent_0000000000000001";
-    let package = "@cortexkit/plugin-notion";
-    let outcome = store
-        .grant_catalog_plugin_access(agent, package, "v1", "fixture-grant")
-        .unwrap();
-    let PluginGrantOutcome::Applied {
-        state,
-        pair_changes,
-    } = outcome
-    else {
-        panic!("grant was not applied");
-    };
-    assert_eq!(state, PluginAccessState::Granted);
-    assert_eq!(pair_changes.len(), 1);
     let bus = RouteFactBus::default();
     bus.bind(session.client.as_ref().unwrap());
+    (bus, messages)
+}
+
+async fn capture_plugin_access_change(
+    bus: &RouteFactBus,
+    messages: &mut async_nats::Subscriber,
+    change: &PluginPairChange,
+) -> (Value, Value) {
     bus.publish_plugin_access(
-        agent,
-        package,
-        crate::plugin_access::event_body(&pair_changes[0])
+        &change.agent_id,
+        &change.package,
+        crate::plugin_access::event_body(change)
             .to_string()
             .into_bytes(),
     )
@@ -251,19 +240,159 @@ async fn plugin_access_grant_notice_matches_captured_publication() {
     assert_eq!(id.len(), 1);
     assert!(!id[0].is_empty());
     id[0] = "<message-id>".into();
-    let captured = json!({"subject":message.subject.as_str(), "headers":headers, "payload":message.payload.to_vec()});
+    let body = serde_json::from_slice(&message.payload).unwrap();
+    (
+        json!({"subject":message.subject.as_str(), "headers":headers, "payload":message.payload.to_vec()}),
+        body,
+    )
+}
+
+fn pin_plugin_access_capture(file: &str, captured: &Value) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/plugin-access-v1/notice-publish.json");
+        .join("tests/fixtures/plugin-access-v1")
+        .join(file);
     if std::env::var_os("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").is_some() {
         std::fs::write(
             &path,
-            format!("{}\n", serde_json::to_string_pretty(&captured).unwrap()),
+            format!("{}\n", serde_json::to_string_pretty(captured).unwrap()),
         )
         .unwrap();
     } else {
         let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        assert_eq!(captured, expected);
+        assert_eq!(*captured, expected, "{file}");
     }
+}
+
+pub(crate) async fn pin_plugin_access_offer_change(change: &PluginPairChange) {
+    let _serial = LIVE.lock().await;
+    let rig = LiveRig::start(false).await;
+    let session = rig.session().await;
+    let (bus, mut messages) = plugin_access_capture(&rig, &session).await;
+    let (captured, body) = capture_plugin_access_change(&bus, &mut messages, change).await;
+    assert_eq!(body["cause"], "tools_changed");
+    pin_plugin_access_capture("offer-change-publish.json", &captured);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_access_grant_instances_match_captured_publications() {
+    use crate::plugin_access::tests::{get_from_direct, install, live_grant_rows};
+
+    let _serial = LIVE.lock().await;
+    let rig = LiveRig::start(false).await;
+    let session = rig.session().await;
+    let (bus, mut messages) = plugin_access_capture(&rig, &session).await;
+    let (scratch, store) = tests::test_store("live-plugin-access-notice");
+    install(&store, "v1", true);
+    let agent = "agent_0000000000000001";
+    let package = "@cortexkit/plugin-notion";
+    let grant = |request| {
+        let PluginGrantOutcome::Applied {
+            state,
+            pair_changes,
+        } = store
+            .grant_catalog_plugin_access(agent, package, "v1", request)
+            .unwrap()
+        else {
+            panic!("grant was not applied");
+        };
+        assert_eq!(state, PluginAccessState::Granted);
+        let [change]: [_; 1] = pair_changes.try_into().unwrap();
+        change
+    };
+    let (initial, granted) =
+        capture_plugin_access_change(&bus, &mut messages, &grant("fixture-grant")).await;
+    let get = get_from_direct(store.clone(), agent).await;
+    let reread = get_from_direct(store.clone(), agent).await;
+    let first = get["result"]["grant_instance"]
+        .as_str()
+        .expect("granted get names the instance");
+    assert_eq!(get, reread);
+    assert_eq!(granted["grant_instance"], first);
+    assert_eq!(granted["cause"], "granted");
+
+    let revoked = store
+        .revoke_catalog_plugin_access(agent, package, "direct")
+        .unwrap();
+    let [revoked]: [_; 1] = revoked.try_into().unwrap();
+    let (off, withdrawn) = capture_plugin_access_change(&bus, &mut messages, &revoked).await;
+    assert_eq!(
+        withdrawn["grant_instance"], first,
+        "off must name the withdrawn instance"
+    );
+    assert_eq!(withdrawn["cause"], "revoked");
+    let off_get = get_from_direct(store.clone(), agent).await;
+    assert_eq!(off_get, json!({"result":{"state":"none"}}));
+
+    let (on_again, regranted) =
+        capture_plugin_access_change(&bus, &mut messages, &grant("fixture-regrant")).await;
+    let second_get = get_from_direct(store.clone(), agent).await;
+    let second = second_get["result"]["grant_instance"]
+        .as_str()
+        .expect("regranted get names the instance");
+    assert_ne!(
+        second, first,
+        "regrant must not reuse the withdrawn instance"
+    );
+    assert_eq!(regranted["grant_instance"], second);
+    assert_eq!(regranted["cause"], "granted");
+
+    let rows = live_grant_rows(scratch.as_ref());
+    let (carrier, _) = rows.iter().find(|(_, agent)| agent.is_none()).unwrap();
+    let lost = store
+        .revoke_catalog_plugin_grant_audited("direct", carrier, "direct", &|_| {
+            plexus_core::storage::AuditRecord::ceremony(
+                "direct",
+                None,
+                None,
+                "revoke_grant",
+                "read",
+                None,
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let [lost]: [_; 1] = lost.try_into().unwrap();
+    let (carrier_off, withdrawn) = capture_plugin_access_change(&bus, &mut messages, &lost).await;
+    assert_eq!(
+        withdrawn["grant_instance"], second,
+        "module revoke must name the withdrawn pair"
+    );
+    assert_eq!(withdrawn["cause"], "revoked");
+    let carrier_off_get = get_from_direct(store.clone(), agent).await;
+    assert_eq!(carrier_off_get, off_get);
+    assert_eq!(
+        live_grant_rows(scratch.as_ref()),
+        rows.into_iter()
+            .filter(|(_, agent)| agent.is_some())
+            .collect::<Vec<_>>()
+    );
+
+    let (carrier_on, restored) =
+        capture_plugin_access_change(&bus, &mut messages, &grant("fixture-module-regrant")).await;
+    let third_get = get_from_direct(store.clone(), agent).await;
+    let third = third_get["result"]["grant_instance"]
+        .as_str()
+        .expect("restored get names the instance");
+    assert_ne!(third, first);
+    assert_ne!(
+        third, second,
+        "module regrant must not reuse the withdrawn instance"
+    );
+    assert_eq!(restored["grant_instance"], third);
+    assert_eq!(restored["cause"], "granted");
+
+    pin_plugin_access_capture("notice-publish.json", &initial);
+    pin_plugin_access_capture(
+        "grant-instances.json",
+        &json!([
+            {"step":"grant", "get":get, "publication":initial},
+            {"step":"reread", "get":reread},
+            {"step":"revoke", "get":off_get, "publication":off},
+            {"step":"regrant", "get":second_get, "publication":on_again},
+            {"step":"revoke_module_grant", "get":carrier_off_get, "publication":carrier_off},
+            {"step":"restore_after_module_revoke", "get":third_get, "publication":carrier_on},
+        ]),
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

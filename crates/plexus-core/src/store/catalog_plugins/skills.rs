@@ -149,7 +149,7 @@ impl PlexusStore {
                 return Ok(BTreeSet::new());
             }
             Ok(current_pairs(conn, [&install.package], now_ms())?
-                .into_iter().map(|(_, agent)| agent).collect())
+                .into_keys().map(|(_, agent)| agent).collect())
         })
     }
 }

@@ -2,16 +2,18 @@
 
 use super::*;
 use crate::{blocking_section, plugin_access, ModuleState};
-use plexus_core::storage::catalog_plugins::{PluginAccessState, PluginPairChange};
+use plexus_core::storage::catalog_plugins::{
+    PluginAccessState, PluginPairChange, PluginPairChangeCause,
+};
 use std::{future::Future, time::Duration};
 use tokio::sync::mpsc;
 
 #[derive(Default)]
 pub(crate) struct OfferWatch {
     observed: BTreeMap<String, String>,
-    /// Pairs still to notify, with the plugin title and summary read when the
-    /// pair was queued, so a retried notice publishes the same body.
-    pending: BTreeMap<(String, String), (Option<String>, Option<String>)>,
+    /// Notices to send, snapshotted when queued so retries have the same body
+    /// while the grant instance is still live.
+    pending: BTreeMap<(String, String), PluginPairChange>,
 }
 
 impl OfferWatch {
@@ -40,16 +42,17 @@ impl OfferWatch {
         }
         let live = state
             .store()
-            .granted_catalog_plugin_pairs()
+            .granted_catalog_plugin_pair_instances()
             .map_err(|_| "plugin_access_store_unavailable")?;
         if recovering() {
             return Err("plugin_access_recovery_pending");
         }
-        self.pending.retain(|pair, _| live.contains(pair));
+        self.pending
+            .retain(|pair, queued| live.get(pair) == Some(&queued.grant_instance));
         let changed: Vec<_> = live
             .into_iter()
-            .filter(|(package, _)| self.observed.get(package) != offers.get(package))
-            .filter(|pair| !self.pending.contains_key(pair))
+            .filter(|(pair, _)| self.observed.get(&pair.0) != offers.get(&pair.0))
+            .filter(|(pair, _)| !self.pending.contains_key(pair))
             .collect();
         if !changed.is_empty() {
             let labels: BTreeMap<_, _> = state
@@ -64,9 +67,20 @@ impl OfferWatch {
                     )
                 })
                 .collect();
-            for pair in changed {
-                let label = labels.get(&pair.0).cloned().unwrap_or_default();
-                self.pending.insert(pair, label);
+            for ((package, agent_id), grant_instance) in changed {
+                let (title, summary) = labels.get(&package).cloned().unwrap_or_default();
+                self.pending.insert(
+                    (package.clone(), agent_id.clone()),
+                    PluginPairChange {
+                        package,
+                        agent_id,
+                        state: PluginAccessState::Granted,
+                        cause: PluginPairChangeCause::ToolsChanged,
+                        grant_instance,
+                        title,
+                        summary,
+                    },
+                );
             }
         }
         self.observed.clone_from(offers);
@@ -83,17 +97,10 @@ impl OfferWatch {
     {
         blocking_section(|| self.observe(state))?;
         let mut failure = None;
-        for ((package, agent_id), (title, summary)) in self.pending.clone() {
-            let change = PluginPairChange {
-                package: package.clone(),
-                agent_id: agent_id.clone(),
-                state: PluginAccessState::Granted,
-                title,
-                summary,
-            };
+        for (pair, change) in self.pending.clone() {
             match publish(change).await {
                 Ok(()) => {
-                    self.pending.remove(&(package, agent_id));
+                    self.pending.remove(&pair);
                 }
                 Err(code) => failure = Some(code),
             }

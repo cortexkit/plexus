@@ -18,9 +18,12 @@ mod skills;
 pub(super) use access::RecoveryFence;
 use access::{
     current_pairs, labels, labels_on_conn, pair_changes, GrantPlan, Grants, Guard, JournalIds,
-    Served, Source,
+    PairInstances, Served, Source,
 };
-pub use access::{PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange};
+pub use access::{
+    PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
+    PluginPairChangeCause,
+};
 pub use added::{
     is_local_plugin, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
     AddedMcpTarget, LocalEntryObservation, LocalServer, LocalServerRecord, McpAuth,
@@ -408,7 +411,7 @@ impl PlexusStore {
             let now = now_ms();
             let mut changed_connections = Vec::new();
             let mut packages = BTreeMap::new();
-            let mut before = BTreeSet::new();
+            let mut before = PairInstances::new();
             let mut plans = Vec::new();
             let mut removals = Vec::new();
             for plugin in reviewed {
@@ -525,7 +528,8 @@ impl PlexusStore {
                 pair_changes: pair_changes(&before, &after, &names),
                 // Retained grants need an invalidation too: the package's pins changed.
                 skill_agents: before
-                    .union(&after)
+                    .keys()
+                    .chain(after.keys())
                     .map(|(_, agent)| agent.clone())
                     .collect(),
             })

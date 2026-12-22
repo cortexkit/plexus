@@ -1937,6 +1937,10 @@ mod plugin_tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0]["id"], A_ROW);
         let b_row = listed[1]["id"].as_str().unwrap();
+        let b_instance = store
+            .catalog_plugin_grant_instance("B", PACKAGE)
+            .unwrap()
+            .unwrap();
         let mut published = Vec::new();
         let mut revoke = |id| {
             revoke_with_plugin_changes(&store, OPERATOR, id, now_ms(), |changes, _| {
@@ -1964,7 +1968,7 @@ mod plugin_tests {
         );
         assert_eq!(revoke(b_row), held(&[&carrier, &b_grant]));
         assert_eq!(journal(&path), ["a-1", "a-2", &carrier, &b_grant]);
-        assert_eq!(published, [loss("B")]);
+        assert_eq!(published, [loss("B", b_instance)]);
         assert!(list_wire(&store, None, now_ms()).is_empty());
         store.sql_for_test(|conn| {
             let mut query = conn.prepare(
@@ -1979,11 +1983,13 @@ mod plugin_tests {
         });
     }
 
-    fn loss(agent: &str) -> PluginPairChange {
+    fn loss(agent: &str, grant_instance: String) -> PluginPairChange {
         PluginPairChange {
             package: PACKAGE.into(),
             agent_id: agent.into(),
             state: PluginAccessState::None,
+            cause: crate::storage::catalog_plugins::PluginPairChangeCause::Revoked,
+            grant_instance,
             title: Some("Alpha tools".into()),
             summary: Some("Finds pages in a workspace.".into()),
         }
@@ -2026,6 +2032,10 @@ mod plugin_tests {
         let path = Scratch::database("permissions-plugin-commit");
         let store = open(&path);
         install(&store, KEY, "review", &["A"]);
+        let instance = store
+            .catalog_plugin_grant_instance("A", PACKAGE)
+            .unwrap()
+            .unwrap();
         store.sql_for_test(|conn| conn.execute_batch(
             "CREATE TABLE test_parent (id INTEGER PRIMARY KEY);
              CREATE TABLE test_child (id INTEGER REFERENCES test_parent(id) DEFERRABLE INITIALLY DEFERRED);
@@ -2040,7 +2050,7 @@ mod plugin_tests {
             published.extend(changes);
         });
         assert!(result.unwrap_err().to_string().contains("FOREIGN KEY"));
-        assert_eq!(published, [loss("A")]);
+        assert_eq!(published, [loss("A", instance)]);
         assert_eq!(journal(&path).len(), 2);
         assert!(store.recover_catalog_plugin_grants().unwrap().is_empty());
         drop(store);

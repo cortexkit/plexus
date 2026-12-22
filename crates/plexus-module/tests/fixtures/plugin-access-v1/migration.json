@@ -1,6 +1,7 @@
 {
   "get_before_backfill": {
     "result": {
+      "grant_instance": "da6db1536b8b3e8f3b806a05",
       "state": "granted"
     }
   },
@@ -55,6 +56,8 @@
   },
   "plugin_access_changed": {
     "agent_id": "agent_0000000000000001",
+    "cause": "revoked",
+    "grant_instance": "da6db1536b8b3e8f3b806a05",
     "package": "@cortexkit/plugin-notion",
     "state": "none",
     "summary": "Finds pages in a workspace.",

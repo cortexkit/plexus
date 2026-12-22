@@ -5,6 +5,7 @@ use crate::catalog_consumer::Fleet;
 use crate::routes::RouteBinding;
 use plexus_core::storage::catalog_plugins::{
     PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
+    PluginPairChangeCause,
 };
 
 pub(crate) const GET: &str = "plugin_access.get";
@@ -235,8 +236,14 @@ fn prepare<'a>(
     let (agent_id, package) = parse(request.get("params").unwrap_or(&Value::Null))?;
     if method == GET {
         return Err(
-            match state.store().catalog_plugin_access_state(agent_id, package) {
-                Ok(access) => state_reply(access),
+            match state
+                .store()
+                .catalog_plugin_grant_instance(agent_id, package)
+            {
+                Ok(Some(instance)) => {
+                    json!({"result":{"state":"granted", "grant_instance":instance}})
+                }
+                Ok(None) => state_reply(PluginAccessState::None),
                 Err(error) => store_failure(&error),
             },
         );
@@ -510,7 +517,15 @@ pub(super) fn publish_recovery(state: &ModuleState, changes: &[PluginPairChange]
 }
 
 pub(super) fn event_body(change: &PluginPairChange) -> Value {
-    let mut body = json!({"agent_id":change.agent_id, "package":change.package, "state":state_name(change.state)});
+    let cause = match change.cause {
+        PluginPairChangeCause::Granted => "granted",
+        PluginPairChangeCause::Revoked => "revoked",
+        PluginPairChangeCause::ToolsChanged => "tools_changed",
+    };
+    let mut body = json!({
+        "agent_id":change.agent_id, "package":change.package, "state":state_name(change.state),
+        "grant_instance":change.grant_instance, "cause":cause,
+    });
     // A missing name or summary is left out rather than sent as null or "".
     let base = body.clone();
     for (member, value) in [("title", &change.title), ("summary", &change.summary)] {
@@ -608,9 +623,22 @@ pub(crate) mod tests {
     type Notices = Arc<Mutex<Vec<Value>>>;
 
     /// The `plugin_access_changed` body for the Notion fixture install.
-    pub(crate) fn notice(agent: &str, state: &str) -> Value {
-        json!({"agent_id":agent, "package":PACKAGE, "state":state,
+    fn notice(agent: &str, state: &str, instance: &str) -> Value {
+        let cause = if state == "granted" {
+            "granted"
+        } else {
+            "revoked"
+        };
+        json!({"agent_id":agent, "package":PACKAGE, "state":state, "cause":cause,
+            "grant_instance":instance,
             "title":TITLE, "summary":"Finds pages in a workspace."})
+    }
+
+    fn instance(store: &PlexusStore, agent: &str) -> String {
+        store
+            .catalog_plugin_grant_instance(agent, PACKAGE)
+            .unwrap()
+            .unwrap()
     }
 
     fn module(
@@ -951,6 +979,12 @@ pub(crate) mod tests {
         std::mem::take(&mut *notices.lock().unwrap())
     }
 
+    pub(crate) async fn get_from_direct(store: Arc<PlexusStore>, agent: &str) -> Value {
+        let (state, _, _) = module(store, FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        switch(&state, &direct, GET, agent).await
+    }
+
     fn pin(file: &str, actual: Value) {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/plugin-access-v1")
@@ -997,28 +1031,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn grant_instance_is_not_accepted_as_input() {
+        let params = json!({"agent_id":A, "package":PACKAGE, "grant_instance":"opaque"});
+        assert_eq!(
+            parse(&params).unwrap_err(),
+            invalid("grant_instance", "unknown_field")
+        );
+        assert_eq!(
+            parse_grant(&params).unwrap_err(),
+            invalid("grant_instance", "unknown_field")
+        );
+    }
+
+    #[test]
     fn notice_body_omits_a_missing_or_blank_title_or_summary() {
         let change = |title: Option<&str>, summary: Option<&str>| PluginPairChange {
             package: PACKAGE.into(),
             agent_id: A.into(),
             state: PluginAccessState::Granted,
+            cause: PluginPairChangeCause::Granted,
+            grant_instance: "fixture-instance".into(),
             title: title.map(Into::into),
             summary: summary.map(Into::into),
         };
         assert_eq!(
             event_body(&change(Some(TITLE), None)),
-            json!({"agent_id":A, "package":PACKAGE, "state":"granted", "title":TITLE})
+            json!({"agent_id":A, "package":PACKAGE, "state":"granted", "cause":"granted",
+                "grant_instance":"fixture-instance", "title":TITLE})
         );
         assert_eq!(
             event_body(&change(Some(" "), Some(""))),
-            json!({"agent_id":A, "package":PACKAGE, "state":"granted"})
+            json!({"agent_id":A, "package":PACKAGE, "state":"granted", "cause":"granted",
+                "grant_instance":"fixture-instance"})
         );
         // Labels that would push the body over the bus limit are dropped,
         // not the notice.
         let long = "x".repeat(crate::bus::PLUGIN_ACCESS_BODY_LIMIT);
         assert_eq!(
             event_body(&change(Some(TITLE), Some(&long))),
-            json!({"agent_id":A, "package":PACKAGE, "state":"granted"})
+            json!({"agent_id":A, "package":PACKAGE, "state":"granted", "cause":"granted",
+                "grant_instance":"fixture-instance"})
         );
     }
 
@@ -1035,18 +1087,20 @@ pub(crate) mod tests {
         let grant = approve(&state, &direct, A, "Let Ada use Notion workspace").await;
         let granted = switch(&state, &service, GET, A).await;
         assert_eq!(grant, json!({"result":{"state":"granted"}}));
-        assert_eq!(grant, granted);
-        let event = notice(A, "granted");
-        let published = take(&notices);
-        assert_eq!(published, [event]);
-        assert_eq!(switch(&state, &direct, GRANT, A).await, granted);
+        let a = granted["result"]["grant_instance"].as_str().unwrap();
+        assert_eq!(a, instance(&store, A));
+        let mut published = take(&notices);
+        assert_eq!(published, [notice(A, "granted", a)]);
+        assert_eq!(switch(&state, &direct, GRANT, A).await, grant);
+        assert_eq!(switch(&state, &direct, GET, A).await, granted);
         assert!(take(&notices).is_empty());
 
         assert_eq!(
             approve(&state, &direct, B, "Let Lin use Notion workspace").await,
-            granted
+            grant
         );
-        assert_eq!(take(&notices), [notice(B, "granted")]);
+        let b = instance(&store, B);
+        assert_eq!(take(&notices), [notice(B, "granted", &b)]);
         let grants = store.list_all_grants("direct").unwrap();
         assert_eq!(
             grants.iter().filter(|g| g.state == "until_revoked").count(),
@@ -1054,13 +1108,16 @@ pub(crate) mod tests {
         );
         let revoke = switch(&state, &service, REVOKE, A).await;
         assert_eq!(revoke, none);
-        assert_eq!(take(&notices), [notice(A, "none")]);
-        assert_eq!(switch(&state, &service, GET, B).await, granted);
+        assert_eq!(take(&notices), [notice(A, "none", a)]);
+        assert_eq!(
+            switch(&state, &service, GET, B).await["result"]["grant_instance"],
+            b
+        );
         assert_eq!(switch(&state, &service, REVOKE, A).await, none);
         assert!(take(&notices).is_empty());
         assert_eq!(
             approve(&state, &direct, A, "Let Ada use Notion workspace").await,
-            granted
+            grant
         );
         let second_grants = store.list_all_grants("direct").unwrap();
         assert_eq!(
@@ -1077,11 +1134,16 @@ pub(crate) mod tests {
                 .count(),
             1
         );
-        assert_eq!(take(&notices), published);
+        let regranted = instance(&store, A);
+        assert_ne!(regranted, a);
+        assert_eq!(take(&notices), [notice(A, "granted", &regranted)]);
         let headers: BTreeMap<_, _> = crate::bus::plugin_access_headers(A, PACKAGE)
             .unwrap()
             .into_iter()
             .collect();
+        let mut granted = granted;
+        granted["result"]["grant_instance"] = json!("<grant-instance>");
+        published[0]["grant_instance"] = json!("<grant-instance>");
         pin(
             "switch.json",
             json!({"grant":grant,"get_granted":granted,"get_none":none,"revoke":revoke,
@@ -1427,7 +1489,7 @@ pub(crate) mod tests {
         reply
     }
 
-    fn live_grant_rows(path: &std::path::Path) -> Vec<(String, Option<String>)> {
+    pub(crate) fn live_grant_rows(path: &std::path::Path) -> Vec<(String, Option<String>)> {
         let db = rusqlite::Connection::open(path).unwrap();
         let mut query = db.prepare("SELECT grant_id, agent_id FROM grants WHERE connection_id=?1 ORDER BY agent_id, grant_id").unwrap();
         query
@@ -1452,6 +1514,8 @@ pub(crate) mod tests {
             );
         }
         take(&notices);
+        let a = instance(&store, A);
+        let b = instance(&store, B);
         let rows = live_grant_rows(&path);
         let module_id = &rows.iter().find(|row| row.1.is_none()).unwrap().0;
         let mut revoke = Call::start(
@@ -1471,8 +1535,8 @@ pub(crate) mod tests {
         revoke.answer(prompt, None);
         let revoke = revoke.reply().await;
         assert_eq!(revoke, json!({"result":{"revoked":true}}));
-        let losses = take(&notices);
-        assert_eq!(losses, [notice(A, "none"), notice(B, "none")]);
+        let mut losses = take(&notices);
+        assert_eq!(losses, [notice(A, "none", &a), notice(B, "none", &b)]);
         let list = Call::start(&state, &direct, json!({"method":"permissions.list"}))
             .reply()
             .await;
@@ -1503,13 +1567,21 @@ pub(crate) mod tests {
             approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
             "granted"
         );
-        assert_eq!(take(&notices), [notice(A, "granted")]);
+        let regranted = instance(&store, A);
+        assert_ne!(regranted, a);
+        assert_eq!(take(&notices), [notice(A, "granted", &regranted)]);
         assert_eq!(live_grant_rows(&path).len(), 2);
         assert_eq!(
             invoke(&state, B).await["error"]["code"],
             "agent_grant_absent"
         );
         assert!(transport.requests().is_empty());
+        for (notice, label) in losses
+            .iter_mut()
+            .zip(["<grant-instance-a>", "<grant-instance-b>"])
+        {
+            notice["grant_instance"] = json!(label);
+        }
         pin(
             "switch-admin.json",
             json!({"admin_revoke":revoke,"losses":losses,"permissions_after_revoke":list,"admin_grant_refusal":refusal}),
@@ -1531,6 +1603,7 @@ pub(crate) mod tests {
                 "granted"
             );
             take(&notices);
+            let a = instance(&store, A);
             let read = invoke(&state, A).await;
             assert!(
                 read.get("error").is_none() && read.get("structuredContent").is_some(),
@@ -1561,7 +1634,7 @@ pub(crate) mod tests {
             db.execute_batch("DROP TRIGGER fail_switch_revoke").unwrap();
             if recover_before_restart {
                 assert_eq!(switch(&state, &service, REVOKE, A).await, fenced_get);
-                assert_eq!(take(&notices), [notice(A, "none")]);
+                assert_eq!(take(&notices), [notice(A, "none", &a)]);
             }
             drop(db);
             drop(state);
@@ -1608,7 +1681,7 @@ pub(crate) mod tests {
             approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
             "granted"
         );
-        assert_eq!(take(&notices), [notice(A, "granted")]);
+        assert_eq!(take(&notices), [notice(A, "granted", &instance(&store, A))]);
         assert_eq!(
             switch(&state, &direct, GET, B).await["result"]["state"],
             "none"
@@ -1675,7 +1748,8 @@ pub(crate) mod tests {
         .await;
         assert_eq!(revoked, json!({"result":{"outcome":"revoked"}}));
         let event = take(&notices);
-        assert_eq!(event, [notice(A, "none")]);
+        let a = granted["result"]["grant_instance"].as_str().unwrap();
+        assert_eq!(event, [notice(A, "none", a)]);
         assert_eq!(
             live_grant_rows(&path),
             [
@@ -1781,9 +1855,14 @@ pub(crate) mod tests {
                     permission.as_ref().map(|row| &row["id"]),
                     "{agent} {package}"
                 );
+                let expected = if entry["state"] == "granted" {
+                    json!({"result":{"state":"granted", "grant_instance":instance(&store, agent)}})
+                } else {
+                    json!({"result":{"state":"none"}})
+                };
                 assert_eq!(
                     get_for(&state, &service, agent, package).await,
-                    json!({"result":{"state":entry["state"]}}),
+                    expected,
                     "{agent} {package}"
                 );
             }
