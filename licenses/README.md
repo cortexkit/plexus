@@ -1,8 +1,21 @@
 # Inputs to the release notices
 
-The release workflow lists `components.json` in addition to the Cargo and
-Rust toolchain notices. Use the exact version or source revision for each
-component, and include its license text and copyright notices here.
+The shared release action discovers the host Cargo dependencies, including
+bundled code such as SQLite and the license files for `ring`, `encoding_rs`,
+and `webpki-roots`. It also lists the host Rust standard library, Zig's linked
+libraries on Linux, and the static C runtime on Windows. `webpki-roots` 0.26.11
+re-exports the Mozilla root data from `webpki-roots` 1.0.9.
+
+`about-clarify.toml` pins upstream license texts for published crates that omit
+them. Its commit hashes come from the packages' `.cargo_vcs_info.json` files.
+When updating those crates, check the text at the new source revision before
+updating the clarification.
+
+List anything the action cannot see in `components.json`. Use the exact version
+or source revision for each component, and include its license text and
+copyright notices here. The embedded WASI probe guest is built separately from
+the host programs, so its dependencies remain here even when the host uses a
+crate of the same name.
 
 - The `probe guest crate:` entries use license texts from the locked crates.
   The three rquickjs crates share the project's MIT text; QuickJS-NG has its
@@ -16,8 +29,6 @@ component, and include its license text and copyright notices here.
   selections and complete notices. Rust's report covers the whole standard
   library, not only the WASI target. Keep the report for the **guest**
   toolchain, which can differ from the host release toolchain.
-- The Mozilla root data is in `webpki-roots` 1.0.9; version 0.26.11 re-exports
-  that list rather than embedding a second copy.
 - The GitHub bot flow's script and manifest come from Basal, the CortexKit
   Automations module. See the [asset's provenance](../crates/plexus-module/assets/github-bot/v1/PROVENANCE.md)
   for the source revision.

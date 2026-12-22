@@ -63,27 +63,6 @@
     "text_file": "rust-1.99.0-wasip1-NOTICES.txt"
   },
   {
-    "name": "BoringSSL-derived code in ring",
-    "version": "0.17.14 (ring)",
-    "license": "Apache-2.0",
-    "source": "https://docs.rs/crate/ring/0.17.14/source/",
-    "text_file": "ring-LICENSE-BoringSSL.txt"
-  },
-  {
-    "name": "Mozilla root certificate data",
-    "version": "1.0.9 (webpki-roots)",
-    "license": "CDLA-Permissive-2.0",
-    "source": "https://docs.rs/crate/webpki-roots/1.0.9/source/",
-    "text_file": "CDLA-Permissive-2.0.txt"
-  },
-  {
-    "name": "WHATWG Encoding Standard data in encoding_rs",
-    "version": "0.8.35 (encoding_rs)",
-    "license": "BSD-3-Clause",
-    "source": "https://docs.rs/crate/encoding_rs/0.8.35/source/",
-    "text_file": "encoding_rs-LICENSE-WHATWG.txt"
-  },
-  {
     "name": "probe guest crate: allocator-api2",
     "version": "0.2.21",
     "license": "MIT",
