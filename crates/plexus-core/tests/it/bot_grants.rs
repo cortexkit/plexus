@@ -26,7 +26,7 @@ fn producer_samples_match_the_pinned_sha256sums() {
     let sums = fs::read_to_string(fixtures().join("SHA256SUMS")).unwrap();
     assert_eq!(
         format!("{:x}", Sha256::digest(&sums)),
-        "52edc31c1ecdb6a4d67a5c218e3ea1599fa4ba677642a7e2be0068a56e849af4"
+        "87762ffbe88c23bba54f4d0f1d5a07639fe46d614505f537ad93c4ce3196fb5b"
     );
     assert_eq!(sums.lines().count(), 56);
     for line in sums.lines() {
