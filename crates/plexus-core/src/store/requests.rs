@@ -1012,11 +1012,16 @@ impl PlexusStore {
 
     /// Validate and replay the pending card's immutable offer under the same
     /// writer fence as settlement. No answer can race a new deny or catalog write.
+    ///
+    /// `email_rule_sign_ins` are the sign-ins read after an answer that asks for
+    /// a lasting email rule and carries the person's verified presence. Without
+    /// them such an answer is refused; every other answer ignores them.
     pub(crate) fn decide_local_card(
         &self,
         filed: &ActionRequestRecord,
         choice: &str,
         decider: &str,
+        email_rule_sign_ins: Option<&[crate::email::SignIn]>,
     ) -> Result<Option<LocalCardRefusal>, StoreError> {
         self.inner.with_conn_fenced(|tx| {
             let current = tx.query_row(
@@ -1040,7 +1045,11 @@ impl PlexusStore {
                 return Ok(Some(Denial::Policy(PolicyDenial::ApprovalShapeMismatch).into()));
             }
             let offer = current.rule_offer.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
-            if matches!(choice, super::target_rules::ALWAYS_ACTION | super::target_rules::ALWAYS_EXACT | super::target_rules::ALWAYS_SCOPE)
+            let email_rule = offer.email_rule().filter(|_| choice == super::target_rules::ALWAYS_EXACT);
+            // The person can already save an email rule for a send tool with any
+            // label, so the card's one-address rule is no wider permission.
+            if email_rule.is_none()
+                && matches!(choice, super::target_rules::ALWAYS_ACTION | super::target_rules::ALWAYS_EXACT | super::target_rules::ALWAYS_SCOPE)
                 && super::target_rules::destructive_tool_allow_forbidden_on(tx, &current.principal, &current.connection_id, &current.action)?
             {
                 return Ok(Some(Denial::Policy(PolicyDenial::DestructiveToolAllowForbidden).into()));
@@ -1053,8 +1062,11 @@ impl PlexusStore {
                 return Ok(None);
             }
 
+            let for_another_call = |rule: &super::target_rules::OfferedRule| rule.owner != current.principal
+                || rule.connection != current.connection_id || rule.action != current.action
+                || rule.holder != offer.holder || rule.holder.agent_id().is_none();
             let (schema, declaration) = live_request_declaration_on_conn(tx, &current)?;
-            let refusal: Option<LocalCardRefusal> = if schema != current.schema_hash {
+            let mut refusal: Option<LocalCardRefusal> = if schema != current.schema_hash {
                 Some(Denial::Policy(PolicyDenial::ApprovalShapeMismatch).into())
             } else if declaration.hash() != offer.declaration_hash || !offer.valid_under_live_scopes() {
                 Some(Denial::Policy(PolicyDenial::TargetDeclarationChanged).into())
@@ -1065,7 +1077,10 @@ impl PlexusStore {
                 } else { declaration.targets.as_ref().map(|targets| {
                     crate::targets::collect_targets(targets, &current.args_snapshot)
                 }).transpose().map_err(|_| rusqlite::Error::InvalidQuery)?.unwrap_or_default() };
-                let live = if let Some(sender) = &offer.email_sender {
+                let live = if let Some((sender, ..)) = email_rule {
+                    super::email_rules::match_rules_and_denies_on(tx, &current.principal, &current.connection_id,
+                        &current.action, offer.holder.agent_id(), sender, &targets)?
+                } else if let Some(sender) = &offer.email_sender {
                     super::email_rules::match_rules_on(tx, &current.principal, &current.connection_id,
                         &current.action, offer.holder.agent_id(), sender, &targets)?
                 } else {
@@ -1076,6 +1091,15 @@ impl PlexusStore {
                     denial: Denial::Policy(PolicyDenial::TargetDenied), evaluated: Some((targets, live)),
                 })
             };
+            if let Some(rule) = email_rule.filter(|_| refusal.is_none()) {
+                if for_another_call(rule.1) {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                refusal = match email_rule_sign_ins {
+                    Some(sign_ins) => super::email_rules::save_offered_rule_on(tx, rule, sign_ins)?.err(),
+                    None => Some(Denial::ConsentUnavailable { action: current.action.clone() }),
+                }.map(Into::into);
+            }
             if let Some(refusal) = refusal {
                 tx.execute("UPDATE action_requests SET status='consumed', decider=?3, scope_outcome=?4,
                          settled_outcome='not_sent' WHERE principal=?1 AND request_id=?2",
@@ -1085,10 +1109,13 @@ impl PlexusStore {
             if !decide_action_request_on_conn(tx, &current.principal, &current.request_id, true, decider, now)? {
                 return Err(rusqlite::Error::InvalidQuery);
             }
+            if email_rule.is_some() {
+                return Ok(None);
+            }
             for rule in rules {
-                if rule.owner != current.principal || rule.connection != current.connection_id
-                    || rule.action != current.action || rule.holder != offer.holder || rule.holder.agent_id().is_none()
-                {
+                // A generic rule never lets mail out, so an email card's answer
+                // must not store one.
+                if for_another_call(rule) || offer.email_sender.is_some() {
                     return Err(rusqlite::Error::InvalidQuery);
                 }
                 let outcome = add_target_rule_on_conn(tx, &rule.owner, &rule.connection, &NewTargetRule {
@@ -1269,6 +1296,26 @@ impl PlexusStore {
                 "UPDATE action_requests SET transient_preview_refiles = 0
                  WHERE principal = ?1 AND request_id = ?2 AND transient_preview_refiles IS NULL",
                 (principal, request_id),
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Replace what a pending request offers, when the card about to be filed
+    /// cannot carry everything the stored offer allows as an answer.
+    pub(crate) fn narrow_rule_offer(
+        &self,
+        principal: &str,
+        request_id: &str,
+        offer: &RuleOffer,
+    ) -> Result<(), StoreError> {
+        let offer =
+            serde_json::to_string(offer).map_err(|error| StoreError::Backend(error.to_string()))?;
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "UPDATE action_requests SET offered_rules_json = ?3
+                 WHERE principal = ?1 AND request_id = ?2 AND status = 'pending'",
+                (principal, request_id, &offer),
             )?;
             Ok(())
         })

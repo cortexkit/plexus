@@ -1020,6 +1020,16 @@ where
             let mut offer = RuleOffer::once(holder.clone(), &declaration);
             let offer = if let Some((sender, _)) = &email {
                 offer.email_sender = Some(sender.clone());
+                if let Some(address) =
+                    self.offered_email_rule(&connection, &request.args, &holder, sender)
+                {
+                    offer.offer_email_rule(
+                        &connection.principal,
+                        &request.connection_id,
+                        &request.action,
+                        address,
+                    );
+                }
                 offer
             } else if action.tool_label.as_deref() == Some("destructive") {
                 offer

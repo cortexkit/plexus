@@ -83,7 +83,9 @@ the same members per tool in `mcp.json` under `extensions["io.cortexkit"].tools`
 - `email_send: true`: require a verified sender and either a Send-once approval
   for the complete message or a standing email rule for the current sender and
   every recipient. Generic action and target rules and an allow policy don't
-  pre-approve these actions. Their cards never offer Always choices. The member
+  pre-approve these actions. Their cards never offer the generic Always choices.
+  A local card with one recipient can offer to save an email rule for exactly
+  that address; this option is switched off for now. The member
   must be `true` when present and cannot be combined with `ask_first: false`,
   `risk: "read"`, or `targets`; recipients come from the complete message.
 - `unavailable`: a refusal code of 1–64 lowercase ASCII letters, digits, or
@@ -95,7 +97,8 @@ An explicit `readOnlyHint: true` labels a tool read. Otherwise an explicit
 `destructiveHint: true` labels it destructive; an annotations object without
 either hint labels it write, and no annotations object leaves it unclassified.
 Destructive, write and unclassified server labels use write risk and require
-consent. Only the destructive label rules out lasting allow. Explicit
+consent. Only the destructive label rules out lasting allow, with one exception:
+an email rule can cover an `email_send` tool with any label. Explicit
 `idempotentHint: true` and `openWorldHint: true` add the display tags
 `repeatable` and `external`.
 Discovering a tool known or declared to return credentials does not make it

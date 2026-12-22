@@ -4,10 +4,16 @@ use super::{TransientPreview, OPTION_APPROVE, OPTION_DENY};
 use crate::email::Account;
 use crate::governance::Denial;
 use crate::manifest::TargetKind;
-use crate::targets::Target;
+use crate::storage::target_rules::ALWAYS_EXACT;
+use crate::targets::{Target, TargetScope};
+use crate::text::bounded_label;
 use serde_json::{json, Value};
 
 pub(crate) const CAPABILITY: &str = "transient-preview-once/v1";
+/// Approvals advertises this when a single option of a card can require the
+/// person's check, so that "Send" on the same card stays one press.
+pub(crate) const OPTION_PRESENCE_CAPABILITY: &str = "option-presence/v1";
+const LABEL: &str = "Email";
 const HEADERS: [(&str, &str); 3] = [("to", "To"), ("cc", "Cc"), ("bcc", "Bcc")];
 
 /// The opaque routing facts Approvals stores for a local Gmail send card.
@@ -19,10 +25,10 @@ pub(crate) struct EmailScope<'a> {
 
 /// Build the complete email preview and its normalized recipient targets.
 ///
-/// The desktop and phone apps parse the first lines: `From`, then the always-present
-/// `To`, `Cc` and `Bcc` lines in that order, followed by `Subject`. Recipient lists
-/// are joined with `, `, an unused recipient line is empty, and an empty line
-/// separates the subject from the body.
+/// The desktop and phone apps parse the first lines: `From`, `To`, `Cc`, `Bcc` and
+/// `Subject` in that order. `From`, `To` and `Subject` are always present; `Cc` and
+/// `Bcc` are left out when nobody is in them. Recipient lists are joined with `, `,
+/// and an empty line separates the subject from the body.
 pub(crate) fn build(
     args: &Value,
     account: &Account,
@@ -53,6 +59,9 @@ pub(crate) fn build(
                 Ok(address)
             })
             .collect::<Result<Vec<_>, Denial>>()?;
+        if addresses.is_empty() {
+            continue;
+        }
         use std::fmt::Write;
         writeln!(text, "{label}: {}", addresses.join(", "))
             .expect("writing to String is infallible");
@@ -84,13 +93,7 @@ pub(crate) fn build(
     }
     recipients.sort();
     recipients.dedup();
-    Ok((
-        TransientPreview {
-            label: super::transient_preview::LABEL,
-            text,
-        },
-        recipients,
-    ))
+    Ok((TransientPreview { label: LABEL, text }, recipients))
 }
 
 pub(super) fn choices(transient: bool) -> Value {
@@ -101,14 +104,46 @@ pub(super) fn choices(transient: bool) -> Value {
     json!([send, {"id":OPTION_DENY,"label":"Don't send","effect":"decline"}])
 }
 
+/// The normalized address of a message that goes to exactly one recipient: one
+/// entry in `to` and none in `cc` or `bcc`.
+pub(crate) fn sole_recipient(args: &Value) -> Option<String> {
+    let copied = ["cc", "bcc"].iter().any(|field| {
+        args.get(field)
+            .is_some_and(|value| value.as_array().is_none_or(|list| !list.is_empty()))
+    });
+    let [Value::String(address)] = args.get("to")?.as_array()?.as_slice() else {
+        return None;
+    };
+    if copied {
+        return None;
+    }
+    TargetKind::Email.normalize_rule_value(TargetScope::Exact, address)
+}
+
+/// The option that saves a lasting rule for `address`. Answers None when the
+/// label could not show the whole address unchanged: the person must read
+/// exactly the address the rule will name.
+pub(crate) fn always_option(address: &str) -> Option<Value> {
+    let label = format!("Always allow emails to {address}");
+    (bounded_label(&label, super::local_options::LABEL_CHARS).as_ref() == Some(&label)).then(
+        || json!({"id":ALWAYS_EXACT, "label":label, "effect":"grant", "require_presence":true}),
+    )
+}
+
 pub(crate) fn apply(
     body: &mut Value,
     args: &Value,
     preview: &TransientPreview,
     transient: bool,
-    scope: Option<EmailScope<'_>>,
+    local: Option<(EmailScope<'_>, &str)>,
 ) {
-    if let Some(scope) = scope {
+    // Only a local card is worded here. A paired caller's card keeps its prompt,
+    // which Approvals reads as an action phrase.
+    if let Some((scope, service_label)) = local {
+        body["prompt"] = json!(format!("Send this email with {service_label}?"));
+        body["title"] = json!(format!("Send email with {service_label}"));
+        // The title already says what happens; "Action" and "Effect" repeat it.
+        body["facts"] = json!([]);
         body["scope"] = json!({
             "operation": "gmail.send",
             "connection_id": scope.connection_id,
@@ -153,9 +188,57 @@ mod tests {
             "body": "First line.\nSecond line."
         });
         let (preview, _) = build(&args, &account, "send_message").unwrap();
+        assert_eq!(preview.label, "Email");
         assert_eq!(
             preview.text,
-            "From: sender@example.com\nTo: one@example.com, two@example.com\nCc: \nBcc: three@example.com, four@example.com\nSubject: Status\n\nFirst line.\nSecond line."
+            "From: sender@example.com\nTo: one@example.com, two@example.com\nBcc: three@example.com, four@example.com\nSubject: Status\n\nFirst line.\nSecond line."
         );
+        let args = json!({"to":["one@example.com"],"cc":["two@example.com"],"bcc":[]});
+        let (preview, _) = build(&args, &account, "send_message").unwrap();
+        assert_eq!(
+            preview.text,
+            "From: sender@example.com\nTo: one@example.com\nCc: two@example.com\nSubject: \n\n"
+        );
+    }
+
+    #[test]
+    fn a_sole_recipient_is_one_address_in_to_and_no_copies() {
+        for (args, expected) in [
+            (
+                json!({"to":["Zoe <Zoe@Example.com>"]}),
+                Some("zoe@example.com"),
+            ),
+            (
+                json!({"to":["zoe@example.com"],"cc":[],"bcc":[]}),
+                Some("zoe@example.com"),
+            ),
+            (json!({"to":[]}), None),
+            (json!({"to":["zoe@example.com","sam@example.com"]}), None),
+            (json!({"to":["zoe@example.com","zoe@example.com"]}), None),
+            (
+                json!({"to":["zoe@example.com"],"cc":["zoe@example.com"]}),
+                None,
+            ),
+            (
+                json!({"to":["zoe@example.com"],"bcc":["sam@example.com"]}),
+                None,
+            ),
+        ] {
+            assert_eq!(sole_recipient(&args).as_deref(), expected, "{args}");
+        }
+    }
+
+    #[test]
+    fn the_always_option_shows_the_whole_address_or_is_left_out() {
+        let prefix = "Always allow emails to ";
+        let fits = "a".repeat(200 - prefix.len());
+        assert_eq!(
+            always_option(&fits).unwrap(),
+            json!({"id":"always_exact","label":format!("{prefix}{fits}"),"effect":"grant","require_presence":true})
+        );
+        assert_eq!(always_option(&format!("{fits}a")), None);
+        // A character that reverses the text direction can make the label read
+        // as another address.
+        assert_eq!(always_option("zoe\u{202e}@example.com"), None);
     }
 }

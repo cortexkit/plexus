@@ -3,7 +3,8 @@
 use super::dispatch::DecisionRuleAudit;
 use super::*;
 use crate::consent_card::{preview_digest_matches, withdrawn_for_lost_preview, TransientPreview};
-use crate::storage::target_rules::TargetRuleMatches;
+use crate::storage::email_rules::ReviewedAccount;
+use crate::storage::target_rules::{LocalRuleHolder, TargetRuleMatches, ALWAYS_EXACT};
 use crate::targets::Target;
 
 impl<C, T> GovernanceEngine<C, T>
@@ -292,7 +293,7 @@ where
         let action_label =
             crate::text::bounded_label(action_label(action, &request.action).as_ref(), 200)
                 .unwrap_or_else(|| "action".into());
-        let offer = request.rule_offer.as_ref().ok_or(Denial::StoreFailure)?;
+        let mut offer = request.rule_offer.clone().ok_or(Denial::StoreFailure)?;
         let Some(scope) = scope else {
             return Ok(());
         };
@@ -328,6 +329,15 @@ where
             // a preview Approvals would store when the card is refiled.
             return Err(self.refuse_unfiled_preview_card(&request));
         }
+        // Approvals can change between the offer and this filing. An answer is
+        // judged by the stored offer, so it must not allow more than the card.
+        if offer.email_rule().is_some() && !(preview.is_some() && self.may_offer_email_rules(cards))
+        {
+            offer.choices.remove(ALWAYS_EXACT);
+            self.store
+                .narrow_rule_offer(&connection.principal, request_id, &offer)
+                .map_err(|_| Denial::StoreFailure)?;
+        }
         let parked = ParkedApproval {
             request_id,
             dedup_key: &request
@@ -353,7 +363,7 @@ where
             &connection.principal,
             scope,
             &parked,
-            offer,
+            &offer,
             self.safety_settings.choices().require_card_presence,
         ) {
             eprintln!(warn consent:
@@ -367,6 +377,45 @@ where
             }
         }
         Ok(())
+    }
+
+    fn may_offer_email_rules(&self, cards: &ConsentCards) -> bool {
+        self.email_cards_offer_rules && cards.supports_option_presence()
+    }
+
+    /// The address a send card may offer a lasting email rule for, or None when
+    /// the card keeps its two options. The checks that ask other processes come
+    /// last, so a call that fails an earlier one costs nothing extra.
+    pub(super) fn offered_email_rule(
+        &self,
+        connection: &ConnectionRecord,
+        args: &Value,
+        holder: &LocalRuleHolder,
+        sender: &crate::email::Account,
+    ) -> Option<String> {
+        let cards = self.consent_cards.as_ref()?;
+        // The Permissions page saves and lists email rules only for this owner,
+        // and only once the computer is known. A rule nobody could see or
+        // remove there must not come from a card.
+        if !self.email_cards_offer_rules
+            || holder.agent_id().is_none()
+            || connection.principal != crate::permissions::RULE_OWNER
+            || self.local_email_scope(&connection.connection_id).is_none()
+        {
+            return None;
+        }
+        let address = crate::consent_card::email::sole_recipient(args)?;
+        crate::consent_card::email::always_option(&address)?;
+        if !cards.supports_transient_preview_once() || !self.may_offer_email_rules(cards) {
+            return None;
+        }
+        let sign_ins = self.credential_source.email_sign_ins().ok()?;
+        let review = ReviewedAccount::new(&connection.connection_id, sender);
+        self.store
+            .check_email_rule_scope(&connection.principal, &[review], &sign_ins)
+            .ok()?
+            .ok()?;
+        Some(address)
     }
 
     /// Only opted-in tools require temporary-preview support from Approvals.
@@ -658,9 +707,18 @@ where
                         return Err(denial);
                     }
                 }
+                let email_rule_sign_ins = (choice == ALWAYS_EXACT
+                    && record["presence"] == "verified"
+                    && request
+                        .rule_offer
+                        .as_ref()
+                        .is_some_and(|offer| offer.email_rule().is_some()))
+                // Sign-ins that can't be read leave the sender unverified, which
+                // refuses the answer.
+                .then(|| self.credential_source.email_sign_ins().unwrap_or_default());
                 let refusal = self
                     .store
-                    .decide_local_card(&request, choice, &decider)
+                    .decide_local_card(&request, choice, &decider, email_rule_sign_ins.as_deref())
                     .map_err(|_| Denial::StoreFailure)?;
                 let current = self
                     .store
@@ -672,6 +730,7 @@ where
                 {
                     return Err(Denial::Policy(PolicyDenial::ApprovalConsumed));
                 }
+                let mut saved_email_rule = None;
                 let result = if let Some(refusal) = refusal {
                     self.audit_approval_resolution_with_rules(
                         &request,
@@ -695,6 +754,13 @@ where
                         .as_ref()
                         .is_some_and(|offer| offer.choices.contains_key(choice))
                 {
+                    if choice == ALWAYS_EXACT {
+                        saved_email_rule = current
+                            .rule_offer
+                            .as_ref()
+                            .and_then(|offer| offer.email_rule())
+                            .map(|(_, _, address)| address.to_owned());
+                    }
                     self.dispatch_approved(current, &decider)
                 } else {
                     Err(Denial::Policy(
@@ -727,7 +793,17 @@ where
                             .map_err(|_| Denial::StoreFailure)?;
                     }
                 }
-                result
+                match (result, saved_email_rule) {
+                    (Ok(outcome), saved_email_rule) => Ok(DispatchOutcome {
+                        saved_email_rule,
+                        ..outcome
+                    }),
+                    (Err(denial), Some(address)) => Err(Denial::AfterSavedEmailRule {
+                        address,
+                        denial: Box::new(denial),
+                    }),
+                    (Err(denial), None) => Err(denial),
+                }
             }
             (Some(state @ ("answered" | "expired" | "withdrawn")), choice) => {
                 let lost_preview = request.transient_preview_refiles.is_some()
@@ -761,6 +837,7 @@ where
                             &request,
                             crate::consent_card::OPTION_DENY,
                             &format!("{CONSENT_CARD_DECIDER_PREFIX}{id}"),
+                            None,
                         )
                         .map_err(|_| Denial::StoreFailure)?
                     {

@@ -56,7 +56,7 @@ pub const REVOKE_METHOD: &str = "permissions.revoke";
 /// The module id rows carry, so the page can address a revoke back here.
 const MODULE: &str = "plexus";
 // Cingulate serves the same operator inventory as the local direct route.
-const RULE_OWNER: &str = "direct";
+pub(crate) const RULE_OWNER: &str = "direct";
 
 /// The selectors with a row of their own. Every other selector is speech.
 const CREATE_ISSUE: &str = "create_issue";

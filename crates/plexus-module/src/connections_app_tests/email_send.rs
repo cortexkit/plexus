@@ -10,10 +10,12 @@ use plexus_core::storage::target_rules::{
 use plexus_core::storage::{AuditActor, CatalogActionInput, GrantInput};
 use plexus_core::{AuthorizationRequest, Denial, GovernanceEngine, MockResponse, MockTransport};
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Mutex,
 };
 use std::time::{Duration, Instant};
+
+mod always_allow;
 
 const OWNER: &str = "direct";
 const CONNECTION: &str = "gmail-work";
@@ -97,9 +99,24 @@ struct Cards {
     filed: Mutex<Vec<Value>>,
     on_await: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     lose_next_preview: AtomicBool,
+    /// How many more reads find `option-presence/v1` advertised.
+    option_presence_reads: AtomicUsize,
+    on_option_presence_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    presence: Mutex<Option<&'static str>>,
 }
 
 impl ElicitationRoute for Cards {
+    fn supports_option_presence(&self) -> bool {
+        if let Some(callback) = self.on_option_presence_read.lock().unwrap().take() {
+            callback();
+        }
+        self.option_presence_reads
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok()
+    }
+
     fn supports_transient_preview_once(&self) -> bool {
         self.transient
     }
@@ -126,6 +143,19 @@ impl ElicitationRoute for Cards {
         let mut reply = json!({"elicitation_id":params["elicitation_id"],"kind":"consent",
             "state":if self.choice == "pending" { "pending" } else { "answered" },
             "answered_choice_id":self.choice, "args_digest":card["args_digest"], "requester_ref":card["requester_ref"]});
+        // The shape Approvals serves after an answer to an option with its own
+        // check: top-level members, and no `once` in the options. An answer to
+        // any other option carries no `presence`.
+        if self.choice == "always_exact" {
+            reply["answered_surface"] = json!("operator_app");
+            reply["options"] = card["options"].clone();
+            for option in reply["options"].as_array_mut().unwrap() {
+                option.as_object_mut().unwrap().remove("once");
+            }
+            if let Some(presence) = *self.presence.lock().unwrap() {
+                reply["presence"] = json!(presence);
+            }
+        }
         if let Some(preview) = card.get("transient_preview") {
             let content = json!({"label": preview["label"], "text": preview["text"]});
             reply["preview_digest"] = json!(plexus_core::jcs::sha256_hex(
@@ -234,6 +264,9 @@ impl Fixture {
             filed: Mutex::default(),
             on_await: Mutex::default(),
             lose_next_preview: false.into(),
+            option_presence_reads: 0.into(),
+            on_option_presence_read: Mutex::default(),
+            presence: Mutex::default(),
         });
         let mut rig = Rig::with_store(store);
         let state = Arc::get_mut(&mut rig.state).unwrap();
@@ -420,7 +453,7 @@ fn assert_send_card(card: &Value, transient: bool) {
         approve["once"] = json!(true);
         assert_eq!(
             card["transient_preview"],
-            json!({"label":"What it sends","text":text,"complete":true})
+            json!({"label":"Email","text":text,"complete":true})
         );
         assert!(card.get("preview").is_none());
     } else {
@@ -432,10 +465,15 @@ fn assert_send_card(card: &Value, transient: bool) {
         json!([approve, {"id":"deny","label":"Don't send","effect":"decline"}])
     );
     assert_eq!(card["default"], "deny");
-    assert!(card["facts"]
-        .as_array()
-        .unwrap()
-        .contains(&json!({"label":"Signature","value":"None added"})));
+    let signature = json!({"label":"Signature","value":"None added"});
+    if card.get("scope").is_some() {
+        assert_eq!(card["prompt"], "Send this email with Gmail?");
+        assert_eq!(card["title"], "Send email with Gmail");
+        assert_eq!(card["facts"], json!([signature]));
+    } else {
+        assert_ne!(card["title"], "Send email with Gmail");
+        assert!(card["facts"].as_array().unwrap().contains(&signature));
+    }
 }
 
 fn assert_cingulate_contract(card: &Value, source: &str) {
@@ -1663,6 +1701,7 @@ async fn email_send_recordings() {
     assert!(sent
         .iter()
         .all(|request| request.consent == plexus_core::transport::DispatchConsent::ApprovedCard));
+    let always_allow = always_allow::recording().await;
     let filed = f.cards.filed.lock().unwrap();
     for (name, card) in [("local", &filed[0]), ("paired", &filed[1])] {
         assert_send_card(card, true);
@@ -1704,7 +1743,7 @@ async fn email_send_recordings() {
     let mut card = single.cards.filed.lock().unwrap()[0].clone();
     assert_eq!(
         card["transient_preview"]["text"],
-        "From: fixture@example.test\nTo: zoe@example.com\nCc: \nBcc: \nSubject: Status\n\nFirst line.\nSecond line."
+        "From: fixture@example.test\nTo: zoe@example.com\nSubject: Status\n\nFirst line.\nSecond line."
     );
     assert_eq!(card["scope"], expected_send_scope());
     card["expires_in_ms"] = json!(60_000);
@@ -1712,7 +1751,10 @@ async fn email_send_recordings() {
     card["requester_ref"] = json!("req_mail_fixture");
     recordings["consent_request"]["local_single_recipient"] =
         json!({"method":"consent.request","params":card});
-    pin_recordings(recordings);
+    pin_recordings(&[
+        ("calls.json", recordings),
+        ("always-allow.json", always_allow),
+    ]);
 }
 
 fn normalize_rule(row: &mut Value, name: &str) {
@@ -1765,22 +1807,27 @@ fn assert_permissions_contract(row: &Value, kind: &str) {
     }
 }
 
-fn pin_recordings(recordings: Value) {
+fn pin_recordings(recordings: &[(&str, Value)]) {
     let root =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/email-send-v1");
-    let file = "calls.json";
-    let bytes = format!("{}\n", serde_json::to_string_pretty(&recordings).unwrap());
-    let sum = format!(
-        "{}  {file}\n",
-        plexus_core::jcs::sha256_hex(bytes.as_bytes())
-    );
-    if std::env::var("PLEXUS_REGENERATE_EMAIL_SEND_FIXTURES").as_deref() == Ok("1") {
-        std::fs::write(root.join(file), &bytes).unwrap();
-        std::fs::write(root.join("SHA256SUMS"), &sum).unwrap();
+    let regenerate = std::env::var("PLEXUS_REGENERATE_EMAIL_SEND_FIXTURES").as_deref() == Ok("1");
+    let mut sums = String::new();
+    for (file, recording) in recordings {
+        let bytes = format!("{}\n", serde_json::to_string_pretty(recording).unwrap());
+        sums += &format!(
+            "{}  {file}\n",
+            plexus_core::jcs::sha256_hex(bytes.as_bytes())
+        );
+        if regenerate {
+            std::fs::write(root.join(file), &bytes).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(root.join(file)).unwrap(), bytes);
     }
-    assert_eq!(std::fs::read_to_string(root.join(file)).unwrap(), bytes);
+    if regenerate {
+        std::fs::write(root.join("SHA256SUMS"), &sums).unwrap();
+    }
     assert_eq!(
         std::fs::read_to_string(root.join("SHA256SUMS")).unwrap(),
-        sum
+        sums
     );
 }

@@ -37,7 +37,7 @@ pub(crate) const OPTION_DENY: &str = "deny";
 /// The execution outcomes `consent.report_execution` accepts.
 const EXECUTED: &str = "executed";
 pub const APPROVED_NOT_EXECUTED: &str = "approved_not_executed";
-const OUTCOME_UNKNOWN: &str = "outcome_unknown";
+pub(crate) const OUTCOME_UNKNOWN: &str = "outcome_unknown";
 
 /// Written as the `decider` of a request decided on its card, followed by the
 /// card's id. It tells a request the user approved on their phone apart from
@@ -95,6 +95,12 @@ pub trait ElicitationRoute: Send + Sync {
     }
 
     fn supports_transient_preview_once(&self) -> bool {
+        false
+    }
+
+    /// Whether Approvals advertises `option-presence/v1`: one option of a card
+    /// can require the person's check without the others requiring it.
+    fn supports_option_presence(&self) -> bool {
         false
     }
 
@@ -185,7 +191,8 @@ fn local_request_body(
         body["title"].as_str().expect("card title"),
         200,
     ));
-    if let Some(action_fact) = action_fact {
+    // A scoped email card has no "Action" fact to reword.
+    if let Some(action_fact) = action_fact.filter(|_| parked.email_scope.is_none()) {
         body["facts"][0]["value"] = Value::String(action_fact);
     }
     body
@@ -246,7 +253,9 @@ pub(crate) fn request_body(
             parked.args,
             preview,
             parked.transient_preview.is_some(),
-            parked.email_scope,
+            parked
+                .email_scope
+                .map(|scope| (scope, parked.service_label)),
         );
     }
     body
@@ -596,6 +605,10 @@ impl ConsentCards {
         self.route.supports_transient_preview_once()
     }
 
+    pub(crate) fn supports_option_presence(&self) -> bool {
+        self.route.supports_option_presence()
+    }
+
     pub fn get(&self, scope: &CallScope, id: &str) -> Result<Value, ElicitationCallError> {
         self.route.call_scoped(
             scope,
@@ -797,6 +810,7 @@ mod tests {
     ) -> &'static str {
         execution_from_dispatch(&crate::governance::DispatchOutcome {
             read_retry_override: None,
+            saved_email_rule: None,
             reservation_id: "reservation".into(),
             reconciliation: None,
             transmission,
@@ -1083,9 +1097,8 @@ mod tests {
     fn gmail_scope_is_part_of_the_measured_wire_body() {
         let args = json!({"to": ["recipient@example.com"]});
         let preview = TransientPreview {
-            label: "What it sends",
-            text: "From: sender@example.com\nTo: recipient@example.com\nCc: \nBcc: \nSubject: \n\n"
-                .into(),
+            label: "Email",
+            text: "From: sender@example.com\nTo: recipient@example.com\nSubject: \n\n".into(),
         };
         let mut unscoped = parked(&args, "write");
         unscoped.transient_preview = Some(&preview);
@@ -1105,6 +1118,10 @@ mod tests {
         });
         assert_eq!(consent_request_body(&scoped)["scope"], scope);
         expected["scope"] = scope;
+        expected["prompt"] = json!("Send this email with Slack?");
+        expected["title"] = json!("Send email with Slack");
+        expected["facts"] = json!([]);
+        assert_eq!(consent_request_body(&scoped), expected);
         let wire_len = |body: Value| {
             serde_json::to_vec(&json!({"method": CONSENT_REQUEST, "params": body}))
                 .unwrap()

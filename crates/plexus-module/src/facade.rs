@@ -1224,7 +1224,13 @@ fn facade_tool_reply_inner(
                 } else {
                     engine.invoke_held(request, held_deadline)
                 };
-                match result {
+                let (result, saved_email_rule) = match result {
+                    Err(plexus_core::Denial::AfterSavedEmailRule { address, denial }) => {
+                        (Err(*denial), Some(address))
+                    }
+                    result => (result, None),
+                };
+                let reply = match result {
                     Ok(outcome) => dispatch_response(outcome),
                     Err(plexus_core::Denial::PluginToolUnavailable) if plugin_tool.is_none() => {
                         plugin_mode_refusal()
@@ -1241,6 +1247,10 @@ fn facade_tool_reply_inner(
                             None => denial_response(&denial),
                         }
                     }
+                };
+                match saved_email_rule {
+                    Some(address) => with_saved_email_rule(reply, &address),
+                    None => reply,
                 }
             })
         }
