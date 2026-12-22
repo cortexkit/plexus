@@ -1,0 +1,226 @@
+{
+  "airtable": {
+    "none": {
+      "link": "https://www.airtable.com/company/trademark-guidelines",
+      "reason": "Airtable permits factual reference but requires clear trademark-owner attribution. This package cannot carry that attribution in the Catalog UI."
+    }
+  },
+  "amplitude": {
+    "sha256": "cf66eaba6c9d11aaa0307a148acb2bdd73bfc523ab47fc31519c96f8cce609fe",
+    "source": "https://raw.githubusercontent.com/amplitude/mcp-marketplace/58e9d33c2867dff69ff834c566a0e320e8a06677/plugins/amplitude/assets/logo.svg",
+    "source_sha256": "66539980eb1c77ab911987e3f017608eaab1e7124140677529b41c75d5cc6bed"
+  },
+  "atlassian": {
+    "none": {
+      "link": "https://www.atlassian.com/legal/trademark",
+      "reason": "Atlassian distinguishes general identification from partner logo use and requires written approval for other logo uses; unapproved redistribution is not covered clearly."
+    }
+  },
+  "attio": {
+    "note": "Archive member: attio-logo-pack/png/attio-app-icon-dark.png. Tiled app icon from Attio's brand kit; the untiled logomark is weak on dark backgrounds.",
+    "sha256": "bfcf476487ddc8080800de691e1015e83e3548a413d43e714b0f26e1413c5b00",
+    "source": "https://a.storyblok.com/f/234930/cc1430be9f/attio-logo-pack.zip",
+    "source_sha256": "f2a55cbfd8705514b266aea70580452465f1977962a1f34501443b0d23e8db6d"
+  },
+  "canva": {
+    "none": {
+      "link": "https://public.canva.site/canva-trademark-policy",
+      "reason": "Canva requires express written authorization for trademark uses not permitted by its policy; a catalog logo grant was not verified."
+    }
+  },
+  "clickup": {
+    "sha256": "5f3d063a98c63f25edd776e316f27e902bbcd5b453443a06a259f83b046ffea8",
+    "source": "https://raw.githubusercontent.com/clickup/clickup-plugin/e5d5d9bb8d9e3c2e2d6aa95ca0174fdba8184e95/assets/logo.svg",
+    "source_sha256": "a8b08e70df4a7d7c949a423b4f3caa04671e209617c8b73bc24cff846ae2e017"
+  },
+  "cloudflare": {
+    "none": {
+      "link": "https://www.cloudflare.com/trademark/",
+      "reason": "Cloudflare requires written permission for logo use other than its specified customer Web Badges."
+    }
+  },
+  "datadog": {
+    "none": {
+      "link": "https://www.datadoghq.com/legal/terms/",
+      "reason": "Datadog's Terms of Use require prior written consent to use the marks displayed on its site."
+    }
+  },
+  "figma": {
+    "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
+    "sha256": "63a05aa562ac70965f24c2c973cfafad14255b87836b47c3564f0369792de248",
+    "source": "https://static.figma.com/uploads/4fbf4d754dbbc027ba1530205f8747cd97d532e5",
+    "source_sha256": "79615c11b3a407d978753ce79359a7f1f765cd3332066a61f49ea637031298a0"
+  },
+  "gitlab": {
+    "none": {
+      "link": "https://about.gitlab.com/handbook/marketing/brand-experience/trademark-guidelines/",
+      "reason": "GitLab does not generally allow use of its logos and says requests for use in integrations' product interfaces will generally be refused."
+    }
+  },
+  "google-calendar": {
+    "none": {
+      "link": "https://www.google.com/permissions/logos-trademarks/",
+      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
+    }
+  },
+  "google-chat": {
+    "none": {
+      "link": "https://www.google.com/permissions/logos-trademarks/",
+      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
+    }
+  },
+  "google-docs": {
+    "none": {
+      "link": "https://www.google.com/permissions/logos-trademarks/",
+      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
+    }
+  },
+  "google-drive": {
+    "none": {
+      "link": "https://www.google.com/permissions/logos-trademarks/",
+      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
+    }
+  },
+  "google-gmail": {
+    "none": {
+      "link": "https://www.google.com/permissions/logos-trademarks/",
+      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
+    }
+  },
+  "google-sheets": {
+    "none": {
+      "link": "https://www.google.com/permissions/logos-trademarks/",
+      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
+    }
+  },
+  "google-slides": {
+    "none": {
+      "link": "https://www.google.com/permissions/logos-trademarks/",
+      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
+    }
+  },
+  "google-tasks": {
+    "none": {
+      "link": "https://www.google.com/permissions/logos-trademarks/",
+      "reason": "Google directs third parties to request permission through Partner Marketing Hub to use product icons."
+    }
+  },
+  "granola": {
+    "sha256": "ef50c7f9ff3e3bfec672094999a51b4eb63600aa23414483618ff5675061fbf3",
+    "source": "https://www.granola.ai/favicon/favicon.svg",
+    "source_sha256": "c42653671d2257bd9605d1794456734012bcfc1632a344fed638116839c8e7a9"
+  },
+  "hugging-face": {
+    "sha256": "ef371483345601110709b9a1189ecb824567c8dc2364a4a3061e7f752b301c9e",
+    "source": "https://huggingface.co/datasets/huggingface/brand-assets/resolve/233827f481bf0f0f413795f1f3cd1b131f77e55a/hf-logo.svg",
+    "source_sha256": "942cad1ccda905ac5a659dfd2d78b344fccfb84a8a3ac3721e08f488205638a0"
+  },
+  "linear": {
+    "note": "Archive member: linear-icon.svg. Official tiled app icon from Linear's brand kit; the untiled black mark is weak on dark backgrounds.",
+    "sha256": "a7371ee28161a44e1a8269a440ca120079b60984ff8a4a11ac4e20b45294b4e7",
+    "source": "https://static.linear.app/design-assets/Linear-Brand-Assets.zip?v=3",
+    "source_sha256": "94e12fb9c93933e85e2e81cfeb535636ae535a82303fe9ee355e93cd35cc920a"
+  },
+  "miro": {
+    "note": "Miro's official Google Play icon; the pinned plugin bitmap is 192×192.",
+    "sha256": "e862c5f71d1b60e39d16d047e22fe1901324b18d761bdc11cc19121b8e7126da",
+    "source": "https://play-lh.googleusercontent.com/iiWQLoknGzEwrau3skf-X5P8mEfjLvABFGT9Jz6YuZ9FLWCvTqrgfUpIa53sXWYh2cfOWtvRQj8GzPFL5FUl=w512-h512",
+    "source_sha256": "82bff259eb346bc1f2aee558d0d6cc08b83ef2b3246a93a8c281ba97f7935270"
+  },
+  "monday": {
+    "note": "monday.com's official Google Play icon. The press kit contains wordmarks and the pinned plugin icon is 192×192.",
+    "sha256": "b6975aaabc276ba1fb8f2dce2825f68878ef512d33fc2347a08e0532dec3d80c",
+    "source": "https://play-lh.googleusercontent.com/dGVQ2DTcpBemRcNkFR_ZdWHNEeJItaohuR_MVAou5Ah5W7g_x4vMBoSbGoRPkDLveQNO-PBZ8u323d1q9dLTzw=w512-h512",
+    "source_sha256": "8b37a4050abb145f7f04fbc0426b43b6abc7fc07ae5a5b3d01785d69cb71b38b"
+  },
+  "neon": {
+    "sha256": "aec2925272fac1a7498e9d159422b504332decb4e4d12a7cd0f92ca0b5055b4a",
+    "source": "https://raw.githubusercontent.com/neondatabase/agent-skills/49da82f58bd3e9d5dd843129597d34393cb7a0c8/plugins/neon-postgres/assets/logo.svg",
+    "source_sha256": "2b1aaef0b2de5d30b9a00778a0a9b9df2255be08a939a9521f3c93a46de521cf"
+  },
+  "netlify": {
+    "note": "Tiled icon from the pinned plugin; untiled press-kit variants are not legible on both backgrounds.",
+    "sha256": "2ddc607188c05301771611fb1a76772fb6ca215ebc108cc3c766ea295bb73ae9",
+    "source": "https://raw.githubusercontent.com/netlify/context-and-tools/ad0f24fd0e373f67a7db9d28b9dea81c6ca67aa6/assets/logo.svg",
+    "source_sha256": "648078f838c6b1cd3e1db940120f32834bb02ce0fc777973ad963e84c5edb5d2"
+  },
+  "notion": {
+    "sha256": "9d807d2a34fcbe7ef991c6a9d2a96ea0b017a4ac0331ca7a9e3ae0af81813eab",
+    "source": "https://www.notion.com/front-static/logo-ios-v2.png",
+    "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
+  },
+  "pagerduty": {
+    "none": {
+      "link": "https://www.pagerduty.com/website-terms-of-use/",
+      "reason": "PagerDuty's website terms prohibit other use of marks displayed on its site."
+    }
+  },
+  "paypal": {
+    "none": {
+      "link": "https://www.paypal.com/us/legalhub/paypal/useragreement-full",
+      "reason": "PayPal requires prior written consent for use of its logos outside its stated exceptions, which concern PayPal payment services."
+    }
+  },
+  "posthog": {
+    "sha256": "0c6197b7be719e0c6715076df8665d2a72a7d7b6a52e40981a4074f20848ad4f",
+    "source": "https://raw.githubusercontent.com/PostHog/ai-plugin/6e7d8999b73719043ec56d9c066e7093b9a55861/assets/posthog-logomark-square-on-white.svg",
+    "source_sha256": "1c4e52808e871ed5faaeb3414c6dc385eafa6820be1c238ea3d049eb87d0bfb7"
+  },
+  "railway": {
+    "sha256": "50a82281846494911ce7f0cbde32d7cb4e3ab4f2e5b1fef4ff2df5b08bb9c38d",
+    "source": "https://raw.githubusercontent.com/railwayapp/railway-skills/a4064f24f16d856f74d4183abacb876533776c82/plugins/railway/assets/logo.svg",
+    "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6"
+  },
+  "sanity": {
+    "none": {
+      "link": "https://www.sanity.io/legal",
+      "reason": "Sanity's subscriber terms require prior written consent for use of its marks. No separate catalog permission was verified."
+    }
+  },
+  "sentry": {
+    "note": "Rendered with the background color stated in the SVG itself; the smaller untiled variant disappears on dark backgrounds.",
+    "sha256": "2b92fdca8f2b02f01c8b499cb31d48d9a7c04c2bee5f847fad093361f71c09a9",
+    "source": "https://raw.githubusercontent.com/getsentry/plugin-claude/d2388177a1d6b2726d55befcb829908bda149ed8/assets/logo.svg",
+    "source_sha256": "e5935afc31e5084860e5ddafae804b0620d38345bd09250c9ef081edae0ef733"
+  },
+  "slack": {
+    "none": {
+      "link": "https://slack.com/terms-of-service/slack-brand",
+      "reason": "Slack's brand terms prohibit distribution of its logos and require a written license for most uses."
+    }
+  },
+  "stripe": {
+    "none": {
+      "link": "https://stripe.com/marks/legal",
+      "reason": "Stripe limits use to what its terms expressly permit and asks for contact for uses other than noting one is a Stripe User; redistribution in a catalog is not expressly permitted."
+    }
+  },
+  "supabase": {
+    "sha256": "d645aa9f649d13cd12b19c1d9c864f0163ad5331da202a68b90d9272a4430278",
+    "source": "https://supabase.com/brand-assets/supabase-icon-green-transparent.svg",
+    "source_sha256": "eb9ffcd100ad26228a578100ba7cbfc5b383e4995338d122abdc6a3b4d210ed3"
+  },
+  "todoist": {
+    "sha256": "4c4e26a83eb5c78334ae67948764408c62f04d87edacb802b22a1f4a42d45c21",
+    "source": "https://raw.githubusercontent.com/todoist/todoist-mcp/ba262902613daae6fa217ffe26ea419fd719cd04/plugins/todoist/.claude-plugin/icon.png",
+    "source_sha256": "4c98567d3c74ff2b9d256d97a9dc04284c19d5b5c3894701a0a19b467b2a1830"
+  },
+  "vercel": {
+    "none": {
+      "link": "https://vercel.com/geist/brands.md",
+      "reason": "Vercel requires written permission for uses beyond truthful descriptions or customer identification and attribution even for permitted uses."
+    }
+  },
+  "webflow": {
+    "none": {
+      "link": "https://webflow.com/legal/trademark-usage-policy",
+      "reason": "Webflow permits non-stylized referential use; other uses, including this stand-alone catalog icon, need permission unless otherwise allowed."
+    }
+  },
+  "wix": {
+    "note": "Wix's own tiled Website Builder app icon. Wix publishes its stylized name as its mark; no separate product glyph was found.",
+    "sha256": "4a19e750bda808545f3b84d2d62502aca98a101c58b1f413bd9ab75cea2937fd",
+    "source": "https://play-lh.googleusercontent.com/5QoCalg4ySzDncF8lhWUVCYy6UzWnUCBjYB0ouRt8k5QARhiYT78IDcecoa6oGFT_S4UmZBWCaVvJS_Pp-HJqXg=w512-h512",
+    "source_sha256": "5a39c1c35a0813ab8925248990100c7d6578d39f3f5de228f9a6e046c9db8251"
+  }
+}

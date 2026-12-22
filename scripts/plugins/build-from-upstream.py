@@ -6,9 +6,11 @@ import hashlib
 import json
 import re
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -28,6 +30,10 @@ MAX_MANIFEST = 64 * 1024
 MAX_GUIDE = 16 * 1024
 MAX_SKILLS = 64
 MAX_FRONT_MATTER = 8192
+ICON_PATH = "assets/icon.png"
+ICON_PX = 512
+MAX_ICON_BYTES = 256 * 1024
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 LEGAL = re.compile(r"(?:LICEN[CS]E|NOTICE)(?:\.(?:txt|md))?", re.IGNORECASE)
 SPDX_TEXTS = "https://raw.githubusercontent.com/spdx/license-list-data/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text"
 LICENSE_TERMS = {
@@ -442,6 +448,112 @@ def local_files(directory):
     return result
 
 
+def icon_record(index, name):
+    entry = index.get(name)
+    require(isinstance(entry, dict), f"icons.json: missing icon record for {name}")
+    if entry.keys() == {"none"}:
+        reason = entry["none"]
+        require(isinstance(reason, dict) and reason.keys() == {"reason", "link"}
+                and isinstance(reason["reason"], str) and reason["reason"].strip()
+                and https_url(reason["link"]), f"icons.json: invalid no-icon reason for {name}")
+    else:
+        fields = {"source", "source_sha256", "sha256"}
+        require(fields <= entry.keys() <= fields | {"note"} and https_url(entry["source"])
+                and all(isinstance(entry[key], str) and re.fullmatch(r"[a-f0-9]{64}", entry[key])
+                        for key in ("source_sha256", "sha256"))
+                and ("note" not in entry or isinstance(entry["note"], str) and entry["note"].strip()),
+                f"icons.json: invalid source or hash for {name}")
+    return entry
+
+
+def png_chunks(data):
+    offset = len(PNG_SIGNATURE)
+    while offset < len(data):
+        require(len(data) - offset >= 12, f"{ICON_PATH}: truncated PNG chunk")
+        length, kind = struct.unpack_from(">I4s", data, offset)
+        end = offset + 8 + length
+        require(end + 4 <= len(data), f"{ICON_PATH}: truncated PNG chunk")
+        crc, = struct.unpack_from(">I", data, end)
+        require(zlib.crc32(data[offset + 4:end]) == crc, f"{ICON_PATH}: invalid PNG chunk checksum")
+        yield kind, data[offset + 8:end]
+        offset = end + 4
+
+
+def validate_png(data):
+    require(len(data) <= MAX_ICON_BYTES, f"{ICON_PATH}: exceeds the 256 KiB limit")
+    require(data.startswith(PNG_SIGNATURE), f"{ICON_PATH}: not a PNG")
+    chunks = iter(png_chunks(data))
+    kind, header = next(chunks, (None, b""))
+    require(kind == b"IHDR" and len(header) == 13, f"{ICON_PATH}: missing PNG header")
+    width, height, depth, color, compression, filtering, interlace = struct.unpack(">IIBBBBB", header)
+    require(width == height == ICON_PX, f"{ICON_PATH}: must be {ICON_PX}x{ICON_PX}, got {width}x{height}")
+    depths = {0: {1, 2, 4, 8, 16}, 2: {8, 16}, 3: {1, 2, 4, 8}, 4: {8, 16}, 6: {8, 16}}
+    require(depth in depths.get(color, ()) and compression == filtering == 0 and interlace in {0, 1},
+            f"{ICON_PATH}: invalid PNG header")
+
+    palette = 0
+    transparency = False
+    compressed = bytearray()
+    saw_idat = False
+    ended = False
+    for kind, body in chunks:
+        require(not ended, f"{ICON_PATH}: unexpected data after PNG end")
+        if kind == b"PLTE":
+            require(not (palette or transparency or saw_idat) and color in {2, 3, 6}
+                    and 0 < len(body) <= 3 * (2**depth if color == 3 else 256) and len(body) % 3 == 0,
+                    f"{ICON_PATH}: invalid PNG palette")
+            palette = len(body) // 3
+        elif kind == b"tRNS":
+            require(not (transparency or saw_idat) and (
+                color == 0 and len(body) == 2 or color == 2 and len(body) == 6
+                or color == 3 and 0 < len(body) <= palette), f"{ICON_PATH}: invalid PNG transparency")
+            transparency = True
+        elif kind == b"IDAT":
+            require(color != 3 or palette, f"{ICON_PATH}: indexed PNG has no palette")
+            saw_idat = True
+            compressed.extend(body)
+        elif kind == b"IEND":
+            require(saw_idat and not body, f"{ICON_PATH}: invalid PNG end")
+            ended = True
+        else:
+            raise BuildError(f"{ICON_PATH}: unexpected PNG chunk {kind!r}; strip metadata and animation")
+    require(ended, f"{ICON_PATH}: missing PNG end")
+
+    # Each scanline has a filter byte. An interlaced PNG stores seven reduced images.
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[color]
+    passes = [(0, 0, 1, 1)] if not interlace else [
+        (0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4),
+        (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2),
+    ]
+    rows = [(len(range(x, width, dx)) * depth * channels + 7) // 8 + 1
+            for x, y, dx, dy in passes for _ in range(y, height, dy)]
+    size = sum(rows)
+    decoder = zlib.decompressobj()
+    try:
+        pixels = decoder.decompress(compressed, size + 1)
+    except zlib.error as error:
+        raise BuildError(f"{ICON_PATH}: invalid PNG image data") from error
+    require(len(pixels) == size and decoder.eof and not decoder.unused_data,
+            f"{ICON_PATH}: invalid PNG image data length")
+    offset = 0
+    for size in rows:
+        require(pixels[offset] <= 4, f"{ICON_PATH}: invalid PNG row filter")
+        offset += size
+
+
+def validate_icon(directory, present, entry):
+    assets = directory / "assets"
+    if "none" in entry:
+        require(not assets.exists() and not assets.is_symlink(), f"{directory.name}: must not have assets/")
+        return
+    require(ICON_PATH in present and set(assets.iterdir()) == {directory / ICON_PATH},
+            f"{directory.name}: assets/ must contain only icon.png")
+    data, executable = present[ICON_PATH]
+    require(not executable, f"{ICON_PATH}: must not be executable")
+    validate_png(data)
+    require(hashlib.sha256(data).hexdigest() == entry["sha256"], f"{ICON_PATH}: does not match icons.json hash")
+
+
 def package_manifest(ck, files):
     entries = []
     names = {"ck.json": ("ck.json", True)}
@@ -465,9 +577,16 @@ def package_manifest(ck, files):
 
 def expected_package(directory, scratch, discover=False):
     present = local_files(directory)
+    ck = json_object(present["ck.json"][0], "ck.json")
+    index = json_object((ROOT / "scripts/plugins/icons.json").read_bytes(), "icons.json")
+    validate_icon(directory, present, icon_record(index, directory.name))
+    if "upstream.json" not in present:
+        require(not discover, "--discover requires a package with upstream.json")
+        files = {path: value for path, value in present.items() if path != "ck.json"}
+        files["ck.json"] = (package_manifest(ck, files), present["ck.json"][1])
+        return present, files, None
     upstream = present["upstream.json"][0]
     cfg = read_config(upstream)
-    ck = json_object(present["ck.json"][0], "ck.json")
     guide = archive_path(ck["body"]["capability"]["guide"])
     require(re.fullmatch(r"skills/[^/]+/SKILL\.md", guide), "ck.json: invalid capability guide path")
     require(len(present[guide][0]) <= MAX_GUIDE, f"{guide}: capability guide exceeds {MAX_GUIDE} bytes")

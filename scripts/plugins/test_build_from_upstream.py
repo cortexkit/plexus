@@ -1,11 +1,14 @@
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
 import os
+import struct
 import subprocess
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -48,6 +51,62 @@ def put(root, path, data):
     return target
 
 
+def chunk(kind, body):
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+
+def png(width=512, height=512, extra=b"", pixel=b"\0"):
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    image = zlib.compress((b"\0" + pixel * width) * height)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + extra + chunk(b"IDAT", image) + chunk(b"IEND", b"")
+
+
+def write_sample_icon(root, data=None):
+    if data is None:
+        entry = {"none": {"reason": "Fixture has no logo", "link": "https://example.test/brand"}}
+    else:
+        put(root / "plugins/sample", "assets/icon.png", data)
+        entry = {"source": "https://example.test/logo.svg", "source_sha256": "0" * 64,
+                 "sha256": hashlib.sha256(data).hexdigest()}
+    put(root, "scripts/plugins/icons.json", json.dumps({"sample": entry}))
+
+
+class CatalogIcons(unittest.TestCase):
+    def test_every_plugin_has_a_valid_pinned_icon_or_a_documented_exception(self):
+        root = BUILDER.ROOT
+        index = BUILDER.json_object((root / "scripts/plugins/icons.json").read_bytes(), "icons.json")
+        packages = {p.name: p for p in (root / "plugins").iterdir() if p.is_dir()}
+        self.assertEqual(list(index), sorted(packages))
+        for name, directory in sorted(packages.items()):
+            with self.subTest(plugin=name):
+                entry = BUILDER.icon_record(index, name)
+                present = BUILDER.local_files(directory)
+                BUILDER.validate_icon(directory, present, entry)
+                ck = json.loads(present["ck.json"][0])
+                assets = [pin for pin in ck["files"] if pin["path"].startswith("assets/")]
+                if "none" in entry:
+                    self.assertEqual(assets, [])
+                else:
+                    self.assertEqual(assets, [{"path": "assets/icon.png", "sha256": entry["sha256"],
+                                               "bytes": len(present["assets/icon.png"][0])}])
+
+    def test_invalid_pngs_are_rejected(self):
+        valid = png()
+        for data, error in [
+            (b"not an image", "not a PNG"),
+            (png(width=511), "must be 512x512"),
+            (png(width=256, height=256), "must be 512x512"),
+            (png(extra=chunk(b"acTL", b"\0" * 8)), "strip metadata and animation"),
+            (png(extra=chunk(b"tEXt", b"note\0extra")), "strip metadata and animation"),
+            (valid[:-1], "truncated PNG chunk"),
+            (valid[:-1] + bytes([valid[-1] ^ 1]), "invalid PNG chunk checksum"),
+            (valid[:33] + chunk(b"IDAT", b"bad compressed data") + valid[-12:], "invalid PNG image data"),
+            (valid + b"\0" * (256 * 1024), "exceeds the 256 KiB limit"),
+        ]:
+            with self.subTest(error=error), self.assertRaisesRegex(BUILDER.BuildError, error):
+                BUILDER.validate_png(data)
+
+
 class BuildFromUpstream(unittest.TestCase):
     def setUp(self):
         scratch = BUILDER.ROOT / "target" / "scratch"
@@ -73,6 +132,7 @@ class BuildFromUpstream(unittest.TestCase):
         self.cfg = {"schema": 1, "repository": REPO, "subdirectory": ".", "manifest": "agent-plugins",
                     "ref": "main", "license": "MIT"}
         self.pin()
+        write_sample_icon(self.root)
         self.redirect = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{self.vendor.as_uri()}.insteadOf",
                          "GIT_CONFIG_VALUE_0": REPO}
 
@@ -111,6 +171,25 @@ class BuildFromUpstream(unittest.TestCase):
             self.assertEqual(code, 1, stderr.getvalue())
             self.assertIn(error, stderr.getvalue())
         return stderr.getvalue()
+
+    def test_local_package_pins_icon_without_vendor_io_and_detects_drift(self):
+        (self.package / "upstream.json").unlink()
+        write_sample_icon(self.root, png())
+        with patch.object(BUILDER, "VendorTree", side_effect=AssertionError("unexpected vendor fetch")):
+            self.run_builder("sample")
+            self.run_builder("--check", "sample")
+            put(self.package, "assets/icon.png", png(pixel=b"\x01"))
+            self.run_builder("--check", "sample", error="does not match icons.json hash")
+
+    def test_icon_inventory_refuses_missing_or_extra_assets(self):
+        write_sample_icon(self.root, png())
+        (self.package / "assets/icon.png").unlink()
+        self.run_builder("--check", "sample", error="assets/ must contain only icon.png")
+        write_sample_icon(self.root, png())
+        (self.package / "assets/empty").mkdir()
+        self.run_builder("--check", "sample", error="assets/ must contain only icon.png")
+        write_sample_icon(self.root)
+        self.run_builder("--check", "sample", error="must not have assets/")
 
     def test_refuses_unapproved_or_misrepresented_license(self):
         self.cfg["license"] = "PolyForm-Shield-1.0.0"

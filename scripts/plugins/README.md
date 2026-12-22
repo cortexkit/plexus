@@ -4,7 +4,9 @@ Run `python3 scripts/plugins/build-from-upstream.py cloudflare` from this
 checkout to rebuild one package. Omit the names to rebuild all packages with
 an `upstream.json`; pass `--check` to compare with the current tree without
 changing any package files. Both modes need Git, Python 3.9 or later, and
-network access to the pinned sources. The builder does not publish packages or
+network access for packages with an `upstream.json`. Pass an explicit slug to
+rebuild or check a local package; the builder verifies its icon and regenerates
+the file inventory without contacting a vendor. The builder does not publish packages or
 execute vendor scripts. Run its offline tests with
 `python3 -m unittest discover -s scripts/plugins -p 'test_*.py'`.
 
@@ -57,6 +59,26 @@ The preflight checks the archive's paths, regular file types, member count and
 size, reader limits for the manifest and guide, and skill count, front matter
 size, and folder/name agreement. It does not replace the catalog's full YAML
 and package validation at publish time.
+
+## Catalog icons
+
+`scripts/plugins/icons.json` records every plugin, in slug order. An icon entry
+has `source` (the official HTTPS asset URL, including its commit for a Git
+source), `source_sha256` (the downloaded bytes), and `sha256` (the delivered
+PNG). An optional `note` can identify a member of a downloaded archive or
+explain a rendering choice. If a usable official mark is unavailable or its
+terms do not allow this use, record `none` with `reason` and `link` instead.
+That package must not have an `assets/` directory.
+
+Keep the vendor's proportions, colours, any background built into the mark,
+and the required clear space around it. Render vector sources; don't enlarge
+small bitmaps. The only allowed asset is
+`assets/icon.png`: a 512 × 512 static PNG, at most 256 KiB, with no ancillary
+chunks except transparency. Check the mark at 16, 20 and 64 px on white and
+near-black. The builder verifies the checked-in output without downloading the
+logo or running a renderer, and pins it in the `ck.json` inventory. The source
+index stays in this checkout; it does not ship with the packages. Nightly
+vendor updates carry forward the reviewed icon unchanged.
 
 ## Nightly update proposals
 

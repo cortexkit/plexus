@@ -10,7 +10,7 @@ from pathlib import Path
 from runpy import run_path
 from unittest.mock import Mock, patch
 
-from test_build_from_upstream import MIT, REPO, SKILL, URL, put
+from test_build_from_upstream import MIT, REPO, SKILL, URL, png, put, write_sample_icon
 
 
 SCRIPT = Path(__file__).with_name("check-upstream.py")
@@ -115,6 +115,11 @@ class CheckUpstream(LocalVendor):
 class PreviewUpstream(LocalVendor):
     def setUp(self):
         super().setUp()
+        write_sample_icon(self.root, png())
+        for builder in (CHECKER.BUILDER, PROPOSE["BUILDER"]):
+            root = patch.object(builder, "ROOT", self.root)
+            root.start()
+            self.addCleanup(root.stop)
         put(self.package, "ck.json", json.dumps({"version": "1.2.9", "license": "MIT", "files": [],
                                                  "body": {"capability": {"guide": "skills/guide/SKILL.md"}}}))
         put(self.package, "plugin.json", json.dumps({"version": "1.2.9", "license": "MIT"}))
@@ -147,6 +152,7 @@ class PreviewUpstream(LocalVendor):
         self.assertIn("### Added\n\n- `skills/added/SKILL.md`", output)
         self.assertIn("### Removed\n\n- `skills/example/old.txt`\n- `skills/gone/SKILL.md`", output)
         self.assertNotIn("Would open or update issue", output)
+        self.assertNotIn("assets/icon.png", output)
         self.assertEqual(CHECKER.BUILDER.local_files(self.package), before)
 
     def assert_blocked(self, reason):

@@ -18,6 +18,11 @@
       "bytes": 1064
     },
     {
+      "path": "assets/icon.png",
+      "sha256": "5f3d063a98c63f25edd776e316f27e902bbcd5b453443a06a259f83b046ffea8",
+      "bytes": 18382
+    },
+    {
       "path": "mcp.json",
       "sha256": "017e09e14c15b76cb60b437b5cf21ee9ca6d4b83c3e2cf7a3bc87e14ad6bdd34",
       "bytes": 362
