@@ -621,6 +621,8 @@ macro_rules! tool_off_predicate {
 
 #[path = "catalog/server_tools.rs"]
 mod server_tools;
+#[path = "catalog/tool_changes.rs"]
+mod tool_changes;
 pub(super) use server_tools::hold_tools_for_url_change;
 pub(super) use server_tools::server_url;
 pub(crate) use server_tools::{ServerObservation, CHANGED_TOOL_HOLD};
@@ -628,6 +630,8 @@ pub use server_tools::{
     ServerToolAnswerShape, ServerToolRow, ServerToolsListing, ToolChoice, ToolChoiceLabel,
     ToolRefusal, ToolRevision,
 };
+pub(super) use tool_changes::latest_tool_list_changes;
+pub use tool_changes::{ToolListChange, ToolRemoval};
 
 pub(super) const CATALOG_ACTION_COLUMNS: &str = concat!(
     "connection_id, principal, name, title, schema_json, schema_hash,

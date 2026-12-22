@@ -64,7 +64,9 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   reviewed; see `rehold.json`). `recovered` is the row after the next successful tool list.
 - `rehold.json`: the adapter's entry changed (a new argument). The next read
   of the entry records the new digest and holds every tool with
-  `tool_changed_requires_approval`, tools seen for the first time included;
+  `tool_changed_requires_approval`, tools seen for the first time included.
+  New and changed tools of a server the person added always wait for
+  approval, unlike those of a plugin installed from the catalog.
   `connections.tools` reports `listing: "listed"` after the changed program's
   tools were successfully listed, even though the tools are held and
   the row reads `degraded` with `start_error: "server_changed"`. An approval

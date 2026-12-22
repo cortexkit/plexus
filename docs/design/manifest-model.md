@@ -104,11 +104,34 @@ discovered schema is held rather than served without a target check.
 Server-listed writes can ask for consent without a write-enabling
 filter; configured resource filters and existing grants still apply.
 
-The first successful discovery accepts the tools found. Later discoveries
-hold newly found tools and tools whose input schema or annotations changed
-until the person approves the specific revision. A title or description on
-the tool, outside its schema and annotations, does not change its revision.
-The person can also turn a tool off or assign their own label on that connection.
+The first successful discovery accepts the tools found. What later
+discoveries do with new and changed tools depends on where the connection
+came from:
+
+- **A plugin installed from the catalog.** New tools and tools whose input
+  schema or annotations changed are usable at once, under the same rules as on
+  the day of installation. The person allowed a changed tool as it was, so its
+  standing permissions are withdrawn in the same transaction: allow rules and
+  email allow rules naming it, an `allow` policy naming it, a personal label
+  looser than the server's new one, and open approval requests. Deny rules,
+  `block` policies, rules for all tools (`*`), stricter labels and a
+  switched-off tool stay. After an approved update moves the server address,
+  every tool is held until the new address lists it, and then counts as
+  changed.
+- **A server the person added by hand** (`@local/`). New and changed tools are
+  held until the person approves the specific revision. A connection whose
+  install record is missing or unreadable is treated the same way.
+
+A tool the server stops listing is disabled. If it returns unchanged, it is
+active again with the person's choices; if it returns changed, the rules for
+changed tools apply. Each change of the list after the first listing is
+recorded with the names added, changed and removed, the newest 20 per
+connection. When that record shows the service removed a tool, a call to it is
+refused with the service's name and the date.
+
+A title or description on the tool, outside its schema and annotations, does
+not change its revision. The person can also turn a tool off or assign their
+own label on that connection.
 
 ### Signed catalog plugins
 

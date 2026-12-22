@@ -321,6 +321,76 @@ async fn a_retired_plugin_tool_keeps_its_reply_format() {
     assert!(transport.requests().is_empty());
 }
 
+#[tokio::test]
+async fn a_tool_the_service_removed_is_refused_with_its_name_and_the_day() {
+    use plexus_core::storage::ToolChoice;
+
+    let (state, transport) = mock_module();
+    let mut install = install_server_tools(&state);
+    let route = bound(&state, "basal", stamp(AGENT, Some(RUN)), CallMode::Codemode).await;
+    let search = json!({"name": "zeta_search", "arguments": {}});
+
+    // Switched off by the person: the refusal keeps its ordinary text.
+    let switch = |off, revision: Option<&str>| {
+        state
+            .store()
+            .set_server_tool(
+                OWNER,
+                &install.connection,
+                ToolChoice {
+                    name: "search",
+                    off: Some(off),
+                    label: None,
+                    revision,
+                },
+                "desktop",
+            )
+            .unwrap()
+            .unwrap();
+    };
+    switch(true, None);
+    let switched_off = call_request(&state, &route, &search).await;
+    assert_eq!(switched_off["isError"], true, "{switched_off}");
+    const ORDINARY: &str = "governance denied the connector operation";
+    assert!(
+        switched_off.to_string().contains(ORDINARY),
+        "{switched_off}"
+    );
+    let revision = state
+        .store()
+        .server_tools(OWNER, &install.connection)
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == "search")
+        .unwrap()
+        .revision;
+    switch(false, Some(&revision));
+
+    install.discovered.retain(|tool| tool.name != "search");
+    install.rediscover(&state);
+    let removed = call_request(&state, &route, &search).await;
+    let day = state
+        .store()
+        .tool_removal(
+            OWNER,
+            &install.connection,
+            "search",
+            plexus_core::storage::now_ms(),
+            "localtime",
+        )
+        .unwrap()
+        .unwrap()
+        .day;
+    let message = format!(
+        "Zeta Workspace Search removed this tool on {day}. Read the plugin's current tool list."
+    );
+    let expected: Value =
+        serde_json::from_str(&switched_off.to_string().replace(ORDINARY, &message)).unwrap();
+    assert_eq!(removed, expected, "only the message differs");
+    assert!(transport.requests().is_empty());
+}
+
 /// tool-catalog-dynamic/v1: a code program's head-preset `tool.catalog`
 /// lists server-listed plugin tools, which the static tool list never names,
 /// with `codemode` in `modes` and their `plugin:` tag, and the static tools'

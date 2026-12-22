@@ -355,6 +355,28 @@ pub(super) fn retire_target_denied_on_conn(
     Ok(())
 }
 
+/// Why a request held for a tool that has since changed was never sent.
+const TOOL_CHANGED_OUTCOME: &str = "not_run:tool_changed";
+
+/// Withdraw every open request for a tool the service has changed. A request
+/// pins only the tool's input schema, so an approval given before a change to
+/// the tool's annotations or its server address would still match it. The
+/// person was asked about the tool as it was: the call has to ask again.
+pub(super) fn withdraw_requests_for_changed_tool(
+    conn: &Connection,
+    principal: &str,
+    connection: &str,
+    action: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE action_requests SET status='cancelled', scope_outcome=?4
+         WHERE principal=?1 AND connection_id=?2 AND action=?3
+           AND status IN ('pending','approved')",
+        (principal, connection, action, TOOL_CHANGED_OUTCOME),
+    )?;
+    Ok(())
+}
+
 fn live_request_declaration_on_conn(
     conn: &Connection,
     request: &ActionRequestRecord,
@@ -376,7 +398,10 @@ fn consent_request_context_matches_on_conn(
         return Ok(false);
     };
     if offer.holder != call.local_rule_holder()
-        || held.scope_outcome.as_deref() == Some("not_run:target_declaration_changed")
+        || matches!(
+            held.scope_outcome.as_deref(),
+            Some("not_run:target_declaration_changed" | TOOL_CHANGED_OUTCOME)
+        )
     {
         return Ok(false);
     }

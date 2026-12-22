@@ -4,7 +4,7 @@
 use cortexkit_store::StoreError;
 use rusqlite::{params, OptionalExtension};
 
-use super::{parse_string_list, AuditRecord, PlexusStore};
+use super::{parse_string_list, target_rules::RevokeReason, AuditRecord, PlexusStore};
 
 /// One live agent-layer grant (a `grants` row with an `agent_id`), with the
 /// GitHub bot identity of the connection it is on, when there is one.
@@ -201,8 +201,8 @@ impl PlexusStore {
                     Ok(Outcome::CheckRequired)
                 }
                 Some(_) => {
-                    if email { self.revoke_email_rule_on(tx, owner, id, actor)?; }
-                    else { self.revoke_target_rule_on(tx, owner, id, actor)?; }
+                    if email { self.revoke_email_rule_on(tx, owner, id, actor, RevokeReason::Requested)?; }
+                    else { self.revoke_target_rule_on(tx, owner, id, actor, RevokeReason::Requested)?; }
                     Ok(Outcome::Revoked)
                 }
             }

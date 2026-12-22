@@ -30,10 +30,16 @@ const KEPT_OR_REFUSED: [&str; 9] = [
 
 // These tables use ON DELETE CASCADE with the store's foreign-key enforcement,
 // rather than a separate DELETE in the connection deletion path.
-const CASCADED_KEYED_TABLES: &[(&str, &str)] = &[(
-    "connection_tool_choices",
-    "principal = ?1 AND connection_id = ?2",
-)];
+const CASCADED_KEYED_TABLES: &[(&str, &str)] = &[
+    (
+        "connection_tool_choices",
+        "principal = ?1 AND connection_id = ?2",
+    ),
+    (
+        "connection_tool_changes",
+        "principal = ?1 AND connection_id = ?2",
+    ),
+];
 
 // Migration 40 deleted from the tables that existed at that schema version.
 // Test it with this historical list, not today's connection-delete table list,
@@ -592,7 +598,10 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
                    VALUES ('github', 'agent', 7, 'signed-policy-hash', 9, '[\"policy:github:agent:conn-target:v7\"]', 1);
                    INSERT INTO connection_tool_choices (principal, connection_id, action, off, label_override, set_at_ms, set_by)
                    VALUES ('direct', 'conn-target', 'mock.read', 1, 'write', 1, 'desktop'),
-                          ('direct', 'conn-sibling', 'mock.read', 0, 'read', 1, 'desktop');",
+                          ('direct', 'conn-sibling', 'mock.read', 0, 'read', 1, 'desktop');
+                   INSERT INTO connection_tool_changes (principal, connection_id, changed_at_ms, added, changed, removed)
+                   VALUES ('direct', 'conn-target', 1, '[\"mock.read\"]', '[]', '[]'),
+                          ('direct', 'conn-sibling', 1, '[]', '[]', '[\"mock.old\"]');",
             )
         })
         .unwrap();
@@ -606,6 +615,8 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
     let sibling_before = snapshot("conn-sibling");
     assert_eq!(target_before["connection_tool_choices"], 1);
     assert_eq!(sibling_before["connection_tool_choices"], 1);
+    assert_eq!(target_before["connection_tool_changes"], 1);
+    assert_eq!(sibling_before["connection_tool_changes"], 1);
 
     assert_eq!(
         store

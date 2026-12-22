@@ -1,7 +1,7 @@
 //! Account-bound standing email rules, separate from generic target rules.
 
 use super::target_rules::{
-    self, RevokeRuleOutcome, RuleChange, RuleEffect, RuleMatch, TargetRuleMatches,
+    self, RevokeReason, RevokeRuleOutcome, RuleChange, RuleEffect, RuleMatch, TargetRuleMatches,
 };
 use super::*;
 use crate::email::{Account, Recipients, SignIn};
@@ -194,8 +194,9 @@ impl PlexusStore {
         id: &str,
         actor: AuditActor<'_>,
     ) -> Result<RevokeRuleOutcome, StoreError> {
-        self.inner
-            .with_conn_fenced(|tx| self.revoke_email_rule_on(tx, owner, id, actor))
+        self.inner.with_conn_fenced(|tx| {
+            self.revoke_email_rule_on(tx, owner, id, actor, RevokeReason::Requested)
+        })
     }
 
     pub(super) fn revoke_email_rule_on(
@@ -204,6 +205,7 @@ impl PlexusStore {
         owner: &str,
         id: &str,
         actor: AuditActor<'_>,
+        reason: RevokeReason,
     ) -> rusqlite::Result<RevokeRuleOutcome> {
         let row: Option<(String, String, String)> = tx.query_row(
             "SELECT connection_id, agent_id, effect FROM email_rules WHERE owner=?1 AND rule_id=?2",
@@ -224,6 +226,7 @@ impl PlexusStore {
                 rule_id: id,
                 operation: "rule_revoke",
                 applied,
+                applied_reason: reason.applied_code(),
                 now,
             },
         )?;
@@ -472,6 +475,7 @@ fn add_rule(
             rule_id: &rule.rule_id,
             operation: "rule_add",
             applied,
+            applied_reason: "applied",
             now: now_ms(),
         },
     )?;

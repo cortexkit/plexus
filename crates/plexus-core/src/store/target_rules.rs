@@ -311,8 +311,9 @@ impl PlexusStore {
         rule_id: &str,
         actor: AuditActor<'_>,
     ) -> Result<RevokeRuleOutcome, StoreError> {
-        self.inner
-            .with_conn_fenced(|tx| self.revoke_target_rule_on(tx, owner, rule_id, actor))
+        self.inner.with_conn_fenced(|tx| {
+            self.revoke_target_rule_on(tx, owner, rule_id, actor, RevokeReason::Requested)
+        })
     }
 
     pub(super) fn revoke_target_rule_on(
@@ -321,12 +322,60 @@ impl PlexusStore {
         owner: &str,
         rule_id: &str,
         actor: AuditActor<'_>,
+        reason: RevokeReason,
     ) -> rusqlite::Result<RevokeRuleOutcome> {
         let journal = self
             .grant_journal
             .as_ref()
             .map(|path| path.with_file_name(rule_journal::NAME));
-        revoke_target_rule_on_conn(tx, owner, rule_id, now_ms(), journal.as_deref(), actor)
+        revoke_target_rule_on_conn(
+            tx,
+            owner,
+            rule_id,
+            now_ms(),
+            journal.as_deref(),
+            actor,
+            reason,
+        )
+    }
+
+    /// Withdraw every standing permission that names exactly this tool, after
+    /// the service behind the plugin changed it: allow rules for any holder or
+    /// target, email rules that let a Fonso send with it, and an `allow`
+    /// policy. The person allowed the tool as it was before the change. Deny
+    /// rules, block and ask-first policies, and anything written for all tools
+    /// (`*`) stay.
+    pub(super) fn withdraw_allows_for_changed_tool(
+        &self,
+        tx: &Transaction<'_>,
+        owner: &str,
+        connection: &str,
+        action: &str,
+    ) -> rusqlite::Result<()> {
+        let actor = AuditActor {
+            kind: "plexus",
+            principal: owner,
+        };
+        let ids = |sql: &str| -> rusqlite::Result<Vec<String>> {
+            tx.prepare(sql)?
+                .query_map((owner, connection, action), |row| row.get(0))?
+                .collect()
+        };
+        super::grants_store::remove_allow_policies_for_changed_tool(tx, owner, connection, action)?;
+        for id in ids(
+            "SELECT rule_id FROM target_rules WHERE owner=?1 AND connection_id=?2 AND action=?3
+               AND effect='allow' AND revoked_at_ms IS NULL ORDER BY rule_id",
+        )? {
+            self.revoke_target_rule_on(tx, owner, &id, actor, RevokeReason::ToolChanged)?;
+        }
+        for id in ids(
+            "SELECT rule_id FROM email_rules WHERE owner=?1 AND connection_id=?2
+               AND EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value=?3)
+               AND effect='allow' AND revoked_at_ms IS NULL ORDER BY rule_id",
+        )? {
+            self.revoke_email_rule_on(tx, owner, &id, actor, RevokeReason::ToolChanged)?;
+        }
+        Ok(())
     }
 
     /// True for a rule tombstone, false for a live rule, and `None` for an
@@ -584,6 +633,7 @@ fn add_target_rule_on_conn_as(
             rule_id: &id,
             operation: "rule_add",
             applied,
+            applied_reason: "applied",
             now,
         },
     )?;
@@ -601,6 +651,7 @@ fn revoke_target_rule_on_conn(
     now: i64,
     journal: Option<&Path>,
     actor: AuditActor<'_>,
+    reason: RevokeReason,
 ) -> rusqlite::Result<RevokeRuleOutcome> {
     let row: Option<(String, Option<String>, String)> = tx
         .query_row(
@@ -627,6 +678,7 @@ fn revoke_target_rule_on_conn(
             rule_id,
             operation: "rule_revoke",
             applied,
+            applied_reason: reason.applied_code(),
             now,
         },
     )?;
@@ -699,7 +751,30 @@ pub(super) struct RuleChange<'a> {
     pub(super) rule_id: &'a str,
     pub(super) operation: &'static str,
     pub(super) applied: bool,
+    /// The audit row's reason when the change took effect.
+    pub(super) applied_reason: &'static str,
     pub(super) now: i64,
+}
+
+/// Why a standing rule is revoked, as its audit row records it.
+#[derive(Clone, Copy)]
+pub(super) enum RevokeReason {
+    /// A person or a route asked for it.
+    Requested,
+    /// The service behind the plugin changed the tool the rule names.
+    ToolChanged,
+}
+
+/// The audit reason for permissions withdrawn because a tool changed.
+pub(super) const TOOL_CHANGED_REASON: &str = "plugin_tool_changed";
+
+impl RevokeReason {
+    pub(super) fn applied_code(self) -> &'static str {
+        match self {
+            Self::Requested => "applied",
+            Self::ToolChanged => TOOL_CHANGED_REASON,
+        }
+    }
 }
 
 fn owner_rule_actor(owner: &str) -> AuditActor<'_> {
@@ -721,6 +796,7 @@ pub(super) fn record_rule_change(
         rule_id,
         operation,
         applied,
+        applied_reason,
         now,
     } = change;
     if applied {
@@ -729,7 +805,7 @@ pub(super) fn record_rule_change(
     tx.execute(
         "INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,agent_id,action,risk,severity,decision,reason_code,gate,rule_id)
          VALUES (?1,?2,?3,?4,?5,?6,?7,'write','S1','allow',?8,'ceremony',?9)",
-        params![now, owner, actor.kind, actor.principal, connection, agent_id, operation, if applied { "applied" } else { "unchanged" }, rule_id],
+        params![now, owner, actor.kind, actor.principal, connection, agent_id, operation, if applied { applied_reason } else { "unchanged" }, rule_id],
     )?;
     Ok(())
 }

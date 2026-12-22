@@ -1745,6 +1745,27 @@ CREATE INDEX idx_event_outbox_local_v2 ON event_outbox(created_at_ms, event_key)
         statements: "ALTER TABLE catalog_plugin_installs ADD COLUMN skill_inventory_json TEXT
             CHECK(skill_inventory_json IS NULL OR json_valid(skill_inventory_json));",
     },
+    // One row for each change of a server-listed connection's tool list after
+    // its first listing. The three columns are JSON arrays of tool names.
+    // Stores that already hold tools start without history: nothing records
+    // when their current lists changed.
+    Migration {
+        version: 97,
+        statements: r#"
+CREATE TABLE connection_tool_changes (
+    change_id INTEGER PRIMARY KEY,
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    changed_at_ms INTEGER NOT NULL,
+    added TEXT NOT NULL CHECK(json_valid(added) AND json_type(added)='array'),
+    changed TEXT NOT NULL CHECK(json_valid(changed) AND json_type(changed)='array'),
+    removed TEXT NOT NULL CHECK(json_valid(removed) AND json_type(removed)='array'),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
+);
+CREATE INDEX connection_tool_changes_newest
+    ON connection_tool_changes (principal, connection_id, change_id);
+"#,
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

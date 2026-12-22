@@ -23,7 +23,7 @@ const PACKAGE: &str = "@cortexkit/plugin-zeta";
 const READ_TOOL: &str = "zeta_list_issues";
 const ASK_FIRST_READ: &str = "zeta_get_issue";
 const WRITE_TOOL: &str = "zeta_create_issue";
-const HELD_TOOL: &str = "zeta_list_projects";
+const OFF_TOOL: &str = "zeta_list_projects";
 const ACCESS_LINE: &str = "Zeta: List issues";
 
 fn principal(module_id: &str) -> Principal {
@@ -82,7 +82,7 @@ fn discovered(name: &str, title: Option<&str>, description: &str, read: bool) ->
 }
 
 /// Install a server-listed plugin whose server lists a read tool and a write
-/// tool, then lists a third tool later, which is held for review. With
+/// tool. A third tool, which the server lists later, is switched off. With
 /// `ask_first_read`, the server also lists a read tool the plugin's package
 /// makes ask first.
 fn install(state: &ModuleState, ask_first_read: bool) -> String {
@@ -96,7 +96,7 @@ fn install(state: &ModuleState, ask_first_read: bool) -> String {
     file["actions_baseline"] = json!(baseline);
     review.manifest = plexus_core::ingest_value(file).unwrap();
     let manifest = review.manifest.manifest.clone();
-    access.tool_names = [READ_TOOL, WRITE_TOOL, HELD_TOOL, ASK_FIRST_READ]
+    access.tool_names = [READ_TOOL, WRITE_TOOL, OFF_TOOL, ASK_FIRST_READ]
         .map(str::to_owned)
         .into();
     let connection = commit(state.store(), "flow-install", vec![(review, access)], &[])
@@ -132,7 +132,6 @@ fn install(state: &ModuleState, ask_first_read: bool) -> String {
         state.runtime.plugin_tools.replace(state.store());
     };
     reconcile(&tools);
-    // A tool the server lists after the first discovery waits for review.
     tools.push(discovered(
         "list_projects",
         Some("List projects"),
@@ -140,6 +139,22 @@ fn install(state: &ModuleState, ask_first_read: bool) -> String {
         true,
     ));
     reconcile(&tools);
+    state
+        .store()
+        .set_server_tool(
+            OWNER,
+            &connection,
+            ToolChoice {
+                name: "list_projects",
+                off: Some(true),
+                label: None,
+                revision: None,
+            },
+            "desktop",
+        )
+        .unwrap()
+        .unwrap();
+    state.runtime.plugin_tools.replace(state.store());
     connection
 }
 
@@ -399,9 +414,44 @@ async fn flow_plugin_calls_are_checked_at_call_time() {
     let error = plugin_error(&fonsoless, "plugin_needs_fonso");
     assert_eq!(error["transmission"], "not_sent");
 
-    let held = call(Some(AGENT), json!({"name": HELD_TOOL, "arguments": {}})).await;
-    let error = plugin_error(&held, "plugin_tool_unavailable");
+    let off = call(Some(AGENT), json!({"name": OFF_TOOL, "arguments": {}})).await;
+    let error = plugin_error(&off, "plugin_tool_unavailable");
     assert_eq!(error["transmission"], "not_sent");
+    assert_eq!(
+        error["message"],
+        "this plugin tool is held for review or switched off"
+    );
+
+    // The service removes the switched-off tool: the refusal says so.
+    let manifest = state.store().cached_manifest("ck__zeta").unwrap();
+    state
+        .runtime
+        .reconciler
+        .reconcile(
+            OWNER,
+            &McpConnection::new(&connection, "https://example.test/mcp"),
+            &manifest,
+            &[
+                discovered(
+                    "list_issues",
+                    Some("List issues."),
+                    "e.g. open issues in a team",
+                    true,
+                ),
+                discovered("create_issue", None, "Create an issue.", false),
+                discovered("get_issue", None, "Get one issue.", true),
+            ],
+        )
+        .unwrap();
+    let removed = call(Some(AGENT), json!({"name": OFF_TOOL, "arguments": {}})).await;
+    let error = plugin_error(&removed, "plugin_tool_unavailable");
+    assert_eq!(error["transmission"], "not_sent");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Zeta Workspace Search removed this tool on ")
+            && message.ends_with(". Read the plugin's current tool list."),
+        "{message}"
+    );
 
     let write = call(Some(AGENT), json!({"name": WRITE_TOOL, "arguments": {}})).await;
     let error = plugin_error(&write, "tool_not_read_only");
