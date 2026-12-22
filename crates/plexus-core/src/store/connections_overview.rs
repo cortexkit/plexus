@@ -10,6 +10,7 @@ use crate::web_search::{connection_status_can_search, providers};
 use cortexkit_store::StoreError;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct OverviewChanges {
@@ -51,8 +52,16 @@ struct ConnectionRow {
     /// How many agents the plugin is granted to; only on plugin installs.
     #[serde(skip_serializing_if = "Option::is_none")]
     enabled_for: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tools: Option<ToolCounts>,
     #[serde(flatten)]
     local: Option<LocalServerFacts>,
+}
+
+#[derive(Serialize)]
+struct ToolCounts {
+    usable: i64,
+    held: i64,
 }
 
 /// What an added local server's row adds: the adapter server and the program
@@ -263,7 +272,44 @@ fn server_tools_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String
         .transpose()
 }
 
+// Start with completed listings so an empty result has two known zeroes.
+const TOOL_COUNTS_SQL: &str = "
+    SELECT c.principal, c.connection_id,
+           COUNT(*) FILTER (WHERE a.status='active' AND COALESCE(t.off, 0)=0),
+           COUNT(*) FILTER (WHERE a.status='quarantined' AND COALESCE(t.off, 0)=0
+               AND a.quarantine_reason IS NOT ?2 AND a.quarantine_reason IS NOT ?3)
+    FROM connections c
+    JOIN app_manifests m ON m.principal=?1 AND m.key=c.app_key
+    LEFT JOIN catalog_actions a ON a.principal=c.principal AND a.connection_id=c.connection_id
+         AND a.tool_annotations_hash IS NOT NULL AND a.status<>'disabled'
+    LEFT JOIN connection_tool_choices t ON t.principal=a.principal
+         AND t.connection_id=a.connection_id AND t.action=a.name
+    WHERE c.status<>'revoked' AND c.tool_listing='listed' AND m.status='active'
+      AND json_extract(m.manifest_json,'$.tools')='from_server'
+    GROUP BY c.principal, c.connection_id";
+
+const TOOL_COUNTS_ARGS: [&str; 3] = [
+    CATALOG_PRINCIPAL,
+    crate::manifest::CREDENTIAL_TOOL_HOLD,
+    crate::targets::SCHEMA_REVIEW_REASON,
+];
+
+fn tool_counts(conn: &Connection) -> rusqlite::Result<BTreeMap<(String, String), ToolCounts>> {
+    let mut statement = conn.prepare(TOOL_COUNTS_SQL)?;
+    let rows = statement.query_map(TOOL_COUNTS_ARGS, |row| {
+        Ok((
+            (row.get(0)?, row.get(1)?),
+            ToolCounts {
+                usable: row.get(2)?,
+                held: row.get(3)?,
+            },
+        ))
+    })?;
+    rows.collect()
+}
+
 fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
+    let mut tool_counts = tool_counts(conn)?;
     let mut statement = conn.prepare(
         "SELECT c.connection_id, c.app_key, c.principal, p.package, c.credential_binding, c.status,
             CASE WHEN json_valid(m.manifest_json) THEN
@@ -309,11 +355,13 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
         } else {
             None
         };
+        let key = (row.get(2)?, row.get(0)?);
+        let tools = tool_counts.remove(&key);
         Ok(ConnectionRow {
-            connection_id: row.get(0)?,
+            connection_id: key.1,
             app_key,
             name,
-            owner: row.get(2)?,
+            owner: key.0,
             plugin,
             url: row.get(7)?,
             origin,
@@ -321,6 +369,7 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             account,
             state,
             enabled_for: None,
+            tools,
             local,
         })
     })?;
@@ -342,7 +391,7 @@ fn credential_account(reference: &str) -> Option<&str> {
     reference.split(':').nth(2)
 }
 
-pub(super) fn connection_display_name(app_key: &str, manifest_name: Option<&str>) -> String {
+pub fn connection_display_name(app_key: &str, manifest_name: Option<&str>) -> String {
     manifest_name
         .and_then(|name| bounded_label(name, 200))
         .or_else(|| bounded_label(app_key, 200))
@@ -442,4 +491,27 @@ fn read_search(
         }
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_counts_seek_actions_and_choices_by_connection() {
+        let scratch = crate::test_scratch::Scratch::database("overview-tool-counts");
+        let descriptor = super::super::plexus_store_descriptor(scratch.to_string_lossy());
+        let store = PlexusStore::open(&descriptor).unwrap();
+        let plan = store
+            .inner
+            .with_read(|conn| {
+                let mut query = conn.prepare(&format!("EXPLAIN QUERY PLAN {TOOL_COUNTS_SQL}"))?;
+                let rows = query.query_map(TOOL_COUNTS_ARGS, |row| row.get::<_, String>(3))?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap();
+        println!("{}", plan.join("\n"));
+        assert!(plan.iter().any(|line| line.contains("SEARCH a USING INDEX sqlite_autoindex_catalog_actions_1 (principal=? AND connection_id=?)")), "{plan:?}");
+        assert!(plan.iter().any(|line| line.contains("SEARCH t USING INDEX sqlite_autoindex_connection_tool_choices_1 (principal=? AND connection_id=? AND action=?)")), "{plan:?}");
+    }
 }

@@ -1081,6 +1081,7 @@ async fn connections_app_samples() {
         ("admission.json", capture_admission().await),
     ];
     samples.extend(tools::capture().await);
+    samples.extend(tools::capture_many_tools().await);
     samples.extend(added_mcp::capture().await);
     samples.extend(sign_in_scopes::capture().await);
     samples.extend(plugin_sign_in_watch::capture().await);

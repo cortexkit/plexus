@@ -1,8 +1,8 @@
 # Connector home
 
-Plexus runs the fleet's GitHub watching only while it holds Entorhinal's lease
-on the `connector_home` role, so that one computer polls GitHub, holds the
-webhook relays and acts as the GitHub bots, and nothing happens twice. Catalog
+Plexus uses Entorhinal's `watch.github` lease for fleet-wide GitHub polling and
+webhook relays, and the `connector_home` lease for acting as the GitHub bots.
+Each lease limits its work to one computer, so it isn't done twice. Catalog
 plugins, added MCP servers and search use each computer's own sign-ins and owe
 nothing to the fleet, so they run on every computer without the lease (see
 [Effect-path census](#effect-path-census)). Plexus opens one management route
@@ -53,6 +53,46 @@ service at once; `yielded: false` keeps the lease, and service resumes only on a
 fresh holding notice. If the watch ends, a reply is malformed or the store cannot
 journal a generation, Plexus stops admitting and reopens the watch after three
 seconds.
+
+### Which computers ask for the lease
+
+Entorhinal gives an unheld role to the first computer that asks, so Plexus asks
+only while this computer has a GitHub credential it could use. Any one of these
+is enough:
+
+- The vault's `credential.list_scoped` lists an active `github_app:*` record
+  that an enabled handle uses, or one whose App metadata is valid. The App
+  doesn't have to be imported yet.
+- The credential of a live operator GitHub connection resolves.
+- `apikey:github` resolves, even before a connection uses it.
+
+A credential that isn't set up in Plexus yet counts because importing the first
+App and adding the first operator GitHub connection both need the role.
+
+A computer that doesn't qualify never opens the lease route. Health's
+`connectorHome` and `connector-home status` then report `candidate: false` with
+a `candidateReason`: `github_credentials_unavailable` when there is no such
+credential, or `github_credentials_unreadable` when the store or the vault gave
+no answer. Not being a candidate does not degrade health.
+
+Plexus checks again every 30 seconds, when a GitHub handle is imported,
+enabled, disabled or deleted, and when GitHub watching becomes ready or stops
+being ready. After a failed read it checks again after 3 seconds. While this
+computer holds the role, a failed read changes nothing, so a vault restart
+doesn't move the role. A definite answer that no credential is left stops new
+leased acts at once and closes the route. Calls already sent finish within the
+lease time they started with.
+
+The separate `watch.github` lease controls polling and both webhook relays. To
+ask for it, the computer needs a ready watch mirror, the GitHub and relay keys,
+and the connections and poll grants for the watches. A failed key or store read
+while the computer holds `watch.github` leaves its admission and health
+unchanged. Plexus warns once during consecutive failed checks and retries after
+three seconds instead of thirty. Without a grant of the lease, the same failed
+reads keep the route closed; `metrics.watchGithub` reports `candidate: false`
+with `github_keys_unreadable` or `watch_state_unreadable` as `candidateReason`.
+Definite losses, such as a removed key, required sign-in or missing poll grant,
+still close the lease route and stop admitting new work.
 
 An Entorhinal that answers `role.lease` with `unknown_method` or `unsupported`
 predates leases. Plexus then logs once and falls back, for the rest of the

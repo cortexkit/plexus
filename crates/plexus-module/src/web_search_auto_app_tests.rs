@@ -548,3 +548,54 @@ fn a_manually_imported_disabled_handle_never_qualifies_for_reprobe() {
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
     assert!(!f.watcher.due(i64::MAX, true));
 }
+
+/// A new installation: the vault has an App, but Plexus has no handle and no
+/// operator GitHub connection yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_installation_takes_connector_home_and_imports_its_first_app() {
+    use crate::connector_home::{
+        client::tests::{no_credentials, Pending},
+        ROLE,
+    };
+    let mut f = Fixture::new(AgentLookup::Known, true);
+    let vault = Arc::new(MockVault {
+        reply: Mutex::new(vault_case("github_app_attestation")),
+        calls: AtomicUsize::new(0),
+        watches: Mutex::default(),
+    });
+    let store = f.state.runtime.store.clone();
+    assert_eq!(store.github_identities().unwrap(), Default::default());
+    let lease = Pending::new(
+        100_000,
+        ROLE,
+        Some(store),
+        no_credentials(),
+        Some(vault.clone()),
+    )
+    .await;
+    let runtime = &mut Arc::get_mut(&mut f.state).unwrap().runtime;
+    runtime.connector_home = lease.home.clone();
+    runtime.vault_peer = Some(vault.clone());
+    let mut lease = lease.open().await;
+
+    let (stop, receiver) = mpsc::channel(1);
+    let task = spawn(f.state.clone(), receiver);
+    until(|| !vault.watches.lock().unwrap().is_empty()).await;
+    let watch = vault.watches.lock().unwrap()[0].clone();
+    watch.send(vault_case("watch_opening")).await.unwrap();
+    // One listing decided eligibility; the second answers this notice, before
+    // the role is held.
+    until(|| vault.calls.load(Ordering::SeqCst) == 2).await;
+    assert!(f.handle().is_none());
+
+    lease.hold().await;
+    until(|| {
+        f.handle()
+            .is_some_and(|(handle, _)| handle.status == "enabled")
+    })
+    .await;
+    stop.send(()).await.unwrap();
+    task.await.unwrap();
+    assert!(lease.home.held());
+    lease.finish().await;
+}

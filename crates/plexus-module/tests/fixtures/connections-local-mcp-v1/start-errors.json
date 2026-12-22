@@ -19,7 +19,11 @@
     "server": "acme-files",
     "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
     "start_error": "credential_unavailable",
-    "state": "degraded"
+    "state": "degraded",
+    "tools": {
+      "held": 0,
+      "usable": 2
+    }
   },
   "entry_removed": {
     "app_key": "added__acme_files",
@@ -40,7 +44,11 @@
     "server": "acme-files",
     "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
     "start_error": "server_not_configured",
-    "state": "degraded"
+    "state": "degraded",
+    "tools": {
+      "held": 0,
+      "usable": 2
+    }
   },
   "initialize_failed": {
     "app_key": "added__acme_files",
@@ -61,7 +69,11 @@
     "server": "acme-files",
     "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
     "start_error": "start_failed",
-    "state": "degraded"
+    "state": "degraded",
+    "tools": {
+      "held": 0,
+      "usable": 2
+    }
   },
   "recovered": {
     "app_key": "added__acme_files",
@@ -81,7 +93,11 @@
     "plugin": "@local/plugin-acme-files",
     "server": "acme-files",
     "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
-    "state": "active"
+    "state": "active",
+    "tools": {
+      "held": 0,
+      "usable": 2
+    }
   },
   "server_disabled": {
     "app_key": "added__acme_files",
@@ -102,7 +118,11 @@
     "server": "acme-files",
     "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
     "start_error": "server_disabled",
-    "state": "degraded"
+    "state": "degraded",
+    "tools": {
+      "held": 0,
+      "usable": 2
+    }
   },
   "server_unknown": {
     "app_key": "added__acme_files",
@@ -123,7 +143,11 @@
     "server": "acme-files",
     "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
     "start_error": "server_not_configured",
-    "state": "degraded"
+    "state": "degraded",
+    "tools": {
+      "held": 0,
+      "usable": 2
+    }
   },
   "start_failed": {
     "app_key": "added__acme_files",
@@ -144,6 +168,10 @@
     "server": "acme-files",
     "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
     "start_error": "start_failed",
-    "state": "degraded"
+    "state": "degraded",
+    "tools": {
+      "held": 0,
+      "usable": 2
+    }
   }
 }

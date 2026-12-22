@@ -966,3 +966,49 @@ fn entorhinal_handback_request_does_not_admit_effects() {
         vec![("role.read".into(), json!({"role":connector_home::ROLE})); 3]
     );
 }
+
+#[test]
+fn a_computer_without_github_credentials_reports_why_it_does_not_ask_for_the_role() {
+    // Nothing has been checked yet, and no Entorhinal answers.
+    let home = Arc::new(ConnectorHome::production(std::path::Path::new(
+        "/absent-connection",
+    )));
+    let (_scratch, mut state) = fixture(home.clone());
+    let watcher = Arc::new(ConnectorHome::github_watch_for_test(
+        Double::new(vec![]),
+        Some("github_keys_unavailable"),
+    ));
+    Arc::get_mut(&mut state).unwrap().runtime.watch_github = watcher;
+    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let claim = &value["metrics"]["connectorHome"];
+    assert_eq!(claim["candidate"], false);
+    assert_eq!(claim["candidateReason"], "github_credentials_unreadable");
+    // Overall health follows GitHub watching alone.
+    assert_eq!(value["status"], "ok");
+    assert!(value["summary"].is_null());
+
+    let status = home.live_status();
+    assert_eq!(status["connectorHome"]["candidate"], false);
+    assert_eq!(
+        status["connectorHome"]["candidateReason"],
+        "github_credentials_unreadable"
+    );
+    // Fonsos see only the state, not why this computer can't serve.
+    assert!(!home.refusal().unwrap().to_string().contains("candidate"));
+}
+
+#[test]
+fn a_candidate_for_connector_home_has_no_reason() {
+    let home = Arc::new(ConnectorHome::new(Double::new(vec![held(), held()])));
+    home.refresh().unwrap();
+    let (_scratch, state) = fixture(home.clone());
+    let value = serde_json::to_value(connector_home_health(&state)).unwrap();
+    let status = home.live_status();
+    for claim in [
+        &value["metrics"]["connectorHome"],
+        &status["result"]["connectorHome"],
+    ] {
+        assert_eq!(claim["candidate"], true);
+        assert!(claim["candidateReason"].is_null());
+    }
+}

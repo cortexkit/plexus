@@ -46,7 +46,11 @@
     "server": "acme-files",
     "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b",
     "start_error": "server_changed",
-    "state": "degraded"
+    "state": "degraded",
+    "tools": {
+      "held": 2,
+      "usable": 0
+    }
   },
   "row_after_approval": {
     "app_key": "added__acme_files",
@@ -67,7 +71,11 @@
     "plugin": "@local/plugin-acme-files",
     "server": "acme-files",
     "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b",
-    "state": "active"
+    "state": "active",
+    "tools": {
+      "held": 1,
+      "usable": 1
+    }
   },
   "stale_approval": {
     "reply": {

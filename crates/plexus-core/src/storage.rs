@@ -181,7 +181,7 @@ use connections_store::{
 #[cfg(test)]
 use connections_store::{decode_connection_binding, CONNECTION_KEYED_TABLES};
 pub(crate) use connections_store::{is_reference_binding, removed_binding_error};
-pub use connector_home_lease::{search_app_key, ConnectorHomeLease};
+pub use connector_home_lease::{search_app_key, ConnectorHomeLease, GithubIdentities};
 
 #[path = "store/ceremony.rs"]
 mod ceremony_store;
@@ -256,7 +256,7 @@ mod counted_store;
 mod connections_overview;
 #[path = "store/queued_store.rs"]
 mod queued_store;
-pub use connections_overview::{ConnectionsOverview, OverviewChanges};
+pub use connections_overview::{connection_display_name, ConnectionsOverview, OverviewChanges};
 
 #[path = "store/relay.rs"]
 pub mod relay;
@@ -598,7 +598,7 @@ impl PlexusStore {
             })
         })?;
         fleet_watches::repair_local_watch_suspensions(&store)?;
-        store.watch_fleet_work()?;
+        store.watch_committed_changes()?;
         Ok(Self {
             inner: store,
             grant_journal,
