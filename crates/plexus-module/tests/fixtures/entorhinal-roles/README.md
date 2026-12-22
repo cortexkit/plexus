@@ -16,8 +16,8 @@ The other case is a refused `role.take` request from Plexus. The test fails
 on any case name it doesn't know.
 
 Both `read-hub.json` replies are retargeted from dreamer roles to
-`watch.github`, and `read-hub-peer-held.json` from `connector_home`. The tests check that a reply for another role cannot grant
-admission, that health records `source: "hub"`, and that stale replies do not
+`watch.github`, and `read-hub-peer-held.json` from `connector_home`. The tests
+check that a reply for another role cannot grant admission, that health records `source: "hub"`, and that stale replies do not
 replace a confirmed role state. `read-hub-peer-held.json` confirms standby
 health without granting admission. Plexus never calls `role.take`; the
 operator runs `ck roles take`.

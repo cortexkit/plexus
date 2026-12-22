@@ -2,7 +2,7 @@
 
 A flow is an automation Basal runs for a Fonso (or, for a global flow, for the operator). The daemon attaches a scope to every route a flow's call travels on: its `agent_id`, whether it `delegates` that Fonso's authority, and its `flow_id`. That attached scope is the "stamp" below.
 
-`grants.would_ask` is a management-route read, sent as `{method, params}`. Only the installing Fonso module (`reserved:prefrontal-core`) and the automation module on a daemon-stamped flow route (`reserved:basal`) may call this read; the exception admits no other management method. Connector-home ownership is not required because this operation reads only Plexus's store.
+`grants.would_ask` is a management-route read, sent as `{method, params}`. Only the installing Fonso module (`reserved:prefrontal-core`) and the automation module on a daemon-stamped flow route (`reserved:basal`) may call this read; the exception admits no other management method. It needs no role because it reads only Plexus's store.
 
 ## Request and reply
 

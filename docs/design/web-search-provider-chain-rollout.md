@@ -228,7 +228,7 @@ export ADMIN="$LIVE_BIN/ck-plexus-admin"
 **Pass:** new daemon/admin binaries are in place before the first new manifest,
 the expanded complete deployed catalog parses with the placed new binary,
 legacy Tavily/Firecrawl MCP files compare byte-for-byte, and the restarted module
-is ready on the reviewed binary with connector home held. Catalog checks return
+is ready on the reviewed binary. Catalog checks return
 0 only on acceptance; exit 1 is a refusal and exit 2 is usage/I/O failure. Do not
 enable an order yet. A failed migration requires a rehearsed store recovery,
 not merely switching the executable back.

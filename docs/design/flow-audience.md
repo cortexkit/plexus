@@ -59,7 +59,7 @@ A Fonso-stamped Basal flow sees only that Fonso's bindings. A workspace
 flow without a Fonso receives the intersection with its existing repository audience
 instead of a wholesale refusal; a global flow without a Fonso or ordinary module
 caller sees all module-granted enabled bindings. This action writes one audit
-row but never contacts GitHub, reserves a read budget or requires connector home.
+row but never contacts GitHub, reserves a read budget or requires a role.
 The byte-exact Basal example is in
 `crates/plexus-module/tests/fixtures/github-read-bindings/`.
 

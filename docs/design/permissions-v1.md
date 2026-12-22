@@ -74,9 +74,8 @@ shows **Revoke pending** until Plexus confirms the durable revoke. Grants
 stay in the Plexus store.
 
 Plexus reads its revokes from its own durable bus queue, `m_plexus_revokes`,
-on the bus session it opens while it holds the connector-home role. While
-Plexus doesn't hold that role it can't act on outside services, and the queue
-keeps any revokes sent meanwhile. A new session drains the pending revokes
+on its bus session. The queue keeps any revokes sent while no session is open.
+A new session drains the pending revokes
 before it uses standing allows from cards. A call covered by one of those
 allows can wait up to two seconds, then follows the usual no-grant path:
 file a card, or return the retryable missing-access refusal for a plugin

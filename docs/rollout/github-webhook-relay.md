@@ -1,7 +1,7 @@
 # GitHub webhook relay consumer
 
 Plexus connects outward to the GitHub webhook relay's WebSocket endpoint while
-holding connector home, and authenticates with a relay credential read through
+holding the `watch.github` lease, and authenticates with a relay credential read through
 the existing scoped vault credential reader. The credential is opaque: neither
 application diagnostics nor WebSocket transport tracing may print it. The relay
 URL has no environment override; local WebSocket fixtures supply an explicit URL
@@ -80,7 +80,7 @@ resumed deliveries and another clean hour. Silence expires delivery evidence
 with reason `relay_delivery_stale`. Brief same-stream reconnects still preserve
 slow mode for up to five minutes, but do not extend the delivery-silence limit;
 resets, gaps and overflow still fall back. So do this machine losing its
-connector-home role (the machine allowed to connect to the relay), another
+`watch.github` role (the machine allowed to connect to the relay), another
 machine superseding its relay socket, absent or refused credentials, and the
 relay refusing to serve GitHub events for this account.
 Miss detection uses the poll transaction's existing outcomes and timestamps,
@@ -99,7 +99,7 @@ Missing credentials are checked again after five minutes. HTTP 401 or close
 different bytes; neither reports a vendor auth failure to the vault. HTTP 404
 with exact body `{"error":"unknown_source"}`, specified by the vendored wire
 contract and HTTP vectors, stops retrying as `source_not_served`.
-Close 4009 immediately refreshes connector home; reconnects require the claim.
+Close 4009 rechecks the `watch.github` lease; Plexus reconnects only while it holds it.
 Other drops and protocol errors back off exponentially, capped at five minutes.
 Protocol pings are sent every thirty seconds. Unknown frame types close 4400.
 
