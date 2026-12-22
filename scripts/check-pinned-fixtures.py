@@ -22,8 +22,8 @@ CORPORA = (
 
 PINNED_MANIFEST_SHA256 = {
     'catalog-state-v1': '24127e12c2f2a1d82d6415bc4b345ec8c08cba0c6027b814667919e8a30d8b3d',
-    # Backup and Restore's recorded session-door corpus, tag engram-session-door-v1.1.
-    'engram-session-door-v1': '27e536b37161a896933aa55f2c3b18660ab2bb12344423ae19effbc48f522fec',
+    # Backup and Restore's recorded session-door corpus, tag engram-session-door-v1.2.
+    'engram-session-door-v1': 'a497aa62e96fe3d052c5b5893d2abd13c59f650afbfecc8a22d40bf051245ed7',
 }
 
 

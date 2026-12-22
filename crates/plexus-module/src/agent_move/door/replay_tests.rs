@@ -16,6 +16,9 @@ enum CutOutcome {
 }
 
 const CUT_REFUSALS: &[(&str, CutOutcome)] = &[
+    ("read-cut-closed-aborted.json", CutOutcome::Stop),
+    ("read-cut-closed-released.json", CutOutcome::Stop),
+    ("read-cut-closed-source-aborted.json", CutOutcome::Stop),
     ("read-cut-digest-mismatch.json", CutOutcome::Stop),
     ("read-cut-import-pending.json", CutOutcome::Retry),
     (CUT_ITEM_MISSING, CutOutcome::Stop),
@@ -83,8 +86,8 @@ fn tagged_bytes_and_sample_classifications_match_the_fixture_directory() {
     let manifest = fs::read(root.join("SHA256SUMS")).unwrap();
     assert_eq!(
         sha256_hex(&manifest),
-        "27e536b37161a896933aa55f2c3b18660ab2bb12344423ae19effbc48f522fec",
-        "Backup and Restore tag engram-session-door-v1.1 SHA256SUMS"
+        "a497aa62e96fe3d052c5b5893d2abd13c59f650afbfecc8a22d40bf051245ed7",
+        "Backup and Restore tag engram-session-door-v1.2 SHA256SUMS"
     );
     let covered: BTreeSet<_> = std::str::from_utf8(&manifest)
         .unwrap()
