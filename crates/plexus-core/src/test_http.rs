@@ -244,7 +244,8 @@ mod tests {
         accepted
             .set_nonblocking(true)
             .expect("simulate inherited mode");
-        configure_blocking_io(&accepted, Duration::from_secs(2)).expect("configure test socket");
+        configure_blocking_io(&accepted, crate::bounded::HANG_GUARD)
+            .expect("configure test socket");
         let request = read_mock_request(&mut accepted, "split").expect("read the request");
         sender.join().expect("sender finishes");
 

@@ -173,7 +173,7 @@ async fn policies_show_a_paired_holder_label_without_pairing_identifiers() {
         .await;
     let query = bounded::recv_within(
         rig.replies.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "policy rule pairing lookup",
     )
     .await;

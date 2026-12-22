@@ -253,7 +253,7 @@ async fn undecodable_control_bind_refuses_only_that_request_and_loop_survives() 
         )
         .unwrap();
         write_frame(&mut input, &frame).await.unwrap();
-        let response = tokio::time::timeout(std::time::Duration::from_secs(5), replies.recv())
+        let response = tokio::time::timeout(crate::bounded::HANG_GUARD, replies.recv())
             .await
             .unwrap()
             .expect("loop must answer");
@@ -676,7 +676,7 @@ fn failed_request_fixture() {
             .expect("dispatch"));
         let reply = recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "a reply to a request whose handler failed",
         )
         .await;
@@ -1411,7 +1411,7 @@ async fn shutdown_aborts_a_task_that_does_not_stop_within_its_grace() {
     let stuck = tokio::spawn(std::future::pending::<()>());
     let abort = stuck.abort_handle();
     tokio::time::timeout(
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         stop_task("stuck", stuck, std::time::Duration::from_millis(50)),
     )
     .await
@@ -2092,7 +2092,7 @@ fn route_capacity_log_fixture() {
                     .unwrap();
                 let reply = recv_within(
                     responses.recv(),
-                    std::time::Duration::from_secs(5),
+                    crate::bounded::HANG_GUARD,
                     "route capacity refusal",
                 )
                 .await;
@@ -2152,7 +2152,7 @@ async fn wire_success_is_debug_but_refused_bind_is_info() {
         .unwrap();
     let ack = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "accepted bind ack",
     )
     .await;
@@ -2171,7 +2171,7 @@ async fn wire_success_is_debug_but_refused_bind_is_info() {
         .unwrap();
     let response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "accepted tool frame reply",
     )
     .await;
@@ -2190,7 +2190,7 @@ async fn wire_success_is_debug_but_refused_bind_is_info() {
     .unwrap();
     let refusal = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "refused bind reply",
     )
     .await;
@@ -2247,7 +2247,7 @@ async fn protocol_move_refuses_federated_stamp_before_binding_a_first_party_prin
         .unwrap();
     let response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "federated bind refusal",
     )
     .await;
@@ -2274,7 +2274,7 @@ async fn protocol_move_keeps_unstamped_callosum_refusal_unchanged() {
     .unwrap();
     let response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "unstamped callosum refusal",
     )
     .await;
@@ -2298,7 +2298,7 @@ async fn tool_display_reader_binds_only_for_view_metadata() {
         .unwrap();
     let bound = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "display reader bind",
     )
     .await;
@@ -2327,7 +2327,7 @@ async fn tool_display_reader_binds_only_for_view_metadata() {
             .unwrap();
         let reply = recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "display metadata reply",
         )
         .await;
@@ -2353,7 +2353,7 @@ async fn tool_display_reader_binds_only_for_view_metadata() {
             .unwrap();
         let reply = recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "display reader refusal",
         )
         .await;
@@ -2384,7 +2384,7 @@ async fn tool_display_reader_binds_only_for_view_metadata() {
             .unwrap();
         let reply = recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "display reader management refusal",
         )
         .await;
@@ -2405,7 +2405,7 @@ async fn tool_display_reader_binds_only_for_view_metadata() {
     .unwrap();
     let refused = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "resembling principal refusal",
     )
     .await;
@@ -3028,7 +3028,7 @@ async fn untrusted_bind_is_default_denied() {
     .expect("handler succeeds");
     let response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "denial response",
     )
     .await;
@@ -3097,7 +3097,7 @@ async fn review_action_is_management_only_and_requires_a_direct_principal() {
     .expect("reserved request receives a response");
     let denied = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "reserved response",
     )
     .await;
@@ -3119,7 +3119,7 @@ async fn review_action_is_management_only_and_requires_a_direct_principal() {
     .expect("direct request receives a response");
     let allowed = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "direct response",
     )
     .await;
@@ -3144,7 +3144,7 @@ async fn review_action_is_management_only_and_requires_a_direct_principal() {
         .expect("facade refusal response");
     let refused = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "facade response",
     )
     .await;
@@ -3202,7 +3202,7 @@ async fn widen_ceiling_is_management_only_and_requires_a_direct_principal() {
         .unwrap();
         let response = recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "widen ceiling response",
         )
         .await;
@@ -3235,7 +3235,7 @@ async fn widen_ceiling_is_management_only_and_requires_a_direct_principal() {
         .unwrap();
     let refused = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "facade refusal",
     )
     .await;
@@ -3289,7 +3289,7 @@ async fn handle_grant_is_a_direct_only_management_op_that_reaches_the_grant() {
     .expect("reserved request receives a response");
     let denied = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "reserved response",
     )
     .await;
@@ -3311,7 +3311,7 @@ async fn handle_grant_is_a_direct_only_management_op_that_reaches_the_grant() {
     .expect("direct request receives a response");
     let reached = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "direct response",
     )
     .await;
@@ -3393,7 +3393,7 @@ async fn handle_unbind_is_direct_only_and_needs_no_credentials() {
         .unwrap();
         let response = recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "expected reply",
         )
         .await;
@@ -3484,7 +3484,7 @@ async fn handle_bind_is_a_direct_only_management_op_that_reaches_the_bind() {
     .expect("reserved request receives a response");
     let denied = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "reserved response",
     )
     .await;
@@ -3506,7 +3506,7 @@ async fn handle_bind_is_a_direct_only_management_op_that_reaches_the_bind() {
     .expect("direct request receives a response");
     let reached = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "direct response",
     )
     .await;
@@ -3572,7 +3572,7 @@ async fn github_handle_ops_answer_from_an_async_worker() {
         );
         let reply = recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "github handle op response",
         )
         .await;

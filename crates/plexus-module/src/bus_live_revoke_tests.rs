@@ -239,7 +239,7 @@ async fn wrong_module_is_terminated_without_removal_or_confirmation() {
     let (stop, rx) = mpsc::channel(1);
     let task = spawn_outbox_drain(state, rx, session_factory(Some(rig.path.clone())));
     assert_eq!(confirmation(&confirmations).await["revoke_id"], "sentinel");
-    let advisory = tokio::time::timeout(Duration::from_secs(2), terminated.next())
+    let advisory = tokio::time::timeout(crate::bounded::HANG_GUARD, terminated.next())
         .await
         .expect("wrong-module delivery must be terminated, not acked")
         .unwrap();

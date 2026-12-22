@@ -84,7 +84,7 @@ pub(super) async fn begin_check_as(
         .await;
     let check = bounded::recv_within(
         rig.replies.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "app operation confirmation",
     )
     .await;
@@ -295,7 +295,7 @@ async fn deny_rule_saves_without_sending_operator_confirmation() {
         .await;
     let first = bounded::recv_within(
         rig.replies.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "deny rule reply",
     )
     .await;

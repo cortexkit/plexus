@@ -55,7 +55,7 @@ impl Gate {
             .wake
             .wait_timeout_while(
                 self.released.lock().unwrap(),
-                Duration::from_secs(8),
+                crate::bounded::HANG_GUARD,
                 |released| !*released,
             )
             .unwrap();
@@ -296,7 +296,7 @@ impl Harness {
 }
 
 async fn receive(mut rx: mpsc::Receiver<Frame>) -> Value {
-    let frame = recv_within(rx.recv(), Duration::from_secs(8), "web search reply").await;
+    let frame = recv_within(rx.recv(), crate::bounded::HANG_GUARD, "web search reply").await;
     assert_eq!(frame.header.ty, FrameType::Response);
     serde_json::from_slice(&frame.body).unwrap()
 }
@@ -315,7 +315,7 @@ async fn pending_releases_dispatch_capacity_then_allows_exactly_once() {
         [Answer::Reply(PENDING), Answer::Park(gate.clone(), ALLOW)],
     );
     let response = h.start(CHANNEL, 10, json!({"query": QUERY})).await;
-    tokio::time::timeout(Duration::from_secs(8), gate.entered.notified())
+    tokio::time::timeout(crate::bounded::HANG_GUARD, gate.entered.notified())
         .await
         .expect("parked Tracker poll");
     assert_eq!(
@@ -487,7 +487,7 @@ async fn concurrent_resumes_cannot_share_the_claim() {
         .unwrap()
         .push_back(Answer::Park(gate.clone(), ALLOW));
     let first = h.start(CHANNEL, 11, args.clone()).await;
-    tokio::time::timeout(Duration::from_secs(8), gate.entered.notified())
+    tokio::time::timeout(crate::bounded::HANG_GUARD, gate.entered.notified())
         .await
         .expect("first resume claim");
     let duplicate = receive(h.start(CHANNEL, 12, args).await).await;
@@ -583,11 +583,14 @@ async fn tracker_down_during_wait_does_not_send_and_down_on_resume_keeps_the_row
 async fn cancel_matches_the_full_coordinates_and_withdraws_even_if_already_closed() {
     let h = Harness::with_clock(true, [], false);
     let mut response = h.start(CHANNEL, 10, json!({"query":QUERY})).await;
-    tokio::time::timeout(Duration::from_secs(8), h.tracker.verdict_changed.notified())
-        .await
-        .expect("first pending");
+    tokio::time::timeout(
+        crate::bounded::HANG_GUARD,
+        h.tracker.verdict_changed.notified(),
+    )
+    .await
+    .expect("first pending");
     let slots = tokio::time::timeout(
-        Duration::from_secs(8),
+        crate::bounded::HANG_GUARD,
         h.routes
             .blocking
             .clone()
@@ -625,7 +628,7 @@ async fn cancel_matches_the_full_coordinates_and_withdraws_even_if_already_close
         }
     }
     tokio::time::timeout(
-        Duration::from_secs(8),
+        crate::bounded::HANG_GUARD,
         h.tracker.withdrawal_changed.notified(),
     )
     .await
@@ -905,8 +908,12 @@ async fn pending_and_resume_tool_display_samples() {
         kind: &str,
     ) -> Value {
         loop {
-            if let Event::Write { params, .. } =
-                recv_within(events.recv(), Duration::from_secs(8), "card display record").await
+            if let Event::Write { params, .. } = recv_within(
+                events.recv(),
+                crate::bounded::HANG_GUARD,
+                "card display record",
+            )
+            .await
             {
                 if params["call_key"] == key && params["kind"] == kind {
                     return params;
@@ -957,7 +964,7 @@ async fn pending_and_resume_tool_display_samples() {
                 "arguments":{"resume_id":resume_id(&pending)}}),
         )
         .await;
-    tokio::time::timeout(Duration::from_secs(8), gate.entered.notified())
+    tokio::time::timeout(crate::bounded::HANG_GUARD, gate.entered.notified())
         .await
         .expect("resume is parked before dispatch");
     let start = record_for(&mut events, RESUME_KEY, "start").await;

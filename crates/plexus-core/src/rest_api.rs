@@ -1633,7 +1633,7 @@ mod tests {
         let worker_transport = Arc::clone(&transport);
         let (tx, rx) = std::sync::mpsc::channel();
         let worker = thread::spawn(move || tx.send(format!("{worker_transport:?}")).unwrap());
-        let formatted = rx.recv_timeout(Duration::from_millis(250));
+        let formatted = rx.recv_timeout(crate::bounded::HANG_GUARD);
         drop(lock);
         worker.join().unwrap();
         assert!(formatted.is_ok(), "Debug must not wait for the pool lock");
@@ -2472,10 +2472,10 @@ mod tests {
             // request, so the request was written before the client timed
             // out: the vendor may have acted on it. Hold the answer until
             // dispatch has returned, so the timeout always fires while the
-            // vendor still holds it. The 10 s bound outlasts the client's
+            // vendor still holds it. The hang guard outlasts the client's
             // timeout and only ends the hold if the client never gives up.
             read.send(()).unwrap();
-            let _ = released.recv_timeout(Duration::from_secs(10));
+            let _ = released.recv_timeout(crate::bounded::HANG_GUARD);
             http_response(200, r#"{"ok":true}"#)
         });
         let mut rest_config = config(
@@ -2496,7 +2496,7 @@ mod tests {
         );
         let _ = release.send(());
         reads
-            .recv_timeout(crate::bounded::WAIT)
+            .recv_timeout(crate::bounded::HANG_GUARD)
             .expect("the vendor read the whole request");
         assert_eq!(result.transmission, TransmissionState::OutcomeUnknown);
         assert_eq!(result.retryability, Retryability::Terminal);
@@ -2550,7 +2550,7 @@ mod tests {
             &credential,
         );
         let received_at = arrivals
-            .recv_timeout(crate::bounded::WAIT)
+            .recv_timeout(crate::bounded::HANG_GUARD)
             .expect("second request reached the vendor");
         assert!(
             received_at.duration_since(started) >= Duration::from_millis(900),

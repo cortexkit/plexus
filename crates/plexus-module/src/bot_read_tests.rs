@@ -121,7 +121,7 @@ pub(crate) async fn send_bound_with_principal(
         .unwrap();
     recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "bot read reply",
     )
     .await

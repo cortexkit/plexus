@@ -238,7 +238,7 @@ fn dropping_a_finished_lease_never_waits_for_another_rpc() {
         drop(lease);
         tx.send(()).unwrap();
     });
-    let dropped = rx.recv_timeout(Duration::from_millis(300)).is_ok();
+    let dropped = rx.recv_timeout(crate::bounded::HANG_GUARD).is_ok();
     drop(guard);
     worker.join().unwrap();
     assert!(dropped, "finished lease drop must not wait for a busy RPC");
@@ -278,16 +278,18 @@ fn cr_only_sse_requests_receive_an_error_before_the_tool_result() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
-    // Not `FixedRequestServer`: this test keeps a three-second accept deadline
-    // and two-second socket timeouts, tighter than the shared fixture's.
+    // The test writes SSE framing and an RPC response on different sockets.
     let worker = thread::spawn(move || {
         let accept = || {
-            let deadline = Instant::now() + Duration::from_secs(3);
+            let deadline = Instant::now() + crate::bounded::HANG_GUARD;
             loop {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        crate::test_http::configure_blocking_io(&stream, Duration::from_secs(2))
-                            .expect("configure SSE safety test socket");
+                        crate::test_http::configure_blocking_io(
+                            &stream,
+                            crate::bounded::HANG_GUARD,
+                        )
+                        .expect("configure SSE safety test socket");
                         return stream;
                     }
                     Err(error)

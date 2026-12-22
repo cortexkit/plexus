@@ -728,7 +728,7 @@ async fn server_tools_changes_wake_the_overview_watch_without_adding_fields() {
     for _ in 0..2 {
         let frame = bounded::recv_within(
             rig.replies.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "tools overview notice",
         )
         .await;

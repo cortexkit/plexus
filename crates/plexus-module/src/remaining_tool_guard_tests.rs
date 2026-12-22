@@ -239,7 +239,7 @@ impl Fixture {
         .unwrap();
         let ack = bounded::recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "reply guard fixture bind",
         )
         .await;
@@ -270,7 +270,7 @@ impl Fixture {
         .unwrap();
         let reply = bounded::recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "reply guard fixture response",
         )
         .await;

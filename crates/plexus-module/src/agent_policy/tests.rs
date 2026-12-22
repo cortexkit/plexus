@@ -377,7 +377,7 @@ impl crate::connector_home::RolePeer for Claim {
 }
 
 async fn until(predicate: impl Fn() -> bool) {
-    tokio::time::timeout(Duration::from_secs(5), async {
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         while !predicate() {
             tokio::task::yield_now().await;
         }

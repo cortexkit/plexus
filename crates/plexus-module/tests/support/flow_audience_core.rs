@@ -18,11 +18,11 @@ use tokio::{
 #[path = "fixture_launcher.rs"]
 mod fixture_launcher;
 
-const LIMIT: Duration = Duration::from_secs(60);
+const LIMIT: Duration = crate::bounded::HANG_GUARD;
 /// Bound for `flow.audience` calls the fixture answers. Generous on purpose:
 /// it only has to catch a fixture that never answers, and the call travels
 /// through a daemon and a re-executed child that reads its answer from disk.
-pub(super) const ANSWERED_CALL_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const ANSWERED_CALL_TIMEOUT: Duration = crate::bounded::HANG_GUARD;
 /// Each daemon boot re-executes this test binary twice. Concurrent boots
 /// contend for the machine enough that a daemon can drop a client connection
 /// mid-request (tests/conformance.rs serializes its daemons for the same
@@ -182,7 +182,7 @@ async fn core_module_fixture() {
     let mut stream = TcpStream::connect((endpoint.host.as_str(), endpoint.port))
         .await
         .unwrap();
-    authenticate_client(&mut stream, &info, Duration::from_secs(5))
+    authenticate_client(&mut stream, &info, crate::bounded::HANG_GUARD)
         .await
         .unwrap();
     let nonce = subc_client_rs::launch_nonce()

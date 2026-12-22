@@ -2055,7 +2055,7 @@ fn a_successful_once_fire_retires_the_probe() {
 /// Wait up to ten seconds for `condition` to become true, allowing another
 /// thread to change the state it checks.
 fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = std::time::Instant::now() + crate::bounded::HANG_GUARD;
     while !condition() {
         assert!(
             std::time::Instant::now() < deadline,

@@ -9,11 +9,7 @@ use subc_transport::write_frame;
 use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf};
 use tokio::sync::oneshot;
 
-const RESPONSE_DEADLINE: Duration = Duration::from_secs(5);
-// The ready update follows store start-up: creating and migrating a fresh
-// on-disk store with full durability syncs. A loaded Windows CI runner took
-// longer than RESPONSE_DEADLINE for that, so this bound only catches a hang.
-const READY_UPDATE_DEADLINE: Duration = Duration::from_secs(60);
+const RESPONSE_DEADLINE: Duration = crate::bounded::HANG_GUARD;
 
 #[tokio::test]
 async fn registration_channel_hello_omits_nonce_and_stays_warming() {
@@ -452,7 +448,7 @@ async fn hello_ack(input: &mut tokio::io::DuplexStream, storage: Option<Value>) 
 }
 
 async fn ready_update(responses: &mut mpsc::Receiver<Frame>, hello: &ModuleHelloBody) -> Frame {
-    let update = recv_within(responses.recv(), READY_UPDATE_DEADLINE, "ready update").await;
+    let update = recv_within(responses.recv(), RESPONSE_DEADLINE, "ready update").await;
     assert_eq!(update.header.ty, FrameType::Request);
     assert_eq!(update.header.ver, PROTOCOL_VERSION);
     assert_eq!(update.header.channel, 0);
@@ -553,7 +549,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
     let health_lock = tokio::task::spawn_blocking(move || {
         let _guard = lock_health.outbox_health.lock().unwrap();
         lock_ready.send(()).unwrap();
-        let _ = unlock_rx.recv_timeout(Duration::from_secs(20));
+        let _ = unlock_rx.recv_timeout(crate::bounded::HANG_GUARD);
     });
     locked.await.unwrap();
 
@@ -604,7 +600,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
                 }
                 composed.send(()).unwrap();
                 released
-                    .recv_timeout(Duration::from_secs(20))
+                    .recv_timeout(crate::bounded::HANG_GUARD)
                     .expect("release composition");
                 runtime
             },
@@ -617,7 +613,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
     // Windows runner. The store start-up bound only catches a hang.
     recv_within(
         async { composing.await.ok() },
-        READY_UPDATE_DEADLINE,
+        RESPONSE_DEADLINE,
         "composition delay reached",
     )
     .await;
@@ -756,7 +752,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
     unlock.send(()).unwrap();
     health_lock.await.unwrap();
     write_frame(&mut input, &stop_notice()).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(10), module)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, module)
         .await
         .expect("module stops")
         .unwrap()
@@ -1002,7 +998,7 @@ async fn stop_notice_during_warmup_exits_without_waiting_for_startup() {
             move |store, _| {
                 let runtime = runtime_for_test(store);
                 composed.send(()).unwrap();
-                let _ = released.recv_timeout(Duration::from_secs(20));
+                let _ = released.recv_timeout(crate::bounded::HANG_GUARD);
                 let _ = finished.send(());
                 runtime
             },
@@ -1011,12 +1007,10 @@ async fn stop_notice_during_warmup_exits_without_waiting_for_startup() {
     });
     hello(&mut input, &mut responses).await;
     // Composition starts only after the store is created, migrated and has
-    // ingested the catalog, which outlasted RESPONSE_DEADLINE on a loaded
-    // Windows runner. Wait for the event itself under the store start-up
-    // bound, which only catches a hang.
+    // ingested the catalog, so wait for the fixture to reach the hold point.
     recv_within(
         async { composing.await.ok() },
-        READY_UPDATE_DEADLINE,
+        RESPONSE_DEADLINE,
         "composition delay reached",
     )
     .await;

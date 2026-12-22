@@ -33,7 +33,7 @@ async fn audit_names_the_live_pairing_but_never_treats_it_as_a_local_agent() {
     for _ in 0..2 {
         let query = bounded::recv_within(
             rig.replies.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "audit pairing lookup",
         )
         .await;

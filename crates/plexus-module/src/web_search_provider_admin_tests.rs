@@ -236,7 +236,7 @@ pub(super) async fn request(
         loop {
             let frame = recv_within(
                 frames.recv(),
-                std::time::Duration::from_secs(60),
+                crate::bounded::HANG_GUARD,
                 "reply or confirmation",
             )
             .await;

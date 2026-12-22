@@ -1,5 +1,7 @@
 //! Compatibility probe for the published daemon using test-only module peers.
 
+#[path = "support/bounded.rs"]
+mod bounded;
 #[path = "support/daemon_client.rs"]
 mod daemon_client;
 #[path = "support/fixture_launcher.rs"]
@@ -25,7 +27,7 @@ impl Drop for Daemon {
 }
 
 async fn receive(stream: &mut TcpStream) -> Frame {
-    timeout(Duration::from_secs(10), read_frame(stream))
+    timeout(crate::bounded::HANG_GUARD, read_frame(stream))
         .await
         .expect("probe reply deadline")
         .expect("read probe reply")
@@ -151,7 +153,7 @@ async fn published_daemon_supports_federated_scopes_stamps_carriers_and_describe
     let daemon = Daemon(tokio::spawn(subc_daemon::bootstrap::run_with_config(
         config,
     )));
-    let (connection, nonces) = timeout(Duration::from_secs(10), async {
+    let (connection, nonces) = timeout(crate::bounded::HANG_GUARD, async {
         loop {
             let nonces: Option<Vec<String>> = [OWNER, PROVIDER, CONSENT]
                 .iter()

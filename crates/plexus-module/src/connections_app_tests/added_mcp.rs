@@ -734,7 +734,7 @@ async fn answer_with_watch(rig: &mut Rig, id: u64, check: &Frame, watch: u64) ->
     for _ in 0..2 {
         let frame = bounded::recv_within(
             rig.replies.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "mutation or watch",
         )
         .await;
@@ -813,7 +813,7 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
         let frame = answer_check(&mut rig, id, &check, None).await;
         assert_eq!(body(&frame)["state"], "pending");
         let id = body(&frame)["connection_id"].as_str().unwrap().to_owned();
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::time::timeout(crate::bounded::HANG_GUARD, async {
             loop {
                 let tools = body(
                     &rig.call("connections.tools", json!({"connection_id":id}))

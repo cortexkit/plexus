@@ -727,7 +727,7 @@ fn cancel_answers_at_once() {
     let budget = RequestBudget::for_tool(Instant::now(), false);
     let cancel = budget.cancel.clone().unwrap();
     let canceller = std::thread::spawn(move || {
-        assert!(hold.wait_entered(Duration::from_secs(10)));
+        assert!(hold.wait_entered(crate::bounded::HANG_GUARD));
         let cancelled_at = Instant::now();
         cancel.cancel();
         (hold, cancelled_at)

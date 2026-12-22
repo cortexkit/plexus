@@ -774,7 +774,7 @@ impl McpRemoteTransport {
             pause.reached.send(entry_address).unwrap();
             pause
                 .resume
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(crate::bounded::HANG_GUARD)
                 .expect("resume paused MCP lookup");
         }
     }

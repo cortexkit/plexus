@@ -135,7 +135,7 @@ fn scheduler_polls_again_while_the_rest_sweep_skips_a_busy_entry() {
             test_http::FixedRequestServer::start(1, "busy REST vendor", move |_, _| {
                 arrived.blocking_send(()).unwrap();
                 released
-                    .recv_timeout(Duration::from_secs(10))
+                    .recv_timeout(crate::bounded::HANG_GUARD)
                     .expect("release REST vendor");
                 "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".into()
             });
@@ -172,7 +172,12 @@ fn scheduler_polls_again_while_the_rest_sweep_skips_a_busy_entry() {
                 &plexus_core::ResolvedCredential::anonymous(),
             )
         });
-        recv_within(requests.recv(), Duration::from_secs(5), "busy REST request").await;
+        recv_within(
+            requests.recv(),
+            crate::bounded::HANG_GUARD,
+            "busy REST request",
+        )
+        .await;
 
         let store = poll_store();
         let credentials = Arc::new(StubCredentialSource::with_default_success(
@@ -202,14 +207,15 @@ fn scheduler_polls_again_while_the_rest_sweep_skips_a_busy_entry() {
         );
         recv_within(
             poll_requests.recv(),
-            Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "first scheduler poll",
         )
         .await;
         // After its first poll, the scheduler runs the idle-pool sweep, and only
         // then can it start the next poll. A second poll arriving proves the sweep
         // didn't wait on the busy REST connection.
-        let next_poll = tokio::time::timeout(Duration::from_secs(4), poll_requests.recv()).await;
+        let next_poll =
+            tokio::time::timeout(crate::bounded::HANG_GUARD, poll_requests.recv()).await;
 
         drop(shutdown);
         release.send(()).unwrap();
@@ -218,13 +224,13 @@ fn scheduler_polls_again_while_the_rest_sweep_skips_a_busy_entry() {
                 scheduler.await.unwrap();
                 Some(())
             },
-            Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "scheduler shutdown",
         )
         .await;
         let response = recv_within(
             async { Some(busy.await.unwrap()) },
-            Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "REST completion",
         )
         .await;

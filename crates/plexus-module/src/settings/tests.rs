@@ -306,7 +306,7 @@ fn applied_retention_reaches_the_running_schedulers_next_pass() {
             pending_report: None,
         };
         live.apply(&delivered, Some(module_data)).unwrap();
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(crate::bounded::HANG_GUARD, async {
             loop {
                 let count = store.list_audit("direct").unwrap().len();
                 if count != 2 {

@@ -203,7 +203,7 @@ fn mcp_fixture_waits_for_durable_preparation_before_session_initialization() {
         "success",
         "query",
         true,
-        crate::bounded::WAIT + std::time::Duration::from_millis(500),
+        std::time::Duration::from_millis(2500),
     );
     assert!(record.result.is_ok(), "{:?}", record.result);
     // The era probe, then initialize, initialized and the call.

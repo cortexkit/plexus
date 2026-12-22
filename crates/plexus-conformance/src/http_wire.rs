@@ -362,8 +362,13 @@ pub(crate) fn http_empty(status: u16) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../plexus-core/tests/support/bounded.rs"]
+mod bounded;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use bounded::HANG_GUARD;
     use std::io::Write;
     use std::net::{TcpListener, TcpStream};
 
@@ -407,9 +412,7 @@ mod tests {
             ((MAX_REQUEST_BYTES + 1).to_string(), 413),
         ] {
             let mut stream = TcpStream::connect(server.address).unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
+            stream.set_read_timeout(Some(HANG_GUARD)).unwrap();
             write!(
                 stream,
                 "POST / HTTP/1.1\r\nContent-Length: {length}\r\n\r\n"
@@ -435,46 +438,16 @@ mod tests {
         }
     }
 
-    /// A body arriving in a SECOND segment is still read whole.
-    ///
-    /// This is the only reason the read loop exists, and no conformance fixture
-    /// reaches it: measured by breaking the `Content-Length` check outright and
-    /// watching both stub-backed fixtures still pass, because their requests fit
-    /// in one segment. So without this test the loop is unexercised, and a
-    /// future simplification to "read once, return" would look correct against
-    /// the whole suite while truncating any request that happens to split.
-    ///
-    /// A split is not exotic -- it is what a larger payload or a slower client
-    /// produces -- and the resulting failure would be intermittent and would
-    /// present as a vendor problem rather than a harness one.
-    ///
-    /// The write is deliberately paused between header and body to force the
-    /// split rather than hoping for one.
+    /// A body arriving in a second read is still read whole.
     #[test]
-    fn a_body_split_across_segments_is_read_whole() {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = listener.local_addr().expect("addr").port();
+    fn a_body_split_across_reads_is_read_whole() {
         let body = r#"{"value":"split across two writes"}"#;
-
-        let sender = std::thread::spawn(move || {
-            let mut stream =
-                TcpStream::connect(("127.0.0.1", port)).expect("connect to the reader");
-            write!(
-                stream,
-                "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
-                body.len()
-            )
-            .expect("write headers");
-            stream.flush().expect("flush headers");
-            // Long enough that the reader's first read returns headers only.
-            std::thread::sleep(std::time::Duration::from_millis(120));
-            stream.write_all(body.as_bytes()).expect("write body");
-            stream.flush().expect("flush body");
-        });
-
-        let (mut accepted, _) = listener.accept().expect("accept");
-        let request = read_http_request(&mut accepted).expect("read the request");
-        sender.join().expect("sender finishes");
+        let headers = format!("POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n", body.len());
+        // A chained reader delivers the headers and body in separate reads even
+        // if the test thread is descheduled between them.
+        let mut reader = headers.as_bytes().chain(body.as_bytes());
+        let request = read_http_request_until(&mut reader, Instant::now() + HANG_GUARD)
+            .expect("read the request");
 
         assert!(
             request.ends_with(body),
@@ -490,18 +463,17 @@ mod tests {
             let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
             // Bounds the write if the reader neither reads nor closes.
             stream
-                .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+                .set_write_timeout(Some(HANG_GUARD))
                 .expect("write timeout");
             // A peer that stops reading makes this write fail; that is fine.
             let _ = stream.write_all(&raw);
             let _ = stream.flush();
-            std::thread::sleep(std::time::Duration::from_millis(200));
         });
         let (mut accepted, _) = listener.accept().expect("accept");
         accepted
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .set_read_timeout(Some(HANG_GUARD))
             .expect("read timeout");
-        let request = read_http_request(&mut accepted);
+        let request = read_http_request_until(&mut accepted, Instant::now() + HANG_GUARD);
         // Close before joining. A reader that refused an oversize request
         // stops reading, and where socket buffers are smaller than the
         // request (macOS) the sender would block in its write until this

@@ -668,7 +668,7 @@ mod tests {
             runtime.spawn(async move {
                 tx.send(()).unwrap();
             });
-            rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
         }
         println!("200 runtime task/channel hops: {:?}", start.elapsed());
     }

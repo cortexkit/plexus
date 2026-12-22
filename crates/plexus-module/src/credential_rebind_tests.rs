@@ -32,9 +32,7 @@ impl Vault {
         };
         let (calls, _) = self
             .changed
-            .wait_timeout_while(calls, std::time::Duration::from_secs(5), |calls| {
-                !has_401(calls)
-            })
+            .wait_timeout_while(calls, crate::bounded::HANG_GUARD, |calls| !has_401(calls))
             .unwrap();
         assert!(
             has_401(&calls),

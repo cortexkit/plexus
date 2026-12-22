@@ -285,7 +285,7 @@ async fn exported_plan_provisions_a_running_candidate_and_reruns_without_writes(
     let health =
         || serde_json::to_value(crate::background::connector_home_health(&target.state)).unwrap();
     let wait = |expected: bool| async move {
-        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::time::timeout(crate::bounded::HANG_GUARD, async {
             loop {
                 let metrics = &health()["metrics"]["watchGithub"];
                 if metrics["candidate"] == expected

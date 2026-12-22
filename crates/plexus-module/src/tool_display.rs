@@ -860,7 +860,7 @@ pub(crate) mod test_support {
         fn catalog_modules(&self, _timeout: Duration) -> Result<Value, ModuleCallError> {
             let _ = self.events.send(Event::Catalog);
             if let CatalogBehavior::Block(release) = &*self.catalog_behavior.lock().unwrap() {
-                let _ = release.recv_timeout(Duration::from_secs(10));
+                let _ = release.recv_timeout(crate::bounded::HANG_GUARD);
             }
             Ok(self.modules.clone())
         }
@@ -889,7 +889,7 @@ pub(crate) mod test_support {
                     detail: None,
                 }),
                 Behavior::Block(release) => {
-                    let _ = release.recv_timeout(Duration::from_secs(10));
+                    let _ = release.recv_timeout(crate::bounded::HANG_GUARD);
                     Ok(json!({"result":"stored"}))
                 }
             };

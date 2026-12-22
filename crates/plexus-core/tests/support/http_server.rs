@@ -22,7 +22,7 @@ impl FixedRequestServer {
     where
         F: Fn(usize, &str) -> String + Send + 'static,
     {
-        Self::start_with_deadline(expected, label, Duration::from_secs(6), handler)
+        Self::start_with_deadline(expected, label, bounded::HANG_GUARD, handler)
     }
 
     /// The deadline bounds cleanup after the caller finishes its requests.
@@ -85,12 +85,9 @@ impl FixedRequestServer {
                     // macOS inherits the listener's nonblocking flag on accept;
                     // socket timeouts only bound reads on a blocking socket.
                     socket.set_nonblocking(false).unwrap();
-                    // Accepted sockets can precede the client's first write on
-                    // a loaded host. Allow I/O more time than a missing request.
-                    socket
-                        .set_read_timeout(Some(Duration::from_secs(5)))
-                        .unwrap();
-                    socket.set_write_timeout(Some(bounded::WAIT)).unwrap();
+                    // Bound I/O if an accepted peer never sends or reads.
+                    socket.set_read_timeout(Some(bounded::HANG_GUARD)).unwrap();
+                    socket.set_write_timeout(Some(bounded::HANG_GUARD)).unwrap();
                     let mut reader = BufReader::new(&mut socket);
                     let mut request = String::new();
                     let mut content_length = 0;
@@ -151,7 +148,7 @@ impl FixedRequestServer {
             .task
             .take()
             .unwrap()
-            .join_timeout(self.join_wait.max(Duration::from_secs(6)));
+            .join_timeout(self.join_wait.max(bounded::HANG_GUARD));
         result.map_err(|error| {
             format!(
                 "{}: expected {} requests, got {}; {error}",

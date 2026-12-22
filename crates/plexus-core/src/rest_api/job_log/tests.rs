@@ -48,7 +48,7 @@ impl Storage {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let worker = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(10);
+            let deadline = Instant::now() + crate::bounded::HANG_GUARD;
             while !stopped.load(Ordering::Relaxed) && Instant::now() < deadline {
                 match listener.accept() {
                     Ok((socket, _)) => {
@@ -56,10 +56,10 @@ impl Storage {
                         // TLS uses blocking I/O with the timeouts below.
                         socket.set_nonblocking(false).unwrap();
                         socket
-                            .set_read_timeout(Some(Duration::from_secs(2)))
+                            .set_read_timeout(Some(crate::bounded::HANG_GUARD))
                             .unwrap();
                         socket
-                            .set_write_timeout(Some(Duration::from_secs(2)))
+                            .set_write_timeout(Some(crate::bounded::HANG_GUARD))
                             .unwrap();
                         let connection =
                             rustls::ServerConnection::new(Arc::clone(&config)).unwrap();

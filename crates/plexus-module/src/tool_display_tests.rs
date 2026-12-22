@@ -498,7 +498,7 @@ async fn tool_display_skips_a_start_when_the_search_ends_during_discovery() {
             &ended,
         );
     });
-    let event = tokio::time::timeout(Duration::from_secs(5), events.recv()).await;
+    let event = tokio::time::timeout(crate::bounded::HANG_GUARD, events.recv()).await;
     assert!(matches!(event, Ok(Some(Event::Catalog))));
     drop(search);
     release.send(()).unwrap();
@@ -596,7 +596,7 @@ async fn tool_display_discovery_concurrent_writes_share_one_catalog_read() {
     assert!(matches!(
         recv_within(
             events.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "first catalog read"
         )
         .await,

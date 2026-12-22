@@ -99,7 +99,7 @@ impl Rig {
     async fn frame(&mut self, correlation: u64) -> Frame {
         let frame = bounded::recv_within(
             self.replies.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "connections app reply",
         )
         .await;

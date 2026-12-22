@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 
 static LIVE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-const LIMIT: Duration = Duration::from_secs(20);
+const LIMIT: Duration = crate::bounded::HANG_GUARD;
 
 #[path = "../tests/support/bus.rs"]
 mod bus_fixture;

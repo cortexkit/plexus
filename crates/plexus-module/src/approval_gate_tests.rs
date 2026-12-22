@@ -154,7 +154,7 @@ async fn approve_and_deny_act_on_the_request_the_caller_named() {
     .expect("bind succeeds");
     let _bind_ack = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "bind response",
     )
     .await;
@@ -196,7 +196,7 @@ async fn approve_and_deny_act_on_the_request_the_caller_named() {
         .expect("invoke request succeeds");
         let response = recv_within(
             responses.recv(),
-            std::time::Duration::from_secs(5),
+            crate::bounded::HANG_GUARD,
             "invoke response",
         )
         .await;
@@ -256,7 +256,7 @@ async fn approve_and_deny_act_on_the_request_the_caller_named() {
     .expect("deny request succeeds");
     let deny_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "deny response",
     )
     .await;
@@ -304,7 +304,7 @@ async fn approve_and_deny_act_on_the_request_the_caller_named() {
     .expect("approve request succeeds");
     let approve_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "approve response",
     )
     .await;
@@ -352,7 +352,7 @@ async fn approve_and_deny_act_on_the_request_the_caller_named() {
     .expect("second approve request succeeds");
     let again_response = recv_within(
         responses.recv(),
-        std::time::Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "second approve response",
     )
     .await;

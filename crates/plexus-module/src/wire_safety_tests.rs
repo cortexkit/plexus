@@ -88,7 +88,7 @@ async fn request_capacity_includes_waiting_and_held_calls_but_not_controls() {
     )
     .await
     .unwrap();
-    let refused = recv_within(rx.recv(), Duration::from_secs(5), "overload reply").await;
+    let refused = recv_within(rx.recv(), crate::bounded::HANG_GUARD, "overload reply").await;
     let body: Value = serde_json::from_slice(&refused.body).unwrap();
     assert_eq!(refused.header.ty, FrameType::Error);
     assert_eq!(refused.header.corr, 257);
@@ -107,7 +107,7 @@ async fn request_capacity_includes_waiting_and_held_calls_but_not_controls() {
     .await
     .unwrap();
     assert_eq!(
-        recv_within(rx.recv(), Duration::from_secs(5), "pong")
+        recv_within(rx.recv(), crate::bounded::HANG_GUARD, "pong")
             .await
             .header
             .ty,
@@ -126,7 +126,7 @@ async fn request_capacity_includes_waiting_and_held_calls_but_not_controls() {
     )
     .await
     .unwrap();
-    let health = recv_within(rx.recv(), Duration::from_secs(5), "health response").await;
+    let health = recv_within(rx.recv(), crate::bounded::HANG_GUARD, "health response").await;
     assert_eq!(
         health.header.ty,
         FrameType::Response,
@@ -136,7 +136,7 @@ async fn request_capacity_includes_waiting_and_held_calls_but_not_controls() {
     for _ in 0..MAX_IN_FLIGHT_REQUESTS {
         recv_within(
             rx.recv(),
-            Duration::from_secs(10),
+            crate::bounded::HANG_GUARD,
             "waiting request completes",
         )
         .await;
@@ -186,7 +186,12 @@ async fn a_request_beyond_blocking_capacity_waits_for_a_slot() {
         "a request must wait while every blocking slot is taken, not be answered"
     );
     drop(slots);
-    let reply = recv_within(rx.recv(), Duration::from_secs(10), "queued request reply").await;
+    let reply = recv_within(
+        rx.recv(),
+        crate::bounded::HANG_GUARD,
+        "queued request reply",
+    )
+    .await;
     let body: Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(reply.header.corr, 7);
     assert_eq!(
@@ -398,7 +403,7 @@ async fn scope_describe_control_reply_bypasses_full_request_budget() {
     let described = tokio::task::spawn_blocking(move || {
         scope_reader.describe("reserved:prefrontal", "worker-1")
     });
-    let request = recv_within(outbound.recv(), Duration::from_secs(5), "scope request").await;
+    let request = recv_within(outbound.recv(), crate::bounded::HANG_GUARD, "scope request").await;
     let (mut peer, mut reader) = tokio::io::duplex(8192);
     let dispatcher =
         tokio::spawn(
@@ -425,7 +430,7 @@ async fn scope_describe_control_reply_bypasses_full_request_budget() {
     )
     .await
     .unwrap();
-    let description = tokio::time::timeout(Duration::from_secs(5), described)
+    let description = tokio::time::timeout(crate::bounded::HANG_GUARD, described)
         .await
         .unwrap()
         .unwrap()
@@ -436,7 +441,7 @@ async fn scope_describe_control_reply_bypasses_full_request_budget() {
         "scope reply must bypass request saturation"
     );
     drop(peer);
-    tokio::time::timeout(Duration::from_secs(5), dispatcher)
+    tokio::time::timeout(crate::bounded::HANG_GUARD, dispatcher)
         .await
         .unwrap()
         .unwrap()
@@ -622,14 +627,24 @@ async fn journal_failure_preserves_management_and_binding_refusals() {
     )
     .await
     .expect("original authority refusal must survive audit failure");
-    let refused = recv_within(replies.recv(), Duration::from_secs(5), "management refusal").await;
+    let refused = recv_within(
+        replies.recv(),
+        crate::bounded::HANG_GUARD,
+        "management refusal",
+    )
+    .await;
     let body: Value = serde_json::from_slice(&refused.body).unwrap();
     assert_eq!(body["error"]["code"], "operator_authority_required");
     assert_eq!(body["warning"]["code"], "audit_append_failed");
     handle_tool_request(request, &writer, &state, &routes)
         .await
         .expect("bindings.read reply must survive audit failure");
-    let replied = recv_within(replies.recv(), Duration::from_secs(5), "binding refusal").await;
+    let replied = recv_within(
+        replies.recv(),
+        crate::bounded::HANG_GUARD,
+        "binding refusal",
+    )
+    .await;
     let body: Value = serde_json::from_slice(&replied.body).unwrap();
     assert_eq!(
         body["error"], original["error"],
@@ -677,7 +692,7 @@ async fn reply_to(value: Value) -> Value {
     .await
     .unwrap();
     serde_json::from_slice(
-        &recv_within(rx.recv(), Duration::from_secs(5), "tool reply")
+        &recv_within(rx.recv(), crate::bounded::HANG_GUARD, "tool reply")
             .await
             .body,
     )
@@ -740,7 +755,7 @@ async fn management_refuses_non_classic_direct_routes() {
     .await
     .unwrap();
     let reply: Value = serde_json::from_slice(
-        &recv_within(rx.recv(), Duration::from_secs(5), "management refusal")
+        &recv_within(rx.recv(), crate::bounded::HANG_GUARD, "management refusal")
             .await
             .body,
     )
@@ -873,7 +888,12 @@ async fn one_principal_cannot_exhaust_global_admission() {
         .await
         .unwrap();
     }
-    let refusal = recv_within(rx.recv(), Duration::from_secs(5), "per-principal refusal").await;
+    let refusal = recv_within(
+        rx.recv(),
+        crate::bounded::HANG_GUARD,
+        "per-principal refusal",
+    )
+    .await;
     assert_eq!(refusal.header.corr, 64);
     assert!(routes.in_flight.available_permits() >= 192);
     handle_frame(
@@ -892,7 +912,7 @@ async fn one_principal_cannot_exhaust_global_admission() {
     drop(blocked);
     let mut other_replied = false;
     for _ in 0..65 {
-        let reply = recv_within(rx.recv(), Duration::from_secs(10), "admitted work reply").await;
+        let reply = recv_within(rx.recv(), crate::bounded::HANG_GUARD, "admitted work reply").await;
         if reply.header.channel == 2 {
             other_replied = true;
         }
@@ -1007,7 +1027,7 @@ async fn panicking_request_worker_is_answered_with_its_coordinates() {
     let worker = tokio::task::spawn_blocking(|| panic!("test request worker panic"));
     let (writer, mut rx) = mpsc::channel(1);
     answer_worker_failure(worker.await, (PROTOCOL_VERSION, 17, 3, 99), &writer).await;
-    let reply = recv_within(rx.recv(), Duration::from_secs(5), "panic reply").await;
+    let reply = recv_within(rx.recv(), crate::bounded::HANG_GUARD, "panic reply").await;
     assert_eq!(
         (reply.header.channel, reply.header.epoch, reply.header.corr),
         (17, 3, 99)
@@ -1125,7 +1145,7 @@ async fn oversized_frames_do_not_take_admission() {
     .await
     .unwrap();
     assert_eq!(routes.in_flight.available_permits(), MAX_IN_FLIGHT_REQUESTS);
-    let reply = recv_within(rx.recv(), Duration::from_secs(5), "oversize refusal").await;
+    let reply = recv_within(rx.recv(), crate::bounded::HANG_GUARD, "oversize refusal").await;
     let body: Value = serde_json::from_slice(&reply.body).unwrap();
     assert_eq!(body["error"]["code"], "invalid_request");
 }
@@ -1153,7 +1173,7 @@ async fn management_refuses_classic_agent_scopes() {
     .unwrap();
     let reply = recv_within(
         rx.recv(),
-        Duration::from_secs(5),
+        crate::bounded::HANG_GUARD,
         "scoped management refusal",
     )
     .await;
@@ -1197,7 +1217,12 @@ async fn inspect_returns_only_the_named_request_and_action() {
         )
         .await
         .unwrap();
-        let reply = recv_within(rx.recv(), Duration::from_secs(5), "inspect fixture reply").await;
+        let reply = recv_within(
+            rx.recv(),
+            crate::bounded::HANG_GUARD,
+            "inspect fixture reply",
+        )
+        .await;
         serde_json::from_slice(&reply.body).unwrap()
     }
     for index in 0..2 {

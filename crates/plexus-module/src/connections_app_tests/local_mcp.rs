@@ -359,7 +359,7 @@ async fn adopting_without_picks_asks_nothing_and_discovers_under_the_lease() {
         body(&reply),
         json!({"connection_id":CONNECTION,"state":"pending"})
     );
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         loop {
             if tools(&mut rig).await["tools"]
                 .as_array()

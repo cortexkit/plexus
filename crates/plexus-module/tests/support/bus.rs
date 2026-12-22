@@ -8,7 +8,6 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::Duration,
 };
 
 use async_nats::jetstream::{self, stream::Stream};
@@ -121,7 +120,7 @@ impl BusFixture {
             }),
             issues,
         };
-        tokio::time::timeout(Duration::from_secs(20), ready.notified())
+        tokio::time::timeout(crate::bounded::HANG_GUARD, ready.notified())
             .await
             .expect("ckbus credential stand-in registered");
         provider

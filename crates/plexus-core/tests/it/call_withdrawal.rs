@@ -287,10 +287,7 @@ fn a_withdrawal_and_the_claim_never_both_win() {
 
 #[test]
 fn the_withdrawal_race_waits_for_a_delayed_store_worker() {
-    withdrawal_claim_race(
-        1,
-        crate::bounded::WAIT + std::time::Duration::from_millis(500),
-    );
+    withdrawal_claim_race(1, std::time::Duration::from_millis(2500));
 }
 
 fn withdrawal_claim_race(rounds: u32, scheduler_delay: std::time::Duration) {
@@ -320,10 +317,10 @@ fn withdrawal_claim_race(rounds: u32, scheduler_delay: std::time::Duration) {
         });
         barrier.wait();
         scheduler
-            .join_timeout(crate::bounded::STORE_WORK_WAIT)
+            .join_timeout(crate::bounded::HANG_GUARD)
             .expect("scheduler worker completion");
         let answer = withdrawal
-            .join_timeout(crate::bounded::STORE_WORK_WAIT)
+            .join_timeout(crate::bounded::HANG_GUARD)
             .expect("withdrawal worker completion");
 
         let sent = fixture.sent() - sent_before;
