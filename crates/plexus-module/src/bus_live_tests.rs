@@ -610,8 +610,12 @@ async fn durable_card_pointer_schedules_one_pending_manifest_pass_only() {
         .is_none());
 }
 
-async fn until(mut predicate: impl FnMut() -> bool) {
-    tokio::time::timeout(LIMIT, async {
+async fn until(predicate: impl FnMut() -> bool) {
+    until_within(LIMIT, predicate).await;
+}
+
+async fn until_within(bound: Duration, mut predicate: impl FnMut() -> bool) {
+    tokio::time::timeout(bound, async {
         while !predicate() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
@@ -646,7 +650,11 @@ async fn missing_durable_keeps_publisher_and_outbox_wake_running() {
             1,
         )
         .unwrap();
-    until(|| store.pending_route_facts(1).unwrap().is_empty()).await;
+    // The enqueue must wake this session before the outbox's 30-second fallback.
+    until_within(Duration::from_secs(20), || {
+        store.pending_route_facts(1).unwrap().is_empty()
+    })
+    .await;
     assert!(!task.is_finished());
     assert!(state.health.last_publish_error().is_none());
     stop.send(()).await.unwrap();
@@ -764,14 +772,15 @@ async fn claim_loss_keeps_the_shared_session_and_all_its_paths() {
         include_bytes!("../tests/fixtures/card-settled-v1/plexus.plexus.body.json"),
     )
     .await;
-    until(|| store.pending_route_facts(10).unwrap().is_empty()).await;
-    until(|| {
-        store
-            .canonical_event_by_key(&key)
-            .unwrap()
-            .unwrap()
-            .published_at_ms
-            .is_some()
+    // New rows must wake the existing session before the outbox's 30-second fallback.
+    until_within(Duration::from_secs(20), || {
+        store.pending_route_facts(10).unwrap().is_empty()
+            && store
+                .canonical_event_by_key(&key)
+                .unwrap()
+                .unwrap()
+                .published_at_ms
+                .is_some()
     })
     .await;
     until(|| {

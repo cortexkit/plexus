@@ -714,8 +714,9 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
 
     // The first scheduler health pass is blocked on the held outbox-cache
     // lock, but cached control health must remain responsive and unsampled.
+    // Observe the start-due probe before the ordinary 60-second probe interval.
     tokio::time::timeout(
-        RESPONSE_DEADLINE,
+        Duration::from_secs(40),
         health.connection_probe_observed.notified(),
     )
     .await

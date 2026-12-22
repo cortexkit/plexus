@@ -389,7 +389,8 @@ async fn the_spawned_scheduler_gates_health_probes_to_their_interval() {
     let (shutdown, stop) = mpsc::channel::<()>(1);
     let task = crate::test_support::spawn_test_scheduler(state, stop);
 
-    let initial_metrics = tokio::time::timeout(crate::bounded::HANG_GUARD, async {
+    // The start-due probe must run before the ordinary 60-second probe interval.
+    let initial_metrics = tokio::time::timeout(std::time::Duration::from_secs(40), async {
         loop {
             health.stamp_heartbeat();
             let ModuleControlResponse::HealthCheck { metrics, .. } = health.report() else {

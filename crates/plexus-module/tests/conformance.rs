@@ -120,7 +120,7 @@ async fn register_management_fixture(
         }
     })
     .await
-    .unwrap_or_else(|_| panic!("supervised fixture {id} did not publish its nonce within 10s"));
+    .unwrap_or_else(|_| panic!("supervised fixture {id} did not publish its nonce"));
     let mut module = manifest::build(id);
     module
         .provides
@@ -1807,14 +1807,9 @@ enum NonceHandoff {
 /// How long the harness waits for the in-process daemon to publish its
 /// connection file after it is spawned.
 ///
-/// Spawn-to-file usually takes milliseconds, but its tail is long: the daemon
-/// writes the file with `write_atomic`, which fsyncs it, and on a busy disk
-/// that can take a second or more, while the readiness probe before it stays
-/// fast. A 5 s bound proved too tight on rare starts. 30 s leaves a wide
-/// margin over the slowest starts seen in ordinary runs. A daemon that gives
-/// up on startup is reported at once from its
-/// task's result (see `start_live_daemon_with`), so this bound only fires for
-/// a daemon that never publishes.
+/// The daemon fsyncs the connection file, which can stall on a busy disk.
+/// A startup failure is reported from the daemon task instead of waiting for
+/// the hang guard.
 const DAEMON_PUBLISH_BOUND: Duration = crate::bounded::HANG_GUARD;
 
 async fn start_live_daemon_with(
@@ -2124,7 +2119,7 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
         loop {
             assert!(
                 std::time::Instant::now() < deadline,
-                "{module_id} did not register within 60s: the module is not coming up"
+                "{module_id} did not register before the startup hang guard expired"
             );
             correlation += 1;
             let frame = send_control_request_within(
@@ -2168,12 +2163,11 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
         let now = std::time::Instant::now();
         assert!(
             now < deadline,
-            "plexus registered but did not answer a health probe within 60s"
+            "plexus registered but did not answer a health probe before the startup hang guard expired"
         );
         correlation += 1;
-        // Wait as long as the overall bound allows rather than the usual 5 s:
-        // the daemon itself answers within its own 5 s probe limit, and giving
-        // up early would leave its late answer unread on this connection.
+        // The daemon answers within its own 5 s probe limit. Giving up early
+        // would leave its late answer unread on this connection.
         let frame = send_control_request_within(
             stream,
             correlation,
@@ -2359,7 +2353,7 @@ async fn wait_for_connector_home_held(stream: &mut TcpStream, route: (u16, u32))
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "plexus did not report the connector-home claim held within 60s; last status: {value}"
+            "plexus did not report the connector-home claim held before the hang guard expired; last status: {value}"
         );
         correlation += 1;
         sleep(Duration::from_millis(10)).await;
@@ -2859,8 +2853,7 @@ async fn descriptor_nonce_reaches_hello_provenance_and_a_later_vault_read() {
     // pid>/exe`. This daemon runs inside the test process, so that file is
     // this test binary: a debug build, which on Linux embeds its debug info
     // (macOS leaves it in the object files), hashed by a `sha2` compiled without
-    // optimization, on a two-CPU CI runner. That takes longer than the five
-    // seconds `send_control_request` allows. On macOS the daemon compares file
+    // optimization, on a two-CPU CI runner. On macOS the daemon compares file
     // inode numbers instead and hashes nothing, which is why this passed
     // there. The daemon caches the digest, so only the first such request is
     // slow.

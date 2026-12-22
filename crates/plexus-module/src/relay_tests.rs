@@ -422,6 +422,9 @@ async fn replay_using_status(
     expected_close: Option<u16>,
     status: &Status,
 ) -> Failure {
+    // A replay frame must be answered before the 30-second keepalive ping;
+    // a ping is not evidence that the relay handled an uncommitted frame.
+    let response_bound = Duration::from_secs(20);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/v1/relay/github/ws", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {
@@ -442,14 +445,14 @@ async fn replay_using_status(
             let _ = socket.close(None).await;
             return;
         }
-        let response = tokio::time::timeout(crate::bounded::HANG_GUARD, socket.next())
+        let response = tokio::time::timeout(response_bound, socket.next())
             .await
             .expect("committed relay ack deadline");
         if expected_ack {
             let mut response = response;
             for (index, seq) in sequences.iter().enumerate() {
                 if index > 0 {
-                    response = tokio::time::timeout(crate::bounded::HANG_GUARD, socket.next())
+                    response = tokio::time::timeout(response_bound, socket.next())
                         .await
                         .expect("committed relay ack deadline");
                 }
@@ -1475,7 +1478,13 @@ async fn all_pinned_event_and_sequence_boundary_bytes_are_consumed() {
 
 /// A state change such as `Connected` may wait for a store commit on a blocking worker.
 async fn wait_state(status: &Status, expected: State) {
-    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
+    let bound = if expected == State::Reconnecting {
+        // A close must trigger reconnect before the 60-second receive deadline.
+        Duration::from_secs(40)
+    } else {
+        crate::bounded::HANG_GUARD
+    };
+    tokio::time::timeout(bound, async {
         loop {
             if status.0.lock().unwrap().state == expected {
                 break;
@@ -2443,7 +2452,8 @@ async fn an_unserved_source_is_retried_after_the_recheck_interval() {
     // Advance the retry timer, not the real TCP accept or credential lookup.
     tokio::time::advance(CREDENTIAL_RECHECK).await;
     tokio::time::resume();
-    let retried = tokio::time::timeout(crate::bounded::HANG_GUARD, listener.accept()).await;
+    // Give TCP time to deliver the retry, without accepting a later recheck interval.
+    let retried = tokio::time::timeout(Duration::from_secs(5), listener.accept()).await;
     assert!(
         retried.is_ok(),
         "an unserved source must be asked about again after the recheck interval"
@@ -3318,15 +3328,12 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
     wait_state(&status, State::Reconnecting).await;
     assert_eq!(status.polling_status()["mode"], "relay_slow");
     assert_eq!(due(&scratch), 0, "short disconnect must not queue catch-up");
-    // A normal retry waits two seconds of backoff; the delayed-credential case
-    // adds another two seconds. Wait for the home check so neither consumes the
-    // unchanged three-second WebSocket observation deadline.
+    // The pre-dial home check happens after both retry backoff and credential preparation.
     prepared(&mut preparation, reason, "retry preparation").await;
     let (tcp, _) = tokio::time::timeout(crate::bounded::HANG_GUARD, listener.accept())
         .await
         .expect("reconnect socket observation deadline")
         .unwrap();
-    let mut socket = bounded(accept_async(tcp)).await.unwrap();
     let mut greeting: Value = serde_json::from_str(&vector(HELLOS, "empty")).unwrap();
     greeting["next_seq"] = json!(2);
     greeting["oldest_seq"] = json!(2);
@@ -3337,8 +3344,9 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
             status.0.lock().unwrap().disconnected_at =
                 Some(Instant::now() - Duration::from_secs(600));
             status.1.notify_one();
-            // No hello or health read: the supervisor must time out a stalled handshake itself.
-            let queued = tokio::time::timeout(crate::bounded::HANG_GUARD, async {
+            // Hold the WebSocket upgrade. Catch-up must be queued before the
+            // 30-second CONNECT_BOUND can fail the dial and wake the supervisor.
+            let queued = tokio::time::timeout(Duration::from_secs(20), async {
                 while due(&scratch) != 2 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
@@ -3365,6 +3373,7 @@ async fn reconnect_scenario_with_preparation_delay(reason: &str, retry_delay: Du
         "stream_changed" => greeting["stream_id"] = json!(RECREATED_STREAM),
         _ => unreachable!(),
     }
+    let mut socket = bounded(accept_async(tcp)).await.unwrap();
     socket
         .send(Message::Text(greeting.to_string().into()))
         .await

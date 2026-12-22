@@ -965,10 +965,11 @@ impl SessionFactory for CountingSessions {
     }
 }
 
-// Check scheduling separately from durable marker commits: ordinary parallel
-// suites can delay a SQLite COMMIT for seconds even after the notice was sent.
-const OUTBOX_WAKE_DEADLINE: Duration = Duration::from_secs(3);
+// Startup and commit wakes must beat the outbox's 30-second fallback pass.
+const OUTBOX_WAKE_DEADLINE: Duration = Duration::from_secs(20);
 const OUTBOX_DRAIN_DEADLINE: Duration = crate::bounded::HANG_GUARD;
+// Paused-time recovery tests observe the next reconnect backoff, not a later retry.
+const OUTBOX_RETRY_OBSERVATION_BOUND: Duration = Duration::from_secs(20);
 
 #[tokio::test]
 async fn idle_reader_setup_failure_keeps_publisher_healthy() {
@@ -1086,7 +1087,7 @@ async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
     };
 
     assert_eq!(
-        tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, results.recv())
+        tokio::time::timeout(OUTBOX_RETRY_OBSERVATION_BOUND, results.recv())
             .await
             .expect("initial connection attempt")
             .map(|(_, ready)| ready),
@@ -1108,7 +1109,7 @@ async fn bus_unreachable_degrades_at_sixty_seconds_and_clears_on_connect() {
     assert_eq!(store.drain_event_outbox(50).unwrap().len(), 1);
 
     factory.ready.store(true, Ordering::SeqCst);
-    while !tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, results.recv())
+    while !tokio::time::timeout(OUTBOX_RETRY_OBSERVATION_BOUND, results.recv())
         .await
         .expect("drain attempted to reconnect")
         .expect("drain task is still running")
@@ -1141,7 +1142,7 @@ fn bus_health(
 async fn next_open_attempt(
     results: &mut mpsc::UnboundedReceiver<(tokio::time::Instant, bool)>,
 ) -> (tokio::time::Instant, bool) {
-    tokio::time::timeout(OUTBOX_DRAIN_DEADLINE, results.recv())
+    tokio::time::timeout(OUTBOX_RETRY_OBSERVATION_BOUND, results.recv())
         .await
         .expect("drain attempted to connect")
         .expect("drain task is still running")
@@ -1287,7 +1288,7 @@ async fn drain_publishes_an_existing_backlog_without_the_connector_home() {
             entered: entered.clone(),
         }),
     );
-    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
+    let woke = tokio::time::timeout(OUTBOX_WAKE_DEADLINE, async {
         loop {
             let subc_protocol::session::ModuleControlResponse::HealthCheck { metrics, .. } =
                 state.health.report()
@@ -1299,14 +1300,17 @@ async fn drain_publishes_an_existing_backlog_without_the_connector_home() {
             }
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
+        entered.notified().await;
+        wait_for_outbox_empty(&store, 50).await;
     })
-    .await
-    .unwrap();
-    let woke = tokio::time::timeout(crate::bounded::HANG_GUARD, entered.notified()).await;
+    .await;
     assert!(!home.held());
     drop(shutdown);
-    task.await.unwrap();
-    woke.expect("the drain must run without the connector home");
+    tokio::time::timeout(crate::bounded::HANG_GUARD, task)
+        .await
+        .unwrap()
+        .unwrap();
+    woke.expect("the drain must run at startup without the connector home");
 }
 
 async fn wait_for_outbox_empty(store: &Arc<PlexusStore>, limit: usize) {
@@ -1347,7 +1351,7 @@ async fn task_waits_idle_then_publishes_committed_event_before_fallback() {
             entered: entered.clone(),
         }),
     );
-    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
+    tokio::time::timeout(OUTBOX_WAKE_DEADLINE, async {
         while state.health.last_publish_error().is_some() {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
@@ -1430,7 +1434,7 @@ async fn task_repeats_full_batches_without_waiting_for_another_wake() {
         }),
     );
     let drained =
-        tokio::time::timeout(Duration::from_secs(20), wait_for_outbox_empty(&store, 100)).await;
+        tokio::time::timeout(OUTBOX_WAKE_DEADLINE, wait_for_outbox_empty(&store, 100)).await;
     drop(shutdown);
     tokio::time::timeout(crate::bounded::HANG_GUARD, task)
         .await
