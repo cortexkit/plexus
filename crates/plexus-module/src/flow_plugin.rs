@@ -27,7 +27,7 @@ fn unavailable(state: &ModuleState, tool: &tool_provider::PluginTool) -> Value {
     let mut reply = denial_response(&plexus_core::Denial::PluginToolUnavailable);
     reply["error"]["message"] = json!("this plugin tool is held for review or switched off");
     reply["error"]["transmission"] = json!("not_sent");
-    explain_removed_tool(state, tool, reply)
+    facade::explain_removed_tool(state, tool, reply)
 }
 
 fn not_read_only() -> Value {

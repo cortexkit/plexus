@@ -358,7 +358,8 @@ fn reshaped(mut tool: DiscoveredAction) -> DiscoveredAction {
     tool
 }
 
-/// Linear's list before and after 21 December: 81 tools gone, 135 new.
+/// A service that replaced its whole list: 81 tools gone and 135 new, a
+/// third of them read-only, a third writes and a third destructive.
 fn linear_lists() -> (Vec<DiscoveredAction>, Vec<DiscoveredAction>) {
     let old = (0..81).map(|n| read(&format!("old_{n}"))).collect();
     let new = (0..135)

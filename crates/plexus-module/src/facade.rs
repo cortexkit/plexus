@@ -171,7 +171,7 @@ fn revoked_plugin_reply() -> Value {
 /// Name the service and the day in a refusal of a tool that the service itself
 /// removed. Other reasons for the same refusal, and removals the store no
 /// longer remembers, keep their message; no other member changes.
-fn explain_removed_tool(
+pub(crate) fn explain_removed_tool(
     state: &ModuleState,
     tool: &tool_provider::PluginTool,
     mut refusal: Value,

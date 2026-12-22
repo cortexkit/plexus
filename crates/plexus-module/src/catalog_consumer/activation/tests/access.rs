@@ -792,27 +792,36 @@ async fn a_scheduled_discovery_refreshes_the_catalog_and_notifies_the_pick() {
         },
     );
 
-    let signed = Signed::server_listed(PACKAGE, &format!("{url}/mcp"));
+    let signed = Signed::server_listed(PACKAGE, "https://example.test/mcp");
     let (state, _) = mock_module();
     let pins = [&signed];
     let offer = stored_offer(state.store(), &check(state.store(), &pins, &fleet()).await);
-    Peer::new("install", &pins)
-        .card(Ok(approved(&offer.picks_digest, &[A])))
-        .apply(
-            &mut Activation::default(),
+    let peer = Peer::new("install", &pins).card(Ok(approved(&offer.picks_digest, &[A])));
+    Activation::default()
+        .reconcile(
             state.store(),
-            &Events::default(),
+            &peer,
+            |ids, refresh| refresh_tools(&state, ids, refresh),
+            state.as_ref(),
         )
         .await
         .unwrap();
+    let endpoint = format!("{url}/mcp");
     let probe = || {
         let state = Arc::clone(&state);
+        let endpoint = endpoint.clone();
         async move {
+            // What a scheduled health probe runs, sent to the local server.
             tokio::task::spawn_blocking(move || {
                 state
                     .runtime
                     .reconciler
-                    .health_probe_connection(OWNER, ID, state.runtime.credential_source().as_ref())
+                    .discover_for_connection(
+                        OWNER,
+                        ID,
+                        state.runtime.credential_source().as_ref(),
+                        Some(&endpoint),
+                    )
                     .unwrap();
             })
             .await

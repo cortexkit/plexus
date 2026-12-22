@@ -1,0 +1,29 @@
+{
+  "bots": [],
+  "connections": [
+    {
+      "account": "demo",
+      "app_key": "ck__demo_mcp",
+      "connection_id": "plugin-ck__demo_mcp",
+      "credential": "oauth:mcp:demo",
+      "enabled_for": 0,
+      "name": "Demo MCP",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-demo-mcp",
+      "state": "active",
+      "tools": {
+        "held": 0,
+        "last_change": {
+          "added": 135,
+          "at_ms": 1797854400000,
+          "changed": 0,
+          "removed": 81
+        },
+        "usable": 135
+      },
+      "url": "https://mcp.example.test/mcp"
+    }
+  ],
+  "digest": "sha256:cb7faee66c5ed36f99c4df5185107762698c6435d752e061166e56ee5482f67a",
+  "search": []
+}

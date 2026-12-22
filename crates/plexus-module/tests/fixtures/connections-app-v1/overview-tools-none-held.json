@@ -10,10 +10,16 @@
       "state": "active",
       "tools": {
         "held": 0,
+        "last_change": {
+          "added": 135,
+          "at_ms": 1797854400000,
+          "changed": 0,
+          "removed": 1
+        },
         "usable": 135
       }
     }
   ],
-  "digest": "sha256:51f5dfcb8ac651ac2d063088d20cffb07f49519a6fb62bc666812f0c5484259e",
+  "digest": "sha256:bae48bd18bb27ba4304c5c740c0711abbe2fdaa1c8cb440f5168582d722c4595",
   "search": []
 }
