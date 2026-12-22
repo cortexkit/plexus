@@ -129,6 +129,15 @@ recorded with the names added, changed and removed, the newest 20 per
 connection. When that record shows the service removed a tool, a call to it is
 refused with the service's name and the date.
 
+A code program may not be able to make that call because the tool is already
+gone from its list. On an unfiltered plugin catalog request, `params.removed:
+true` asks for the same explanation. Plexus lists only tools from plugins the
+caller could use, even if none of that plugin's tools is available now. In a
+flow catalog, including Automations' install check, only read tools qualify.
+Tools that came back or were switched off are not listed. Reasons are newest
+first and do not change the catalog digest or generation. A digest-only reply
+does not carry them.
+
 A title or description on the tool, outside its schema and annotations, does
 not change its revision. The person can also turn a tool off or assign their
 own label on that connection.

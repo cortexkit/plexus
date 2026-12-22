@@ -453,12 +453,11 @@ pub(super) fn with_call_tool_result_for_route(
             Some(manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL)
         ) {
             use cortexkit_role_tool_provider::result::{
-                legacy_model_visible_bytes, legacy_model_visible_lines, model_visible_bytes,
-                model_visible_lines, ToolResult,
+                model_visible_bytes, model_visible_lines, ToolResult,
             };
             let typed = serde_json::from_value::<ToolResult>(body.clone()).ok();
-            if legacy_model_visible_bytes(&body) > 48 * 1024
-                || legacy_model_visible_lines(&body) > 1900
+            if reply_guard::legacy_body_bytes(&body) > 48 * 1024
+                || reply_guard::legacy_body_lines(&body) > 1900
                 || typed.as_ref().is_none_or(|value| {
                     model_visible_bytes(value) > 48 * 1024 || model_visible_lines(value) > 1900
                 })
@@ -559,8 +558,7 @@ pub(super) fn search_content_result(
     format: reply_guard::EffectiveFormat,
 ) -> Value {
     use cortexkit_role_tool_provider::result::{
-        legacy_model_visible_bytes, legacy_model_visible_lines, model_visible_bytes,
-        model_visible_lines, validate, ToolResult,
+        model_visible_bytes, model_visible_lines, validate, ToolResult,
     };
     const BYTE_BUDGET: usize = 48 * 1024;
     const LINE_BUDGET: usize = 1900;
@@ -572,8 +570,8 @@ pub(super) fn search_content_result(
         let body =
             search_content_result_unbounded(tool, legacy.clone(), code_search_repo, format, found);
         let typed = serde_json::from_value::<ToolResult>(body.clone()).ok();
-        if legacy_model_visible_bytes(&body) <= BYTE_BUDGET
-            && legacy_model_visible_lines(&body) <= LINE_BUDGET
+        if reply_guard::legacy_body_bytes(&body) <= BYTE_BUDGET
+            && reply_guard::legacy_body_lines(&body) <= LINE_BUDGET
             && typed.as_ref().is_some_and(|result| {
                 validate(result).is_ok()
                     && model_visible_bytes(result) <= BYTE_BUDGET

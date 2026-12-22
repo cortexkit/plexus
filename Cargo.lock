@@ -722,9 +722,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-role-tool-provider"
-version = "0.15.39"
+version = "0.15.41"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "914c4ae9b0e10836dbdbfb2639bead858651204dfae5e3bbf6c4c1c9c5885c3a"
+checksum = "b4960af0e78d5fee8827754e1aa1374b0ffe1aa15fbd5d760680b223fe0271ee"
 dependencies = [
  "cortexkit-bus-naming 0.5.26",
  "cortexkit-role-tool-display",
@@ -2413,6 +2413,7 @@ dependencies = [
  "rustix",
  "rustls",
  "serde",
+ "serde_jcs",
  "serde_json",
  "serde_yaml_ng",
  "sha2",

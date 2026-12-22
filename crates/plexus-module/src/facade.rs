@@ -193,15 +193,14 @@ pub(crate) fn explain_removed_tool(
         let install = installs
             .into_iter()
             .find(|install| install.connection_id == tool.connection)?;
-        plexus_core::text::bounded_label(&install.capability_title?, 200)
+        install.capability_title
     });
-    let Some(title) = title else {
-        return refusal;
-    };
-    refusal["error"]["message"] = json!(format!(
-        "{title} removed this tool on {}. Read the plugin's current tool list.",
-        removal.day
-    ));
+    if let Some(message) = title
+        .as_deref()
+        .and_then(|title| tool_provider::removed_tool_message(title, &removal.day))
+    {
+        refusal["error"]["message"] = json!(message);
+    }
     refusal
 }
 
@@ -568,9 +567,12 @@ fn facade_tool_reply_inner(
             (name, code_program_agent)
         {
             let engine = &state.runtime.engine;
-            tool_provider::code_program_catalog_reply(arguments, &plugins, &|connection| {
-                engine.plugin_granted_now(connection, agent)
-            })
+            tool_provider::code_program_catalog_reply(
+                arguments,
+                &plugins,
+                state.store(),
+                &|connection| engine.plugin_granted_now(connection, agent),
+            )
         } else if let (cortexkit_role_tool_provider::ops::TOOL_CATALOG, Some(agent)) =
             (name, flow_agent)
         {
@@ -578,10 +580,11 @@ fn facade_tool_reply_inner(
             tool_provider::flow_catalog_reply(
                 arguments,
                 &plugins,
+                state.store(),
                 Some(&|connection| engine.plugin_granted_now(connection, agent)),
             )
         } else if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG && flow_install {
-            tool_provider::flow_catalog_reply(arguments, &plugins, None)
+            tool_provider::flow_catalog_reply(arguments, &plugins, state.store(), None)
         } else {
             tool_provider::reply_for_snapshot(name, arguments, &plugins)
         };

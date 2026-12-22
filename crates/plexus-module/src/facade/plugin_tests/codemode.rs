@@ -10,6 +10,9 @@ use plexus_core::storage::catalog_plugins::{OWNER, PLUGIN_CARRIER};
 use std::{sync::Mutex, time::Duration};
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
 
+#[path = "catalog_removed.rs"]
+mod catalog_removed;
+
 const RUN: &str = "fixture-run";
 const SERVER_PACKAGE: &str = "@cortexkit/plugin-zeta";
 

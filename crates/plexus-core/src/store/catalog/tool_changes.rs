@@ -92,6 +92,22 @@ fn read_change(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<ToolLi
 const CHANGE_COLUMNS: &str = "changed_at_ms, json_array_length(added),
     json_array_length(changed), json_array_length(removed)";
 
+const REMOVALS_FOR_CONNECTIONS: &str = concat!(
+    "SELECT c.connection_id, removed.value, c.changed_at_ms,
+            date(c.changed_at_ms / 1000.0, 'unixepoch', ?4),
+            strftime('%Y', ?3 / 1000.0, 'unixepoch', ?4)
+     FROM json_each(?2) AS eligible
+     CROSS JOIN connection_tool_changes AS c
+     CROSS JOIN json_each(c.removed) AS removed
+     CROSS JOIN catalog_actions
+     WHERE c.principal=?1 AND c.connection_id=eligible.value
+       AND catalog_actions.principal=c.principal AND catalog_actions.connection_id=c.connection_id
+       AND catalog_actions.name=removed.value AND catalog_actions.status='disabled'
+       AND catalog_actions.quarantine_reason IS NULL AND NOT ",
+    tool_off_predicate!(),
+    " ORDER BY c.changed_at_ms DESC, c.change_id DESC, removed.key"
+);
+
 /// The newest change of every connection that has one, by principal and
 /// connection id.
 pub(in crate::storage) fn latest_tool_list_changes(
@@ -199,6 +215,41 @@ impl PlexusStore {
                 day: day_in_words(&date?, &year?)?,
             })
         }))
+    }
+
+    /// Recorded removals across the supplied connections, newest first. A tool
+    /// still listed by the service, held when it disappeared, or switched off
+    /// by the person was not removed from the callable catalog.
+    pub fn tool_removals_for_connections(
+        &self,
+        principal: &str,
+        connections: &[&str],
+        now: i64,
+        zone: &str,
+    ) -> Result<Vec<(String, String, ToolRemoval)>, StoreError> {
+        if connections.is_empty() {
+            return Ok(Vec::new());
+        }
+        let connections = serde_json::to_string(connections).expect("connection names serialize");
+        self.inner.with_read(|conn| {
+            let mut query = conn.prepare(REMOVALS_FOR_CONNECTIONS)?;
+            let rows = query.query_map((principal, connections, now, zone), |row| {
+                let date: Option<String> = row.get(3)?;
+                let year: Option<String> = row.get(4)?;
+                let day = date
+                    .zip(year)
+                    .and_then(|(date, year)| day_in_words(&date, &year));
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, day))
+            })?;
+            let mut removals = Vec::new();
+            for row in rows {
+                let (connection, name, at_ms, day) = row?;
+                if let Some(day) = day {
+                    removals.push((connection, name, ToolRemoval { at_ms, day }));
+                }
+            }
+            Ok(removals)
+        })
     }
 }
 

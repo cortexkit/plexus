@@ -1,6 +1,5 @@
 //! Bounds for GitHub reads, never for `github.read.bulk`.
 
-use cortexkit_role_tool_provider::result::legacy_model_visible_bytes;
 use serde_json::{json, Value};
 
 use super::reply_guard::{self, EffectiveFormat, ExecutionState, DATA_REPLY_LIMIT_BYTES};
@@ -78,7 +77,7 @@ pub(super) fn shape_tail(action: &str, mut reply: Value) -> Value {
             mid -= 1;
         }
         set_tail(&mut reply, mid);
-        if legacy_model_visible_bytes(&reply) <= DATA_REPLY_LIMIT_BYTES {
+        if reply_guard::legacy_body_bytes(&reply) <= DATA_REPLY_LIMIT_BYTES {
             high = mid;
         } else {
             low = boundary(mid + 1);

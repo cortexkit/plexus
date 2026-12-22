@@ -4,12 +4,13 @@ pub(crate) mod offer_watch;
 
 use cortexkit_role_tool_provider::{
     catalog::{
-        check_direct_param, check_flat_schema, check_modes, schema_digest, select_direct,
-        select_tools_omitting, serves_call_mode, session_capabilities, CapabilityGuide,
-        CatalogAnswer, CatalogRequest, CatalogTool, GuideSection, MAX_GUIDE_BYTES,
+        check_direct_param, check_flat_schema, check_modes, check_removed_param, schema_digest,
+        select_direct, select_removed, select_tools_omitting, serves_call_mode,
+        session_capabilities, CapabilityGuide, CatalogAnswer, CatalogRequest, CatalogTool,
+        GuideSection, RemovedTool, MAX_GUIDE_BYTES, MAX_REMOVED_MESSAGE_BYTES,
     },
     describe::{Major, RoleDescribe},
-    ops, CATALOG_DIRECT, CATALOG_TOOLS, CATALOG_TOOLS_OMIT, PROVIDES,
+    ops, CATALOG_DIRECT, CATALOG_REMOVED, CATALOG_TOOLS, CATALOG_TOOLS_OMIT, PROVIDES,
 };
 use plexus_core::{
     manifest::{Risk, TransportKind},
@@ -333,6 +334,7 @@ pub(super) struct PluginSnapshot {
     unavailable: bool,
     structure: u64,
     server_offers: BTreeMap<String, String>,
+    server_titles: BTreeMap<String, String>,
     issues: BTreeSet<OfferIssue>,
 }
 
@@ -514,6 +516,11 @@ impl PluginSnapshot {
             if let Some(tag) = &install.capability_tag {
                 if snapshot.add_install(store, &install, tag, is_revoked, &mut server_tools)? {
                     server_packages.insert(install.connection_id.clone(), install.package.clone());
+                    if let Some(title) = install.capability_title.as_ref().filter(|_| !is_revoked) {
+                        snapshot
+                            .server_titles
+                            .insert(install.connection_id.clone(), title.clone());
+                    }
                 }
                 if is_revoked {
                     continue;
@@ -883,7 +890,7 @@ fn tools_for(
     if let Some(field) = params.keys().find(|field| {
         !matches!(
             field.as_str(),
-            "capabilities" | "tools" | "tools_missing" | "direct"
+            "capabilities" | "tools" | "tools_missing" | "direct" | "removed"
         )
     }) {
         return Err(invalid_request(
@@ -1021,66 +1028,120 @@ enum CatalogReader<'a> {
     FlowInstall,
 }
 
-/// The tools a code program may call: the two search tools, as the `head`
-/// preset serves them, then every advertised plugin tool whose plugin the
-/// run's Fonso may use now. Automations admits a plugin tool in a program
-/// only if its own catalog read lists it; every call is still authorized.
-fn code_program_tools(
-    params: &Map<String, Value>,
-    tools: Vec<CatalogTool>,
-    plugins: &PluginSnapshot,
-    granted: &dyn Fn(&str) -> bool,
-) -> Result<SelectedTools, ErrorBody> {
-    let mut selection = tools_for(Some("head"), params, tools, plugins)?;
-    let advertised = || plugins.tools.values().filter(|tool| tool.advertised);
-    // Check each plugin once, not once per tool: each check reads the store.
-    let usable: BTreeSet<&str> = advertised()
-        .map(|tool| tool.connection.as_str())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .filter(|connection| granted(connection))
-        .collect();
-    selection.tools.extend(
-        advertised()
-            .filter(|tool| usable.contains(tool.connection.as_str()))
-            .map(|tool| tool.definition.clone()),
-    );
-    Ok(selection)
+enum PluginRows<'a> {
+    Program(&'a dyn Fn(&str) -> bool),
+    Flow(Option<&'a dyn Fn(&str) -> bool>),
 }
 
-/// The plugin rows the `flow` preset adds for `reader`: the read tools of
-/// active plugin tools, for a Fonso's flow only those of plugins the Fonso
-/// may use now. Other readers get none. Listing grants nothing: every call
-/// is checked again.
-fn flow_plugin_rows(plugins: &PluginSnapshot, reader: CatalogReader<'_>) -> Vec<CatalogTool> {
-    let granted: Option<&dyn Fn(&str) -> bool> = match reader {
-        CatalogReader::FonsoFlow(granted) => Some(granted),
-        CatalogReader::FlowInstall => None,
-        _ => return Vec::new(),
-    };
+impl PluginRows<'_> {
+    fn row<'a>(&self, tool: &'a PluginTool) -> Option<&'a CatalogTool> {
+        match self {
+            Self::Program(_) => Some(&tool.definition),
+            Self::Flow(_) => tool.flow.as_ref(),
+        }
+    }
+
+    fn allows(&self, connection: &str) -> bool {
+        match self {
+            Self::Program(granted) | Self::Flow(Some(granted)) => granted(connection),
+            Self::Flow(None) => true,
+        }
+    }
+}
+
+/// Admit the same plugin connections for live rows and removal notices. A
+/// plugin can have notices even if none of its tools is still advertised.
+fn append_plugin_rows<'a>(
+    tools: &mut Vec<CatalogTool>,
+    plugins: &'a PluginSnapshot,
+    rows: &PluginRows<'_>,
+    want_removed: bool,
+) -> BTreeSet<&'a str> {
     let offered = || {
         plugins
             .tools
             .values()
             .filter(|tool| tool.advertised)
-            .filter_map(|tool| tool.flow.as_ref().map(|row| (tool, row)))
+            .filter_map(|tool| rows.row(tool).map(|row| (tool.connection.as_str(), row)))
     };
     // Check each plugin once, not once per tool: each check reads the store.
-    let usable: Option<BTreeSet<&str>> = granted.map(|granted| {
+    let usable: BTreeSet<&str> = offered()
+        .map(|(connection, _)| connection)
+        .chain(
+            want_removed
+                .then(|| plugins.server_titles.keys().map(String::as_str))
+                .into_iter()
+                .flatten(),
+        )
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|connection| rows.allows(connection))
+        .collect();
+    tools.extend(
         offered()
-            .map(|(tool, _)| tool.connection.as_str())
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .filter(|connection| granted(connection))
-            .collect()
-    });
-    offered()
-        .filter(|(tool, _)| {
-            usable
-                .as_ref()
-                .is_none_or(|usable| usable.contains(tool.connection.as_str()))
+            .filter(|(connection, _)| usable.contains(connection))
+            .map(|(_, row)| row.clone()),
+    );
+    usable
+}
+
+pub(super) fn removed_tool_message(title: &str, day: &str) -> Option<String> {
+    let mut title = plexus_core::text::bounded_label(title, 200)?;
+    let suffix = format!(" removed this tool on {day}. Read the plugin's current tool list.");
+    let mut limit = title
+        .len()
+        .min(MAX_REMOVED_MESSAGE_BYTES.checked_sub(suffix.len())?);
+    while !title.is_char_boundary(limit) {
+        limit -= 1;
+    }
+    title.truncate(limit);
+    Some(format!("{}{suffix}", title.trim_end()))
+}
+
+fn removal_candidates(
+    store: &PlexusStore,
+    plugins: &PluginSnapshot,
+    rows: &PluginRows<'_>,
+    usable: &BTreeSet<&str>,
+) -> Vec<RemovedTool> {
+    let connections: Vec<_> = usable
+        .iter()
+        .copied()
+        .filter(|connection| plugins.server_titles.contains_key(*connection))
+        .collect();
+    if connections.is_empty() {
+        return Vec::new();
+    }
+    let removals = store.tool_removals_for_connections(
+        plexus_core::storage::catalog_plugins::OWNER,
+        &connections,
+        plexus_core::storage::now_ms(),
+        "localtime",
+    );
+    let removals = match removals {
+        Ok(removals) => removals,
+        Err(error) => {
+            plexus_core::diag!(warn catalog: "could not read removed plugin tools: {error}");
+            return Vec::new();
+        }
+    };
+    let tools: BTreeMap<_, _> = plugins
+        .tools
+        .values()
+        .filter(|tool| usable.contains(tool.connection.as_str()))
+        .map(|tool| ((tool.connection.as_str(), tool.action.as_str()), tool))
+        .collect();
+    removals
+        .into_iter()
+        .filter_map(|(connection, action, removal)| {
+            let tool = tools.get(&(connection.as_str(), action.as_str()))?;
+            let row = rows.row(tool)?;
+            let title = plugins.server_titles.get(&connection)?;
+            Some(RemovedTool::new(
+                &row.name,
+                removed_tool_message(title, &removal.day)?,
+            ))
         })
-        .map(|(_, row)| row.clone())
         .collect()
 }
 
@@ -1094,6 +1155,7 @@ fn catalog(request: &CatalogRequest, definitions: &[Tool]) -> Result<CatalogAnsw
         digest,
         &PluginSnapshot::default(),
         CatalogReader::Default,
+        None,
     )
     .map(|wire| serde_json::from_value(wire).expect("catalog answer decodes"))
 }
@@ -1127,26 +1189,41 @@ fn catalog_answer(
     generation: String,
     plugins: &PluginSnapshot,
     reader: CatalogReader<'_>,
+    store: Option<&PlexusStore>,
 ) -> Result<Value, ErrorBody> {
+    let want_removed = check_removed_param(&request.params)? && request.digest_only != Some(true);
     // Generation identifies the full advertised definitions, independent of
     // tool selection; catalog_digest covers the actual answer.
     let display_discovery = matches!(reader, CatalogReader::Display)
         && request.preset.is_none()
-        && request.params.is_empty();
+        && request.params.keys().all(|key| key == "removed");
     // A code program's request without a preset or explicit selection asks
     // for the tools that program may call. Other selections keep their
     // ordinary answer on every route.
-    let code_program_grants = match reader {
+    let plugin_rows = match reader {
         CatalogReader::CodeProgram(granted)
             if request.preset.is_none()
                 && !request.params.contains_key("tools")
                 && !request.params.contains_key("direct") =>
         {
-            Some(granted)
+            Some(PluginRows::Program(granted))
+        }
+        CatalogReader::FonsoFlow(granted)
+            if request.preset.as_deref() == Some("flow")
+                && !request.params.contains_key("tools") =>
+        {
+            Some(PluginRows::Flow(Some(granted)))
+        }
+        CatalogReader::FlowInstall
+            if request.preset.as_deref() == Some("flow")
+                && !request.params.contains_key("tools") =>
+        {
+            Some(PluginRows::Flow(None))
         }
         _ => None,
     };
-    let selection = if display_discovery {
+    let code_program = matches!(plugin_rows, Some(PluginRows::Program(_)));
+    let mut selection = if display_discovery {
         // Chat Views uses the default catalog to find the tools whose views it
         // can join. Other callers use that catalog to discover presets only.
         SelectedTools {
@@ -1156,18 +1233,20 @@ fn catalog_answer(
                 .collect(),
             omitted: None,
         }
-    } else if let Some(granted) = code_program_grants {
-        code_program_tools(&request.params, tools, plugins, granted)?
     } else {
-        let mut selection = tools_for(request.preset.as_deref(), &request.params, tools, plugins)?;
-        if request.preset.as_deref() == Some("flow") && !request.params.contains_key("tools") {
-            selection.tools.extend(flow_plugin_rows(plugins, reader));
-        }
-        selection
+        let preset = if code_program {
+            Some("head")
+        } else {
+            request.preset.as_deref()
+        };
+        tools_for(preset, &request.params, tools, plugins)?
     };
+    let usable = plugin_rows
+        .as_ref()
+        .map(|rows| append_plugin_rows(&mut selection.tools, plugins, rows, want_removed));
     let mut answer = CatalogAnswer::new(generation, "").with_tools(selection.tools);
     if display_discovery
-        || code_program_grants.is_some()
+        || code_program
         || request.preset.is_some()
         || request.params.contains_key("tools")
         || request.params.contains_key("direct")
@@ -1228,7 +1307,7 @@ fn catalog_answer(
     // A digest cannot include itself. Hash the full answer before shortening a
     // digest-only reply, so both fetch modes report exactly the same digest.
     let tools = wire_tools(&answer.tools);
-    let mut wire = serde_json::to_value(answer).expect("catalog answer serializes");
+    let mut wire = serde_json::to_value(&answer).expect("catalog answer serializes");
     wire["tools"] = tools;
     if let Some(omitted) = selection.omitted {
         wire["omitted"] = json!(omitted);
@@ -1236,6 +1315,19 @@ fn catalog_answer(
     wire.as_object_mut().unwrap().remove("catalog_digest");
     let digest = plexus_core::jcs_sha256(&wire).expect("catalog content is JCS-compatible");
     wire["catalog_digest"] = json!(digest);
+    if let (true, Some(store), Some(rows), Some(usable)) =
+        (want_removed, store, plugin_rows, usable)
+    {
+        let candidates = removal_candidates(store, plugins, &rows, &usable);
+        let removed = select_removed(
+            request,
+            &candidates,
+            answer.tools.iter().map(|tool| tool.name.as_str()),
+        )?;
+        if !removed.is_empty() {
+            wire["removed"] = json!(removed);
+        }
+    }
     Ok(wire)
 }
 
@@ -1257,6 +1349,7 @@ pub(super) fn reply_for_snapshot(
             "plexus:github.read.bulk/v1",
             CATALOG_TOOLS,
             CATALOG_TOOLS_OMIT,
+            CATALOG_REMOVED,
             CATALOG_DIRECT,
             cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY,
         ]
@@ -1286,14 +1379,14 @@ pub(super) fn reply_for_snapshot(
     if name == ops::TOOL_VIEWS {
         return crate::tool_display::views_reply(arguments);
     }
-    catalog_reply(arguments, plugins, CatalogReader::Default)
+    catalog_reply(arguments, plugins, CatalogReader::Default, None)
 }
 
 pub(super) fn display_catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
 ) -> Result<Value, ErrorBody> {
-    catalog_reply(arguments, plugins, CatalogReader::Display)
+    catalog_reply(arguments, plugins, CatalogReader::Display, None)
 }
 
 /// Answer `tool.catalog` on a local code-program route. `granted` says
@@ -1301,9 +1394,15 @@ pub(super) fn display_catalog_reply(
 pub(super) fn code_program_catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
+    store: &PlexusStore,
     granted: &dyn Fn(&str) -> bool,
 ) -> Result<Value, ErrorBody> {
-    catalog_reply(arguments, plugins, CatalogReader::CodeProgram(granted))
+    catalog_reply(
+        arguments,
+        plugins,
+        CatalogReader::CodeProgram(granted),
+        Some(store),
+    )
 }
 
 /// Answer `tool.catalog` for Automations' flows: on a flow route stamped with
@@ -1312,19 +1411,21 @@ pub(super) fn code_program_catalog_reply(
 pub(super) fn flow_catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
+    store: &PlexusStore,
     granted: Option<&dyn Fn(&str) -> bool>,
 ) -> Result<Value, ErrorBody> {
     let reader = match granted {
         Some(granted) => CatalogReader::FonsoFlow(granted),
         None => CatalogReader::FlowInstall,
     };
-    catalog_reply(arguments, plugins, reader)
+    catalog_reply(arguments, plugins, reader, Some(store))
 }
 
 fn catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
     reader: CatalogReader<'_>,
+    store: Option<&PlexusStore>,
 ) -> Result<Value, ErrorBody> {
     // The wire type permits additive members; this provider refuses axes it
     // cannot implement rather than silently returning the default catalog.
@@ -1356,7 +1457,7 @@ fn catalog_reply(
         .as_ref()
         .unwrap_or(facade_generation)
         .clone();
-    let mut wire = catalog_answer(&request, tools.clone(), generation, plugins, reader)?;
+    let mut wire = catalog_answer(&request, tools.clone(), generation, plugins, reader, store)?;
     if request.digest_only == Some(true) {
         // CatalogAnswer decodes omitted tools but serializes an empty list;
         // the role's digest-only wire shape contains only these two members.
