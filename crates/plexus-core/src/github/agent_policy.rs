@@ -8,11 +8,11 @@ mod suffix;
 mod wire;
 
 pub use check::{check_github, CheckedGitHub, Unserved};
+pub(super) use model::{only_true, Approval, Class, Request};
 pub use model::{AgentPolicy, Binding, MAX_POLICY_BYTES};
-pub(super) use model::{Class, Request};
 pub use plan::{AgentChange, ApplyPlan, PolicyConflict};
 pub use suffix::SuffixMatch;
-pub(super) use suffix::{is_suffix_get, match_suffix_kinds};
+pub(super) use suffix::{is_suffix_get, match_suffix_kinds, SuffixKind};
 pub use wire::{read_active, ActivePolicy, PolicyRollout, ReadFailure, WatchNotice};
 
 pub(super) fn valid_grant_id(id: &str) -> bool {

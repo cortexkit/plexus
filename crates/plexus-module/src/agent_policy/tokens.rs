@@ -24,6 +24,9 @@ pub(super) struct LegCounts {
     narrowed: u64,
     // Keep the health field for readers of the existing leg counts.
     broad: u64,
+    /// Key requests that named no action, by policy kind. A vault in grants
+    /// mode refuses these.
+    without_action: BTreeMap<String, u64>,
 }
 
 pub(crate) fn configure_tokens(runtime: &mut ModuleRuntime, health: &Arc<HealthState>) {
@@ -177,18 +180,24 @@ impl Tokens {
         };
         use PolicyTokenFailure::*;
         let peer = self.peer.as_ref().ok_or(BotCredentialDenial::Transient)?;
-        let internal_binding;
+        let internal_binding = match usage {
+            TokenUse::Bot(_) => None,
+            TokenUse::HandleRead => vocabulary::internal_read_binding(kind),
+        };
         let binding = match usage {
             TokenUse::Bot(binding) => binding,
-            TokenUse::HandleRead if mode == RoutingMode::Grants => {
-                internal_binding = vocabulary::internal_read_binding(kind)
-                    .ok_or(BotCredentialDenial::KindNotServed)?;
-                Some(&internal_binding)
+            TokenUse::HandleRead if internal_binding.is_none() && mode == RoutingMode::Grants => {
+                return Err(BotCredentialDenial::KindNotServed.into())
             }
-            TokenUse::HandleRead => None,
+            TokenUse::HandleRead => internal_binding.as_ref(),
         };
         if binding.is_some_and(|binding| !binding.covers(kind)) {
             return Err(BotCredentialDenial::ActionDigestUnsupported.into());
+        }
+        if binding.is_none() {
+            let counts = &mut self.snapshot().token_legs.without_action;
+            let count = counts.entry(kind.to_owned()).or_default();
+            *count = count.saturating_add(1);
         }
         match peer.policy_token(identity, kind, resource, version, binding) {
             Ok(token) => {
@@ -356,7 +365,7 @@ impl GithubPolicyTokens for Tokens {
         &self,
         repository: &str,
         args: &Value,
-        digest: &str,
+        digest: Option<&str>,
     ) -> Result<ActionBinding, &'static str> {
         let snapshot = self.snapshot();
         let checked = snapshot.checked.as_ref().ok_or(vocabulary::UNSUPPORTED)?;

@@ -347,7 +347,7 @@ mod tests {
         let kind = "add_issue_comment";
         let binding = crate::github::vocabulary::check(
             "comment",
-            sample["params"]["action_digest"].as_str().unwrap(),
+            sample["params"]["action_digest"].as_str(),
             [kind],
         )
         .unwrap();

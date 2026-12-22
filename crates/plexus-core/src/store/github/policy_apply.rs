@@ -11,14 +11,31 @@ use std::collections::BTreeSet;
 
 type Checked<'a> = (&'a ActivePolicy, &'a CheckedGitHub);
 
+/// Plan the policy's rules for the bots of the mode the vault is in: the ones
+/// the signed policy binds, or in grants mode the ones the vault's grants bind.
+fn plan_for_mode(
+    conn: &Connection,
+    checked: Option<Checked<'_>>,
+    view: &StoreView,
+    now: i64,
+) -> rusqlite::Result<ApplyPlan> {
+    let mut plan = match checked {
+        Some(checked) if crate::storage::github_bot_grants::last_seen_grants(conn)? => {
+            plan::derive(Source::Granted(checked, &view.bound_bots()), view, now)
+        }
+        checked => plan::derive(Source::Policy(checked), view, now),
+    };
+    hold_moves(conn, &mut plan)?;
+    Ok(plan)
+}
+
 impl PlexusStore {
     pub fn github_policy_preview(
         &self,
         checked: Option<Checked<'_>>,
     ) -> Result<ApplyPlan, StoreError> {
         self.inner.with_read(|conn| {
-            let mut plan = plan::derive(Source::Policy(checked), &read_view(conn)?, now_ms());
-            hold_moves(conn, &mut plan)?;
+            let mut plan = plan_for_mode(conn, checked, &read_view(conn)?, now_ms())?;
             self.refuse_revoked_ids(conn, &mut plan)?;
             Ok(plan)
         })
@@ -62,12 +79,8 @@ impl PlexusStore {
         let (remaining, bindings_changed) = self.inner.with_overview_write(|conn| {
             let now = now_ms();
             let before = read_view(conn)?;
-            let mut plan = plan::derive(Source::Policy(Some(checked)), &before, now);
-            hold_moves(conn, &mut plan)?;
-            if !plan.enabled
-                || !plan.has_eligible_agents()
-                || crate::storage::github_bot_grants::last_seen_grants(conn)?
-            {
+            let mut plan = plan_for_mode(conn, Some(checked), &before, now)?;
+            if !plan.enabled || !plan.has_eligible_agents() {
                 return Ok((plan, false));
             }
             self.refuse_revoked_ids(conn, &mut plan)?;
@@ -98,8 +111,7 @@ impl PlexusStore {
                 apply_agent(conn, row, checked.0, &before, now)?;
                 bindings_changed |= !row.add_repos.is_empty() || !row.remove_repos.is_empty();
             }
-            let mut remaining = plan::derive(Source::Policy(Some(checked)), &read_view(conn)?, now);
-            hold_moves(conn, &mut remaining)?;
+            let mut remaining = plan_for_mode(conn, Some(checked), &read_view(conn)?, now)?;
             self.refuse_revoked_ids(conn, &mut remaining)?;
             Ok((remaining, bindings_changed))
         })?;

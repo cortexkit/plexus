@@ -317,6 +317,7 @@ async fn role_describe_route_retains_tool_tags_and_advertises_selection() {
         body["capabilities"],
         json!([
             "plexus:github.read.bulk/v1",
+            "plexus:github.bindings-authority/v1",
             "tool-catalog-tools/v1",
             "tool-catalog-tools-omit/v1",
             "tool-catalog-removed/v1",

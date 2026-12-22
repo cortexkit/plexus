@@ -311,7 +311,7 @@ fn update_apply(state: &ModuleState, apply: bool) {
         Ok(mut plan) => {
             if let Some(checked) = checked.filter(|_| {
                 apply
-                    && state.store().github_bot_routing_mode() == RoutingMode::Policy
+                    && state.store().github_bot_routing_mode() != RoutingMode::Fenced
                     && current
                     && plan.enabled
                     && plan.has_eligible_agents()

@@ -1,4 +1,6 @@
-use super::model::{lower_hex, AgentPolicy, Class, Constraints, Request, RestRequest, MAX_INTEGER};
+use super::model::{
+    lower_hex, AgentPolicy, Approval, Class, Constraints, Request, RestRequest, MAX_INTEGER,
+};
 use crate::github::reads::bot::relative_path;
 use serde_json::{Map, Value};
 
@@ -11,6 +13,15 @@ pub enum SuffixMatch<'a> {
     Ambiguous,
 }
 
+/// What selecting a kind for a concrete read needs to know about it.
+pub(in crate::github) struct SuffixKind<'a> {
+    pub kind: &'a str,
+    pub class: Class,
+    pub approval: Approval,
+    pub fallback: bool,
+    pub requests: &'a [Request],
+}
+
 impl AgentPolicy {
     /// Selects by the concrete bot read only; the caller must still check that
     /// the kind is served and the matching policy has been applied to the agent.
@@ -21,10 +32,13 @@ impl AgentPolicy {
         match_suffix_kinds(
             repository,
             args,
-            rules
-                .kinds
-                .iter()
-                .map(|kind| (kind.kind.as_str(), &kind.class, kind.requests.as_slice())),
+            rules.kinds.iter().map(|kind| SuffixKind {
+                kind: &kind.kind,
+                class: kind.class,
+                approval: kind.approval,
+                fallback: kind.fallback,
+                requests: &kind.requests,
+            }),
         )
     }
 }
@@ -32,7 +46,7 @@ impl AgentPolicy {
 pub(in crate::github) fn match_suffix_kinds<'a>(
     repository: &str,
     args: &Value,
-    kinds: impl IntoIterator<Item = (&'a str, &'a Class, &'a [Request])>,
+    kinds: impl IntoIterator<Item = SuffixKind<'a>>,
 ) -> SuffixMatch<'a> {
     let Some(path) = suffix_segments(repository, args) else {
         return SuffixMatch::None;
@@ -42,23 +56,42 @@ pub(in crate::github) fn match_suffix_kinds<'a>(
         Some(Value::Object(query)) if query.values().all(Value::is_string) => Some(query),
         Some(_) => return SuffixMatch::None,
     };
-    let mut matches = kinds.into_iter().filter(|(_, class, requests)| {
-        requests.iter().any(|request| {
+    let mut specific = None;
+    let mut fallback = None;
+    let mut withheld = false;
+    for candidate in kinds {
+        let mut path_matches = false;
+        let matches = candidate.requests.iter().any(|request| {
             suffix_get(request).is_some_and(|(rest, template)| {
-                rest.body.is_none()
-                    && template_matches(template, &path)
-                    && rest.query.as_ref().map_or_else(
-                        || **class == Class::Read || query.is_none_or(Map::is_empty),
-                        |constraints| query_matches(constraints, query),
-                    )
+                if rest.body.is_some() || !template_matches(template, &path) {
+                    return false;
+                }
+                path_matches = true;
+                rest.query.as_ref().map_or_else(
+                    || candidate.class == Class::Read || query.is_none_or(Map::is_empty),
+                    |constraints| query_matches(constraints, query),
+                )
             })
-        })
-    });
-    match (matches.next(), matches.next()) {
-        (Some(_), Some(_)) => SuffixMatch::Ambiguous,
-        (Some((kind, _, _)), None) => SuffixMatch::Unique(kind),
-        (None, _) => SuffixMatch::None,
+        });
+        // An unusual query must not turn a read that a kind denies or puts on
+        // approval into an ordinary one.
+        withheld |= path_matches
+            && (candidate.class == Class::Denied || candidate.approval != Approval::None);
+        if !matches {
+            continue;
+        }
+        let slot = if candidate.fallback {
+            &mut fallback
+        } else {
+            &mut specific
+        };
+        if slot.replace(candidate.kind).is_some() {
+            return SuffixMatch::Ambiguous;
+        }
     }
+    specific
+        .or(fallback.filter(|_| !withheld))
+        .map_or(SuffixMatch::None, SuffixMatch::Unique)
 }
 
 fn suffix_get(request: &Request) -> Option<(&RestRequest, &str)> {

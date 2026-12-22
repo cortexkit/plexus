@@ -563,6 +563,130 @@ fn rules_release_2026_12_6_serves_the_review_comment_list() {
     }
 }
 
+/// The vault's one kind for repository reads that no other kind names.
+fn fallback_kind() -> Value {
+    json!({"approval":"none","class":"read","consent":null,
+        "credential":{"github_permissions":{"actions":"read","checks":"read","contents":"read",
+            "issues":"read","metadata":"read","pull_requests":"read","statuses":"read"}},
+        "fallback":true,"identity":"agent","kind":"github.repo.read_other","ownership":null,
+        "requests":[{"rest":{"host":"api.github.com","method":"GET",
+            "path":"/repos/{owner}/{repo}/{path*}"}}]})
+}
+
+fn rules_2026_12_6_with(kinds: impl IntoIterator<Item = Value>) -> Value {
+    let rules = include_str!("../../../tests/fixtures/agent_policy/github-rules-2026.12.6.json");
+    let mut rules: Value = serde_json::from_str(rules).unwrap();
+    rules["source"] = json!({"release":"cortexkit-defaults-2026.12.6","sha256":"0".repeat(64)});
+    rules["kinds"].as_array_mut().unwrap().extend(kinds);
+    let mut document = signed_document();
+    document["rule_sets"]["github"] = rules;
+    document
+}
+
+#[test]
+fn the_fallback_kind_serves_only_reads_that_no_other_kind_names() {
+    let document = rules_2026_12_6_with([fallback_kind()]);
+    assert!(checked(&document).serves_kind("github.repo.read_other"));
+    let policy = AgentPolicy::parse(&document.to_string()).unwrap();
+    let matched = |repository: &str, path: &str, query: Value| {
+        let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+        match policy.match_repo_get_suffix(repository, &args) {
+            SuffixMatch::Unique(kind) => Some(kind.to_owned()),
+            SuffixMatch::None => None,
+            SuffixMatch::Ambiguous => panic!("{path} is ambiguous"),
+        }
+    };
+    for (path, query, expected) in [
+        ("pulls/42/files", json!({}), "github.pull_request.files"),
+        ("commits/6f1c2e0/status", json!({}), "github.commit.status"),
+        (
+            "contents/src/lib.rs",
+            json!({"ref":"main"}),
+            "github.repo.read_other",
+        ),
+        ("compare/main...topic", json!({}), "github.repo.read_other"),
+        ("git/ref/heads/main", json!({}), "github.repo.read_other"),
+        (
+            "check-suites/7/check-runs",
+            json!({}),
+            "github.repo.read_other",
+        ),
+    ] {
+        assert_eq!(
+            matched("cortexkit/aft", path, query).as_deref(),
+            Some(expected),
+            "{path}"
+        );
+    }
+    assert_eq!(matched("cortexkit/other", "compare/a...b", json!({})), None);
+    for path in ["contents/../../other", "contents/%2e%2e/x", "contents//x"] {
+        assert_eq!(matched("cortexkit/aft", path, json!({})), None, "{path}");
+    }
+}
+
+#[test]
+fn a_denied_or_approval_kind_keeps_its_path_from_the_fallback_whatever_the_query() {
+    for change in [json!({"class":"denied"}), json!({"approval":"once"})] {
+        let mut document = rules_2026_12_6_with([fallback_kind()]);
+        let guarded = kind(&mut document, "github.commit.status");
+        for (member, value) in change.as_object().unwrap() {
+            guarded[member] = value.clone();
+        }
+        guarded["requests"][0]["rest"]["query"] = json!({"optional":["page"]});
+        let policy = AgentPolicy::parse(&document.to_string()).unwrap();
+        for (path, query, expected) in [
+            (
+                "commits/6f1c2e0/status",
+                json!({}),
+                SuffixMatch::Unique("github.commit.status"),
+            ),
+            (
+                "commits/6f1c2e0/status",
+                json!({"x":"1"}),
+                SuffixMatch::None,
+            ),
+            (
+                "commits/6f1c2e0/pulls",
+                json!({"x":"1"}),
+                SuffixMatch::Unique("github.repo.read_other"),
+            ),
+        ] {
+            let args = json!({"owner":"cortexkit","repo":"aft","path":path,"query":query});
+            assert_eq!(
+                policy.match_repo_get_suffix("cortexkit/aft", &args),
+                expected,
+                "{change} {path} {query}"
+            );
+        }
+    }
+}
+
+#[test]
+fn only_the_reviewed_repository_read_may_be_a_fallback() {
+    let refused = |change: &dyn Fn(&mut Value)| {
+        let mut kind = fallback_kind();
+        change(&mut kind);
+        AgentPolicy::parse(&rules_2026_12_6_with([kind]).to_string()).is_err()
+    };
+    assert!(!refused(&|_| {}));
+    assert!(refused(&|kind| kind["fallback"] = json!(false)));
+    assert!(refused(&|kind| kind["class"] = json!("speech")));
+    assert!(refused(&|kind| kind["approval"] = json!("once")));
+    assert!(refused(&|kind| {
+        kind["ownership"] = json!({"check":"own_issue","reads":["github.issue.get"]});
+    }));
+    assert!(refused(&|kind| {
+        kind["requests"][0]["rest"]["method"] = json!("POST");
+    }));
+    assert!(refused(&|kind| {
+        kind["requests"][0]["rest"]["path"] = json!("/{path*}");
+    }));
+    let mut second = fallback_kind();
+    second["kind"] = json!("fixture.second");
+    let two = rules_2026_12_6_with([fallback_kind(), second]);
+    assert!(AgentPolicy::parse(&two.to_string()).is_err());
+}
+
 #[test]
 fn suffix_match_checks_repository_whole_path_and_query() {
     let mut document = signed_document();

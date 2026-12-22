@@ -975,7 +975,7 @@ fn facade_tool_reply_inner(
                     })
                 }));
             }
-            if read_digest.is_some_and(|digest| vocabulary::check(action, digest, []).is_err()) {
+            if read_digest.is_some() && vocabulary::check(action, read_digest, []).is_err() {
                 return Ok(vocabulary::refusal());
             }
             blocking_section(|| {

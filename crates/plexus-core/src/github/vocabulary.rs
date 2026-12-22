@@ -34,7 +34,10 @@ struct Definition {
 struct Kind {
     kind: String,
     class: super::agent_policy::Class,
+    approval: super::agent_policy::Approval,
     requests: Vec<super::agent_policy::Request>,
+    #[serde(default, deserialize_with = "super::agent_policy::only_true")]
+    fallback: bool,
 }
 
 static VERSIONS: LazyLock<Vec<Vocabulary>> = LazyLock::new(|| {
@@ -44,8 +47,8 @@ static VERSIONS: LazyLock<Vec<Vocabulary>> = LazyLock::new(|| {
         .collect()
 });
 
-/// A checked caller digest, bound to the action and the kinds covered by the
-/// same released definition. Only these pairs may reach credential.policy_token.
+/// An action and the digest of one released definition of it, bound to the
+/// kinds that definition covers. Only these pairs may reach credential.policy_token.
 #[derive(Clone, Debug)]
 pub struct ActionBinding {
     action: String,
@@ -80,52 +83,44 @@ pub fn parse(value: Option<&Value>) -> Result<Option<&str>, &'static str> {
         .transpose()
 }
 
+/// The released definition of `action` that covers `kinds`: the one the caller's
+/// digest names, or the newest for a caller that sent none. A vault in grants
+/// mode refuses a key request that names no action, and a request without a
+/// digest still says what it does.
 pub fn check<'a>(
     action: &str,
-    digest: &str,
+    digest: Option<&str>,
     kinds: impl IntoIterator<Item = &'a str>,
 ) -> Result<ActionBinding, &'static str> {
-    check_versions(VERSIONS.iter(), action, digest, kinds)
+    check_versions(VERSIONS.iter().rev(), action, digest, kinds)
 }
 
 /// Internal handle reads have no caller-supplied digest. Use the vocabulary's
 /// own action entry for that kind; a different action covering it is not authority.
 pub fn internal_read_binding(kind: &str) -> Option<ActionBinding> {
-    exact_kind_binding(VERSIONS.iter().rev(), kind)
-}
-
-fn exact_kind_binding<'v>(
-    newest_first: impl IntoIterator<Item = &'v Vocabulary>,
-    kind: &str,
-) -> Option<ActionBinding> {
-    newest_first
-        .into_iter()
-        .flat_map(|release| &release.actions)
-        .find(|entry| entry.id == kind && entry.definition.contains(kind))
-        .map(|entry| ActionBinding {
-            action: entry.id.clone(),
-            digest: entry.definition_digest.clone(),
-            kinds: entry.definition.clone(),
-        })
+    check(kind, None, [kind]).ok()
 }
 
 /// A suffix's active policy kind must also be the unique match under the
 /// released definition, not merely have the same name as a released kind.
 pub fn check_suffix(
     kind: &str,
-    digest: &str,
+    digest: Option<&str>,
     repository: &str,
     args: &Value,
 ) -> Result<ActionBinding, &'static str> {
-    use super::agent_policy::{match_suffix_kinds, SuffixMatch};
-    let versions = VERSIONS.iter().filter(|release| {
+    use super::agent_policy::{match_suffix_kinds, SuffixKind, SuffixMatch};
+    let versions = VERSIONS.iter().rev().filter(|release| {
         let matched = match_suffix_kinds(
             repository,
             args,
-            release
-                .kinds
-                .iter()
-                .map(|kind| (kind.kind.as_str(), &kind.class, kind.requests.as_slice())),
+            release.kinds.iter().map(|kind| SuffixKind {
+                kind: &kind.kind,
+                class: kind.class,
+                approval: kind.approval,
+                fallback: kind.fallback,
+                requests: &kind.requests,
+            }),
         );
         matches!(matched, SuffixMatch::Unique(matched) if matched == kind)
     });
@@ -135,7 +130,7 @@ pub fn check_suffix(
 fn check_versions<'a, 'v>(
     versions: impl IntoIterator<Item = &'v Vocabulary>,
     action: &str,
-    digest: &str,
+    digest: Option<&str>,
     kinds: impl IntoIterator<Item = &'a str>,
 ) -> Result<ActionBinding, &'static str> {
     let kinds: Vec<_> = kinds.into_iter().collect();
@@ -144,12 +139,12 @@ fn check_versions<'a, 'v>(
         .flat_map(|version| &version.actions)
         .find(|entry| {
             entry.id == action
-                && entry.definition_digest == digest
+                && digest.is_none_or(|digest| entry.definition_digest == digest)
                 && kinds.iter().all(|kind| entry.definition.contains(*kind))
         })
         .map(|entry| ActionBinding {
             action: entry.id.clone(),
-            digest: digest.into(),
+            digest: entry.definition_digest.clone(),
             kinds: entry.definition.clone(),
         })
         .ok_or(UNSUPPORTED)
@@ -219,16 +214,23 @@ mod tests {
         const TIMELINE: &str = "github.issue_timeline.list";
         const DIGEST: &str = "aeabe3beee7581ebae14e88f4c932bc9b8e36191840c4c57548ddaf17e39cbf2";
         for release in VERSIONS.iter() {
-            let binding = exact_kind_binding([release], TIMELINE).unwrap();
+            let binding = check_versions([release], TIMELINE, None, [TIMELINE]).unwrap();
             assert_eq!(binding.action(), TIMELINE);
             assert_eq!(binding.digest(), DIGEST);
             assert!(binding.covers(TIMELINE));
             // The vocabulary covers this kind under `comment`, not an action
             // with the kind's name. Do not borrow the other action's authority.
+            assert!(check_versions(
+                [release],
+                "comment",
+                Some(V1_COMMENT),
+                ["add_issue_comment"]
+            )
+            .is_ok());
             assert!(
-                check_versions([release], "comment", V1_COMMENT, ["add_issue_comment"]).is_ok()
+                check_versions([release], "add_issue_comment", None, ["add_issue_comment"])
+                    .is_err()
             );
-            assert!(exact_kind_binding([release], "add_issue_comment").is_none());
         }
         let next = Vocabulary {
             kinds: vec![],
@@ -238,9 +240,11 @@ mod tests {
                 definition: BTreeSet::from([TIMELINE.into()]),
             }],
         };
-        let newest = exact_kind_binding(
+        let newest = check_versions(
             std::iter::once(&next).chain(VERSIONS.iter().rev()),
             TIMELINE,
+            None,
+            [TIMELINE],
         )
         .unwrap();
         assert_eq!(newest.digest(), next.actions[0].definition_digest);
@@ -258,12 +262,18 @@ mod tests {
             }],
         };
         let versions = [serde_json::from_str(RELEASES[0]).unwrap(), next];
-        let old = check_versions(&versions, "comment", V1_COMMENT, ["add_issue_comment"]).unwrap();
+        let old = check_versions(
+            &versions,
+            "comment",
+            Some(V1_COMMENT),
+            ["add_issue_comment"],
+        )
+        .unwrap();
         assert_eq!(old.digest(), V1_COMMENT);
         assert!(!old.covers("github.issue.get"));
         let legs = ["add_issue_comment", "github.issue.get"];
-        assert!(check_versions(&versions, "comment", V1_COMMENT, legs).is_err());
-        assert!(check_versions(&versions, "comment", &next_digest, legs).is_ok());
+        assert!(check_versions(&versions, "comment", Some(V1_COMMENT), legs).is_err());
+        assert!(check_versions(&versions, "comment", Some(&next_digest), legs).is_ok());
     }
 
     #[test]
@@ -276,29 +286,29 @@ mod tests {
         assert!(check_versions(
             std::slice::from_ref(&v1),
             "comment_edit",
-            V1_EDIT,
+            Some(V1_EDIT),
             ["update_issue_comment"]
         )
         .is_ok());
         assert!(check_versions(
             std::slice::from_ref(&v1_1),
             "comment_edit",
-            V1_1_EDIT,
+            Some(V1_1_EDIT),
             ["update_issue_comment", "github.issue_comment.get"]
         )
         .is_ok());
         // The v1 digest does not gain the v1.1 pre-read, even with both
         // releases loaded.
-        assert!(check("comment_edit", V1_EDIT, ["update_issue_comment"]).is_ok());
+        assert!(check("comment_edit", Some(V1_EDIT), ["update_issue_comment"]).is_ok());
         assert!(check(
             "comment_edit",
-            V1_EDIT,
+            Some(V1_EDIT),
             ["update_issue_comment", "github.issue_comment.get"]
         )
         .is_err());
         assert!(check(
             "comment_edit",
-            V1_1_EDIT,
+            Some(V1_1_EDIT),
             ["update_issue_comment", "github.issue_comment.get"]
         )
         .is_ok());
@@ -308,10 +318,16 @@ mod tests {
     fn suffix_requires_released_match_as_well_as_the_policy_kind_name() {
         const DIGEST: &str = "f1b5b722c455cee2c8a00420c04c6bbe34751fb3545ba470f3a6721d8293d0fb";
         let args = |path| json!({"owner":"org","repo":"repo","path":path});
-        assert!(check_suffix("github.issue.get", DIGEST, "org/repo", &args("issues/42")).is_ok());
         assert!(check_suffix(
             "github.issue.get",
-            DIGEST,
+            Some(DIGEST),
+            "org/repo",
+            &args("issues/42")
+        )
+        .is_ok());
+        assert!(check_suffix(
+            "github.issue.get",
+            Some(DIGEST),
             "org/repo",
             &args("not-issues/42")
         )

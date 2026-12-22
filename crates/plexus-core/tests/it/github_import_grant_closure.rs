@@ -657,50 +657,104 @@ fn create_issue_stays_grantable_but_is_implied_by_no_write() {
     assert_eq!(actions(&calls), ["create_issue"]);
 }
 
-#[test]
-fn vault_import_dispatches_only_the_writes_granted_by_signed_policy() {
+/// The signed policy with only `actions`, and the bots it binds.
+fn signed_policy(
+    version: u64,
+    actions: &[&str],
+    bindings: Value,
+) -> (
+    plexus_core::github::agent_policy::ActivePolicy,
+    plexus_core::github::agent_policy::CheckedGitHub,
+) {
     use plexus_core::github::agent_policy::{check_github, ActivePolicy, AgentPolicy};
-    use plexus_core::github::control::{AttestedApp, AttestedImport};
     use sha2::{Digest, Sha256};
 
+    let mut rules: Value = serde_json::from_str(include_str!(
+        "../fixtures/vault-wire/agent-policy-v1/github.json"
+    ))
+    .unwrap();
+    rules["source"] = json!({"release":"test-seed", "sha256":"aca7b285dce9d1ebff602aae291d0205779a932fc47cf2afd380b3ee5d91f1a7"});
+    rules["actions"].as_array_mut().unwrap().retain(|rule| {
+        rule["action"]
+            .as_str()
+            .is_some_and(|action| actions.contains(&action))
+    });
+    let bytes = json!({
+        "schema":"ck-agent-policy/v1", "version":version, "issued_at_unix_secs":1,
+        "root_key_id":"56fae12f77164627", "rule_sets":{"github":rules}, "bindings":bindings
+    })
+    .to_string();
+    let policy = AgentPolicy::parse(&bytes).unwrap();
+    let checked = check_github(&policy, &github_manifest().manifest.actions_baseline);
+    let active = ActivePolicy {
+        policy,
+        policy_sha256: format!("{:x}", Sha256::digest(&bytes)),
+        manifest_version: 41,
+        rollout: None,
+    };
+    (active, checked)
+}
+
+fn the_imported_bot() -> Value {
+    json!([{"service":"github","agent":"agent-fixture",
+        "identity":"github_app:app-fixture","resources":["org/repo"]}])
+}
+
+fn import_new_app(store: &PlexusStore) {
+    use plexus_core::github::control::{AttestedApp, AttestedImport};
+    let app = AttestedApp {
+        slug: "app-fixture",
+        agent: "agent-fixture",
+        app_id: 42,
+    };
+    assert!(matches!(
+        app.import(store, &Repositories, 1, &|| true).unwrap(),
+        AttestedImport::Imported { proven: true }
+    ));
+}
+
+/// Once the vault decides by its own grants, the signed policy never binds a
+/// new bot. It still says which writes exist, and the bot needs that permission
+/// here before the vault is asked for a key at all.
+#[test]
+fn a_bot_first_bound_by_the_vaults_grants_can_write() {
+    use plexus_core::agent_registry::BotResidence;
+    use plexus_core::github::agent_policy::bot_grants::ActiveBotGrants;
+
+    let fixture = with_imported_bot("vault-import-grants", |store| {
+        store.set_github_policy_apply(true).unwrap();
+        import_new_app(store);
+        let frozen = signed_policy(3, &["issue_create", "comment"], json!([]));
+        let bindings = signed_policy(3, &[], the_imported_bot()).0.policy.bindings;
+        store
+            .observe_github_bot_grants(
+                &ActiveBotGrants::Grants {
+                    generation: 1,
+                    bindings,
+                },
+                Some(&frozen.0.policy),
+                &|_| BotResidence::Local,
+            )
+            .unwrap()
+            .unwrap();
+        store.apply_github_policy((&frozen.0, &frozen.1)).unwrap();
+        // Every later read of the same view leaves the bot as it is.
+        let again = store.apply_github_policy((&frozen.0, &frozen.1)).unwrap();
+        assert!(!again.has_eligible_agents());
+    });
+    let (reply, calls) = send(&fixture, "grants-issue-create", wire("v14-issue-create"));
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    assert_eq!(actions(&calls), ["create_issue"]);
+}
+
+#[test]
+fn vault_import_dispatches_only_the_writes_granted_by_signed_policy() {
     let apply = |store: &PlexusStore, version: u64, actions: &[&str]| {
-        let mut rules: Value = serde_json::from_str(include_str!(
-            "../fixtures/vault-wire/agent-policy-v1/github.json"
-        ))
-        .unwrap();
-        rules["source"] = json!({"release":"test-seed", "sha256":"aca7b285dce9d1ebff602aae291d0205779a932fc47cf2afd380b3ee5d91f1a7"});
-        rules["actions"].as_array_mut().unwrap().retain(|rule| {
-            rule["action"]
-                .as_str()
-                .is_some_and(|action| actions.contains(&action))
-        });
-        let bytes = json!({
-            "schema":"ck-agent-policy/v1", "version":version, "issued_at_unix_secs":1,
-            "root_key_id":"56fae12f77164627", "rule_sets":{"github":rules},
-            "bindings":[{"service":"github","agent":"agent-fixture",
-                "identity":"github_app:app-fixture","resources":["org/repo"]}]
-        })
-        .to_string();
-        let policy = AgentPolicy::parse(&bytes).unwrap();
-        let checked = check_github(&policy, &github_manifest().manifest.actions_baseline);
-        let active = ActivePolicy {
-            policy,
-            policy_sha256: format!("{:x}", Sha256::digest(&bytes)),
-            manifest_version: 41,
-            rollout: None,
-        };
+        let (active, checked) = signed_policy(version, actions, the_imported_bot());
         store.apply_github_policy((&active, &checked)).unwrap();
     };
     let fixture = with_imported_bot("vault-import-write", |store| {
-        let app = AttestedApp {
-            slug: "app-fixture",
-            agent: "agent-fixture",
-            app_id: 42,
-        };
-        assert!(matches!(
-            app.import(store, &Repositories, 1, &|| true).unwrap(),
-            AttestedImport::Imported { proven: true }
-        ));
+        import_new_app(store);
         store.set_github_policy_apply(true).unwrap();
         apply(store, 1, &["issue_create", "comment"]);
     });

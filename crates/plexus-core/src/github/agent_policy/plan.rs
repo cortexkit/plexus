@@ -1,7 +1,7 @@
 //! Compute the GitHub policy diff without reading or changing the store.
 
 use super::{
-    model::{Binding, Class},
+    model::{Binding, Class, Service},
     ActivePolicy, CheckedGitHub,
 };
 use crate::github::{
@@ -125,9 +125,36 @@ impl AgentChange {
     }
 }
 
+impl StoreView {
+    /// The bots with a repository here. In grants mode the store's bindings are
+    /// the vault's view for the Fonsos of this computer.
+    pub fn bound_bots(&self) -> Vec<Binding> {
+        self.handles
+            .iter()
+            .filter_map(|handle| {
+                let resources: Vec<_> = self
+                    .bindings
+                    .iter()
+                    .filter(|(_, bound)| **bound == handle.app_handle_id)
+                    .map(|(repository, _)| repository.clone())
+                    .collect();
+                (!resources.is_empty()).then(|| Binding {
+                    service: Service::Github,
+                    agent: handle.agent_id.clone(),
+                    identity: handle.credential_reference.clone(),
+                    resources,
+                })
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Source<'a> {
     Policy(Option<(&'a ActivePolicy, &'a CheckedGitHub)>),
+    /// The signed policy's rules for the bots the vault's grants bind. The
+    /// policy's own bindings no longer count once the vault is in grants mode.
+    Granted((&'a ActivePolicy, &'a CheckedGitHub), &'a [Binding]),
     Grants(&'a [Binding]),
     Rollback(&'a [Binding]),
 }
@@ -135,7 +162,8 @@ pub(crate) enum Source<'a> {
 pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPlan {
     let checked = match source {
         Source::Policy(checked) => checked,
-        _ => None,
+        Source::Granted(checked, _) => Some(checked),
+        Source::Grants(_) | Source::Rollback(_) => None,
     };
     let mut plan = ApplyPlan {
         enabled: store.enabled,
@@ -149,7 +177,7 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
     let writes;
     let (bindings, wanted) = match source {
         Source::Policy(None) => return plan,
-        Source::Policy(Some((active, checked))) => {
+        Source::Policy(Some((active, checked))) | Source::Granted((active, checked), _) => {
             let Some(rules) = &active.policy.rule_sets.github else {
                 return plan;
             };
@@ -178,8 +206,12 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
                 .map(|kind| kind.kind.clone())
                 .collect();
             plan.module_layer.sort_unstable();
+            let bindings = match source {
+                Source::Granted(_, bindings) => bindings,
+                _ => active.policy.bindings.as_slice(),
+            };
             (
-                active.policy.bindings.as_slice(),
+                bindings,
                 Some(Wanted {
                     selectors: &selectors,
                     writes: &writes,

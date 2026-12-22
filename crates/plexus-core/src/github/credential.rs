@@ -127,7 +127,7 @@ pub trait GithubPolicyTokens: Send + Sync {
         &self,
         repository: &str,
         args: &serde_json::Value,
-        digest: &str,
+        digest: Option<&str>,
     ) -> Result<super::vocabulary::ActionBinding, &'static str>;
 
     fn record_leg(&self);

@@ -653,23 +653,21 @@ fn read_prepared<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     let (owner, repo) = resolver::split_repository(&call.repository)
         .map_err(|_| BotReadError::RepositoryNotVisible)?;
     let vendor = vendor_args(action, owner, repo, args)?;
-    if let Some(digest) = action_digest {
-        let binding = if action == "github.repo.get"
-            && vendor
-                .get("path")
-                .and_then(Value::as_str)
-                .is_some_and(|path| !path.is_empty())
-        {
-            call.engine.bind_repo_get_suffix(
-                &call.repository,
-                &Value::Object(vendor.clone()),
-                digest,
-            )
-        } else {
-            crate::github::vocabulary::check(action, digest, kinds_for_read(action))
-        };
-        call.action_binding = Some(binding.map_err(|_| BotReadError::ActionDigestUnsupported)?);
-    }
+    let binding = if action == "github.repo.get"
+        && vendor
+            .get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|path| !path.is_empty())
+    {
+        call.engine.bind_repo_get_suffix(
+            &call.repository,
+            &Value::Object(vendor.clone()),
+            action_digest,
+        )
+    } else {
+        crate::github::vocabulary::check(action, action_digest, kinds_for_read(action))
+    };
+    call.action_binding = checked_binding(binding, action_digest)?;
     let response = call.dispatch(action, vendor, 1)?;
     if action == "github.pulls.open" {
         return open_pulls::project(&call.repository, args["head_prefix"].as_str(), &response);
@@ -693,6 +691,19 @@ fn read_prepared<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         "items": items,
         "next_page": next_page,
     }))
+}
+
+/// A caller's digest must name a released definition. Without one, a read that
+/// matches no released action goes on without it and the vault decides.
+fn checked_binding(
+    binding: Result<crate::github::vocabulary::ActionBinding, &'static str>,
+    action_digest: Option<&str>,
+) -> Result<Option<crate::github::vocabulary::ActionBinding>, BotReadError> {
+    match binding {
+        Ok(binding) => Ok(Some(binding)),
+        Err(_) if action_digest.is_some() => Err(BotReadError::ActionDigestUnsupported),
+        Err(_) => Ok(None),
+    }
 }
 
 mod open_pulls;
@@ -758,16 +769,14 @@ fn job_log_prepared<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     args: &Value,
     action_digest: Option<&str>,
 ) -> Result<Value, BotReadError> {
-    if let Some(digest) = action_digest {
-        call.action_binding = Some(
-            crate::github::vocabulary::check(
-                JOB_LOG_ACTION,
-                digest,
-                kinds_for_read(JOB_LOG_ACTION),
-            )
-            .map_err(|_| BotReadError::ActionDigestUnsupported)?,
-        );
-    }
+    call.action_binding = checked_binding(
+        crate::github::vocabulary::check(
+            JOB_LOG_ACTION,
+            action_digest,
+            kinds_for_read(JOB_LOG_ACTION),
+        ),
+        action_digest,
+    )?;
     let fields = arguments(args, &["job_id", "offset", "length"])?;
     let job_id = fields
         .get("job_id")

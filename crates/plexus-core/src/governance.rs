@@ -2284,7 +2284,7 @@ where
         &self,
         repository: &str,
         args: &Value,
-        digest: &str,
+        digest: Option<&str>,
     ) -> Result<crate::github::vocabulary::ActionBinding, &'static str> {
         self.github_policy_tokens
             .as_ref()

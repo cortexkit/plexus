@@ -46,7 +46,7 @@ impl GithubPolicyTokens for FixedHandleReadToken {
         &self,
         _: &str,
         _: &Value,
-        _: &str,
+        _: Option<&str>,
     ) -> Result<ActionBinding, &'static str> {
         Err(vocabulary::UNSUPPORTED)
     }
@@ -98,7 +98,7 @@ where
         &self,
         _: &str,
         _: &Value,
-        _: &str,
+        _: Option<&str>,
     ) -> Result<ActionBinding, &'static str> {
         Err(vocabulary::UNSUPPORTED)
     }

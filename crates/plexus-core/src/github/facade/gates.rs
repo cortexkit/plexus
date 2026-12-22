@@ -570,7 +570,7 @@ pub(super) fn run_scoped_mode(
     // Check it after terminal replay but before the call can take a claim.
     let planned = super::effects::plan(&mapped);
     match vocabulary::parse(action_digest) {
-        Ok(Some(digest)) => {
+        Ok(digest) => {
             let kinds = mapped
                 .reads
                 .iter()
@@ -578,10 +578,11 @@ pub(super) fn run_scoped_mode(
                 .chain(planned.iter().map(|(kind, _)| *kind));
             match vocabulary::check(&mapped.request_kind, digest, kinds) {
                 Ok(binding) => reply.action_binding = Some(binding),
-                Err(code) => return reply.refuse("G3", code),
+                Err(code) if digest.is_some() => return reply.refuse("G3", code),
+                // The vault decides about a request without a released action.
+                Err(_) => {}
             }
         }
-        Ok(None) => {}
         Err(field) => {
             reply.invalid_request_field = Some(field.into());
             return reply.refuse("G3", "invalid_request");

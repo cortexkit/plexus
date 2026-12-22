@@ -45,6 +45,11 @@ const WEB_SEARCH_TAG: &str = "web.search/v1";
 const CODE_SEARCH_TAG: &str = "code.search.public/v1";
 const LOCAL_CODE_SEARCH_TAG: &str = "code.search/v1";
 const MAX_CAPABILITY_GUIDES: usize = 32;
+/// The binding reads (`bindings.read_for_agent`, `github.bindings.list`) say on
+/// their own which Fonso's bot may work in a repository, whether the vault's
+/// signed policy or its per-bot grants decide it. AFT's `gh` shim then needs no
+/// signed repository list of its own.
+const GITHUB_BINDINGS_AUTHORITY: &str = "plexus:github.bindings-authority/v1";
 
 // Tags describe the tool's contract, not the caller's authority. Keep the
 // mapping explicit so consumers can discover providers by capability.
@@ -1347,6 +1352,7 @@ pub(super) fn reply_for_snapshot(
         }
         let mut capabilities = [
             "plexus:github.read.bulk/v1",
+            GITHUB_BINDINGS_AUTHORITY,
             CATALOG_TOOLS,
             CATALOG_TOOLS_OMIT,
             CATALOG_REMOVED,

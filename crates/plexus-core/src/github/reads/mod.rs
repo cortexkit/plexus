@@ -30,8 +30,6 @@ read_actions!("github.issue.get", "github.issue_comments.list", "github.issue.se
     "github.repo.get", "github.search.code", "github.search.issues", "github.pulls.open");
 
 pub(crate) const ISSUE_SEARCH_KIND: &str = "github.search.issues";
-const ISSUE_SEARCH_DIGEST: &str =
-    "2cbf0e03742c6c3162ab574e191fa1bdaeebd8d1c9099263ae48e520d64938d2";
 
 /// Mark only a binding-checked selection as internal search authority. Raw
 /// caller arguments never become this marker merely by naming repositories.
@@ -429,12 +427,9 @@ fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                         .map_err(|_| ReadError::Denied(Denial::StoreFailure))?;
                     return Err(error);
                 }
-                let binding = crate::github::vocabulary::check(
-                    ISSUE_SEARCH_KIND,
-                    ISSUE_SEARCH_DIGEST,
-                    [ISSUE_SEARCH_KIND],
-                )
-                .expect("the pinned vocabulary defines the issue search leg");
+                let binding =
+                    crate::github::vocabulary::check(ISSUE_SEARCH_KIND, None, [ISSUE_SEARCH_KIND])
+                        .expect("the pinned vocabulary defines the issue search leg");
                 engine.revalidate_and_dispatch_github_leg(
                     &reservation,
                     &handle.agent_id,

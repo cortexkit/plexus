@@ -1,5 +1,5 @@
 use super::*;
-use crate::github_react_tests::{runtime_with_actions_and_provider, send, stamp, AGENT};
+use crate::github_react_tests::{react, runtime_with_actions_and_provider, send, stamp, AGENT};
 use plexus_core::credentials::CkcredCredentialSource;
 use plexus_core::github::credential::HandleCredentialPreparer;
 use plexus_core::{
@@ -417,6 +417,20 @@ async fn bot_grants_switch_and_revoke_notices_reread_and_move_binding_generation
     assert!(store.github_handle_for_repo(REPO).unwrap().is_none());
     assert_eq!(store.github_repo_binding_generation().unwrap(), start + 2);
     assert_eq!(store.github_policy_applied_version(AGENT).unwrap(), None);
+    // The `gh` shim takes a repository's Fonso from these two reads alone, so
+    // they must follow the grants with their members unchanged.
+    let bindings =
+        json!([{"agent_id":AGENT,"app_handle_id":"app-fixture","repository":SECOND_REPO}]);
+    let by_agent = json!({"op":"bindings.read_for_agent","agent_id":AGENT});
+    assert_eq!(
+        f.send("github", by_agent).await,
+        json!({"result":{"repo_binding_generation":start + 2,"bindings":bindings}})
+    );
+    let list = json!({"action":"github.bindings.list"});
+    assert_eq!(
+        f.send("github_read", list).await,
+        json!({"result":{"generation":start + 2,"bindings":bindings}})
+    );
 
     *v.grants_view.lock().unwrap() = Some(grants_view(8, &[]));
     watch.send(json!({"mode":"grants","generation":8,"kind":"changed","epoch":"00000000000000000000000000000000","seq":3})).await.unwrap();
@@ -549,7 +563,7 @@ async fn draft_suffix_reads_narrow_to_their_concrete_kinds() {
     );
     assert_eq!(
         health(&f.state)["token_legs"],
-        json!({"narrowed":6,"broad":0})
+        json!({"narrowed":6,"broad":0,"without_action":{}})
     );
 }
 
@@ -577,7 +591,10 @@ fn draft_timeline_narrows_as_a_named_catalog_leg() {
     );
     assert_eq!(f.vault.calls(), [narrowed(action, 2)]);
     let status = health(&f.state);
-    assert_eq!(status["token_legs"], json!({"narrowed":1,"broad":0}));
+    assert_eq!(
+        status["token_legs"],
+        json!({"narrowed":1,"broad":0,"without_action":{}})
+    );
 }
 
 fn poll_actor_timeline(f: &Fixture) -> TriggerEvent {
@@ -952,7 +969,10 @@ async fn automation_issue_search_mints_one_key_per_repository_and_merges_their_p
         .unwrap();
     assert_eq!(reads, 2);
     let status = health(&f.state);
-    assert_eq!(status["token_legs"], json!({"narrowed":2,"broad":0}));
+    assert_eq!(
+        status["token_legs"],
+        json!({"narrowed":2,"broad":0,"without_action":{}})
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1182,12 +1202,6 @@ async fn action_digest_vault_capability_controls_pair_and_suffix_names_its_own_a
             }
             assert_eq!(f.vault.calls().last(), Some(&expected));
         }
-        let reply = f.read_root("").await;
-        assert!(reply.get("result").is_some(), "{reply}");
-        assert_eq!(
-            f.vault.calls().last(),
-            Some(&narrowed("github.repo.get", 1))
-        );
         for path in ["issues/42", "not-a-vocabulary-path"] {
             let reply = f
                 .send("github_read", read_arguments(path, REPO_DIGEST))
@@ -1197,9 +1211,53 @@ async fn action_digest_vault_capability_controls_pair_and_suffix_names_its_own_a
                 json!({"code":"action_digest_unsupported","transmission":"not_sent","retryable":false})
             );
         }
-        assert_eq!(f.vault.calls().len(), 3);
-        assert_eq!(f.transport.requests().len(), 3);
+        assert_eq!(f.vault.calls().len(), 2);
+        assert_eq!(f.transport.requests().len(), 2);
     }
+}
+
+/// Automations' reactions and older callers send no digest. The request still
+/// says what it does, so each key request names that action.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_without_a_digest_still_names_its_action_to_the_vault() {
+    let active = ready_for(1, AGENT, IDENTITY, REPO);
+    let f = Fixture::with_policy_and_actions(true, active, &["add_reaction"]);
+    f.vault.action_capability.store(true, Ordering::Relaxed);
+    for path in ["", "issues/42"] {
+        let reply = f.read_root(path).await;
+        assert_eq!(reply["result"]["status"], 200, "{reply}");
+    }
+    for (nonce, request) in [("no-digest-edit", issue_edit()), ("no-digest", comment())] {
+        let reply = f.write(nonce, request).await;
+        assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    }
+    let reply = f
+        .send("github_react", react("no-digest-react", "eyes"))
+        .await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+
+    let named: Vec<_> = f
+        .vault
+        .calls()
+        .into_iter()
+        .map(|(_, args)| {
+            let digest = args["action_digest"].as_str().unwrap_or_default();
+            assert_eq!(digest.len(), 64, "{args}");
+            (args["kind"].clone(), args["action"].clone())
+        })
+        .collect();
+    assert_eq!(
+        json!(named),
+        json!([
+            ["github.repo.get", "github.repo.get"],
+            ["github.issue.get", "github.issue.get"],
+            ["github.issue.get", "issue_edit"],
+            ["edit_issue", "issue_edit"],
+            ["add_issue_comment", "comment"],
+            ["add_reaction", "reaction"],
+        ])
+    );
+    assert_eq!(health(&f.state)["token_legs"]["without_action"], json!({}));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1500,7 +1558,7 @@ async fn unapplied_agent_refuses_bot_legs_without_active_policy() {
     assert!(f.transport.requests().is_empty());
     assert_eq!(
         health(&f.state)["token_legs"],
-        json!({"narrowed":0,"broad":0})
+        json!({"narrowed":0,"broad":0,"without_action":{}})
     );
 }
 
@@ -1523,7 +1581,7 @@ async fn each_write_leg_uses_its_own_policy_kind() {
     );
     assert_eq!(
         health(&f.state)["token_legs"],
-        json!({"narrowed":2,"broad":0})
+        json!({"narrowed":2,"broad":0,"without_action":{}})
     );
 }
 
@@ -1553,7 +1611,7 @@ async fn repo_get_root_uses_its_kind_and_a_v1_suffix_uses_its_matching_kind() {
     );
     assert_eq!(
         health(&f.state)["token_legs"],
-        json!({"narrowed":3,"broad":0})
+        json!({"narrowed":3,"broad":0,"without_action":{}})
     );
 }
 
@@ -1873,7 +1931,7 @@ async fn domain_and_route_refusals_stop_the_leg_without_broad_fallback() {
     assert_eq!(f.vault.calls(), expected);
     assert_eq!(
         health(&f.state)["token_legs"],
-        json!({"narrowed":0,"broad":0})
+        json!({"narrowed":0,"broad":0,"without_action":{}})
     );
 }
 
@@ -1894,7 +1952,7 @@ async fn replaced_record_uses_the_retried_narrowed_token_for_the_leg() {
     );
     assert_eq!(
         health(&f.state)["token_legs"],
-        json!({"narrowed":1,"broad":0})
+        json!({"narrowed":1,"broad":0,"without_action":{}})
     );
 }
 

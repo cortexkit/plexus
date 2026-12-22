@@ -29,6 +29,7 @@ impl AgentPolicy {
                 return Err(de::Error::missing_field("source"));
             }
             rule_set.validate_names()?;
+            rule_set.validate_fallback()?;
         }
         Ok(policy)
     }
@@ -116,6 +117,42 @@ impl RuleSet {
         }
         Ok(())
     }
+
+    /// A fallback kind reads any repository path that no other kind names, so
+    /// it can only be the one reviewed read, never a wider or a writing one.
+    fn validate_fallback(&self) -> Result<(), serde_json::Error> {
+        let mut fallbacks = self.kinds.iter().filter(|kind| kind.fallback);
+        let Some(kind) = fallbacks.next() else {
+            return Ok(());
+        };
+        let reviewed = kind.class == Class::Read
+            && kind.approval == Approval::None
+            && kind.ownership.is_none()
+            && matches!(kind.requests.as_slice(), [Request::Rest(rest)]
+                if rest.method == "GET"
+                    && rest.host == "api.github.com"
+                    && rest.path == FALLBACK_PATH
+                    && rest.body.is_none()
+                    && rest.query.is_none());
+        if !reviewed || fallbacks.next().is_some() {
+            return Err(de::Error::custom(format_args!(
+                "invalid fallback policy kind: {:?}",
+                kind.kind
+            )));
+        }
+        Ok(())
+    }
+}
+
+const FALLBACK_PATH: &str = "/repos/{owner}/{repo}/{path*}";
+
+/// `fallback` is written only as `true`, so policies without it keep their bytes.
+pub(in crate::github) fn only_true<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    if bool::deserialize(d)? {
+        Ok(true)
+    } else {
+        Err(de::Error::custom("must be true or omitted"))
+    }
 }
 
 fn object_if_present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<RuleSet>, D::Error> {
@@ -149,6 +186,9 @@ pub struct Kind {
     pub requests: Vec<Request>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     pub consent: Option<Consent>,
+    /// Matches a read only when no other kind does.
+    #[serde(default, deserialize_with = "only_true")]
+    pub fallback: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
