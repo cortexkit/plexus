@@ -175,6 +175,11 @@ jobs:
             # MSVC puts the full names of C files into the programs, and Rust's
             # renaming doesn't reach those. This folder names no account.
             export CARGO_HOME='C:\cargo'
+            if [[ "$RUNNER_ARCH" == X64 ]]; then
+              # aws-lc shortens the names of its own C files, except with this
+              # compiler. Git Bash would rewrite a leading slash as a path.
+              export CFLAGS="-d1trimfile:$CARGO_HOME"
+            fi
             bash scripts/release-build.sh --build-only
           else
             bash scripts/release-build.sh "$LINUX_RUST_TARGET"
@@ -308,10 +313,28 @@ jobs:
           fi
           python3 scripts/release/assets.py assemble built-assets release-assets "$RELEASE_REVISION" "${flags[@]}"
 
+      # The title and text that every CortexKit module's release uses. On a tag
+      # this stops when the module's page on docs.cortexkit.io doesn't answer.
+      - name: Write the release's title and text
+        uses: cortexkit/commons/.github/actions/release-text@fb38d47a94ec9b57926f247efc2aab981f929244
+        with:
+          module-id: plexus
+          version: ${{ needs.verify.outputs.version }}
+          page: docs/module/plexus.md
+          manifest: release-assets/release-manifest.json
+          first-version: 0.1.0
+          changes: .cortexkit/release-notes/v${{ needs.verify.outputs.version }}.md
+
       - uses: actions/upload-artifact@v4
         with:
           name: release-assets
           path: release-assets/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-text
+          path: release-text/
           if-no-files-found: error
 
   publish:
@@ -328,6 +351,11 @@ jobs:
           name: release-assets
           path: release-assets
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-text
+          path: release-text
+
       - name: Upload to a draft, verify remote bytes, then publish
         shell: bash
         env:
@@ -336,7 +364,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag \
-            --title "Plexus $GITHUB_REF_NAME" --generate-notes
+            --title "$(cat release-text/title.txt)" --notes-file release-text/text.md
           gh release download "$GITHUB_REF_NAME" --pattern '*' --dir draft-assets
           diff -r release-assets draft-assets
           tag_revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)

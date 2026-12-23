@@ -1,6 +1,6 @@
 # Service Connections
 
-Service Connections (module id `plexus`) lets your Fonsos use outside services, such as GitHub, web search, Linear and Notion, without ever holding a password, key or token. Fonsos ask Service Connections to do something; it checks that the Fonso is allowed to, gets the credential from the Credential Vault for that one request, sends it, and records what happened. Your keys never reach a Fonso.
+Service Connections (module id `plexus`) lets your Fonsos, the AI agents in CortexKit, use outside services, such as GitHub, web search, Linear and Notion, without ever holding a password, key or token. Fonsos ask Service Connections to do something; it checks that the Fonso is allowed to, gets the credential from the Credential Vault for that one request, sends it, and records what happened. Your keys never reach a Fonso.
 
 ## What it does
 
