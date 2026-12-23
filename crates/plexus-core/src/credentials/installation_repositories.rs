@@ -157,18 +157,38 @@ mod tests {
 
     const SAMPLES: &str =
         include_str!("../../tests/fixtures/vault-wire/installation-repositories-v1/samples.json");
+    /// The same cases from a vault that also reports which repositories are archived.
+    const SAMPLES_WITH_ARCHIVED: &str =
+        include_str!("../../tests/fixtures/vault-wire/installation-repositories-v1.1/samples.json");
 
     #[test]
     fn vendored_samples_keep_their_pinned_bytes() {
-        assert_eq!(
-            hex::encode(Sha256::digest(SAMPLES.as_bytes())),
-            "39b9ed3ae3166bdc10062cfc931697f1eba2e7649bffda2845c002b1087019bf"
-        );
+        for (samples, digest) in [
+            (
+                SAMPLES,
+                "39b9ed3ae3166bdc10062cfc931697f1eba2e7649bffda2845c002b1087019bf",
+            ),
+            (
+                SAMPLES_WITH_ARCHIVED,
+                "87a2c30f920371901005377a734ade7874b2bf4b5196589b29e012a6368ee3cf",
+            ),
+        ] {
+            assert_eq!(hex::encode(Sha256::digest(samples.as_bytes())), digest);
+        }
     }
 
     #[test]
     fn decodes_every_vendored_installation_repositories_sample() {
-        let samples: Value = serde_json::from_str(SAMPLES).unwrap();
+        assert_samples(SAMPLES, false);
+    }
+
+    #[test]
+    fn decodes_which_repositories_the_vault_reports_as_archived() {
+        assert_samples(SAMPLES_WITH_ARCHIVED, true);
+    }
+
+    fn assert_samples(samples: &str, reports_archived: bool) {
+        let samples: Value = serde_json::from_str(samples).unwrap();
         let samples = samples.as_array().unwrap();
         assert_eq!(samples.len(), 6);
         for sample in samples {
@@ -188,6 +208,8 @@ mod tests {
                     assert!(listing.repositories[0].private);
                     assert_eq!(listing.repositories[1].full_name, "example-org/beta");
                     assert!(!listing.repositories[1].private);
+                    assert_eq!(listing.repositories[0].archived, reports_archived);
+                    assert!(!listing.repositories[1].archived);
                     continue;
                 }
                 "all-two-pages" => {
@@ -196,6 +218,8 @@ mod tests {
                     assert_eq!(listing.total_count, 101);
                     assert_eq!(listing.repositories.len(), 101);
                     assert_eq!(listing.repositories[100].full_name, "example-org/last");
+                    let archived = listing.repositories.iter().filter(|r| r.archived);
+                    assert_eq!(archived.count(), if reports_archived { 34 } else { 0 });
                     continue;
                 }
                 "too-many" => TooMany,
