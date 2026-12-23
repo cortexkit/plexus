@@ -12,6 +12,7 @@ fn dispatch(outcome: TransportOutcome, retry_after_ms: Option<u64>) -> DispatchO
         retry_after_ms,
         error_signal: None,
         rejected_query: None,
+        scope_challenge: None,
         outcome,
     }
 }

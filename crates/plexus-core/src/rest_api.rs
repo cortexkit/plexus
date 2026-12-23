@@ -1515,6 +1515,7 @@ fn classify_response_with_privacy(
             retry_after_ms: None,
             error_signal: signal,
             rejected_query: None,
+            scope_challenge: None,
         };
     }
     if !(200..300).contains(&status) {
@@ -1604,6 +1605,7 @@ fn local_not_sent() -> TransportResponse {
         retry_after_ms: None,
         error_signal: None,
         rejected_query: None,
+        scope_challenge: None,
     }
 }
 

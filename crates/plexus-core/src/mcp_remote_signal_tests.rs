@@ -223,3 +223,86 @@ fn mcp_success_and_other_actions_cannot_emit_error_signals() {
         "only the dispatched action may supply error signals"
     );
 }
+
+/// Both places a service names missing permissions, through the real transport.
+/// The refusal itself stays what it is without them.
+#[test]
+fn a_refusal_that_names_permissions_carries_them() {
+    let challenge = |names: &[&str]| {
+        crate::scope_challenge::ScopeChallenge::from_names(names.iter().copied()).unwrap()
+    };
+    let header = r#"Bearer realm="r", error="insufficient_scope", scope="b a", error_description="private vendor wording""#;
+    let refused = json!({"error":{"code":"REVIEWED","message":"private vendor wording"}});
+    let by_status =
+        |status: u16, headers: String| dispatch(None, status, &headers, refused.clone());
+    assert_eq!(
+        by_status(
+            403,
+            format!("WWW-Authenticate: Basic realm=x\r\nWWW-Authenticate: {header}\r\n")
+        ),
+        TransportResponse::vendor_error("http_403").with_scope_challenge(challenge(&["a", "b"])),
+    );
+    let tool_error = |meta: Value| {
+        dispatch(
+            None,
+            200,
+            "",
+            json!({"jsonrpc":"2.0","result":{"isError":true,"_meta":meta,
+                "content":[{"type":"text","text":"private vendor wording"}]}}),
+        )
+    };
+    for meta in [json!(header), json!([header])] {
+        assert_eq!(
+            tool_error(json!({"mcp/www_authenticate": meta})),
+            TransportResponse::vendor_error("mcp_tool_error")
+                .with_scope_challenge(challenge(&["a", "b"])),
+        );
+    }
+
+    let oversized = format!(
+        r#"Bearer error="insufficient_scope", scope="{}""#,
+        (0..513)
+            .map(|n| format!("s{n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    for broken in [
+        r#"Bearer error="insufficient_scope""#,
+        r#"Bearer error="insufficient_scope", scope="a"#,
+        &oversized,
+    ] {
+        assert_eq!(
+            by_status(403, format!("WWW-Authenticate: {broken}\r\n")),
+            TransportResponse::vendor_error("http_403"),
+            "{broken}"
+        );
+        assert_eq!(
+            tool_error(json!({"mcp/www_authenticate": broken})),
+            TransportResponse::vendor_error("mcp_tool_error"),
+            "{broken}"
+        );
+    }
+    // Other statuses keep their own meaning.
+    assert_eq!(
+        by_status(404, format!("WWW-Authenticate: {header}\r\n")),
+        TransportResponse::vendor_error("http_404"),
+    );
+}
+
+/// A reviewed rule may read a 403 as a rejected credential. A refusal that
+/// names permissions says the credential works, so the sign-in stays.
+#[test]
+fn a_refusal_that_names_permissions_never_ends_the_sign_in() {
+    let error = json!({"error":{"code":"REVIEWED","message":"private vendor wording"}});
+    let rejected = || Some(rule(403, ErrorSignal::CredentialRejected, "/error/code"));
+    let plain = dispatch(rejected(), 403, "", error.clone());
+    assert_eq!(plain.provider_auth_status(), Some(401));
+    let named = dispatch(
+        rejected(),
+        403,
+        "WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"a\"\r\n",
+        error,
+    );
+    assert_eq!(named.provider_auth_status(), None);
+    assert!(named.scope_challenge.is_some());
+}

@@ -224,6 +224,7 @@ where
                                 retry_after_ms: None,
                                 error_signal: None,
                                 rejected_query: None,
+                                scope_challenge: None,
                                 reconciliation: None,
                                 reservation_id: reservation.reservation_id.clone(),
                                 transmission: TransmissionState::NotSent,

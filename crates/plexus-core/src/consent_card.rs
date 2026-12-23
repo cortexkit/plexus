@@ -826,6 +826,7 @@ mod tests {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
             outcome,
         })
     }
