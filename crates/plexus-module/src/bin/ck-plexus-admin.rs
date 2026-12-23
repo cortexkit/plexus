@@ -2272,6 +2272,18 @@ fn grants_summary(shown: usize, hidden: usize) -> String {
 /// an operator can tell a request the module refused on its merits (for
 /// example `risk_above_ceiling`, a grant asking for more risk than the
 /// connection allows) from a store that could not be reached.
+/// The core's sentences start in lower case and have no full stop, so that a
+/// prefix can stand before them. Printed alone, they need both.
+fn as_sentence(text: &str) -> String {
+    let mut rest = text.chars();
+    let first = rest.next().map(char::to_uppercase);
+    let mut sentence: String = first.into_iter().flatten().chain(rest).collect();
+    if !sentence.ends_with('.') {
+        sentence.push('.');
+    }
+    sentence
+}
+
 fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure> {
     // A warning rides beside the real answer (for example: the change was
     // applied but its audit row could not be written), so it is printed
@@ -2289,6 +2301,11 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
         }
         let code = error["code"].as_str().unwrap_or("unknown_error");
         let message = error["message"].as_str().unwrap_or("no message");
+        if code == "operator_confirmation_unavailable"
+            && plexus_module::operator_confirmation::is_finished_sentence(message)
+        {
+            return Err(Failure::refused(as_sentence(message)));
+        }
         return Err(Failure::refused(format!("{code}: {message}")));
     }
     let result = response
@@ -2823,6 +2840,37 @@ mod tests {
             "diagnostics must be plain stderr messages at WARN and above, without a daemon or module tag"
         );
         assert!(!String::from_utf8_lossy(&output.stdout).contains("core rollback warning"));
+    }
+
+    #[test]
+    fn a_check_that_cannot_be_asked_prints_only_the_sentence() {
+        use subc_control::operator_prompt::{NO_PRESENCE_REFUSAL, SETUP_REQUIRED_REFUSAL};
+        let flags = super::Flags::parse(&[]).unwrap();
+        let refused = |code: &str, message: &str| {
+            let reply = serde_json::json!({"error": {"code": code, "message": message}});
+            let failure = super::report("grant", &reply, &flags).unwrap_err();
+            assert_eq!(failure.code, super::EXIT_REFUSED);
+            failure.message
+        };
+        assert_eq!(
+            refused("operator_confirmation_unavailable", SETUP_REQUIRED_REFUSAL),
+            format!("{SETUP_REQUIRED_REFUSAL}.")
+        );
+        let printed = refused("operator_confirmation_unavailable", NO_PRESENCE_REFUSAL);
+        assert!(printed.starts_with("This "), "{printed}");
+        assert_eq!(printed[1..], format!("{}.", &NO_PRESENCE_REFUSAL[1..]));
+        for (code, message) in [
+            (
+                "operator_confirmation_unavailable",
+                "operator_presence_unavailable: no answer",
+            ),
+            (
+                "operator_confirmation_declined",
+                "operator_declined: declined",
+            ),
+        ] {
+            assert_eq!(refused(code, message), format!("{code}: {message}"));
+        }
     }
 
     #[test]

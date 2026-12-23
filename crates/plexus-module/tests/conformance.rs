@@ -3202,11 +3202,16 @@ async fn registration_channel_admin_confirmation_reaches_daemon_and_fails_closed
     .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("operator_confirmation_unavailable"),
+    // The person reads what to do, without the codes of the refusal.
+    assert_eq!(
+        stderr.lines().last(),
+        Some(format!("{}.", subc_control::operator_prompt::SETUP_REQUIRED_REFUSAL).as_str()),
         "{stderr}"
     );
-    assert!(stderr.contains("operator_presence_unavailable"), "{stderr}");
+    assert!(
+        !stderr.contains("operator_confirmation_unavailable"),
+        "{stderr}"
+    );
     assert!(output.stdout.is_empty(), "no ticket may be returned");
     // A headless daemon's named refusal proves that operator.confirm used the
     // real registration connection, not the harness's permissive TCP proxy.

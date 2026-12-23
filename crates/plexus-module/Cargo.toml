@@ -56,6 +56,9 @@ subc-jsonc = { workspace = true }
 cortexkit-store = { workspace = true }
 cortexkit-store-types = { workspace = true }
 subc-client-rs = { workspace = true }
+# The finished sentences for a "Verify it's you" that can't be asked. Already
+# linked through subc-client-rs.
+subc-control = { workspace = true }
 # The launch-nonce accessor HELLO reads through. subc-client-rs reads the same
 # cached accessor for its route opens, so both readers share one value; naming
 # the crate here makes the workspace's exact pin bind the version.
@@ -99,4 +102,3 @@ cortexkit-test-support = "=0.1.18"
 # harness reaches for it here.
 subc-daemon = { workspace = true }
 plexus-conformance = { path = "../plexus-conformance" }
-subc-control = { workspace = true }

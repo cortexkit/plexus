@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
+use subc_control::operator_prompt;
 use subc_protocol::manifest::is_display_safe_char;
 use subc_protocol::session::{OperatorConfirmReply, OperatorConfirmRequest};
 use subc_protocol::{ErrorBody, Frame, FrameType};
@@ -83,6 +84,19 @@ impl Refusal {
             reason: reason.to_string(),
         }
     }
+}
+
+/// Whether a refusal's message is one of the core's finished sentences. The
+/// admin client prints those without the code in front. A sentence this build
+/// doesn't know yet is printed with its code.
+pub fn is_finished_sentence(message: &str) -> bool {
+    [
+        operator_prompt::SETUP_REQUIRED_REFUSAL,
+        operator_prompt::ROOT_USER_REFUSAL,
+        operator_prompt::NO_PRESENCE_REFUSAL,
+        operator_prompt::NOWHERE_TO_ASK_REFUSAL,
+    ]
+    .contains(&message)
 }
 
 /// Whether this request can need confirmation, without consulting mutable state.
@@ -418,7 +432,12 @@ pub(crate) async fn confirm_with_timeout(
             } else {
                 "operator_confirmation_unavailable"
             },
-            reason: format!("{}: {}", error.code, error.message),
+            // The core's sentence tells the person what to do. `detail` itself is
+            // for programs and never goes into the message.
+            reason: operator_prompt::refusal_sentence_in(error.detail.as_ref()).map_or_else(
+                || format!("{}: {}", error.code, error.message),
+                str::to_owned,
+            ),
         }),
         _ => Err(Refusal::unavailable("unreadable Verify it's you refusal")),
     }

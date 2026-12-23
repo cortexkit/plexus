@@ -454,6 +454,13 @@ async fn oversized_summary_is_refused_locally_without_sending_or_applying() {
 }
 
 fn answer(frame: &Frame, response: Result<(), &str>) -> Frame {
+    answer_with(
+        frame,
+        response.map_err(|code| subc_protocol::ErrorBody::new(code, "fake peer reason")),
+    )
+}
+
+fn answer_with(frame: &Frame, response: Result<(), subc_protocol::ErrorBody>) -> Frame {
     let request: OperatorConfirmRequest = serde_json::from_slice(&frame.body).unwrap();
     assert!(
         operator_confirmation::valid_summary(&request.summary),
@@ -465,10 +472,7 @@ fn answer(frame: &Frame, response: Result<(), &str>) -> Frame {
             FrameType::Response,
             serde_json::to_vec(&OperatorConfirmReply::confirmed()).unwrap(),
         ),
-        Err(code) => (
-            FrameType::Error,
-            serde_json::to_vec(&subc_protocol::ErrorBody::new(code, "fake peer reason")).unwrap(),
-        ),
+        Err(error) => (FrameType::Error, serde_json::to_vec(&error).unwrap()),
     };
     Frame::build_with_version(
         frame.header.ver,
@@ -489,6 +493,16 @@ async fn ceremony_with_peer(case: &Case, decision: Result<(), &str>, expect_prom
 async fn ceremony_with_peer_edit(
     case: &Case,
     decision: Result<(), &str>,
+    expect_prompt: bool,
+    while_confirming: impl FnOnce(&OperatorConfirmRequest),
+) -> Value {
+    let reply = |frame: &Frame| answer(frame, decision);
+    ceremony_with_reply(case, reply, expect_prompt, while_confirming).await
+}
+
+async fn ceremony_with_reply(
+    case: &Case,
+    reply: impl Fn(&Frame) -> Frame,
     expect_prompt: bool,
     while_confirming: impl FnOnce(&OperatorConfirmRequest),
 ) -> Value {
@@ -555,7 +569,7 @@ async fn ceremony_with_peer_edit(
                 case.method
             );
             while_confirming(&request);
-            assert!(bindings.control_replies.complete(answer(&frame, decision)));
+            assert!(bindings.control_replies.complete(reply(&frame)));
             frame = recv_within(frames.recv(), crate::bounded::HANG_GUARD, "ceremony result").await;
         }
         assert_eq!(
@@ -603,6 +617,51 @@ async fn all_widening_ceremonies_refuse_without_confirmation() {
             let audit: (String, String) = db.query_row("SELECT decision, reason_code FROM audit_journal WHERE gate='operator_confirmation'", [], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
             assert_eq!(audit, ("deny".to_string(), code.to_string()));
         }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_known_refusal_reason_becomes_the_sentence_of_the_core() {
+    use subc_control::operator_prompt::SETUP_REQUIRED_REFUSAL;
+    let unavailable = "operator_confirmation_unavailable";
+    for (daemon_code, detail, code, message) in [
+        (
+            "operator_presence_unavailable",
+            Some(json!({"reason":"operator_prompt_setup_required"})),
+            unavailable,
+            SETUP_REQUIRED_REFUSAL,
+        ),
+        (
+            "operator_presence_unavailable",
+            Some(json!({"reason":"queue_full"})),
+            unavailable,
+            "operator_presence_unavailable: fake peer reason",
+        ),
+        (
+            "operator_presence_unavailable",
+            None,
+            unavailable,
+            "operator_presence_unavailable: fake peer reason",
+        ),
+        (
+            "operator_declined",
+            Some(json!({"reason":"backoff","retry_after_ms":1000})),
+            "operator_confirmation_declined",
+            "operator_declined: fake peer reason",
+        ),
+    ] {
+        let case = Case::new(manifest::ADMIN_GRANT_OP).with_preview().await;
+        let before = case.snapshot(false);
+        let mut error = subc_protocol::ErrorBody::new(daemon_code, "fake peer reason");
+        error.detail = detail;
+        let reply = |frame: &Frame| answer_with(frame, Err(error.clone()));
+        let response = ceremony_with_reply(&case, reply, true, |_| {}).await;
+        assert_eq!(
+            response["error"],
+            json!({"code":code,"message":message}),
+            "{response}"
+        );
+        assert_eq!(case.snapshot(false), before);
     }
 }
 
