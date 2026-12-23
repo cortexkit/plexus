@@ -1,0 +1,13 @@
+{
+  "reply": {
+    "ask_for_access": false,
+    "connection_id": "plugin-cortexkit__cloudflare"
+  },
+  "request": {
+    "method": "connections.ask_for_access.set",
+    "params": {
+      "connection_id": "plugin-cortexkit__cloudflare",
+      "on": false
+    }
+  }
+}

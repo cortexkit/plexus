@@ -33,6 +33,7 @@ use crate::mcp_payload::{
     collect_tool_pages, decode_tool_result, json_rpc_request, tool_result_from_response,
     tools_call_params, ToolPage, ToolPagesError,
 };
+use crate::scope_challenge::ScopeChallenge;
 use crate::transport::{
     BeforeSend, RejectedQuery, Retryability, TransmissionState, Transport, TransportRequest,
     TransportResponse,
@@ -971,8 +972,12 @@ impl McpRemoteTransport {
         } else {
             &[]
         };
+        let scope_challenge = (response.status().as_u16() == 403)
+            .then(|| ScopeChallenge::from_headers(response.headers()))
+            .flatten();
         let mut reply = decode_response(response, body.get("id"), responder, signals, mode)?;
         reply.sent_session = session_id.is_some();
+        reply.scope_challenge = scope_challenge;
         Ok(reply)
     }
 
@@ -1257,7 +1262,10 @@ impl Transport for McpRemoteTransport {
                     let mut response =
                         TransportResponse::vendor_error("mcp_tool_error").with_error_signal(signal);
                     response.rejected_query = rejected_query;
-                    return response;
+                    return match ScopeChallenge::from_tool_result(&result) {
+                        Some(challenge) => response.with_scope_challenge(challenge),
+                        None => response,
+                    };
                 }
                 // Delivered verbatim. This body previously passed through
                 // `redact_value`, which fingerprints any field whose NAME
@@ -1287,6 +1295,9 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
         },
         McpCallError::Signaled(signal, error) => {
             call_error_response(*error).with_error_signal(Some(signal))
+        }
+        McpCallError::NeedsScopes(challenge, error) => {
+            call_error_response(*error).with_scope_challenge(challenge)
         }
         McpCallError::BeforeCall(error) => {
             let mut response = call_error_response(*error);
@@ -1336,6 +1347,7 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
                 retry_after_ms: None,
                 error_signal: None,
                 rejected_query: None,
+                scope_challenge: None,
             },
             McpRemoteError::VendorStatus(status) if status >= 500 => {
                 TransportResponse::unknown_with_error(&format!("http_{status}"))
@@ -1463,6 +1475,9 @@ struct HttpReply {
     /// The request that drew this reply carried an `mcp-session-id`. Only
     /// then does a 404 mean the server has forgotten the session.
     sent_session: bool,
+    /// The permissions a 403 names as needed. Its headers are gone once the
+    /// body is read, so they are read first.
+    scope_challenge: Option<ScopeChallenge>,
 }
 
 enum AttemptError {
@@ -1473,6 +1488,8 @@ enum AttemptError {
 
 enum McpCallError {
     Signaled(crate::manifest::ErrorSignal, Box<McpCallError>),
+    /// The service refused because the sign-in lacks a permission it names.
+    NeedsScopes(ScopeChallenge, Box<McpCallError>),
     BeforeCall(Box<McpCallError>),
     Remote(McpRemoteError),
     Http(HttpAttemptFailure),
@@ -1485,7 +1502,7 @@ enum McpCallError {
 impl McpCallError {
     fn into_remote(self) -> McpRemoteError {
         match self {
-            Self::Signaled(_, error) => error.into_remote(),
+            Self::Signaled(_, error) | Self::NeedsScopes(_, error) => error.into_remote(),
             Self::BeforeCall(error) => error.into_remote(),
             Self::Remote(error) => error,
             Self::Http(HttpAttemptFailure::Timeout) => McpRemoteError::Timeout,
@@ -1563,6 +1580,7 @@ fn decode_response(
             body: Value::Null,
             session_id,
             sent_session: false,
+            scope_challenge: None,
         });
     }
     let headers = response.headers().clone();
@@ -1597,6 +1615,7 @@ fn decode_response(
             body,
             session_id,
             sent_session: false,
+            scope_challenge: None,
         });
     }
     let success = (200..300).contains(&status);
@@ -1624,6 +1643,7 @@ fn decode_response(
                     body: Value::Null,
                     session_id,
                     sent_session: false,
+                    scope_challenge: None,
                 });
             }
             return Err(AttemptError::Http(failure));
@@ -1682,6 +1702,7 @@ fn decode_response(
             body: parsed.unwrap_or(Value::Null),
             session_id,
             sent_session: false,
+            scope_challenge: None,
         });
     }
     let parsed = if content_type.contains("text/event-stream") {
@@ -1709,6 +1730,7 @@ fn decode_response(
         body,
         session_id,
         sent_session: false,
+        scope_challenge: None,
     })
 }
 
@@ -1899,14 +1921,27 @@ struct RpcResponse {
     mirrored: bool,
 }
 
-fn finish_rpc_reply(reply: HttpReply, state: &mut ConnectionEntry, before_call: bool) -> RpcResult {
+fn finish_rpc_reply(
+    mut reply: HttpReply,
+    state: &mut ConnectionEntry,
+    before_call: bool,
+) -> RpcResult {
     let signal = reply.error_signal;
+    // A throttle says when to come back; it is not the service's last word.
+    let scope_challenge = reply
+        .scope_challenge
+        .take()
+        .filter(|_| reply.retry_after.is_none());
     classify_reply(reply, state, before_call)
         .map(|value| (value, signal))
         .map_err(|error| {
             let error = McpCallError::Remote(error);
             let error = match signal {
                 Some(signal) => McpCallError::Signaled(signal, Box::new(error)),
+                None => error,
+            };
+            let error = match scope_challenge {
+                Some(challenge) => McpCallError::NeedsScopes(challenge, Box::new(error)),
                 None => error,
             };
             if before_call {
@@ -2107,6 +2142,7 @@ pub(crate) fn poisoned_lock_response() -> TransportResponse {
         retry_after_ms: None,
         error_signal: None,
         rejected_query: None,
+        scope_challenge: None,
     }
 }
 
@@ -2126,6 +2162,7 @@ fn local_error_response(error: McpRemoteError) -> TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
         },
     }
 }

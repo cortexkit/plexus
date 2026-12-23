@@ -44,6 +44,7 @@ pub(super) enum Method {
     SetTool,
     AddMcp,
     RemoveMcp,
+    SetAskForAccess,
 }
 
 impl Method {
@@ -58,6 +59,7 @@ impl Method {
             Self::SetTool => "connections.tools.set",
             Self::AddMcp => ADD_MCP,
             Self::RemoveMcp => REMOVE_MCP,
+            Self::SetAskForAccess => "connections.ask_for_access.set",
         }
     }
 
@@ -72,6 +74,7 @@ impl Method {
             Self::SetTool,
             Self::AddMcp,
             Self::RemoveMcp,
+            Self::SetAskForAccess,
         ]
         .into_iter()
         .find(|method| method.name() == name)
@@ -87,7 +90,8 @@ impl Method {
                 | Self::SetPolicy
                 | Self::ListTools
                 | Self::ApproveTools
-                | Self::SetTool => plugin_access::phone_has_production_proof(binding),
+                | Self::SetTool
+                | Self::SetAskForAccess => plugin_access::phone_has_production_proof(binding),
                 Self::AddMcp | Self::RemoveMcp => false,
             }
     }
@@ -252,6 +256,10 @@ impl Request {
             }
             Method::AddMcp => self.add_mcp_form(state, decode(envelope.params)?).await,
             Method::RemoveMcp => self.remove_mcp(state, decode(envelope.params)?).await,
+            Method::SetAskForAccess => {
+                self.set_ask_for_access(state, decode(envelope.params)?)
+                    .await
+            }
         }
     }
 
@@ -697,6 +705,29 @@ impl Request {
         .await
     }
 
+    /// Whether Fonsos may ask the person for more access at this service. It
+    /// gives nobody a right, so nobody has to verify that it's them.
+    async fn set_ask_for_access(
+        &self,
+        state: &ModuleState,
+        params: SetAskForAccess,
+    ) -> Result<Value, ErrorBody> {
+        self.write(state.store(), Method::SetAskForAccess, move |store, _| {
+            let SetAskForAccess { connection_id, on } = params;
+            let set = store
+                .set_ask_for_access(&connection_id, on, plexus_core::storage::now_ms())
+                .map_err(|error| store_failure(&error))?;
+            if set {
+                return Ok(json!({"connection_id": connection_id, "ask_for_access": on}));
+            }
+            operator_connection(store, &connection_id)?;
+            Err(invalid(
+                "this connection's sign-in can't get more access through a card",
+            ))
+        })
+        .await
+    }
+
     async fn list_audit(&self, state: &ModuleState, params: ListAudit) -> Result<Value, ErrorBody> {
         let rows = self
             .store_work(state.store(), move |store| {
@@ -934,6 +965,13 @@ fn reviewed_manifest(
 #[serde(deny_unknown_fields)]
 struct ListPolicies {
     connection_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetAskForAccess {
+    connection_id: String,
+    on: bool,
 }
 
 #[derive(Deserialize)]

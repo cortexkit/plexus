@@ -188,6 +188,9 @@ pub(super) fn spawn_background_tasks(
     let (manifest_shutdown, manifest_stop) = mpsc::channel::<()>(1);
     let manifest_task = manifest_binding::spawn(Arc::clone(&state), manifest_stop);
 
+    let (access_shutdown, access_stop) = mpsc::channel::<()>(1);
+    let access_task = more_access::spawn(Arc::clone(&state), access_stop);
+
     let (policy_shutdown, policy_stop) = mpsc::channel::<()>(1);
     let policy_task = agent_policy::spawn(Arc::clone(&state), policy_stop, policy_wakes);
 
@@ -208,6 +211,7 @@ pub(super) fn spawn_background_tasks(
             plugin_uses_shutdown,
             plugin_offers_shutdown,
             manifest_shutdown,
+            access_shutdown,
             policy_shutdown,
             bot_package_shutdown,
         ],
@@ -228,6 +232,7 @@ pub(super) fn spawn_background_tasks(
                 BUS_SHUTDOWN_GRACE,
             ),
             ("manifest binding", manifest_task, TASK_SHUTDOWN_GRACE),
+            ("access requests", access_task, BUS_SHUTDOWN_GRACE),
             ("agent policy watch", policy_task, TASK_SHUTDOWN_GRACE),
             ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),
         ],

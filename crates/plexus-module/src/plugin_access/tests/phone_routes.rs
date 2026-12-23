@@ -286,6 +286,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::app_ops::Method::ListTools.name(),
         crate::app_ops::Method::ApproveTools.name(),
         crate::app_ops::Method::SetTool.name(),
+        crate::app_ops::Method::SetAskForAccess.name(),
     ];
     approved.sort_unstable();
     assert_eq!(declared_phone, approved);
@@ -311,6 +312,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::app_ops::Method::SetTool,
         crate::app_ops::Method::AddMcp,
         crate::app_ops::Method::RemoveMcp,
+        crate::app_ops::Method::SetAskForAccess,
     ];
     let mut admitted_by_case: Vec<(String, Vec<&str>)> = Vec::new();
     for case in ["phone_production", "phone_no_proof"] {

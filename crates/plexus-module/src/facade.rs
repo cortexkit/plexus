@@ -1252,7 +1252,7 @@ fn facade_tool_reply_inner(
                     Err(_) => return denial_response(&plexus_core::Denial::StoreFailure),
                 }
                 if flow_plugin_call {
-                    return flow_plugin::dispatch(engine, request, &budget);
+                    return flow_plugin::dispatch(state, plugin_tool, engine, request, &budget);
                 }
                 let result = if name == manifest::INVOKE_TOOL {
                     engine.invoke_held_with_usage(
@@ -1270,7 +1270,10 @@ fn facade_tool_reply_inner(
                     result => (result, None),
                 };
                 let reply = match result {
-                    Ok(outcome) => dispatch_response(outcome),
+                    Ok(outcome) => {
+                        let agent = route_scope.as_ref().and_then(CallScope::plugin_run_agent);
+                        plugin_outcome(state, plugin_tool, agent, outcome)
+                    }
                     Err(plexus_core::Denial::PluginToolUnavailable) if plugin_tool.is_none() => {
                         plugin_mode_refusal()
                     }
@@ -1430,6 +1433,24 @@ fn facade_tool_reply_inner(
     };
     drop(search_start);
     Ok(response)
+}
+
+/// The reply for a dispatched call. A plugin's service can refuse because the
+/// sign-in lacks a permission; that refusal says what is missing.
+pub(super) fn plugin_outcome(
+    state: &ModuleState,
+    plugin_tool: Option<&tool_provider::PluginTool>,
+    agent: Option<&str>,
+    mut outcome: plexus_core::governance::DispatchOutcome,
+) -> Value {
+    let challenge = outcome.scope_challenge.take();
+    let reply = dispatch_response(outcome);
+    match (plugin_tool, challenge) {
+        (Some(tool), Some(challenge)) => {
+            more_access::refused(state, tool, agent, &challenge, reply)
+        }
+        _ => reply,
+    }
 }
 
 pub(super) struct FacadeArguments<'a> {

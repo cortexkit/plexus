@@ -1,0 +1,412 @@
+use super::*;
+use crate::storage::catalog_plugins::{AddedMcpManifest, InstallPicks, McpAuth};
+use crate::storage::plexus_store_descriptor;
+use crate::test_scratch::{open_store, Scratch};
+
+const ID: &str = "plugin-added__cloudflare";
+const SIGN_IN: &str = "oauth:mcp:mcp.example.test";
+const RESOURCE: &str = "https://mcp.example.test/mcp";
+const DAY: i64 = DECLINED_FOR_MS;
+
+fn set(scopes: &[&str]) -> Names {
+    scopes.iter().map(|scope| (*scope).to_owned()).collect()
+}
+
+fn store(name: &str) -> (Scratch, PlexusStore) {
+    let scratch = Scratch::database(name);
+    let store = open_store(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap();
+    store
+        .add_mcp(
+            AddedMcpManifest::new("Cloudflare", RESOURCE, McpAuth::Oauth).unwrap(),
+            None,
+            InstallPicks {
+                review_id: "access-test".into(),
+                agent_ids: ["ada", "bob"].map(String::from).into(),
+            },
+            |_| Some("plugin:local.cloudflare/v1".into()),
+        )
+        .unwrap();
+    bind(&store, SIGN_IN);
+    (scratch, store)
+}
+
+fn bind(store: &PlexusStore, credential: &str) {
+    let install = store.catalog_plugin_installs().unwrap().remove(0);
+    assert!(store
+        .set_catalog_plugin_credential(&install, Some(credential))
+        .unwrap());
+}
+
+fn ask(store: &PlexusStore, agent: &str, missing: &[&str], now: i64) -> AccessAnswer {
+    let missing = set(missing);
+    let challenged = &missing | &set(&["account:read"]);
+    store
+        .ask_for_access(
+            &AccessAsk {
+                connection_id: ID,
+                credential_id: SIGN_IN,
+                resource: RESOURCE,
+                signed_in_at_ms: Some(10),
+                missing: &missing,
+                challenged: &challenged,
+                agent_id: agent,
+                grant_instance: "instance",
+                tool: "Execute",
+            },
+            true,
+            now,
+        )
+        .unwrap()
+}
+
+fn open(store: &PlexusStore) -> Option<AccessRequest> {
+    let mut requests = store.access_requests().unwrap();
+    assert!(requests.len() <= 1);
+    requests.pop()
+}
+
+fn file(store: &PlexusStore, card: &str) -> AccessRequest {
+    let request = open(store).unwrap();
+    store.access_card_sent(&request, card, 1).unwrap();
+    open(store).unwrap()
+}
+
+fn closings(store: &PlexusStore) -> Vec<(String, Option<String>)> {
+    let rows = store.access_card_closings().unwrap();
+    rows.into_iter()
+        .map(|row| (row.card_id, row.reason))
+        .collect()
+}
+
+fn notices(store: &PlexusStore) -> Vec<(String, bool, Names)> {
+    let rows = store.access_notices(1).unwrap();
+    rows.into_iter()
+        .map(|row| (row.agent_id, row.added, row.permissions))
+        .collect()
+}
+
+#[test]
+fn a_second_permission_or_fonso_extends_the_one_request() {
+    let (_scratch, store) = store("access-extend");
+    assert_eq!(ask(&store, "ada", &["a:write"], 1), AccessAnswer::Asked);
+    let first = file(&store, "el_1");
+    assert_eq!((first.revision, first.sent_revision), (1, 1));
+    assert_eq!(first.service, "Cloudflare");
+    // The same call again says nothing new.
+    assert_eq!(ask(&store, "ada", &["a:write"], 2), AccessAnswer::Asked);
+    assert_eq!(open(&store).unwrap(), first);
+
+    assert_eq!(ask(&store, "bob", &["b:write"], 3), AccessAnswer::Asked);
+    let both = open(&store).unwrap();
+    assert_eq!(both.request_id, first.request_id);
+    assert_eq!(both.card_id.as_deref(), Some("el_1"));
+    assert_eq!((both.revision, both.sent_revision), (2, 1));
+    assert_eq!(both.missing, set(&["a:write", "b:write"]));
+    assert_eq!(
+        both.challenged,
+        set(&["a:write", "account:read", "b:write"])
+    );
+    let askers: Vec<_> = both
+        .askers
+        .iter()
+        .map(|asker| (asker.agent_id.as_str(), asker.permissions.clone()))
+        .collect();
+    assert_eq!(
+        askers,
+        [("ada", set(&["a:write"])), ("bob", set(&["b:write"]))]
+    );
+}
+
+#[test]
+fn a_request_never_grows_past_what_one_sign_in_can_ask_for() {
+    let (_scratch, store) = store("access-bounds");
+    let many = |prefix: &str, count: usize| -> Vec<String> {
+        (0..count).map(|n| format!("{prefix}{n}")).collect()
+    };
+    let ask_many = |names: &[String]| {
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        assert_eq!(ask(&store, "ada", &names, 1), AccessAnswer::Asked);
+        open(&store).unwrap()
+    };
+    ask_many(&many("a", 511));
+    // With the permission it already has, that would be 513.
+    let request = ask_many(&many("b", 1));
+    assert_eq!(request.missing.len(), 512);
+    assert_eq!(request.challenged, request.missing);
+    let request = ask_many(&many("c", 1));
+    assert_eq!(request.missing, set(&["c0"]));
+    assert_eq!(request.challenged, set(&["account:read", "c0"]));
+}
+
+#[test]
+fn not_now_holds_for_a_day_and_only_for_what_the_card_named() {
+    let (_scratch, store) = store("access-not-now");
+    ask(&store, "ada", &["a", "b"], 1);
+    let request = file(&store, "el_1");
+    // Bob's permission is still on its way to the card when the person answers.
+    ask(&store, "bob", &["c"], 2);
+    store
+        .access_declined(&request.request_id, false, 100)
+        .unwrap();
+    assert_eq!(open(&store), None);
+    assert_eq!(closings(&store), [], "the person closed the card");
+    assert_eq!(
+        notices(&store),
+        [
+            ("ada".into(), false, set(&["a", "b"])),
+            ("bob".into(), false, set(&["c"]))
+        ]
+    );
+    assert_eq!(
+        ask(&store, "bob", &["b"], 100 + DAY - 1),
+        AccessAnswer::Declined
+    );
+    assert_eq!(
+        ask(&store, "bob", &["c"], 100 + DAY - 1),
+        AccessAnswer::Asked
+    );
+    // A declined permission doesn't get onto another one's card by itself.
+    assert_eq!(
+        ask(&store, "ada", &["a"], 100 + DAY - 1),
+        AccessAnswer::Declined
+    );
+    assert_eq!(ask(&store, "ada", &["a"], 100 + DAY), AccessAnswer::Asked);
+}
+
+#[test]
+fn dont_ask_again_holds_until_the_switch_is_on() {
+    let (_scratch, store) = store("access-off");
+    ask(&store, "ada", &["a"], 1);
+    let request = file(&store, "el_1");
+    store.access_declined(&request.request_id, true, 2).unwrap();
+    assert_eq!(notices(&store), [("ada".into(), false, set(&["a"]))]);
+    assert_eq!(closings(&store), []);
+    assert_eq!(ask(&store, "bob", &["z"], 3 + DAY), AccessAnswer::Off);
+    assert!(store.set_ask_for_access(ID, true, 4).unwrap());
+    assert_eq!(ask(&store, "ada", &["a"], 5), AccessAnswer::Asked);
+    // Off on the plugin's page ends the request that is open there.
+    file(&store, "el_2");
+    assert!(store.set_ask_for_access(ID, false, 6).unwrap());
+    assert_eq!(open(&store), None);
+    assert_eq!(closings(&store), [("el_2".into(), None)]);
+    // On again ends an earlier "Not now", too.
+    store.set_ask_for_access(ID, true, 7).unwrap();
+    ask(&store, "ada", &["a"], 8);
+    let request = file(&store, "el_3");
+    store
+        .access_declined(&request.request_id, false, 9)
+        .unwrap();
+    assert_eq!(ask(&store, "ada", &["a"], 10), AccessAnswer::Declined);
+    store.set_ask_for_access(ID, true, 11).unwrap();
+    assert_eq!(ask(&store, "ada", &["a"], 12), AccessAnswer::Asked);
+    assert!(!store
+        .set_ask_for_access("plugin-unknown", true, 13)
+        .unwrap());
+}
+
+#[test]
+fn a_new_sign_in_ends_the_request_only_with_everything_in_it() {
+    let (_scratch, store) = store("access-sign-in");
+    ask(&store, "ada", &["a", "b"], 1);
+    let request = file(&store, "el_1");
+    let seen = |at, scopes: Option<&Names>| {
+        store
+            .access_signed_in(&request.request_id, at, scopes, 50)
+            .unwrap();
+        open(&store)
+    };
+    // The sign-in the service refused is no new one.
+    assert_eq!(seen(10, Some(&set(&["a", "b"]))), Some(request.clone()));
+    let partly = seen(11, Some(&set(&["a", "account:read"]))).unwrap();
+    assert_eq!(partly.missing, set(&["b"]));
+    assert!(partly.signed_in_without);
+    assert_eq!(
+        (partly.revision, partly.card_id.as_deref()),
+        (2, Some("el_1"))
+    );
+    assert_eq!(notices(&store), []);
+    assert_eq!(seen(12, Some(&set(&["a", "b"]))), None);
+    assert_eq!(
+        closings(&store),
+        [("el_1".into(), Some("access_added".into()))]
+    );
+    assert_eq!(notices(&store), [("ada".into(), true, set(&["a", "b"]))]);
+    // The next refusal is another request.
+    ask(&store, "ada", &["c"], 60);
+    assert_ne!(open(&store).unwrap().request_id, request.request_id);
+}
+
+#[test]
+fn an_answer_that_came_before_the_closing_counts() {
+    let (_scratch, store) = store("access-race");
+    ask(&store, "ada", &["a"], 1);
+    let request = file(&store, "el_1");
+    store
+        .access_signed_in(&request.request_id, 11, None, 2)
+        .unwrap();
+    let closing = store.access_card_closings().unwrap().remove(0);
+    store.access_card_closed(&closing, true, 3).unwrap();
+    assert_eq!(closings(&store), []);
+    assert_eq!(ask(&store, "ada", &["a"], 4), AccessAnswer::Off);
+}
+
+#[test]
+fn the_card_outlives_its_connection_until_it_is_closed() {
+    for revoke in [false, true] {
+        let (_scratch, store) = store("access-deleted");
+        ask(&store, "ada", &["a"], 1);
+        file(&store, "el_1");
+        if revoke {
+            store.revoke_connection(OWNER, ID).unwrap();
+        } else {
+            let target = store.added_mcp_target(ID).unwrap().unwrap();
+            store.remove_mcp(&target, "test").unwrap().unwrap();
+        }
+        assert_eq!(open(&store), None, "revoke {revoke}");
+        assert_eq!(closings(&store), [("el_1".into(), None)]);
+        assert_eq!(notices(&store), []);
+        assert_eq!(ask(&store, "ada", &["a"], 2), AccessAnswer::Unavailable);
+    }
+}
+
+#[test]
+fn a_card_filed_after_its_request_ended_is_closed() {
+    let (_scratch, store) = store("access-late-card");
+    ask(&store, "ada", &["a"], 1);
+    let request = open(&store).unwrap();
+    store.access_sign_in_gone(&request.request_id, 2).unwrap();
+    assert_eq!(closings(&store), [], "nothing was filed yet");
+    store.access_card_sent(&request, "el_1", 3).unwrap();
+    assert_eq!(closings(&store), [("el_1".into(), None)]);
+}
+
+#[test]
+fn another_account_starts_the_comparison_anew() {
+    let (_scratch, store) = store("access-account");
+    ask(&store, "ada", &["a"], 1);
+    file(&store, "el_1");
+    let (missing, challenged) = (set(&["b"]), set(&["b", "c"]));
+    let other = AccessAsk {
+        connection_id: ID,
+        credential_id: "oauth:mcp:work",
+        resource: RESOURCE,
+        signed_in_at_ms: None,
+        missing: &missing,
+        challenged: &challenged,
+        agent_id: "ada",
+        grant_instance: "instance",
+        tool: "Execute",
+    };
+    assert_eq!(
+        store.ask_for_access(&other, true, 2).unwrap(),
+        AccessAnswer::Asked
+    );
+    let request = open(&store).unwrap();
+    assert_eq!(request.missing, missing);
+    assert_eq!(request.challenged, challenged);
+    assert_eq!(request.credential_id, "oauth:mcp:work");
+    assert_eq!(request.card_id.as_deref(), Some("el_1"));
+}
+
+#[test]
+fn nothing_is_stored_while_no_card_can_be_shown() {
+    let (_scratch, store) = store("access-unavailable");
+    let missing = set(&["a"]);
+    let ask = AccessAsk {
+        connection_id: ID,
+        credential_id: SIGN_IN,
+        resource: RESOURCE,
+        signed_in_at_ms: None,
+        missing: &missing,
+        challenged: &missing,
+        agent_id: "ada",
+        grant_instance: "instance",
+        tool: "Execute",
+    };
+    let answer = |can_file| store.ask_for_access(&ask, can_file, 1).unwrap();
+    assert_eq!(answer(false), AccessAnswer::Unavailable);
+    assert_eq!(open(&store), None);
+    assert_eq!(answer(true), AccessAnswer::Asked);
+    file(&store, "el_1");
+    // Approvals already has the card; that it restarts now changes nothing.
+    assert_eq!(answer(false), AccessAnswer::Asked);
+}
+
+#[test]
+fn the_overview_shows_the_switch_and_the_open_card() {
+    let (_scratch, store) = store("access-overview");
+    let row = || {
+        let overview = serde_json::to_value(store.connections_overview(1, false).unwrap()).unwrap();
+        overview["connections"][0].clone()
+    };
+    let generation = || store.subscribe_connections_overview().borrow().structure;
+    assert_eq!(row()["ask_for_access"], true);
+    assert_eq!(row().get("needs_access"), None);
+    ask(&store, "ada", &["a"], 7);
+    assert_eq!(row().get("needs_access"), None, "the card isn't filed yet");
+    let before = generation();
+    file(&store, "el_1");
+    assert_ne!(generation(), before);
+    assert_eq!(
+        row()["needs_access"],
+        serde_json::json!({"scopes":["a"],"card_id":"el_1","asked_at_ms":7})
+    );
+    let before = generation();
+    store.set_ask_for_access(ID, false, 8).unwrap();
+    assert_ne!(generation(), before);
+    assert_eq!(row()["ask_for_access"], false);
+    assert_eq!(row().get("needs_access"), None);
+}
+
+#[test]
+fn a_notice_nobody_can_take_ends_after_a_week() {
+    let (_scratch, store) = store("access-notice");
+    ask(&store, "ada", &["a"], 1);
+    let request = file(&store, "el_1");
+    store
+        .access_declined(&request.request_id, false, 100)
+        .unwrap();
+    let notice = store.access_notices(99 + 7 * DAY).unwrap().remove(0);
+    assert_eq!(notice.package, "@local/plugin-cloudflare");
+    assert_eq!(notice.request_id, request.request_id);
+    assert_eq!(store.access_notices(100 + 7 * DAY).unwrap(), []);
+    store.access_notice_done(&notice, 101).unwrap();
+    assert_eq!(store.access_notices(101).unwrap(), []);
+}
+
+/// The step adds its tables beside existing connections, and an import carries
+/// an open request with everything that hangs on it.
+#[test]
+fn migration_102_starts_empty_and_an_import_keeps_the_open_request() {
+    use crate::storage::MIGRATIONS;
+    let scratch = Scratch::database("access-migration");
+    let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
+    let inner = cortexkit_store::open_sqlite(&descriptor).unwrap();
+    let boundary = MIGRATIONS.iter().position(|m| m.version == 102).unwrap();
+    inner.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
+    inner
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(
+                "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+                 VALUES ('direct','c','a','active',1,2)",
+            )
+        })
+        .unwrap();
+    let migrated = inner.migrate("plexus", &MIGRATIONS[..=boundary]).unwrap();
+    assert_eq!(migrated.applied, 1);
+    drop(inner);
+    assert_eq!(
+        open_store(&descriptor).unwrap().access_requests().unwrap(),
+        []
+    );
+
+    let (source, store) = store("access-import-source");
+    ask(&store, "ada", &["a"], 1);
+    let request = file(&store, "el_1");
+    drop(store);
+    let target = Scratch::directory("access-import-target");
+    let target = target.path().join("store.db");
+    crate::import_store::import_store(source.path(), &target).unwrap();
+    let imported = open_store(&plexus_store_descriptor(target.to_str().unwrap())).unwrap();
+    assert_eq!(open(&imported), Some(request));
+}

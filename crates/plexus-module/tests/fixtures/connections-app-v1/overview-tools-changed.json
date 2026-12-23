@@ -4,6 +4,7 @@
     {
       "account": "demo",
       "app_key": "ck__demo_mcp",
+      "ask_for_access": true,
       "connection_id": "plugin-ck__demo_mcp",
       "credential": "oauth:mcp:demo",
       "enabled_for": 0,
@@ -24,6 +25,6 @@
       "url": "https://mcp.example.test/mcp"
     }
   ],
-  "digest": "sha256:cb7faee66c5ed36f99c4df5185107762698c6435d752e061166e56ee5482f67a",
+  "digest": "sha256:371bb2d4f9de601a24cc97f4a1396ec6d7d0c08eb94916aa257894de4e2ce7be",
   "search": []
 }

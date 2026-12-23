@@ -143,6 +143,52 @@ impl Rig {
     }
 }
 
+/// One app's route to a module's state, for tests that need the apps' view of
+/// something else.
+pub(crate) struct AppRoute {
+    state: Arc<ModuleState>,
+    routes: Arc<RouteBindings>,
+}
+
+impl AppRoute {
+    pub(crate) async fn desktop(state: &Arc<ModuleState>) -> Self {
+        Self::bound(state, local_bind(Some("alfonso-desktop"))).await
+    }
+
+    /// A phone, with or without the proof of a production build.
+    pub(crate) async fn phone(state: &Arc<ModuleState>, proven: bool) -> Self {
+        let proof = proven.then_some(subc_protocol::BUILD_CLASS_PRODUCTION);
+        Self::bound(state, phone_bind(proof)).await
+    }
+
+    async fn bound(state: &Arc<ModuleState>, bind: Value) -> Self {
+        let route = Self {
+            state: state.clone(),
+            routes: Arc::new(RouteBindings::new()),
+        };
+        let (kind, reply) = route.send(0, 0, bind).await;
+        assert_eq!(kind, FrameType::Response, "{reply}");
+        route
+    }
+
+    async fn send(&self, channel: u16, epoch: u32, body: Value) -> (FrameType, Value) {
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let flags = wire::control_flags();
+        let frame = Frame::build(FrameType::Request, flags, channel, epoch, 1, bytes).unwrap();
+        let (writer, mut replies) = mpsc::channel(1);
+        assert!(handle_frame(frame, &writer, &self.state, &self.routes)
+            .await
+            .unwrap());
+        let reply = bounded::recv_within(replies.recv(), bounded::HANG_GUARD, "app reply").await;
+        (reply.header.ty, self::body(&reply))
+    }
+
+    pub(crate) async fn call(&self, method: &str, params: Value) -> (FrameType, Value) {
+        self.send(17, 3, json!({"method":method,"params":params}))
+            .await
+    }
+}
+
 fn local_bind(app: Option<&str>) -> Value {
     let mut bind = serde_json::to_value(ModuleControlRequest::RouteBind {
         route_channel: 17,

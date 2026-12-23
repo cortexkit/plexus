@@ -143,6 +143,15 @@ const TABLES: &[&str] = &[
     "federated_processed_cards",
     // An imported store must not accept a lease generation the source rejected.
     "connector_home_generation",
+    // Open requests for more access at a service, the person's answers to them,
+    // and what is still to be said to Approvals and the Fonsos. Without them the
+    // card already filed would stay open and nothing would react to it.
+    "access_requests",
+    "access_request_askers",
+    "access_asks_off",
+    "access_declines",
+    "access_card_closings",
+    "access_notices",
     // Install the ordinary rows first, before restoring their write fences.
     // The writer cutover must keep move replies, freezes and tombstones.
     "agent_moves",
@@ -636,6 +645,10 @@ fn identity(table: &str, row: &Record) -> String {
         "elicitation_answers_cursor" => vec![],
         "federated_rows" | "federated_card_records" => vec!["id"],
         "federated_processed_cards" => vec!["card_ref"],
+        "access_requests" | "access_asks_off" => vec!["principal", "connection_id"],
+        "access_request_askers" | "access_notices" => vec!["request_id", "agent_id"],
+        "access_declines" => vec!["principal", "connection_id", "scope"],
+        "access_card_closings" => vec!["card_id"],
         _ => vec!["subscription_id"],
     };
     format!(
@@ -751,6 +764,8 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
     } else if table == "github_key_connections" {
         // Kept after the person deletes the connection, so that the key doesn't
         // make it again.
+    } else if table == "access_card_closings" {
+        // Kept until its card is closed, also after the connection is deleted.
     } else if table == "catalog_plugin_installs" {
         // Keep the installed pin even if the operator deleted its connection.
         // Replaying the same pin must not recreate a deleted connection.

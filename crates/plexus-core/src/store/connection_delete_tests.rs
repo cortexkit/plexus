@@ -16,8 +16,8 @@ use crate::test_scratch::Scratch;
 /// refuses, the handle's repository bindings, `github_manifest_binding`
 /// proposals and `github_attested_probe` retry deadlines, and the stored
 /// search-key, built-in and GitHub key connection records that must outlive a
-/// deleted connection.
-const KEPT_OR_REFUSED: [&str; 11] = [
+/// deleted connection, and the cards still to be closed after one is deleted.
+const KEPT_OR_REFUSED: [&str; 12] = [
     "connections",
     "audit_journal",
     "grant_revocations",
@@ -29,6 +29,7 @@ const KEPT_OR_REFUSED: [&str; 11] = [
     "built_in_connections",
     "github_key_connections",
     "catalog_plugin_installs",
+    "access_card_closings",
 ];
 
 // These tables use ON DELETE CASCADE with the store's foreign-key enforcement,
@@ -38,6 +39,14 @@ const CASCADED_KEYED_TABLES: &[(&str, &str)] = &[
         "connection_tool_choices",
         "principal = ?1 AND connection_id = ?2",
     ),
+    ("access_requests", "principal = ?1 AND connection_id = ?2"),
+    (
+        "access_request_askers",
+        "request_id IN (SELECT request_id FROM access_requests
+                        WHERE principal = ?1 AND connection_id = ?2)",
+    ),
+    ("access_asks_off", "principal = ?1 AND connection_id = ?2"),
+    ("access_declines", "principal = ?1 AND connection_id = ?2"),
     (
         "connection_tool_changes",
         "principal = ?1 AND connection_id = ?2",

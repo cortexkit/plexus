@@ -4,6 +4,7 @@
     {
       "account": "team-a",
       "app_key": "ck__mcp_team_a",
+      "ask_for_access": true,
       "connection_id": "plugin-ck__mcp_team_a",
       "credential": "oauth:mcp:team-a",
       "enabled_for": 0,
@@ -25,6 +26,6 @@
       "url": "https://Mcp.example.com/team-b"
     }
   ],
-  "digest": "sha256:cd2471d0e2f51176966c18de6072ca1402c24598fe0b8e926e54af56d649cc25",
+  "digest": "sha256:58c9eb4d081e47a4ec845fb8f9568c3bdf14c1425fbb0cc35ead0b4a3e281237",
   "search": []
 }

@@ -218,6 +218,7 @@ impl Reconcile {
         }
         self.ambiguous = ambiguous;
         if granted {
+            crate::more_access::sign_ins_listed(state, &reply);
             Ok(())
         } else {
             Err(NOT_GRANTED)

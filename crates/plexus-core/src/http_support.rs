@@ -641,6 +641,7 @@ pub(crate) fn throttle_refusal(transport: &str, remaining: Duration) -> Transpor
         retry_after_ms: Some(duration_ms(remaining)),
         error_signal: None,
         rejected_query: None,
+        scope_challenge: None,
     }
 }
 
@@ -697,6 +698,7 @@ pub(crate) fn throttled_response(transport: &str, delay: Duration) -> TransportR
         retry_after_ms: Some(duration_ms(delay)),
         error_signal: None,
         rejected_query: None,
+        scope_challenge: None,
     }
 }
 

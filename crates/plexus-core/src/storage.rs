@@ -249,6 +249,8 @@ mod exact_argument_tests;
 #[path = "store/counted_store_tests.rs"]
 mod counted_store;
 
+#[path = "store/access_requests.rs"]
+pub mod access_requests;
 #[path = "store/connections_overview.rs"]
 mod connections_overview;
 #[path = "store/queued_store.rs"]

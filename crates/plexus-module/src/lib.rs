@@ -135,6 +135,7 @@ mod built_in_connections;
 mod github_key_auto;
 mod label_admin;
 mod manifest_binding;
+mod more_access;
 mod tool_provider;
 mod web_search_auto;
 mod web_search_health;

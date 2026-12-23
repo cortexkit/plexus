@@ -1,0 +1,570 @@
+{
+  "apps": {
+    "local_desktop": {
+      "get": {
+        "method": "consent.get",
+        "params": {
+          "elicitationId": "el_1"
+        },
+        "reply": {
+          "result": {
+            "createdAtMs": 10000,
+            "dedupKey": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+            "default": "not_now",
+            "elicitationId": "el_1",
+            "facts": [
+              {
+                "label": "Missing",
+                "value": "workers:write"
+              },
+              {
+                "label": "Counts for",
+                "value": "Every Fonso that may use Cloudflare"
+              }
+            ],
+            "kind": "consent",
+            "lateExecution": "notify_only",
+            "materialDamage": false,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "decline",
+                "id": "not_now",
+                "label": "Not now"
+              },
+              {
+                "detail": "Fonsos then see only the tools that this sign-in allows.",
+                "effect": "decline",
+                "id": "dont_ask",
+                "label": "Don't ask again"
+              }
+            ],
+            "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "service.sign_in"
+            },
+            "signIn": {
+              "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+              "label": "Add access…",
+              "provider": "mcp",
+              "resource": "https://mcp.cloudflare.com/mcp",
+              "scopes": [
+                "account:read",
+                "user:read",
+                "workers:read",
+                "workers:write"
+              ]
+            },
+            "state": "pending",
+            "subject": {
+              "label": "Service Connections"
+            },
+            "target": {
+              "kind": "service",
+              "label": "Cloudflare"
+            },
+            "title": "Cloudflare needs more access",
+            "urgency": "normal"
+          }
+        },
+        "route": "local_desktop"
+      },
+      "list": {
+        "method": "consent.list_pending",
+        "params": {},
+        "reply": {
+          "result": {
+            "records": [
+              {
+                "createdAtMs": 10000,
+                "dedupKey": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+                "default": "not_now",
+                "elicitationId": "el_1",
+                "facts": [
+                  {
+                    "label": "Missing",
+                    "value": "workers:write"
+                  },
+                  {
+                    "label": "Counts for",
+                    "value": "Every Fonso that may use Cloudflare"
+                  }
+                ],
+                "kind": "consent",
+                "lateExecution": "notify_only",
+                "materialDamage": false,
+                "onExpiry": "deny",
+                "options": [
+                  {
+                    "effect": "decline",
+                    "id": "not_now",
+                    "label": "Not now"
+                  },
+                  {
+                    "detail": "Fonsos then see only the tools that this sign-in allows.",
+                    "effect": "decline",
+                    "id": "dont_ask",
+                    "label": "Don't ask again"
+                  }
+                ],
+                "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+                "requesterLabel": "reserved:plexus",
+                "requesterName": "Service Connections",
+                "scope": {
+                  "operation": "service.sign_in"
+                },
+                "signIn": {
+                  "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+                  "label": "Add access…",
+                  "provider": "mcp",
+                  "resource": "https://mcp.cloudflare.com/mcp",
+                  "scopes": [
+                    "account:read",
+                    "user:read",
+                    "workers:read",
+                    "workers:write"
+                  ]
+                },
+                "state": "pending",
+                "subject": {
+                  "label": "Service Connections"
+                },
+                "target": {
+                  "kind": "service",
+                  "label": "Cloudflare"
+                },
+                "title": "Cloudflare needs more access",
+                "urgency": "normal"
+              }
+            ],
+            "revision": "pending-v1:1:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+          }
+        },
+        "route": "local_desktop"
+      }
+    },
+    "paired_desktop": {
+      "get": {
+        "method": "consent.get",
+        "params": {
+          "elicitationId": "el_1"
+        },
+        "reply": {
+          "result": {
+            "createdAtMs": 10000,
+            "dedupKey": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+            "default": "not_now",
+            "elicitationId": "el_1",
+            "facts": [
+              {
+                "label": "Missing",
+                "value": "workers:write"
+              },
+              {
+                "label": "Counts for",
+                "value": "Every Fonso that may use Cloudflare"
+              }
+            ],
+            "kind": "consent",
+            "lateExecution": "notify_only",
+            "materialDamage": false,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "decline",
+                "id": "not_now",
+                "label": "Not now"
+              },
+              {
+                "detail": "Fonsos then see only the tools that this sign-in allows.",
+                "effect": "decline",
+                "id": "dont_ask",
+                "label": "Don't ask again"
+              }
+            ],
+            "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "service.sign_in"
+            },
+            "signIn": {
+              "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+              "label": "Add access…",
+              "provider": "mcp",
+              "resource": "https://mcp.cloudflare.com/mcp",
+              "scopes": [
+                "account:read",
+                "user:read",
+                "workers:read",
+                "workers:write"
+              ]
+            },
+            "state": "pending",
+            "subject": {
+              "label": "Service Connections"
+            },
+            "target": {
+              "kind": "service",
+              "label": "Cloudflare"
+            },
+            "title": "Cloudflare needs more access",
+            "urgency": "normal"
+          }
+        },
+        "route": "paired_desktop"
+      },
+      "list": {
+        "method": "consent.list_pending",
+        "params": {},
+        "reply": {
+          "result": {
+            "records": [
+              {
+                "createdAtMs": 10000,
+                "dedupKey": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+                "default": "not_now",
+                "elicitationId": "el_1",
+                "facts": [
+                  {
+                    "label": "Missing",
+                    "value": "workers:write"
+                  },
+                  {
+                    "label": "Counts for",
+                    "value": "Every Fonso that may use Cloudflare"
+                  }
+                ],
+                "kind": "consent",
+                "lateExecution": "notify_only",
+                "materialDamage": false,
+                "onExpiry": "deny",
+                "options": [
+                  {
+                    "effect": "decline",
+                    "id": "not_now",
+                    "label": "Not now"
+                  },
+                  {
+                    "detail": "Fonsos then see only the tools that this sign-in allows.",
+                    "effect": "decline",
+                    "id": "dont_ask",
+                    "label": "Don't ask again"
+                  }
+                ],
+                "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+                "requesterLabel": "reserved:plexus",
+                "requesterName": "Service Connections",
+                "scope": {
+                  "operation": "service.sign_in"
+                },
+                "signIn": {
+                  "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+                  "label": "Add access…",
+                  "provider": "mcp",
+                  "resource": "https://mcp.cloudflare.com/mcp",
+                  "scopes": [
+                    "account:read",
+                    "user:read",
+                    "workers:read",
+                    "workers:write"
+                  ]
+                },
+                "state": "pending",
+                "subject": {
+                  "label": "Service Connections"
+                },
+                "target": {
+                  "kind": "service",
+                  "label": "Cloudflare"
+                },
+                "title": "Cloudflare needs more access",
+                "urgency": "normal"
+              }
+            ],
+            "revision": "pending-v1:1:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+          }
+        },
+        "route": "paired_desktop"
+      }
+    },
+    "phone": {
+      "get": {
+        "method": "consent.get",
+        "params": {
+          "elicitationId": "el_1"
+        },
+        "reply": {
+          "result": {
+            "createdAtMs": 10000,
+            "dedupKey": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+            "default": "not_now",
+            "elicitationId": "el_1",
+            "facts": [
+              {
+                "label": "Missing",
+                "value": "workers:write"
+              },
+              {
+                "label": "Counts for",
+                "value": "Every Fonso that may use Cloudflare"
+              }
+            ],
+            "kind": "consent",
+            "lateExecution": "notify_only",
+            "materialDamage": false,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "decline",
+                "id": "not_now",
+                "label": "Not now"
+              },
+              {
+                "detail": "Fonsos then see only the tools that this sign-in allows.",
+                "effect": "decline",
+                "id": "dont_ask",
+                "label": "Don't ask again"
+              }
+            ],
+            "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "service.sign_in"
+            },
+            "signIn": {
+              "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+              "label": "Add access…",
+              "provider": "mcp",
+              "resource": "https://mcp.cloudflare.com/mcp",
+              "scopes": [
+                "account:read",
+                "user:read",
+                "workers:read",
+                "workers:write"
+              ]
+            },
+            "state": "pending",
+            "subject": {
+              "label": "Service Connections"
+            },
+            "target": {
+              "kind": "service",
+              "label": "Cloudflare"
+            },
+            "title": "Cloudflare needs more access",
+            "urgency": "normal"
+          }
+        },
+        "route": "phone"
+      },
+      "list": {
+        "method": "consent.list_pending",
+        "params": {},
+        "reply": {
+          "result": {
+            "records": [
+              {
+                "createdAtMs": 10000,
+                "dedupKey": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+                "default": "not_now",
+                "elicitationId": "el_1",
+                "facts": [
+                  {
+                    "label": "Missing",
+                    "value": "workers:write"
+                  },
+                  {
+                    "label": "Counts for",
+                    "value": "Every Fonso that may use Cloudflare"
+                  }
+                ],
+                "kind": "consent",
+                "lateExecution": "notify_only",
+                "materialDamage": false,
+                "onExpiry": "deny",
+                "options": [
+                  {
+                    "effect": "decline",
+                    "id": "not_now",
+                    "label": "Not now"
+                  },
+                  {
+                    "detail": "Fonsos then see only the tools that this sign-in allows.",
+                    "effect": "decline",
+                    "id": "dont_ask",
+                    "label": "Don't ask again"
+                  }
+                ],
+                "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+                "requesterLabel": "reserved:plexus",
+                "requesterName": "Service Connections",
+                "scope": {
+                  "operation": "service.sign_in"
+                },
+                "signIn": {
+                  "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+                  "label": "Add access…",
+                  "provider": "mcp",
+                  "resource": "https://mcp.cloudflare.com/mcp",
+                  "scopes": [
+                    "account:read",
+                    "user:read",
+                    "workers:read",
+                    "workers:write"
+                  ]
+                },
+                "state": "pending",
+                "subject": {
+                  "label": "Service Connections"
+                },
+                "target": {
+                  "kind": "service",
+                  "label": "Cloudflare"
+                },
+                "title": "Cloudflare needs more access",
+                "urgency": "normal"
+              }
+            ],
+            "revision": "pending-v1:1:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+          }
+        },
+        "route": "phone"
+      }
+    }
+  },
+  "file": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "result": {
+        "elicitation_id": "el_1"
+      }
+    },
+    "route": "requester"
+  },
+  "requester_get": {
+    "method": "consent.get",
+    "params": {
+      "elicitation_id": "el_1"
+    },
+    "reply": {
+      "result": {
+        "created_at_ms": 10000,
+        "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+        "default": "not_now",
+        "elicitation_id": "el_1",
+        "facts": [
+          {
+            "label": "Missing",
+            "value": "workers:write"
+          },
+          {
+            "label": "Counts for",
+            "value": "Every Fonso that may use Cloudflare"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": false,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "decline",
+            "id": "not_now",
+            "label": "Not now"
+          },
+          {
+            "detail": "Fonsos then see only the tools that this sign-in allows.",
+            "effect": "decline",
+            "id": "dont_ask",
+            "label": "Don't ask again"
+          }
+        ],
+        "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+        "requester_label": "reserved:plexus",
+        "scope": {
+          "operation": "service.sign_in"
+        },
+        "sign_in": {
+          "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+          "label": "Add access…",
+          "provider": "mcp",
+          "resource": "https://mcp.cloudflare.com/mcp",
+          "scopes": [
+            "account:read",
+            "user:read",
+            "workers:read",
+            "workers:write"
+          ]
+        },
+        "state": "pending",
+        "subject": {
+          "label": "Service Connections"
+        },
+        "target": {
+          "kind": "service",
+          "label": "Cloudflare"
+        },
+        "title": "Cloudflare needs more access",
+        "urgency": "normal"
+      }
+    },
+    "route": "requester"
+  }
+}

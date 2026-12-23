@@ -1,0 +1,611 @@
+//! A service refuses a plugin's call because the sign-in lacks a permission.
+//!
+//! The refused call returns at once and tells the Fonso what is missing. The
+//! person gets one card per connection, whose button opens the service's
+//! sign-in. A task of its own files, changes and closes that card and tells the
+//! Fonsos how it ended, all from the store's rows, so nothing is lost when this
+//! program or one of the others restarts. The vault says when the person has
+//! signed in and what the service granted then.
+//!
+//! Nothing of this is sent to a program that doesn't declare that it can take
+//! it: without such an Approvals nobody is asked, and notices wait for an
+//! Agent Coordination that knows them.
+
+use super::*;
+use plexus_core::consent_card::sign_in::{card_accepts, listed_scopes, SignInCardState};
+use plexus_core::consent_card::{ConsentCards, ElicitationCallError};
+use plexus_core::scope_challenge::ScopeChallenge;
+use plexus_core::storage::access_requests::{
+    AccessAnswer, AccessAsk, AccessNotice, AccessRequest, PluginSignIn,
+};
+use plexus_core::storage::catalog_plugins::OWNER;
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::time::Duration;
+
+const NEEDS_MORE_ACCESS: &str = "needs_more_access";
+/// How often an open card is read although no event said that it was
+/// answered: the bus can be away, or have lost one.
+const CARD_CHECK: Duration = Duration::from_secs(60);
+const FIRST_RETRY_MS: i64 = 30_000;
+const LONGEST_RETRY_MS: i64 = 600_000;
+/// The most permissions one notice names.
+const NOTICE_PERMISSIONS: usize = 20;
+
+/// The vault's row for one sign-in, as far as it matters here.
+struct SignInRow {
+    general_mcp: bool,
+    retired: bool,
+    resource: String,
+    /// What the service granted; `None` when the vault doesn't know.
+    scopes: Option<BTreeSet<String>>,
+    /// When a person's sign-in was saved. A token renewal doesn't change it.
+    signed_in_at_ms: Option<i64>,
+}
+
+fn sign_in_row(listing: &Value, credential_id: &str) -> Option<SignInRow> {
+    let row = listing
+        .pointer("/result/credentials")?
+        .as_array()?
+        .iter()
+        .find(|row| row["id"] == credential_id)?;
+    Some(SignInRow {
+        general_mcp: row["type"] == "oauth"
+            && row["provider"] == plexus_core::manifest::MCP_OAUTH_PROFILE,
+        retired: row["state"] == "retired",
+        resource: row["resource"].as_str().unwrap_or_default().to_owned(),
+        scopes: row["scopes"].as_array().map(|scopes| {
+            scopes
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        }),
+        signed_in_at_ms: row["signed_in_at_ms"].as_i64(),
+    })
+}
+
+fn read_sign_in(state: &ModuleState, credential_id: &str) -> Option<SignInRow> {
+    let listing = state
+        .runtime
+        .vault_peer
+        .as_ref()?
+        .call("credential.list_scoped", json!({}))
+        .ok()?;
+    sign_in_row(&listing, credential_id)
+}
+
+/// The answer to a call the service refused with `challenge`, and the start of
+/// the card for it. `agent` is the Fonso that can be told later; a flow has
+/// nobody to ask, so it names none. `refusal` is the ordinary reply for the same
+/// outcome: its `transmission` is kept, and all of it when the challenge names
+/// only what the sign-in already has.
+pub(crate) fn refused(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+    agent: Option<&str>,
+    challenge: &ScopeChallenge,
+    mut refusal: Value,
+) -> Value {
+    let connection_id = tool.connection.as_str();
+    let sign_in = match state.store().plugin_sign_in(connection_id) {
+        Ok(Some(sign_in)) => sign_in,
+        Ok(None) => return refusal,
+        Err(error) => {
+            log_store_failure(&error);
+            return refusal;
+        }
+    };
+    let row = sign_in
+        .credential_id
+        .as_deref()
+        .and_then(|id| read_sign_in(state, id));
+    let missing: BTreeSet<String> = match row.as_ref().and_then(|row| row.scopes.as_ref()) {
+        Some(granted) => challenge.names().difference(granted).cloned().collect(),
+        None => challenge.names().clone(),
+    };
+    let service = &sign_in.service;
+    if missing.is_empty() {
+        // Asking for more access can't help here.
+        refusal["result"]["message"] = json!(format!(
+            "{service} refused this although the sign-in has the permissions that it names. \
+             The cause is something else there, for example the person's role."
+        ));
+        return refusal;
+    }
+    let answer =
+        ask(state, tool, agent, &sign_in, row, challenge, &missing).unwrap_or_else(|error| {
+            log_store_failure(&error);
+            AccessAnswer::Unavailable
+        });
+    let names = listed_scopes(&missing, "");
+    let card = match answer {
+        AccessAnswer::Asked => "filed",
+        AccessAnswer::Declined => "declined",
+        AccessAnswer::Off => "off",
+        AccessAnswer::Unavailable => "unavailable",
+    };
+    let rest = match answer {
+        AccessAnswer::Asked if tells_fonsos(state) => {
+            "The person was asked. You'll be told when it's there; don't repeat the call before that.".to_owned()
+        }
+        AccessAnswer::Asked => {
+            "The person was asked. Don't repeat the call before the access is there.".to_owned()
+        }
+        AccessAnswer::Declined => {
+            "The person was asked less than a day ago and said not now. Don't repeat the call; go on without it.".to_owned()
+        }
+        AccessAnswer::Off => {
+            "The person doesn't want to be asked for more access there. Don't repeat the call; go on without it.".to_owned()
+        }
+        AccessAnswer::Unavailable => {
+            format!("Nobody was asked. The person can add it at {service}; don't repeat the call before that.")
+        }
+    };
+    json!({"error": {
+        "code": NEEDS_MORE_ACCESS,
+        "message": format!("{service} needs more access for this: {names}. {rest}"),
+        "transmission": refusal["result"]["transmission"],
+        "retryable": false,
+        "detail": {"connection_id": connection_id, "scopes": missing, "card": card},
+    }})
+}
+
+fn cards(state: &ModuleState) -> Option<&ConsentCards> {
+    state.runtime.engine.consent_card_client()
+}
+
+fn tells_fonsos(state: &ModuleState) -> bool {
+    cards(state).is_some_and(ConsentCards::takes_access_notices)
+}
+
+fn ask(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+    agent: Option<&str>,
+    sign_in: &PluginSignIn,
+    row: Option<SignInRow>,
+    challenge: &ScopeChallenge,
+    missing: &BTreeSet<String>,
+) -> Result<AccessAnswer, cortexkit_store::StoreError> {
+    // Without the vault's row nobody could tell later whether the person signed
+    // in again, so no card starts from such a call; the next one can.
+    let (Some(agent), Some(row), Some(credential_id)) = (agent, row, &sign_in.credential_id) else {
+        return Ok(AccessAnswer::Unavailable);
+    };
+    if !row.general_mcp || row.retired || !card_accepts(credential_id, &row.resource) {
+        return Ok(AccessAnswer::Unavailable);
+    }
+    let store = state.store();
+    let Some(grant_instance) = store.catalog_plugin_grant_instance(agent, &sign_in.package)? else {
+        return Ok(AccessAnswer::Unavailable);
+    };
+    let title = store
+        .catalog_action(OWNER, &tool.connection, &tool.action)?
+        .map_or_else(
+            || tool.action.clone(),
+            |mut action| {
+                // A reviewed tool without a title of its own is listed under
+                // its bare name; the card reads better with ordinary words.
+                action.title = action.title.filter(|title| *title != tool.action);
+                plexus_core::governance::action_label(&action, &tool.action).into_owned()
+            },
+        );
+    store.ask_for_access(
+        &AccessAsk {
+            connection_id: &tool.connection,
+            credential_id,
+            resource: &row.resource,
+            signed_in_at_ms: row.signed_in_at_ms,
+            missing,
+            challenged: challenge.names(),
+            agent_id: agent,
+            grant_instance: &grant_instance,
+            tool: &title,
+        },
+        cards(state).is_some_and(ConsentCards::supports_sign_in),
+        plexus_core::storage::now_ms(),
+    )
+}
+
+fn log_store_failure(error: &cortexkit_store::StoreError) {
+    tracing::warn!(
+        target: "storage",
+        %error,
+        "a request for more access could not be read or saved"
+    );
+}
+
+/// The vault listed its sign-ins completely: look whether the person signed in
+/// for an open request, or whether its sign-in is gone. A renewed token is no
+/// new sign-in, and a vault that doesn't say when a person signed in leaves the
+/// request open.
+pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
+    let store = state.store();
+    let now = plexus_core::storage::now_ms();
+    let looked = store.access_requests().and_then(|requests| {
+        for request in requests {
+            let elsewhere = request
+                .bound_credential_id
+                .as_ref()
+                .is_some_and(|bound| *bound != request.credential_id);
+            match sign_in_row(listing, &request.credential_id) {
+                Some(row) if !row.retired && !elsewhere => {
+                    if let Some(at) = row.signed_in_at_ms {
+                        store.access_signed_in(
+                            &request.request_id,
+                            at,
+                            row.scopes.as_ref(),
+                            now,
+                        )?;
+                    }
+                }
+                _ => store.access_sign_in_gone(&request.request_id, now)?,
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = looked {
+        log_store_failure(&error);
+    }
+}
+
+struct Retry {
+    delay_ms: i64,
+    next_at: i64,
+}
+
+/// The task's memory between passes: when to try again what failed, and when
+/// it last read the open cards. Everything else is in the store.
+#[derive(Default)]
+pub(crate) struct Follow {
+    retries: BTreeMap<String, Retry>,
+    read_at: Option<i64>,
+}
+
+impl Follow {
+    fn due(&self, key: &str, now: i64) -> bool {
+        self.retries
+            .get(key)
+            .is_none_or(|retry| now >= retry.next_at)
+    }
+
+    fn wait(&mut self, key: &str, now: i64) -> bool {
+        let first = !self.retries.contains_key(key);
+        let retry = self.retries.entry(key.to_owned()).or_insert(Retry {
+            delay_ms: FIRST_RETRY_MS / 2,
+            next_at: now,
+        });
+        retry.delay_ms = (retry.delay_ms * 2).min(LONGEST_RETRY_MS);
+        retry.next_at = now.saturating_add(retry.delay_ms);
+        first
+    }
+
+    fn failed(&mut self, key: &str, step: &str, error: &ElicitationCallError, now: i64) {
+        if self.wait(key, now) {
+            tracing::warn!(
+                target: "consent",
+                operation = step,
+                connection_id = key,
+                refusal_code = %error.code(),
+                "access card call failed; retrying with backoff"
+            );
+        }
+    }
+
+    /// Bring Approvals and the Fonsos up to what the store says. `read` also
+    /// asks for the answers of open cards. Returns when to look again without
+    /// being woken; `None` when nothing is open.
+    pub(crate) async fn pass<F>(
+        &mut self,
+        state: &ModuleState,
+        read: bool,
+        now: i64,
+        publish: impl Fn(AccessNotice, Vec<u8>) -> F,
+    ) -> Option<Duration>
+    where
+        F: Future<Output = Result<(), &'static str>>,
+    {
+        // Other changes can wake the task again and again before the time to
+        // read has come.
+        let read = read
+            || self
+                .read_at
+                .is_none_or(|at| now.saturating_sub(at) >= CARD_CHECK.as_millis() as i64);
+        if read {
+            self.read_at = Some(now);
+        }
+        let looked = blocking_section(|| self.follow_cards(state, read, now));
+        let open = match looked {
+            Ok(open) => open,
+            Err(error) => {
+                log_store_failure(&error);
+                true
+            }
+        };
+        let waiting = match self.send_notices(state, now, publish).await {
+            Ok(waiting) => waiting,
+            Err(error) => {
+                log_store_failure(&error);
+                true
+            }
+        };
+        if !open && !waiting {
+            self.retries.clear();
+            return None;
+        }
+        let next_retry = self
+            .retries
+            .values()
+            .filter(|retry| retry.next_at > now)
+            .map(|retry| retry.next_at - now)
+            .min()
+            .map(|delay| Duration::from_millis(delay as u64));
+        Some(next_retry.unwrap_or(CARD_CHECK).min(CARD_CHECK))
+    }
+
+    /// Whether a card is still to be filed, followed or closed.
+    fn follow_cards(
+        &mut self,
+        state: &ModuleState,
+        read: bool,
+        now: i64,
+    ) -> Result<bool, cortexkit_store::StoreError> {
+        let store = state.store();
+        let closings = store.access_card_closings()?;
+        let requests = store.access_requests()?;
+        let Some(cards) = cards(state) else {
+            return Ok(false);
+        };
+        let mut open = false;
+        for closing in closings {
+            if !self.due(&closing.card_id, now) {
+                open = true;
+                continue;
+            }
+            match cards.close_sign_in(&closing.card_id, closing.reason.as_deref()) {
+                Ok(SignInCardState::Open) => {
+                    open = true;
+                    self.wait(&closing.card_id, now);
+                }
+                Ok(settled) => {
+                    self.retries.remove(&closing.card_id);
+                    store.access_card_closed(&closing, settled == SignInCardState::DontAsk, now)?;
+                }
+                Err(error) => {
+                    open = true;
+                    self.failed(&closing.card_id, "close", &error, now);
+                }
+            }
+        }
+        for request in requests {
+            open = true;
+            self.follow_card(state, cards, &request, read, now)?;
+        }
+        Ok(open)
+    }
+
+    fn follow_card(
+        &mut self,
+        state: &ModuleState,
+        cards: &ConsentCards,
+        request: &AccessRequest,
+        read: bool,
+        now: i64,
+    ) -> Result<(), cortexkit_store::StoreError> {
+        let key = request.connection_id.as_str();
+        let store = state.store();
+        let changed = request.revision != request.sent_revision;
+        if !self.due(key, now) || !(changed || read) {
+            return Ok(());
+        }
+        // Read before a change: filing on an answered card would open a new one
+        // right after the person said no.
+        if let Some(card_id) = request.card_id.as_deref() {
+            match cards.sign_in_card(card_id) {
+                Ok(SignInCardState::Open) => {
+                    self.retries.remove(key);
+                }
+                Ok(SignInCardState::Ended) => {
+                    // Approvals lost the card, or somebody closed it for it.
+                    // File it again, but later each time that this happens.
+                    self.wait(key, now);
+                    tracing::warn!(
+                        target: "consent",
+                        connection_id = key,
+                        %card_id,
+                        "access card ended without an answer; filing it again"
+                    );
+                    return store.access_card_lost(&request.request_id, card_id);
+                }
+                Ok(answer) => {
+                    self.retries.remove(key);
+                    let dont_ask = answer == SignInCardState::DontAsk;
+                    return store.access_declined(&request.request_id, dont_ask, now);
+                }
+                Err(error) => {
+                    self.failed(key, "read", &error, now);
+                    return Ok(());
+                }
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        if !cards.supports_sign_in() {
+            // A restarting Approvals declares nothing for a moment.
+            self.wait(key, now);
+            return Ok(());
+        }
+        match cards.file_sign_in(request) {
+            Ok(card_id) => store.access_card_sent(request, &card_id, now),
+            Err(error) => {
+                self.failed(key, "file", &error, now);
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether notices are still to be sent. Each is kept until the bus took it.
+    async fn send_notices<F>(
+        &mut self,
+        state: &ModuleState,
+        now: i64,
+        publish: impl Fn(AccessNotice, Vec<u8>) -> F,
+    ) -> Result<bool, cortexkit_store::StoreError>
+    where
+        F: Future<Output = Result<(), &'static str>>,
+    {
+        const KEY: &str = "notices";
+        let store = state.store();
+        let notices = blocking_section(|| store.access_notices(now))?;
+        if notices.is_empty() {
+            self.retries.remove(KEY);
+            return Ok(false);
+        }
+        if !self.due(KEY, now) {
+            return Ok(true);
+        }
+        if !blocking_section(|| tells_fonsos(state)) {
+            self.wait(KEY, now);
+            return Ok(true);
+        }
+        let (live, installs) = blocking_section(|| {
+            Ok::<_, cortexkit_store::StoreError>((
+                store.granted_catalog_plugin_pair_instances()?,
+                store.catalog_plugin_installs()?,
+            ))
+        })?;
+        if installs
+            .iter()
+            .any(|install| store.catalog_plugin_awaiting_recovery(&install.connection_id))
+        {
+            // Access that is being restored reads as absent for a moment.
+            self.wait(KEY, now);
+            return Ok(true);
+        }
+        let mut waiting = false;
+        for notice in notices {
+            let pair = (notice.package.clone(), notice.agent_id.clone());
+            if live.get(&pair) == Some(&notice.grant_instance) {
+                let install = installs.iter().find(|row| row.package == notice.package);
+                let labels = install.map(|row| {
+                    [
+                        ("title", row.capability_title.as_deref()),
+                        ("summary", row.capability_summary.as_deref()),
+                    ]
+                });
+                let body = notice_body(&notice, labels.unwrap_or_default());
+                if let Err(code) = publish(notice.clone(), body.to_string().into_bytes()).await {
+                    waiting = true;
+                    if self.wait(KEY, now) {
+                        tracing::warn!(
+                            target: "bus",
+                            %code,
+                            "access notice not published; retrying with backoff"
+                        );
+                    }
+                    continue;
+                }
+            }
+            blocking_section(|| store.access_notice_done(&notice, now))?;
+        }
+        Ok(waiting)
+    }
+}
+
+/// A `plugin_access_changed` body. The bus refuses more than its limit, so
+/// permissions and then the plugin's name are left out rather than the notice.
+pub(crate) fn notice_body(
+    notice: &AccessNotice,
+    labels: [(&'static str, Option<&str>); 2],
+) -> Value {
+    let mut body = json!({
+        "agent_id": notice.agent_id, "package": notice.package, "state": "granted",
+        "grant_instance": notice.grant_instance,
+        "cause": if notice.added { "access_added" } else { "access_declined" },
+        "request_id": notice.request_id,
+    });
+    let fits = |body: &Value| body.to_string().len() <= crate::bus::PLUGIN_ACCESS_BODY_LIMIT;
+    let named = notice.permissions.iter().take(NOTICE_PERMISSIONS);
+    let mut permissions: Vec<&String> = named.collect();
+    while !permissions.is_empty() {
+        body["permissions"] = json!(permissions);
+        if fits(&body) {
+            break;
+        }
+        permissions.pop();
+    }
+    if permissions.is_empty() {
+        body.as_object_mut()
+            .expect("a notice is an object")
+            .remove("permissions");
+    }
+    for (member, text) in labels {
+        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+            let mut named = body.clone();
+            named[member] = json!(text);
+            if fits(&named) {
+                body = named;
+            }
+        }
+    }
+    body
+}
+
+pub(crate) fn spawn(
+    state: Arc<ModuleState>,
+    stop: mpsc::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    let bus = Arc::clone(&state.runtime.route_facts);
+    spawn_with_publisher(state, stop, move |notice, body| {
+        let bus = Arc::clone(&bus);
+        async move {
+            bus.publish_plugin_access(&notice.agent_id, &notice.package, body)
+                .await
+        }
+    })
+}
+
+fn spawn_with_publisher<F>(
+    state: Arc<ModuleState>,
+    mut stop: mpsc::Receiver<()>,
+    publish: impl Fn(AccessNotice, Vec<u8>) -> F + Send + Sync + 'static,
+) -> tokio::task::JoinHandle<()>
+where
+    F: Future<Output = Result<(), &'static str>> + Send + 'static,
+{
+    // Every change to a request, and a connection's end, moves the overview.
+    let mut changes = state.store().subscribe_connections_overview();
+    tokio::spawn(async move {
+        let mut follow = Follow::default();
+        // Answers given while this program was away have to be read first.
+        let mut read = true;
+        loop {
+            let structure = changes.borrow_and_update().structure;
+            let now = plexus_core::storage::now_ms();
+            let next = tokio::select! {
+                _ = stop.recv() => return,
+                next = follow.pass(&state, read, now, &publish) => next,
+            };
+            let changed = async {
+                while changes.changed().await.is_ok() {
+                    if changes.borrow_and_update().structure != structure {
+                        return true;
+                    }
+                }
+                false
+            };
+            read = tokio::select! {
+                _ = stop.recv() => return,
+                still_open = changed => if still_open { false } else { return },
+                () = state.runtime.access_card_settled.notified() => true,
+                () = tokio::time::sleep(next.unwrap_or_default()), if next.is_some() => true,
+            };
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "more_access_tests.rs"]
+mod tests;

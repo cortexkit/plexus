@@ -1090,6 +1090,8 @@ pub struct DispatchOutcome {
     pub error_signal: Option<crate::manifest::ErrorSignal>,
     /// See [`crate::transport::TransportResponse::rejected_query`].
     pub(crate) rejected_query: Option<crate::transport::RejectedQuery>,
+    /// See [`crate::transport::TransportResponse::scope_challenge`].
+    pub scope_challenge: Option<crate::scope_challenge::ScopeChallenge>,
     pub outcome: TransportOutcome,
 }
 
@@ -1127,6 +1129,7 @@ impl DispatchOutcome {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
             reconciliation: None,
             reservation_id: reservation.reservation_id.clone(),
             transmission: TransmissionState::NotSent,
@@ -2811,6 +2814,7 @@ where
                         retry_after_ms: response.retry_after_ms,
                         error_signal: response.error_signal,
                         rejected_query: response.rejected_query.clone(),
+                        scope_challenge: response.scope_challenge.clone(),
                         reconciliation: None,
                         reservation_id: reservation.reservation_id.clone(),
                         transmission: response.transmission,
@@ -2864,6 +2868,7 @@ where
             retry_after_ms: response.retry_after_ms,
             error_signal: response.error_signal,
             rejected_query: response.rejected_query.clone(),
+            scope_challenge: response.scope_challenge.clone(),
             reconciliation,
             reservation_id: reservation.reservation_id.clone(),
             transmission: response.transmission,
@@ -2948,6 +2953,7 @@ where
                 retry_after_ms: None,
                 error_signal: None,
                 rejected_query: None,
+                scope_challenge: None,
                 outcome: TransportOutcome::NotSent {
                     code: crate::scope::APPROVED_WAITING.into(),
                     message:
@@ -3442,7 +3448,7 @@ struct PreparedCredential {
 
 /// Keep the catalog's reviewed title, or turn an untitled action key into a
 /// readable label without changing the action name used for authorization.
-pub(crate) fn action_label<'a>(action: &'a CatalogAction, fallback: &'a str) -> Cow<'a, str> {
+pub fn action_label<'a>(action: &'a CatalogAction, fallback: &'a str) -> Cow<'a, str> {
     if let Some(title) = crate::text::short_title(action.title.as_deref()) {
         return Cow::Borrowed(title);
     }

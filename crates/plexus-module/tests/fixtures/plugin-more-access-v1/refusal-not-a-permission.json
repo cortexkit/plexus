@@ -1,0 +1,17 @@
+{
+  "content": [
+    {
+      "text": "http_403: Cloudflare refused this although the sign-in has the permissions that it names. The cause is something else there, for example the person's role.",
+      "type": "text"
+    }
+  ],
+  "errorCode": "http_403",
+  "isError": true,
+  "structuredContent": {
+    "code": "http_403",
+    "message": "Cloudflare refused this although the sign-in has the permissions that it names. The cause is something else there, for example the person's role.",
+    "reservation_id": "reservation-example",
+    "retryability": "terminal",
+    "transmission": "failed"
+  }
+}

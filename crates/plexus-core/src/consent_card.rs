@@ -104,6 +104,13 @@ pub trait ElicitationRoute: Send + Sync {
         false
     }
 
+    /// Whether the running, verified module declares `capability` now. A route
+    /// that cannot tell answers false, so nothing is sent that the module may
+    /// not understand.
+    fn module_provides(&self, _module_id: &str, _capability: &str) -> bool {
+        false
+    }
+
     fn call_unscoped(
         &self,
         _operation: &str,
@@ -205,6 +212,7 @@ pub(crate) use local_options::{local_request_wire_bound, standing_rule_options};
 pub mod transient_preview;
 pub use transient_preview::TransientPreview;
 pub(crate) mod email;
+pub mod sign_in;
 
 /// End the prompt with why a card comes for a call that otherwise runs by
 /// itself. It is in the prompt because the apps show facts only under
@@ -841,6 +849,7 @@ mod tests {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
             outcome,
         })
     }

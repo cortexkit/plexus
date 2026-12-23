@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::credentials::ResolvedCredential;
 #[cfg(test)]
 use crate::fingerprint;
+use crate::scope_challenge::ScopeChallenge;
 
 type LeaseAdmission = Option<(Box<dyn Send>, Duration)>;
 type AdmitLeg = dyn Fn(&str) -> Result<LeaseAdmission, String> + Send + Sync;
@@ -322,6 +323,9 @@ pub struct TransportResponse {
     /// Only `github_code_search` reads this. `error_message` stays the fixed
     /// phrase, so no other caller is shown vendor text.
     pub(crate) rejected_query: Option<RejectedQuery>,
+    /// The permissions the service says this call needs, when that is why it
+    /// refused.
+    pub scope_challenge: Option<ScopeChallenge>,
 }
 
 /// Raw vendor text explaining a rejected search query. It is untrusted: the
@@ -387,6 +391,7 @@ impl TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
         }
     }
 
@@ -400,6 +405,17 @@ impl TransportResponse {
         signal: Option<crate::manifest::ErrorSignal>,
     ) -> Self {
         self.error_signal = signal;
+        self
+    }
+
+    /// Note why the service refused. A challenge that names permissions says the
+    /// sign-in works but is too narrow, so a manifest rule that reads the same
+    /// refusal as a rejected credential must not end the sign-in.
+    pub(crate) fn with_scope_challenge(mut self, challenge: ScopeChallenge) -> Self {
+        self.scope_challenge = Some(challenge);
+        self.error_signal = self
+            .error_signal
+            .filter(|signal| *signal != crate::manifest::ErrorSignal::CredentialRejected);
         self
     }
 
@@ -426,6 +442,7 @@ impl TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
         }
     }
 
@@ -448,6 +465,7 @@ impl TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
         }
     }
 
@@ -466,6 +484,7 @@ impl TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
         }
     }
 }
@@ -773,6 +792,7 @@ impl Transport for MockTransport {
                 retry_after_ms: None,
                 error_signal: None,
                 rejected_query: None,
+                scope_challenge: None,
             },
             MockResponse::VendorError { code, .. } => TransportResponse::vendor_error(&code),
             MockResponse::Throttled {
@@ -790,6 +810,7 @@ impl Transport for MockTransport {
                 retry_after_ms: retry_after_ms.filter(|delay| *delay != 0),
                 error_signal: None,
                 rejected_query: None,
+                scope_challenge: None,
             },
             MockResponse::QueryRejected { text } => TransportResponse {
                 rejected_query: Some(RejectedQuery::new(text)),
@@ -877,6 +898,7 @@ mod tests {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            scope_challenge: None,
         };
         assert_eq!(response.provider_auth_status(), Some(401));
 
@@ -893,6 +915,7 @@ mod tests {
                 retry_after_ms: None,
                 error_signal: None,
                 rejected_query: None,
+                scope_challenge: None,
             };
             assert_eq!(response.provider_auth_status(), None);
         }

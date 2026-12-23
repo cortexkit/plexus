@@ -1828,6 +1828,86 @@ DROP INDEX github_manifest_proposal_id;
 ALTER TABLE github_manifest_binding ADD COLUMN refusal_code TEXT;
 ",
     },
+    // A service can refuse a plugin's call because the sign-in lacks a
+    // permission. The person gets one card per connection for it; these tables
+    // hold what it says, who asked, the person's answers, and what is still to
+    // be said to Approvals and the Fonsos once a request has ended.
+    Migration {
+        version: 102,
+        statements: "
+CREATE TABLE access_requests (
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    request_id TEXT NOT NULL UNIQUE,
+    credential_id TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    signed_in_at_ms INTEGER,
+    missing TEXT NOT NULL,
+    challenged TEXT NOT NULL,
+    signed_in_without INTEGER NOT NULL DEFAULT 0 CHECK(signed_in_without IN (0, 1)),
+    card_id TEXT,
+    revision INTEGER NOT NULL DEFAULT 1,
+    sent_revision INTEGER NOT NULL DEFAULT 0,
+    sent_missing TEXT NOT NULL DEFAULT '[]',
+    created_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (principal, connection_id),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
+);
+CREATE TABLE access_request_askers (
+    request_id TEXT NOT NULL REFERENCES access_requests (request_id) ON DELETE CASCADE,
+    agent_id TEXT NOT NULL,
+    grant_instance TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    permissions TEXT NOT NULL,
+    PRIMARY KEY (request_id, agent_id)
+);
+CREATE TABLE access_asks_off (
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    PRIMARY KEY (principal, connection_id),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
+);
+CREATE TABLE access_declines (
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    declined_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (principal, connection_id, scope),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
+);
+-- No foreign key: the card still has to be closed after its connection is gone.
+CREATE TABLE access_card_closings (
+    card_id TEXT PRIMARY KEY NOT NULL,
+    connection_id TEXT NOT NULL,
+    reason TEXT CHECK(reason IN ('access_added')),
+    created_at_ms INTEGER NOT NULL
+);
+CREATE TABLE access_notices (
+    request_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    package TEXT NOT NULL,
+    grant_instance TEXT NOT NULL,
+    added INTEGER NOT NULL CHECK(added IN (0, 1)),
+    permissions TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL,
+    PRIMARY KEY (request_id, agent_id)
+);
+-- Whatever deletes a request, its card must not stay open.
+CREATE TRIGGER access_request_deleted AFTER DELETE ON access_requests
+WHEN OLD.card_id IS NOT NULL
+BEGIN
+    INSERT INTO access_card_closings(card_id, connection_id, created_at_ms)
+    VALUES (OLD.card_id, OLD.connection_id, unixepoch() * 1000)
+    ON CONFLICT DO NOTHING;
+END;
+CREATE TRIGGER access_connection_revoked AFTER UPDATE OF status ON connections
+WHEN NEW.status = 'revoked' AND OLD.status <> 'revoked'
+BEGIN
+    DELETE FROM access_requests
+    WHERE principal = NEW.principal AND connection_id = NEW.connection_id;
+END;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
