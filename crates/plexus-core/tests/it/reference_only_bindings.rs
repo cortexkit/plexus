@@ -81,7 +81,7 @@ fn active_legacy_binding_refuses_open_and_names_connection() {
     assert!(error.contains("legacy-active"), "{error}");
     assert!(error.contains("handle_bindings_removed"), "{error}");
     assert!(
-        error.contains("ck-plexus-admin rebind-credential"),
+        error.contains("ck plexus-admin rebind-credential"),
         "{error}"
     );
     assert!(error.contains("previous build"), "{error}");

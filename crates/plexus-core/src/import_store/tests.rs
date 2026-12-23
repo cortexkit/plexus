@@ -1336,7 +1336,7 @@ fn import_refuses_non_revoked_legacy_and_drops_revoked_legacy() {
         assert!(error.contains("handle_bindings_removed"), "{error}");
         assert!(error.contains("connection(s) c"), "{error}");
         assert!(
-            error.contains("ck-plexus-admin rebind-credential"),
+            error.contains("ck plexus-admin rebind-credential"),
             "{error}"
         );
         assert!(!f.to.exists());
