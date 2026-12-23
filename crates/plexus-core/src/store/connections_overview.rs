@@ -38,6 +38,9 @@ struct ConnectionRow {
     connection_id: String,
     app_key: String,
     name: String,
+    /// Only where several connections share `name` and `credential`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    purpose: Option<&'static str>,
     owner: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     plugin: Option<String>,
@@ -191,19 +194,36 @@ impl PlexusStore {
         manifest_name: Option<&str>,
     ) -> Result<String, StoreError> {
         let name = connection_display_name(&connection.app_key, manifest_name);
-        let credential = self.inner.with_read(|conn| {
-            let binding = conn
+        let (credential, url) = self.inner.with_read(|conn| {
+            let row = conn
                 .query_row(
-                    "SELECT credential_binding FROM connections
-                     WHERE principal = ?1 AND connection_id = ?2",
-                    [&connection.principal, &connection.connection_id],
-                    |row| row.get::<_, Option<Vec<u8>>>(0),
+                    "SELECT c.credential_binding,
+                        CASE WHEN json_valid(m.manifest_json)
+                              AND json_type(m.manifest_json,'$.transport.url')='text'
+                             THEN json_extract(m.manifest_json,'$.transport.url') END
+                     FROM connections c
+                     LEFT JOIN app_manifests m ON m.principal = ?3 AND m.key = c.app_key
+                     WHERE c.principal = ?1 AND c.connection_id = ?2",
+                    [
+                        &connection.principal,
+                        &connection.connection_id,
+                        CATALOG_PRINCIPAL,
+                    ],
+                    |row| {
+                        Ok((
+                            row.get::<_, Option<Vec<u8>>>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                        ))
+                    },
                 )
-                .optional()?
-                .flatten();
-            Ok(display_credential(binding))
+                .optional()?;
+            let (binding, url) = row.unwrap_or_default();
+            Ok((display_credential(binding), url))
         })?;
-        Ok(match credential.as_deref().and_then(credential_account) {
+        let account = credential
+            .as_deref()
+            .and_then(|reference| credential_account(reference, url.as_deref()));
+        Ok(match account {
             Some(account) => format!("{name} ({account})"),
             None => name,
         })
@@ -339,9 +359,10 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
     )?;
     let rows = statement.query_map([CATALOG_PRINCIPAL], |row| {
         let credential = display_credential(row.get(4)?);
+        let url: Option<String> = row.get(7)?;
         let account = credential
             .as_deref()
-            .and_then(credential_account)
+            .and_then(|reference| credential_account(reference, url.as_deref()))
             .map(str::to_owned);
         let app_key: String = row.get(1)?;
         let name: Option<String> = row.get(6)?;
@@ -364,13 +385,17 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
         };
         let key = (row.get(2)?, row.get(0)?);
         let tools = tool_counts.remove(&key);
+        let purpose = (app_key == "github")
+            .then(|| crate::github_watch::connection_purpose(&key.0, &key.1))
+            .flatten();
         Ok(ConnectionRow {
             connection_id: key.1,
             app_key,
             name,
+            purpose,
             owner: key.0,
             plugin,
-            url: row.get(7)?,
+            url,
             origin,
             credential,
             account,
@@ -392,10 +417,37 @@ fn display_credential(binding: Option<Vec<u8>>) -> Option<String> {
     })
 }
 
-fn credential_account(reference: &str) -> Option<&str> {
+/// The account a credential reference names, for a person to read.
+fn credential_account<'a>(reference: &'a str, url: Option<&str>) -> Option<&'a str> {
     // Decoding has already checked the vault reference grammar, including
     // that only OAuth and API key references can have a third segment.
-    reference.split(':').nth(2)
+    let mut parts = reference.split(':').skip(1);
+    let (service, label) = (parts.next()?, parts.next()?);
+    let names_server = matches!(service, "mcp" | "mcp-remote")
+        && url.is_some_and(|url| label_names_server(label, url));
+    (!names_server).then_some(label)
+}
+
+/// Whether a label only repeats the server's address. When the person names no
+/// account, the vault labels an MCP sign-in with the host, and the app labels a
+/// sign-in or header key with the host and the first eight digits of the
+/// address hash. Neither says whose account it is.
+fn label_names_server(label: &str, url: &str) -> bool {
+    let hash = crate::jcs::sha256_hex(url.as_bytes());
+    if label.ends_with(&format!("-{}", &hash[..8])) {
+        return true;
+    }
+    let Some(host) = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+    else {
+        return false;
+    };
+    let host = host.replace(
+        |ch: char| !ch.is_ascii_alphanumeric() && !matches!(ch, '.' | '_' | '-'),
+        "-",
+    );
+    label.eq_ignore_ascii_case(&host)
 }
 
 pub fn connection_display_name(app_key: &str, manifest_name: Option<&str>) -> String {
@@ -503,6 +555,34 @@ fn read_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_label_made_from_the_server_address_is_no_account() {
+        const URL: &str = "https://mcp.linear.app/mcp";
+        for (reference, url, account) in [
+            ("oauth:mcp:mcp.linear.app", Some(URL), None),
+            ("oauth:mcp:mcp.linear.app-fb39103c", Some(URL), None),
+            ("apikey:mcp-remote:mcp.linear.app-fb39103c", Some(URL), None),
+            ("oauth:mcp:---1-", Some("http://[::1]:8080/mcp"), None),
+            ("oauth:mcp:work", Some(URL), Some("work")),
+            // Another server's address, or none to compare with, proves nothing.
+            (
+                "oauth:mcp:mcp.notion.com",
+                Some(URL),
+                Some("mcp.notion.com"),
+            ),
+            ("oauth:mcp:mcp.linear.app", None, Some("mcp.linear.app")),
+            // Only the general MCP services are labelled by address.
+            (
+                "apikey:exa:mcp.linear.app",
+                Some(URL),
+                Some("mcp.linear.app"),
+            ),
+            ("oauth:linear", Some(URL), None),
+        ] {
+            assert_eq!(credential_account(reference, url), account, "{reference}");
+        }
+    }
 
     #[test]
     fn tool_counts_seek_actions_and_choices_by_connection() {

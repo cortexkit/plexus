@@ -1,0 +1,60 @@
+{
+  "bots": [],
+  "connections": [
+    {
+      "app_key": "github",
+      "connection_id": "conn-github",
+      "credential": "apikey:github",
+      "name": "GitHub",
+      "owner": "direct",
+      "purpose": "Issues",
+      "state": "active"
+    },
+    {
+      "app_key": "github_actions",
+      "connection_id": "conn-github-actions",
+      "credential": "apikey:github",
+      "name": "GitHub Actions",
+      "owner": "direct",
+      "state": "active"
+    },
+    {
+      "app_key": "github",
+      "connection_id": "conn-github-comments",
+      "credential": "apikey:github",
+      "name": "GitHub",
+      "owner": "direct",
+      "purpose": "Issue comments",
+      "state": "active"
+    },
+    {
+      "app_key": "github",
+      "connection_id": "conn-github-pr-comments",
+      "credential": "apikey:github",
+      "name": "GitHub",
+      "owner": "direct",
+      "purpose": "Pull request comments",
+      "state": "active"
+    },
+    {
+      "app_key": "github",
+      "connection_id": "conn-github-prs",
+      "credential": "apikey:github",
+      "name": "GitHub",
+      "owner": "direct",
+      "purpose": "Pull requests",
+      "state": "active"
+    },
+    {
+      "app_key": "github",
+      "connection_id": "conn-github-releases",
+      "credential": "apikey:github",
+      "name": "GitHub",
+      "owner": "direct",
+      "purpose": "Releases",
+      "state": "active"
+    }
+  ],
+  "digest": "sha256:6aa46aed7002de4c8cd47878fd95797e7d6c96a9f66e5405605b62c813b6ebdb",
+  "search": []
+}

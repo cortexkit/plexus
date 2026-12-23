@@ -10,8 +10,14 @@ recorded frames, not additional fields on the wire.
   of the listing state and tools when the server lists tools. A count is per
   connection owner, not per caller. Connection rows have a reviewed manifest `name` (or
   `app_key` when no name is available) and an `account` only for references
-  with an account label. The `account` contains only that label. Credential IDs
-  in `credential` are vault references, never secrets. Server-listed plugin and
+  with an account label. The `account` contains only that label. A label that
+  only repeats the MCP server's address (`oauth:mcp:mcp.example.com` or
+  `oauth:mcp:mcp.example.com-0123abcd`) names no account, so such a row has no
+  `account`. Several rows can share `name` and `credential`: they are separate
+  connections that use one sign-in. Such a row can have a `purpose`, a short
+  text for a person that tells it from the others (`overview-github-purposes.json`).
+  Every other row has no `purpose`.
+  Credential IDs in `credential` are vault references, never secrets. Server-listed plugin and
   added-server rows include `url`, the connector's unmodified transport address.
   Every row that is a plugin install (catalog plugins and the MCP servers the
   person added, remote or on this computer) has `enabled_for`: how many Fonsos

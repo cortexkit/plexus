@@ -16,6 +16,23 @@ pub(crate) const HOUR_MS: i64 = 3_600_000;
 pub(crate) const CADENCE_S: i64 = 900;
 const MAX_AGE_MS: i64 = 30 * 24 * HOUR_MS;
 
+/// What a GitHub watching connection is for, in a person's words. The
+/// connections share one service name and one key, so without this an app can
+/// only show the same row several times.
+pub(crate) fn connection_purpose(owner: &str, connection_id: &str) -> Option<&'static str> {
+    if owner != OWNER {
+        return None;
+    }
+    Some(match connection_id {
+        "conn-github" => "Issues",
+        "conn-github-prs" => "Pull requests",
+        "conn-github-comments" => "Issue comments",
+        "conn-github-pr-comments" => "Pull request comments",
+        "conn-github-releases" => "Releases",
+        _ => return None,
+    })
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WatchKind {
     Issue,

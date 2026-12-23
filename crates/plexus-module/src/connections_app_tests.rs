@@ -561,6 +561,10 @@ fn seed_two_mcp_server_listed(store: &PlexusStore) {
 /// Install the two server-listed plugins, bind through the real vault
 /// reconcile path with `rows`, and read back the real `connections.overview`.
 async fn overview_with_mcp_rows(rows: Vec<Value>) -> Value {
+    rig_with_mcp_rows(rows).await.1
+}
+
+async fn rig_with_mcp_rows(rows: Vec<Value>) -> (Rig, Value) {
     let mut rig = Rig::new();
     let store = rig.state.store().clone();
     seed_two_mcp_server_listed(&store);
@@ -574,7 +578,32 @@ async fn overview_with_mcp_rows(rows: Vec<Value>) -> Value {
     rig.bind(Some("alfonso-desktop")).await;
     let frame = rig.call(OVERVIEW, json!({})).await;
     assert_eq!(frame.header.ty, FrameType::Response, "{}", body(&frame));
-    body(&frame)
+    (rig, body(&frame))
+}
+
+/// The name a permission row and an approval show for the connection.
+fn shown_name(rig: &Rig, connection_id: &str) -> String {
+    let store = rig.state.store();
+    let connection = store.connection("direct", connection_id).unwrap().unwrap();
+    store
+        .connection_name_with_account(&connection, Some("Team A"))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_sign_in_named_after_its_server_shows_no_account() {
+    let (rig, overview) =
+        rig_with_mcp_rows(vec![mcp_vault_row("oauth:mcp:mcp.example.com", TEAM_A)]).await;
+    let row = two_address_row(&overview, "plugin-ck__mcp_team_a");
+    assert_eq!(row["credential"], "oauth:mcp:mcp.example.com");
+    assert_eq!(row["state"], "active");
+    assert!(row.get("account").is_none(), "{row}");
+    assert_eq!(shown_name(&rig, "plugin-ck__mcp_team_a"), "Team A");
+
+    let (rig, overview) = rig_with_mcp_rows(vec![mcp_vault_row("oauth:mcp:work", TEAM_A)]).await;
+    let row = two_address_row(&overview, "plugin-ck__mcp_team_a");
+    assert_eq!(row["account"], "work");
+    assert_eq!(shown_name(&rig, "plugin-ck__mcp_team_a"), "Team A (work)");
 }
 
 fn two_address_row<'a>(overview: &'a Value, connection_id: &str) -> &'a Value {
@@ -838,6 +867,70 @@ fn enabled_for(overview: &Value) -> BTreeMap<String, Option<u64>> {
         .collect()
 }
 
+/// The connections that watch GitHub, all with one key.
+async fn capture_github_purposes() -> Value {
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    for source in [
+        include_str!("../../../catalog/github.jsonc"),
+        include_str!("../../../catalog/github_actions.jsonc"),
+    ] {
+        let manifest = subc_jsonc::jsonc_to_json(source).unwrap();
+        let manifest = serde_json::from_str(&manifest).unwrap();
+        store
+            .upsert_manifest("system", &plexus_core::ingest_value(manifest).unwrap())
+            .unwrap();
+    }
+    for (id, key) in [
+        ("conn-github", "github"),
+        ("conn-github-actions", "github_actions"),
+        ("conn-github-comments", "github"),
+        ("conn-github-pr-comments", "github"),
+        ("conn-github-prs", "github"),
+        ("conn-github-releases", "github"),
+    ] {
+        store
+            .insert_connection("direct", id, key, "active", &json!({}))
+            .unwrap();
+        let connection = store.connection("direct", id).unwrap().unwrap();
+        assert!(store
+            .rebind_credential_reference("direct", id, connection.generation, "apikey:github")
+            .unwrap());
+    }
+    rig.bind(Some("alfonso-desktop")).await;
+    let frame = rig.call(OVERVIEW, json!({})).await;
+    assert_eq!(frame.header.ty, FrameType::Response, "{}", body(&frame));
+    body(&frame)
+}
+
+#[tokio::test]
+async fn connections_that_share_a_name_and_key_say_what_each_is_for() {
+    let overview = capture_github_purposes().await;
+    let shown: Vec<_> = overview["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            assert_eq!(row["credential"], "apikey:github");
+            (
+                row["name"].as_str().unwrap(),
+                row.get("purpose").and_then(Value::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("GitHub", Some("Issues")),
+            ("GitHub Actions", None),
+            ("GitHub", Some("Issue comments")),
+            ("GitHub", Some("Pull request comments")),
+            ("GitHub", Some("Pull requests")),
+            ("GitHub", Some("Releases")),
+        ]
+    );
+}
+
 async fn capture_enabled_for() -> Value {
     let mut rig = Rig::new();
     let store = rig.state.store().clone();
@@ -1076,6 +1169,10 @@ async fn connections_app_samples() {
         ),
         ("overview-two-addresses.json", capture_two_addresses().await),
         ("overview-enabled-for.json", capture_enabled_for().await),
+        (
+            "overview-github-purposes.json",
+            capture_github_purposes().await,
+        ),
         ("watch.json", watch),
         ("monthly-limit.json", capture_limits().await),
         ("admission.json", capture_admission().await),
