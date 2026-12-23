@@ -62,8 +62,8 @@ subc-client-rs = { workspace = true }
 subc-os = { workspace = true }
 zeroize = { workspace = true }
 cortexkit-bus-trait = "=0.3.1"
-cortexkit-bus-naming = "=0.5.26"
-cortexkit-bus-nats = "=0.5.9"
+cortexkit-bus-naming = "=0.5.31"
+cortexkit-bus-nats = "=0.5.10"
 cortexkit-bus-client = "=0.7.3"
 # Keep the bus adapter's ring feature for local NATS; internet TLS uses the
 # explicitly installed aws-lc-rs provider even when both providers are linked.
@@ -85,16 +85,16 @@ rustix = { version = "1", features = ["time"] }
 
 [dev-dependencies]
 cortexkit-doctor-conformance = "=0.4.2"
-subc-config = "=0.2.0"
+subc-config = "=0.2.14"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 plexus-module = { path = ".", features = ["test-support"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-cortexkit-bus-inmemory = "=0.4.0"
-cortexkit-bus-testkit = "=0.13.1"
+cortexkit-bus-inmemory = "=0.4.1"
+cortexkit-bus-testkit = "=0.16.0"
 nkeys = "=0.4.5"
 tokio = { workspace = true, features = ["test-util"] }
-cortexkit-test-support = "=0.1.10"
+cortexkit-test-support = "=0.1.18"
 # The daemon bootstrap the conformance harness spawns in-process; only the test
 # harness reaches for it here.
 subc-daemon = { workspace = true }

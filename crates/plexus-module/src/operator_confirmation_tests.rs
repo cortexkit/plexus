@@ -363,14 +363,15 @@ fn summary_validator_matches_daemon_boundaries() {
         .filter_map(char::from_u32)
         .filter(|c| c.is_control())
         .chain((0x200b..=0x200f).filter_map(char::from_u32))
-        .chain((0x202a..=0x202e).filter_map(char::from_u32))
-        .chain((0x2060..=0x2069).filter_map(char::from_u32))
-        .chain(['\u{2028}', '\u{2029}', '\u{feff}'])
+        .chain((0x2028..=0x202e).filter_map(char::from_u32))
+        .chain((0x2060..=0x206f).filter_map(char::from_u32))
+        .chain((0xfff9..=0xfffb).filter_map(char::from_u32))
+        .chain(['\u{061c}', '\u{180e}', '\u{feff}'])
     {
         assert!(!valid_summary(&format!("before{c}after")), "accepted {c:?}");
     }
     for c in [
-        '\u{200a}', '\u{2010}', '\u{2027}', '\u{202f}', '\u{205f}', '\u{206a}', '\u{fefe}',
+        '\u{200a}', '\u{2010}', '\u{2027}', '\u{202f}', '\u{205f}', '\u{2070}', '\u{fefe}',
     ] {
         assert!(valid_summary(&format!("before{c}after")), "rejected {c:?}");
     }

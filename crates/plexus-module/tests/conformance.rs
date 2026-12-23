@@ -2174,7 +2174,7 @@ const FIXTURE_MODULE_IDS: [&str; 2] = ["entorhinal", "claustrum"];
 /// Wait until plexus is registered AND serving, and the fixture modules it
 /// calls are registered. Returns plexus's `catalog.list` entry.
 ///
-/// Being listed in `catalog.list` does not mean a module can serve a route yet,
+/// Being listed as running in `catalog.list` does not mean a module can serve a route yet,
 /// for two reasons, both seen failing these tests on Linux under load:
 ///
 /// - Plexus sends HELLO before opening its store, ingesting its catalog and
@@ -2226,7 +2226,12 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
             let response: ClientControlResponse =
                 serde_json::from_slice(&frame.body).expect("catalog response");
             if let ClientControlResponse::CatalogList { modules, .. } = &response {
-                if modules.iter().any(|module| module.module_id == module_id) {
+                // The daemon also lists installed modules that haven't
+                // registered yet, with their lifecycle state.
+                if modules
+                    .iter()
+                    .any(|module| module.module_id == module_id && module.is_running())
+                {
                     if module_id == MODULE_ID {
                         plexus_entry = Some(response);
                     }

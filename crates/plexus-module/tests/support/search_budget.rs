@@ -426,6 +426,33 @@ async fn budget_peer_with_capabilities(
     Peer::spawn(stream, sample("verdict-refuse"), caller)
 }
 
+/// Puts the Tracker into the daemon's settings or takes it out, and applies
+/// them. The daemon lists every installed module, running or not, so only
+/// this makes the Tracker absent; closing its connection doesn't.
+async fn set_tracker_installed(client: &mut TcpStream, daemon: &LiveDaemonGuard, installed: bool) {
+    const ID: &str = "astrocyte";
+    let path = daemon.directory.join("subc.jsonc");
+    let nonce = daemon.directory.join(format!("{ID}.nonce"));
+    let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let modules = config["modules"].as_object_mut().unwrap();
+    if installed {
+        let mut tracker = modules["prefrontal"].clone();
+        tracker["args"] = json!(["nonce", nonce]);
+        modules.insert(ID.into(), tracker);
+    } else {
+        modules.remove(ID).expect("the Tracker was installed");
+    }
+    fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    let reply = federated_control(client, 51, json!({"op":"supervisor.rescan"})).await;
+    let changed = if installed { "added" } else { "removed" };
+    assert_eq!(reply[changed], json!([ID]), "{reply}");
+    if !installed {
+        // The next process gets a new nonce. Without the old file, its
+        // stand-in waits for the new one.
+        let _ = fs::remove_file(nonce);
+    }
+}
+
 async fn connect_search_action(client: &mut TcpStream, app: &str) -> String {
     wait_for_module_catalog(client).await;
     let tools = open_live_route(client).await;
@@ -1174,12 +1201,28 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     // a catalog snapshot.
     const TRACKER_ABSENT: &str = "is_tracker_installed=false";
 
+    // Search only once the budget route has read a catalog without the Tracker.
+    // Until then a search would rightly warn about an unavailable Tracker.
+    let wait_for_absent_read = |earlier: usize| async move {
+        timeout(crate::bounded::HANG_GUARD, async {
+            while warning_count(TRACKER_ABSENT) == earlier {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("Service Connections should read the catalog without the Tracker");
+    };
+    let absent_reads = warning_count(TRACKER_ABSENT);
+    set_tracker_installed(&mut operator, &daemon, false).await;
+    wait_for_absent_read(absent_reads).await;
+
     for query in ["no owner first", "no owner second"] {
         let body = federated_body(search(&mut head, query).await);
         assert!(body.get("result").is_some(), "{body}");
     }
     assert_eq!(warning_count(OUTAGE), 0, "no Tracker was installed");
     assert_eq!(warning_count("holding pending usage reports for retry"), 0);
+    set_tracker_installed(&mut operator, &daemon, true).await;
     let budget = budget_peer(&connection, &daemon, plexus.clone()).await;
     let (body, initial_probes) = budget
         .search_until_verdict(&mut worker, "the owner was installed")
@@ -1458,21 +1501,12 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     let mut verdicts = budget.calls("budget.verdict");
     let absent_reads = warning_count(TRACKER_ABSENT);
     drop(budget);
-    wait_for_peer_state(&mut operator, "astrocyte", false).await;
-    // The daemon catalog can drop the Tracker before Service Connections
-    // reads that change. Until then its budget route still holds the closed
-    // route, and a search would rightly warn about an unavailable Tracker.
-    // Search only once the route has read a snapshot without the Tracker.
-    timeout(crate::bounded::HANG_GUARD, async {
-        while warning_count(TRACKER_ABSENT) == absent_reads {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("Service Connections should read the catalog without the Tracker");
+    set_tracker_installed(&mut operator, &daemon, false).await;
+    wait_for_absent_read(absent_reads).await;
     let body = federated_body(search(&mut head, "running owner went away").await);
     assert!(body.get("result").is_some(), "{body}");
     assert_eq!(warning_count(OUTAGE), initial_outages + 3);
+    set_tracker_installed(&mut operator, &daemon, true).await;
     let budget = budget_peer(&connection, &daemon, plexus).await;
     let (body, unchecked_probes) = budget
         .search_until_verdict(&mut worker, "the owner returned")

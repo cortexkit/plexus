@@ -59,7 +59,7 @@ tokio = { workspace = true }
 plexus-probe = { path = "../plexus-probe" }
 
 [target.'cfg(windows)'.dependencies]
-cortexkit-lease = "=0.1.10"
+cortexkit-lease = "=0.1.14"
 
 [dev-dependencies]
 subc-jsonc = { workspace = true }
