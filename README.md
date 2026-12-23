@@ -90,8 +90,8 @@ for what they changed (`.cortexkit/WORKER.md`). The maintainer runs the full
 gate once over each merged batch. `scripts/prepush.sh --full` runs the full
 phase alone on Linux, without calling Motor.
 The full phase delegates to `scripts/rust-test-gate.sh --ci`. It runs
-source-convention checks, the operator-script tests,
-`cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
+source-convention checks, the check that the log-line list is current, the
+operator-script tests, `cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
 and `cargo test --workspace --locked`, one cargo command at a time, plus the
 CI-pinned NATS install, all conformance fixtures and the pinned guest rebuild.
 A final `PASS prepush: <sha> ...` from the combined command records a local
