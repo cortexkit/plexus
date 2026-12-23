@@ -297,9 +297,12 @@ async fn approving_a_held_call_always_asks_and_names_it() {
     assert_eq!(refused.checks[0].1, "Let agent-plex send email with Mailer");
 
     let declared = manifest::build("plexus").confirm_operations.unwrap();
-    assert!(!declared
-        .iter()
-        .any(|op| op == "requests.approve" || op == "connections.configure"));
+    assert!(!declared.iter().any(|op| [
+        "requests.approve",
+        "connections.configure",
+        "events.set_project"
+    ]
+    .contains(&op.as_str())));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -700,6 +703,125 @@ async fn a_monthly_search_limit_asks_only_when_it_is_raised_or_removed() {
         .await;
     assert_eq!(late.code(), "stale_plan", "{}", late.reply);
     assert_eq!(stored(), Some(5));
+}
+
+/// A watch of `owner` on a repository, or on nothing in particular.
+fn watch(f: &Fixture, id: &str, owner: &str, fixed_args: Value) {
+    sql(
+        &f.path,
+        &format!(
+            "INSERT INTO trigger_subscriptions(subscription_id,principal,connection_id,action,
+                 cadence_s,cursor_kind,schema_hash,status,created_at_ms,fixed_args)
+             VALUES ('{id}','{owner}','{MAIL}','{READ}',60,'snapshot_diff','hash','active',1,'{fixed_args}')"
+        ),
+    );
+}
+
+fn project_of(f: &Fixture, owner: &str, id: &str) -> Option<String> {
+    f.store.subscription(owner, id).unwrap().unwrap().project_id
+}
+
+fn set_project(id: &str, project: Value) -> Value {
+    json!({"name":"events","arguments":{"op":"set_project","subscription_id":id,"project_id":project}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_project_reads_a_watch_only_after_the_person_agrees() {
+    let mut f = Fixture::new("loosening-project");
+    Arc::get_mut(&mut f.state)
+        .unwrap()
+        .runtime
+        .plugin_access_fleet = Some(crate::plugin_access::tests::FixtureFleet::listing(
+        json!({"agents":[
+            {"agentId":"a","displayName":"A"},
+            {"agentId":"b","displayName":"B","project":{"id":"p1","name":"Plexus"}},
+        ]}),
+    ));
+    let repository = json!({"owner":"cortexkit","repo":"engram"});
+    watch(&f, "repo", "direct", repository.clone());
+    watch(&f, "plain", "direct", json!({}));
+    for (id, project, summary) in [
+        (
+            "repo",
+            "p1",
+            "Let the Fonsos of the project Plexus read the events of cortexkit/engram",
+        ),
+        (
+            "repo",
+            "p2",
+            "Let the Fonsos of the project p2 read the events of cortexkit/engram",
+        ),
+        (
+            "plain",
+            "p1",
+            "Let the Fonsos of the project Plexus read the events of the read_mail watch on Mailer",
+        ),
+    ] {
+        let before = f.stored();
+        let refused = f.direct(set_project(id, json!(project)), DECLINED).await;
+        assert_eq!(refused.code(), "operator_confirmation_declined");
+        assert_eq!(
+            refused.checks,
+            [("events.set_project".to_owned(), summary.to_owned())]
+        );
+        assert_eq!(f.stored(), before);
+        assert!(f.refusals("events.set_project", "operator_confirmation_declined") > 0);
+        let set = f.direct(set_project(id, json!(project)), Ok(())).await;
+        assert_eq!(set.reply["result"]["project_id"], project, "{}", set.reply);
+        assert_eq!(project_of(&f, "direct", id).as_deref(), Some(project));
+    }
+    // The same project again, no project, and a watch that doesn't exist.
+    for (id, project, left) in [
+        ("plain", json!("p1"), Some("p1")),
+        ("plain", json!(" p1 "), Some("p1")),
+        ("plain", json!(" "), None),
+        ("repo", Value::Null, None),
+    ] {
+        let outcome = f.direct(set_project(id, project.clone()), DECLINED).await;
+        assert!(outcome.reply.get("result").is_some(), "{}", outcome.reply);
+        assert!(!outcome.asked(), "{id} {project}");
+        assert_eq!(project_of(&f, "direct", id).as_deref(), left);
+    }
+    let missing = f.direct(set_project("none", json!("p1")), DECLINED).await;
+    assert_eq!(missing.code(), "subscription_not_found");
+    assert!(!missing.asked());
+
+    let late = f
+        .send(
+            Principal::Direct,
+            None,
+            set_project("repo", json!("p1")),
+            Ok(()),
+            || {
+                f.store
+                    .set_subscription_project("direct", "repo", Some("p3"))
+                    .unwrap();
+            },
+        )
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    assert_eq!(project_of(&f, "direct", "repo").as_deref(), Some("p3"));
+
+    // A module still routes its own watches without a check.
+    watch(&f, "aft", "reserved:aft", repository);
+    let module = f
+        .send(
+            Principal::Reserved {
+                module_id: "aft".into(),
+            },
+            None,
+            set_project("aft", json!("p1")),
+            DECLINED,
+            || {},
+        )
+        .await;
+    assert!(!module.asked(), "{}", module.reply);
+    assert_eq!(
+        project_of(&f, "reserved:aft", "aft").as_deref(),
+        Some("p1"),
+        "{}",
+        module.reply
+    );
 }
 
 #[test]

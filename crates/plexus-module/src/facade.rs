@@ -1444,6 +1444,10 @@ fn facade_tool_reply_inner(
         (manifest::EVENTS_TOOL, Some("list")) => return facade_events_list(&call),
         (manifest::EVENTS_TOOL, Some("ack")) => return facade_events_ack(&call),
         (manifest::EVENTS_TOOL, Some("unsubscribe")) => return facade_events_unsubscribe(&call),
+        (manifest::EVENTS_TOOL, Some("set_project")) if principal == Principal::Direct => {
+            *loosening = Some(LooseningCall::SetProject(arguments.clone()));
+            return Ok(LooseningCall::unasked());
+        }
         (manifest::EVENTS_TOOL, Some("set_project")) => return facade_events_set_project(&call),
         (manifest::EVENTS_TOOL, Some("set_deliver_to")) => {
             return facade_events_set_deliver_to(&call)

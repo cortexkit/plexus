@@ -546,7 +546,7 @@ async fn subscription_bindings_persist_through_the_tool_surface() {
                 writer: mpsc::Sender<Frame>,
                 state: Arc<ModuleState>,
                 bindings: Arc<RouteBindings>| async move {
-        handle_tool_request(
+        handle_tool_request_with_confirmed_test_peer(
             Frame::build(
                 FrameType::Request,
                 subc_protocol::Flags::new(false, subc_protocol::Priority::Interactive, false),

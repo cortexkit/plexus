@@ -9,11 +9,15 @@ use super::*;
 use plexus_core::storage::LooseningWrite;
 use plexus_core::PolicyRecord;
 
-/// The operation names the daemon's checks carry for the two facade calls.
-/// Neither is a management operation, so neither can be listed in the
-/// manifest's `confirm_operations`: the daemon always asks the person.
+/// The operation names the daemon's checks carry for the facade calls. None is
+/// a management operation, so none can be listed in the manifest's
+/// `confirm_operations`: the daemon always asks the person.
 const APPROVE: &str = "requests.approve";
 const CONFIGURE: &str = "connections.configure";
+const SET_PROJECT: &str = "events.set_project";
+
+/// The principal of every program of this user, which owns the operator's data.
+const OWNER: &str = "direct";
 
 /// Run `write`, asking the person first when it would loosen the stored state.
 ///
@@ -186,6 +190,7 @@ fn grouped(number: u32) -> String {
 pub(super) enum LooseningCall {
     Approve(serde_json::Map<String, Value>),
     Configure(serde_json::Map<String, Value>),
+    SetProject(serde_json::Map<String, Value>),
 }
 
 impl LooseningCall {
@@ -205,6 +210,7 @@ impl LooseningCall {
         match self {
             Self::Approve(arguments) => approve(state, &arguments, route).await,
             Self::Configure(arguments) => configure(state, &arguments, route).await,
+            Self::SetProject(arguments) => set_project(state, &arguments, route).await,
         }
     }
 }
@@ -223,7 +229,6 @@ async fn approve(
     arguments: &serde_json::Map<String, Value>,
     route: &operator_confirmation::ConfirmRoute<'_>,
 ) -> Result<Value, ModuleError> {
-    const OWNER: &str = "direct";
     let Some(request_id) = arguments.get("request_id").and_then(Value::as_str) else {
         return Ok(tool_error("invalid_request", "approve requires request_id"));
     };
@@ -267,7 +272,6 @@ async fn configure(
     arguments: &serde_json::Map<String, Value>,
     route: &operator_confirmation::ConfirmRoute<'_>,
 ) -> Result<Value, ModuleError> {
-    const OWNER: &str = "direct";
     let (connection_id, filters) = match configure_arguments(arguments) {
         Ok(arguments) => arguments,
         Err(refusal) => return Ok(refusal),
@@ -277,7 +281,7 @@ async fn configure(
         state,
         route,
         CONFIGURE,
-        |stored| configure_summary(store, OWNER, connection_id, stored, filters),
+        |stored| configure_summary(store, connection_id, stored, filters),
         |confirmed| {
             answer(
                 store.configure_connection_filters_checked(
@@ -295,15 +299,11 @@ async fn configure(
     .await
 }
 
-fn configure_summary(
-    store: &PlexusStore,
-    owner: &str,
-    connection_id: &str,
-    stored: &Value,
-    requested: &Value,
-) -> String {
-    let name = store
-        .connection(owner, connection_id)
+/// The name of one of the operator's connections, or its id when it has none
+/// that can be read.
+fn connection_name(store: &PlexusStore, connection_id: &str) -> String {
+    store
+        .connection(OWNER, connection_id)
         .ok()
         .flatten()
         .and_then(|connection| {
@@ -311,7 +311,16 @@ fn configure_summary(
             let vendor = manifest.as_ref().map(|manifest| manifest.name.as_str());
             store.connection_name_with_account(&connection, vendor).ok()
         })
-        .unwrap_or_else(|| connection_id.to_owned());
+        .unwrap_or_else(|| connection_id.to_owned())
+}
+
+fn configure_summary(
+    store: &PlexusStore,
+    connection_id: &str,
+    stored: &Value,
+    requested: &Value,
+) -> String {
+    let name = connection_name(store, connection_id);
     let enables = |filters: &Value| {
         filters["write_enabling"]
             .as_array()
@@ -323,4 +332,100 @@ fn configure_summary(
         ""
     };
     fit("Loosen the resource filters of ", &name, tail)
+}
+
+/// Put one of the operator's watches under a project. The flows of that
+/// project's Fonsos may then read its events without a grant, so naming
+/// another project than the stored one needs the person.
+async fn set_project(
+    state: &Arc<ModuleState>,
+    arguments: &serde_json::Map<String, Value>,
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    let (subscription_id, project_id) = match set_project_arguments(arguments) {
+        Ok(arguments) => arguments,
+        Err(refusal) => return Ok(refusal),
+    };
+    let store = state.store();
+    let watch = match blocking_section(|| store.subscription(OWNER, subscription_id)) {
+        Ok(watch) => watch,
+        Err(error) => return Ok(set_project_failure(&error)),
+    };
+    // Only the write below decides whether to ask. This only spares a call
+    // that won't ask the wait for the project's name.
+    let wanted = project_id.map(str::trim).filter(|id| !id.is_empty());
+    let stored = watch.as_ref().and_then(|watch| watch.project_id.as_deref());
+    let name = match wanted.filter(|wanted| watch.is_some() && stored != Some(wanted)) {
+        Some(id) => project_name(state, id).await,
+        None => None,
+    };
+    ask_if_loosening(
+        state,
+        route,
+        SET_PROJECT,
+        |_| {
+            let project = name.as_deref().or(wanted).unwrap_or_default();
+            let project = operator_confirmation::label(project, 60, "with this id");
+            let events = watch.as_ref().map_or_else(
+                || format!("the watch {subscription_id}"),
+                |watch| watch_name(store, watch),
+            );
+            fit(
+                &format!("Let the Fonsos of the project {project} read the events of "),
+                &events,
+                "",
+            )
+        },
+        |confirmed| {
+            answer(
+                store.set_subscription_project_checked(
+                    OWNER,
+                    subscription_id,
+                    project_id,
+                    confirmed,
+                ),
+                |found| set_project_reply(subscription_id, project_id, found),
+                set_project_failure,
+            )
+        },
+    )
+    .await
+}
+
+/// The repository a watch polls, or what it polls on which connection.
+fn watch_name(store: &PlexusStore, watch: &plexus_core::TriggerSubscription) -> String {
+    let argument = |name: &str| watch.fixed_args.get(name).and_then(Value::as_str);
+    match argument("owner").zip(argument("repo")) {
+        Some((owner, repo)) => format!("{owner}/{repo}"),
+        None => format!(
+            "the {} watch on {}",
+            watch.action,
+            connection_name(store, &watch.connection_id)
+        ),
+    }
+}
+
+/// A project's name as Agents and Projects shows it with the Fonsos placed in
+/// it, or `None` when it can't be read soon enough.
+async fn project_name(state: &ModuleState, project_id: &str) -> Option<String> {
+    use crate::catalog_consumer::{EntorhinalFleet, Fleet};
+
+    #[cfg(test)]
+    if let Some(fleet) = state.runtime.plugin_access_fleet.as_ref() {
+        return named_in_fleet(&fleet.identity().await.ok()?, project_id);
+    }
+    let fleet = EntorhinalFleet(state.runtime.catalog_consumer_connection_file.as_deref());
+    let listed = tokio::time::timeout(std::time::Duration::from_secs(2), fleet.identity());
+    named_in_fleet(&listed.await.ok()?.ok()?, project_id)
+}
+
+fn named_in_fleet(fleet: &Value, project_id: &str) -> Option<String> {
+    fleet["agents"]
+        .as_array()?
+        .iter()
+        .map(|agent| &agent["project"])
+        .find(|project| project["id"] == project_id)?["name"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty())
+        .map(str::to_owned)
 }

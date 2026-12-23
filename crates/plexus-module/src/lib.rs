@@ -312,6 +312,7 @@ async fn handle_tool_request_with_confirmed_test_peer(
                 ),
                 (Some(manifest::REQUESTS_TOOL), Some("approve"))
                     | (Some(manifest::CONNECTIONS_TOOL), Some("configure"))
+                    | (Some(manifest::EVENTS_TOOL), Some("set_project"))
             )
         });
     if needs_fake_peer {
