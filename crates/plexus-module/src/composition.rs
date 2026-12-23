@@ -263,6 +263,8 @@ pub struct ModuleRuntime {
     /// Lets a changed GitHub key start scheduler work before its timer.
     pub(crate) scheduler_wakes: Arc<plexus_core::scheduler::SchedulerWakes>,
     pub(crate) manifest_binding_wake: Arc<tokio::sync::Notify>,
+    /// The person answered a card that asks for more access at a service.
+    pub(crate) access_card_settled: Arc<tokio::sync::Notify>,
     /// Look again at the vault's Apps: a move ended here, or agents changed.
     pub(crate) app_import_wake: Arc<tokio::sync::Notify>,
     pub(crate) route_facts: Arc<crate::bus::RouteFactBus>,
@@ -417,6 +419,7 @@ impl ModuleRuntime {
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             manifest_binding_wake: Default::default(),
+            access_card_settled: Default::default(),
             app_import_wake: Default::default(),
             github_handle_credentials,
             github_control_reader: None,
@@ -500,6 +503,7 @@ impl ModuleRuntime {
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             manifest_binding_wake: Default::default(),
+            access_card_settled: Default::default(),
             app_import_wake: Default::default(),
             route_facts: Default::default(),
             github_handle_credentials: None,
@@ -589,6 +593,7 @@ impl ModuleRuntime {
             endpoint_override,
             connect_built_ins: false,
             manifest_binding_wake: Default::default(),
+            access_card_settled: Default::default(),
             app_import_wake: Default::default(),
             route_facts: Default::default(),
             web_search: Arc::new(

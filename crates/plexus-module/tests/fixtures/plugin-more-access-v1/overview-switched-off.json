@@ -1,0 +1,19 @@
+{
+  "bots": [],
+  "connections": [
+    {
+      "account": "mcp.example.test",
+      "app_key": "cortexkit__cloudflare",
+      "ask_for_access": false,
+      "connection_id": "plugin-cortexkit__cloudflare",
+      "credential": "oauth:mcp:mcp.example.test",
+      "enabled_for": 2,
+      "name": "Cloudflare",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-cloudflare",
+      "state": "active"
+    }
+  ],
+  "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "search": []
+}

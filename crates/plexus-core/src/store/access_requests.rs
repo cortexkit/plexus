@@ -27,6 +27,7 @@ type Names = BTreeSet<String>;
 /// What a plugin's connection signs in with now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSignIn {
+    pub package: String,
     /// The service's name in its manifest.
     pub service: String,
     pub credential_id: Option<String>,
@@ -200,7 +201,7 @@ fn sign_in_on_conn(
 ) -> rusqlite::Result<Option<PluginSignIn>> {
     conn.query_row(
         "SELECT i.key, CASE WHEN json_valid(m.manifest_json)
-                        THEN json_extract(m.manifest_json,'$.name') END, c.credential_binding
+                        THEN json_extract(m.manifest_json,'$.name') END, c.credential_binding, i.package
          FROM catalog_plugin_installs i
          JOIN connections c ON c.principal=?1 AND c.connection_id=i.connection_id AND c.app_key=i.key
          LEFT JOIN app_manifests m ON m.principal=?2 AND m.key=i.key
@@ -210,6 +211,7 @@ fn sign_in_on_conn(
             let (key, name, binding): (String, Option<String>, Option<Vec<u8>>) =
                 (row.get(0)?, row.get(1)?, row.get(2)?);
             Ok(PluginSignIn {
+                package: row.get(3)?,
                 service: super::connection_display_name(&key, name.as_deref()),
                 credential_id: binding
                     .and_then(|binding| decode_connection_binding(&binding).ok())
@@ -721,9 +723,17 @@ fn extend_on_conn(
         && asker.is_some_and(|asker| asker.tool == ask.tool);
     if !same {
         conn.execute(
-            "UPDATE access_requests SET missing=?2, challenged=?3, revision=revision+1
+            // The person's last sign-in was about the permissions the card
+            // named then, so a new one starts with the ordinary text.
+            "UPDATE access_requests SET missing=?2, challenged=?3, revision=revision+1,
+                 signed_in_without=signed_in_without AND ?4
              WHERE request_id=?1",
-            params![open.request_id, json(&missing), json(&challenged)],
+            params![
+                open.request_id,
+                json(&missing),
+                json(&challenged),
+                missing == open.missing
+            ],
         )?;
     }
     Ok(())

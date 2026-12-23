@@ -1,0 +1,215 @@
+{
+  "answer": {
+    "method": "consent.answer",
+    "params": {
+      "choiceId": "not_now",
+      "elicitationId": "el_1"
+    },
+    "reply": {
+      "result": {
+        "alreadyAnswered": false,
+        "elicitation": {
+          "answeredAtMs": 11000,
+          "answeredChoiceId": "not_now",
+          "answeredDevice": "11111111111111111111111111111111",
+          "createdAtMs": 10000,
+          "dedupKey": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+          "default": "not_now",
+          "elicitationId": "el_1",
+          "facts": [
+            {
+              "label": "Missing",
+              "value": "workers:write"
+            },
+            {
+              "label": "Counts for",
+              "value": "Every Fonso that may use Cloudflare"
+            }
+          ],
+          "kind": "consent",
+          "lateExecution": "notify_only",
+          "materialDamage": false,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "decline",
+              "id": "not_now",
+              "label": "Not now"
+            },
+            {
+              "detail": "Fonsos then see only the tools that this sign-in allows.",
+              "effect": "decline",
+              "id": "dont_ask",
+              "label": "Don't ask again"
+            }
+          ],
+          "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "operation": "service.sign_in"
+          },
+          "signIn": {
+            "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+            "label": "Add access…",
+            "provider": "mcp",
+            "resource": "https://mcp.cloudflare.com/mcp",
+            "scopes": [
+              "account:read",
+              "user:read",
+              "workers:read",
+              "workers:write"
+            ]
+          },
+          "state": "answered",
+          "subject": {
+            "label": "Service Connections"
+          },
+          "target": {
+            "kind": "service",
+            "label": "Cloudflare"
+          },
+          "title": "Cloudflare needs more access",
+          "urgency": "normal"
+        },
+        "ok": true
+      }
+    },
+    "route": "phone"
+  },
+  "file": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "result": {
+        "elicitation_id": "el_1"
+      }
+    },
+    "route": "requester"
+  },
+  "requester_get": {
+    "method": "consent.get",
+    "params": {
+      "elicitation_id": "el_1"
+    },
+    "reply": {
+      "result": {
+        "answered_at_ms": 11000,
+        "answered_choice_id": "not_now",
+        "answered_device": "11111111111111111111111111111111",
+        "answered_uptime_ms": 86400000,
+        "created_at_ms": 10000,
+        "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+        "default": "not_now",
+        "elicitation_id": "el_1",
+        "facts": [
+          {
+            "label": "Missing",
+            "value": "workers:write"
+          },
+          {
+            "label": "Counts for",
+            "value": "Every Fonso that may use Cloudflare"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": false,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "decline",
+            "id": "not_now",
+            "label": "Not now"
+          },
+          {
+            "detail": "Fonsos then see only the tools that this sign-in allows.",
+            "effect": "decline",
+            "id": "dont_ask",
+            "label": "Don't ask again"
+          }
+        ],
+        "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+        "requester_label": "reserved:plexus",
+        "scope": {
+          "operation": "service.sign_in"
+        },
+        "sign_in": {
+          "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+          "label": "Add access…",
+          "provider": "mcp",
+          "resource": "https://mcp.cloudflare.com/mcp",
+          "scopes": [
+            "account:read",
+            "user:read",
+            "workers:read",
+            "workers:write"
+          ]
+        },
+        "state": "answered",
+        "subject": {
+          "label": "Service Connections"
+        },
+        "target": {
+          "kind": "service",
+          "label": "Cloudflare"
+        },
+        "title": "Cloudflare needs more access",
+        "urgency": "normal"
+      }
+    },
+    "route": "requester"
+  }
+}

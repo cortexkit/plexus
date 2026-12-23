@@ -1,0 +1,23 @@
+{
+  "content": [
+    {
+      "text": "{\n  \"error\": {\n    \"code\": \"needs_more_access\",\n    \"detail\": {\n      \"card\": \"declined\",\n      \"connection_id\": \"plugin-cortexkit__cloudflare\",\n      \"scopes\": [\n        \"workers:write\"\n      ]\n    },\n    \"message\": \"Cloudflare needs more access for this: workers:write. The person was asked less than a day ago and said not now. Don't repeat the call; go on without it.\",\n    \"retryable\": false,\n    \"transmission\": \"failed\"\n  }\n}",
+      "type": "text"
+    }
+  ],
+  "errorCode": "needs_more_access",
+  "isError": true,
+  "structuredContent": {
+    "code": "needs_more_access",
+    "detail": {
+      "card": "declined",
+      "connection_id": "plugin-cortexkit__cloudflare",
+      "scopes": [
+        "workers:write"
+      ]
+    },
+    "message": "Cloudflare needs more access for this: workers:write. The person was asked less than a day ago and said not now. Don't repeat the call; go on without it.",
+    "retryable": false,
+    "transmission": "failed"
+  }
+}

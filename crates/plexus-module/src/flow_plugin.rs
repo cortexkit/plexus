@@ -124,6 +124,8 @@ pub(super) fn read_deadline(now: Instant, budget: Instant) -> Instant {
 /// are cut off at the same deadline, and it writes its audit rows when it
 /// ends. Never answers `outcome_unknown`: a read is safe to repeat.
 pub(super) fn dispatch(
+    state: &ModuleState,
+    tool: Option<&tool_provider::PluginTool>,
     engine: composition::FacadeEngine,
     request: plexus_core::AuthorizationRequest,
     budget: &request_execution::RequestBudget,
@@ -161,7 +163,8 @@ pub(super) fn dispatch(
                 // connection, leaves a read's outcome open. Nothing changed.
                 timed_out(true)
             }
-            Ok(outcome) => dispatch_response(outcome),
+            // A flow has nobody to ask and nobody to tell, so no Fonso is named.
+            Ok(outcome) => facade::plugin_outcome(state, tool, None, outcome),
             Err(denial) => denial_response(&denial),
         },
         Ok(Finish::Cancelled) => cancelled(left.load(Ordering::SeqCst)),

@@ -1,0 +1,1584 @@
+{
+  "agent_scope": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_requester_refused",
+        "message": "file a card with sign_in from the module's own route, without an agent's scope"
+      }
+    },
+    "route": "requester_on_agent_scope"
+  },
+  "id": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google:mail",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must start with oauth:mcp: and be at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "label": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "……………………………………………………………………………………………………………………………………………………………………………",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.label must be 1 to 64 characters, nonblank and without control characters"
+      }
+    },
+    "route": "requester"
+  },
+  "missing_member": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in must be an object with exactly label, provider, id, resource and scopes"
+      }
+    },
+    "route": "requester"
+  },
+  "no_scopes": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": []
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes must be an array of 1 to 512 strings"
+      }
+    },
+    "route": "requester"
+  },
+  "option_that_allows": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "grant",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in requires every options[].effect to be decline"
+      }
+    },
+    "route": "requester"
+  },
+  "other_kind": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "package",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in requires consent kind"
+      }
+    },
+    "route": "requester"
+  },
+  "other_requester": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_requester_refused",
+        "message": "requester direct may not file sign_in"
+      }
+    },
+    "route": "direct"
+  },
+  "paired_computer_scope": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_requester_refused",
+        "message": "file a card with sign_in from the module's own route, without an agent's scope"
+      }
+    },
+    "route": "requester_on_paired_computer_scope"
+  },
+  "provider": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "google",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.provider must be mcp"
+      }
+    },
+    "route": "requester"
+  },
+  "repeated_scope": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "user:read",
+          "user:read"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes entries must be different"
+      }
+    },
+    "route": "requester"
+  },
+  "resource": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "http://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.resource must be an absolute https URL with a host, at most 2048 printable ASCII characters, without user info or fragment"
+      }
+    },
+    "route": "requester"
+  },
+  "scope_with_space": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read user:read"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes entries must be 1 to 256 characters of RFC 6749's scope-token"
+      }
+    },
+    "route": "requester"
+  },
+  "scopes_too_long_together": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000006",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000009",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000011",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000012",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000013",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000014",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000015",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000016",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000017",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000019",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000020",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000021",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000022",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000023",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000024",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000025",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000026",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000027",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000029",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000030",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000031",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000032",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000033",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000034",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000035",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000036",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000037",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000038",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000039",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000040",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000041",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000042",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000043",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000044",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000045",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000046",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000047",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000048",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000049",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000050",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000051",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000052",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000053",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000054",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000055",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000056",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000057",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000058",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000059",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000060",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000061",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000062",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000063",
+          "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000064"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes must be at most 16384 bytes together"
+      }
+    },
+    "route": "requester"
+  },
+  "unknown_member": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "replace": true,
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in must be an object with exactly label, provider, id, resource and scopes"
+      }
+    },
+    "route": "requester"
+  },
+  "with_applies_to": {
+    "method": "consent.request",
+    "params": {
+      "applies_to": "every_computer",
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with applies_to"
+      }
+    },
+    "route": "requester"
+  },
+  "with_card_picks": {
+    "method": "consent.request",
+    "params": {
+      "card_picks": {
+        "sections": []
+      },
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with card_picks"
+      }
+    },
+    "route": "requester"
+  },
+  "with_option_require_presence": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again",
+          "require_presence": true
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with options[].require_presence"
+      }
+    },
+    "route": "requester"
+  },
+  "with_picks_digest": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "picks_digest": "sample",
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with picks_digest"
+      }
+    },
+    "route": "requester"
+  },
+  "with_preview_digest": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "preview_digest": "sample",
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with preview_digest"
+      }
+    },
+    "route": "requester"
+  },
+  "with_require_presence": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "require_presence": true,
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with require_presence"
+      }
+    },
+    "route": "requester"
+  },
+  "with_transient_preview": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cloudflare"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "transient_preview": {
+        "label": "Draft",
+        "text": "Hi"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with transient_preview"
+      }
+    },
+    "route": "requester"
+  },
+  "withdraw_reason_without_sign_in": {
+    "file": {
+      "method": "consent.request",
+      "params": {
+        "default": "deny",
+        "expires_in_ms": 60000,
+        "kind": "consent",
+        "late_execution": "execute",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "allow_once",
+            "label": "Allow once"
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Not now"
+          }
+        ],
+        "prompt": "Allow interaction with this app?",
+        "scope": {
+          "app": "com.apple.TextEdit"
+        },
+        "target": {
+          "kind": "app",
+          "label": "TextEdit"
+        },
+        "title": "Allow app access",
+        "urgency": "normal"
+      },
+      "reply": {
+        "result": {
+          "elicitation_id": "el_2"
+        }
+      },
+      "route": "direct"
+    },
+    "withdraw": {
+      "method": "consent.withdraw",
+      "params": {
+        "elicitation_id": "el_2",
+        "reason": "access_added"
+      },
+      "reply": {
+        "error": {
+          "code": "elicitation_invalid_request",
+          "message": "elicitation_invalid_request: reason access_added requires a card with sign_in"
+        }
+      },
+      "route": "direct"
+    }
+  },
+  "withdraw_with_another_reason": {
+    "file": {
+      "method": "consent.request",
+      "params": {
+        "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+        "default": "not_now",
+        "facts": [
+          {
+            "label": "Missing",
+            "value": "workers:write"
+          },
+          {
+            "label": "Counts for",
+            "value": "Every Fonso that may use Cloudflare"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": false,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "decline",
+            "id": "not_now",
+            "label": "Not now"
+          },
+          {
+            "detail": "Fonsos then see only the tools that this sign-in allows.",
+            "effect": "decline",
+            "id": "dont_ask",
+            "label": "Don't ask again"
+          }
+        ],
+        "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+        "scope": {
+          "operation": "service.sign_in"
+        },
+        "sign_in": {
+          "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+          "label": "Add access…",
+          "provider": "mcp",
+          "resource": "https://mcp.cloudflare.com/mcp",
+          "scopes": [
+            "account:read",
+            "user:read",
+            "workers:read",
+            "workers:write"
+          ]
+        },
+        "target": {
+          "kind": "service",
+          "label": "Cloudflare"
+        },
+        "title": "Cloudflare needs more access",
+        "urgency": "normal"
+      },
+      "reply": {
+        "result": {
+          "elicitation_id": "el_1"
+        }
+      },
+      "route": "requester"
+    },
+    "withdraw": {
+      "method": "consent.withdraw",
+      "params": {
+        "elicitation_id": "el_1",
+        "reason": "preview_unavailable"
+      },
+      "reply": {
+        "error": {
+          "code": "elicitation_invalid_request",
+          "message": "elicitation_invalid_request: reason must be access_added or omitted"
+        }
+      },
+      "route": "requester"
+    }
+  }
+}

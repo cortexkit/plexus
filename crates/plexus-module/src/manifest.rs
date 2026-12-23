@@ -401,6 +401,7 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::app_ops::Method::SetTool.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Switch a server-discovered tool off or on, or change its label".into()) },
                 ManagementOperation { name: crate::app_ops::Method::AddMcp.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Add a remote MCP server after you verify it's you".into()) },
                 ManagementOperation { name: crate::app_ops::Method::RemoveMcp.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Remove an added MCP server and revoke its permissions after you verify it's you".into()) },
+                ManagementOperation { name: crate::app_ops::Method::SetAskForAccess.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Choose whether Fonsos may ask for more access at a plugin's service".into()) },
                 ManagementOperation { name: crate::app_ops::Method::AddRule.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Add a person's rule for a connection after you verify it's you".into()) },
                 ManagementOperation { name: crate::app_ops::Method::ListPolicies.name().into(), kind: ManagementOperationKind::Query, description: Some("Read a connection's action settings and defaults".into()) },
                 ManagementOperation { name: crate::app_ops::Method::SetPolicy.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Set a connection's action setting".into()) },
@@ -715,6 +716,12 @@ fn phone_operations() -> Vec<serde_json::Value> {
             &["phone"],
             "Turn a tool on or off",
             "Also changes whether a tool counts as reading or changing data.",
+        ),
+        (
+            Method::SetAskForAccess.name(),
+            &["phone"],
+            "Choose whether Fonsos may ask for more access",
+            "Off means what \"Don't ask again\" on such a card means.",
         ),
     ]
     .into_iter()

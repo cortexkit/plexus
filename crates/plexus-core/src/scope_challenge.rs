@@ -69,8 +69,8 @@ impl ScopeChallenge {
             })
     }
 
-    /// `None` when there is no name, when a name is not a permission name, or
-    /// when they are more than a card and the vault accept.
+    /// `None` when there is no name, when one breaks the grammar of permission
+    /// names, or when they exceed the limits of [`within_bounds`].
     pub fn from_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<Self> {
         let names = names
             .into_iter()
@@ -84,7 +84,9 @@ impl ScopeChallenge {
     }
 }
 
-/// Whether these names can be asked for in one sign-in.
+/// Whether one sign-in can ask for these names. The vault, which starts the
+/// sign-in, and Approvals, whose card carries the names to it, both refuse more
+/// than 512 names or 16 KiB of them.
 pub fn within_bounds(names: &BTreeSet<String>) -> bool {
     let bytes: usize = names.iter().map(|name| name.len() + 1).sum();
     !names.is_empty() && names.len() <= MAX_NAMES && bytes <= MAX_NAMES_BYTES + 1

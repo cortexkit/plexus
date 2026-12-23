@@ -2441,6 +2441,15 @@
             "name": "connections.tools.set",
             "surface": "management",
             "title": "Turn a tool on or off"
+          },
+          {
+            "audience": [
+              "phone"
+            ],
+            "description": "Off means what \"Don't ask again\" on such a card means.",
+            "name": "connections.ask_for_access.set",
+            "surface": "management",
+            "title": "Choose whether Fonsos may ask for more access"
           }
         ],
         "version": 1
@@ -3359,6 +3368,11 @@
             "description": "Remove an added MCP server and revoke its permissions after you verify it's you",
             "kind": "mutate",
             "name": "connections.remove_mcp"
+          },
+          {
+            "description": "Choose whether Fonsos may ask for more access at a plugin's service",
+            "kind": "mutate",
+            "name": "connections.ask_for_access.set"
           },
           {
             "description": "Add a person's rule for a connection after you verify it's you",

@@ -96,7 +96,7 @@
       },
       "frame": {
         "body": {
-          "digest": "sha256:4774ef8b367ac8a893a154a1ccdcb16176e16429dcc0e7a26a238ba6a9220e9c"
+          "digest": "sha256:4f150c1a8fc7c18ef671acc9743b9538f510f794628bcb4fc242e6d43419ede3"
         },
         "type": "StreamData"
       },
@@ -107,6 +107,7 @@
             {
               "account": "demo",
               "app_key": "ck__demo_mcp",
+              "ask_for_access": true,
               "connection_id": "plugin-ck__demo_mcp",
               "credential": "oauth:mcp:demo",
               "enabled_for": 0,
@@ -117,7 +118,7 @@
               "url": "https://mcp.example.test/mcp"
             }
           ],
-          "digest": "sha256:4774ef8b367ac8a893a154a1ccdcb16176e16429dcc0e7a26a238ba6a9220e9c",
+          "digest": "sha256:4f150c1a8fc7c18ef671acc9743b9538f510f794628bcb4fc242e6d43419ede3",
           "search": []
         },
         "type": "Response"
@@ -142,7 +143,7 @@
       "change": "discovery",
       "frame": {
         "body": {
-          "digest": "sha256:c1964d1ead50646adfe1e0fe485b4225a349618e8827c8505f76cc6d66aee1bf"
+          "digest": "sha256:069f07bd6fff3b8537222c8ab520f31e266a3028c90f6cb077d5185174630c33"
         },
         "type": "StreamData"
       },
@@ -153,6 +154,7 @@
             {
               "account": "demo",
               "app_key": "ck__demo_mcp",
+              "ask_for_access": true,
               "connection_id": "plugin-ck__demo_mcp",
               "credential": "oauth:mcp:demo",
               "enabled_for": 0,
@@ -167,7 +169,7 @@
               "url": "https://mcp.example.test/mcp"
             }
           ],
-          "digest": "sha256:c1964d1ead50646adfe1e0fe485b4225a349618e8827c8505f76cc6d66aee1bf",
+          "digest": "sha256:069f07bd6fff3b8537222c8ab520f31e266a3028c90f6cb077d5185174630c33",
           "search": []
         },
         "type": "Response"
