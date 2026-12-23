@@ -20,13 +20,13 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: write
-      pull-requests: write
       issues: write
     env:
       GIT_TERMINAL_PROMPT: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
+      VENDOR_BASE_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       # Proposals must come from the reviewed code on the default branch. Fail
       # rather than skip, so a run started elsewhere says why it did nothing.
@@ -50,5 +50,4 @@ jobs:
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
-          VENDOR_BASE_BRANCH: ${{ github.event.repository.default_branch }}
         run: python3 scripts/plugins/propose-upstream.py --apply

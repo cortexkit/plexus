@@ -89,23 +89,53 @@ and its tag's commit. An unchanged pin requires no fetch. For changed tips it
 checks forward ancestry with the GitHub compare API or, for other hosts, with
 Git history. The upstream lookups are unauthenticated.
 
-Before opening a proposal, the workflow rebuilds at the new pin, bumps the
-patch version in both manifests, reruns the builder in `--check` mode, and
-runs the builder tests and the offline catalog package tests. It never runs
-vendor scripts. Each PR lists the old and new SHA, links to the upstream
-comparison, and lists added, changed, and removed skills and files. The
-`vendor-update/<plugin>` branches are reserved for the job. The job updates
-the same branch and PR when a new proposal replaces it, leaves identical
-proposals alone even if their PR was closed, and labels PRs `vendor-update`.
+Before proposing an update, the job rebuilds at the new pin, bumps the patch
+version in both manifests, and reruns the builder in `--check` mode. It runs
+the builder tests and the offline catalog package tests before pushing
+branches. It never runs vendor scripts and never opens pull requests.
 
-A non-fast-forward move, changed licence or Model Context Protocol server
-address, builder refusal, or failed package test opens or updates the issue
-`vendor-update blocked: <plugin>`
-instead of proposing that update. An upstream lookup failure appears in the
-run log. Review and close blocked issues manually. The workflow uses only
-`GITHUB_TOKEN`; the repository must allow GitHub Actions to create pull
-requests. It never merges or publishes. Publishing stays a separate,
-human-approved daily batch after review and merge.
+An update is proposed only when something we ship changed. The job compares
+the prepared package with the current package, ignoring `version` in
+`ck.json` and `plugin.json`, `commit` in `upstream.json`, and the `ck.json`
+digests and sizes that follow from those. Licence and notice files count as
+shipped content, so a licence change is a change. If nothing else differs,
+the job creates no branch and adds no issue entry. It logs
+`<plugin>: upstream moved, nothing we ship changed`. The pin on the default
+branch stays unchanged.
+
+Each proposed update lives on a branch `vendor-update/<plugin>`. The
+branches are reserved for the job. An existing branch is rewritten only when
+its package tree changed; an identical branch is left alone. The job reports
+every waiting update in one issue titled `Vendor plugin updates are waiting`
+with label `vendor-update`. For each update the body gives the plugin's name
+and version as a heading, a link comparing the branch with the default
+branch, and the old and new upstream SHAs, the upstream comparison link, and
+the added, changed, and removed skills and files. It includes branches an
+earlier run pushed and this run found unchanged. If the body would exceed
+GitHub's 65,536-character issue limit, the job shortens the largest plugins'
+lists and says so with the comparison link.
+
+The job updates an open summary issue only when its body changed, opens a
+new one when none is open and something waits, and closes it with a comment
+when nothing waits. It only edits or closes open issues whose author is
+`github-actions[bot]`, and leaves a person's issue under the same title
+alone. A `vendor-update/<plugin>` branch that is no longer waiting — landed
+on the default branch, no newer vendor version, or an empty update — is
+deleted only when its tip's author or committer is `github-actions[bot]`.
+Otherwise the branch is left alone and named in the log.
+
+A non-fast-forward move, changed `LICENSE` text or skill licence, changed
+Model Context Protocol server address, builder refusal, or failed package
+test opens or updates the issue `vendor-update blocked: <plugin>` instead of
+proposing that update, and does not fail the run. Blocked issues follow the
+same bot-author rule. An upstream lookup failure or a failure while
+reporting a plugin is logged and makes the run fail after the other plugins
+finish. Review and close blocked issues manually. The workflow uses
+`GITHUB_TOKEN` with `contents: write` and `issues: write`; it needs no pull
+request permission, and GitHub's setting that stops Actions from opening
+pull requests can stay enabled. It never merges or publishes. Publishing
+stays a separate, human-approved batch after the night's updates are
+reviewed together.
 
 To inspect updates without writing to GitHub:
 
@@ -116,8 +146,9 @@ python3 scripts/plugins/propose-upstream.py --dry-run cloudflare
 
 The checker prints JSON with `updates`, `blocked`, and `errors` arrays. Omit
 the plugin slug to preview every tracked package. The dry run builds in
-scratch space and prints the PR or issue it would open or update. It skips
-the workflow's Rust package tests and makes no changes to branches, PRs,
-issues, or package files. The workflow's `dry_run` input does the same.
+scratch space and prints the waiting summary issue and any blocked issues it
+would write. It skips the workflow's Rust package tests and makes no changes
+to branches, issues, or package files. The workflow's `dry_run` input does
+the same.
 
 [spdx]: https://github.com/spdx/license-list-data/tree/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/text

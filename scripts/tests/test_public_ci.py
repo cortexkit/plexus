@@ -123,6 +123,13 @@ class PublicCiTests(unittest.TestCase):
         self.assertCountEqual(expected, generated)
         self.assertEqual(len(expected), len(set(expected)))
 
+    def test_vendor_updates_report_issues_and_need_no_pull_request_permission(self):
+        parser = load_gates_module().parse_workflow
+        workflow = parser(str(REPO / ".github/workflows/vendor-plugins.yml"))
+        permissions = workflow["jobs"]["propose"]["permissions"]
+        self.assertEqual(permissions, {"contents": "write", "issues": "write"})
+        self.assertNotIn("pull-requests", workflow.get("permissions", {}))
+
     def test_main_test_skip_uses_only_a_read_only_fail_safe_lookup(self):
         self.assertEqual(self.workflow["permissions"]["actions"], "read")
         lookup = next(step for step in self.jobs["plan"]["steps"]
