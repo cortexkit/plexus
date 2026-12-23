@@ -15,15 +15,15 @@ The caller is not a request parameter.
 | Method | `params` |
 | --- | --- |
 | `package.register` | `{"manifest": "<manifest JSON text>", "script": "<JavaScript text>"}`. The strings are the exact contents of `packages/github-bot/manifest.json` and `packages/github-bot/flow.js`; the manifest supplies the package ID and version. |
-| `flow.instance.ensure` | `{"package": "github-bot", "version": 1, "agent_id": "<agent ID>", "generation": 2}`. The agent and generation vary by case. |
+| `flow.instance.ensure` | `{"package": "github-bot", "version": 2, "agent_id": "<agent ID>", "generation": 2}`. The agent and generation vary by case. |
 | `flow.instance.remove` | `{"package": "github-bot", "agent_id": "<agent ID>", "generation": 3}`. The generation varies by case; there is no version field. |
 
 | File | Exchange |
 | --- | --- |
-| `register-first.json` | First registration stores version 1 and files a pending card. |
+| `register-first.json` | First registration stores version 2 and files a pending card. |
 | `register-same-bytes.json` | Repeating the same bytes while pending returns the same card with `new: false`. |
 | `register-non-owner.json` | `magic-context` attempts to register the same bytes and is refused as a non-owner. |
-| `ensure-version-pending.json` | Ensuring version 1 while the card is pending returns `version_pending` with `detail.retryable: true`. |
+| `ensure-version-pending.json` | Ensuring version 2 while the card is pending returns `version_pending` with `detail.retryable: true`. |
 | `ensure-new.json` | After card approval the same ensure creates the agent's copy at generation 2, without another registration. |
 | `register-approved.json` | Repeating the registration after approval returns the approved state. |
 | `ensure-replay.json` | Repeating the ensure at generation 2 returns the original reply. |

@@ -6,13 +6,13 @@ pub(super) struct PackageVersion {
 
 pub(super) const PACKAGE: &str = "github-bot";
 
-pub(super) const V1: PackageVersion = PackageVersion {
-    number: 1,
-    manifest: include_str!("../../assets/github-bot/v1/manifest.json"),
-    script: include_str!("../../assets/github-bot/v1/flow.js"),
+/// The one version this build registers and asks for. Automations keeps running
+/// the version a person approved before until they approve this one.
+pub(super) const CURRENT: PackageVersion = PackageVersion {
+    number: 2,
+    manifest: include_str!("../../assets/github-bot/v2/manifest.json"),
+    script: include_str!("../../assets/github-bot/v2/flow.js"),
 };
-
-pub(super) const CURRENT: PackageVersion = V1;
 
 #[cfg(test)]
 mod tests {
@@ -20,14 +20,14 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     #[test]
-    fn github_bot_v1_matches_basal_source_bytes() {
+    fn the_package_matches_basals_source_bytes() {
         assert_eq!(
-            format!("{:x}", Sha256::digest(V1.manifest)),
-            "ae8d9211d4aa2adb29072180542ead08ffdb8baf3968c96b4759f0619d6e404b"
+            format!("{:x}", Sha256::digest(CURRENT.manifest)),
+            "3a9f6c90ca00f8aa139add64f8efe2bffb312c2303db0d0a65c8f5d1537993e3"
         );
         assert_eq!(
-            format!("{:x}", Sha256::digest(V1.script)),
-            "a5af20725c2136f333367461b0a5986c351a558313de748f59571ff583d034dd"
+            format!("{:x}", Sha256::digest(CURRENT.script)),
+            "1e8ac0f4259e45cf5a505ad5d096aba148d66c9e2f127a7155219a7ce11dc340"
         );
     }
 }

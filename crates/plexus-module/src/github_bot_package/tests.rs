@@ -490,7 +490,7 @@ fn reconciler_requests_match_recorded_register_ensure_and_remove() {
             AGENT,
             &DecisionRow {
                 decision: Decision::Ensure,
-                version: 1,
+                version: assets::CURRENT.number,
                 generation: 2,
                 acked: false,
                 last_code: None,
@@ -504,6 +504,31 @@ fn reconciler_requests_match_recorded_register_ensure_and_remove() {
     rig.unlink();
     rig.pass([recorded(REMOVED)]);
     assert!(rig.row().unwrap().acked);
+}
+
+#[test]
+fn a_copy_of_an_older_version_moves_to_the_new_one_once_a_person_approves_it() {
+    let mut rig = Rig::new();
+    rig.link();
+    rig.store
+        .save_github_bot_package_decision(
+            AGENT,
+            &DecisionRow {
+                decision: Decision::Ensure,
+                version: assets::CURRENT.number - 1,
+                generation: 4,
+                acked: true,
+                last_code: None,
+            },
+        )
+        .unwrap();
+    let (_, retry) = rig.pass([register(REGISTERED_PENDING), ensure(5, PENDING)]);
+    assert!(retry);
+    rig.pass([ensure(5, ENSURED)]);
+    let row = rig.row().unwrap();
+    assert_eq!((row.version, row.generation), (assets::CURRENT.number, 5));
+    assert!(row.acked);
+    rig.pass([]);
 }
 
 #[test]

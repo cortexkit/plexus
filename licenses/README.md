@@ -30,5 +30,5 @@ crate of the same name.
   library, not only the WASI target. Keep the report for the **guest**
   toolchain, which can differ from the host release toolchain.
 - The GitHub bot flow's script and manifest come from Basal, the CortexKit
-  Automations module. See the [asset's provenance](../crates/plexus-module/assets/github-bot/v1/PROVENANCE.md)
+  Automations module. See the [asset's provenance](../crates/plexus-module/assets/github-bot/v2/PROVENANCE.md)
   for the source revision.

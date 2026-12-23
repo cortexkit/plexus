@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "id": "github-bot",
+  "version": 2,
+  "title": "GitHub bot: reactions and security reports",
+  "purpose": "React with 👀 to new issues and pull requests, and wake this Fonso when somebody privately reports a security problem.",
+  "explanation": "This works for the GitHub repositories that this Fonso's bot looks after. When somebody opens an issue or a pull request, the bot reacts with 👀, so that people see it has arrived. When somebody privately reports a security problem, the Fonso is woken at once, because such a report shouldn't wait. The message names the repository, how serious the report is, and its link on GitHub. It leaves out what the report says and who wrote it.",
+  "changes": "May now wake the Fonso when somebody reports a security problem privately in one of its repositories. The 👀 reactions stay as they are.",
+  "trigger": {
+    "events": [
+      {"module": "plexus", "name": "github_issue_changed", "version": 2, "match": {"agent": "$self"}, "max_age": "6h"},
+      {"module": "plexus", "name": "github_pr_changed", "version": 2, "match": {"agent": "$self"}, "max_age": "6h"},
+      {"module": "plexus", "name": "github_security_report_submitted", "version": 1, "match": {"agent": "$self"}, "max_age": "7d"}
+    ]
+  },
+  "audience": {"kind": "agent", "id": "$self"},
+  "ops": [
+    {"module": "plexus", "op": "events_get"},
+    {"module": "plexus", "op": "github_react"}
+  ],
+  "sinks": [{"agent": "$audience", "digest_max": "wake"}]
+}
