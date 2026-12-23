@@ -3,8 +3,8 @@
     "capabilities": {
       "call_key": true
     },
-    "catalog_digest": "sha256:1b3279018c047422c46e0dc4ab416e3dda716c38a2a5b4fd2458604b05bb8a0d",
-    "generation": "sha256:45b63ed86054f40a68126075e7ca901136f373108589ad742f2f3f919a6e4de5",
+    "catalog_digest": "sha256:f127c7a0d226796a5a05d08f1c8b15a9f0459d1aeb3e60e14d52c1a87f1c9b23",
+    "generation": "sha256:125c2fa4794c766124a4e567a58c4984a8299436f2d2640409851e8ed6d76afd",
     "tools": [
       {
         "capabilities": [
@@ -450,7 +450,7 @@
         "capabilities": [
           "plexus:events.get/v1"
         ],
-        "description": "Read a visible connector event by key and name. version 1 (default) returns the stored source body; version 2 returns the normalized envelope.",
+        "description": "Read a visible connector event by key and name. A flow that runs as a Fonso can read events of that Fonso's projects, of repositories bound to its GitHub bot, and of items the flow watches. version 1 (default) returns the stored source body; version 2 returns the normalized envelope.",
         "input_schema": {
           "additionalProperties": false,
           "properties": {

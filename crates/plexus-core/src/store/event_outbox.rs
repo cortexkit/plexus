@@ -163,17 +163,34 @@ pub enum EventLookupOutcome {
     Found(Box<CanonicalEvent>),
     NotFound,
     NotVisible,
+    /// Only for [`EventReader::AgentFlow`] without `projects`: neither the
+    /// Fonso's bot nor the flow's watch allows the read, so its projects
+    /// decide. A key that doesn't exist gives this too. Otherwise only an
+    /// existing event would make the caller look the projects up, and the
+    /// response time would tell the two apart.
+    ProjectsNeeded,
 }
 
 /// Module callers must first check an accepted route binding for the call's
 /// channel and epoch: only `reserved:basal` may relay flow calls, and its route
-/// must carry a flow scope. For an agent-owned flow, this store checks the
-/// event's repository name against the agent's live, enabled bot repository
-/// binding, not the event's stored project or the repository-id cache.
+/// must carry a flow scope. An agent-owned flow may read an event whose
+/// repository name is bound to the agent's live, enabled bot, an item the flow
+/// itself watches, and an event stored under one of the agent's `projects`.
+/// The repository-id cache decides none of these.
 pub enum EventReader<'a> {
-    Agent { agent_id: &'a str },
-    AgentFlow { agent_id: &'a str, flow_id: &'a str },
-    Consumer { principal: &'a str },
+    Agent {
+        agent_id: &'a str,
+    },
+    AgentFlow {
+        agent_id: &'a str,
+        flow_id: &'a str,
+        /// `None` when the caller hasn't looked them up; see
+        /// [`EventLookupOutcome::ProjectsNeeded`].
+        projects: Option<&'a std::collections::BTreeSet<String>>,
+    },
+    Consumer {
+        principal: &'a str,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -444,7 +461,8 @@ const CANONICAL_SELECT: &str = "SELECT o.event_key, o.event_id, o.event_name, o.
 // Select only metadata so denied lookups never read the stored body. Unknown
 // and invisible keys should do the same lookup work; otherwise response time
 // can reveal that an event exists.
-const LOOKUP_METADATA: &str = "SELECT o.repo, e.principal, e.connection_id, e.subscription_id
+const LOOKUP_METADATA: &str =
+    "SELECT o.repo, e.principal, e.connection_id, e.subscription_id, o.project
     FROM event_outbox o JOIN trigger_events e ON e.event_id = o.event_id
     WHERE o.event_key = ?1";
 
@@ -582,20 +600,26 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             let metadata = conn.query_row(LOOKUP_METADATA, [key], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?, r.get::<_, String>(3)?))
+                    r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))
             }).optional()?;
             // Run the visibility query even for a missing key, using empty metadata.
             // Returning early would make missing keys faster than invisible ones,
             // revealing which events exist through response time.
-            let (repo, owner, connection, subscription) = metadata.clone().unwrap_or_default();
+            let (repo, owner, connection, subscription, project) = metadata.clone().unwrap_or_default();
             let visible = match reader {
                 EventReader::Agent { agent_id } => conn.query_row(AGENT_EVENT_VISIBILITY_SQL,
                     (&repo, agent_id), |r| r.get::<_, bool>(0))?,
-                EventReader::AgentFlow { agent_id, flow_id } => {
+                EventReader::AgentFlow { agent_id, flow_id, projects } => {
                     let bot_bound = conn.query_row(AGENT_EVENT_VISIBILITY_SQL, (&repo, agent_id), |r| r.get::<_, bool>(0))?;
                     let watching = conn.query_row(OUTSIDE_FLOW_EVENT_VISIBILITY_SQL,
                         (key, flow_id, agent_id, now, now.saturating_sub(crate::github_watch::HOUR_MS)), |r| r.get::<_, bool>(0))?;
-                    bot_bound || watching
+                    let by_bot_or_watch = bot_bound || watching;
+                    if !by_bot_or_watch && projects.is_none() {
+                        return Ok(EventLookupOutcome::ProjectsNeeded);
+                    }
+                    // A blank project is no project, so it matches nothing.
+                    by_bot_or_watch || project.zip(projects).is_some_and(|(project, projects)|
+                        !project.trim().is_empty() && projects.contains(&project))
                 }
                 EventReader::Consumer { principal } => {
                      let mut query = conn.prepare("SELECT g.action_selectors, s.action FROM call_grants g
@@ -2367,7 +2391,13 @@ mod tests {
                 let query = conn.prepare(LOOKUP_METADATA)?;
                 assert_eq!(
                     query.column_names().collect::<Vec<_>>(),
-                    ["repo", "principal", "connection_id", "subscription_id"],
+                    [
+                        "repo",
+                        "principal",
+                        "connection_id",
+                        "subscription_id",
+                        "project"
+                    ],
                     "access metadata must never select payload"
                 );
                 // A blob cannot be decoded as a String by canonical_row. Denial
@@ -2378,6 +2408,11 @@ mod tests {
             .unwrap();
         for reader in [
             EventReader::Agent { agent_id: "absent" },
+            EventReader::AgentFlow {
+                agent_id: "absent",
+                flow_id: "flow",
+                projects: Some(&["another project".to_owned()].into()),
+            },
             EventReader::Consumer {
                 principal: "reserved:prefrontal",
             },

@@ -824,7 +824,7 @@ fn github_react_tool() -> Tool {
 fn events_get_tool() -> Tool {
     Tool {
         name: EVENTS_GET_TOOL.to_string(),
-        description: Some("Read a visible connector event by key and name. version 1 (default) returns the stored source body; version 2 returns the normalized envelope.".to_string()),
+        description: Some("Read a visible connector event by key and name. A flow that runs as a Fonso can read events of that Fonso's projects, of repositories bound to its GitHub bot, and of items the flow watches. version 1 (default) returns the stored source body; version 2 returns the normalized envelope.".to_string()),
         execution_mode: ExecutionMode::Pure,
         schema: json!({
             "type": "object",

@@ -2950,7 +2950,7 @@
             }
           },
           {
-            "description": "Read a visible connector event by key and name. version 1 (default) returns the stored source body; version 2 returns the normalized envelope.",
+            "description": "Read a visible connector event by key and name. A flow that runs as a Fonso can read events of that Fonso's projects, of repositories bound to its GitHub bot, and of items the flow watches. version 1 (default) returns the stored source body; version 2 returns the normalized envelope.",
             "execution_mode": "pure",
             "name": "events_get",
             "schema": {

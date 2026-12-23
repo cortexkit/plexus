@@ -1404,7 +1404,7 @@ fn facade_tool_reply_inner(
         }
         (manifest::EVENTS_TOOL, Some("subscribe")) => return facade_events_subscribe(&call),
         (manifest::EVENTS_TOOL, Some("get")) | (manifest::EVENTS_GET_TOOL, _) => event_get_reply(
-            state.store(),
+            &state.runtime,
             arguments,
             &principal_key,
             route_scope.as_ref(),

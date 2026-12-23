@@ -1922,12 +1922,13 @@ fn hostile_argument_agent_id_never_overrides_stamp() {
     let (_scratch, store, path) = test_store("hostile_event_identity");
     let (issue_key, _) = seed_test_events(&path, &store);
     seed_agent_binding(&path, "agent-a", "owner/repo");
+    let runtime = runtime_for_test(store);
     for (stamp, argument, visible) in [("agent-b", "agent-a", false), ("agent-a", "agent-b", true)]
     {
         // Exercise the reader itself with hostile input. The public
         // events_get schema rejects this field before reaching the reader.
         let mut event_v1_has_v2 = false;
-        let reply = event_get_reply(&store,
+        let reply = event_get_reply(&runtime,
                 json!({"event_key":issue_key, "event_name":"github_issue_changed", "agent_id":argument}).as_object().unwrap(),
                 "reserved:basal", Some(&basal_flow_scope(Some(stamp))), None, true, &mut event_v1_has_v2);
         if visible {

@@ -254,6 +254,8 @@ pub struct ModuleRuntime {
     pub agent_sweep_resume: Arc<plexus_core::agent_retirement::SweepResume>,
     pub(crate) agent_sweep_throttle: Arc<crate::bus_wakes::AgentSweepThrottle>,
     pub flow_audiences: crate::flow_audience::FlowAudiences,
+    /// Which projects' stored events a Fonso's flow may read.
+    pub agent_projects: plexus_core::agent_projects::AgentProjects,
     pub(crate) github_bot_package: crate::github_bot_package::Runtime,
     pub repository_registry: Option<Arc<dyn plexus_core::repository_ownership::RepositoryRegistry>>,
     /// One cursor and whole-pass lock for hourly and bus-woken ownership checks.
@@ -405,6 +407,7 @@ impl ModuleRuntime {
                 production_flow_audience_peer(connection_file)
                     .map(|peer| peer.with_call_timeout(std::time::Duration::from_secs(3))),
             ),
+            agent_projects: production_agent_projects(connection_file),
             github_bot_package: Default::default(),
             repository_registry: production_repository_registry(connection_file),
             ownership_resume: Default::default(),
@@ -486,6 +489,7 @@ impl ModuleRuntime {
             local_adapter,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::global_fixture(),
+            agent_projects: plexus_core::agent_projects::AgentProjects::without_agents(),
             github_bot_package: Default::default(),
             repository_registry: None,
             ownership_resume: Default::default(),
@@ -569,6 +573,7 @@ impl ModuleRuntime {
             local_adapter,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::global_fixture(),
+            agent_projects: plexus_core::agent_projects::AgentProjects::without_agents(),
             github_bot_package: Default::default(),
             repository_registry: None,
             ownership_resume: Default::default(),
@@ -815,6 +820,18 @@ fn production_agent_registry(connection_file: &Path) -> Arc<dyn AgentRegistry> {
         ))),
         None => Arc::new(FailClosedAgentRegistry),
     }
+}
+
+fn production_agent_projects(connection_file: &Path) -> plexus_core::agent_projects::AgentProjects {
+    let peer = configured_peer(
+        SubcPrefrontalRoutePeer::connect(connection_file, "entorhinal", plexus_bind_identity()),
+        "Fonso projects",
+        "entorhinal",
+    );
+    plexus_core::agent_projects::AgentProjects::new(peer.map(|peer| {
+        Arc::new(peer.with_call_timeout(plexus_core::repository_ownership::OWNERSHIP_CALL_TIMEOUT))
+            as _
+    }))
 }
 
 /// Basal approves automation flows, so it answers which projects an agentless

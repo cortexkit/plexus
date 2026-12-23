@@ -243,6 +243,7 @@ mod security_report_tests {
                 EventReader::AgentFlow {
                     agent_id: BOUND_AGENT,
                     flow_id: "flow-sample",
+                    projects: None,
                 },
                 now_ms(),
                 1,
