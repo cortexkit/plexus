@@ -584,7 +584,6 @@ fn bindings_read_for_agent_selects_only_permitted_agent_rows() {
             })
             .unwrap();
     }
-    let generation = store.github_repo_binding_generation().unwrap();
     assert_eq!(
         control::bindings_read_for_agent(&store, "reserved:reader", "agent-one").unwrap(),
         json!({"repo_binding_generation":generation,"bindings":[

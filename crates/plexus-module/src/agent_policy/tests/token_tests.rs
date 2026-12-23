@@ -424,12 +424,12 @@ async fn bot_grants_switch_and_revoke_notices_reread_and_move_binding_generation
     let by_agent = json!({"op":"bindings.read_for_agent","agent_id":AGENT});
     assert_eq!(
         f.send("github", by_agent).await["result"],
-        json!({"repo_binding_generation":start + 2,"bindings":bindings})
+        json!({"repo_binding_generation":start + 2,"bindings":bindings,"unusable":[]})
     );
     let list = json!({"action":"github.bindings.list"});
     assert_eq!(
         f.send("github_read", list).await,
-        json!({"result":{"generation":start + 2,"bindings":bindings}})
+        json!({"result":{"generation":start + 2,"bindings":bindings,"unusable":[]}})
     );
 
     *v.grants_view.lock().unwrap() = Some(grants_view(8, &[]));

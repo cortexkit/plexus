@@ -53,12 +53,7 @@ fn fixture() -> (
                 .unwrap();
         }
     }
-    // Bindings, bots and permissions moved it past the generation that the
-    // recorded example has.
-    rusqlite::Connection::open(scratch.path())
-        .unwrap()
-        .execute("UPDATE github_repo_binding_generation SET generation=6", [])
-        .unwrap();
+    assert_eq!(store.github_repo_binding_generation().unwrap(), 6);
     (state, store, transport, scratch)
 }
 
@@ -352,9 +347,11 @@ async fn bots_without_a_permission_are_named_for_aft() {
             {"repository":"o/z","agent_id":"agent-y","reason":"no_permission"}
         ])
     );
-    assert!(
-        after["result"]["generation"].as_i64() > before["result"]["generation"].as_i64(),
-        "a reader that keeps the list has to notice"
+    // Every bot write pins the generation, so it stays: otherwise this one
+    // permission would stop the writes of all other bots in flight.
+    assert_eq!(
+        after["result"]["generation"],
+        before["result"]["generation"]
     );
 
     let reader = call(
