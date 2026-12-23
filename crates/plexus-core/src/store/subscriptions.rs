@@ -374,8 +374,7 @@ const UNREADABLE_REPOSITORY: &str = "(s.consecutive_vendor_failures > 0
     AND s.outside_github_watch = 0 AND json_valid(s.fixed_args)
     AND EXISTS (SELECT 1 FROM connections c WHERE c.principal = s.principal
         AND c.connection_id = s.connection_id AND c.app_key IN ('github','github_actions'))
-    AND EXISTS (SELECT 1 FROM github_repo_id_cache r WHERE r.repo_id IS NULL
-        AND r.refused_at_ms IS NOT NULL
+    AND EXISTS (SELECT 1 FROM github_repo_id_cache r WHERE r.refused_at_ms IS NOT NULL
         AND r.repo = lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))))";
 
 impl PlexusStore {

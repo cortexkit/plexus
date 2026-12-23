@@ -281,6 +281,7 @@ fn retry_watches(conn: &Connection) -> rusqlite::Result<()> {
     const SERVED: &str = "principal='direct' AND connection_id IN
         (SELECT connection_id FROM github_key_connections WHERE state='live')";
     conn.execute("DELETE FROM github_repo_id_cache WHERE repo_id IS NULL", [])?;
+    conn.execute("UPDATE github_repo_id_cache SET refused_at_ms=NULL", [])?;
     conn.execute(
         &format!(
             "UPDATE trigger_subscriptions SET last_polled_at_ms=NULL, consecutive_vendor_failures=0
@@ -299,7 +300,99 @@ fn retry_watches(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// How long a repository that GitHub refused is left alone before one more look.
+const REFUSED_RETRY_MS: i64 = 3_600_000;
+
+/// A suspended watch `s` on a connection made for the key and in use, where
+/// only GitHub's refusals stopped it.
+const REFUSED_WATCH: &str = "s.principal='direct' AND s.status='suspended'
+    AND s.suspended_reason=?1 AND s.outside_github_watch=0
+    AND EXISTS (SELECT 1 FROM github_key_connections k JOIN connections c
+        ON c.principal=s.principal AND c.connection_id=k.connection_id
+        WHERE k.connection_id=s.connection_id AND k.state='live'
+          AND c.status IN ('active','degraded'))";
+
+const WATCHED_REPOSITORY: &str = "lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))";
+
+/// The key was just shown a repository it had been refused before. Resume its
+/// other suspended watches too, so that one successful look is enough for all.
+pub(super) fn resume_readable(conn: &Connection, repository: &str) -> rusqlite::Result<()> {
+    let was_refused = conn.execute(
+        "UPDATE github_repo_id_cache SET refused_at_ms=NULL
+         WHERE repo=lower(?1) AND refused_at_ms IS NOT NULL",
+        [repository],
+    )?;
+    if was_refused != 0 {
+        conn.execute(
+            &format!(
+                "UPDATE trigger_subscriptions AS s SET status='active', suspended_reason=NULL,
+                    last_polled_at_ms=NULL, consecutive_vendor_failures=0, generation=generation+1
+                 WHERE {REFUSED_WATCH} AND {WATCHED_REPOSITORY}=lower(?2)"
+            ),
+            (CIRCUIT_BREAKER_SUSPENSION_REASON, repository),
+        )?;
+    }
+    Ok(())
+}
+
 impl PlexusStore {
+    /// Look once more at repositories that GitHub refused an hour or longer ago:
+    /// the person can add a repository to the key they already have, and nothing
+    /// tells us. One watch of each repository gets a single poll. One more
+    /// refusal suspends it again; an answer resumes the others as well. Only the
+    /// computer that watches GitHub may call this.
+    pub fn retry_refused_repositories(&self, now: i64) -> Result<(), StoreError> {
+        // A workflow-run poll reserves the most requests, so an issue or
+        // pull-request watch asks when the repository has one.
+        let due = format!(
+            "SELECT r.repo, s.subscription_id FROM github_repo_id_cache r
+             JOIN trigger_subscriptions s ON {WATCHED_REPOSITORY}=r.repo
+             WHERE {REFUSED_WATCH} AND r.refused_at_ms<=?2
+             ORDER BY s.action='list_workflow_runs' DESC, s.subscription_id DESC"
+        );
+        let before = now.saturating_sub(REFUSED_RETRY_MS);
+        let candidates = |conn: &Connection| {
+            // The last one of a repository wins.
+            conn.prepare(&due)?
+                .query_map((CIRCUIT_BREAKER_SUSPENSION_REASON, before), |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect::<rusqlite::Result<std::collections::BTreeMap<String, String>>>()
+        };
+        if self.inner.with_read(candidates)?.is_empty() {
+            return Ok(());
+        }
+        self.inner.with_conn_fenced(|conn| {
+            for (repository, watch) in candidates(conn)? {
+                // Counts as a refusal until GitHub says otherwise. The repository
+                // stays named in health, and the next look is an hour away even
+                // if this one gets no answer.
+                conn.execute(
+                    "UPDATE github_repo_id_cache SET refused_at_ms=?2 WHERE repo=?1",
+                    (&repository, now),
+                )?;
+                conn.execute(
+                    "UPDATE trigger_subscriptions SET status='active', suspended_reason=NULL,
+                        last_polled_at_ms=NULL, consecutive_vendor_failures=?2,
+                        generation=generation+1
+                     WHERE subscription_id=?1",
+                    (&watch, crate::scheduler::CIRCUIT_BREAKER_FAILURES - 1),
+                )?;
+                // Every suspension records a gap from the last success until
+                // then. Keep the first and let the next one replace the last, or
+                // they would pile up hourly.
+                conn.execute(
+                    "DELETE FROM trigger_events WHERE subscription_id=?1 AND kind='gap'
+                       AND gap_reason=?2 AND acked_at_ms IS NULL AND rowid>(
+                         SELECT min(rowid) FROM trigger_events WHERE subscription_id=?1
+                           AND kind='gap' AND gap_reason=?2)",
+                    (&watch, CIRCUIT_BREAKER_SUSPENSION_REASON),
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     fn record_github_key_decision(
         &self,
         conn: &Connection,

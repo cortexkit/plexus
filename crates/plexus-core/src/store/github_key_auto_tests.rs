@@ -450,3 +450,85 @@ fn a_removal_is_journaled_with_the_removal() {
     assert!(journal.contains("lg_github-key:conn-github-prs"));
     assert!(!journal.contains("lg_github-key:conn-github-comments"));
 }
+
+/// One more look is for the key's own watches that GitHub's refusals stopped,
+/// an hour after the last one.
+#[test]
+fn only_the_keys_refused_watches_get_another_try_and_only_after_an_hour() {
+    const HOUR: i64 = 3_600_000;
+    let db = Scratch::database("github-key-refused-again");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    // Another reason, and a connection somebody made by hand.
+    store
+        .insert_connection(OWNER, "by-hand", "github", "active", &json!({}))
+        .unwrap();
+    let ids: Vec<_> = store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .into_iter()
+        .map(|watch| (watch.action, watch.subscription_id))
+        .collect();
+    let id = |action: &str| &ids.iter().find(|(name, _)| name == action).unwrap().1;
+    for (action, reason) in [
+        ("list_issues", CIRCUIT_BREAKER_SUSPENSION_REASON),
+        ("list_pull_requests", "operator_paused"),
+        ("list_workflow_runs", CIRCUIT_BREAKER_SUSPENSION_REASON),
+    ] {
+        store.suspend(OWNER, id(action), reason).unwrap();
+    }
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO trigger_subscriptions (subscription_id,principal,connection_id,action,
+                cadence_s,cursor_kind,cursor_state,fixed_args,schema_hash,status,suspended_reason,
+                created_at_ms,consecutive_vendor_failures)
+             SELECT 'a-hand-made',principal,'by-hand',action,cadence_s,cursor_kind,cursor_state,
+                fixed_args,schema_hash,status,suspended_reason,created_at_ms,5
+             FROM trigger_subscriptions WHERE subscription_id=?1",
+            [id("list_issues")],
+        )
+    });
+    let now = now_ms();
+    store
+        .record_repo_id_resolution("owner/repo", None, now)
+        .unwrap();
+    store.record_repo_refused("owner/repo", now).unwrap();
+
+    let active = || {
+        let all = store.list_subscriptions(OWNER, None, None).unwrap();
+        all.into_iter()
+            .filter(|watch| watch.status == "active")
+            .map(|watch| (watch.subscription_id, watch.consecutive_vendor_failures))
+            .collect::<Vec<_>>()
+    };
+    store.retry_refused_repositories(now + HOUR - 1).unwrap();
+    assert_eq!(active(), []);
+    store.retry_refused_repositories(now + HOUR).unwrap();
+    assert_eq!(active(), [(id("list_issues").clone(), 4)]);
+    // Without an answer, the next look is still an hour away.
+    store
+        .suspend(OWNER, id("list_issues"), CIRCUIT_BREAKER_SUSPENSION_REASON)
+        .unwrap();
+    store
+        .retry_refused_repositories(now + 2 * HOUR - 1)
+        .unwrap();
+    assert_eq!(active(), []);
+
+    // A webhook that names the repository says nothing about the key.
+    store.sql_for_test(|conn| {
+        event_outbox::record_repo_id_resolution_on_conn(conn, "owner/repo", Some(7), now)
+    });
+    assert_eq!(active(), []);
+    // An answer to the key does, for all the watches that waited for it.
+    store
+        .record_repo_id_resolution("owner/repo", Some(7), now)
+        .unwrap();
+    let mut resumed = active();
+    resumed.sort();
+    let mut expected = vec![
+        (id("list_issues").clone(), 0),
+        (id("list_workflow_runs").clone(), 0),
+    ];
+    expected.sort();
+    assert_eq!(resumed, expected);
+}

@@ -97,7 +97,7 @@ const BACKOFF_CEILING_S: i64 = 3600;
 /// forever. A suspension never auto-resumes, so reinstating it is a fresh
 /// operator consent — which is correct, because a vendor that was down long
 /// enough to trip the breaker may have changed underneath the subscription.
-const CIRCUIT_BREAKER_FAILURES: i64 = 5;
+pub(crate) const CIRCUIT_BREAKER_FAILURES: i64 = 5;
 
 /// Most approvals waiting on a daemon scope that one pass retries. Each retry
 /// is one `scope.describe` round trip; the rest wait for the next pass.

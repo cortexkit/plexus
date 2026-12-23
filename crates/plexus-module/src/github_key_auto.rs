@@ -16,8 +16,9 @@ use crate::{composite_admin, ModuleState};
 
 const OWNER: &str = "direct";
 const CATEGORY: &str = "connector";
-/// How often to look for connections the person removed, to end their watches.
-/// It reads only the local store.
+/// How often to look for connections the person removed, to end their watches, and
+/// for refused repositories that are due for another try. It uses only the local
+/// store.
 const FOLLOW_UP_MS: i64 = 60_000;
 
 /// What a scoped vault list says about the key.
@@ -228,6 +229,15 @@ impl Reconciler {
                 %error,
                 "watches on removed GitHub connections could not be ended yet"
             );
+        }
+        if state.runtime.watch_github.held() {
+            if let Err(error) = state.store().retry_refused_repositories(now) {
+                tracing::warn!(
+                    target: "catalog",
+                    %error,
+                    "repositories the GitHub key could not read could not be looked at again yet"
+                );
+            }
         }
     }
 
