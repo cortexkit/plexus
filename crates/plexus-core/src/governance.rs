@@ -184,6 +184,11 @@ pub struct AuthorizationRequest {
         crate::storage::federated_store::commit::Answer,
     )>,
     federated_search: Option<crate::federated::card::CallBinding>,
+    /// The service answered this call's first attempt by asking the person for
+    /// a confirmation. An effective `allow` then counts as `ask_first`, so a
+    /// card collects the consent the answer needs. Every stricter gate decides
+    /// as it would without this.
+    service_asked: bool,
 }
 
 /// Authority claimed by an interactive call an agent or operator made.
@@ -342,7 +347,33 @@ impl AuthorizationRequest {
             federated_deadline: None,
             federated_search_use: None,
             federated_answer: None,
+            service_asked: false,
         }
+    }
+
+    /// This call again, to be made if the service answers it by asking the
+    /// person for a confirmation. None when a card could not collect that
+    /// confirmation, or when this already is that second attempt.
+    ///
+    /// The second attempt has its own request id, because audit rows of one
+    /// attempt share an id. The id is built from the first one, so the row that
+    /// files the card can be matched with the attempt the service questioned.
+    fn after_service_asks(&self) -> Option<Self> {
+        let can_ask = !self.service_asked
+            && self.has_consent_scope()
+            && self
+                .scope
+                .as_ref()
+                .is_some_and(|scope| scope.flow_id.is_none())
+            && self.supports_per_call_approval
+            && self.origin == RequestOrigin::Ordinary
+            && self.authority_kind == AUTHORITY_INVOKE
+            && self.federated_caller.is_none();
+        can_ask.then(|| Self {
+            request_id: format!("confirm_{}", self.request_id),
+            service_asked: true,
+            ..self.clone()
+        })
     }
 
     /// Claim scheduled-poll authority instead of interactive invoke authority.
@@ -1186,6 +1217,9 @@ pub struct Reservation {
     /// the transport, which may answer a vendor's in-call approval request
     /// only when consent was given.
     pub consent: crate::transport::DispatchConsent,
+    /// What this reservation's dispatch did with a vendor's in-call approval
+    /// request, for the audit row and for the held call that made it.
+    pub vendor_approval: crate::transport::VendorApprovalRecord,
 }
 
 impl Reservation {
@@ -2522,9 +2556,11 @@ where
             CredentialMaterial::Waived => (None, false),
             CredentialMaterial::GithubApp => (None, true),
         };
-        // A fresh cell per dispatch: the transport reports into it whether the
-        // vendor asked for approval mid-call, for the dispatch audit row.
-        let vendor_approval = crate::transport::VendorApprovalRecord::default();
+        // The transport reports into this cell whether the vendor asked for
+        // approval mid-call. It starts empty, so it only ever describes the
+        // dispatch below.
+        let vendor_approval = &reservation.vendor_approval;
+        vendor_approval.clear();
         let request = TransportRequest {
             request_id: reservation.request_id.clone(),
             connection_id: reservation.connection_id.clone(),
@@ -3147,6 +3183,24 @@ where
         engine.invoke_held(request, deadline)
     }
 
+    /// Whether `held` belongs to a tool labelled `read` and its approval can no
+    /// longer be used: it was spent, or its window closed.
+    fn finished_read_card(&self, held: &ActionRequestRecord) -> Result<bool, Denial> {
+        let finished = match RequestStatus::of(&held.status) {
+            RequestStatus::Consumed | RequestStatus::Expired => true,
+            RequestStatus::Pending | RequestStatus::Approved => held.expires_at <= self.now_ms(),
+            _ => false,
+        };
+        // A catalog row's risk follows the person's own label for the tool,
+        // then the server's. An unclassified tool counts as a write.
+        Ok(finished
+            && self
+                .store
+                .catalog_action(&held.principal, &held.connection_id, &held.action)
+                .map_err(|_| Denial::StoreFailure)?
+                .is_some_and(|action| action.risk == "read"))
+    }
+
     /// Keep the tool call open while waiting for the user's answer to its
     /// consent card. Only an explicit approval on that card can authorize the
     /// stored call. An operator who approves through the `requests` tool takes
@@ -3196,6 +3250,8 @@ where
             }
         }
         if let (Some(cards), Some(scope)) = (&self.consent_cards, request.scope.as_ref()) {
+            // The held request this call's own key already names, if any.
+            let mut keyed_id = None;
             if let Some(key) = request.call_key.as_deref() {
                 if let Some(held) = self
                     .store
@@ -3220,14 +3276,28 @@ where
                             Denial::Policy(PolicyDenial::CallKeyReused),
                         ));
                     }
+                    keyed_id = Some(held.request_id);
                 }
             }
             if request.has_consent_scope() {
-                if let Some(held) = self
+                let held = self
                     .store
                     .matching_consent_request(&request)
-                    .map_err(|_| Denial::StoreFailure)?
-                {
+                    .map_err(|_| Denial::StoreFailure)?;
+                // Sending the same read again does no harm, so a card that has
+                // had its use must not refuse it for the rest of the session.
+                // A write keeps that refusal, and so does a repeat under the
+                // held request's own key: that is the same call, not a new one.
+                let finished_read = match &held {
+                    Some(held) if keyed_id.as_ref() != Some(&held.request_id) => {
+                        self.finished_read_card(held)?
+                    }
+                    _ => false,
+                };
+                let held = held.filter(|held| {
+                    !(finished_read && RequestStatus::of(&held.status) == RequestStatus::Consumed)
+                });
+                if let Some(held) = held {
                     if request
                         .expected_schema_hash
                         .as_deref()
@@ -3240,6 +3310,10 @@ where
                     }
                     let id = held.elicitation_id.as_deref().ok_or(Denial::StoreFailure)?;
                     match cards.get(scope, id) {
+                        // The approval lapsed, so this is a new call. A lapsed
+                        // row can hide that the person declined, which only
+                        // the card says; that answer still stands.
+                        Ok(record) if finished_read && !crate::consent_card::declined(&record) => {}
                         Ok(mut record) => {
                             if RequestStatus::of(&held.status) == RequestStatus::Consumed {
                                 return Err(self.audited_refusal(
@@ -3281,8 +3355,28 @@ where
             }
         }
         let scope = request.scope.clone();
+        let confirmed = self
+            .consent_cards
+            .as_ref()
+            .and_then(|_| request.after_service_asks());
         match self.authorize(request) {
-            Ok(reservation) => Ok(self.dispatch_checked(&reservation)),
+            Ok(reservation) => {
+                let outcome = self.dispatch_checked(&reservation);
+                // The service wants a confirmation the person has not given,
+                // and nothing ran there. Make the call once more as one that
+                // asks first. Starting over, instead of only authorizing
+                // again, also joins a card that an identical call filed while
+                // this one was at the service.
+                match confirmed {
+                    Some(confirmed)
+                        if reservation.vendor_approval.event()
+                            == Some(crate::transport::VendorApprovalEvent::NeedsConsent) =>
+                    {
+                        self.invoke_held(confirmed, deadline)
+                    }
+                    _ => Ok(outcome),
+                }
+            }
             Err(Denial::ActionRequestCreated { request_id }) => {
                 let stored = self
                     .store

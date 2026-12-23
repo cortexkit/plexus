@@ -206,6 +206,16 @@ pub mod transient_preview;
 pub use transient_preview::TransientPreview;
 pub(crate) mod email;
 
+/// End the prompt with why a card comes for a call that otherwise runs by
+/// itself. It is in the prompt because the apps show facts only under
+/// "Details". Fixed words: the service's own message is never shown.
+fn add_service_question(body: &mut Value, service_label: &str) {
+    let prompt = body["prompt"].as_str().expect("card prompt");
+    body["prompt"] = Value::String(format!(
+        "{prompt} {service_label} asks for your confirmation before it answers this."
+    ));
+}
+
 /// Requester members shared by local and federated cards. Their prompt and
 /// choices differ, but expiry, call previews and presentation rules do not.
 pub(crate) fn request_body(
@@ -748,6 +758,11 @@ impl ConsentCards {
             )
             .map(|_| ())
     }
+}
+
+/// Whether a requester read shows that the person declined the card.
+pub(crate) fn declined(record: &Value) -> bool {
+    record["state"] == "answered" && record["answered_choice_id"] == OPTION_DENY
 }
 
 /// The only `withdrawn_reason` Approvals sends on requester reads: it restarted

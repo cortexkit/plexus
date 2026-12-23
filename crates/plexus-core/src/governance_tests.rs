@@ -2493,6 +2493,7 @@ fn reservation_argument_mismatch_aborts_before_dispatch() {
         target_rule_check: None,
         relies_on_gated_grant: false,
         consent: crate::transport::DispatchConsent::None,
+        vendor_approval: Default::default(),
     };
 
     let outcome = engine.revalidate_and_dispatch(&reservation);
@@ -2889,6 +2890,7 @@ fn reservation_audit_rows_record_the_app_handle_only_for_facade_calls() {
         target_rule_check: None,
         relies_on_gated_grant: false,
         consent: crate::transport::DispatchConsent::None,
+        vendor_approval: Default::default(),
     };
     let expected = |app_handle_id: Option<&str>| AuditRecord {
         principal: "owner".to_string(),

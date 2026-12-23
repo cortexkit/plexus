@@ -9,6 +9,10 @@
 //! only when governance says the person consented to this exact dispatch, and
 //! only for the one request shape the connector's reviewed manifest declared.
 //! Every other request ends the call: nothing has run on the vendor side yet.
+//!
+//! A call that ran without a card has no consent to answer with. If the
+//! vendor's request is the declared one, the transport reports that only the
+//! consent is missing, and governance may file a card and send the call again.
 
 use serde_json::{json, Value};
 

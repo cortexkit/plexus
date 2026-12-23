@@ -4,6 +4,9 @@ use crate::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
 use std::sync::Mutex;
 use std::time::Duration;
 
+#[path = "service_question_tests.rs"]
+mod service_question_tests;
+
 #[derive(Default)]
 struct Cards(Mutex<Vec<Value>>);
 

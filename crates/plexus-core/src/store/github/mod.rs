@@ -3125,6 +3125,7 @@ mod facade_seam_tests {
             target_rule_check: None,
             relies_on_gated_grant: false,
             consent: crate::transport::DispatchConsent::None,
+            vendor_approval: Default::default(),
         };
         assert!(!seams.pre_transmit(&reservation));
         reservation.risk = Risk::Read;

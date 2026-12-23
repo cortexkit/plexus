@@ -129,7 +129,12 @@ impl McpRemoteTransport {
                     input_request = %key.map_or_else(|| "-".to_string(), approval::key_for_log),
                     "vendor approval request refused"
                 );
-                approval.record.record(VendorApprovalEvent::Refused);
+                // Every other reason means the vendor asked something no card
+                // could show honestly, so only this one is reported apart.
+                approval.record.record(match reason {
+                    Unanswerable::NoConsent => VendorApprovalEvent::NeedsConsent,
+                    _ => VendorApprovalEvent::Refused,
+                });
                 Err(McpCallError::ServerInputRequired(Box::new(Value::Null)))
             };
         let Some(challenge) = config.approval_challenge.as_ref() else {

@@ -644,6 +644,14 @@ where
             audit_before_matching(&denial, grant.as_ref());
             return Err(denial);
         }
+        // The service asked for a confirmation, so a call the policy lets run
+        // by itself needs a card after all. Only `allow` changes, and only to
+        // the stricter `ask_first`.
+        let policy_effect = if request.service_asked && policy_effect == "allow" {
+            "ask_first"
+        } else {
+            policy_effect
+        };
         let mut email_targets = None;
         let email = if declaration.is_email_send() {
             let prepared = self.verified_email_sender(&connection).and_then(|sender| {
@@ -962,7 +970,10 @@ where
             audit_refusal(&denial, rule_audit);
             return Err(denial);
         }
+        // A skipped card gives no consent to answer the service with, so the
+        // setting that skips cards does not apply once the service has asked.
         let ask_skipped = policy_effect == "ask_first"
+            && !request.service_asked
             && action.tool_label.is_none()
             && !approved
             && !covered
@@ -1023,6 +1034,7 @@ where
             }
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
             let mut offer = RuleOffer::once(holder.clone(), &declaration);
+            offer.service_asked = request.service_asked;
             let offer = if let Some((sender, _)) = &email {
                 offer.email_sender = Some(sender.clone());
                 if let Some(address) =
@@ -1386,6 +1398,7 @@ where
             } else {
                 crate::transport::DispatchConsent::None
             },
+            vendor_approval: Default::default(),
         }))
     }
 

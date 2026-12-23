@@ -173,7 +173,7 @@ manifest's address, sign-in and tool policy.
 A stateless (2026-07-28) MCP server can pause a `tools/call` and ask for
 approval with a form elicitation (`resultType: "input_required"`). Nothing has
 run at that point. The person sees one card: Service Connections' own consent
-card, filed before anything reaches the vendor. An `mcp_remote` manifest may
+card, never the vendor's form. An `mcp_remote` manifest may
 declare the one approval form its server sends, under `transport`:
 
 ```json
@@ -205,8 +205,19 @@ one input request, a form-mode `elicitation/create` whose `requestedSchema`
 asks only for the declared property as a string enum offering `allow_once`. The
 answer is a new `tools/call` with a new id, the same name and arguments,
 `inputResponses`, and the server's `requestState` echoed when present. It is a
-new outgoing leg through the same send gate. A call
-allowed by policy alone or a read that ran without a card carries no consent.
+new outgoing leg through the same send gate.
+
+A call allowed by policy alone, usually a read, carries no consent. When the
+server answers such a call with exactly the declared request, governance makes
+the call once more as one that asks first: the person gets the ordinary card
+for it, whose prompt ends by saying that the service asks for a confirmation,
+and the approved call carries the consent. An "Always allow" on that card is
+the consent for later calls, which then need no card. This second attempt never
+loosens a gate, ignores the setting that skips cards for writes, and happens at
+most once per call. Flows, polls, paired computers and callers without a
+session that can show a card keep the refusal below, as does every call while
+Approvals, the module that shows the cards, is not configured.
+
 A paired Gmail send must have an explicit Send answer; older paired standing
 grants do not count as consent.
 
@@ -214,7 +225,11 @@ Any other request, or a second request after the answer, ends the call as
 not sent with `server_input_required_unsupported`: the service asked for an
 approval Service Connections can't give for this call, and nothing was done.
 The vendor's message and form are never relayed. The dispatch audit row adds
-`vendor_approval:answered` or `vendor_approval:refused` with the consent basis.
+`vendor_approval:answered` or `vendor_approval:refused` with the consent basis,
+or `vendor_approval:needs_consent` when only the person's consent was missing.
+The second attempt's authorization row carries the first one's request id
+behind a `confirm_` prefix and names the held request, like any held call; the
+approved dispatch is found through that held request.
 
 ## Supported controls and descriptive metadata
 

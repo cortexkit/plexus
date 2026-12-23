@@ -30,6 +30,18 @@ pub(super) fn offered_request_body(
     offer: &RuleOffer,
     labels: Option<&BTreeMap<String, String>>,
 ) -> Value {
+    let mut body = offered_choices_body(parked, offer, labels);
+    if offer.service_asked {
+        add_service_question(&mut body, parked.service_label);
+    }
+    body
+}
+
+fn offered_choices_body(
+    parked: &ParkedApproval<'_>,
+    offer: &RuleOffer,
+    labels: Option<&BTreeMap<String, String>>,
+) -> Value {
     let Some(agent) = offer.holder.agent_id() else {
         return consent_request_body(parked);
     };
@@ -120,6 +132,9 @@ pub(crate) fn local_request_wire_bound(parked: &ParkedApproval<'_>, offer: &Rule
                 .expect("card options array")
                 .push(option(choice, &longest));
         }
+    }
+    if offer.service_asked {
+        add_service_question(&mut body, parked.service_label);
     }
     body["require_presence"] = Value::Bool(true);
     serde_json::to_vec(&json!({"method": CONSENT_REQUEST, "params": body}))
