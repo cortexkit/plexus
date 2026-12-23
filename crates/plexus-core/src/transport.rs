@@ -675,6 +675,15 @@ impl MockTransport {
         }
     }
 
+    /// What the remote MCP transport reports when a service asks for a
+    /// confirmation that the person hasn't given.
+    pub fn needs_consent(request: &TransportRequest) -> TransportResponse {
+        request
+            .vendor_approval
+            .record(VendorApprovalEvent::NeedsConsent);
+        TransportResponse::vendor_error("server_input_required_unsupported").not_sent()
+    }
+
     pub fn requests(&self) -> Vec<TransportRequest> {
         self.requests
             .lock()
