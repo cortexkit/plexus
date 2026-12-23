@@ -1,0 +1,14 @@
+{
+  "repository": "https://github.com/huggingface/hf-mcp-server",
+  "ref": "main",
+  "commit": "bd80e180c03feb6ab4b6c2f5240a3d2c6f6f6e9a",
+  "left_out": {},
+  "summaries": {
+    "create_repo": "Create a model, dataset, Space or bucket repository, or duplicate an existing one.",
+    "hf_fs_write": "Upload, change or delete files in a repository.",
+    "hf_jobs": "Run, schedule, inspect and cancel jobs on Hugging Face hardware.",
+    "hf_sandbox": "Create, inspect and stop a remote sandbox.",
+    "hf_sandbox_exec": "Run a shell command in a remote sandbox.",
+    "hf_sandbox_fs": "Read, write and delete files in a remote sandbox."
+  }
+}

@@ -1,0 +1,1128 @@
+{
+  "server": "https://mcp.sentry.dev/mcp",
+  "source": {
+    "repository": "https://github.com/getsentry/sentry-mcp",
+    "commit": "ef0adb576c26737207983f85aa861106ac5b1c14",
+    "files": [
+      "packages/mcp-cloudflare/src/server/lib/approval-dialog.ts",
+      "packages/mcp-core/src/access.ts",
+      "packages/mcp-core/src/accessDefinitions.json",
+      "packages/mcp-core/src/toolDefinitions.json",
+      "packages/mcp-core/src/tools/catalog-runtime/availability.ts"
+    ]
+  },
+  "tools": [
+    {
+      "name": "add_issue_note",
+      "summary": "Add a comment to an issue.",
+      "allow": [
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:write"
+      ]
+    },
+    {
+      "name": "add_team_to_project",
+      "summary": "Give a team access to a project.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write",
+        "team:read",
+        "org:read"
+      ]
+    },
+    {
+      "name": "analyze_issue_with_seer",
+      "summary": "Have Seer find the root cause of an issue and suggest a fix.",
+      "allow": [
+        [
+          "Seer"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "approve_snapshot",
+      "summary": "Approve the visual changes of a snapshot.",
+      "allow": [
+        [
+          "Approve Snapshots"
+        ]
+      ],
+      "scopes": [
+        "project:write"
+      ]
+    },
+    {
+      "name": "create_alert_rule",
+      "summary": "Create an alert rule.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read",
+        "alerts:write"
+      ]
+    },
+    {
+      "name": "create_dashboard",
+      "summary": "Create a dashboard.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read"
+      ]
+    },
+    {
+      "name": "create_dsn",
+      "summary": "Create another DSN for a project.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write"
+      ]
+    },
+    {
+      "name": "create_explore_saved_query",
+      "summary": "Save an Explore query.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:read",
+        "saved_query:write"
+      ]
+    },
+    {
+      "name": "create_metric_monitor",
+      "summary": "Create a metric monitor.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read",
+        "alerts:write"
+      ]
+    },
+    {
+      "name": "create_monitor",
+      "summary": "Create a cron monitor.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read",
+        "alerts:write"
+      ]
+    },
+    {
+      "name": "create_project",
+      "summary": "Create a project with its DSN.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write",
+        "team:read",
+        "org:read"
+      ]
+    },
+    {
+      "name": "create_team",
+      "summary": "Create a team.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "team:write"
+      ]
+    },
+    {
+      "name": "create_uptime_monitor",
+      "summary": "Create an uptime monitor for a URL.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write"
+      ]
+    },
+    {
+      "name": "delete_alert_rule",
+      "summary": "Permanently delete an alert rule.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read",
+        "alerts:write"
+      ]
+    },
+    {
+      "name": "delete_dashboard",
+      "summary": "Permanently delete a dashboard.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read"
+      ]
+    },
+    {
+      "name": "delete_metric_monitor",
+      "summary": "Permanently delete a metric monitor.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read",
+        "alerts:write"
+      ]
+    },
+    {
+      "name": "delete_monitor_environment",
+      "summary": "Permanently delete one environment of a cron monitor.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write"
+      ]
+    },
+    {
+      "name": "delete_uptime_monitor",
+      "summary": "Permanently delete an uptime monitor.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write"
+      ]
+    },
+    {
+      "name": "find_alert_rules",
+      "summary": "List alert rules with their conditions and actions.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "find_dashboards",
+      "summary": "List dashboards or search them by title.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read"
+      ]
+    },
+    {
+      "name": "find_dropped_events",
+      "summary": "Show how many events were dropped before storage, and why.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "find_dsns",
+      "summary": "List the DSNs of a project.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "find_metric_monitors",
+      "summary": "List metric monitors.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "find_monitors",
+      "summary": "List cron monitors with their status and schedule.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read"
+      ]
+    },
+    {
+      "name": "find_project_members",
+      "summary": "List the people and teams that can be assigned issues in a project.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "find_related_issues",
+      "summary": "Find issues related to a given issue.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "find_releases",
+      "summary": "List releases or search them by version.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "find_teams",
+      "summary": "List teams or search them by name.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Triage Issues"
+        ],
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "team:read"
+      ]
+    },
+    {
+      "name": "find_uptime_monitors",
+      "summary": "List uptime monitors with their status.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_agent_conversation_details",
+      "summary": "Read the transcript of one AI agent conversation.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_alert_options",
+      "summary": "List the actions, conditions and sources an alert rule can use.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_alert_rule",
+      "summary": "Get one alert rule with its triggers and actions.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_dashboard_details",
+      "summary": "Get one dashboard with its widgets.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read"
+      ]
+    },
+    {
+      "name": "get_doc",
+      "summary": "Read a page of the Sentry documentation.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_event_attachment",
+      "summary": "List or download the files attached to an event.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_event_stacktrace",
+      "summary": "Get the full stack trace of one thread in an event.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_explore_saved_query",
+      "summary": "Get a saved Explore query.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "project:read",
+        "saved_query:read"
+      ]
+    },
+    {
+      "name": "get_issue_activity",
+      "summary": "Read the activity and comments of an issue.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_issue_breadcrumbs",
+      "summary": "Show what happened before the error of an issue.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_issue_details",
+      "summary": "Get the details of one issue, including its stack trace.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_issue_tag_values",
+      "summary": "Count the browsers, releases and other tag values of an issue.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_issue_user_reports",
+      "summary": "Read what users reported about an issue.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_latest_base_snapshot",
+      "summary": "Get the latest baseline screenshots of an app.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_metric_monitor_details",
+      "summary": "Get one metric monitor with its query and thresholds.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_monitor_details",
+      "summary": "Get one cron monitor with its recent check-ins.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_profile",
+      "summary": "Analyze the combined CPU profiles of a transaction.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_profile_details",
+      "summary": "Inspect one CPU profile.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_release_details",
+      "summary": "Get one release with its deploys, commits and health.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_replay_details",
+      "summary": "Get a session replay as a timeline of what the user did.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read",
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_sentry_resource",
+      "summary": "Get an issue, event, trace or other Sentry item by its URL or ID.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_snapshot",
+      "summary": "Get one snapshot comparison with its changed images.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Approve Snapshots"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_snapshot_image",
+      "summary": "Get one image of a snapshot.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "get_span_details",
+      "summary": "Get one span of a trace.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_trace_details",
+      "summary": "Get an overview of one trace.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "get_uptime_monitor_details",
+      "summary": "Get one uptime monitor with its recent check results.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "project:read"
+      ]
+    },
+    {
+      "name": "link_issue",
+      "summary": "Link an external ticket or pull request to an issue.",
+      "allow": [
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:write",
+        "org:read"
+      ]
+    },
+    {
+      "name": "remove_team_from_project",
+      "summary": "Remove a team's access to a project.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write",
+        "team:read",
+        "org:read"
+      ]
+    },
+    {
+      "name": "render_issue_chart",
+      "summary": "Chart the events and affected users of an issue over time.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "render_sentry_chart",
+      "summary": "Chart errors, logs, spans, metrics or profiles over time.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_agent_conversations",
+      "summary": "Search AI agent conversations.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "search_agent_names",
+      "summary": "List AI agents with their runs, errors and cost.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read",
+        "project:read"
+      ]
+    },
+    {
+      "name": "search_attributes",
+      "summary": "Find the attributes that spans, logs or metrics have.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_docs",
+      "summary": "Search the Sentry documentation.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "search_errors",
+      "summary": "Search error events.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_issue_events",
+      "summary": "Search the events of one issue.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_issues",
+      "summary": "Search issues.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_logs",
+      "summary": "Search application logs.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_metrics",
+      "summary": "Search metrics.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_profiles",
+      "summary": "Search transaction profiles.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_replays",
+      "summary": "Search session replays.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "search_traces",
+      "summary": "Search traces and spans.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ],
+        [
+          "Seer"
+        ],
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:read"
+      ]
+    },
+    {
+      "name": "unlink_issue",
+      "summary": "Remove the link between an issue and an external ticket or pull request.",
+      "allow": [
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:write",
+        "org:read"
+      ]
+    },
+    {
+      "name": "update_alert_rule",
+      "summary": "Change an alert rule.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read",
+        "alerts:write"
+      ]
+    },
+    {
+      "name": "update_dashboard",
+      "summary": "Change a dashboard and its widgets.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read"
+      ]
+    },
+    {
+      "name": "update_dsn",
+      "summary": "Change, activate or deactivate a DSN.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write"
+      ]
+    },
+    {
+      "name": "update_explore_saved_query",
+      "summary": "Change a saved Explore query.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:read",
+        "saved_query:read",
+        "saved_query:write"
+      ]
+    },
+    {
+      "name": "update_issue",
+      "summary": "Resolve, ignore, reopen, assign or prioritize an issue.",
+      "allow": [
+        [
+          "Triage Issues"
+        ]
+      ],
+      "scopes": [
+        "event:write"
+      ]
+    },
+    {
+      "name": "update_metric_monitor",
+      "summary": "Change a metric monitor.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "org:read",
+        "project:read",
+        "alerts:write"
+      ]
+    },
+    {
+      "name": "update_project",
+      "summary": "Change the name, slug or platform of a project.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write"
+      ]
+    },
+    {
+      "name": "update_uptime_monitor",
+      "summary": "Change an uptime monitor.",
+      "allow": [
+        [
+          "Manage Projects & Teams"
+        ]
+      ],
+      "scopes": [
+        "project:write"
+      ]
+    }
+  ]
+}

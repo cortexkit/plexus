@@ -45,6 +45,7 @@ mod permissions;
 mod plugin_access;
 mod plugin_reply;
 mod plugin_skills;
+mod plugin_unlisted_tools;
 mod replies;
 mod routes;
 mod runtime_loop;
