@@ -35,6 +35,9 @@
       }
     ],
     "prompt": "You signed in at Cloudflare, but `zones:read` isn't ticked there yet. PLEX wants to use “Execute” in Cloudflare. You decide on Cloudflare's own page, and only there a permission is added.",
+    "scope": {
+      "connection_id": "plugin-cortexkit__cloudflare"
+    },
     "sign_in": {
       "id": "oauth:mcp:mcp.example.test",
       "label": "Add access…",
