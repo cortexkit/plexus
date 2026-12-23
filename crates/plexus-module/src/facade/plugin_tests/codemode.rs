@@ -8,7 +8,7 @@ use plexus_core::credentials::{CredentialSource, ResolvedCredential};
 use plexus_core::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
 use plexus_core::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
 use plexus_core::storage::catalog_plugins::{OWNER, PLUGIN_CARRIER};
-use plexus_core::transport::{Transport, TransportRequest, TransportResponse, VendorApprovalEvent};
+use plexus_core::transport::{Transport, TransportRequest, TransportResponse};
 use plexus_core::GovernanceEngine;
 use std::{sync::Mutex, time::Duration};
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
@@ -838,12 +838,10 @@ impl Transport for AsksWithoutConsent {
         credential: &ResolvedCredential,
     ) -> TransportResponse {
         if request.consent.is_given() {
-            return self.0.dispatch(request, credential);
+            self.0.dispatch(request, credential)
+        } else {
+            MockTransport::needs_consent(&request)
         }
-        request
-            .vendor_approval
-            .record(VendorApprovalEvent::NeedsConsent);
-        TransportResponse::vendor_error("server_input_required_unsupported").not_sent()
     }
 }
 
