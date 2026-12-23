@@ -555,6 +555,11 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
             .is_ok_and(|modules| cingulate_supports_option_presence(&modules))
     }
 
+    fn module_provides(&self, module_id: &str, capability: &str) -> bool {
+        self.catalog_modules(std::time::Duration::from_secs(2))
+            .is_ok_and(|modules| module_provides(&modules, module_id, capability))
+    }
+
     fn call_unscoped(
         &self,
         operation: &str,
@@ -598,9 +603,13 @@ fn cingulate_supports_option_presence(modules: &Value) -> bool {
 }
 
 fn cingulate_provides(modules: &Value, capability: &str) -> bool {
+    module_provides(modules, "cingulate", capability)
+}
+
+fn module_provides(modules: &Value, module_id: &str, capability: &str) -> bool {
     modules.as_array().into_iter().flatten().any(|entry| {
         catalog_entry_present(entry)
-            && entry["module_id"] == "cingulate"
+            && entry["module_id"] == module_id
             && entry["nonce_verified"] == true
             && entry
                 .pointer("/capabilities/provides")

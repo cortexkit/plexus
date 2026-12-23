@@ -59,6 +59,9 @@ struct ConnectionRow {
     tools: Option<ToolCounts>,
     #[serde(flatten)]
     local: Option<LocalServerFacts>,
+    /// Only on plugin connections whose sign-in can get more access by a card.
+    #[serde(flatten)]
+    access: Option<super::access_requests::AccessFacts>,
 }
 
 #[derive(Serialize)]
@@ -385,6 +388,11 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
         };
         let key = (row.get(2)?, row.get(0)?);
         let tools = tool_counts.remove(&key);
+        let access = plugin
+            .as_ref()
+            .map(|_| super::access_requests::facts_on_conn(conn, &key.1, credential.as_deref()))
+            .transpose()?
+            .flatten();
         let purpose = (app_key == "github")
             .then(|| crate::github_watch::connection_purpose(&key.0, &key.1))
             .flatten();
@@ -403,6 +411,7 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             enabled_for: None,
             tools,
             local,
+            access,
         })
     })?;
     rows.collect()
