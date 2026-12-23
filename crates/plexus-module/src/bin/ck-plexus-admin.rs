@@ -2208,6 +2208,10 @@ fn call_module(
         .map_err(|error| Failure::transport(format!("serialize request: {error}")))?;
     let connection_file = connection_file.to_path_buf();
     let operation = operation.to_string();
+    // On Linux without a desktop the question comes in this terminal. It is
+    // started here because it lives only as long as the thread that starts it,
+    // and ends with this function, before anything about the answer is printed.
+    let _question = confirmation.then(subc_client_rs::terminal_confirm::enable);
     runtime.block_on(async move {
         let consumer = subc_client_rs::SubcConsumer::connect(
             &connection_file,
