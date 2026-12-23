@@ -183,6 +183,13 @@ def assemble_catalog(output, revision, targets):
     if not entries:
         raise ValueError(f"{revision}:catalog contains no reviewed JSONC manifests")
 
+    # Setup accepts one file besides the manifests, by this name. The catalog
+    # holds nothing by others, so the file only carries Plexus's own license.
+    license_text = subprocess.check_output(["git", "show", f"{revision}:LICENSE"])
+    if not license_text.strip():
+        raise ValueError("LICENSE is empty")
+    notices = b"# Plexus catalog\n\nThese files are part of Plexus and come under its license.\n\n" + license_text
+
     # The release index requires a target in each asset name. Write the ZIP
     # once so every target gets the same bytes, including the ZIP metadata.
     original, *copies = [archive_path(output, target, CATALOG) for target in targets]
@@ -192,6 +199,7 @@ def assemble_catalog(output, revision, targets):
             if not content:
                 raise ValueError(f"catalog/{name}: manifest is empty")
             archive.writestr(name, content)
+        archive.writestr(NOTICES, notices)
     with ZipFile(original) as archive:
         if archive.testzip() is not None:
             raise ValueError(f"{original}: ZIP integrity check failed")

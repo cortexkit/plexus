@@ -116,6 +116,7 @@ class ReleaseAssetsTests(Scratch):
         for name, contents in manifests.items():
             (catalog / name).write_bytes(contents)
         (catalog / "README.md").write_text("Not a manifest")
+        (self.tmp / "LICENSE").write_text("MIT License\n")
         page = self.tmp / "docs" / "module" / "plexus.md"
         page.parent.mkdir(parents=True)
         page_bytes = b"# Service Connections\n\nReviewed page.\n"
@@ -123,7 +124,7 @@ class ReleaseAssetsTests(Scratch):
         migrations = self.tmp / "crates" / "plexus-core" / "src" / "store" / "migrations.rs"
         migrations.parent.mkdir(parents=True)
         migrations.write_text("    Migration {\n        version: 8,\n    },\n    Migration {\n        version: 9,\n    },\n")
-        self.git("add", "catalog", "docs", "crates")
+        self.git("add", "catalog", "docs", "crates", "LICENSE")
         self.git("-c", "user.name=Release Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "catalog")
         revision = self.git("rev-parse", "HEAD")
         (catalog / "first.jsonc").write_text("not committed")
@@ -168,8 +169,9 @@ class ReleaseAssetsTests(Scratch):
                     archive = output / f"ck-plexus-catalog-{target}.zip"
                     copies.append(self.assert_checksum(archive))
                     with ZipFile(archive) as zip_file:
-                        self.assertCountEqual(zip_file.namelist(), manifests)
-                        self.assertEqual({name: zip_file.read(name) for name in zip_file.namelist()}, manifests)
+                        self.assertCountEqual(zip_file.namelist(), [*manifests, NOTICES])
+                        self.assertEqual({name: zip_file.read(name) for name in manifests}, manifests)
+                        self.assertTrue(zip_file.read(NOTICES).endswith(b"\n\nMIT License\n"))
                 self.assertTrue(all(data == copies[0] for data in copies))
                 self.assertEqual({path.name for path in output.iterdir()}, expected)
                 manifest = {
