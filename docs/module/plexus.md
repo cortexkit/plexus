@@ -7,7 +7,7 @@ Service Connections (module id `plexus`) lets your Fonsos, the AI agents in Cort
 - **Web and GitHub code search for Fonsos.** Fonsos use `web_search` to search the public web through the providers you have connected (for example Exa, Brave, Tavily or Kagi), and `github_code_search` to search public code on GitHub. AI Model Routing picks which connected provider answers each web search.
 - **One GitHub bot per Fonso.** Each Fonso can have its own GitHub App bot. Through Service Connections the bot comments, opens and updates pull requests, closes issues, adds reactions and reads CI results, only on the repositories you bound to that Fonso and only within the permissions you approved.
 - **Outside services as tools.** Install a plugin from the Catalog, for example for Linear, Notion, Sentry or Google Calendar, or add your own MCP server. You choose which Fonsos can use it.
-- **Events from GitHub.** Service Connections watches your repositories (through the CortexKit webhook relay, with polling as a backup) and publishes issue, pull request and CI events that Automations and Fonsos act on.
+- **Notices from GitHub.** With a read-only GitHub key of yours, Service Connections watches the GitHub repositories of your projects. Your Fonsos and their automations hear about new issues, comments, pull requests, reviews, releases and failed builds.
 - **Approvals for risky actions.** An action you set to "ask first" shows an approval card in the Alfonso apps before it runs.
 - **Services for your other computers.** With your permission, Fonsos on another of your computers can use this computer's connected services.
 
@@ -22,9 +22,25 @@ Most of it works without any steps once it is installed.
 - **Connect a service with a plugin:** open the Catalog in Alfonso on your computer and choose the plugin. Pick the Fonsos that can use it, sign in to the service, and press Install. You can also sign in after the install. The plugin's tools then work in those Fonsos' code programs. You can turn a plugin on or off for a Fonso at any time.
 - **Add your own MCP server:** press "Install MCP server…" in the Catalog and give its address or, for a server that runs on your computer, its command. You verify it's you before it is added.
 - **Add a web search provider:** store the provider's API key in Alfonso under "Sign-ins & keys" with "Add a sign-in or a key…", or use `ck auth login`. Service Connections connects it on its own and adds it to the providers Fonsos can search with.
-- **Give a Fonso a GitHub bot:** create the bot's GitHub App with `ck auth github-app create`. Service Connections picks it up on its own. The bot starts without any repository or permission; you approve both, and the approval works at once.
+- **Hear about your GitHub repositories:** add a GitHub key once, see [Notices from GitHub](#notices-from-github). No bot is needed for that.
+- **Give a Fonso a GitHub bot,** so that it can write on GitHub under its own name: create the bot's GitHub App with `ck auth github-app create`. Service Connections picks it up on its own. The bot starts without any repository or permission; you approve both, and the approval works at once.
 - **Connect a service that has no plugin:** the reviewed service catalog also has services with a plain API. Use `ck plexus-admin add-write-connection` (actions that change things) or `ck plexus-admin add-poll-connection` (watching for events). Each previews what it would do by default and asks you once to verify it's you on this computer before it changes anything.
 - **See and remove permissions:** the Permissions page in the Alfonso apps lists what each Fonso and module may do. Built-in search is one `web-search` row per module, covering current and future eligible providers. Automations gets three `github` rows for polling, reading CI details and consuming events on labeled connections, plus one row per bot for issue and comment reads and reactions. The bot permission doesn't bind a repository or grant a Fonso permission to react. Removed defaults stay removed across restarts and store restores. Separate permissions you explicitly grant can still apply.
+
+### Notices from GitHub
+
+1. Open [GitHub's form for a new key](https://github.com/settings/personal-access-tokens/new?name=CortexKit&description=Read-only+access+for+CortexKit&issues=read&pull_requests=read&contents=read&actions=read&expires_in=365). The name and the read-only permissions are already filled in. Under "Repository access", choose the repositories that your Fonsos may hear about. For the repositories of an organization, choose it as "Resource owner" first. Then generate the key and copy it.
+2. In Alfonso, open "Sign-ins & keys", press "Add a sign-in or a key…", choose GitHub and paste the key. In a terminal, `ck auth login --provider github` does the same. Service Connections then watches the GitHub repositories of your projects on its own.
+3. Tell your Fonso: "Watch our GitHub repository." From then on it hears what happens there.
+
+Good to know:
+
+- **Which repositories:** a project's repository is the one that `origin` in its folder points to. A Fonso hears only about the repositories of its own projects, and only if your key can read them.
+- **How fast:** Service Connections asks GitHub every few minutes.
+- **One key** covers one person or one organization.
+- **Builds:** you hear about GitHub Actions. Such a key can't see the checks of other build services.
+- **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself.
+- **To stop it,** remove the key. You can also remove single connections on the Permissions page.
 
 ## Features
 
@@ -47,6 +63,7 @@ Each downloadable program ZIP includes `THIRD-PARTY-NOTICES.md`. The separate ca
 - **Changing standing permissions needs you.** Manually adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks you to verify it's you on this computer. Revoking a grant, a standing rule, or plugin access from a terminal also needs you to verify it's you. The trusted desktop can confirm a revoke silently, and the Permissions page asks once, not again when Service Connections receives the request. Automatic cleanup does not ask.
 - **Reviewed actions only.** Each service's actions come from a reviewed catalog file. If a service changes what one of its tools accepts, that action is held until someone reviews it again. Some plugins from the catalog take their tool list from the service itself. When such a service adds or changes tools, your Fonsos can use them right away under the usual rules: tools that only read run, and tools that change data ask you first. If you had chosen "Always allow" for a tool that has since changed, it asks again. For a server you added yourself, new and changed tools wait for your approval.
 - **GitHub bots are fenced.** A bot posts only on its own Fonso's repositories, edits only its own comments, issues and pull requests, never follows redirects, and never sends a write twice when the first outcome is unknown. Its permissions are the ones you approved, and each request uses a key narrowed to that request.
+- **The GitHub key only reads.** Service Connections uses it to watch your repositories. It writes on GitHub only as a Fonso's own bot.
 - **One computer watches GitHub.** If you have several computers, only the one holding the GitHub watching role polls GitHub and receives its events, so nothing is announced twice. Every computer uses its own connections. A Fonso's GitHub bot works, and is set up, on the computer where that Fonso lives.
 - **Audit history.** Every call records what was asked, what was decided and what was sent. Search queries that look like they contain a secret are recorded with that word replaced by `[redacted]`.
 - **What it stores:** its database, audit history and logs are in its data folder (`~/.local/share/cortexkit/plexus` on macOS and Linux, `%LOCALAPPDATA%\cortexkit\plexus` on Windows). On macOS and Linux these files are readable only by your user account. On Windows they rely on the protection of your user's data folder.
