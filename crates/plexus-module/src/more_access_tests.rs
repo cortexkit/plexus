@@ -76,6 +76,9 @@ fn filing_refusal(filing: &Value) -> Option<String> {
     if filing["kind"] != "consent" {
         return Some("sign_in requires consent kind".into());
     }
+    if !filing["scope"].is_object() && !filing["args_digest"].is_string() {
+        return Some("provide args_digest or scope".into());
+    }
     let options = filing["options"].as_array().unwrap();
     let member = [
         "card_picks",
@@ -281,9 +284,16 @@ impl ElicitationRoute for Approvals {
             }
             let same = |card: &&mut Value| {
                 card["state"] == "pending"
-                    && ["dedup_key", "options", "target", "urgency", "default"]
-                        .iter()
-                        .all(|member| card[*member] == params[*member])
+                    && [
+                        "dedup_key",
+                        "options",
+                        "target",
+                        "scope",
+                        "urgency",
+                        "default",
+                    ]
+                    .iter()
+                    .all(|member| card[*member] == params[*member])
             };
             if let Some(card) = desk.cards.iter_mut().find(same) {
                 for member in ["title", "prompt", "facts", "sign_in"] {
@@ -294,7 +304,6 @@ impl ElicitationRoute for Approvals {
             let mut card = sample("consent-sign-in-v1", "filed.json")["requester_get"]["reply"]
                 ["result"]
                 .clone();
-            card.as_object_mut().unwrap().remove("scope");
             for (member, value) in params.as_object().unwrap() {
                 card[member] = value.clone();
             }

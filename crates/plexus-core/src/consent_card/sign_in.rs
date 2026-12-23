@@ -121,6 +121,9 @@ pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) 
     json!({
         "kind": "consent",
         "dedup_key": format!("access:{}", request.connection_id),
+        // Approvals wants to know what a card is about, and replaces the open
+        // card when this changes. So only the connection stands here.
+        "scope": {"connection_id": request.connection_id},
         "title": format!("{service} needs more access"),
         "prompt": prompt,
         "facts": [
