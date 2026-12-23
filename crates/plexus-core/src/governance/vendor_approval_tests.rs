@@ -131,6 +131,11 @@ fn dispatch_audit_records_a_vendor_approval_answer_without_its_text() {
         refused.ends_with(" vendor_approval:refused consent:none"),
         "{refused}"
     );
+    let open = dispatch_summary(Some(VendorApprovalEvent::NeedsConsent), false);
+    assert!(
+        open.ends_with(" vendor_approval:needs_consent consent:none"),
+        "{open}"
+    );
     let unasked = dispatch_summary(None, true);
     assert!(!unasked.contains("vendor_approval"), "{unasked}");
     assert!(unasked.starts_with("args_hash:"), "{unasked}");

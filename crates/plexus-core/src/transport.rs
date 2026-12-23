@@ -231,8 +231,14 @@ impl DispatchConsent {
 pub enum VendorApprovalEvent {
     /// Answered "allow once" for the person, on the strength of their consent.
     Answered,
-    /// Not answered; the call ended without anything running.
+    /// Not answered, and no consent would change that: the request was not one
+    /// the connector may answer. The call ended without anything running.
     Refused,
+    /// Not answered only because the person has not consented to this call.
+    /// The vendor asked with exactly the form the connector may answer, so a
+    /// consent card can still settle it. The call ended without anything
+    /// running.
+    NeedsConsent,
 }
 
 impl VendorApprovalEvent {
@@ -241,6 +247,7 @@ impl VendorApprovalEvent {
         match self {
             Self::Answered => "answered",
             Self::Refused => "refused",
+            Self::NeedsConsent => "needs_consent",
         }
     }
 }

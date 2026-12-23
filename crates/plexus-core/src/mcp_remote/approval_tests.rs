@@ -108,6 +108,12 @@ fn run(
 }
 
 fn assert_refused(run: &Run, legs: usize) {
+    assert_not_sent(run, legs, VendorApprovalEvent::Refused);
+}
+
+/// Either way the call ends refused after `legs` calls and the caller reads
+/// the same reply; only the event for governance differs.
+fn assert_not_sent(run: &Run, legs: usize, event: VendorApprovalEvent) {
     assert_eq!(
         run.received
             .iter()
@@ -134,7 +140,7 @@ fn assert_refused(run: &Run, legs: usize) {
     );
     assert!(run.response.response.is_none());
     assert!(!format!("{:?}", run.response).contains("PRIVATE_CANARY"));
-    assert_eq!(run.event, Some(VendorApprovalEvent::Refused));
+    assert_eq!(run.event, Some(event));
 }
 
 fn capabilities(rpc: &Value) -> &Value {
@@ -190,7 +196,7 @@ fn without_consent_the_request_is_refused_and_never_answered() {
         capabilities(&run.received[1]),
         &json!({"elicitation": {"form": {}}})
     );
-    assert_refused(&run, 1);
+    assert_not_sent(&run, 1, VendorApprovalEvent::NeedsConsent);
 }
 
 #[test]
@@ -238,9 +244,13 @@ fn only_the_declared_form_is_answered() {
     for (case, edit) in edits {
         let mut result = challenge();
         edit(&mut result);
-        let run = run(true, DispatchConsent::ApprovedCard, vec![result], None);
-        assert_eq!(run.received.len(), 2, "{case}: {:?}", run.received);
-        assert_refused(&run, 1);
+        // Without consent too, these are refusals: a card must never be filed
+        // for a question it could not show honestly.
+        for consent in [DispatchConsent::ApprovedCard, DispatchConsent::None] {
+            let run = run(true, consent, vec![result.clone()], None);
+            assert_eq!(run.received.len(), 2, "{case}: {:?}", run.received);
+            assert_refused(&run, 1);
+        }
     }
 }
 

@@ -653,6 +653,7 @@ where
                 } else {
                     crate::transport::DispatchConsent::None
                 },
+                vendor_approval: Default::default(),
             })
         })();
         if reauthorized {

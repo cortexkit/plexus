@@ -384,6 +384,9 @@ mod events_get_projects_tests;
 mod approval_gate_tests;
 
 #[cfg(test)]
+mod service_question_tests;
+
+#[cfg(test)]
 mod connection_admin_tests;
 
 #[cfg(test)]

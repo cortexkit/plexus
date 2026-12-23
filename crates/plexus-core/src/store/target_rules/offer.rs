@@ -91,6 +91,10 @@ pub(crate) struct RuleOffer<H = LocalRuleHolder> {
     pub email_sender: Option<crate::email::Account>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_email_transient: Option<bool>,
+    /// The card exists because the service asked for a confirmation. Stored so
+    /// that filing the card again says so again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub service_asked: bool,
     pub words: Option<ActionWords>,
     pub choices: BTreeMap<String, Vec<OfferedRule<H>>>,
 }
@@ -210,6 +214,7 @@ impl<H: Clone + PartialEq> RuleOffer<H> {
             complete_preview: declaration.targets.is_some(),
             email_sender: None,
             paired_email_transient: None,
+            service_asked: false,
             words: declaration.words.clone(),
             choices: choices.into_iter().map(|id| (id.into(), vec![])).collect(),
         }
