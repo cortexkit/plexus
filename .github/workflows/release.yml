@@ -172,12 +172,16 @@ jobs:
             # Cargo takes these environment flags instead of the MSVC target
             # rustflags in .cargo/config.toml, which select the static CRT.
             unset RUSTFLAGS CARGO_ENCODED_RUSTFLAGS
-            # MSVC puts the full names of C files into the programs, and Rust's
-            # renaming doesn't reach those. This folder names no account.
+            # The compilers here put the full names of C files into the
+            # programs. Rust's renaming doesn't reach those, and aws-lc shortens
+            # its own only for other compilers. So Cargo's folder names no
+            # account, and the compiler cuts it off: cl on x64, clang-cl on Arm.
+            # Git Bash would rewrite a leading slash as a path.
             export CARGO_HOME='C:\cargo'
-            if [[ "$RUNNER_ARCH" == X64 ]]; then
-              # aws-lc shortens the names of its own C files, except with this
-              # compiler. Git Bash would rewrite a leading slash as a path.
+            if [[ "$RUNNER_ARCH" == ARM64 ]]; then
+              # ring calls plain clang, which knows no option of clang-cl's own.
+              export CFLAGS="-Xclang -fmacro-prefix-map=$CARGO_HOME="
+            else
               export CFLAGS="-d1trimfile:$CARGO_HOME"
             fi
             bash scripts/release-build.sh --build-only
