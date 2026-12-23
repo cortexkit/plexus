@@ -258,6 +258,8 @@ pub struct ModuleRuntime {
     pub repository_registry: Option<Arc<dyn plexus_core::repository_ownership::RepositoryRegistry>>,
     /// One cursor and whole-pass lock for hourly and bus-woken ownership checks.
     pub ownership_resume: Arc<plexus_core::repository_ownership::OwnershipResume>,
+    /// Lets a changed GitHub key start scheduler work before its timer.
+    pub(crate) scheduler_wakes: Arc<plexus_core::scheduler::SchedulerWakes>,
     pub(crate) manifest_binding_wake: Arc<tokio::sync::Notify>,
     /// Look again at the vault's Apps: a move ended here, or agents changed.
     pub(crate) app_import_wake: Arc<tokio::sync::Notify>,
@@ -408,6 +410,7 @@ impl ModuleRuntime {
             github_bot_package: Default::default(),
             repository_registry: production_repository_registry(connection_file),
             ownership_resume: Default::default(),
+            scheduler_wakes: Default::default(),
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             manifest_binding_wake: Default::default(),
@@ -489,6 +492,7 @@ impl ModuleRuntime {
             github_bot_package: Default::default(),
             repository_registry: None,
             ownership_resume: Default::default(),
+            scheduler_wakes: Default::default(),
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             manifest_binding_wake: Default::default(),
@@ -572,6 +576,7 @@ impl ModuleRuntime {
             github_bot_package: Default::default(),
             repository_registry: None,
             ownership_resume: Default::default(),
+            scheduler_wakes: Default::default(),
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             github_handle_credentials: None,

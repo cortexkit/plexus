@@ -1,0 +1,172 @@
+{
+  "connections": [
+    {
+      "app_key": "github",
+      "ceiling_risk": "read",
+      "ceiling_selectors": [
+        "issue_read",
+        "list_issues"
+      ],
+      "connection_id": "conn-github",
+      "credential_id": "apikey:github",
+      "grants": [
+        {
+          "action_selectors": [
+            "list_issues"
+          ],
+          "authority_kind": "invoke",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        },
+        {
+          "action_selectors": [
+            "list_issues"
+          ],
+          "authority_kind": "poll",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        }
+      ],
+      "resource_filters": {}
+    },
+    {
+      "app_key": "github_actions",
+      "ceiling_risk": "read",
+      "ceiling_selectors": [
+        "get_job",
+        "get_repository",
+        "get_workflow_run",
+        "get_workflow_run_metadata",
+        "github.actions.artifact_file",
+        "github.actions.job_log",
+        "list_jobs_for_workflow_run_attempt",
+        "list_workflow_run_artifacts",
+        "list_workflow_runs",
+        "list_workflow_runs_for_workflow"
+      ],
+      "connection_id": "conn-github-actions",
+      "credential_id": "apikey:github",
+      "grants": [
+        {
+          "action_selectors": [
+            "get_repository",
+            "get_workflow_run",
+            "list_jobs_for_workflow_run_attempt",
+            "list_workflow_runs"
+          ],
+          "authority_kind": "poll",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        }
+      ],
+      "resource_filters": {}
+    },
+    {
+      "app_key": "github",
+      "ceiling_risk": "read",
+      "ceiling_selectors": [
+        "issue_read"
+      ],
+      "connection_id": "conn-github-comments",
+      "credential_id": "apikey:github",
+      "grants": [
+        {
+          "action_selectors": [
+            "issue_read"
+          ],
+          "authority_kind": "invoke",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        },
+        {
+          "action_selectors": [
+            "issue_read"
+          ],
+          "authority_kind": "poll",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        }
+      ],
+      "resource_filters": {}
+    },
+    {
+      "app_key": "github",
+      "ceiling_risk": "read",
+      "ceiling_selectors": [
+        "pull_request_read"
+      ],
+      "connection_id": "conn-github-pr-comments",
+      "credential_id": "apikey:github",
+      "grants": [
+        {
+          "action_selectors": [
+            "pull_request_read"
+          ],
+          "authority_kind": "invoke",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        },
+        {
+          "action_selectors": [
+            "pull_request_read"
+          ],
+          "authority_kind": "poll",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        }
+      ],
+      "resource_filters": {}
+    },
+    {
+      "app_key": "github",
+      "ceiling_risk": "read",
+      "ceiling_selectors": [
+        "list_pull_requests",
+        "pull_request_read"
+      ],
+      "connection_id": "conn-github-prs",
+      "credential_id": "apikey:github",
+      "grants": [
+        {
+          "action_selectors": [
+            "list_pull_requests"
+          ],
+          "authority_kind": "poll",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        }
+      ],
+      "resource_filters": {}
+    },
+    {
+      "app_key": "github",
+      "ceiling_risk": "read",
+      "ceiling_selectors": [
+        "get_latest_release"
+      ],
+      "connection_id": "conn-github-releases",
+      "credential_id": "apikey:github",
+      "grants": [
+        {
+          "action_selectors": [
+            "get_latest_release"
+          ],
+          "authority_kind": "poll",
+          "expires_at_ms": null,
+          "grantee": "direct",
+          "risk_ceiling": "read"
+        }
+      ],
+      "resource_filters": {}
+    }
+  ],
+  "version": 1
+}

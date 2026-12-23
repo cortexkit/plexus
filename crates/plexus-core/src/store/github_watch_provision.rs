@@ -56,7 +56,7 @@ pub struct ProvisionRefusal {
     pub message: String,
 }
 
-type Checked<T> = rusqlite::Result<Result<T, ProvisionRefusal>>;
+pub(super) type Checked<T> = rusqlite::Result<Result<T, ProvisionRefusal>>;
 
 fn problem(code: &'static str, id: &str, difference: &str) -> ProvisionRefusal {
     let id = crate::text::bounded_label(id, 80).unwrap_or_else(|| "connection".into());
@@ -354,7 +354,11 @@ fn difference(
     Ok(None)
 }
 
-fn check(conn: &Connection, plan: &GithubWatchPlan, now: i64) -> Checked<ProvisionCheck> {
+pub(super) fn check(
+    conn: &Connection,
+    plan: &GithubWatchPlan,
+    now: i64,
+) -> Checked<ProvisionCheck> {
     if plan.version != PLAN_VERSION {
         return Ok(Err(ProvisionRefusal {
             code: "github_watch_invalid_plan",
@@ -483,7 +487,7 @@ impl PlexusStore {
             }
             for (spec, status) in plan.connections.iter().zip(checked.connections) {
                 if status == ProvisionStatus::Create {
-                    create(conn, spec, now)?;
+                    create(conn, spec, now, |_| {})?;
                 }
             }
             Ok(Ok(()))
@@ -491,7 +495,14 @@ impl PlexusStore {
     }
 }
 
-fn create(conn: &Connection, spec: &WatchConnection, now: i64) -> rusqlite::Result<()> {
+/// Install one connection with the authority its plan names. `attribute`
+/// adjusts each audit row, which otherwise records an operator's command.
+pub(super) fn create(
+    conn: &Connection,
+    spec: &WatchConnection,
+    now: i64,
+    attribute: fn(&mut AuditRecord),
+) -> rusqlite::Result<()> {
     let id = &spec.connection_id;
     let binding = connections_store::encode_reference_binding(&spec.credential_id)
         .map_err(|_| rusqlite::Error::InvalidQuery)?;
@@ -521,7 +532,10 @@ fn create(conn: &Connection, spec: &WatchConnection, now: i64) -> rusqlite::Resu
         catalog_store::SeedMode::AddMissing,
     )?;
     let audit = |operation, risk| {
-        AuditRecord::ceremony(OWNER, Some(&spec.app_key), Some(id), operation, risk, None)
+        let mut audit =
+            AuditRecord::ceremony(OWNER, Some(&spec.app_key), Some(id), operation, risk, None);
+        attribute(&mut audit);
+        audit
     };
     append_audit_on_conn(
         conn,

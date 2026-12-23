@@ -13,7 +13,7 @@ use serde_json::json;
 use serde_json::Value;
 
 use crate::github_identity::PrefrontalRoutePeer;
-use crate::storage::PlexusStore;
+use crate::storage::{PlexusStore, WatchConsent};
 
 pub const RECONCILE_INTERVAL_MS: i64 = 3_600_000;
 pub const OWNERSHIP_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -193,7 +193,8 @@ fn reconcile_with_budget(
     resume_after: Option<&(String, String)>,
     elapsed: impl Fn() -> std::time::Duration,
 ) -> Result<OwnershipReport, StoreError> {
-    let watches = store.repository_watches()?;
+    let mut watches = store.repository_watches()?;
+    watches.extend(store.key_made_ci_watches()?);
     let mut report = OwnershipReport::default();
     let mut hand: BTreeSet<String> = watches
         .iter()
@@ -232,22 +233,35 @@ fn reconcile_with_budget(
             {
                 report.unconfirmed_hand.push(watch.id.clone());
             }
+            // Watches are shared between computers, and entorhinal answers
+            // only for the folders on this one. A label naming a project
+            // without a folder here was set on another computer, so it
+            // stays.
+            let unowned = matches!(
+                resolution,
+                RemoteResolution::None | RemoteResolution::Ambiguous
+            ) && watch.source.as_deref() == Some("entorhinal");
+            let folder = if unowned {
+                enumerated
+                    .get_or_insert_with(|| registry.enumerate())
+                    .as_ref()
+                    .zip(watch.project_id.as_deref())
+                    .map(|(reply, project)| project_folder(reply, project))
+            } else {
+                None
+            };
+            // Without a project, nothing is left that a watch made for the
+            // person's key rests on. Such a watch was made on this computer,
+            // so a project that is gone from the list altogether counts too.
+            if matches!(folder, Some(ProjectFolder::Here | ProjectFolder::Unlisted))
+                && store.end_key_made_watch(watch)?
+            {
+                report.changed += 1;
+                continue;
+            }
             let target = match &resolution {
                 RemoteResolution::Found(project) => Some(Some(project.as_str())),
-                // Watches are shared between computers, and entorhinal answers
-                // only for the folders on this one. A label naming a project
-                // without a folder here was set on another computer, so it
-                // stays.
-                RemoteResolution::None | RemoteResolution::Ambiguous
-                    if watch.source.as_deref() == Some("entorhinal")
-                        && enumerated
-                            .get_or_insert_with(|| registry.enumerate())
-                            .as_ref()
-                            .zip(watch.project_id.as_deref())
-                            .is_some_and(|(reply, project)| has_folder_here(reply, project)) =>
-                {
-                    Some(None)
-                }
+                _ if folder == Some(ProjectFolder::Here) => Some(None),
                 _ => None,
             };
             if let Some(target) = target {
@@ -274,12 +288,22 @@ fn reconcile_with_budget(
                 resume_order(&mut remotes, resume_after);
                 for ((owner, repo), projects) in remotes {
                     // A registered clone can own its origin without belonging
-                    // to an agent. Only an operator's local bot binding opts a
-                    // repository into automatic issue and PR watches.
-                    if !store.repository_is_bot_bound(&owner, &repo)? {
+                    // to an agent. An operator's local bot binding opts a
+                    // repository into automatic watches, and so does the
+                    // person's own GitHub key while its connections serve.
+                    let Some(consent) = store.automatic_watch_consent(
+                        &owner,
+                        &repo,
+                        &[
+                            "conn-github",
+                            "conn-github-prs",
+                            crate::poller::GITHUB_ACTIONS_CONNECTION,
+                        ],
+                    )?
+                    else {
                         report.unbound_owned_remotes.push(format!("{owner}/{repo}"));
                         continue;
-                    }
+                    };
                     // Two projects claiming the same remote must not mint competing
                     // watches. Confirm sole ownership with resolve_remote before
                     // creating anything from the enumeration snapshot.
@@ -292,8 +316,13 @@ fn reconcile_with_budget(
                         .unwrap_or_else(|| registry.resolve_remote(&owner, &repo));
                     match resolution {
                         RemoteResolution::Found(project) if projects.contains(&project) => {
-                            report.created +=
-                                store.create_repository_watches(&owner, &repo, &project, now_ms)?;
+                            report.created += store.create_repository_watches(
+                                &owner, &repo, &project, consent, now_ms,
+                            )?;
+                            if consent == WatchConsent::Key {
+                                report.created +=
+                                    store.create_key_ci_watch(&owner, &repo, &project, now_ms)?;
+                            }
                         }
                         RemoteResolution::Unavailable => {
                             report.unanswered = true;
@@ -357,13 +386,26 @@ fn reconcile_with_budget(
     Ok(report)
 }
 
-/// The registry lists the account's projects on every computer, but gives roots
-/// only for the folders on this one.
-fn has_folder_here(reply: &EnumerateReply, project: &str) -> bool {
-    reply
+/// Where a project's folder is, as far as this computer's registry shows. It
+/// also lists projects of other computers, but gives roots only for the folders
+/// on this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProjectFolder {
+    Here,
+    Elsewhere,
+    Unlisted,
+}
+
+fn project_folder(reply: &EnumerateReply, project: &str) -> ProjectFolder {
+    match reply
         .projects
         .iter()
-        .any(|listed| listed.project_id == project && !listed.roots.is_empty())
+        .find(|listed| listed.project_id == project)
+    {
+        Some(listed) if !listed.roots.is_empty() => ProjectFolder::Here,
+        Some(_) => ProjectFolder::Elsewhere,
+        None => ProjectFolder::Unlisted,
+    }
 }
 
 fn owned_repositories(

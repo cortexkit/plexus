@@ -365,6 +365,17 @@ fn json_type_name(value: &Value) -> &'static str {
     }
 }
 
+/// A watch `s` of a repository that GitHub doesn't show to the key. Two
+/// separate reads agree on it: the vendor answered the watch's own polls with a
+/// failure since the last success, and the repository's id was asked for and
+/// never learned. A fault at GitHub or on the way there counts for neither.
+const UNREADABLE_REPOSITORY: &str = "(s.consecutive_vendor_failures > 0
+    AND s.outside_github_watch = 0 AND json_valid(s.fixed_args)
+    AND EXISTS (SELECT 1 FROM connections c WHERE c.principal = s.principal
+        AND c.connection_id = s.connection_id AND c.app_key IN ('github','github_actions'))
+    AND EXISTS (SELECT 1 FROM github_repo_id_cache r WHERE r.repo_id IS NULL
+        AND r.repo = lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))))";
+
 impl PlexusStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn subscribe(
@@ -1171,13 +1182,17 @@ impl PlexusStore {
     /// Suspended subscriptions remain stored so their reason and cursor can be
     /// inspected or resumed, but they are not work waiting for the scheduler.
     /// The optional result makes an empty active set explicit: there is no maximum
-    /// cadence to invent when there is no work.
+    /// cadence to invent when there is no work. Watches of a repository the key
+    /// can't read are no such work either: their polls fail until the person
+    /// chooses the repository for the key, which says nothing about the scheduler.
     pub fn active_subscription_schedule(&self) -> Result<Option<(u64, u64)>, StoreError> {
         let (count, max_cadence_s): (i64, Option<i64>) = self.inner.with_read(|conn| {
             conn.query_row(
-                "SELECT COUNT(*), MAX(cadence_s)
-                   FROM trigger_subscriptions
-                  WHERE status = 'active'",
+                &format!(
+                    "SELECT COUNT(*), MAX(s.cadence_s)
+                       FROM trigger_subscriptions s
+                      WHERE s.status = 'active' AND NOT {UNREADABLE_REPOSITORY}"
+                ),
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
@@ -1192,6 +1207,20 @@ impl PlexusStore {
                 "active subscription schedule is inconsistent: {unexpected:?}"
             ))),
         }
+    }
+
+    /// Repositories with watches that GitHub refuses, in name order.
+    pub fn unreadable_repositories(&self) -> Result<Vec<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(&format!(
+                "SELECT DISTINCT lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))
+                 FROM trigger_subscriptions s
+                 WHERE (s.status='active' OR (s.status='suspended' AND s.suspended_reason=?1))
+                   AND {UNREADABLE_REPOSITORY} ORDER BY 1"
+            ))?
+            .query_map([CIRCUIT_BREAKER_SUSPENSION_REASON], |row| row.get(0))?
+            .collect()
+        })
     }
 
     pub fn list_subscriptions(

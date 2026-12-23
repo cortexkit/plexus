@@ -106,6 +106,13 @@ const TABLES: &[&str] = &[
     // Connections Plexus started by itself. Without these rows the new store
     // would take an unfinished one for the operator's own and never finish it.
     "built_in_connections",
+    // Which GitHub keys were handled, what became of the connections made for
+    // one, and which watches rest on the key. Without these rows the new store
+    // would take the connections for the operator's own and leave them behind
+    // when the key is removed.
+    "github_key_setups",
+    "github_key_connections",
+    "github_key_watches",
     // The answer cursor from when plexus read card answers from prefrontal.
     // Nothing reads or advances it now (Cingulate answers each held call
     // directly), but the table stays because migrations are additive, so an
@@ -618,6 +625,8 @@ fn identity(table: &str, row: &Record) -> String {
         }
         "web_search_limits" => vec!["backend"],
         "built_in_connections" => vec!["app_key"],
+        "github_key_setups" => vec!["credential_id", "incarnation"],
+        "github_key_connections" => vec!["connection_id"],
         "web_search_order" => vec![],
         "web_search_allowances" => vec!["provider"],
         "web_search_allowance_counts" => vec!["principal", "provider", "month_utc"],
@@ -739,6 +748,9 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
         // nothing themselves, so a dangling connection id is carried as is.
     } else if table == "built_in_connections" {
         // Written before the connection exists and kept after it is deleted.
+    } else if table == "github_key_connections" {
+        // Kept after the person deletes the connection, so that the key doesn't
+        // make it again.
     } else if table == "catalog_plugin_installs" {
         // Keep the installed pin even if the operator deleted its connection.
         // Replaying the same pin must not recreate a deleted connection.

@@ -115,13 +115,61 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn repository_is_bot_bound(
+    /// Why `owner/repo` may be watched on any of `connections` without anyone
+    /// asking for it, or `None` when it may not.
+    pub(crate) fn automatic_watch_consent(
         &self,
         owner: &str,
         repo: &str,
-    ) -> Result<bool, StoreError> {
+        connections: &[&str],
+    ) -> Result<Option<WatchConsent>, StoreError> {
         self.inner
-            .with_read(|conn| bot_bound_on_conn(conn, owner, repo))
+            .with_read(|conn| watch_consent_on_conn(conn, owner, repo, connections))
+    }
+
+    /// CI watches made for the key, which can exist without an issue watch when
+    /// the person removed the issue connection.
+    pub(crate) fn key_made_ci_watches(&self) -> Result<Vec<RepositoryWatch>, StoreError> {
+        let ids: BTreeSet<String> = self.inner.with_read(|conn| {
+            conn.prepare("SELECT subscription_id FROM github_key_watches")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })?;
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut watches = self.ci_repository_watches()?;
+        watches.retain(|watch| ids.contains(&watch.id));
+        Ok(watches)
+    }
+
+    /// End a watch that rests on the key alone, once no project owns its
+    /// repository. Other watches, and a repository that has a bot by now, are
+    /// left to the ordinary label update.
+    pub(crate) fn end_key_made_watch(&self, watch: &RepositoryWatch) -> Result<bool, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            if bot_bound_on_conn(conn, &watch.owner, &watch.repo)? {
+                return Ok(false);
+            }
+            let ended = conn.execute(
+                "UPDATE trigger_subscriptions SET status='retired', generation=generation+1
+                 WHERE principal=?1 AND subscription_id=?2 AND status<>'retired'
+                   AND project_id IS ?3 AND project_source IS ?4
+                   AND EXISTS (SELECT 1 FROM github_key_watches k WHERE k.subscription_id=?2)",
+                rusqlite::params![watch.principal, watch.id, watch.project_id, watch.source],
+            )?;
+            if ended != 0 {
+                ownership_audit(
+                    conn,
+                    &watch.principal,
+                    &watch.id,
+                    "retire",
+                    &serde_json::json!({"reason":"repository_unowned","oldProject":watch.project_id})
+                        .to_string(),
+                )?;
+            }
+            Ok(ended != 0)
+        })
     }
 
     pub(crate) fn repository_watches(&self) -> Result<Vec<RepositoryWatch>, StoreError> {
@@ -206,6 +254,46 @@ impl PlexusStore {
         })
     }
 
+    /// Watch the CI of a repository that a project owns, on the key alone. The
+    /// number of watches made; zero while CI can't be watched.
+    pub(crate) fn create_key_ci_watch(
+        &self,
+        owner: &str,
+        repo: &str,
+        project: &str,
+        now: i64,
+    ) -> Result<usize, StoreError> {
+        let plan = self.prepare_subscription(
+            "direct",
+            GITHUB_ACTIONS_CONNECTION,
+            "list_workflow_runs",
+            300,
+            &serde_json::json!({}),
+            &serde_json::json!({"owner":owner,"repo":repo}),
+            true,
+        )?;
+        let Ok(plan) = plan else { return Ok(0) };
+        if plan.cursor_kind != "ci_runs" {
+            return Ok(0);
+        }
+        self.inner.with_conn_fenced(|conn| {
+            atomic(conn, || {
+                if watch_consent_on_conn(conn, owner, repo, &[GITHUB_ACTIONS_CONNECTION])?
+                    != Some(WatchConsent::Key)
+                    || ci_watch_exists(conn, owner, repo)?
+                {
+                    return Ok(0);
+                }
+                let stamp = (Some(project.to_owned()), Some("entorhinal".to_owned()));
+                let created = insert_ci_watch(conn, (owner, repo), stamp, &plan, now)?;
+                if created == Some(1) {
+                    remember_key_watch(conn, &plan.subscription_id)?;
+                }
+                Ok(created.unwrap_or(0))
+            })
+        })
+    }
+
     pub(crate) fn reconcile_ci_cadence(&self) -> Result<usize, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             atomic(conn, || {
@@ -268,11 +356,16 @@ impl PlexusStore {
         })
     }
 
+    /// Create the missing issue and pull-request watches of a repository that
+    /// `project` owns. For a bound bot both are made together or neither; on the
+    /// person's key alone, each is made that its connections can serve, because
+    /// the person may have removed some of them.
     pub(crate) fn create_repository_watches(
         &self,
         owner: &str,
         repo: &str,
         project: &str,
+        consent: WatchConsent,
         now: i64,
     ) -> Result<usize, StoreError> {
         let existing = self.repository_watches()?;
@@ -321,23 +414,45 @@ impl PlexusStore {
             // Validate both issue/PR polls and their comment-read connections,
             // even if only one watch is missing. A broken prerequisite must not
             // create a partial pair or prevent identifying who changed an item.
-            let ready = self
-                .connection("direct", actor_connection)?
-                .is_some_and(|c| c.status == "active")
-                && self
-                    .catalog_action("direct", actor_connection, actor_action)?
-                    .is_some_and(|a| a.status == "active" && a.risk == "read")
-                && self
-                    .matching_grant(
-                        "direct",
-                        actor_connection,
-                        "direct",
-                        actor_action,
-                        crate::governance::AUTHORITY_POLL,
-                        now,
-                        None,
-                    )?
-                    .is_some_and(|g| g.authorizes(actor_action, now));
+            // On the key alone a connection that the person removed is no broken
+            // prerequisite, but one that discovery hasn't finished is: a watch
+            // made on it would be suspended when the real schema arrives.
+            let mut reads_actor = true;
+            if consent == WatchConsent::Key {
+                if !missing {
+                    continue;
+                }
+                let state = self.inner.with_read(|conn| {
+                    Ok((
+                        key_poll_ready(conn, connection, action)?,
+                        github_key_auto::serves(conn, actor_connection)?,
+                        key_poll_ready(conn, actor_connection, actor_action)?,
+                    ))
+                })?;
+                match state {
+                    (true, true, true) => {}
+                    (true, false, _) => reads_actor = false,
+                    _ => continue,
+                }
+            }
+            let ready = !reads_actor
+                || self
+                    .connection("direct", actor_connection)?
+                    .is_some_and(|c| c.status == "active")
+                    && self
+                        .catalog_action("direct", actor_connection, actor_action)?
+                        .is_some_and(|a| a.status == "active" && a.risk == "read")
+                    && self
+                        .matching_grant(
+                            "direct",
+                            actor_connection,
+                            "direct",
+                            actor_action,
+                            crate::governance::AUTHORITY_POLL,
+                            now,
+                            None,
+                        )?
+                        .is_some_and(|g| g.authorizes(actor_action, now));
             let plan =
                 self.prepare_subscription("direct", connection, action, 300, &seed, &args, true)?;
             let Ok(mut plan) = plan else {
@@ -350,6 +465,9 @@ impl PlexusStore {
                     refusal = ?plan,
                     "automatic watches skipped: preparing the subscription was refused"
                 );
+                if consent == WatchConsent::Key {
+                    continue;
+                }
                 return Ok(0);
             };
             if !ready
@@ -364,9 +482,12 @@ impl PlexusStore {
                     repository = %repo,
                     "automatic watches skipped: inactive/missing actor source or unexpected poll shape"
                 );
+                if consent == WatchConsent::Key {
+                    continue;
+                }
                 return Ok(0);
             }
-            plan.actor_source = Some(ActorSource {
+            plan.actor_source = reads_actor.then(|| ActorSource {
                 connection_id: actor_connection.into(),
                 action: actor_action.into(),
                 methods,
@@ -377,13 +498,16 @@ impl PlexusStore {
         }
         self.inner.with_conn_fenced(|conn| {
             atomic(conn, || {
-                // An operator can unbind while the pair is being validated.
-                // Recheck the local opt-in in the same transaction as insertion.
-                if !bot_bound_on_conn(conn, owner, repo)? {
-                    return Ok(0);
-                }
+                // An operator can unbind, and the person can remove the key or a
+                // connection, while the watches are being validated. Recheck the
+                // same consent in the same transaction as each insertion.
                 let mut created = 0;
                 for plan in &plans {
+                    let Some(consent) =
+                        watch_consent_on_conn(conn, owner, repo, &[&plan.connection_id])?
+                    else {
+                        continue;
+                    };
                     // Recheck in the insertion transaction so a concurrent pass cannot
                     // duplicate an active or operationally suspended watch.
                     let exists: bool = conn.query_row(
@@ -415,9 +539,14 @@ impl PlexusStore {
                             plan.schema_hash,
                             now,
                             project,
-                            serde_json::to_string(&plan.actor_source).unwrap()
+                            plan.actor_source
+                                .as_ref()
+                                .map(|source| serde_json::to_string(source).unwrap())
                         ],
                     )?;
+                    if consent == WatchConsent::Key {
+                        remember_key_watch(conn, &plan.subscription_id)?;
+                    }
                     ownership_audit(
                         conn,
                         "direct",
@@ -443,17 +572,7 @@ fn insert_ci_repository_watch(
 ) -> rusqlite::Result<Option<usize>> {
     // Existence and the issue stamp are read in the insertion transaction: a
     // second reconcile cannot race a prepared plan into a duplicate CI watch.
-    let exists: bool = conn.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions s JOIN connections c
-         ON c.principal=s.principal AND c.connection_id=s.connection_id
-         WHERE {WATCH_EXISTS_SQL} AND c.app_key='github_actions' AND s.action='list_workflow_runs'
-          AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1 || '/' || ?2))"
-        ),
-        rusqlite::params![issue.owner, issue.repo],
-        |row| row.get(0),
-    )?;
-    if exists {
+    if ci_watch_exists(conn, &issue.owner, &issue.repo)? {
         return Ok(Some(0));
     }
     let stamp = conn
@@ -475,9 +594,34 @@ fn insert_ci_repository_watch(
             },
         )
         .optional()?;
-    let Some((project, source)) = stamp else {
+    let Some(stamp) = stamp else {
         return Ok(Some(0));
     };
+    insert_ci_watch(conn, (&issue.owner, &issue.repo), stamp, plan, now)
+}
+
+fn ci_watch_exists(conn: &rusqlite::Connection, owner: &str, repo: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions s JOIN connections c
+         ON c.principal=s.principal AND c.connection_id=s.connection_id
+         WHERE {WATCH_EXISTS_SQL} AND c.app_key='github_actions' AND s.action='list_workflow_runs'
+          AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1 || '/' || ?2))"
+        ),
+        [owner, repo],
+        |row| row.get(0),
+    )
+}
+
+/// `None` when CI can't be polled now; see [`ci_action_hashes`]. `stamp` is the
+/// watch's project and who set it.
+fn insert_ci_watch(
+    conn: &rusqlite::Connection,
+    (owner, repo): (&str, &str),
+    (project, source): (Option<String>, Option<String>),
+    plan: &TriggerSubscription,
+    now: i64,
+) -> rusqlite::Result<Option<usize>> {
     let Some(hashes) = ci_action_hashes(conn, now_ms())? else {
         return Ok(None);
     };
@@ -498,7 +642,7 @@ fn insert_ci_repository_watch(
             plan.schema_hash, now, project, source, GITHUB_ACTIONS_CONNECTION],
     )?;
     ownership_audit(conn, "direct", &plan.subscription_id, "subscribe",
-        &serde_json::json!({"owner":issue.owner,"repo":issue.repo,"project":project,"source":source,
+        &serde_json::json!({"owner":owner,"repo":repo,"project":project,"source":source,
             "connection":GITHUB_ACTIONS_CONNECTION,"action":"list_workflow_runs"}).to_string())?;
     Ok(Some(1))
 }
@@ -579,6 +723,57 @@ fn ownership_audit(
         (ts,principal,actor,acting_principal,action,decision,reason_code,gate,args_redaction_summary,outcome)
         VALUES (?1,?2,'plexus',?2,?3,'allow','repository_ownership','entorhinal_reconcile',?4,'recorded')",
         rusqlite::params![now_ms(), principal, action, format!("subscription {id}: {detail}")])?;
+    Ok(())
+}
+
+/// Why a repository that a project owns is watched although nobody asked for
+/// the watch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WatchConsent {
+    /// An operator bound a Fonso's bot to the repository.
+    Bot,
+    /// The person stored their own GitHub key, chose on GitHub's form which
+    /// repositories it reads, and put a folder with this `origin` into a
+    /// project. A clone of someone else's public repository is watched too:
+    /// people work on projects they don't own, and nobody hears of its events
+    /// until a Fonso starts an automation for it.
+    Key,
+}
+
+/// The one rule for automatic watches. The ownership pass asks it to choose
+/// repositories, and every insertion asks it again in its own transaction for
+/// the connection it uses.
+fn watch_consent_on_conn(
+    conn: &rusqlite::Connection,
+    owner: &str,
+    repo: &str,
+    connections: &[&str],
+) -> rusqlite::Result<Option<WatchConsent>> {
+    if bot_bound_on_conn(conn, owner, repo)? {
+        return Ok(Some(WatchConsent::Bot));
+    }
+    for connection in connections {
+        if github_key_auto::serves(conn, connection)? {
+            return Ok(Some(WatchConsent::Key));
+        }
+    }
+    Ok(None)
+}
+
+fn key_poll_ready(
+    conn: &rusqlite::Connection,
+    connection: &str,
+    action: &str,
+) -> rusqlite::Result<bool> {
+    Ok(github_key_auto::serves(conn, connection)?
+        && built_in_connections::action_pinned(conn, connection, action)?)
+}
+
+fn remember_key_watch(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO github_key_watches(subscription_id) VALUES (?1) ON CONFLICT DO NOTHING",
+        [id],
+    )?;
     Ok(())
 }
 
@@ -1499,7 +1694,7 @@ mod tests {
             .commit_relay_event("github", "stream", &webhook(2, 202))
             .unwrap();
         store
-            .create_repository_watches("owner", "repo", "P", 3000)
+            .create_repository_watches("owner", "repo", "P", WatchConsent::Bot, 3000)
             .unwrap();
         assert_eq!(
             store.retire_replaced_repository_watches().unwrap(),

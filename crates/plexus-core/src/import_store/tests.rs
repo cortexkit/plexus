@@ -696,6 +696,37 @@ fn a_started_built_in_connection_survives_store_cutover() {
     );
 }
 
+/// Without these rows the new store would take the connections made for the
+/// person's GitHub key for the operator's own, and make one again that the
+/// person deleted.
+#[test]
+fn github_key_records_survive_store_cutover() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    source
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(
+                "INSERT INTO github_key_setups VALUES ('apikey:github','inc',2,'connected',3,4);
+                 INSERT INTO github_key_connections VALUES ('conn-github','person_removed',5);
+                 INSERT INTO github_key_watches VALUES ('subscription_1');",
+            )
+        })
+        .unwrap();
+    drop(source);
+    f.import();
+    let new = f.destination();
+    assert_eq!(
+        scalar::<String>(
+            &new,
+            "SELECT s.incarnation || s.record_version || s.outcome || s.key_gone_at_ms
+                 || c.connection_id || c.state || w.subscription_id
+             FROM github_key_setups s, github_key_connections c, github_key_watches w"
+        ),
+        "inc2connected4conn-githubperson_removedsubscription_1"
+    );
+}
+
 #[test]
 fn github_bot_package_decision_survives_store_cutover() {
     let f = Fixture::new();
@@ -1256,6 +1287,9 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "event_outbox_counters"
             | "web_search_auto_connections"
             | "built_in_connections"
+            | "github_key_setups"
+            | "github_key_connections"
+            | "github_key_watches"
             | "catalog_plugin_installs"
             | "catalog_plugin_pick_offers"
             | "catalog_plugin_retired_tool_names"

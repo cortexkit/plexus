@@ -57,6 +57,9 @@ pub(super) fn bot_connection_on_conn(
 /// - `built_in_connections`: the record that Plexus started this connection by
 ///   itself. With the deletion's audit row it says that an unfinished one was
 ///   removed on purpose, so it isn't made again.
+/// - `github_key_connections`: the record that the person's GitHub key made
+///   this connection. A deletion is noted there as the person's, so that the
+///   key never makes the connection again.
 ///
 /// The schema test `every_connection_keyed_table_is_deleted_or_deliberately_kept`
 /// fails when a table gains a `connection_id` column without being listed
@@ -678,9 +681,12 @@ impl PlexusStore {
     /// assuming it is impossible. `pending` is completed by `connect`, so its
     /// inverse exists under a different name.
     ///
-    /// The plugin install reconciler handles `auth_required` only for the
-    /// connections it owns and only with a verified vault listing. Ordinary
-    /// health recovery never changes that status or `disabled`.
+    /// The plugin install reconciler and the GitHub key setup
+    /// (`github_key_auto`) handle `auth_required`, each only for the
+    /// connections it owns and only with a verified vault listing. The GitHub
+    /// key setup also brings back a connection that it revoked itself when the
+    /// key was removed, never one that a person revoked. Ordinary health
+    /// recovery never changes `auth_required` or `disabled`.
     pub fn clear_connection_degraded(
         &self,
         principal: &str,
@@ -715,6 +721,9 @@ impl PlexusStore {
                  WHERE principal = ?4 AND connection_id = ?5 AND status <> 'revoked'",
                 rusqlite::params![status, health, now, principal, connection_id],
             )?;
+            if changed != 0 && status == "disabled" {
+                self.note_github_key_removal(conn, principal, connection_id, now)?;
+            }
             Ok(changed != 0)
         })
     }
@@ -730,7 +739,9 @@ impl PlexusStore {
     ) -> Result<bool, StoreError> {
         let now = now_ms();
         self.inner.with_overview_write(|conn| {
-            revoke_connection_on_conn(conn, principal, connection_id, now)
+            let revoked = revoke_connection_on_conn(conn, principal, connection_id, now)?;
+            self.note_github_key_removal(conn, principal, connection_id, now)?;
+            Ok(revoked)
         })
     }
 
@@ -760,13 +771,13 @@ impl PlexusStore {
             if frozen_connection(conn, owner, connection_id)? {
                 return Ok(ConnectionAdminRevokeOutcome::AgentMoving);
             }
-            Ok(
-                if revoke_connection_on_conn(conn, owner, connection_id, now)? {
-                    ConnectionAdminRevokeOutcome::Revoked
-                } else {
-                    ConnectionAdminRevokeOutcome::ConnectionNotFound
-                },
-            )
+            let revoked = revoke_connection_on_conn(conn, owner, connection_id, now)?;
+            self.note_github_key_removal(conn, owner, connection_id, now)?;
+            Ok(if revoked {
+                ConnectionAdminRevokeOutcome::Revoked
+            } else {
+                ConnectionAdminRevokeOutcome::ConnectionNotFound
+            })
         })
     }
 
@@ -843,6 +854,7 @@ impl PlexusStore {
             return Ok(DeleteConnectionOutcome::HasLiveGrants { count: live_grants });
         }
         if apply {
+            self.note_github_key_removal(conn, principal, connection_id, now)?;
             self.delete_federated_connection_on_conn(conn, principal, connection_id, now)?;
             event_outbox::count_dropped(
                 conn,
