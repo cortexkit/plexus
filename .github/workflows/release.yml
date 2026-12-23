@@ -16,7 +16,7 @@ concurrency:
 
 env:
   # Set to the oldest public core that accepts Plexus's registration.
-  PLEXUS_REQUIRES_CORE: '0.25.12'
+  PLEXUS_REQUIRES_CORE: '0.25.19'
   # A tag publishes only a commit whose native Windows tests passed in CI (see
   # the verify job), so the Windows builds don't run them again.
   PLEXUS_PUBLISH_WINDOWS: 'true'
