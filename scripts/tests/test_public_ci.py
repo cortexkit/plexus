@@ -69,7 +69,7 @@ class PublicCiTests(unittest.TestCase):
         expected = [
             {"target": target, "runner": runner, "shard": shard, "timeout_minutes": timeout}
             for target, runner in (("windows-x64", "windows-latest"), ("windows-arm64", "windows-11-arm"))
-            for shard, timeout in (("core-lib", "60"), ("module-lib", "85"), ("workspace-rest", "45"))
+            for shard, timeout in (("core-lib", "60"), ("module-lib", "55"), ("workspace-rest", "45"))
         ]
         self.assertCountEqual(job["strategy"]["matrix"]["include"], expected)
         self.assertEqual(job["strategy"]["fail-fast"], "false")
