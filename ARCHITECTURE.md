@@ -116,8 +116,13 @@ grant for the caller, and are further restricted to a Fonso-stamped Basal
 flow's own Fonso or the audience of a workspace flow without one. Global flows
 without a Fonso and ordinary module callers retain their grant-based reach. `generation`
 is the global `github_repo_binding_generation`, not a generation of the filtered
-view. It moves when a binding changes and when a bot is enabled or disabled, so
-Basal can cache by it and re-read when it moves. This store-only read writes
+view. It moves when a binding changes, when a bot is enabled or disabled, and when a
+module's invoke grant on a bot is given, removed or gets another end date, so
+Basal can cache by it and re-read when it moves. For AFT only, this read and
+`bindings.read_for_agent` also carry `unusable`: the repositories of enabled
+bots that AFT has no live grant on. For a repository without a bot its `gh`
+filter lets a Fonso use the person's own sign-in, so a bot that lost its grant
+must not look like no bot at all. This store-only read writes
 one `github.bindings.list` audit row, makes no GitHub request, charges no read
 budget and needs no role. Tool catalogs require a flat
 input schema, so only `action` is schema-required. Runtime validation still

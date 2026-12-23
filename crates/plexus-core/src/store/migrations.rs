@@ -1908,6 +1908,36 @@ BEGIN
 END;
 ",
     },
+    // The bindings list also says which bots its reader may not use, so a
+    // module's permission for a bot changes it, too. The actions a permission
+    // covers don't: a refused action is answered when it is tried.
+    Migration {
+        version: 103,
+        statements: "
+CREATE TRIGGER github_bot_permission_given AFTER INSERT ON grants
+WHEN NEW.agent_id IS NULL AND NEW.authority_kind = 'invoke' AND EXISTS (
+    SELECT 1 FROM github_app_handle h
+    WHERE h.connection_principal = NEW.principal AND h.connection_id = NEW.connection_id)
+BEGIN
+    UPDATE github_repo_binding_generation SET generation = generation + 1 WHERE singleton = 1;
+END;
+CREATE TRIGGER github_bot_permission_taken AFTER DELETE ON grants
+WHEN OLD.agent_id IS NULL AND OLD.authority_kind = 'invoke' AND EXISTS (
+    SELECT 1 FROM github_app_handle h
+    WHERE h.connection_principal = OLD.principal AND h.connection_id = OLD.connection_id)
+BEGIN
+    UPDATE github_repo_binding_generation SET generation = generation + 1 WHERE singleton = 1;
+END;
+CREATE TRIGGER github_bot_permission_end AFTER UPDATE OF expires_at ON grants
+WHEN NEW.expires_at IS NOT OLD.expires_at
+    AND NEW.agent_id IS NULL AND NEW.authority_kind = 'invoke' AND EXISTS (
+    SELECT 1 FROM github_app_handle h
+    WHERE h.connection_principal = NEW.principal AND h.connection_id = NEW.connection_id)
+BEGIN
+    UPDATE github_repo_binding_generation SET generation = generation + 1 WHERE singleton = 1;
+END;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

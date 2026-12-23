@@ -565,7 +565,7 @@ fn bindings_read_for_agent_selects_only_permitted_agent_rows() {
         json!({"repo_binding_generation":generation,"bindings":[
             {"repository":"org/aaa","app_handle_id":"app-two","agent_id":"agent-two"},
             {"repository":"org/repo0","app_handle_id":"app-two","agent_id":"agent-two"}
-        ]})
+        ],"unusable":[]})
     );
     for (connection, expires_at) in [
         ("github-handle-app-one", None),
@@ -584,6 +584,7 @@ fn bindings_read_for_agent_selects_only_permitted_agent_rows() {
             })
             .unwrap();
     }
+    let generation = store.github_repo_binding_generation().unwrap();
     assert_eq!(
         control::bindings_read_for_agent(&store, "reserved:reader", "agent-one").unwrap(),
         json!({"repo_binding_generation":generation,"bindings":[
@@ -593,7 +594,6 @@ fn bindings_read_for_agent_selects_only_permitted_agent_rows() {
     for (caller, agent) in [
         ("reserved:reader", "agent-two"),
         ("reserved:other", "agent-one"),
-        (plexus_core::github::AFT_PRINCIPAL, "agent-without-bindings"),
     ] {
         assert_eq!(
             control::bindings_read_for_agent(&store, caller, agent).unwrap(),

@@ -68,7 +68,12 @@ fn fixture() -> (
             })
             .unwrap();
     }
-    assert_eq!(store.github_repo_binding_generation().unwrap(), 3);
+    // Bindings and permissions moved it past the generation that the recorded
+    // replies have.
+    rusqlite::Connection::open(scratch.path())
+        .unwrap()
+        .execute("UPDATE github_repo_binding_generation SET generation=3", [])
+        .unwrap();
     (state, store, transport, scratch)
 }
 

@@ -2909,15 +2909,31 @@ impl PlexusStore {
         };
         self.inner.with_read(|conn| {
             let generation: i64 = conn.query_row("SELECT generation FROM github_repo_binding_generation WHERE singleton=1",[],|row| row.get(0))?;
+            let permission = "EXISTS(SELECT 1 FROM grants g WHERE g.principal=h.connection_principal
+                    AND g.connection_id=h.connection_id AND g.grantee_principal=?2 AND g.agent_id IS NULL
+                    AND g.authority_kind='invoke' AND (g.expires_at IS NULL OR g.expires_at>?3))";
             let mut query = conn.prepare(&format!("SELECT b.repository,h.app_handle_id,h.agent_id FROM github_repo_binding b
                 JOIN github_app_handle h ON h.app_handle_id=b.app_handle_id
-                WHERE {column}=?1 AND EXISTS(SELECT 1 FROM grants g WHERE g.principal=h.connection_principal
-                    AND g.connection_id=h.connection_id AND g.grantee_principal=?2 AND g.agent_id IS NULL
-                    AND g.authority_kind='invoke' AND (g.expires_at IS NULL OR g.expires_at>?3)) ORDER BY b.repository"))?;
-            let bindings = query.query_map(params![value,caller,now_ms()], |row| Ok(serde_json::json!({
+                WHERE {column}=?1 AND {permission} ORDER BY b.repository"))?;
+            let now = now_ms();
+            let bindings = query.query_map(params![value,caller,now], |row| Ok(serde_json::json!({
                 "repository":row.get::<_,String>(0)?,"app_handle_id":row.get::<_,String>(1)?,"agent_id":row.get::<_,String>(2)?
             })))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(serde_json::json!({"repo_binding_generation":generation,"bindings":bindings}))
+            let mut reply = serde_json::json!({"repo_binding_generation":generation,"bindings":bindings});
+            // For a repository without a bot, AFT's `gh` filter lets the agent
+            // use the person's own sign-in. It must not take a bot that lost
+            // its permission for that and post under the person's name.
+            if caller == crate::github::AFT_PRINCIPAL
+                && !matches!(selector, GithubBindingSelector::Connection(_))
+            {
+                let mut query = conn.prepare(&format!("SELECT b.repository,h.agent_id FROM github_repo_binding b
+                    JOIN github_app_handle h ON h.app_handle_id=b.app_handle_id
+                    WHERE {column}=?1 AND h.status='enabled' AND NOT {permission} ORDER BY b.repository"))?;
+                reply["unusable"] = query.query_map(params![value,caller,now], |row| Ok(serde_json::json!({
+                    "repository":row.get::<_,String>(0)?,"agent_id":row.get::<_,String>(1)?,"reason":"no_permission"
+                })))?.collect::<rusqlite::Result<_>>()?;
+            }
+            Ok(reply)
         })
     }
 

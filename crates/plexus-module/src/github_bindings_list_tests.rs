@@ -53,7 +53,12 @@ fn fixture() -> (
                 .unwrap();
         }
     }
-    assert_eq!(store.github_repo_binding_generation().unwrap(), 6);
+    // Bindings, bots and permissions moved it past the generation that the
+    // recorded example has.
+    rusqlite::Connection::open(scratch.path())
+        .unwrap()
+        .execute("UPDATE github_repo_binding_generation SET generation=6", [])
+        .unwrap();
     (state, store, transport, scratch)
 }
 
@@ -260,4 +265,105 @@ async fn example_replays_exact_request_and_reply_bytes() {
     assert_eq!(reply.body.as_slice(), expected.as_slice());
     assert!(transport.requests().is_empty());
     assert_audit(&scratch, None, "allowed");
+}
+
+/// AFT lets an agent use the person's own sign-in where no bot is bound. A bot
+/// that lost AFT's permission must therefore be named, not left out.
+#[tokio::test]
+async fn bots_without_a_permission_are_named_for_aft() {
+    let regenerate = std::env::var_os("PLEXUS_REGENERATE_GITHUB_BINDINGS_UNUSABLE").is_some();
+    let check = |name: &str, reply: &Value| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/github-bindings-unusable-v1")
+            .join(format!("{name}.reply.json"));
+        let rendered = format!("{}\n", serde_json::to_string_pretty(reply).unwrap());
+        if regenerate {
+            std::fs::write(&path, &rendered).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), rendered, "{name}");
+    };
+    let (state, store, transport, scratch) = fixture();
+    // The bots of retired Fonsos: neither list may name them.
+    rusqlite::Connection::open(scratch.path())
+        .unwrap()
+        .execute(
+            "UPDATE github_app_handle SET status='disabled'
+             WHERE app_handle_id IN ('app-missing','app-expired')",
+            [],
+        )
+        .unwrap();
+    let list = || async {
+        call(
+            &state,
+            "aft",
+            None,
+            json!({"action":"github.bindings.list"}),
+        )
+        .await
+    };
+    let of_agent = |agent: &str| {
+        let agent = agent.to_owned();
+        let state = &state;
+        async move {
+            let mut reply = crate::test_support::send_tool_call(
+                state,
+                Principal::Reserved {
+                    module_id: "aft".into(),
+                },
+                None,
+                None,
+                manifest::GITHUB_TOOL,
+                json!({"op":"bindings.read_for_agent","agent_id":agent}),
+            )
+            .await;
+            // The MCP copies repeat the result; the samples show it once.
+            json!({"result": reply["result"].take()})
+        }
+    };
+    let before = list().await;
+    check("list-before", &before);
+    check("agent-before", &of_agent("agent-y").await);
+    assert_eq!(before["result"]["unusable"], json!([]));
+
+    // The import gives AFT its permission for every bot.
+    let grants: Vec<String> = rusqlite::Connection::open(scratch.path())
+        .unwrap()
+        .prepare(
+            "SELECT grant_id FROM grants WHERE connection_id='github-handle-app-y'
+             AND grantee_principal=?1 AND agent_id IS NULL",
+        )
+        .unwrap()
+        .query_map([plexus_core::github::AFT_PRINCIPAL], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!grants.is_empty());
+    for grant in grants {
+        assert!(store.revoke_grant("direct", &grant).unwrap());
+    }
+    let after = list().await;
+    check("list-after", &after);
+    check("agent-after", &of_agent("agent-y").await);
+    check("other-agent-after", &of_agent("agent-x").await);
+    assert_eq!(
+        after["result"]["unusable"],
+        json!([
+            {"repository":"o/a","agent_id":"agent-y","reason":"no_permission"},
+            {"repository":"o/z","agent_id":"agent-y","reason":"no_permission"}
+        ])
+    );
+    assert!(
+        after["result"]["generation"].as_i64() > before["result"]["generation"].as_i64(),
+        "a reader that keeps the list has to notice"
+    );
+
+    let reader = call(
+        &state,
+        "bindings-reader",
+        None,
+        json!({"action":"github.bindings.list"}),
+    )
+    .await;
+    assert!(reader["result"].get("unusable").is_none(), "{reader}");
+    assert!(transport.requests().is_empty());
 }

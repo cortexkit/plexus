@@ -60,7 +60,11 @@ fn reply_with_agent(
             }
             bindings.push(binding);
         }
-        json!({"result":{"generation":generation,"bindings":bindings}})
+        let mut reply = json!({"result":{"generation":generation,"bindings":bindings}});
+        if let Some(unusable) = result.get_mut("unusable") {
+            reply["result"]["unusable"] = unusable.take();
+        }
+        reply
     })();
     let mut response = result;
     if let Err(error) = state.store().audit_github_control(
