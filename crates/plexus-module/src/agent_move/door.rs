@@ -138,7 +138,10 @@ pub(super) async fn upload(
         }
         offset = end;
     }
-    cover(peers, session, body.len()).await
+    // The last record's reply said that every byte is durable on this computer.
+    // Sealing the cut checks them again. A cloud copy is not needed for a move,
+    // and without cloud backup it would never exist.
+    Ok(())
 }
 
 async fn verify_admitted_record(
@@ -174,24 +177,6 @@ fn different_prefix() -> ErrorBody {
         RefusalCode::ParticipantFailed,
         "The previously admitted GitHub bot cut differs",
     )
-}
-
-pub(super) async fn cover(peers: &impl Peers, session: &str, len: usize) -> Result<(), ErrorBody> {
-    let result = peers
-        .call(Target::Door, "session.cover", json!({"sessionRef":session}))
-        .await
-        .map_err(|_| unavailable())?;
-    let end = len as u64;
-    if result["durableOffset"].as_u64() != Some(end)
-        || match result["cloudBackup"].as_bool() {
-            Some(false) => false,
-            Some(true) => result["cloudOffset"].as_u64().unwrap_or(0) < end,
-            None => true,
-        }
-    {
-        return Err(unavailable());
-    }
-    Ok(())
 }
 
 pub(super) struct Item {

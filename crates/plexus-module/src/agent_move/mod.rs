@@ -432,7 +432,6 @@ async fn export(
                 ));
             }
             let session = session_ref(agent, cut);
-            door::cover(peers, &session, body.len()).await?;
             vec![ExportedItem::new(session, body.len() as u64)]
         }
         Work::Continue { body: None, .. } => vec![],

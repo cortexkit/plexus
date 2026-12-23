@@ -71,9 +71,6 @@ impl Peers for PeersFixture {
                         already.extend(body);
                         Ok(json!({"durableOffset":already.len()}))
                     }
-                    "session.cover" => Ok(
-                        json!({"durableOffset":streams[session].len(),"cloudBackup":true,"cloudOffset":streams[session].len()}),
-                    ),
                     "session.read" => {
                         let cut = params["cutId"].as_str();
                         if let Some(cut) = cut {
