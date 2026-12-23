@@ -807,6 +807,40 @@ async fn discovery_failure_keeps_connection_inert_then_next_notice_completes_it(
     assert!(reconciler.retries.is_empty());
 }
 
+/// Refuses the scoped list until `allowed`.
+struct RefusingVault {
+    allowed: std::sync::atomic::AtomicBool,
+}
+
+impl CkcredRoutePeer for RefusingVault {
+    fn call(&self, _method: &str, _params: Value) -> Result<Value, CkcredRouteError> {
+        if self.allowed.load(Ordering::SeqCst) {
+            Ok(only("exa"))
+        } else {
+            Err(CkcredRouteError::OutcomeUnknown)
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_list_is_asked_again_without_a_notice_or_a_restart() {
+    let state = fixture(false);
+    let vault = RefusingVault {
+        allowed: false.into(),
+    };
+    let mut reconciler = Reconciler::default();
+    reconciler.list_and_reconcile(&state, &vault, 0, true);
+    assert!(!reconciler.due(59_999));
+    assert!(reconciler.due(60_000));
+    reconciler.list_and_reconcile(&state, &vault, 60_000, false);
+    assert!(!reconciler.due(179_999));
+    assert!(reconciler.due(180_000));
+    vault.allowed.store(true, Ordering::SeqCst);
+    reconciler.list_and_reconcile(&state, &vault, 180_000, false);
+    assert_eq!(connections(state.store(), "exa_rest")[0].status, "active");
+    assert!(!reconciler.due(i64::MAX));
+}
+
 struct MockVault {
     reply: Mutex<Value>,
     calls: AtomicUsize,

@@ -21,6 +21,12 @@ const OWNER: &str = "direct";
 const MIN_RETRY_MS: i64 = 60_000;
 const MAX_RETRY_MS: i64 = 3_600_000;
 
+/// The wait after a failed try, given the wait before it: one minute, doubling
+/// to one hour. Every connection Plexus makes by itself uses these waits.
+pub(crate) fn retry_delay_ms(previous: Option<i64>) -> i64 {
+    previous.map_or(MIN_RETRY_MS, |delay| (delay * 2).min(MAX_RETRY_MS))
+}
+
 fn unknown_method(reply: &Value) -> bool {
     ["/code", "/error/code", "/result/error/code"]
         .iter()
@@ -124,6 +130,10 @@ fn listed_app_ids(reply: &Value) -> Option<BTreeMap<String, i64>> {
 #[derive(Default)]
 struct Reconciler {
     retries: BTreeMap<SearchKey, (i64, i64)>,
+    /// When to ask again after the list failed or was refused, and the wait
+    /// before that. A list that failed for a passing reason, such as a locked
+    /// vault, changes nothing the vault would send a notice about.
+    relist: Option<(i64, i64)>,
     warned_unsupported: bool,
     apps: app_import::Reconciler,
 }
@@ -141,7 +151,12 @@ impl Reconciler {
 
     /// Whether a re-list is due.
     fn due(&self, now: i64) -> bool {
-        self.apps.due(now) || self.retries.values().any(|(next, _)| *next <= now)
+        self.apps.due(now)
+            || self
+                .retries
+                .values()
+                .chain(&self.relist)
+                .any(|(next, _)| *next <= now)
     }
 
     fn list_and_reconcile(
@@ -153,6 +168,7 @@ impl Reconciler {
     ) {
         match peer.call("credential.list_scoped", json!({})) {
             Ok(reply) => {
+                self.relist = None;
                 if self
                     .reconcile_with_app_clock(
                         state,
@@ -171,8 +187,11 @@ impl Reconciler {
             }
             Err(_) => {
                 self.apps.defer_retry(now);
+                let delay = retry_delay_ms(self.relist.map(|(_, delay)| delay));
+                self.relist = Some((now.saturating_add(delay), delay));
                 tracing::warn!(
                     target: "search",
+                    retry_after_ms = delay,
                     "scoped search key list is unavailable; no connections changed"
                 )
             }
@@ -293,10 +312,7 @@ impl Reconciler {
                 }
                 self.retries.remove(key);
             } else {
-                let delay = self
-                    .retries
-                    .get(key)
-                    .map_or(MIN_RETRY_MS, |(_, delay)| (*delay * 2).min(MAX_RETRY_MS));
+                let delay = retry_delay_ms(self.retries.get(key).map(|(_, delay)| *delay));
                 self.retries
                     .insert(key.clone(), (now.saturating_add(delay), delay));
                 tracing::warn!(
@@ -351,6 +367,11 @@ fn spawn_with_reconnect_delay(
                         _ = tick.tick() => {
                             let now = plexus_core::storage::now_ms();
                             if reconcile.due(now) {
+                                if reconcile.relist.is_some() {
+                                    // The plugins' own list needs the same route
+                                    // and permissions, so it was refused as well.
+                                    state.runtime.catalog_plugin_wakes.vault.notify_one();
+                                }
                                 blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), now, false));
                             }
                         }

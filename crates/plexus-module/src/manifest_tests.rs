@@ -1142,3 +1142,20 @@ fn manifest_declares_the_module_and_display_names() {
         Some("Service Connections")
     );
 }
+
+/// The vault reads exactly this shape. Anything wider would hand Plexus records
+/// it has no use for, above all the private keys of the Fonsos' bots.
+#[test]
+fn declares_only_the_vault_groups_plexus_reads() {
+    let manifest = serde_json::to_value(build("plexus")).unwrap();
+    assert_eq!(
+        manifest["provider_declarations"]["claustrum"],
+        json!({"v":1,"grants":[
+            {"category":"connector","operation":"read"},
+            {"category":"connector","operation":"list"},
+            {"category":"web-search","operation":"read"}
+        ]})
+    );
+    assert!(!manifest.to_string().contains("github-app-native"));
+    assert_eq!(manifest["hosts_third_party_code"], false);
+}

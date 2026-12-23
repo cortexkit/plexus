@@ -172,6 +172,9 @@ pub(super) fn spawn_background_tasks(
     let (search_shutdown, search_stop) = mpsc::channel::<()>(1);
     let search_task = web_search_auto::spawn(Arc::clone(&state), search_stop);
 
+    let (built_in_shutdown, built_in_stop) = mpsc::channel::<()>(1);
+    let built_in_task = built_in_connections::spawn(Arc::clone(&state), built_in_stop);
+
     let (plugin_shutdown, plugin_stop) = mpsc::channel::<()>(1);
     let plugin_task = catalog_consumer::activation::spawn(Arc::clone(&state), plugin_stop);
 
@@ -200,6 +203,7 @@ pub(super) fn spawn_background_tasks(
             hub_shutdown,
             relay_shutdown,
             search_shutdown,
+            built_in_shutdown,
             plugin_shutdown,
             plugin_uses_shutdown,
             plugin_offers_shutdown,
@@ -215,6 +219,7 @@ pub(super) fn spawn_background_tasks(
             ("GitHub hub events", hub_task, BUS_SHUTDOWN_GRACE),
             ("relay", relay_task, BUS_SHUTDOWN_GRACE),
             ("search key watch", search_task, TASK_SHUTDOWN_GRACE),
+            ("built-in connections", built_in_task, TASK_SHUTDOWN_GRACE),
             ("plugin activation", plugin_task, TASK_SHUTDOWN_GRACE),
             ("plugin use reports", plugin_uses_task, TASK_SHUTDOWN_GRACE),
             (

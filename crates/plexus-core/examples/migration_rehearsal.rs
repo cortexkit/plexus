@@ -920,7 +920,7 @@ mod tests {
             let updated = connection
                 .execute(
                     "INSERT INTO cortexkit_schema_version \
-                     (namespace, version, applied_at_unix) VALUES ('plexus', 99, 0)",
+                     (namespace, version, applied_at_unix) VALUES ('plexus', 9999, 0)",
                     [],
                 )
                 .expect("plant ahead-of-chain schema version");
@@ -941,7 +941,7 @@ mod tests {
         );
 
         let stdout = String::from_utf8(output.stdout).expect("UTF-8 fixture stdout");
-        assert!(stdout.contains("schema version: 99 -> 99"), "{stdout}");
+        assert!(stdout.contains("schema version: 9999 -> 9999"), "{stdout}");
         assert!(stdout.contains("1 passed"), "fixture did not run: {stdout}");
         let stderr = String::from_utf8(output.stderr).expect("UTF-8 fixture stderr");
         assert!(
@@ -1449,6 +1449,64 @@ mod seeded_rehearsal_tests {
             assert!(stdout.contains(line), "{line}: {stdout}");
         }
         assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    /// A store whose operator made the grep.app connection by hand keeps it
+    /// unchanged, and the new table starts empty.
+    #[test]
+    fn seeded_schema_98_backup_adds_an_empty_built_in_connection_table() {
+        const NAME: &str =
+            "seeded_rehearsal_tests::seeded_schema_98_backup_adds_an_empty_built_in_connection_table";
+        const ENV: &str = "PLEXUS_SEEDED_98_BACKUP";
+        if let Ok(path) = std::env::var(ENV) {
+            let copy = private_source_copy(&path);
+            let path = copy.path().to_str().unwrap();
+            let before = row_snapshot(path, "connections", None);
+            run(path);
+            assert_eq!(row_snapshot(path, "connections", None), before);
+            return;
+        }
+        let source = plexus_core::test_scratch::Scratch::database("seeded-schema-98");
+        let path = source.path().to_str().unwrap();
+        let inner = cortexkit_store::open_sqlite(&plexus_store_descriptor(path)).unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        let boundary = migrations.iter().take_while(|m| m.version <= 98).count();
+        inner.migrate("plexus", &migrations[..boundary]).unwrap();
+        inner
+            .with_conn_fenced(|conn| {
+                conn.execute(
+                    "INSERT INTO connections (principal,connection_id,app_key,status,
+                         created_at_ms,updated_at_ms,generation)
+                     VALUES ('direct','conn-grep-app','grep_app','active',1,2,3)",
+                    [],
+                )
+            })
+            .unwrap();
+        drop(inner);
+        let output = bounded_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, path),
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for line in [
+            "schema version: 98 ->",
+            "tables with row drift: 0",
+            "second migration run: unchanged",
+        ] {
+            assert!(stdout.contains(line), "{line}: {stdout}");
+        }
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.contains("built_in_connections") && line.ends_with("created")),
+            "{stdout}"
+        );
     }
 
     #[test]

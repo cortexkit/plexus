@@ -369,6 +369,14 @@ pub struct CatalogAction {
     pub tool_label: Option<String>,
 }
 
+impl CatalogAction {
+    /// Whether discovery or a reviewed manifest has pinned this action's
+    /// schema. A new connection's action starts open and refuses no argument.
+    pub(crate) fn schema_pinned(&self) -> bool {
+        self.schema != catalog_store::placeholder_catalog_schema()
+    }
+}
+
 /// The current catalog action together with the schema preserved for its review.
 /// This projection is deliberately separate from [`CatalogAction`], which the
 /// agent-facing catalog facade serializes and must not turn into a review surface.

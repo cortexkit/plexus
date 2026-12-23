@@ -1779,6 +1779,17 @@ BEGIN
 END;
 ",
     },
+    // Which connection Plexus started to make by itself for a service. It tells
+    // an unfinished one apart from a connection the operator made.
+    Migration {
+        version: 99,
+        statements: "
+CREATE TABLE built_in_connections (
+    app_key TEXT PRIMARY KEY NOT NULL,
+    connection_id TEXT NOT NULL
+);
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

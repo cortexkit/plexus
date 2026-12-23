@@ -54,6 +54,9 @@ pub(super) fn bot_connection_on_conn(
 ///   created this connection. It must outlive the connection: once the key's
 ///   connection has completed, the next vault notice treats a missing
 ///   connection as the person's revoke, so the same key never reconnects.
+/// - `built_in_connections`: the record that Plexus started this connection by
+///   itself. With the deletion's audit row it says that an unfinished one was
+///   removed on purpose, so it isn't made again.
 ///
 /// The schema test `every_connection_keyed_table_is_deleted_or_deliberately_kept`
 /// fails when a table gains a `connection_id` column without being listed

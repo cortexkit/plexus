@@ -596,8 +596,27 @@ pub fn build_with_launch_nonce_source(
     // list, grant and revoke plugin access on another computer.
     // Phones revoke through Cingulate's permissions.revoke so they use the
     // shared permission model instead of a second per-plugin path.
+    //
+    // The claustrum entry names the vault groups Plexus needs: `connector`
+    // holds the sign-ins of plugins and MCP servers, which it also lists to
+    // find an installed plugin's key, and `web-search` holds the search keys.
+    // `github-app-native` must never be here: it holds the bots' private keys,
+    // and Plexus uses only the short-lived tokens the vault makes from them.
     .provider_declarations(Some(
         subc_protocol::provider_declarations::ProviderDeclarations::from([(
+            "claustrum".to_owned(),
+            serde_json::json!({
+                "v": 1,
+                "grants": [
+                    {"category": "connector", "operation": "read"},
+                    {"category": "connector", "operation": "list"},
+                    {"category": "web-search", "operation": "read"},
+                ],
+            })
+            .as_object()
+            .expect("the vault declaration is an object")
+            .clone(),
+        ), (
             "callosum".to_owned(),
             serde_json::json!({
                 "version": 1,

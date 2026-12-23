@@ -1,4 +1,5 @@
-// Public, credential-free MCP code search. Enrollment and module grants remain required.
+// Public, credential-free MCP code search. Plexus connects it by itself, once on each
+// computer, and built-in search permissions cover it.
 {
   "schema_version": 1,
   "key": "grep_app",

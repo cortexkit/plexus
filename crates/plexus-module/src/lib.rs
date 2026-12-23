@@ -130,6 +130,7 @@ use test_support::{
     with_call_tool_result,
 };
 mod agent_policy;
+mod built_in_connections;
 mod label_admin;
 mod manifest_binding;
 mod tool_provider;

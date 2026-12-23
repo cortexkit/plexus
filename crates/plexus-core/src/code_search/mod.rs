@@ -150,6 +150,21 @@ impl CodeSearchRefusal {
         }
     }
 
+    /// Plexus connects this service by itself and hasn't finished. Its next try
+    /// may be up to an hour away, but a try that already runs, or the regular
+    /// health probe, can finish it within the minute this names.
+    fn connecting() -> Self {
+        const RETRY_AFTER_MS: u64 = 60_000;
+        Self {
+            message: Some(facade::with_retry_delay(
+                "GitHub code search isn't connected yet; Plexus is connecting it by itself",
+                RETRY_AFTER_MS,
+            )),
+            retry_after_ms: Some(RETRY_AFTER_MS),
+            ..Self::new(RefusalCode::BackendUnavailable)
+        }
+    }
+
     pub fn to_wire(&self) -> Value {
         if let Some(denial) = &self.governance {
             return crate::web_search::federated::denial_wire(denial);
@@ -376,7 +391,7 @@ impl CodeSearchService {
             // Find the granted connection first: the rate buckets are shared
             // (the global grep.app bucket serves every caller), so a caller
             // with no grant must be refused before it can spend from them.
-            let (connection, action) = if authority.is_some() {
+            let resolved = if authority.is_some() {
                 facade::resolve_federated_connection(engine.store(), now, TARGET)
             } else {
                 facade::resolve_connection(
@@ -387,8 +402,22 @@ impl CodeSearchService {
                     TARGET,
                     grant_target(caller),
                 )
+            };
+            // Until discovery has pinned the action, a refusal would blame a
+            // missing permission and a call would go out unreviewed.
+            if !matches!(&resolved, Ok((_, action)) if action.schema_pinned())
+                && engine
+                    .store()
+                    .built_in_connection_unfinished(
+                        BACKEND,
+                        federated.is_none().then_some(caller),
+                        now,
+                    )
+                    .map_err(store_failure)?
+            {
+                return Err(CodeSearchRefusal::connecting());
             }
-            .map_err(refusal_from)?;
+            let (connection, action) = resolved.map_err(refusal_from)?;
             audit.resolved(&connection, &action);
             let federated_request = authority.as_ref().map(|authority| {
                 let mut request = authority.bind(

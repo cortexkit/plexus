@@ -18,6 +18,7 @@ Agent Coordination, Model Runner, Third-Party Harnesses and Automations call it 
 Most of it works without any steps once it is installed.
 
 - **Install:** `ck setup` installs Service Connections, its operator tool `ck-plexus-admin`, and the reviewed service catalog.
+- **Search public GitHub code:** works from the start, without a key.
 - **Add a web search provider:** store the provider's API key in the Credential Vault. Service Connections connects it on its own and adds it to the providers Fonsos can search with.
 - **Give a Fonso a GitHub bot:** create the bot's GitHub App with `ck auth github-app create`. Service Connections imports it on its own. The bot starts with no repository bindings or Fonso permissions; it gets those from the bot policy you approve. Service Connections applies the policy on every computer once the bot is active.
 - **Connect another service:** use `ck-plexus-admin add-write-connection` (actions that change things) or `add-poll-connection` (watching for events). Each previews what it would do by default and asks you once to verify it's you on this computer before it changes anything.
