@@ -4,7 +4,7 @@ use plexus_core::credentials::{
 };
 use plexus_core::github::{
     agent_policy::bot_grants::{decode_active, ActiveBotGrants, WatchNotice},
-    manifest_binding::wire::{BindingsProposal, Failure},
+    manifest_binding::wire::{BindingsProposal, Failure, RepositoryAnswer},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -142,4 +142,90 @@ fn producer_once_refusal_is_permanent_and_keeps_vault_grants_mode() {
         .unwrap_err();
     assert_eq!(failure.error.mode, PolicyTokenMode::Grants);
     assert_eq!(failure.error.failure, PolicyTokenFailure::ApprovalRequired);
+}
+
+/// Every reply the vault recorded for `manifest.propose_bindings`, in the
+/// order of its samples: the open card's id, and one answer per repository.
+#[test]
+fn recorded_replies_about_a_bots_repositories_are_read_as_the_vault_means_them() {
+    let folder = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/vault-wire/propose-bindings-v1"
+    ));
+    let bytes = fs::read(folder.join("samples.json")).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("SHA256SUMS")).unwrap(),
+        format!("{:x}  samples.json\n", Sha256::digest(&bytes))
+    );
+    let samples: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
+
+    let read = |sample: &Value| {
+        let requested: Vec<String> = sample["request"]["params"]["repos"]
+            .as_array()
+            .map(|names| {
+                names
+                    .iter()
+                    .map(|name| name.as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        match BindingsProposal::decode(sample["body"].clone(), &requested) {
+            Ok(proposal) => {
+                let card = match &proposal.card {
+                    None => "none",
+                    Some(card) => card.card_id.as_deref().unwrap_or("not filed yet"),
+                };
+                let answers = proposal.repositories.iter().map(|answer| match answer {
+                    RepositoryAnswer::Pending => "pending",
+                    RepositoryAnswer::AlreadyBound => "already_bound",
+                    RepositoryAnswer::Declined => "declined",
+                    RepositoryAnswer::Refused { code, .. } => code,
+                });
+                std::iter::once(card)
+                    .chain(answers)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            }
+            Err(Failure::Domain(refusal)) => format!("{} {}", refusal.class, refusal.code),
+            Err(Failure::Transport(code)) => format!("not answered: {code}"),
+            Err(failure) => format!("{failure:?}"),
+        }
+    };
+    let found: Vec<_> = samples
+        .iter()
+        .map(|sample| (sample["case"].as_str().unwrap(), read(sample)))
+        .collect();
+    let expected = [
+        ("empty-list-without-a-card", "none"),
+        ("several-pending", "card-1 pending pending"),
+        ("same-list-again-keeps-the-card", "card-1 pending pending"),
+        ("changed-list-replaces-the-card", "card-2 pending pending pending"),
+        ("answered-card-waits-for-its-record", "card-2 pending pending pending pending"),
+        ("answered-card-and-an-empty-list", "card-2"),
+        ("record-arrived-and-the-rest-is-asked", "card-3 already_bound already_bound already_bound pending"),
+        ("empty-list-takes-the-card-back", "none"),
+        ("every-repository-status", "card-5 pending already_bound declined not_installed archived bound_to_other_agent repository_pending_other_agent"),
+        ("nothing-left-to-ask", "none already_bound declined not_installed archived bound_to_other_agent repository_pending_other_agent"),
+        ("approvals-has-not-taken-the-card", "not filed yet pending"),
+        ("refused-another-caller", "not answered: not_found"),
+        ("refused-invalid-params", "not answered: invalid_params"),
+        ("refused-not-found-in-policy-mode", "not answered: not_found"),
+        ("refused-store-error", "transient store_error"),
+        ("refused-holder-not-bound", "permanent holder_not_bound"),
+        ("refused-fleet-unnamed", "transient fleet_unnamed"),
+        ("refused-identity-mismatch", "permanent identity_mismatch"),
+        ("refused-identity-unavailable", "transient identity_unavailable"),
+        ("refused-github-unavailable", "transient github_unavailable"),
+        ("refused-not-installed", "permanent not_installed"),
+        ("refused-installation-unusable", "permanent installation_unusable"),
+        ("refused-installation-too-large", "permanent installation_too_large"),
+        ("refused-installation-permissions-invalid", "permanent installation_permissions_invalid"),
+    ];
+    assert_eq!(
+        found
+            .iter()
+            .map(|(case, answer)| (*case, answer.as_str()))
+            .collect::<Vec<_>>(),
+        expected
+    );
 }
