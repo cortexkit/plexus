@@ -342,7 +342,10 @@ async fn a_call_waiting_for_its_card_is_recalled_without_a_second_question() {
     let rig = rig("pending", vec![declared_question()]);
     for _ in 0..2 {
         let reply = rig.search(scope(None)).await;
-        assert_eq!(reply["error"]["code"], "access_pending", "{reply}");
+        assert_eq!(
+            reply["structuredContent"]["code"], "access_pending",
+            "{reply}"
+        );
         assert_eq!(rig.received().len(), 1);
         assert_eq!(rig.filed().len(), 1);
     }
