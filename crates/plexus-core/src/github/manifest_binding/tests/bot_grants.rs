@@ -6,11 +6,11 @@ use crate::github::agent_policy::{
 };
 use crate::storage::github_bot_grants::{BindingsKept, RoutingMode};
 
-fn local(_: &str) -> BotResidence {
+pub(super) fn local(_: &str) -> BotResidence {
     BotResidence::Local
 }
 
-fn grants_view(repositories: &[&str]) -> ActiveBotGrants {
+pub(super) fn grants_view(repositories: &[&str]) -> ActiveBotGrants {
     let mut repositories = repositories.to_vec();
     repositories.sort_unstable();
     decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":[
@@ -19,41 +19,14 @@ fn grants_view(repositories: &[&str]) -> ActiveBotGrants {
 }
 
 #[test]
-fn one_tap_leaves_card_filing_to_the_vault_and_binds_from_the_view() {
-    let mut f = Fixture::new();
-    f.store
-        .observe_github_bot_grants(
-            &ActiveBotGrants::Grants {
-                generation: 1,
-                bindings: vec![],
-            },
-            None,
-            &local,
-        )
-        .unwrap()
-        .unwrap();
+fn the_vault_files_the_card_and_the_view_binds_the_repository() {
+    let mut f = grants_mode();
     f.cards.available.set(false);
-    *f.vault.reply.lock().unwrap() = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/bot-grants-switch-v1/proposal-filed.json"
-    ))
-    .unwrap();
     f.discover();
     let record = f.record();
     assert_eq!(record.state, "pending");
     assert_eq!(record.card_id.as_deref(), Some("grant-card-1"));
     assert_eq!(f.cards.attempts.get(), 0);
-    assert!(!f.bound());
-
-    let next = NOW + DISCOVERY_INTERVAL.as_millis() as i64;
-    *f.vault.reply.lock().unwrap() = json!({"result":{"status":"pending",
-        "proposal_id":"00000000000000000000000001","grant_id":"00000000000000000000000000000001","card_id":null}});
-    f.pass().discover(next).unwrap();
-    assert_eq!(f.record().card_id, None);
-    assert_ne!(
-        f.record().proposal_id,
-        record.proposal_id,
-        "the vault, not our card, decides whether to re-propose"
-    );
     assert!(!f.bound());
 
     f.store
@@ -361,69 +334,19 @@ fn a_view_leaves_a_moving_bot_alone_and_updates_the_others() {
     assert!(!bound_here(&leaving, "octo-owner/alternate"));
 }
 
-fn grants_mode() -> Fixture {
+pub(super) fn grants_mode() -> Fixture {
     let f = Fixture::new();
-    f.store
-        .observe_github_bot_grants(
-            &ActiveBotGrants::Grants {
-                generation: 1,
-                bindings: vec![],
-            },
-            None,
-            &local,
-        )
-        .unwrap()
-        .unwrap();
-    *f.vault.reply.lock().unwrap() = serde_json::from_str(include_str!(
-        "../../../../tests/fixtures/bot-grants-switch-v1/proposal-filed.json"
-    ))
-    .unwrap();
+    enter_grants_mode(&f.store);
     f
 }
 
-#[test]
-fn a_grants_proposal_is_not_even_read_for_a_fonso_living_elsewhere() {
-    let mut f = grants_mode();
-    f.elsewhere.borrow_mut().insert(AGENT.into());
-    f.discover();
-    assert_eq!(f.reader.calls.get(), 0, "its installation was read");
-    assert_eq!(f.vault.proposals(), 0);
-    f.elsewhere.borrow_mut().clear();
-    f.discover();
-    assert_eq!(f.vault.proposals(), 1);
-}
-
-#[test]
-fn a_fonso_leaving_between_two_grants_proposals_stops_the_second() {
-    let mut f = grants_mode();
-    f.repositories(&["octo-owner/first", "octo-owner/second"]);
-    let asked = std::rc::Rc::new(Cell::new(0));
-    let count = asked.clone();
-    // It lives here for the pass, the installation and the first repository.
-    f.gate = Box::new(move |_| {
-        count.set(count.get() + 1);
-        count.get() <= 3
-    });
-    f.discover();
-    assert_eq!(asked.get(), 4);
-    assert_eq!(f.vault.proposals(), 1);
-}
-
-#[test]
-fn only_a_refusal_that_ends_by_itself_is_asked_again_soon() {
-    let mut f = grants_mode();
-    let filed = f.vault.reply.lock().unwrap().clone();
-    let refused = |code: &str, class: &str| json!({"result":{"error":{"code":code,"class":class}}});
-    for (reply, soon) in [
-        // A code that this version doesn't know counts by its class.
-        (refused("fleet_unnamed", "transient"), true),
-        (refused("holder_not_bound", "permanent"), false),
-        (json!({"code":"module_warming"}), true),
-        (json!({"code":"unknown_method"}), false),
-        (filed, false),
-    ] {
-        *f.vault.reply.lock().unwrap() = reply.clone();
-        f.discover();
-        assert_eq!(f.progress.ask_again_soon(), soon, "{reply}");
-    }
+pub(super) fn enter_grants_mode(store: &PlexusStore) {
+    let view = ActiveBotGrants::Grants {
+        generation: 1,
+        bindings: vec![],
+    };
+    store
+        .observe_github_bot_grants(&view, None, &local)
+        .unwrap()
+        .unwrap();
 }

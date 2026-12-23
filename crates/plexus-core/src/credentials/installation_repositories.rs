@@ -19,6 +19,10 @@ pub struct InstallationRepositories {
 pub struct InstallationRepository {
     pub full_name: String,
     pub private: bool,
+    /// GitHub allows no writes to an archived repository. A vault that doesn't
+    /// report this yet leaves it out.
+    #[serde(default)]
+    pub archived: bool,
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -49,6 +53,7 @@ impl InstallationRepositories {
             .map(|full_name| InstallationRepository {
                 full_name: full_name.into(),
                 private: false,
+                archived: false,
             })
             .collect::<Vec<_>>();
         Self {
@@ -211,6 +216,35 @@ mod tests {
             assert_eq!(refusal.code.as_deref(), error["code"].as_str());
             assert_eq!(refusal.class.as_deref(), error["class"].as_str());
         }
+    }
+
+    #[test]
+    fn archived_is_optional_but_must_be_a_boolean() {
+        let listing = |repository: Value| {
+            decode(
+                json!({"result":{"repository_selection":"all","total_count":1,
+                "repositories":[repository]}}),
+            )
+        };
+        for (repository, archived) in [
+            (json!({"full_name":"org/repo","private":true}), false),
+            (
+                json!({"full_name":"org/repo","private":true,"archived":false}),
+                false,
+            ),
+            (
+                json!({"full_name":"org/repo","private":true,"archived":true}),
+                true,
+            ),
+        ] {
+            assert_eq!(
+                listing(repository).unwrap().repositories[0].archived,
+                archived
+            );
+        }
+        let failure =
+            listing(json!({"full_name":"org/repo","private":true,"archived":null})).unwrap_err();
+        assert_eq!(failure.error, InvalidReply);
     }
 
     #[test]

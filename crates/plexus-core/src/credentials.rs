@@ -1348,7 +1348,7 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         params: serde_json::Value,
     ) -> Result<serde_json::Value, CkcredRouteError> {
         // Proposing performs bounded upstream reads before its serialized
-        // commit. Repeating the same agent/repository pair returns the live
+        // commit. Repeating the same agent and repositories returns the live
         // proposal, or its stored version if approval already won.
         self.call_preserving_refusal(
             operation,

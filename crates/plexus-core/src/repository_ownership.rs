@@ -448,6 +448,38 @@ fn owned_repositories(
     Some(owned)
 }
 
+/// Which of the repositories in `among` (lowercase `owner/name`) belong to one
+/// of `projects` and to no other project. `None` means that the registry didn't
+/// say, or couldn't read a folder of these projects. That must not look like
+/// "they have no repositories".
+pub fn repositories_of(
+    registry: &dyn RepositoryRegistry,
+    projects: &BTreeSet<String>,
+    among: &BTreeSet<String>,
+) -> Option<BTreeSet<String>> {
+    let reply = registry.enumerate()?;
+    let unread = reply
+        .projects
+        .iter()
+        .filter(|project| projects.contains(&project.project_id))
+        .any(|project| match &project.root_records {
+            Some(roots) => roots.iter().any(|root| root.remotes_error.is_some()),
+            None => true,
+        });
+    if unread {
+        return None;
+    }
+    let owned = owned_repositories(reply)?;
+    Some(
+        owned
+            .into_iter()
+            .filter(|(_, claimants)| claimants.len() == 1 && claimants.is_subset(projects))
+            .map(|((owner, repo), _)| format!("{owner}/{repo}"))
+            .filter(|repository| among.contains(repository))
+            .collect(),
+    )
+}
+
 pub fn run_and_report(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,

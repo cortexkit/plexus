@@ -1,12 +1,19 @@
 //! Repository discovery and the durable propose → card → activation → bind
 //! sequence. The approving device (phone or desktop) never authorizes a bind
 //! here: only the vault's stored version and its fleet activation verdict do.
+//!
+//! That sequence belongs to policy mode. Once permission cards decide what bots
+//! may do, the vault files and settles the cards. This module then only tells
+//! it, per bot, the complete list of repositories that need a permission, and
+//! records its answers.
 
 pub mod wire;
 
 use crate::{
-    credentials::{CkcredRoutePeer, InstallationRepositoriesFailure},
+    agent_projects::AgentProjects,
+    credentials::{CkcredRoutePeer, InstallationRepositories, InstallationRepositoriesFailure},
     github::control::InstallationReader,
+    repository_ownership::{repositories_of, RepositoryRegistry},
     storage::{
         github_bot_grants::RoutingMode, github_bot_reads_store::BotReadAdmission,
         github_manifest_binding::BindingRecord, github_store::GithubHandle, PlexusStore,
@@ -14,9 +21,12 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use wire::{ActiveStatus, Failure, GrantsProposal, Notice, Proposal, Remedy};
+use wire::{ActiveStatus, BindingsProposal, Failure, Notice, Proposal, Remedy, RepositoryAnswer};
 
 pub const DISCOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// The most repositories the vault takes for one card.
+const MAX_ASKED: usize = 64;
 
 pub enum CardRequest<'a> {
     Available,
@@ -126,6 +136,11 @@ pub struct ApprovalPass<'a> {
     /// lives elsewhere, or can't be placed, is skipped, so that only one
     /// computer reads its installation or files its cards.
     pub lives_here: &'a dyn Fn(&str) -> bool,
+    /// Which projects a Fonso has, and which repositories belong to them. With
+    /// permission cards, a bot whose App can see every repository of an account
+    /// asks only for those of its Fonso's own projects.
+    pub agent_projects: &'a AgentProjects,
+    pub repository_registry: Option<&'a dyn RepositoryRegistry>,
     pub progress: &'a mut Progress,
 }
 
@@ -160,6 +175,72 @@ impl From<&str> for InstallationFailure {
     fn from(code: &str) -> Self {
         Self::Repository(code.into())
     }
+}
+
+/// Every listed repository by its lowercase name, and whether it is archived.
+/// One bad row makes the whole listing unusable, because a shorter list would
+/// say that the missing repositories are gone.
+fn listed_repositories(
+    listing: InstallationRepositories,
+) -> Result<BTreeMap<String, bool>, InstallationFailure> {
+    if listing.total_count > 1000 || listing.total_count != listing.repositories.len() as u64 {
+        return Err("installation_count_invalid".into());
+    }
+    let mut repositories = BTreeMap::new();
+    for repository in listing.repositories {
+        let name = repository.full_name;
+        crate::github::resolver::split_repository(&name)
+            .map_err(|_| "installation_repository_invalid")?;
+        let name = crate::github::canonical_repository(&name);
+        if repositories.insert(name, repository.archived).is_some() {
+            return Err("installation_duplicate".into());
+        }
+    }
+    Ok(repositories)
+}
+
+/// The audit event for a refused repository. Only codes known here become part
+/// of the event name; the record keeps the vault's own text.
+fn refusal_event(code: &str) -> &'static str {
+    match code {
+        "holder_not_bound" => "github_manifest_proposal_refused:holder_not_bound",
+        "bound_to_other_agent" => "github_manifest_proposal_refused:bound_to_other_agent",
+        "repository_pending_other_agent" => {
+            "github_manifest_proposal_refused:repository_pending_other_agent"
+        }
+        "not_installed" => "github_manifest_proposal_refused:not_installed",
+        "archived" => "github_manifest_proposal_refused:archived",
+        _ => "github_manifest_proposal_refused",
+    }
+}
+
+/// `previous` without anything a proposal, a card or a refusal left on it. In
+/// grants mode the vault files and settles the cards, so the members that only
+/// this computer's own cards need stay empty.
+fn cleared(previous: &BindingRecord) -> BindingRecord {
+    BindingRecord {
+        proposal_id: None,
+        manifest_version: None,
+        manifest_sha256: None,
+        statement_b64url: None,
+        expires_at_ms: None,
+        state: "observed".into(),
+        card_id: None,
+        card_approved: false,
+        refusal_code: None,
+        ..previous.clone()
+    }
+}
+
+/// The record of a repository the vault refused, and the event to audit if it
+/// wasn't refused for the same reason before.
+fn refused(previous: &BindingRecord, code: &str) -> (BindingRecord, Option<&'static str>) {
+    let record = BindingRecord {
+        refusal_code: Some(crate::text::refusal_echo(code).into_owned()),
+        ..cleared(previous)
+    };
+    let news = previous.state != record.state || previous.refusal_code != record.refusal_code;
+    (record, news.then(|| refusal_event(code)))
 }
 
 impl ApprovalPass<'_> {
@@ -278,7 +359,9 @@ impl ApprovalPass<'_> {
         method: &str,
         params: Value,
     ) -> Result<T, Failure> {
-        if !self.admitted() {
+        // These operations belong to policy mode. A look that meets a switch to
+        // permission cards must not file through them any more.
+        if !self.admitted() || self.store.github_bot_routing_mode() != RoutingMode::Policy {
             return Err(Failure::Transport(PASS_STOPPED.into()));
         }
         let reply = self
@@ -429,13 +512,12 @@ impl ApprovalPass<'_> {
         Ok(())
     }
 
-    /// A complete installation snapshot from one vault read. `None` means
-    /// all-repository access and must never be treated as an empty list.
-    fn installation(
-        &mut self,
+    /// One vault read of a bot's installation, as the vault listed it.
+    fn read_installation(
+        &self,
         handle: &GithubHandle,
         now: i64,
-    ) -> Result<Option<Vec<String>>, InstallationFailure> {
+    ) -> Result<InstallationRepositories, InstallationFailure> {
         if !self.admitted() {
             return Err(InstallationFailure::Stopped);
         }
@@ -466,6 +548,17 @@ impl ApprovalPass<'_> {
         if !(self.lives_here)(&handle.agent_id) {
             return Err(InstallationFailure::NotLocal);
         }
+        Ok(listing)
+    }
+
+    /// A complete installation snapshot from one vault read. `None` means
+    /// all-repository access and must never be treated as an empty list.
+    fn installation(
+        &mut self,
+        handle: &GithubHandle,
+        now: i64,
+    ) -> Result<Option<Vec<String>>, InstallationFailure> {
+        let listing = self.read_installation(handle, now)?;
         match listing.repository_selection.as_str() {
             "all" => {
                 self.log_once(
@@ -479,19 +572,7 @@ impl ApprovalPass<'_> {
             "selected" => {}
             _ => return Err("installation_selection_missing".into()),
         }
-        if listing.total_count > 1000 || listing.total_count != listing.repositories.len() as u64 {
-            return Err("installation_count_invalid".into());
-        }
-        let mut repositories = BTreeSet::new();
-        for repository in listing.repositories {
-            let name = repository.full_name;
-            crate::github::resolver::split_repository(&name)
-                .map_err(|_| "installation_repository_invalid")?;
-            if !repositories.insert(crate::github::canonical_repository(&name)) {
-                return Err("installation_duplicate".into());
-            }
-        }
-        Ok(Some(repositories.into_iter().collect()))
+        Ok(Some(listed_repositories(listing)?.into_keys().collect()))
     }
 
     pub fn discover(&mut self, now: i64) -> Result<(), String> {
@@ -791,138 +872,295 @@ impl ApprovalPass<'_> {
         self.follow_ready(now)
     }
 
+    fn grants_mode(&self) -> bool {
+        self.store.github_bot_routing_mode() == RoutingMode::Grants
+    }
+
+    /// Tell the vault, for every bot whose Fonso lives here, the complete list
+    /// of repositories it can see and has no permission for. The vault keeps
+    /// one open card for that list, and withdraws it when the list is empty.
+    /// So a bot whose list can't be established gets no call at all.
     fn discover_grants(&mut self, now: i64) -> Result<(), String> {
-        let store = self.store;
-        let grants_mode = || store.github_bot_routing_mode() == RoutingMode::Grants;
         self.progress.ask_again_soon = false;
-        if !grants_mode() {
-            return Ok(());
-        }
         for handle in self
             .store
             .github_manifest_handles()
             .map_err(|_| "store_error")?
         {
+            if !self.grants_mode() {
+                break;
+            }
             if !(self.lives_here)(&handle.agent_id) {
                 continue;
             }
-            let installation = match self.installation(&handle, now) {
-                Ok(Some(repositories)) => repositories,
-                Ok(None) | Err(InstallationFailure::NotLocal) => continue,
-                Err(error) => {
-                    tracing::warn!(
-                        target: "governance",
-                        refusal_code = %error.code(),
-                        "manifest binding could not read a bot's installation"
-                    );
-                    continue;
-                }
+            let Some(requested) = self.repositories_to_ask_for(&handle, now)? else {
+                continue;
             };
-            if !grants_mode() {
-                break;
-            }
-            self.store
-                .observe_github_manifest_installation(&handle, &installation)
-                .map_err(|_| "store_error")?;
-            let records = self
-                .store
-                .github_manifest_bindings()
-                .map_err(|_| "store_error")?;
             let slug = handle
                 .credential_reference
                 .strip_prefix("github_app:")
                 .filter(|s| !s.is_empty())
                 .ok_or("app_slug_missing")?;
-            for repository in installation {
-                if !grants_mode() {
-                    return Ok(());
-                }
-                if self
-                    .store
-                    .github_manifest_repository_handle(&repository)
-                    .map_err(|_| "store_error")?
-                    .as_deref()
-                    == Some(&handle.app_handle_id)
-                {
-                    continue;
-                }
-                let mut record = records
-                    .iter()
-                    .find(|r| r.app_handle_id == handle.app_handle_id && r.repository == repository)
-                    .cloned()
-                    .unwrap_or_else(|| BindingRecord::observed(&handle, &repository));
-                if !(self.lives_here)(&handle.agent_id) {
-                    break;
-                }
-                let reply = self
-                    .vault
-                    .manifest_call(
-                        "manifest.propose_binding",
-                        json!({
-                            "agent_id": handle.agent_id,
-                            "app_id": handle.app_id,
-                            "app_slug": slug,
-                            "repo": repository,
-                        }),
-                    )
-                    .map_err(|_| Failure::Transport("vault_unavailable".into()))
-                    .and_then(GrantsProposal::decode);
-                if !grants_mode() {
-                    return Ok(());
-                }
-                let previous = record.clone();
-                record.proposal_id = None;
-                record.card_id = None;
-                record.manifest_version = None;
-                record.manifest_sha256 = None;
-                record.statement_b64url = None;
-                record.expires_at_ms = None;
-                record.card_approved = false;
-                self.progress.ask_again_soon |= match &reply {
-                    Ok(_) | Err(Failure::InvalidReply) => false,
-                    // By class, not by code: the vault may add codes.
-                    Err(Failure::Domain(refusal)) => refusal.class == "transient",
-                    Err(failure) => failure.remedy() == Remedy::Retry,
-                };
-                let event = match reply {
-                    Ok(GrantsProposal::Pending {
-                        proposal_id,
-                        card_id,
-                        ..
-                    }) => {
-                        record.proposal_id = Some(proposal_id);
-                        record.card_id = card_id;
-                        record.state = "pending".into();
-                        Some("github_manifest_proposed".to_owned())
-                    }
-                    Ok(GrantsProposal::AlreadyBound) => {
-                        record.state = "awaiting_active".into();
-                        None
-                    }
-                    Err(Failure::Domain(refusal)) => {
-                        record.state = "observed".into();
-                        Some(match refusal.code.as_str() {
-                            "holder_not_bound" => "github_manifest_proposal_refused:holder_not_bound",
-                            "bound_to_other_agent" => "github_manifest_proposal_refused:bound_to_other_agent",
-                            "repository_pending_other_agent" => "github_manifest_proposal_refused:repository_pending_other_agent",
-                            _ => "github_manifest_proposal_refused",
-                        }.to_owned())
-                    }
-                    Err(error) => {
-                        tracing::warn!(
-                            target: "governance",
-                            refusal_code = %error.code(),
-                            "manifest binding proposal failed"
-                        );
-                        continue;
-                    }
-                };
-                if record != previous || record.revision == -1 || record.state == "observed" {
-                    self.store
-                        .save_github_grants_proposal(&record, event.as_deref())
-                        .map_err(|_| "store_error")?;
-                }
+            // The questions above can take long enough for the Fonso to move
+            // away or for the vault to change its mode.
+            if !(self.lives_here)(&handle.agent_id) {
+                continue;
             }
+            if !self.grants_mode() {
+                break;
+            }
+            let reply = self
+                .vault
+                .manifest_call(
+                    "manifest.propose_bindings",
+                    json!({
+                        "agent_id": handle.agent_id,
+                        "app_id": handle.app_id,
+                        "app_slug": slug,
+                        "repos": requested,
+                    }),
+                )
+                .map_err(|_| Failure::Transport("vault_unavailable".into()))
+                .and_then(|reply| BindingsProposal::decode(reply, &requested));
+            if !self.grants_mode() {
+                break;
+            }
+            match reply {
+                Ok(proposal) => {
+                    let failures = format!("propose:{}:", handle.app_handle_id);
+                    self.progress
+                        .logged
+                        .retain(|logged| !logged.starts_with(&failures));
+                    self.record_answers(&handle, &requested, &proposal)?;
+                }
+                Err(failure) => self.proposal_failed(&handle, &requested, &failure)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// The complete list for one bot: every repository its App can see that has
+    /// no permission yet and isn't archived, or, for an App that can see all of
+    /// an account's repositories, those of them in the Fonso's own projects.
+    /// `None` means that this can't be told now.
+    fn repositories_to_ask_for(
+        &mut self,
+        handle: &GithubHandle,
+        now: i64,
+    ) -> Result<Option<Vec<String>>, String> {
+        let listing = self.read_installation(handle, now).and_then(|listing| {
+            let every = match listing.repository_selection.as_str() {
+                "all" => true,
+                "selected" => false,
+                _ => return Err("installation_selection_missing".into()),
+            };
+            Ok((every, listed_repositories(listing)?))
+        });
+        let (every, visible) = match listing {
+            Ok(listing) => listing,
+            Err(InstallationFailure::NotLocal) => return Ok(None),
+            Err(error) => {
+                tracing::warn!(
+                    target: "governance",
+                    refusal_code = %error.code(),
+                    "manifest binding could not read a bot's installation"
+                );
+                return Ok(None);
+            }
+        };
+        if !self.grants_mode() {
+            return Ok(None);
+        }
+        let names: Vec<_> = visible.keys().cloned().collect();
+        self.store
+            .observe_github_manifest_installation(handle, &names)
+            .map_err(|_| "store_error")?;
+        let mut unbound = BTreeSet::new();
+        for (repository, archived) in visible {
+            let holder = self
+                .store
+                .github_manifest_repository_handle(&repository)
+                .map_err(|_| "store_error")?;
+            if !archived && holder.as_deref() != Some(&handle.app_handle_id) {
+                unbound.insert(repository);
+            }
+        }
+        let own = if unbound.is_empty() || (!every && unbound.len() <= MAX_ASKED) {
+            // Nothing is left to choose from, or everything fits on the list.
+            Some(BTreeSet::new())
+        } else {
+            self.own_repositories(&handle.agent_id, &unbound)
+        };
+        let requested = match own {
+            Some(own) if every => own.into_iter().take(MAX_ASKED).collect(),
+            None if every => return Ok(None),
+            own => {
+                let own = own.unwrap_or_default();
+                let others = unbound.difference(&own).cloned();
+                own.iter().cloned().chain(others).take(MAX_ASKED).collect()
+            }
+        };
+        Ok(Some(requested))
+    }
+
+    /// Which of `among` belong to the Fonso's own projects, or `None` if Agents
+    /// and Projects can't be asked.
+    fn own_repositories(&self, agent: &str, among: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+        // A failure of this first question is logged where it is asked.
+        let projects = self.agent_projects.of(agent).ok()?;
+        if projects.is_empty() {
+            return Some(BTreeSet::new());
+        }
+        let own = self
+            .repository_registry
+            .and_then(|registry| repositories_of(registry, &projects, among));
+        if own.is_none() {
+            tracing::warn!(
+                target: "governance",
+                agent_id = %agent,
+                "could not read which repositories belong to a Fonso's projects"
+            );
+        }
+        own
+    }
+
+    /// Save what the vault decided about each repository on the list. A record
+    /// that says the same as before is left alone, so a look without news
+    /// writes neither a row nor an audit event.
+    fn record_answers(
+        &mut self,
+        handle: &GithubHandle,
+        requested: &[String],
+        proposal: &BindingsProposal,
+    ) -> Result<(), String> {
+        let records = self.records_of(handle)?;
+        let open_proposal = proposal.card.as_ref().map(|card| &card.proposal_id);
+        for (repository, answer) in requested.iter().zip(&proposal.repositories) {
+            let previous = records
+                .get(repository)
+                .cloned()
+                .unwrap_or_else(|| BindingRecord::observed(handle, repository));
+            let mut record = cleared(&previous);
+            let event = match answer {
+                RepositoryAnswer::Pending => {
+                    record.state = "pending".into();
+                    if let Some(card) = &proposal.card {
+                        record.proposal_id = Some(card.proposal_id.clone());
+                        record.card_id = card.card_id.clone();
+                    }
+                    // A new proposal is a new question to the person. A card id
+                    // that Approvals supplied later is not.
+                    (previous.state != record.state || previous.proposal_id != record.proposal_id)
+                        .then_some("github_manifest_proposed")
+                }
+                RepositoryAnswer::AlreadyBound => {
+                    // The binding itself comes with the vault's next grants view.
+                    record.state = "awaiting_active".into();
+                    None
+                }
+                RepositoryAnswer::Declined => {
+                    record.state = "declined".into();
+                    (previous.state != record.state).then_some("github_manifest_declined")
+                }
+                RepositoryAnswer::Refused { code, class } => {
+                    // By class, not by code: the vault may add codes.
+                    self.progress.ask_again_soon |= class == "transient";
+                    let (refusal, event) = refused(&previous, code);
+                    record = refusal;
+                    event
+                }
+            };
+            self.save_if_changed(&previous, &record, event)?;
+        }
+        // A visible repository can leave the list, for example because it was
+        // archived or left the Fonso's projects. The vault then no longer asks
+        // for it and forgets a "no". Its record must not keep a card that is
+        // gone, which would hold up a move of the Fonso. An answered card that
+        // isn't settled yet stays open, and the reply still names it.
+        for (repository, previous) in &records {
+            let pending = previous.state == "pending";
+            if requested.contains(repository)
+                || !previous.present
+                || (pending && previous.proposal_id.as_ref() == open_proposal)
+                || !(pending || previous.state == "declined" || previous.refusal_code.is_some())
+            {
+                continue;
+            }
+            let event = pending.then_some("github_manifest_card_withdrawn");
+            self.save_if_changed(previous, &cleared(previous), event)?;
+        }
+        Ok(())
+    }
+
+    /// The vault gave no answer about single repositories. An open card stays
+    /// open meanwhile, so a failure that ends by itself changes no record.
+    fn proposal_failed(
+        &mut self,
+        handle: &GithubHandle,
+        requested: &[String],
+        failure: &Failure,
+    ) -> Result<(), String> {
+        if wire::is_unknown_operation(failure.code()) {
+            if self.progress.logged.insert("propose_bindings".into()) {
+                tracing::warn!(
+                    target: "governance",
+                    refusal_code = %failure.code(),
+                    "the vault can't take a bot's repositories in one request; update the vault"
+                );
+            }
+            return Ok(());
+        }
+        let transient = match failure {
+            Failure::InvalidReply => false,
+            // By class, not by code: the vault may add codes.
+            Failure::Domain(refusal) => refusal.class == "transient",
+            Failure::Transport(_) => failure.remedy() == Remedy::Retry,
+        };
+        self.progress.ask_again_soon |= transient;
+        self.log_once(
+            format!("propose:{}:{}", handle.app_handle_id, failure.code()),
+            &handle.app_handle_id,
+            None,
+            failure.code(),
+        );
+        if transient || !matches!(failure, Failure::Domain(_)) {
+            return Ok(());
+        }
+        let records = self.records_of(handle)?;
+        for repository in requested {
+            let previous = records
+                .get(repository)
+                .cloned()
+                .unwrap_or_else(|| BindingRecord::observed(handle, repository));
+            let (record, event) = refused(&previous, failure.code());
+            self.save_if_changed(&previous, &record, event)?;
+        }
+        Ok(())
+    }
+
+    fn records_of(&self, handle: &GithubHandle) -> Result<BTreeMap<String, BindingRecord>, String> {
+        Ok(self
+            .store
+            .github_manifest_bindings()
+            .map_err(|_| "store_error")?
+            .into_iter()
+            .filter(|record| record.app_handle_id == handle.app_handle_id)
+            .map(|record| (record.repository.clone(), record))
+            .collect())
+    }
+
+    /// The store refuses the row if the mode or the record changed meanwhile;
+    /// the next look then decides again.
+    fn save_if_changed(
+        &self,
+        previous: &BindingRecord,
+        record: &BindingRecord,
+        event: Option<&str>,
+    ) -> Result<(), String> {
+        if record != previous {
+            self.store
+                .save_github_grants_proposal(record, event)
+                .map_err(|_| "store_error")?;
         }
         Ok(())
     }

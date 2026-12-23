@@ -134,48 +134,158 @@ pub struct Proposal {
     pub expires_at_ms: i64,
 }
 
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+/// The vault's answer to `manifest.propose_bindings`: what it decided about
+/// each repository on a bot's complete list, and the bot's one open card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindingsProposal {
+    pub card: Option<OpenCard>,
+    /// One answer per requested repository, in the order of the request.
+    pub repositories: Vec<RepositoryAnswer>,
+}
+
+/// The card on which the person is asked for all of a bot's repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenCard {
+    pub proposal_id: String,
+    /// Absent until Approvals has taken the card.
+    pub card_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryAnswer {
+    /// The open card asks for it, or a later one will: while an answered card
+    /// isn't settled yet, the vault still names that card, which may not list
+    /// this repository.
+    Pending,
+    /// A live permission of this bot covers it.
+    AlreadyBound,
+    /// The person said no to it.
+    Declined,
+    Refused {
+        code: String,
+        class: String,
+    },
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
-pub enum GrantsProposal {
+enum BindingsReply {
     Pending {
         proposal_id: String,
         grant_id: String,
+        // Deserialized explicitly so that the member may be null but not absent.
         #[serde(deserialize_with = "Deserialize::deserialize")]
         card_id: Option<String>,
+        repos: Vec<RepositoryReply>,
     },
-    AlreadyBound,
+    None {
+        repos: Vec<RepositoryReply>,
+    },
 }
 
-impl GrantsProposal {
-    pub fn decode(value: Value) -> Result<Self, Failure> {
-        if !value.as_object().is_some_and(|outer| outer.len() == 1)
-            || value.get("result").is_some_and(|result| {
-                !result.is_object()
-                    || (result.get("error").is_some()
-                        && result.as_object().is_some_and(|fields| fields.len() != 1))
-            })
-        {
-            return Err(Failure::InvalidReply);
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+enum RepositoryReply {
+    Pending {
+        repo: String,
+    },
+    AlreadyBound {
+        repo: String,
+    },
+    Declined {
+        repo: String,
+    },
+    Refused {
+        repo: String,
+        code: String,
+        class: String,
+    },
+}
+
+impl RepositoryReply {
+    fn answer(self) -> (String, RepositoryAnswer) {
+        match self {
+            Self::Pending { repo } => (repo, RepositoryAnswer::Pending),
+            Self::AlreadyBound { repo } => (repo, RepositoryAnswer::AlreadyBound),
+            Self::Declined { repo } => (repo, RepositoryAnswer::Declined),
+            Self::Refused { repo, code, class } => {
+                (repo, RepositoryAnswer::Refused { code, class })
+            }
         }
-        let reply = response(value)?;
-        if let Self::Pending {
-            proposal_id,
-            grant_id,
-            card_id,
-        } = &reply
-        {
-            if proposal_id.len() != 26
-                || !proposal_id
-                    .bytes()
-                    .all(|b| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b))
-                || !crate::github::agent_policy::valid_grant_id(grant_id)
-                || card_id.as_ref().is_some_and(String::is_empty)
+    }
+}
+
+impl BindingsProposal {
+    /// Decode the answer to a request for `requested`. An answer that doesn't
+    /// name exactly these repositories, in this order, is invalid as a whole,
+    /// because nothing says which of its parts could be trusted.
+    pub fn decode(value: Value, requested: &[String]) -> Result<Self, Failure> {
+        if let Some(code) = unknown_operation(&value) {
+            return Err(Failure::Transport(code.to_owned()));
+        }
+        if let Some(result) = value.get("result") {
+            let result = result.as_object().ok_or(Failure::InvalidReply)?;
+            if value.as_object().is_some_and(|outer| outer.len() != 1)
+                || (result.contains_key("error") && result.len() != 1)
             {
                 return Err(Failure::InvalidReply);
             }
         }
-        Ok(reply)
+        let (card, repos) = match response(value)? {
+            BindingsReply::Pending {
+                proposal_id,
+                grant_id,
+                card_id,
+                repos,
+            } => {
+                if !valid_proposal_id(&proposal_id)
+                    || !crate::github::agent_policy::valid_grant_id(&grant_id)
+                    || card_id.as_ref().is_some_and(String::is_empty)
+                {
+                    return Err(Failure::InvalidReply);
+                }
+                let card = OpenCard {
+                    proposal_id,
+                    card_id,
+                };
+                (Some(card), repos)
+            }
+            BindingsReply::None { repos } => (None, repos),
+        };
+        let (names, repositories): (Vec<_>, Vec<_>) =
+            repos.into_iter().map(RepositoryReply::answer).unzip();
+        let valid = names == requested
+            && repositories.iter().all(|answer| match answer {
+                RepositoryAnswer::Pending => card.is_some(),
+                RepositoryAnswer::Refused { code, class } => !code.is_empty() && !class.is_empty(),
+                RepositoryAnswer::AlreadyBound | RepositoryAnswer::Declined => true,
+            });
+        if !valid {
+            return Err(Failure::InvalidReply);
+        }
+        Ok(Self { card, repositories })
     }
+}
+
+/// The code with which a vault says that it doesn't serve an operation, or
+/// doesn't serve it in its present mode. It can come as an error frame or
+/// inside the result, so look in every place where a vault puts a code.
+fn unknown_operation(reply: &Value) -> Option<&str> {
+    ["/code", "/error/code", "/result/error/code"]
+        .iter()
+        .filter_map(|path| reply.pointer(path).and_then(Value::as_str))
+        .find(|code| is_unknown_operation(code))
+}
+
+pub(super) fn is_unknown_operation(code: &str) -> bool {
+    matches!(code, "unknown_method" | "unsupported_method" | "not_found")
+}
+
+fn valid_proposal_id(id: &str) -> bool {
+    id.len() == 26
+        && id
+            .bytes()
+            .all(|b| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b))
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
