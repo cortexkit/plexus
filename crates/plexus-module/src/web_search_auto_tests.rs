@@ -876,18 +876,14 @@ async fn only_a_list_with_the_search_permission_can_revoke_a_connection() {
 
 #[test]
 fn a_closed_watch_reopens_quickly_and_a_vault_that_stays_away_is_asked_once_a_minute() {
-    let mut delay = None;
+    let mut away = Duration::ZERO;
     let mut seconds = Vec::new();
-    for _ in 0..8 {
-        let next = next_reconnect_delay(delay, Duration::from_secs(2));
-        seconds.push(next.as_secs());
-        delay = Some(next);
+    for _ in 0..7 {
+        let wait = reconnect_delay(away);
+        seconds.push(wait.as_secs());
+        away += wait;
     }
-    assert_eq!(seconds, [1, 2, 4, 8, 16, 32, 60, 60]);
-    assert_eq!(
-        next_reconnect_delay(delay, Duration::from_secs(60)),
-        Duration::from_secs(1)
-    );
+    assert_eq!(seconds, [1, 2, 4, 8, 16, 60, 60]);
 }
 
 /// Refuses the scoped list until `allowed`.

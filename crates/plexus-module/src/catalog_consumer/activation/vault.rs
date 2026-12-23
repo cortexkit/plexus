@@ -1,20 +1,13 @@
 use super::{discover_added, refresh_connection, ModuleState};
-use plexus_core::credentials::{valid_credential_id, CkcredRoutePeer};
+use plexus_core::credentials::{valid_credential_id, vault_start, CkcredRoutePeer};
 use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
 use plexus_core::storage::catalog_plugins::{is_local_plugin, Install};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::time::Duration;
 use tokio::time::Instant;
 
 const CATEGORY: &str = "connector";
 const NOT_GRANTED: &str = "scoped vault requires a connector category grant with list and read";
-/// How long after the module's start to ask the vault again while it says that
-/// Plexus may not read the plugin sign-ins, and the end of the time in which
-/// that answer is not believed. The vault first answers before the service has
-/// attested this module's manifest, where the permission comes from, so its
-/// first answers say nothing about the person's sign-ins.
-const START_CHECKS_S: [u64; 5] = [1, 3, 7, 15, 31];
 const INVALID_LIST: &str = "scoped vault credential listing is incomplete; no bindings changed";
 
 // Personal server keys live in the connector group Service Connections can
@@ -33,8 +26,8 @@ fn is_personal_server_key(id: &str) -> bool {
 pub(crate) struct Reconcile {
     last_error: Option<&'static str>,
     ambiguous: BTreeSet<String>,
-    /// The next of [`START_CHECKS_S`] while the vault hasn't confirmed the
-    /// permission since the start. A default value is past that time.
+    /// The next [`vault_start`] check, while the vault hasn't confirmed the
+    /// permission since `started`. Without `started` every answer is believed.
     start_check: Option<Instant>,
     started: Option<Instant>,
 }
@@ -54,10 +47,8 @@ impl Reconcile {
 
     pub(super) fn apply(&mut self, state: &ModuleState, now: Instant) {
         self.start_check = self.started.and_then(|started| {
-            START_CHECKS_S
-                .iter()
-                .map(|seconds| started + Duration::from_secs(*seconds))
-                .find(|check| *check > now)
+            vault_start::next_check(now.saturating_duration_since(started))
+                .map(|check| started + check)
         });
         let error = self
             .reconcile(state, state.runtime.vault_peer.as_deref())

@@ -1479,6 +1479,8 @@ where
     engine: GovernanceEngine<C, T>,
     ci_quota_waits: Mutex<std::collections::BTreeMap<String, i64>>,
     pub(crate) relay_health: Option<Arc<dyn crate::scheduler::RelayPollingHealth>>,
+    /// Set by the scheduler while the vault may not know this module yet.
+    pub(crate) vault_settling: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     repo_identity_counts: RepoIdentityCounters,
 }
@@ -1797,6 +1799,7 @@ where
         Self {
             engine,
             relay_health: None,
+            vault_settling: Default::default(),
             ci_quota_waits: Mutex::new(std::collections::BTreeMap::new()),
             #[cfg(test)]
             repo_identity_counts: RepoIdentityCounters::new(),
@@ -1887,7 +1890,13 @@ where
             }
             self.poll_subscription(principal, subscription)
         });
-        track_credential_repair(principal, &subscription.connection_id, &cycle);
+        if !(self
+            .vault_settling
+            .load(std::sync::atomic::Ordering::Relaxed)
+            && vault_may_not_know_us(&cycle))
+        {
+            track_credential_repair(principal, &subscription.connection_id, &cycle);
+        }
         cycle
     }
 
@@ -4158,6 +4167,15 @@ const CREDENTIAL_REPAIR_CODES: [&str; 3] = [
     "credential_permanent",
     "credential_missing",
 ];
+
+/// Whether `cycle` failed on an answer the vault also gives right after this
+/// module's start, before it knows the module (see
+/// [`crate::credentials::vault_start`]): the credential doesn't exist. A request
+/// to sign in again is about a record the vault did show.
+pub(crate) fn vault_may_not_know_us(cycle: &PollCycle) -> bool {
+    matches!(cycle, PollCycle::Inconclusive { code }
+        if matches!(code.as_str(), "credential_permanent" | "credential_missing"))
+}
 
 /// Whether `cycle` is an inconclusive poll caused by a credential only a person
 /// can repair. The scheduler polls such a watch at most hourly until a poll

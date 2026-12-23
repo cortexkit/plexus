@@ -1550,6 +1550,23 @@ impl PlexusStore {
         })
     }
 
+    /// Forget the last poll attempt, so that the watch is due again at once
+    /// instead of after its cadence.
+    pub(crate) fn clear_poll_attempt(
+        &self,
+        principal: &str,
+        subscription_id: &str,
+    ) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "UPDATE trigger_subscriptions SET last_polled_at_ms = NULL
+                 WHERE subscription_id = ?1 AND principal = ?2 AND status = 'active'",
+                (subscription_id, principal),
+            )
+            .map(|_| ())
+        })
+    }
+
     /// Advance the relay retry only for the attempt that is still current. A
     /// marker received during the vendor read has cleared the attempt timestamp
     /// and must keep its fresh schedule. Returns the delay only for the first retry.

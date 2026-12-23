@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use plexus_core::credentials::CkcredRoutePeer;
+use plexus_core::credentials::{vault_start, CkcredRoutePeer};
 use plexus_core::storage::web_search_auto::SearchKey;
 use plexus_core::web_search::providers::provider_for_vault_service;
 use plexus_core::web_search::VaultChargeMetadata;
@@ -346,15 +346,12 @@ pub(crate) fn spawn(
     spawn_with_reconnect_delay(state, stop, MAX_RECONNECT_DELAY)
 }
 
-/// The wait before opening the watch again: one second, doubling to a minute
-/// for a vault that stays away. The service closes the first route shortly after
-/// a start, once it has attested the module's permissions, and only a new route
-/// has them. A watch that lasted a minute starts over at one second.
-fn next_reconnect_delay(previous: Option<Duration>, watched: Duration) -> Duration {
-    match previous {
-        Some(delay) if watched < MAX_RECONNECT_DELAY => (delay * 2).min(MAX_RECONNECT_DELAY),
-        _ => Duration::from_secs(1),
-    }
+/// The wait before opening the watch again, `away` after the last one that
+/// lasted. The first waits are short, because the service closes the first route
+/// shortly after a start and only the next one has the declared permissions. A
+/// vault that stays away is asked once a minute.
+fn reconnect_delay(away: Duration) -> Duration {
+    vault_start::next_check(away).map_or(MAX_RECONNECT_DELAY, |check| check - away)
 }
 
 fn spawn_with_reconnect_delay(
@@ -367,7 +364,7 @@ fn spawn_with_reconnect_delay(
             return;
         };
         let mut reconcile = Reconciler::default();
-        let mut delay = None;
+        let mut away_since = tokio::time::Instant::now();
         loop {
             let watch = blocking_section(|| peer.watch_scoped());
             let opened = tokio::time::Instant::now();
@@ -403,8 +400,10 @@ fn spawn_with_reconnect_delay(
                     }
                 }
             }
-            let wait = next_reconnect_delay(delay, opened.elapsed());
-            delay = Some(wait);
+            if opened.elapsed() >= MAX_RECONNECT_DELAY {
+                away_since = tokio::time::Instant::now();
+            }
+            let wait = reconnect_delay(away_since.elapsed());
             tokio::select! {
                 _ = stop.recv() => return,
                 _ = tokio::time::sleep(wait.min(longest_delay)) => {}

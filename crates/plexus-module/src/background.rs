@@ -388,6 +388,7 @@ pub(super) fn spawn_watched_trigger_scheduler(
     let scheduler =
         plexus_core::Scheduler::new(state.runtime.engine.clone(), audit_retention.window_ms())
             .with_stop_flag(Arc::clone(&stopping))
+            .with_vault_start(plexus_core::storage::now_ms())
             .with_github_watch_check({
                 let watcher = state.runtime.watch_github.clone();
                 let ready = state.runtime.fleet_watch_ready.clone();

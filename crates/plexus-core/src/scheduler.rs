@@ -309,6 +309,8 @@ where
     /// Watches waiting out [`CREDENTIAL_REPAIR_RETRY_MS`], by subscription id,
     /// with the pass time before which they are not polled.
     credential_repair_waits: Mutex<std::collections::HashMap<String, i64>>,
+    /// Pass time of the module's start; see [`Self::with_vault_start`].
+    vault_start_ms: Option<i64>,
     relay_health: Option<Arc<dyn RelayPollingHealth>>,
     pass_budget: std::time::Duration,
     approval_retry_budget: std::time::Duration,
@@ -454,6 +456,7 @@ where
             ownership_throttle: Default::default(),
             ownership_resume: Default::default(),
             credential_repair_waits: Mutex::new(Default::default()),
+            vault_start_ms: None,
             relay_health: None,
             pass_budget: POLL_PASS_BUDGET,
             approval_retry_budget: WAITING_APPROVAL_RETRY_BUDGET,
@@ -473,6 +476,23 @@ where
         self.poller.relay_health = Some(relay.clone());
         self.relay_health = Some(relay);
         self
+    }
+
+    /// The module started at `now_ms`. Shortly after that the vault can refuse a
+    /// credential only because it doesn't know this module yet, so such a poll
+    /// is tried again within seconds and not reported as needing repair.
+    pub fn with_vault_start(mut self, now_ms: i64) -> Self {
+        self.vault_start_ms = Some(now_ms);
+        self
+    }
+
+    /// When to retry a poll the vault refused at `now_ms`, while the vault may
+    /// not know this module yet.
+    fn next_vault_check(&self, now_ms: i64) -> Option<i64> {
+        let since = now_ms.saturating_sub(self.vault_start_ms?);
+        let since = std::time::Duration::from_millis(u64::try_from(since).unwrap_or(0));
+        let check = crate::credentials::vault_start::next_check(since)?;
+        Some(now_ms.saturating_add((check - since).as_millis() as i64))
     }
 
     /// Use a new retention window from the next pass without resetting the
@@ -914,6 +934,10 @@ where
                 candidates.rotate_left(start);
             }
         }
+        let vault_check = self.next_vault_check(now_ms);
+        self.poller
+            .vault_settling
+            .store(vault_check.is_some(), Ordering::Relaxed);
         for (principal, subscription, github) in candidates {
             if !self.may_run(PassTask::Polls) || budget_now() >= deadline {
                 break;
@@ -1002,7 +1026,26 @@ where
                     if let Some(relay) = &self.relay_health {
                         cadences.relay_slow = relay.slow_polling();
                     }
-                    self.note_credential_repair(&subscription.subscription_id, &cycle, now_ms);
+                    let retry_at =
+                        vault_check.filter(|_| crate::poller::vault_may_not_know_us(&cycle));
+                    if retry_at.is_some() {
+                        if let Err(error) = self
+                            .store
+                            .clear_poll_attempt(&principal, &subscription.subscription_id)
+                        {
+                            tracing::warn!(
+                                target: "scheduler",
+                                %error,
+                                "could not make a poll due again after a first vault refusal"
+                            );
+                        }
+                    }
+                    self.note_credential_repair(
+                        &subscription.subscription_id,
+                        &cycle,
+                        now_ms,
+                        retry_at,
+                    );
                     outcomes.push(PassOutcome {
                         principal: principal.clone(),
                         subscription_id: subscription.subscription_id,
@@ -1080,8 +1123,15 @@ where
     /// Start an hour's wait after a credential-repair failure. Any other
     /// outcome ends the wait, so the first poll that gets past the credential
     /// returns the watch to its cadence. (A poll only runs once any earlier
-    /// wait has expired, so dropping the entry never shortens one.)
-    fn note_credential_repair(&self, subscription_id: &str, cycle: &PollCycle, now_ms: i64) {
+    /// wait has expired, so dropping the entry never shortens one.) `retry_at`
+    /// replaces the hour.
+    fn note_credential_repair(
+        &self,
+        subscription_id: &str,
+        cycle: &PollCycle,
+        now_ms: i64,
+        retry_at: Option<i64>,
+    ) {
         let mut waits = self
             .credential_repair_waits
             .lock()
@@ -1099,7 +1149,7 @@ where
             }
             waits.insert(
                 subscription_id.to_string(),
-                now_ms.saturating_add(CREDENTIAL_REPAIR_RETRY_MS),
+                retry_at.unwrap_or(now_ms.saturating_add(CREDENTIAL_REPAIR_RETRY_MS)),
             );
         } else {
             waits.remove(subscription_id);
@@ -1546,6 +1596,7 @@ mod tests {
                     code: "credential_auth_required".into(),
                 },
                 0,
+                None,
             );
         }
         assert_eq!(
@@ -1703,6 +1754,61 @@ mod tests {
             .subscription("direct", subscription_id)
             .expect("read subscription")
             .expect("subscription exists")
+    }
+
+    /// The vault can answer the first polls after a start before it knows this
+    /// module. The watch here has a cadence of an hour, so only the short waits
+    /// can bring it back.
+    #[test]
+    fn a_missing_credential_right_after_the_start_is_retried_within_seconds() {
+        use crate::credentials::{CredentialError, PermanentCredentialError};
+
+        let (store, transport, engine) =
+            scheduler_engine(json!({"items": [], "next_cursor": "next"}));
+        let id = subscribe(&store, 3_600);
+        let credentials = Arc::clone(engine.credential_source());
+        let missing = || {
+            credentials.set_error(
+                b"test:test-handle",
+                CredentialError::Permanent(PermanentCredentialError::NotFound),
+            )
+        };
+        let known =
+            || credentials.set_success(b"test:test-handle", b"vendor-token".to_vec(), None, 1);
+        missing();
+        let start = now_ms();
+        let scheduler = Scheduler::new(engine.clone(), 86_400_000).with_vault_start(start);
+        let mut polled = Vec::new();
+        let logs = crate::test_log_capture::capture_logs(|| {
+            for second in 0..31 {
+                if !scheduler
+                    .run_pass(&principals(), start + second * 1_000)
+                    .is_empty()
+                {
+                    polled.push(second);
+                }
+            }
+        });
+        assert_eq!(polled, [0, 1, 3, 7, 15]);
+        assert!(!logs.contains("credential_needs_repair"), "{logs}");
+        assert_eq!(stored(&store, &id).status, "active");
+
+        // Still missing once a refusal can be believed: the usual hour.
+        let logs = crate::test_log_capture::capture_logs(|| {
+            assert_eq!(scheduler.run_pass(&principals(), start + 31_000).len(), 1);
+        });
+        assert!(logs.contains("credential_needs_repair"), "{logs}");
+        assert!(scheduler.run_pass(&principals(), start + 60_000).is_empty());
+        assert!(transport.requests().is_empty());
+
+        // The permission arrives in time: polled, then back to the cadence.
+        store.clear_poll_attempt("direct", &id).unwrap();
+        let scheduler = Scheduler::new(engine, 86_400_000).with_vault_start(start);
+        scheduler.run_pass(&principals(), start);
+        known();
+        let outcomes = scheduler.run_pass(&principals(), start + 1_000);
+        assert!(matches!(outcomes[0].cycle, PollCycle::Completed { .. }));
+        assert!(scheduler.run_pass(&principals(), start + 3_000).is_empty());
     }
 
     #[test]
