@@ -717,6 +717,14 @@ fn import_new_app(store: &PlexusStore) {
 /// binds the repository and gives the bot every request that the carried
 /// vocabulary serves. The vault decides each one when it is asked for the key.
 fn bind_by_the_vaults_grants(store: &PlexusStore) {
+    apply_the_vaults_grants(store);
+    // Every later read of the same view leaves the bot as it is.
+    let changes_left = apply_the_vaults_grants(store);
+    assert!(!changes_left);
+}
+
+/// Returns whether the plan still has changes afterwards.
+fn apply_the_vaults_grants(store: &PlexusStore) -> bool {
     use plexus_core::agent_registry::BotResidence;
     use plexus_core::github::agent_policy::{bot_grants::ActiveBotGrants, check_github};
 
@@ -731,16 +739,16 @@ fn bind_by_the_vaults_grants(store: &PlexusStore) {
         .unwrap();
     let rules = plexus_core::github::vocabulary::rules();
     let checked = check_github(&rules.policy, &github_manifest().manifest.actions_baseline);
-    store.apply_github_policy((&rules, &checked)).unwrap();
-    // Every later read of the same view leaves the bot as it is.
-    let again = store.apply_github_policy((&rules, &checked)).unwrap();
-    assert!(!again.has_eligible_agents(), "{again:?}");
+    store
+        .apply_github_policy((&rules, &checked))
+        .unwrap()
+        .has_eligible_agents()
 }
 
 #[test]
 fn a_bot_first_bound_by_the_vaults_grants_can_write() {
+    // As on a new computer: no operator has chosen anything.
     let fixture = with_imported_bot("vault-import-grants", |store| {
-        store.set_github_policy_apply(true).unwrap();
         import_new_app(store);
         bind_by_the_vaults_grants(store);
     });
@@ -758,11 +766,32 @@ fn a_bot_first_bound_by_the_vaults_grants_can_write() {
     assert_eq!(actions(&calls), ["create_issue"]);
 }
 
+/// Without a choice only the vault's own grants are applied. A signed policy
+/// waits for the operator, and an explicit "off" holds in either mode.
+#[test]
+fn the_apply_switch_decides_when_an_operator_set_it() {
+    let written = |name, prepare: fn(&PlexusStore)| {
+        let fixture = with_imported_bot(name, |store| {
+            import_new_app(store);
+            prepare(store);
+        });
+        let (reply, _) = send(&fixture, name, wire("v14-issue-create"));
+        reply["result"]["status"] == "completed"
+    };
+    assert!(!written("grants-switched-off", |store| {
+        store.set_github_policy_apply(false).unwrap();
+        apply_the_vaults_grants(store);
+    }));
+    assert!(!written("policy-without-a-choice", |store| {
+        let (active, checked) = signed_policy(1, &["issue_create"], the_imported_bot());
+        store.apply_github_policy((&active, &checked)).unwrap();
+    }));
+}
+
 /// The person's own narrowing outlives every refresh of the vault's view.
 #[test]
 fn a_block_the_person_set_stays_when_the_vaults_grants_bind_the_bot() {
     let fixture = with_imported_bot("vault-grants-block", |store| {
-        store.set_github_policy_apply(true).unwrap();
         import_new_app(store);
         store
             .insert_policy(&plexus_core::storage::PolicyInput {

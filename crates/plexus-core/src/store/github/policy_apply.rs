@@ -196,15 +196,23 @@ fn refusal(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::InvalidParameterName(message.into())
 }
 
+/// Whether this computer writes bot permissions by itself.
+///
+/// The operator's choice always counts. Without one, a signed policy still
+/// waits for it, but the vault's own grants don't: the person approved each of
+/// them, and nobody on a new computer would know of a second switch.
 pub(super) fn enabled_on_conn(conn: &Connection) -> rusqlite::Result<bool> {
-    Ok(conn
+    let chosen = conn
         .query_row(
             "SELECT enabled FROM policy_apply_switch WHERE service='github'",
             [],
             |row| row.get::<_, bool>(0),
         )
-        .optional()?
-        .unwrap_or_default())
+        .optional()?;
+    match chosen {
+        Some(enabled) => Ok(enabled),
+        None => crate::storage::github_bot_grants::last_seen_grants(conn),
+    }
 }
 
 pub(in crate::storage) fn read_view(conn: &Connection) -> rusqlite::Result<StoreView> {
