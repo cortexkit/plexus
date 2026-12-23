@@ -11,9 +11,10 @@ use plexus_core::consent_card::{
 };
 use plexus_core::credentials::CredentialSource;
 use plexus_core::scope::CallScope;
+use plexus_core::test_scratch::Scratch;
 use plexus_core::{
-    CatalogActionInput, GovernanceEngine, GrantInput, McpConnection, McpRemoteTransport,
-    MockTransport, PlexusStore, StubCredentialSource, Transport,
+    CatalogActionInput, GovernanceEngine, McpConnection, McpRemoteTransport, MockTransport,
+    PlexusStore, StubCredentialSource, Transport,
 };
 use serde_json::{json, Value};
 
@@ -95,6 +96,7 @@ struct Rig {
     cards: Arc<Cards>,
     received: Arc<Mutex<Vec<Value>>>,
     _server: FixedRequestServer,
+    _scratch: Scratch,
 }
 
 /// `replies` answer the `tools/call` requests in order. The server accepts more
@@ -134,7 +136,13 @@ fn rig(choice: &'static str, replies: Vec<Value>) -> Rig {
         "availability": "ga"
     }))
     .unwrap();
-    let store = Arc::new(crate::test_support::open_memory_store("service-question"));
+    let scratch = Scratch::database("service-question");
+    let store = Arc::new(
+        plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(
+            scratch.to_str().unwrap(),
+        ))
+        .unwrap(),
+    );
     store.upsert_manifest("system", &manifest).unwrap();
     store
         .insert_connection("direct", CONNECTION, "mail", "active", &json!({}))
@@ -155,18 +163,26 @@ fn rig(choice: &'static str, replies: Vec<Value>) -> Rig {
             reconciliation: None,
         })
         .unwrap();
-    store
-        .insert_grant(&GrantInput {
-            grant_id: "grant-mail".into(),
-            principal: "direct".into(),
-            connection_id: CONNECTION.into(),
-            grantee_principal: "direct".into(),
-            risk_ceiling: "read".into(),
-            action_selectors: vec![ACTION.into()],
-            authority_kind: "invoke".into(),
-            expires_at: None,
-        })
-        .unwrap();
+    // An agent's call needs its own grant beside the module's, for the head
+    // that calls directly and for the module that carries flows.
+    let db = rusqlite::Connection::open(scratch.path()).unwrap();
+    for principal in ["direct", "reserved:basal"] {
+        for agent in [None, Some(AGENT)] {
+            db.execute(
+                "INSERT INTO grants (grant_id, principal, connection_id, grantee_principal,
+                     risk_ceiling, action_selectors, authority_kind, created_at_ms, agent_id)
+                 VALUES (?1, 'direct', ?2, ?3, 'read', ?4, 'invoke', 1, ?5)",
+                (
+                    format!("{principal}-{}", agent.unwrap_or("module")),
+                    CONNECTION,
+                    principal,
+                    json!([ACTION]).to_string(),
+                    agent,
+                ),
+            )
+            .unwrap();
+        }
+    }
 
     let transport = McpRemoteTransport::default();
     transport.register_connection(McpConnection::from_manifest(CONNECTION, &manifest.manifest));
@@ -195,12 +211,16 @@ fn rig(choice: &'static str, replies: Vec<Value>) -> Rig {
         cards,
         received,
         _server: server,
+        _scratch: scratch,
     }
 }
 
 fn scope(flow: Option<&str>) -> CallScope {
     CallScope {
-        owner: "reserved:prefrontal".into(),
+        owner: match flow {
+            Some(_) => "reserved:basal".into(),
+            None => "reserved:prefrontal".into(),
+        },
         scope_ref: "head-mail".into(),
         scope_epoch: 1,
         kind: Some("head".into()),
@@ -208,16 +228,22 @@ fn scope(flow: Option<&str>) -> CallScope {
         parent_state: None,
         agent_id: Some(AGENT.into()),
         flow_id: flow.map(str::to_owned),
-        delegates: false,
+        delegates: true,
         owner_authorized: true,
     }
 }
 
 impl Rig {
     async fn search(&self, scope: CallScope) -> Value {
+        let carrier = match scope.flow_id {
+            Some(_) => subc_protocol::Principal::Reserved {
+                module_id: "basal".into(),
+            },
+            None => subc_protocol::Principal::Direct,
+        };
         crate::test_support::send_tool_call(
             &self.state,
-            subc_protocol::Principal::Direct,
+            carrier,
             Some(scope),
             None,
             crate::manifest::INVOKE_TOOL,
@@ -271,9 +297,10 @@ async fn a_read_the_service_questions_runs_once_after_one_card() {
     assert_eq!(filed.len(), 1);
     assert_eq!(filed[0]["title"], "Search threads on Gmail");
     assert_eq!(
-        filed[0]["facts"][2],
-        json!({"label": "Why now",
-            "value": "Gmail asks for your confirmation before it answers this."})
+        filed[0]["prompt"],
+        "Allow Search threads to run once on Gmail with the arguments shown? \
+         It reads data from Gmail and changes nothing. \
+         Gmail asks for your confirmation before it answers this."
     );
     assert!(!filed[0].to_string().contains("PRIVATE_CANARY"));
     assert!(!reply.to_string().contains("PRIVATE_CANARY"));

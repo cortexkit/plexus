@@ -203,12 +203,13 @@ new outgoing leg through the same send gate.
 A call allowed by policy alone, usually a read, carries no consent. When the
 server answers such a call with exactly the declared request, governance makes
 the call once more as one that asks first: the person gets the ordinary card
-for it, with a "Why now" fact naming the service, and the approved call carries
-the consent. An "Always allow" on that card is the consent for later calls,
-which then need no card. This second attempt never loosens a gate, ignores the
-setting that skips cards for writes, and happens at most once per call. Flows,
-polls, paired computers and callers without a session that can show a card keep
-the refusal below, as does every call while Approvals is not configured.
+for it, whose prompt ends by saying that the service asks for a confirmation,
+and the approved call carries the consent. An "Always allow" on that card is
+the consent for later calls, which then need no card. This second attempt never
+loosens a gate, ignores the setting that skips cards for writes, and happens at
+most once per call. Flows, polls, paired computers and callers without a
+session that can show a card keep the refusal below, as does every call while
+Approvals, the module that shows the cards, is not configured.
 
 A paired Gmail send must have an explicit Send answer; older paired standing
 grants do not count as consent.

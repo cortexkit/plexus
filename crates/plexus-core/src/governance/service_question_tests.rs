@@ -186,10 +186,10 @@ fn code(result: Result<DispatchOutcome, Denial>) -> String {
     result.unwrap_err().reason_code().to_owned()
 }
 
-fn why_now() -> Value {
-    json!({"label":"Why now",
-        "value":"Mail fixture asks for your confirmation before it answers this."})
-}
+/// The ordinary prompt of a read, then why this card comes.
+const PROMPT: &str = "Allow Write item to run once on Mail fixture with the arguments shown? \
+     It reads data from Mail fixture and changes nothing. \
+     Mail fixture asks for your confirmation before it answers this.";
 
 #[test]
 fn an_allowed_read_gets_one_card_and_then_one_answer() {
@@ -208,8 +208,8 @@ fn an_allowed_read_gets_one_card_and_then_one_answer() {
         option_ids(&filed[0]),
         [OPTION_APPROVE, ALWAYS_ACTION, OPTION_DENY]
     );
-    assert_eq!(filed[0]["facts"][1]["value"], "Reads only");
-    assert_eq!(filed[0]["facts"][2], why_now());
+    assert_eq!(filed[0]["prompt"], PROMPT);
+    assert_eq!(filed[0]["facts"].as_array().unwrap().len(), 2);
 
     // The first attempt was allowed, was not sent, and says why. The second
     // one carries its id, so the two can be read together.
@@ -305,14 +305,16 @@ fn an_ask_first_call_has_its_card_before_the_service_can_ask() {
     assert_eq!(rig.seen(), [DispatchConsent::ApprovedCard]);
     let filed = rig.cards.filed();
     assert_eq!(filed.len(), 1);
-    assert_eq!(filed[0]["facts"].as_array().unwrap().len(), 2);
+    let prompt = filed[0]["prompt"].as_str().unwrap();
+    assert!(!prompt.contains("asks for your confirmation"), "{prompt}");
 }
 
 #[test]
 fn a_stricter_gate_wins_over_the_service_question() {
     // Each narrowing lands while the first call is at the service, so the
     // second authorization is the one that has to respect it.
-    let narrowings: [(&str, fn(&PlexusStore)); 4] = [
+    type Narrowing = (&'static str, fn(&PlexusStore));
+    let narrowings: [Narrowing; 4] = [
         ("policy_blocked", |store| {
             store
                 .set_policy("direct", "connection", "*", "block", None)
@@ -529,8 +531,8 @@ fn a_card_filed_again_still_says_why_it_came() {
         .unwrap();
     let filed = rig.cards.filed();
     assert_eq!(filed.len(), 2);
-    assert_eq!(filed[1]["facts"], filed[0]["facts"]);
-    assert_eq!(filed[1]["facts"][2], why_now());
+    assert_eq!(filed[1]["prompt"], filed[0]["prompt"]);
+    assert_eq!(filed[1]["prompt"], PROMPT);
 }
 
 #[test]

@@ -206,16 +206,14 @@ pub mod transient_preview;
 pub use transient_preview::TransientPreview;
 pub(crate) mod email;
 
-/// Why a card comes for a call that otherwise runs by itself. Fixed words: the
-/// service's own message is never shown.
+/// End the prompt with why a card comes for a call that otherwise runs by
+/// itself. It is in the prompt because the apps show facts only under
+/// "Details". Fixed words: the service's own message is never shown.
 fn add_service_question(body: &mut Value, service_label: &str) {
-    body["facts"]
-        .as_array_mut()
-        .expect("card facts array")
-        .push(json!({
-            "label": "Why now",
-            "value": format!("{service_label} asks for your confirmation before it answers this."),
-        }));
+    let prompt = body["prompt"].as_str().expect("card prompt");
+    body["prompt"] = Value::String(format!(
+        "{prompt} {service_label} asks for your confirmation before it answers this."
+    ));
 }
 
 /// Requester members shared by local and federated cards. Their prompt and
