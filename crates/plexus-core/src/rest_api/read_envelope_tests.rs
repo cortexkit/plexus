@@ -29,6 +29,37 @@ fn dispatch(transport: &RestTransport, action: &str, args: Value) -> TransportRe
 }
 
 #[test]
+fn only_the_core_quota_reaches_the_read_budget() {
+    for (resource, expected) in [
+        (
+            "core",
+            json!({"remaining":4321,"reset_at_ms":1_700_000_000_000_i64}),
+        ),
+        ("search", Value::Null),
+        ("code_search", Value::Null),
+    ] {
+        let (endpoint, server) = start_server(1, move |_, _| {
+            reply(
+                "200 OK",
+                &format!("{LIMIT_HEADERS}x-ratelimit-resource: {resource}\r\nContent-Type: application/json\r\n"),
+                "[]",
+            )
+        });
+        let result = dispatch(
+            &repo_get(endpoint),
+            "github.repo.get",
+            json!({"owner":"o","repo":"x","path":"pulls"}),
+        );
+        server.join().unwrap();
+        assert_eq!(
+            result.response.unwrap()["rate_limit"],
+            expected,
+            "{resource}"
+        );
+    }
+}
+
+#[test]
 fn repo_get_sends_the_validated_path_query_and_accept_and_keeps_the_headers() {
     let (endpoint, server) = start_server(1, |_, received| {
         assert_eq!(

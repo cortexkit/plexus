@@ -15,8 +15,17 @@ fn refused_locally(reason: &str) -> TransportResponse {
     local_not_sent()
 }
 
-/// GitHub's rate-limit headers, as the bot read budget stores them.
+/// GitHub's rate-limit headers, as the bot read budget stores them. The budget
+/// is about the hourly `core` quota that a bot's writes spend, too. A search
+/// reply reports its own quota (30 a minute, or 10 for code), which would look
+/// like an almost empty hour and stop the bot's other reads.
 fn rate_limit(headers: &reqwest::header::HeaderMap) -> Value {
+    if headers
+        .get("x-ratelimit-resource")
+        .is_some_and(|resource| resource != "core")
+    {
+        return Value::Null;
+    }
     let number = |name: &str| {
         headers
             .get(name)
