@@ -2158,6 +2158,78 @@
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "additionalProperties": true,
           "properties": {
+            "event_key": {
+              "description": "Stable key for fetching this change.",
+              "type": "string"
+            },
+            "ghsa_id": {
+              "description": "GitHub security advisory id in `GHSA-xxxx-xxxx-xxxx` form; the only identifier of the report.",
+              "type": "string"
+            },
+            "kind": {
+              "const": "security_report",
+              "description": "Plexus body kind.",
+              "type": "string"
+            },
+            "observed_at": {
+              "description": "When CortexKit first saw the change, at webhook receipt or poll time, in RFC 3339 UTC with milliseconds. Always written since the 2026-10-24 change; absent on some older stored events.",
+              "type": "string"
+            },
+            "repo": {
+              "description": "GitHub repository in lowercase owner/name form.",
+              "type": "string"
+            },
+            "reported_at": {
+              "description": "GitHub advisory `created_at` timestamp when readable, or null when missing or unreadable.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "severity": {
+              "description": "Severity reported by GitHub (`critical`, `high`, `medium` or `low`), or null for any other value.",
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "description": "Advisory URL built by Plexus from the repository and GHSA id, never copied from the webhook.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "event_key",
+            "kind",
+            "repo",
+            "ghsa_id",
+            "url",
+            "severity",
+            "reported_at"
+          ],
+          "type": "object"
+        },
+        "headers": [
+          "repo",
+          "project",
+          "agent"
+        ],
+        "name": "github_security_report_submitted",
+        "summary": "A private security report was submitted in a watched GitHub repository.",
+        "version": 1
+      },
+      {
+        "body_schema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": true,
+          "properties": {
             "agent_id": {
               "description": "The Fonso's id.",
               "type": "string"

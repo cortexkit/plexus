@@ -17,7 +17,9 @@ was bound to when Plexus first stored the event. Migration 70 adds the nullable
 binding snapshot to the outbox without backfilling existing rows. The notice omits
 the header for those rows and for events stored without an enabled binding. It is routing
 metadata only: it does not grant visibility in `events_get` or permission to
-react. No other event declares or emits it.
+react. Version 1 of `github_security_report_submitted` also declares and emits
+`agent` from the same binding lookup (including the local binding when a hub
+event is consumed). No other event declares or emits it.
 V1 subjects, previously stored bodies, list responses, and the default fetch remain
 unchanged. Legacy v1 vendor objects are not enriched; normalized v1 notices have
 the observation timestamp described below.
@@ -97,12 +99,53 @@ handle the missing value rather than treating it as the current time.
 
 ### Normalized v1 notices
 
-`github_pr_review_submitted`, `github_pr_review_comment_created`, and
-`github_pr_dequeued` publish normalized **v1-only** bodies, not v2 envelopes.
-Newly stored bodies carry the same non-null string `observed_at`, sourced from
-the relay receipt time. It is absent on bodies stored before this release.
+`github_pr_review_submitted`, `github_pr_review_comment_created`,
+`github_pr_dequeued`, and `github_security_report_submitted` publish normalized
+**v1-only** bodies, not v2 envelopes. Newly stored bodies carry the same non-null
+string `observed_at`, sourced from the relay receipt time. It is absent on bodies
+stored before observation timestamps were introduced.
 This does not add fields to legacy v1 bodies that are GitHub's own objects,
 and it does not change any event key.
+
+#### Private security report notices (`github_security_report_submitted` v1)
+
+Only `repository_advisory` webhooks with `action` `reported` produce this notice;
+`published` and every other or unknown action are unsupported. Delivery goes to
+the same paired `list_issues` watches as `github_issue_changed` in that
+repository. Its filter headers are `repo` (lowercase), `project` (from the watch)
+and `agent` (the bound Fonso when an enabled bot binding exists locally, as above).
+Its event key hashes `kind`, the integer `repo_id` and the `ghsa_id`,
+so a redelivery or a second delivery id produces no second notice. An unknown App
+id (no row in `github_app_handle`) is admitted for `repository_advisory` when the
+repository is watched, even when one of our bots is bound to it; a known App that
+is disabled, mismatching or not bound to the repository is still refused, and
+other events from unknown Apps keep their usual rules.
+
+Every body member is always present, with null for unknown optional values:
+
+| Field | Type (or null) | Source |
+| --- | --- | --- |
+| `event_key` | string | Stable key derived from `repo_id` and `ghsa_id` |
+| `kind` | string | Always `security_report` |
+| `repo` | string | Lowercase `owner/name` |
+| `ghsa_id` | string | Validated `GHSA-` id with three groups of four characters from `[23456789cfghjmpqrvwx]`; anything else drops the delivery as invalid payload |
+| `url` | string | Built by Plexus as `https://github.com/<lowercase repo>/security/advisories/<ghsa_id>` |
+| `severity` | string or null | `critical`, `high`, `medium` or `low`; any other value is null |
+| `reported_at` | string or null | `repository_advisory.created_at` copied when it is a readable timestamp, otherwise null |
+| `observed_at` | string | Relay receipt time formatted as RFC 3339 UTC with milliseconds |
+
+**Deliberately left out, never stored, logged or published:** the report's title
+(`summary`), `description`, reporter (`author` and `sender`, including
+`sender.login`), `credits`, `cwes`, `vulnerabilities`, GitHub's `html_url` and
+every other member of `repository_advisory` or `sender`. An unpublished security
+hole must not leak through Plexus's database (`trigger_events`, `event_outbox`),
+logs, hub event stream or NATS notice. `url` is rebuilt from the repository and
+validated id rather than copied from `html_url`, and no actor attribution is
+recorded so the sender's login never enters `actor_logins` either. On NATS the
+notice is an ordinary outbox v1 publication (empty payload, `Nats-Msg-Id` equal
+to `event_key`, `Ck-Content-Digest` hashing the body); consumers fetch the body
+with `events_get` (`version: 1`, the default) under the same visibility rules as
+review notices. Requesting `version: 2` refuses `event_not_visible`.
 
 ### Issue and pull request
 
