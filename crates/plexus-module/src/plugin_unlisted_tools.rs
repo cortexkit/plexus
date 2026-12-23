@@ -46,9 +46,10 @@ pub(crate) struct UnlistedTool {
     /// What the person chooses on the service's sign-in page, in the page's
     /// words. One inner list is enough, and all its entries are needed
     /// together, in the order of the page. Empty if the page has no known
-    /// choice; then `scopes` says what is missing.
+    /// choice; then `scopes` alone says what is missing.
     pub(crate) allow: Vec<Vec<String>>,
-    /// The OAuth permissions to ask for, if the vendor names any.
+    /// The OAuth permissions that the new sign-in asks for, at least one.
+    /// Where `allow` has choices, these alone don't make the tool appear.
     pub(crate) scopes: Vec<String>,
 }
 
@@ -160,10 +161,7 @@ mod tests {
                 assert!(tool.summary.chars().count() <= 120, "{at}");
                 assert!(tool.summary.ends_with('.'), "{at}");
                 assert!(!tool.summary.chars().any(char::is_control), "{at}");
-                assert!(
-                    !(tool.allow.is_empty() && tool.scopes.is_empty()),
-                    "{at}: neither a choice nor a permission"
-                );
+                assert!(!tool.scopes.is_empty(), "{at}: nothing to ask for");
                 for together in &tool.allow {
                     assert!(!together.is_empty() && distinct(together), "{at}");
                     assert!(
@@ -185,7 +183,7 @@ mod tests {
             .unwrap();
         assert_eq!(tool.summary, "Create an alert rule.");
         assert_eq!(tool.allow, [["Manage Projects & Teams"]]);
-        assert_eq!(tool.scopes, ["org:read", "project:read", "alerts:write"]);
+        assert_eq!(tool.scopes, ["org:read", "alerts:write"]);
         assert!(!unlisted_tools("https://huggingface.co/mcp?login").is_empty());
 
         for other in [

@@ -97,9 +97,10 @@ exactly the address in the plugin's `mcp.json`:
 
 `allow` has the choices of the service's sign-in page, in the page's words.
 One inner list is enough, and all its entries are needed together, in the
-order of the page. `scopes` has the OAuth permissions to ask for. `allow` is
-empty for Hugging Face: no public source shows its page, but its server decides
-by the permissions alone. An entry can't give access. If one is wrong, an agent
+order of the page. `scopes` has the OAuth permissions that the new sign-in asks
+for, only ones that the service offers, and at least one. `allow` is empty for
+Hugging Face: no public source shows its page, but its server decides by the
+permissions alone. An entry can't give access. If one is wrong, an agent
 sees a tool that then can't be used.
 
 `python3 scripts/plugins/build-unlisted-tools.py` makes the files from the

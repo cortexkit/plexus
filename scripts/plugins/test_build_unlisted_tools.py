@@ -76,17 +76,20 @@ class Sentry(ReaderCase):
                 {"id": "docs", "name": "Documentation", "order": 3, "deprecated": True},
                 {"id": "triage", "name": "Triage Issues", "order": 4},
             ]),
+            "packages/mcp-core/src/scopes.ts":
+                'export const SCOPES = {\n  "org:read": "Read organization data",\n'
+                '  "event:write": "Write event data",\n};\n',
             self.TOOLS: json.dumps([
                 self.tool("everybody", ["triage", "inspect"]),
                 self.tool("find_doc", ["docs", "inspect"], requiredScopes=[]),
                 self.tool("old_search", ["inspect"], deprecated={"replacedBy": ["find_doc"]}, surface="catalog"),
-                self.tool("update_issue", ["triage"], requiredScopes=["event:write"]),
+                self.tool("update_issue", ["triage"], requiredScopes=["event:read", "event:write"]),
             ]),
         }
 
     def test_lists_what_a_group_adds_without_retired_tools_and_groups(self):
         self.assertEqual(self.read(), {
-            "find_doc": {"allow": [["Inspect Issues"]], "scopes": []},
+            "find_doc": {"allow": [["Inspect Issues"]], "scopes": ["org:read"]},
             "update_issue": {"allow": [["Triage Issues"]], "scopes": ["event:write"]},
         })
 
@@ -96,6 +99,11 @@ class Sentry(ReaderCase):
         tools = self.tools(self.tool("chart", ["seer", "inspect"]))
         tools[path] = json.dumps(groups)
         self.assertEqual(self.read(tools)["chart"]["allow"], [["Inspect Issues"], ["Seer"]])
+
+    def test_refuses_a_sign_in_without_the_smallest_permission(self):
+        path = "packages/mcp-core/src/scopes.ts"
+        with self.assertRaisesRegex(UNLISTED.BuildError, "org:read is no longer offered"):
+            self.read({path: self.files()[path].replace("org:read", "org:view")})
 
     def test_refuses_unknown_fields_groups_and_surfaces(self):
         for tool, message in (
@@ -163,10 +171,10 @@ class Neon(ReaderCase):
             "call_api": {"allow": [[everywhere, "Database owner", "Setup credentials", "Select all", write]],
                          "scopes": ["write"]},
             "create_project": {"allow": [[everywhere, "Projects", write]], "scopes": ["write"]},
-            "get_auth": {"allow": [["Neon Auth"]], "scopes": []},
+            "get_auth": {"allow": [["Neon Auth"]], "scopes": ["read"]},
             "get_password": {"allow": [["Database owner", "Setup credentials", "Neon Auth", write]],
                              "scopes": ["write"]},
-            "search": {"allow": [[everywhere]], "scopes": []},
+            "search": {"allow": [[everywhere]], "scopes": ["read"]},
         })
 
     def test_refuses_another_table_or_list_form(self):

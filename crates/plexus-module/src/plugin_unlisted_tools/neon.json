@@ -61,7 +61,9 @@
           "Schema"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "complete_database_migration",
@@ -98,7 +100,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "create_auth_oauth_client",
@@ -501,7 +505,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "describe_project",
@@ -511,7 +517,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "describe_table_schema",
@@ -521,7 +529,9 @@
           "Schema"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "disable_auth",
@@ -584,7 +594,9 @@
           "Querying"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "fetch",
@@ -594,7 +606,9 @@
           "All projects you can access"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "finalize_branch_restore",
@@ -617,7 +631,9 @@
           "Neon Auth"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_auth_oauth_client",
@@ -627,7 +643,9 @@
           "Neon Auth"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_auth_oauth_server",
@@ -637,7 +655,9 @@
           "Neon Auth"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_branch",
@@ -647,7 +667,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_connection_string",
@@ -672,7 +694,9 @@
           "Data API"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_database_tables",
@@ -682,7 +706,9 @@
           "Schema"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_default_branch",
@@ -692,7 +718,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_doc",
@@ -702,7 +730,9 @@
           "Docs"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_function",
@@ -712,7 +742,9 @@
           "Functions"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_neon_auth_config",
@@ -722,7 +754,9 @@
           "Neon Auth"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_operation",
@@ -732,7 +766,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_organization_spending_limit",
@@ -743,7 +779,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_postgres_database",
@@ -753,7 +791,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_postgres_endpoint",
@@ -763,7 +803,9 @@
           "Endpoints"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_postgres_role",
@@ -773,7 +815,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_realtime",
@@ -783,7 +827,9 @@
           "Realtime"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_realtime_secret",
@@ -807,7 +853,9 @@
           "Snapshots"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_storage",
@@ -817,7 +865,9 @@
           "Storage"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "get_trigger",
@@ -827,7 +877,9 @@
           "Functions"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "inspect_database",
@@ -837,7 +889,9 @@
           "Querying"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_auth_oauth_clients",
@@ -847,7 +901,9 @@
           "Neon Auth"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_auth_oauth_providers",
@@ -870,7 +926,9 @@
           "Neon Auth"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_branch_computes",
@@ -880,7 +938,9 @@
           "Endpoints"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_branches",
@@ -890,7 +950,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_credentials",
@@ -900,7 +962,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_functions",
@@ -910,7 +974,9 @@
           "Functions"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_functions_custom_domains",
@@ -920,7 +986,9 @@
           "Functions"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_operations",
@@ -930,7 +998,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_organizations",
@@ -941,7 +1011,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_postgres_databases",
@@ -951,7 +1023,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_postgres_endpoints",
@@ -961,7 +1035,9 @@
           "Endpoints"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_postgres_roles",
@@ -971,7 +1047,9 @@
           "Branches"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_project_members",
@@ -981,7 +1059,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_project_permissions",
@@ -991,7 +1071,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_projects",
@@ -1002,7 +1084,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_regions",
@@ -1013,7 +1097,9 @@
           "Projects"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_slow_queries",
@@ -1023,7 +1109,9 @@
           "Querying"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_snapshots",
@@ -1033,7 +1121,9 @@
           "Snapshots"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_storage_buckets",
@@ -1043,7 +1133,9 @@
           "Storage"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_storage_objects",
@@ -1053,7 +1145,9 @@
           "Storage"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "list_triggers",
@@ -1063,7 +1157,9 @@
           "Functions"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "prepare_database_migration",
@@ -1272,7 +1368,9 @@
           "Querying"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "run_sql_transaction",
@@ -1295,7 +1393,9 @@
           "All projects you can access"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "search_api",
@@ -1305,7 +1405,9 @@
           "Docs"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "search_docs",
@@ -1315,7 +1417,9 @@
           "Docs"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "read"
+      ]
     },
     {
       "name": "send_auth_test_email",

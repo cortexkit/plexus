@@ -118,6 +118,14 @@ def sentry_access(source, _cfg):
         else:
             groups[name] = label
 
+    # Sentry offers fewer permissions at sign-in than its tools name. The person's
+    # choice of groups decides, so asking for the ones it doesn't offer gains nothing
+    # and could make the sign-in fail.
+    body = source.match(f"{core}/scopes.ts", r'export const SCOPES = \{\n((?:  "[a-z_:]+": "[^"\n]+",\n)+)\};', "SCOPES")
+    offered = set(re.findall(r'  "([a-z_:]+)":', body))
+    smallest = "org:read"
+    require(smallest in offered, f"{core}/scopes.ts: {smallest} is no longer offered")
+
     path = f"{core}/toolDefinitions.json"
     required = {"name", "title", "description", "inputSchema", "requiredScopes", "access", "surface"}
     result = {}
@@ -135,7 +143,8 @@ def sentry_access(source, _cfg):
             continue
         allow = [[label] for name, label in groups.items() if name in access]
         require(allow, f"{path}: no group of the sign-in page gives {tool['name']!r}")
-        add(result, path, tool["name"], allow, tool["requiredScopes"])
+        scopes = names_of(tool["requiredScopes"], SCOPE, f"{path}: requiredScopes")
+        add(result, path, tool["name"], allow, [scope for scope in scopes if scope in offered] or [smallest])
     return result
 
 
@@ -210,9 +219,8 @@ def neon_access(source, cfg):
         writes = not read_only or name in secret_only
         if writes:
             needs.append(write)
-        # Every sign-in has `read`, so only `write` can be missing.
         if needs:
-            add(result, path, name, [needs], ["write"] if writes else [])
+            add(result, path, name, [needs], ["write"] if writes else ["read"])
     unknown = (always | unrestricted | owner_only | secret_only) - seen
     require(not unknown, f"{path}: missing tools: {', '.join(sorted(unknown))}")
     return result
@@ -273,7 +281,7 @@ def add(result, path, name, allow, scopes):
     require(isinstance(name, str) and TOOL_NAME.fullmatch(name), f"{path}: invalid tool name {name!r}")
     require(name not in result, f"{path}: duplicate tool {name}")
     names_of(scopes, SCOPE, f"{path}: permissions of {name}")
-    require(allow or scopes, f"{path}: nothing says what gives {name}")
+    require(scopes, f"{path}: no permission to ask for at the sign-in that gives {name}")
     result[name] = {"allow": allow, "scopes": scopes}
 
 

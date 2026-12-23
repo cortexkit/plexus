@@ -7,6 +7,7 @@
       "packages/mcp-cloudflare/src/server/lib/approval-dialog.ts",
       "packages/mcp-core/src/access.ts",
       "packages/mcp-core/src/accessDefinitions.json",
+      "packages/mcp-core/src/scopes.ts",
       "packages/mcp-core/src/toolDefinitions.json",
       "packages/mcp-core/src/tools/catalog-runtime/availability.ts"
     ]
@@ -34,7 +35,6 @@
       ],
       "scopes": [
         "project:write",
-        "team:read",
         "org:read"
       ]
     },
@@ -46,7 +46,9 @@
           "Seer"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "org:read"
+      ]
     },
     {
       "name": "approve_snapshot",
@@ -70,7 +72,6 @@
       ],
       "scopes": [
         "org:read",
-        "project:read",
         "alerts:write"
       ]
     },
@@ -107,7 +108,6 @@
         ]
       ],
       "scopes": [
-        "project:read",
         "saved_query:write"
       ]
     },
@@ -121,7 +121,6 @@
       ],
       "scopes": [
         "org:read",
-        "project:read",
         "alerts:write"
       ]
     },
@@ -135,7 +134,6 @@
       ],
       "scopes": [
         "org:read",
-        "project:read",
         "alerts:write"
       ]
     },
@@ -149,7 +147,6 @@
       ],
       "scopes": [
         "project:write",
-        "team:read",
         "org:read"
       ]
     },
@@ -187,7 +184,6 @@
       ],
       "scopes": [
         "org:read",
-        "project:read",
         "alerts:write"
       ]
     },
@@ -213,7 +209,6 @@
       ],
       "scopes": [
         "org:read",
-        "project:read",
         "alerts:write"
       ]
     },
@@ -250,8 +245,7 @@
         ]
       ],
       "scopes": [
-        "org:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -275,7 +269,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -287,7 +281,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -299,8 +293,7 @@
         ]
       ],
       "scopes": [
-        "org:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -327,7 +320,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -345,7 +338,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -357,7 +350,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -375,7 +368,7 @@
         ]
       ],
       "scopes": [
-        "team:read"
+        "org:read"
       ]
     },
     {
@@ -387,8 +380,7 @@
         ]
       ],
       "scopes": [
-        "org:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -406,8 +398,7 @@
         ]
       ],
       "scopes": [
-        "event:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -419,8 +410,7 @@
         ]
       ],
       "scopes": [
-        "org:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -432,8 +422,7 @@
         ]
       ],
       "scopes": [
-        "org:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -456,7 +445,9 @@
           "Inspect Issues & Events"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "org:read"
+      ]
     },
     {
       "name": "get_event_attachment",
@@ -467,7 +458,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -485,7 +476,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -497,7 +488,6 @@
         ]
       ],
       "scopes": [
-        "project:read",
         "saved_query:read"
       ]
     },
@@ -513,7 +503,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -528,7 +518,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -546,7 +536,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -558,7 +548,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -573,7 +563,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -585,7 +575,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -597,8 +587,7 @@
         ]
       ],
       "scopes": [
-        "org:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -610,7 +599,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -622,7 +611,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -634,7 +623,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -646,7 +635,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -658,9 +647,7 @@
         ]
       ],
       "scopes": [
-        "org:read",
-        "project:read",
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -678,8 +665,7 @@
         ]
       ],
       "scopes": [
-        "event:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -694,7 +680,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -706,7 +692,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -718,7 +704,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -730,7 +716,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -742,7 +728,7 @@
         ]
       ],
       "scopes": [
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -768,7 +754,6 @@
       ],
       "scopes": [
         "project:write",
-        "team:read",
         "org:read"
       ]
     },
@@ -787,7 +772,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -805,7 +790,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -823,8 +808,7 @@
         ]
       ],
       "scopes": [
-        "event:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -842,8 +826,7 @@
         ]
       ],
       "scopes": [
-        "event:read",
-        "project:read"
+        "org:read"
       ]
     },
     {
@@ -855,7 +838,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -866,7 +849,9 @@
           "Inspect Issues & Events"
         ]
       ],
-      "scopes": []
+      "scopes": [
+        "org:read"
+      ]
     },
     {
       "name": "search_errors",
@@ -883,7 +868,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -898,7 +883,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -916,7 +901,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -934,7 +919,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -952,7 +937,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -970,7 +955,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -988,7 +973,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -1006,7 +991,7 @@
         ]
       ],
       "scopes": [
-        "event:read"
+        "org:read"
       ]
     },
     {
@@ -1032,7 +1017,6 @@
       ],
       "scopes": [
         "org:read",
-        "project:read",
         "alerts:write"
       ]
     },
@@ -1069,7 +1053,6 @@
         ]
       ],
       "scopes": [
-        "project:read",
         "saved_query:read",
         "saved_query:write"
       ]
@@ -1096,7 +1079,6 @@
       ],
       "scopes": [
         "org:read",
-        "project:read",
         "alerts:write"
       ]
     },
