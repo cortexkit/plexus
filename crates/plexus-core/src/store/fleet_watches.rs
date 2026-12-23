@@ -2,6 +2,7 @@
 
 use super::*;
 use rusqlite::params;
+use std::collections::{btree_map::Entry, BTreeMap};
 use std::sync::atomic::Ordering;
 
 // Match the hub-backed subscription even when its connection is not installed
@@ -274,18 +275,31 @@ impl PlexusStore {
             // watches with the ones that are left.
             let removed = github_key_auto::person_removed(conn)?;
             let mut result = GithubWatchAuthority::default();
+            // Over a hundred watches share a handful of connections, so read
+            // each connection and its grants once. None: it can't be used.
+            let mut usable = BTreeMap::new();
             for WatchRequirements { key, owner, operator_polls, outside_poll } in rows {
                 for (connection, action) in &operator_polls {
-                    // A failed health probe marks a connection degraded until a later
-                    // probe succeeds. Nobody has to act on that, so it must not move
-                    // the role to another computer. Every other status needs a person.
-                    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2 AND status IN ('active','degraded'))",
-                        (&owner, connection), |r| r.get::<_, bool>(0))? {
+                    let grants = match usable.entry((owner.clone(), connection.clone())) {
+                        Entry::Occupied(read) => read.into_mut(),
+                        Entry::Vacant(unread) => {
+                            // A failed health probe marks a connection degraded until a later
+                            // probe succeeds. Nobody has to act on that, so it must not move
+                            // the role to another computer. Every other status needs a person.
+                            let live = conn.query_row("SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2 AND status IN ('active','degraded'))",
+                                (&owner, connection), |r| r.get::<_, bool>(0))?;
+                            unread.insert(if live {
+                                Some(subscriptions_store::poll_grants_on_conn(conn, &owner, Some(connection), now)?)
+                            } else {
+                                None
+                            })
+                        }
+                    };
+                    let Some(grants) = grants else {
                         result.missing_connection |= owner != OWNER || !removed.contains(connection);
                         continue;
-                    }
-                    let grants = subscriptions_store::poll_grants_on_conn(conn, &owner, Some(connection), now)?;
-                    if subscriptions_store::poll_authority_from_grants(&grants, connection, &owner, std::slice::from_ref(action), now).1 != "live" {
+                    };
+                    if subscriptions_store::poll_authority_from_grants(grants, connection, &owner, std::slice::from_ref(action), now).1 != "live" {
                         result.missing_grants.insert(key.clone());
                     }
                 }
