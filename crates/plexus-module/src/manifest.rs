@@ -588,12 +588,13 @@ pub fn build_with_launch_nonce_source(
     // harmless meanwhile, since every select offers only routes plexus can
     // serve and routing never chooses outside that offer.
     .role_declarations(role_declarations(&plexus_core::web_search::routing::table_routes()))
-    // Connected Devices uses the audience to forward calls and reads display
-    // text only from phone entries. Phones can list plugins and read the
-    // overview, policies and audit. When the daemon verifies a production
-    // phone build, they can also grant plugin access, change rules and policies,
-    // and review or change tools waiting for approval. Paired desktops can
-    // list, grant and revoke plugin access on another computer.
+    // Connected Devices uses the audience to forward calls, and shows title and
+    // description on the page where a person chooses what a phone may do.
+    // Phones can list plugins and read the overview, policies and audit. When
+    // the daemon verifies a production phone build, they can also grant plugin
+    // access, change rules and policies, and review or change tools waiting for
+    // approval. Paired desktops can list, grant and revoke plugin access on
+    // another computer.
     // Phones revoke through Cingulate's permissions.revoke so they use the
     // shared permission model instead of a second per-plugin path.
     .provider_declarations(Some(
@@ -601,21 +602,7 @@ pub fn build_with_launch_nonce_source(
             "callosum".to_owned(),
             serde_json::json!({
                 "version": 1,
-                "phone_operations": [
-                    {"surface": "management", "name": crate::plugin_access::LIST, "audience": ["phone", "app"]},
-                    {"surface": "management", "name": crate::plugin_access::GRANT, "audience": ["phone", "app"]},
-                    {"surface": "management", "name": crate::plugin_access::REVOKE, "audience": ["app"]},
-                    {"surface": "management", "name": crate::connections_app::OVERVIEW, "audience": ["phone"]},
-                    {"surface": "management", "name": crate::connections_app::EMAIL_SENDERS, "audience": ["phone"]},
-                    {"surface": "management", "name": crate::connections_app::SIGN_IN_SCOPES, "audience": ["phone"]},
-                    {"surface": "management", "name": crate::app_ops::Method::ListPolicies.name(), "audience": ["phone"]},
-                    {"surface": "management", "name": crate::app_ops::Method::ListAudit.name(), "audience": ["phone"]},
-                    {"surface": "management", "name": crate::app_ops::Method::AddRule.name(), "audience": ["phone"]},
-                    {"surface": "management", "name": crate::app_ops::Method::SetPolicy.name(), "audience": ["phone"]},
-                    {"surface": "management", "name": crate::app_ops::Method::ListTools.name(), "audience": ["phone"]},
-                    {"surface": "management", "name": crate::app_ops::Method::ApproveTools.name(), "audience": ["phone"]},
-                    {"surface": "management", "name": crate::app_ops::Method::SetTool.name(), "audience": ["phone"]},
-                ],
+                "phone_operations": phone_operations(),
             })
             .as_object()
             .expect("the callosum entry is an object")
@@ -623,6 +610,105 @@ pub fn build_with_launch_nonce_source(
         )]),
     ))
     .build()
+}
+
+/// The operations a paired phone or desktop app can call, with the words a
+/// person reads when they choose what that device may do. Connected Devices
+/// shows a title of up to 60 characters and a description of up to 120.
+fn phone_operations() -> Vec<serde_json::Value> {
+    use crate::app_ops::Method;
+    use crate::{connections_app, plugin_access};
+    [
+        (
+            plugin_access::LIST,
+            &["phone", "app"][..],
+            "See which Fonsos can use which plugin",
+            "The plugins on this computer and who can use each of them.",
+        ),
+        (
+            plugin_access::GRANT,
+            &["phone", "app"],
+            "Let a Fonso use a plugin",
+            "You verify it's you before the Fonso gets access.",
+        ),
+        (
+            plugin_access::REVOKE,
+            &["app"],
+            "Stop a Fonso from using a plugin",
+            "The Fonso loses access at once.",
+        ),
+        (
+            connections_app::OVERVIEW,
+            &["phone"],
+            "See connected services",
+            "Services, web search and bots, and whether they work. Keys and passwords are never shown.",
+        ),
+        (
+            connections_app::EMAIL_SENDERS,
+            &["phone"],
+            "See the addresses that mail is sent from",
+            "The email account behind each connected mail service.",
+        ),
+        (
+            connections_app::SIGN_IN_SCOPES,
+            &["phone"],
+            "See what access a sign-in asks for",
+            "What the installed plugins need from a service such as Google.",
+        ),
+        (
+            Method::ListPolicies.name(),
+            &["phone"],
+            "See what a service's tools may do",
+            "Which tools run, which ask you first and which are blocked, and your rules.",
+        ),
+        (
+            Method::ListAudit.name(),
+            &["phone"],
+            "See what Fonsos did with a service",
+            "Each call with its time, the Fonso and whether it was allowed.",
+        ),
+        (
+            Method::AddRule.name(),
+            &["phone"],
+            "Add a rule for a service",
+            "Always allow a tool, or never send mail to an address. You verify it's you when it allows more.",
+        ),
+        (
+            Method::SetPolicy.name(),
+            &["phone"],
+            "Change whether a tool runs, asks or is blocked",
+            "You verify it's you when a tool may do more than before.",
+        ),
+        (
+            Method::ListTools.name(),
+            &["phone"],
+            "See the tools of a plugin or server",
+            "Also shows new and changed tools that wait for your approval.",
+        ),
+        (
+            Method::ApproveTools.name(),
+            &["phone"],
+            "Approve new and changed tools",
+            "You verify it's you before Fonsos can use them.",
+        ),
+        (
+            Method::SetTool.name(),
+            &["phone"],
+            "Turn a tool on or off",
+            "Also changes whether a tool counts as reading or changing data.",
+        ),
+    ]
+    .into_iter()
+    .map(|(name, audience, title, description)| {
+        json!({
+            "surface": "management",
+            "name": name,
+            "audience": audience,
+            "title": title,
+            "description": description,
+        })
+    })
+    .collect()
 }
 
 fn github_read_tool() -> Tool {

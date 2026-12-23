@@ -1119,7 +1119,29 @@ fn email_senders_handler_is_declared_for_management_and_phone() {
         .as_array()
         .expect("phone operations");
     assert!(phone_operations
-        .contains(&json!({"surface":"management", "name":method, "audience":["phone"]})));
+        .iter()
+        .any(|row| row["name"] == method && row["audience"] == json!(["phone"])));
+}
+
+#[test]
+fn every_phone_operation_has_words_a_person_can_read() {
+    let wire = serde_json::to_value(build("plexus")).unwrap();
+    let rows = wire["provider_declarations"]["callosum"]["phone_operations"]
+        .as_array()
+        .expect("phone operations");
+    let mut titles = std::collections::BTreeSet::new();
+    assert_eq!(rows.len(), 13);
+    for row in rows {
+        // Connected Devices ignores a longer text and falls back to the name.
+        for (field, limit) in [("title", 60), ("description", 120)] {
+            let text = row[field].as_str().unwrap_or_default();
+            assert!(
+                (1..=limit).contains(&text.chars().count()),
+                "{field}: {row}"
+            );
+        }
+        assert!(titles.insert(row["title"].as_str().unwrap()), "{row}");
+    }
 }
 #[test]
 fn declares_registration_channel_without_changing_capabilities() {
