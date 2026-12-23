@@ -944,17 +944,23 @@ impl PlexusStore {
         repo_id: Option<i64>,
         at_ms: i64,
     ) -> Result<RepoIdUpdate, StoreError> {
-        self.inner
-            .with_conn_fenced(|conn| record_repo_id_resolution_on_conn(conn, repo, repo_id, at_ms))
+        self.inner.with_conn_fenced(|conn| {
+            // A webhook can name a repository that the key may not see, so only
+            // an answer to the key itself ends its refusal.
+            if repo_id.is_some() {
+                github_key_auto::resume_readable(conn, repo)?;
+            }
+            record_repo_id_resolution_on_conn(conn, repo, repo_id, at_ms)
+        })
     }
 
-    /// GitHub answered that the key may not see this repository. Learning its id
-    /// later clears that again.
+    /// GitHub answered that the key may not see this repository. The next answer
+    /// that names it clears that again.
     pub(crate) fn record_repo_refused(&self, repo: &str, at_ms: i64) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
             conn.execute(
                 "UPDATE github_repo_id_cache SET refused_at_ms=?2
-                 WHERE repo=lower(?1) AND repo_id IS NULL",
+                 WHERE repo=lower(?1)",
                 (repo, at_ms),
             )?;
             Ok(())
@@ -979,7 +985,6 @@ pub(super) fn record_repo_id_resolution_on_conn(
     conn.execute("INSERT INTO github_repo_id_cache(repo, repo_id, last_attempt_at_ms, resolved_at_ms)
                 VALUES (lower(?1), ?2, ?3, CASE WHEN ?2 IS NULL THEN NULL ELSE ?3 END)
                 ON CONFLICT(repo) DO UPDATE SET repo_id = COALESCE(excluded.repo_id, repo_id),
-                    refused_at_ms = CASE WHEN excluded.repo_id IS NULL THEN refused_at_ms END,
                     last_attempt_at_ms = excluded.last_attempt_at_ms,
                     resolved_at_ms = CASE WHEN excluded.repo_id IS NULL THEN resolved_at_ms ELSE excluded.resolved_at_ms END",
                 (repo, repo_id, at_ms))?;

@@ -1084,7 +1084,97 @@ async fn an_unreadable_repository_is_named_without_a_degraded_service() {
     // The key and the connections are not at fault.
     assert!(module.all("active"));
     assert!(module.credentials.auth_failure_reports().is_empty());
+
+    // The person can add the repository to the same key at any time, so it is
+    // looked at once an hour.
+    let mut reconciler = Reconciler::default();
+    let listed = || github.calls("list_issues") + github.calls("list_pull_requests");
+    let runs = github.calls("/repos/owner/repo/actions/runs");
+    for _ in 0..3 {
+        an_hour_passes(db.path());
+        let (named, lists) = (github.calls("/repos/owner/repo"), listed());
+        // A computer without the role leaves that to the one that has it.
+        let standby = compose(
+            Arc::clone(module.store()),
+            Arc::clone(&module.credentials),
+            Arc::new(crate::role_lease::RoleLease::test_leased(
+                || Some(1_000_000_000),
+                900_000_000,
+            )),
+            None,
+        );
+        reconciler.follow_up(&standby.state, now_ms());
+        assert_eq!(module.watches("suspended"), 3);
+
+        reconciler.follow_up(&module.state, now_ms());
+        assert_service_is_fine(&module);
+        assert!(eventually(WAIT, || listed() > lists).await);
+        assert_service_is_fine(&module);
+        // The next time it is due, the breaker suspends it without a question.
+        let suspended = || {
+            module.polled();
+            module.watches("suspended") == 3
+        };
+        assert!(eventually(WAIT, suspended).await);
+        // A second look within the hour asks nothing.
+        reconciler.follow_up(&module.state, now_ms());
+        assert!(scheduler_passes(&module.state.health, 3).await);
+        assert_eq!(github.calls("/repos/owner/repo"), named + 1);
+        assert_eq!(listed(), lists + 1);
+        assert_service_is_fine(&module);
+    }
+    assert_eq!(github.calls("/repos/owner/repo/actions/runs"), runs);
+    let gaps = || {
+        let events = module.store().list_events(OWNER, None, None).unwrap();
+        events.iter().filter(|event| event.kind == "gap").count()
+    };
+    assert_eq!(
+        gaps(),
+        4,
+        "one per watch, and the latest of the one retried"
+    );
+
+    // The person adds it. All watches go on from where they had begun, so what
+    // happened since then is reported and what is older isn't.
+    github.seen().issues.push(item(2, "2099-01-02T03:04:05Z"));
+    github.seen().unreadable = false;
+    an_hour_passes(db.path());
+    reconciler.follow_up(&module.state, now_ms());
+    assert!(
+        eventually(WAIT, || module.watches("active") == 3
+            && module
+                .store()
+                .list_subscriptions(OWNER, None, None)
+                .unwrap()
+                .iter()
+                .all(|watch| watch.last_success_at_ms.is_some()))
+        .await
+    );
+    let events = module.store().list_events(OWNER, None, None).unwrap();
+    let reported: Vec<_> = events
+        .iter()
+        .filter(|event| event.kind != "gap")
+        .map(|event| event.vendor_event_id.as_deref())
+        .collect();
+    assert_eq!(
+        reported,
+        [Some("2"), Some("2")],
+        "one issue, one pull request"
+    );
+    assert!(module.store().unreadable_repositories().unwrap().is_empty());
     scheduler.abort();
+}
+
+/// Move what is known about refused repositories an hour into the past.
+fn an_hour_passes(path: &std::path::Path) {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.busy_timeout(Duration::from_secs(10)).unwrap();
+    conn.execute(
+        "UPDATE github_repo_id_cache SET refused_at_ms=refused_at_ms-3600001,
+            last_attempt_at_ms=last_attempt_at_ms-3600001",
+        [],
+    )
+    .unwrap();
 }
 
 fn assert_service_is_fine(module: &Module) {
