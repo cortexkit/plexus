@@ -3,7 +3,7 @@
   "mcpServers": {
     "google-calendar": {
       "type": "streamable-http",
-      "url": "https://calendarmcp.googleapis.com/mcp/v1self",
+      "url": "https://calendarmcp.googleapis.com/mcp/v1",
       "extensions": {
         "io.cortexkit": {
           "auth": {
@@ -13,6 +13,15 @@
               "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
               "https://www.googleapis.com/auth/calendar.events"
             ]
+          },
+          "tools": {
+            "delete_event": {
+              "ask_first": true,
+              "words": {
+                "to": "delete calendar event",
+                "does": "deletes calendar events"
+              }
+            }
           }
         }
       }

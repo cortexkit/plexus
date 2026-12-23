@@ -675,7 +675,7 @@ async fn agent_plugins_review_samples_match_the_real_handler() {
     let root = fixtures().join("plugin-review-v3");
     let regenerate =
         std::env::var("PLEXUS_REGENERATE_PLUGIN_REVIEW_V3_REPLIES").as_deref() == Ok("1");
-    let gmail = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/google-gmail");
+    let gmail = fixtures().join("google-plugins-1.0.1/google-gmail");
     for (name, dir) in [
         ("linear", vectors().join("valid-linear")),
         ("third-party", vectors().join("valid-third-party")),

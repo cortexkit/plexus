@@ -1,10 +1,10 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-google-gmail",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "kind": "plugin",
   "title": "Gmail",
-  "summary": "Read Gmail, work with drafts, and organize messages and threads.",
+  "summary": "Read Gmail, send email, work with drafts, and organize messages and threads.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
@@ -19,18 +19,18 @@
     },
     {
       "path": "mcp.json",
-      "sha256": "d38899ea3236e71b7ba13bf22ebc045e1435fe67ddf6fd2fed5590345a3e0c43",
-      "bytes": 816
+      "sha256": "aada7e624531a1c09b2c3f308f0c815919b1329ad6f88144ad69050beac79683",
+      "bytes": 1897
     },
     {
       "path": "plugin.json",
-      "sha256": "014e14dc21cdfdd3ba91aa987fd1d95fbd3fad695cfa1e3fd5acebfe3c131808",
-      "bytes": 257
+      "sha256": "9f59fe2a3f72e89321a477998bdf5b448f51ee94f1fb5aa38552201871cff3f0",
+      "bytes": 269
     },
     {
       "path": "skills/google-gmail-guide/SKILL.md",
-      "sha256": "8d03cd0767624575538293765af09781fda3ad4ca7b00c6c9e73292a3260e10f",
-      "bytes": 1241
+      "sha256": "959e0a4f4e4a6fa6216b75574157b8cbc10e17e5f96698ef236fbc3f931b40aa",
+      "bytes": 1534
     }
   ],
   "body": {

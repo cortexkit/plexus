@@ -67,6 +67,12 @@
     "source": "https://ssl.gstatic.com/images/branding/productlogos/chat_2026/v1/web-512dp/logo_chat_2026_color_2x_web_512dp.png",
     "source_sha256": "19c48316b8bcf4ab81bc5a36e35b4a3a0dfbaa07d565ca6522539b28792cdbec"
   },
+  "google-contacts": {
+    "none": {
+      "reason": "Google's developer pages for the People API offer no Contacts icon for this use.",
+      "link": "https://developers.google.com/people"
+    }
+  },
   "google-docs": {
     "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
     "sha256": "b5c3fb9a21765dac2e59b0a66b606f52614a4e024362f0b85dbcaffe09083865",

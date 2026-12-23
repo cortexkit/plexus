@@ -1,0 +1,9 @@
+{
+  "source": "https://developers.google.com/people/api/mcp",
+  "read_on": "2026-12-23",
+  "tools": [
+    {"name":"search_directory_people","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"self_mode":false,"inputSchema":{"type":"object","properties":{"query":{"type":"string"},"pageSize":{"type":"integer"},"pageToken":{"type":"string"},"sources":{"type":"array","items":{"type":"string"}}}}},
+    {"name":"search_contacts","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"self_mode":false,"inputSchema":{"type":"object","properties":{"query":{"type":"string"},"maxResults":{"type":"integer"}}}},
+    {"name":"get_user_profile","annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false},"self_mode":false,"inputSchema":{"type":"object","properties":{}}}
+  ]
+}

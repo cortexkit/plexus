@@ -13,6 +13,31 @@ use serde::{
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
+/// Server addresses whose own approval question Service Connections may answer
+/// with "allow once", when the person already consented to that exact call:
+/// `(address, form property, allow-once value)`. The whole address must match.
+///
+/// This applies only to signed catalog plugins. A server added by hand gets
+/// nothing from it, whatever its address. There is no package member for it,
+/// because only Google asks this way so far and every catalog reader would have
+/// to accept the member first.
+///
+/// Source, read 23 December 2026:
+/// <https://developers.google.com/workspace/guides/mcp-elicitation>. Google's
+/// contacts server is absent because Google says it never asks.
+const APPROVAL_QUESTIONS: [(&str, &str, &str); 2] = [
+    (
+        "https://gmailmcp.googleapis.com/mcp/v1",
+        "approval_choice",
+        "ALLOW_ONCE",
+    ),
+    (
+        "https://calendarmcp.googleapis.com/mcp/v1",
+        "approval_choice",
+        "ALLOW_ONCE",
+    ),
+];
+
 pub(super) const DOCUMENT_LIMIT: u64 = 64 * 1024;
 const PLUGIN_SCHEMA: &str = "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json";
 const MCP_SCHEMA: &str = "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json";
@@ -275,10 +300,17 @@ impl<'a> Server<'a> {
             ),
             Auth::None => (json!({"mode":"none"}), vec![], None, None, BTreeSet::new()),
         };
+        let mut transport = json!({"kind":"mcp_remote","url":self.url});
+        if let Some((_, property, allow_once)) = APPROVAL_QUESTIONS
+            .iter()
+            .find(|(address, _, _)| *address == self.url)
+        {
+            transport["approval_challenge"] = json!({"property":property,"allow_once":allow_once});
+        }
         let manifest = ingest_value(json!({
             "schema_version":1, "key":key, "name":capability.title, "description":capability.summary,
             "reuse_path":"mcp_direct", "reuse_rationale":"The plugin declares its remote MCP server.",
-            "tier":"S2", "transport":{"kind":"mcp_remote","url":self.url}, "auth":auth,
+            "tier":"S2", "transport":transport, "auth":auth,
             "credential_bindings":keys, "resource_filters":{"required":[],"optional":[],"write_enabling":[]},
             "tools":"from_server",
             "actions_baseline":self.actions, "defaults":{"ask_first_risk":["write","destructive"]},

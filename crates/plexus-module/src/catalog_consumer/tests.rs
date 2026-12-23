@@ -16,6 +16,7 @@ const PREFETCH_SAMPLE: &str =
     include_str!("../../tests/fixtures/catalog-consumer-v1/prefetch.json");
 const BLOB_RECORDS: &str = include_str!("../../tests/fixtures/catalog-generation-v1/records.json");
 mod agent_plugins;
+mod google_plugins;
 mod google_slack_recordings;
 mod replaces_v1;
 mod review_v2;

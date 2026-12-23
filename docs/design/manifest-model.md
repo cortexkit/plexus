@@ -190,6 +190,13 @@ printable ASCII characters without spaces. Ingest refuses it on any other
 transport kind. Only a declaring connector advertises the
 `elicitation.form` client capability on its tool calls.
 
+For a signed catalog plugin, Service Connections adds this declaration itself
+from a short reviewed list of exact server addresses in
+`crates/plexus-module/src/catalog_consumer/agent_plugin.rs`, now Google's Gmail
+and Calendar servers at `/mcp/v1`; a server the person added by hand never gets
+it. There is no package member for it because only Google asks this way so far,
+and a new member would first have to go through every reader of the catalog.
+
 Service Connections answers once with the declared `allow_once` value only when
 all of these hold: the connector declares `approval_challenge`; the person
 consented to this exact dispatch, by approving its card for these arguments or
