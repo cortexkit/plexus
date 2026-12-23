@@ -60,7 +60,7 @@ fn install_release(store: &PlexusStore, release: &Release) {
         },
         tool_names: BTreeSet::new(),
         picks: Some(InstallPicks {
-            review_id: "review".into(),
+            review_id: format!("review {}", release.version),
             agent_ids: [PLEX, ALF].map(String::from).into(),
         }),
     };
@@ -126,7 +126,7 @@ impl Rig {
 
     /// The reading of every list that happens once a minute.
     fn probe(&self) {
-        crate::test_support::run_health_probes(&self.state);
+        blocking_section(|| crate::test_support::run_health_probes(&self.state));
     }
 
     async fn catalog(&self, agent: &str) -> Value {
@@ -636,10 +636,7 @@ async fn a_fonso_without_the_plugin_brings_no_card() {
         .unwrap();
     assert_eq!(marked(&rig.catalog(ALF).await), [] as [&str; 0]);
     let refusal = rig.call(ALF, UPDATE).await;
-    assert_eq!(
-        refusal["errorCode"], "plugin_agent_grant_absent",
-        "{refusal}"
-    );
+    assert_eq!(refusal["errorCode"], "agent_grant_absent", "{refusal}");
     assert_eq!(rig.pass(true, 0).await, None);
     assert_eq!(rig.approvals.cards(), [] as [Value; 0]);
 }
@@ -660,6 +657,7 @@ async fn the_rows_follow_the_plugin_and_its_sign_in() {
     crate::catalog_consumer::activation::refresh_tools(&rig.state, ids, false);
     rig.list();
     assert_eq!(rig.generation().await, first);
+    assert!(rig.marked().await.contains(&UPDATE.to_owned()));
     let refusal = rig.call_on(flow_of(PLEX), CallMode::Flow, UPDATE).await;
     assert_eq!(refusal["errorCode"], "tool_not_read_only", "{refusal}");
 
@@ -690,7 +688,8 @@ async fn the_rows_follow_the_plugin_and_its_sign_in() {
         .apply_catalog_plugins("uninstall", &[], &Default::default());
     assert_eq!(gone.unwrap(), [SENTRY]);
     assert_eq!(rig.marked().await, [] as [&str; 0]);
-    assert_eq!(rig.call(PLEX, UPDATE).await["errorCode"], "unknown_method");
+    let unknown = rig.call(PLEX, UPDATE).await;
+    assert_eq!(unknown["error"]["code"], "unknown_method", "{unknown}");
 }
 
 /// Our lists were reviewed for one address each.
@@ -704,7 +703,8 @@ async fn another_address_gets_no_rows() {
     rig.probe();
     assert!(row(&rig.catalog(PLEX).await, "sentry_search_issues").is_some());
     assert_eq!(rig.marked().await, [] as [&str; 0]);
-    assert_eq!(rig.call(PLEX, UPDATE).await["errorCode"], "unknown_method");
+    let unknown = rig.call(PLEX, UPDATE).await;
+    assert_eq!(unknown["error"]["code"], "unknown_method", "{unknown}");
     // An update to the reviewed address counts once its list was read.
     install_release(
         rig.state.store(),
@@ -750,12 +750,14 @@ async fn a_hidden_tool_never_takes_another_tools_name() {
     let ids = vec![other.to_owned()];
     crate::catalog_consumer::activation::refresh_tools(&rig.state, ids, false);
     rig.list();
-    let source = rig.state.runtime.credential_source();
-    rig.state
-        .runtime
-        .reconciler
-        .health_probe_connection(OWNER, other, source.as_ref())
-        .unwrap();
+    blocking_section(|| {
+        let source = rig.state.runtime.credential_source();
+        rig.state
+            .runtime
+            .reconciler
+            .health_probe_connection(OWNER, other, source.as_ref())
+            .unwrap()
+    });
     let catalog = rig.catalog(PLEX).await;
     let ours = row(&catalog, UPDATE).unwrap();
     assert_eq!(

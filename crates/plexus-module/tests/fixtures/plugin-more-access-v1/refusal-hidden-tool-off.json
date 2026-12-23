@@ -1,0 +1,23 @@
+{
+  "content": [
+    {
+      "text": "{\n  \"error\": {\n    \"code\": \"needs_more_access\",\n    \"detail\": {\n      \"card\": \"off\",\n      \"connection_id\": \"plugin-cortexkit__sentry\",\n      \"scopes\": [\n        \"Triage Issues\"\n      ]\n    },\n    \"message\": \"Sentry needs more access for this: Triage Issues. The person doesn't want to be asked for more access there. Don't repeat the call; go on without it.\",\n    \"retryable\": false,\n    \"transmission\": \"not_sent\"\n  }\n}",
+      "type": "text"
+    }
+  ],
+  "errorCode": "needs_more_access",
+  "isError": true,
+  "structuredContent": {
+    "code": "needs_more_access",
+    "detail": {
+      "card": "off",
+      "connection_id": "plugin-cortexkit__sentry",
+      "scopes": [
+        "Triage Issues"
+      ]
+    },
+    "message": "Sentry needs more access for this: Triage Issues. The person doesn't want to be asked for more access there. Don't repeat the call; go on without it.",
+    "retryable": false,
+    "transmission": "not_sent"
+  }
+}

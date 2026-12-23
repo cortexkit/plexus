@@ -1,0 +1,57 @@
+{
+  "method": "consent.request",
+  "params": {
+    "dedup_key": "access:plugin-cortexkit__sentry",
+    "default": "not_now",
+    "facts": [
+      {
+        "label": "Missing",
+        "value": "Triage Issues"
+      },
+      {
+        "label": "Counts for",
+        "value": "Every Fonso that may use Sentry"
+      },
+      {
+        "label": "On that page",
+        "value": "Tick “Triage Issues”, and again what you allowed before. The page may not remember it."
+      }
+    ],
+    "kind": "consent",
+    "late_execution": "notify_only",
+    "material_damage": false,
+    "on_expiry": "deny",
+    "options": [
+      {
+        "effect": "decline",
+        "id": "not_now",
+        "label": "Not now"
+      },
+      {
+        "detail": "Fonsos then see only the tools that this sign-in allows.",
+        "effect": "decline",
+        "id": "dont_ask",
+        "label": "Don't ask again"
+      }
+    ],
+    "prompt": "You signed in at Sentry, but “Triage Issues” isn't ticked there yet. PLEX wants to use “Update issue” in Sentry. You decide on Sentry's own page, and only there a permission is added.",
+    "scope": {
+      "connection_id": "plugin-cortexkit__sentry"
+    },
+    "sign_in": {
+      "id": "oauth:mcp:mcp.sentry.dev",
+      "label": "Add access…",
+      "provider": "mcp",
+      "resource": "https://mcp.sentry.dev/mcp",
+      "scopes": [
+        "event:write"
+      ]
+    },
+    "target": {
+      "kind": "service",
+      "label": "Sentry"
+    },
+    "title": "Sentry needs more access",
+    "urgency": "normal"
+  }
+}

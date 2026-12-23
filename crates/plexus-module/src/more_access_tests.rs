@@ -568,9 +568,12 @@ impl Rig {
 
     /// What the vault's notice starts: a complete listing, compared.
     fn list(&self) {
-        Reconcile::default()
-            .reconcile(&self.state, Some(&*self.vault))
-            .unwrap();
+        // A new sign-in reads the service's list on this thread.
+        blocking_section(|| {
+            Reconcile::default()
+                .reconcile(&self.state, Some(&*self.vault))
+                .unwrap()
+        });
         self.state.runtime.plugin_tools.replace(self.state.store());
     }
 

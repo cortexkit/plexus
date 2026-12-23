@@ -758,10 +758,10 @@ fn declined_on_conn(conn: &Connection, ask: &AccessAsk<'_>, now: i64) -> rusqlit
 }
 
 /// The service's tool list was read completely with the person's sign-in of
-/// `signed_in_at_ms` at `credential_id`, and has `listed`. A tool that is in it
-/// is there, whenever the person signed in. That one is not there is said on
-/// the card only after a sign-in that is newer than the one the request began
-/// with: before that nobody had a chance to tick it.
+/// `signed_in_at_ms` at `credential_id`, and has `listed`. A wanted tool in
+/// that list is there now, whenever the person signed in. One that isn't in it
+/// is called "not ticked" on the card only after a sign-in that is newer than
+/// the one the request began with: before that nobody had a chance to tick it.
 pub(super) fn tools_listed_on_conn(
     conn: &Connection,
     connection_id: &str,

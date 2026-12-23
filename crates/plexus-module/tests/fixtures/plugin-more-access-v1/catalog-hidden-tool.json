@@ -1,0 +1,39 @@
+{
+  "tools": [
+    {
+      "capabilities": [
+        "plugin:cortexkit.sentry/v1"
+      ],
+      "description": "Resolve, ignore, reopen, assign or prioritize an issue. Needs more access; using it asks the person.",
+      "input_schema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "modes": [
+        "codemode"
+      ],
+      "name": "sentry_update_issue",
+      "result_format": "tool-result/v1",
+      "schema_digest": "446208e6d264845ca1000c09a95814fb9f17696e17bcaba34a88a5f8a0f07da1",
+      "semantics": 1
+    },
+    {
+      "capabilities": [
+        "plugin:cortexkit.sentry/v1"
+      ],
+      "description": "private vendor wording Reads data.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "modes": [
+        "codemode"
+      ],
+      "name": "sentry_search_issues",
+      "result_format": "tool-result/v1",
+      "schema_digest": "efddc7bd8bbcef73a14eb1ace1ffdaec81e518ef1e13c1e9271d0b8acb694a49",
+      "semantics": 1
+    }
+  ]
+}
