@@ -1790,6 +1790,16 @@ CREATE TABLE built_in_connections (
 );
 ",
     },
+    // One permission card can ask for several repositories of a bot, so their
+    // records share its proposal id. The refusal code is kept so that a refusal
+    // that lasts is audited once and not after every start.
+    Migration {
+        version: 100,
+        statements: "
+DROP INDEX github_manifest_proposal_id;
+ALTER TABLE github_manifest_binding ADD COLUMN refusal_code TEXT;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

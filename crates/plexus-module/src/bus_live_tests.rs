@@ -662,7 +662,8 @@ fn seed_pending_card(store: &PlexusStore) {
                 card_id: Some("el_2".into()),
                 card_approved: false,
                 present: true,
-                revision: -1
+                revision: -1,
+                refusal_code: None,
             },
             None
         )

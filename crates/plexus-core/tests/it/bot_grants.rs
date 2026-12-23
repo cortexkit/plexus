@@ -4,7 +4,7 @@ use plexus_core::credentials::{
 };
 use plexus_core::github::{
     agent_policy::bot_grants::{decode_active, ActiveBotGrants, WatchNotice},
-    manifest_binding::wire::{Failure, GrantsProposal},
+    manifest_binding::wire::{BindingsProposal, Failure},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -91,37 +91,21 @@ fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
 }
 
 #[test]
-fn producer_proposal_replies_and_vault_owned_card_decode() {
-    for (name, card) in [("pending", None), ("filed", Some("grant-card-1"))] {
-        assert_eq!(
-            GrantsProposal::decode(sample(&format!("proposal-{name}.json"))).unwrap(),
-            GrantsProposal::Pending {
-                proposal_id: "00000000000000000000000000".into(),
-                grant_id: "00000000000000000000000000000000".into(),
-                card_id: card.map(str::to_owned)
-            }
-        );
-    }
-    assert_eq!(
-        GrantsProposal::decode(sample("proposal-already-bound.json")),
-        Ok(GrantsProposal::AlreadyBound)
-    );
+fn producer_refusals_and_vault_owned_card_decode() {
+    // A refusal of the whole request has the same shape for one repository
+    // and for a list.
     for name in [
         "bound_to_other_agent",
         "holder_not_bound",
         "repository_pending_other_agent",
     ] {
-        let Err(Failure::Domain(refusal)) =
-            GrantsProposal::decode(sample(&format!("proposal-refused-{name}.json")))
-        else {
+        let reply = sample(&format!("proposal-refused-{name}.json"));
+        let Err(Failure::Domain(refusal)) = BindingsProposal::decode(reply, &[]) else {
             panic!("expected a domain refusal: {name}")
         };
         assert_eq!(refusal.code, name);
         assert_eq!(refusal.class, "permanent");
     }
-    let mut bad = sample("proposal-pending.json");
-    bad["result"].as_object_mut().unwrap().remove("card_id");
-    assert_eq!(GrantsProposal::decode(bad), Err(Failure::InvalidReply));
 
     // This is the vault's outbound card, not a reply that Plexus may file or handle.
     let grant_card = sample("proposal-consent-request.json");

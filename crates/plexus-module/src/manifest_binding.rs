@@ -103,6 +103,12 @@ fn spawn_every(
                     cards: cards.map_or(&NoCards as &dyn BindingCards, |cards| cards),
                     reader: reader.as_ref(),
                     lives_here: &lives_here,
+                    agent_projects: &state.runtime.agent_projects,
+                    repository_registry: state
+                        .runtime
+                        .repository_registry
+                        .as_deref()
+                        .map(|r| r as _),
                     progress: &mut progress,
                 };
                 let result = if let Some(event) = event.filter(|_| mode == RoutingMode::Policy) {

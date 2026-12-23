@@ -69,6 +69,43 @@ fn manifest_card_approval_survives_import_and_defaults_false_on_old_stores() {
 }
 
 #[test]
+fn shared_proposals_and_refusal_codes_survive_import() {
+    let before_codes = MIGRATIONS.iter().position(|m| m.version == 100).unwrap();
+    for has_codes in [false, true] {
+        let f = Fixture::new();
+        let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+        let steps = before_codes + usize::from(has_codes);
+        source.migrate("plexus", &MIGRATIONS[..steps]).unwrap();
+        source.with_conn(|conn| conn.execute_batch(
+            "INSERT INTO github_app_handle(app_handle_id,agent_id,app_id,credential_reference,status,connection_principal,connection_id)
+                 VALUES ('app','agent',7,'github_app:app','enabled','direct','c');
+             INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,state,card_id,present)
+                 VALUES ('app','org/a','agent','proposal','pending','card',1),
+                        ('app','org/c','agent',NULL,'observed',NULL,1);"
+        )).unwrap();
+        if has_codes {
+            source.with_conn(|conn| conn.execute_batch(
+                "INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,state,card_id,present)
+                     VALUES ('app','org/b','agent','proposal','pending','card',1);
+                 UPDATE github_manifest_binding SET refusal_code='archived' WHERE repository='org/c';"
+            )).unwrap();
+        }
+        drop(source);
+        f.import();
+        let dest = f.destination();
+        let read = |sql: &str| -> Option<String> { dest.query_row(sql, [], |r| r.get(0)).unwrap() };
+        assert_eq!(
+            read("SELECT group_concat(repository) FROM github_manifest_binding WHERE proposal_id='proposal' AND card_id='card'"),
+            Some(if has_codes { "org/a,org/b" } else { "org/a" }.into())
+        );
+        assert_eq!(
+            read("SELECT refusal_code FROM github_manifest_binding WHERE repository='org/c'"),
+            has_codes.then(|| "archived".into())
+        );
+    }
+}
+
+#[test]
 fn target_rules_survive_store_cutover_but_local_card_withdrawals_do_not() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();

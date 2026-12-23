@@ -1,6 +1,8 @@
 //! Durable proposal progress and installation-presence observations. A declined
 //! repository is eligible again only after a complete listing omits it and a
 //! later complete listing contains it. Failed or partial lists change nothing.
+//! Once permission cards decide what bots may do, the vault remembers a "no",
+//! and its answer to each look replaces the record.
 
 use super::{append_audit_on_conn, AuditRecord, PlexusStore, StoreError};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -20,6 +22,9 @@ pub struct BindingRecord {
     pub card_approved: bool,
     pub present: bool,
     pub revision: i64,
+    /// Why the vault refused to ask the person for this repository. Set only
+    /// while permission cards decide what bots may do, with state `observed`.
+    pub refusal_code: Option<String>,
 }
 
 impl BindingRecord {
@@ -38,6 +43,7 @@ impl BindingRecord {
             card_approved: false,
             present: true,
             revision: -1,
+            refusal_code: None,
         }
     }
 }
@@ -57,6 +63,7 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BindingRecord> {
         present: row.get(10)?,
         revision: row.get(11)?,
         card_approved: row.get(12)?,
+        refusal_code: row.get(13)?,
     })
 }
 
@@ -113,7 +120,7 @@ impl PlexusStore {
 
     pub fn github_manifest_bindings(&self) -> Result<Vec<BindingRecord>, StoreError> {
         self.inner.with_read(|conn| {
-            conn.prepare("SELECT app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved FROM github_manifest_binding ORDER BY app_handle_id,repository")?
+            conn.prepare("SELECT app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved,refusal_code FROM github_manifest_binding ORDER BY app_handle_id,repository")?
                 .query_map([], row)?.collect()
         })
     }
@@ -134,7 +141,7 @@ impl PlexusStore {
                 }
             }
             for repository in repositories {
-                conn.execute("UPDATE github_manifest_binding SET agent_id=?3,proposal_id=NULL,manifest_version=NULL,manifest_sha256=NULL,statement_b64url=NULL,expires_at_ms=NULL,state='observed',card_id=NULL,present=1,revision=revision+1,card_approved=0
+                conn.execute("UPDATE github_manifest_binding SET agent_id=?3,proposal_id=NULL,manifest_version=NULL,manifest_sha256=NULL,statement_b64url=NULL,expires_at_ms=NULL,state='observed',card_id=NULL,present=1,revision=revision+1,card_approved=0,refusal_code=NULL
                     WHERE app_handle_id=?1 AND repository=?2 AND present=0", params![handle.app_handle_id, repository, handle.agent_id])?;
             }
             Ok(())
@@ -170,14 +177,14 @@ impl PlexusStore {
                 return Ok(false);
             }
             let changed = if record.revision == -1 {
-                conn.execute("INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved)
-                    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,0,?11
+                conn.execute("INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved,refusal_code)
+                    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,0,?11,?12
                     WHERE EXISTS(SELECT 1 FROM github_app_handle WHERE app_handle_id=?1 AND agent_id=?3 AND status='enabled')
                     ON CONFLICT(app_handle_id,repository) DO NOTHING",
-                    params![record.app_handle_id,record.repository,record.agent_id,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.card_approved])? == 1
-            } else { conn.execute("UPDATE github_manifest_binding SET proposal_id=?4,manifest_version=?5,manifest_sha256=?6,statement_b64url=?7,expires_at_ms=?8,state=?9,card_id=?10,revision=revision+1,card_approved=?12
+                    params![record.app_handle_id,record.repository,record.agent_id,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.card_approved,record.refusal_code])? == 1
+            } else { conn.execute("UPDATE github_manifest_binding SET proposal_id=?4,manifest_version=?5,manifest_sha256=?6,statement_b64url=?7,expires_at_ms=?8,state=?9,card_id=?10,revision=revision+1,card_approved=?12,refusal_code=?13
                 WHERE app_handle_id=?1 AND repository=?2 AND revision=?3 AND present=1 AND agent_id=?11",
-                params![record.app_handle_id,record.repository,record.revision,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.agent_id,record.card_approved])? == 1 };
+                params![record.app_handle_id,record.repository,record.revision,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.agent_id,record.card_approved,record.refusal_code])? == 1 };
             if changed {
                 if let Some(event) = event { audit(conn, record, event)?; }
                 if grants { close_grants_bound(conn)?; }
@@ -223,7 +230,7 @@ pub(super) fn close_grants_bound(conn: &Connection) -> rusqlite::Result<()> {
     let mut query = conn.prepare(
         "SELECT m.app_handle_id,m.repository,m.agent_id,m.proposal_id,m.manifest_version,
                 m.manifest_sha256,m.statement_b64url,m.expires_at_ms,m.state,m.card_id,
-                m.present,m.revision,m.card_approved
+                m.present,m.revision,m.card_approved,m.refusal_code
          FROM github_manifest_binding m JOIN github_repo_binding b USING (app_handle_id,repository)
          WHERE m.present=1 AND m.state IN ('pending','awaiting_active') AND m.manifest_version IS NULL",
     )?;
@@ -243,8 +250,8 @@ pub(super) fn close_grants_bound(conn: &Connection) -> rusqlite::Result<()> {
 
 pub(super) fn reset_grants_proposals(conn: &Connection) -> rusqlite::Result<()> {
     // Vault card IDs must never be treated as our own card IDs after rollback.
-    conn.execute("UPDATE github_manifest_binding SET state='observed',proposal_id=NULL,card_id=NULL,revision=revision+1
-                  WHERE manifest_version IS NULL AND state IN ('pending','awaiting_active','bound')", [])?;
+    conn.execute("UPDATE github_manifest_binding SET state='observed',proposal_id=NULL,card_id=NULL,refusal_code=NULL,revision=revision+1
+                  WHERE manifest_version IS NULL AND (state IN ('pending','awaiting_active','bound') OR refusal_code IS NOT NULL)", [])?;
     Ok(())
 }
 

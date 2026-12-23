@@ -8,6 +8,7 @@ use std::{
 };
 
 mod bot_grants;
+mod one_card;
 mod policy_pairing;
 mod settlement;
 
@@ -273,6 +274,7 @@ struct Vault {
     reply: Mutex<Value>,
     agent_replies: Mutex<BTreeMap<String, Value>>,
     repository_replies: Mutex<BTreeMap<String, Value>>,
+    list: one_card::ListVault,
     status: Mutex<Value>,
 }
 impl Vault {
@@ -282,6 +284,7 @@ impl Vault {
             reply: Mutex::new(sample("propose.reply")),
             agent_replies: Mutex::new(BTreeMap::new()),
             repository_replies: Mutex::new(BTreeMap::new()),
+            list: Default::default(),
             status: Mutex::new(sample("active_status.not_ready")),
         }
     }
@@ -315,6 +318,9 @@ impl CkcredRoutePeer for Vault {
                 "repository_selection":"selected","total_count":1,
                 "repositories":[{"full_name":REPO,"private":false}]
             }}));
+        }
+        if method == "manifest.propose_bindings" {
+            return self.list.answer(&params);
         }
         Ok(if method == "manifest.propose_binding" {
             if let Some(reply) = self
@@ -439,6 +445,7 @@ struct Reader {
     calls: Cell<usize>,
     snapshots: std::cell::RefCell<Vec<InstallationRepositories>>,
     fail_handle: std::cell::RefCell<Option<String>>,
+    fail_with: Cell<Option<&'static str>>,
     move_away: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
 }
 impl Reader {
@@ -447,6 +454,7 @@ impl Reader {
             calls: Cell::new(0),
             snapshots: std::cell::RefCell::new(vec![listing(&[REPO])]),
             fail_handle: Default::default(),
+            fail_with: Cell::new(None),
             move_away: Default::default(),
         }
     }
@@ -454,6 +462,9 @@ impl Reader {
 impl InstallationReader for Reader {
     fn repositories(&self, credential_id: &str) -> Result<InstallationRepositories, String> {
         self.calls.set(self.calls.get() + 1);
+        if let Some(code) = self.fail_with.get() {
+            return Err(code.into());
+        }
         if self.fail_handle.borrow().as_deref() == Some(credential_id) {
             return Err("installation_repositories_github_unavailable".into());
         }
@@ -515,6 +526,10 @@ struct Fixture {
     /// Fonsos that Agents and Projects places on another computer.
     elsewhere: std::rc::Rc<std::cell::RefCell<BTreeSet<String>>>,
     gate: Box<dyn Fn(&str) -> bool>,
+    /// Agents and Projects, which answers nothing until a test fills it.
+    registry: std::sync::Arc<one_card::Registry>,
+    agent_projects: AgentProjects,
+    repository_registry: crate::repository_ownership::EntorhinalRepositoryRegistry,
     progress: Progress,
 }
 impl Fixture {
@@ -523,6 +538,7 @@ impl Fixture {
         let gate = lives_here.clone();
         let elsewhere = std::rc::Rc::new(std::cell::RefCell::new(BTreeSet::<String>::new()));
         let remote = elsewhere.clone();
+        let registry = std::sync::Arc::new(one_card::Registry::default());
         Self {
             store: store(),
             vault: Vault::new(),
@@ -533,6 +549,11 @@ impl Fixture {
             gate: Box::new(move |agent| {
                 gate.load(Ordering::SeqCst) && !remote.borrow().contains(agent)
             }),
+            agent_projects: AgentProjects::new(Some(registry.clone())),
+            repository_registry: crate::repository_ownership::EntorhinalRepositoryRegistry::new(
+                registry.clone(),
+            ),
+            registry,
             progress: Progress::default(),
         }
     }
@@ -543,6 +564,8 @@ impl Fixture {
             cards: &self.cards,
             reader: &self.reader,
             lives_here: self.gate.as_ref(),
+            agent_projects: &self.agent_projects,
+            repository_registry: Some(&self.repository_registry),
             progress: &mut self.progress,
         }
     }
@@ -1079,6 +1102,8 @@ fn installation_listing_does_not_prepare_an_app_credential() {
         cards: &cards,
         reader: &reader,
         lives_here: &lives_here,
+        agent_projects: &AgentProjects::new(None),
+        repository_registry: None,
         progress: &mut progress,
     }
     .discover(NOW)

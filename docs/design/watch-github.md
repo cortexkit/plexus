@@ -118,8 +118,11 @@ transitions are logged.
 Where a Fonso lives comes from `AgentRegistry::bot_residence`, read fresh from
 Agents and Projects. Only `Local` admits, and this store's own record of a move
 must agree. App keys can be in the vaults of several computers; because a Fonso
-lives on one at a time, one computer sets up its bot and files its repository
-cards.
+lives on one at a time, one computer sets up its bot and asks for its
+repositories. In the vault's `grants` mode it sends the vault one complete list per
+bot, and the vault files one card for it; in `policy` mode Plexus files a card per
+repository. A bot whose Fonso isn't known to live here gets no list, because an
+empty one withdraws its open card.
 
 A Fonso without a residence record gets the status `unclaimed`. When that answer is
 known, fresh, at epoch 0 and without a holder or an open move, Plexus also asks
