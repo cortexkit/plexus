@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report forward updates for pinned vendor plugins as JSON."""
+"""Report updates for pinned vendor plugins and changed lists of hidden tools as JSON."""
 
 import argparse
 import importlib.util
@@ -24,7 +24,9 @@ def load_script(name):
     return module
 
 
-BUILDER = load_script("build-from-upstream")
+UNLISTED = load_script("build-unlisted-tools")
+# Both scripts must raise the same BuildError class for CHECK_ERRORS to catch it.
+BUILDER = UNLISTED.BUILDER
 SHA = re.compile(r"[0-9a-f]{40}")
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 CHECK_ERRORS = (BUILDER.BuildError, OSError, KeyError, TypeError, ValueError,
@@ -138,11 +140,60 @@ def check(root, plugins=()):
     return report
 
 
+def access_changes(root, name, cfg, access):
+    """Differences between the shipped list and what the vendor's source says now."""
+    path = root / UNLISTED.OUTPUTS / f"{name}.json"
+    shipped = {tool["name"]: {key: tool[key] for key in ("allow", "scopes")}
+               for tool in BUILDER.json_object(path.read_bytes(), path.name)["tools"]}
+    current = {tool: value for tool, value in access.items() if tool not in cfg["left_out"]}
+    return {"added": sorted(current.keys() - shipped.keys()),
+            "changed": sorted(tool for tool in current.keys() & shipped.keys() if current[tool] != shipped[tool]),
+            "removed": sorted(shipped.keys() - current.keys())}
+
+
+def check_unlisted_tools(root, plugins=()):
+    """Records for moved vendors, and lookup errors. A changed form is a record with a reason."""
+    records, errors = [], []
+    for path in sorted((root / UNLISTED.INPUTS).glob("*.json")):
+        name = path.stem
+        if plugins and name not in plugins:
+            continue
+        try:
+            cfg = UNLISTED.read_input(path.read_bytes(), name)
+            repository, old = cfg["repository"], cfg["commit"]
+            new, _ = tracked_tip(cfg, root)
+            if new == old:
+                continue
+            record = {"plugin": name, "old_sha": old, "new_sha": new,
+                      "compare_url": compare_url(repository, old, new)}
+            scratch = root / "target" / "scratch"
+            scratch.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix="unlisted-tools-", dir=scratch) as temporary:
+                tree = UNLISTED.open_tree(temporary, {**cfg, "commit": new})
+                try:
+                    access, _ = UNLISTED.vendor_access(name, cfg, tree)
+                except BUILDER.BuildError as error:
+                    record["reason"] = str(error)
+                else:
+                    record.update(access_changes(root, name, cfg, access))
+            records.append(record)
+        except CHECK_ERRORS as error:
+            errors.append({"plugin": f"{name} (tools that need more access)", "reason": str(error)})
+    return records, errors
+
+
+def check_all(root, plugins=()):
+    report = check(root, plugins)
+    report["unlisted_tools"], errors = check_unlisted_tools(root, plugins)
+    report["errors"] += errors
+    return report
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plugins", nargs="*", help="plugin slugs (default: all with an upstream.json)")
     args = parser.parse_args(argv)
-    report = check(ROOT, args.plugins)
+    report = check_all(ROOT, args.plugins)
     print(json.dumps(report, indent=2))
     return int(bool(report["errors"]))
 

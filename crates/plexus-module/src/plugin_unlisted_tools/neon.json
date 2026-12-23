@@ -1,0 +1,1660 @@
+{
+  "server": "https://mcp.neon.tech/mcp",
+  "source": {
+    "repository": "https://github.com/neondatabase/mcp-server-neon",
+    "commit": "42b706d47e39c1c7aa6d3256a5d81d88edab1781",
+    "files": [
+      "mcp/__tests__/__snapshots__/hosted-tools-catalog.md",
+      "mcp/oauth/consent-dialog.ts",
+      "mcp/tools/grant-filter.ts",
+      "mcp/utils/secrets.ts"
+    ]
+  },
+  "tools": [
+    {
+      "name": "add_auth_oauth_provider",
+      "summary": "Add a social login provider to a branch's Neon Auth.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "add_auth_trusted_domain",
+      "summary": "Allow a domain as a redirect target after sign-in.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "call_api",
+      "summary": "Send a request to any endpoint of the Neon API.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Database owner",
+          "Setup credentials",
+          "Select all",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "compare_database_schema",
+      "summary": "Compare the schema of a database between two branches.",
+      "allow": [
+        [
+          "Schema"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "complete_database_migration",
+      "summary": "Apply or discard a prepared database migration.",
+      "allow": [
+        [
+          "Querying",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "complete_query_tuning",
+      "summary": "Apply or discard the changes of a query tuning.",
+      "allow": [
+        [
+          "Querying",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "count_projects",
+      "summary": "Count the active projects of an organization.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "create_auth_oauth_client",
+      "summary": "Register a client with a branch's Neon Auth OAuth server.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_auth_user",
+      "summary": "Create a Neon Auth user on a branch.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_branch",
+      "summary": "Create a branch of a project.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_credential",
+      "summary": "Issue a scoped credential for a branch.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_postgres_database",
+      "summary": "Create a database on a branch.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_postgres_endpoint",
+      "summary": "Create a compute endpoint on a branch.",
+      "allow": [
+        [
+          "Endpoints",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_postgres_role",
+      "summary": "Create a Postgres role and return its password.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_project",
+      "summary": "Create a project.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_snapshot",
+      "summary": "Create a snapshot of a branch.",
+      "allow": [
+        [
+          "Snapshots",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_storage_bucket",
+      "summary": "Create a storage bucket on a branch.",
+      "allow": [
+        [
+          "Storage",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "create_trigger",
+      "summary": "Run a function on a schedule or after an upload.",
+      "allow": [
+        [
+          "Functions",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_auth_oauth_client",
+      "summary": "Permanently delete a client of a branch's Neon Auth OAuth server.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_auth_oauth_provider",
+      "summary": "Delete a social login provider from a branch's Neon Auth.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_auth_trusted_domain",
+      "summary": "Remove a domain from the allowed redirect targets after sign-in.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_auth_user",
+      "summary": "Permanently delete a Neon Auth user.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_branch",
+      "summary": "Delete a branch with all its data.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_data_api",
+      "summary": "Delete the Neon Data API of a database.",
+      "allow": [
+        [
+          "Data API",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_function",
+      "summary": "Delete a function from a branch.",
+      "allow": [
+        [
+          "Functions",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_functions_custom_domain",
+      "summary": "Remove a custom domain from a branch.",
+      "allow": [
+        [
+          "Functions",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_organization_spending_limit",
+      "summary": "Delete an organization's spending limit and its notifications.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_postgres_database",
+      "summary": "Delete a database with its data.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_postgres_endpoint",
+      "summary": "Delete a compute endpoint and drop its connections.",
+      "allow": [
+        [
+          "Endpoints",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_postgres_role",
+      "summary": "Delete a Postgres role.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_project",
+      "summary": "Delete a project with all its branches and databases.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_snapshot",
+      "summary": "Delete a snapshot.",
+      "allow": [
+        [
+          "Snapshots",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_storage_bucket",
+      "summary": "Delete a storage bucket.",
+      "allow": [
+        [
+          "Storage",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_storage_object",
+      "summary": "Delete one object from a storage bucket.",
+      "allow": [
+        [
+          "Storage",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_storage_objects_by_prefix",
+      "summary": "Delete all objects in a storage bucket whose key starts with a prefix.",
+      "allow": [
+        [
+          "Storage",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "delete_trigger",
+      "summary": "Delete a function trigger.",
+      "allow": [
+        [
+          "Functions",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "deploy_function",
+      "summary": "Deploy code and settings to a function.",
+      "allow": [
+        [
+          "Functions",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "describe_branch",
+      "summary": "Show a branch with the schemas and tables of a database.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "describe_project",
+      "summary": "Get the settings, owner and usage of a project.",
+      "allow": [
+        [
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "describe_table_schema",
+      "summary": "Show the columns, indexes and constraints of a table.",
+      "allow": [
+        [
+          "Schema"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "disable_auth",
+      "summary": "Turn off Neon Auth on a branch.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "disable_organization_spending_limit",
+      "summary": "Stop suspending an organization that reaches its spending limit.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "disable_realtime",
+      "summary": "Turn off Realtime on a branch.",
+      "allow": [
+        [
+          "Realtime",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "enable_realtime",
+      "summary": "Turn on Realtime on a branch or change its allowed origins.",
+      "allow": [
+        [
+          "Realtime",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "explain_sql_statement",
+      "summary": "Show the execution plan of an SQL statement.",
+      "allow": [
+        [
+          "Querying"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "fetch",
+      "summary": "Get an organization, project, branch, compute or snapshot by its ID.",
+      "allow": [
+        [
+          "All projects you can access"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "finalize_branch_restore",
+      "summary": "Finish restoring a branch from a snapshot.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "get_auth",
+      "summary": "Get the Neon Auth record of a branch.",
+      "allow": [
+        [
+          "Neon Auth"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_auth_oauth_client",
+      "summary": "Get one client of a branch's Neon Auth OAuth server.",
+      "allow": [
+        [
+          "Neon Auth"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_auth_oauth_server",
+      "summary": "Get the settings of a branch's Neon Auth OAuth server.",
+      "allow": [
+        [
+          "Neon Auth"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_branch",
+      "summary": "Get the record of one branch.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_connection_string",
+      "summary": "Get a Postgres connection string with its password.",
+      "allow": [
+        [
+          "Database owner",
+          "Setup credentials",
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "get_data_api",
+      "summary": "Get the Neon Data API settings of a database.",
+      "allow": [
+        [
+          "Data API"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_database_tables",
+      "summary": "List the tables and views of a database.",
+      "allow": [
+        [
+          "Schema"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_default_branch",
+      "summary": "Get the default branch of a project.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_doc",
+      "summary": "Read a page of the Neon documentation.",
+      "allow": [
+        [
+          "Docs"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_function",
+      "summary": "Get one function of a branch.",
+      "allow": [
+        [
+          "Functions"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_neon_auth_config",
+      "summary": "Get the Neon Auth settings of a branch.",
+      "allow": [
+        [
+          "Neon Auth"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_operation",
+      "summary": "Get one operation and its status.",
+      "allow": [
+        [
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_organization_spending_limit",
+      "summary": "Get an organization's spending limit and usage.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_postgres_database",
+      "summary": "Get one database of a branch.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_postgres_endpoint",
+      "summary": "Get one compute endpoint with its host and state.",
+      "allow": [
+        [
+          "Endpoints"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_postgres_role",
+      "summary": "Get one Postgres role of a branch.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_realtime",
+      "summary": "Get the Realtime state of a branch.",
+      "allow": [
+        [
+          "Realtime"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_realtime_secret",
+      "summary": "Get the secret that signs Realtime tokens.",
+      "allow": [
+        [
+          "Setup credentials",
+          "Realtime",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "get_snapshot_schedule",
+      "summary": "Get the automatic snapshot schedule of a branch.",
+      "allow": [
+        [
+          "Snapshots"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_storage",
+      "summary": "Check whether a branch has object storage.",
+      "allow": [
+        [
+          "Storage"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "get_trigger",
+      "summary": "Get one function trigger.",
+      "allow": [
+        [
+          "Functions"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "inspect_database",
+      "summary": "Run a read-only health check on a database.",
+      "allow": [
+        [
+          "Querying"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_auth_oauth_clients",
+      "summary": "List the clients of a branch's Neon Auth OAuth server.",
+      "allow": [
+        [
+          "Neon Auth"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_auth_oauth_providers",
+      "summary": "List the social login providers of a branch's Neon Auth.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "list_auth_trusted_domains",
+      "summary": "List the allowed redirect targets after sign-in.",
+      "allow": [
+        [
+          "Neon Auth"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_branch_computes",
+      "summary": "List the compute endpoints of one branch.",
+      "allow": [
+        [
+          "Endpoints"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_branches",
+      "summary": "List the branches of a project.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_credentials",
+      "summary": "List the scoped credentials of a branch, without their secrets.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_functions",
+      "summary": "List the functions of a branch.",
+      "allow": [
+        [
+          "Functions"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_functions_custom_domains",
+      "summary": "List the custom domains of a branch.",
+      "allow": [
+        [
+          "Functions"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_operations",
+      "summary": "List the operations of a project.",
+      "allow": [
+        [
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_organizations",
+      "summary": "List your organizations.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_postgres_databases",
+      "summary": "List the databases of a branch.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_postgres_endpoints",
+      "summary": "List the compute endpoints of a project.",
+      "allow": [
+        [
+          "Endpoints"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_postgres_roles",
+      "summary": "List the Postgres roles of a branch.",
+      "allow": [
+        [
+          "Branches"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_project_members",
+      "summary": "List organization members with their roles in a project.",
+      "allow": [
+        [
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_project_permissions",
+      "summary": "List who has access to a project.",
+      "allow": [
+        [
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_projects",
+      "summary": "List the projects of an organization.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_regions",
+      "summary": "List the regions where projects can be created.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_slow_queries",
+      "summary": "List the slowest queries of a database.",
+      "allow": [
+        [
+          "Querying"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_snapshots",
+      "summary": "List the snapshots of a project.",
+      "allow": [
+        [
+          "Snapshots"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_storage_buckets",
+      "summary": "List the storage buckets of a branch.",
+      "allow": [
+        [
+          "Storage"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_storage_objects",
+      "summary": "List the objects in a storage bucket.",
+      "allow": [
+        [
+          "Storage"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "list_triggers",
+      "summary": "List the function triggers of a branch.",
+      "allow": [
+        [
+          "Functions"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "prepare_database_migration",
+      "summary": "Try a schema change on a temporary branch.",
+      "allow": [
+        [
+          "Querying",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "prepare_query_tuning",
+      "summary": "Analyze a slow query on a temporary branch.",
+      "allow": [
+        [
+          "Querying",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "presign_storage_object",
+      "summary": "Get a short-lived link to upload or download one object.",
+      "allow": [
+        [
+          "Setup credentials",
+          "Storage",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "provision_neon_auth",
+      "summary": "Turn on Neon Auth on a branch.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "provision_neon_data_api",
+      "summary": "Create the Neon Data API for a database.",
+      "allow": [
+        [
+          "Data API",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "recover_project",
+      "summary": "Recover a project that was deleted in the last 7 days.",
+      "allow": [
+        [
+          "Projects",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "register_functions_custom_domain",
+      "summary": "Point a custom domain at a function.",
+      "allow": [
+        [
+          "Functions",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "reset_from_parent",
+      "summary": "Reset a branch to its parent and discard its own changes.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "reset_postgres_role_password",
+      "summary": "Give a Postgres role a new password and return it.",
+      "allow": [
+        [
+          "Setup credentials",
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "restart_postgres_endpoint",
+      "summary": "Restart a compute endpoint and drop its connections.",
+      "allow": [
+        [
+          "Endpoints",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "restore_snapshot",
+      "summary": "Restore a snapshot.",
+      "allow": [
+        [
+          "Snapshots",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "revoke_credential",
+      "summary": "Revoke a scoped credential.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "rotate_auth_oauth_client_secret",
+      "summary": "Replace the secret of an OAuth client and return the new one.",
+      "allow": [
+        [
+          "Setup credentials",
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "rotate_credential",
+      "summary": "Replace the secrets of a scoped credential and return the new ones.",
+      "allow": [
+        [
+          "Setup credentials",
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "rotate_realtime_secret",
+      "summary": "Replace the Realtime secret of a branch.",
+      "allow": [
+        [
+          "Realtime",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "run_sql",
+      "summary": "Run one SQL statement.",
+      "allow": [
+        [
+          "Querying"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "run_sql_transaction",
+      "summary": "Run several SQL statements in one transaction.",
+      "allow": [
+        [
+          "Querying",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "search",
+      "summary": "Search organizations, projects, branches, computes and snapshots.",
+      "allow": [
+        [
+          "All projects you can access"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "search_api",
+      "summary": "Find endpoints of the Neon API.",
+      "allow": [
+        [
+          "Docs"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "search_docs",
+      "summary": "Search the Neon documentation.",
+      "allow": [
+        [
+          "Docs"
+        ]
+      ],
+      "scopes": []
+    },
+    {
+      "name": "send_auth_test_email",
+      "summary": "Send a test email through a branch's own mail server.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "set_default_branch",
+      "summary": "Make a branch the default of its project.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "set_organization_spending_limit",
+      "summary": "Set an organization's spending limit.",
+      "allow": [
+        [
+          "All projects you can access",
+          "Projects",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "set_snapshot_schedule",
+      "summary": "Replace the automatic snapshot schedule of a branch.",
+      "allow": [
+        [
+          "Snapshots",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "start_postgres_endpoint",
+      "summary": "Start a suspended compute endpoint.",
+      "allow": [
+        [
+          "Endpoints",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "suspend_postgres_endpoint",
+      "summary": "Suspend a compute endpoint and drop its connections.",
+      "allow": [
+        [
+          "Endpoints",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_allow_localhost",
+      "summary": "Choose whether a branch's Neon Auth accepts localhost.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_config",
+      "summary": "Change the application name in Neon Auth emails.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_email_and_password",
+      "summary": "Change the email and password sign-in of a branch's Neon Auth.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_email_provider",
+      "summary": "Choose which mail server sends Neon Auth emails.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_oauth_client",
+      "summary": "Change a client of a branch's Neon Auth OAuth server.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_oauth_provider",
+      "summary": "Change a social login provider of a branch's Neon Auth.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_oauth_server",
+      "summary": "Change the settings of a branch's Neon Auth OAuth server.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_plugins_magic_link",
+      "summary": "Change the magic link sign-in of a branch's Neon Auth.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_plugins_organization",
+      "summary": "Change how users of a branch's Neon Auth form organizations.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_plugins_phone_number",
+      "summary": "Change the phone number sign-in of a branch's Neon Auth.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_user_role",
+      "summary": "Set the roles of a Neon Auth user.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_auth_webhooks",
+      "summary": "Replace the webhook settings of a branch's Neon Auth.",
+      "allow": [
+        [
+          "Neon Auth",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_branch",
+      "summary": "Rename or protect a branch, or change when it expires.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_data_api",
+      "summary": "Change the Neon Data API settings of a database.",
+      "allow": [
+        [
+          "Data API",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_function",
+      "summary": "Change the display name of a function.",
+      "allow": [
+        [
+          "Functions",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_postgres_database",
+      "summary": "Rename a database or change its owner.",
+      "allow": [
+        [
+          "Branches",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_postgres_endpoint",
+      "summary": "Change the settings of a compute endpoint.",
+      "allow": [
+        [
+          "Endpoints",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_project",
+      "summary": "Change the name or settings of a project.",
+      "allow": [
+        [
+          "Projects",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_snapshot",
+      "summary": "Rename a snapshot or change when it expires.",
+      "allow": [
+        [
+          "Snapshots",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    },
+    {
+      "name": "update_trigger",
+      "summary": "Change a function trigger.",
+      "allow": [
+        [
+          "Functions",
+          "Read and write"
+        ]
+      ],
+      "scopes": [
+        "write"
+      ]
+    }
+  ]
+}

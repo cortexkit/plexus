@@ -26,6 +26,8 @@ BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 BRANCH_PREFIX = "vendor-update/"
 ISSUE_BODY_LIMIT = 65536
 INTRO = "Review these vendor plugin updates together before publishing."
+UNLISTED_NOTE = ("The vendor's source gives another list of the tools that need more access. "
+                 "This job doesn't change ours; scripts/plugins/README.md says how to renew it.")
 CLOSE_COMMENT = "Nothing is waiting for review any more. Closing this issue."
 SHORTENED_NOTE = "Some change lists are shortened to fit this issue. Open the comparison link above for every change."
 
@@ -172,6 +174,9 @@ def summary_body(items, repository, base, limit=ISSUE_BODY_LIMIT):
     def render():
         sections = [INTRO]
         for item in ordered:
+            if "heading" in item:
+                sections.append(f"## {item['heading']}\n\n{detail_for(item)}")
+                continue
             name = item["plugin"]
             version = item["version"]
             url = f"https://github.com/{repository}/compare/{base}...vendor-update/{name}"
@@ -194,9 +199,32 @@ def summary_body(items, repository, base, limit=ISSUE_BODY_LIMIT):
     return body
 
 
-def upstream_lines(record):
-    return [f"Pinned SHA: `{record['old_sha']}`", f"Proposed SHA: `{record['new_sha']}`", "",
+def upstream_lines(record, new="Proposed"):
+    return [f"Pinned SHA: `{record['old_sha']}`", f"{new} SHA: `{record['new_sha']}`", "",
             f"[Compare upstream commits]({record['compare_url']})"]
+
+
+def unlisted_item(record):
+    """A summary section for a changed list of hidden tools; None if the list is the same."""
+    lines = [*upstream_lines(record, "Current"), "", UNLISTED_NOTE, ""]
+    if "reason" in record:
+        # As a code block, text from the vendor's files can't become active Markdown.
+        body = "\n".join([*lines, "The source no longer has the form we reviewed:", "",
+                          indent(record["reason"][:4000], "    ")])
+        compact = "\n".join([*lines, "The source no longer has the form we reviewed."])
+    else:
+        kinds = {kind: record[kind] for kind in ("added", "changed", "removed")}
+        if not any(kinds.values()):
+            return None
+        body = "\n".join([*lines, *(line for kind, names in kinds.items() if names
+                                    for line in (f"### {kind.capitalize()}", "",
+                                                 *(f"- `{name}`" for name in names), ""))]).rstrip()
+        compact = "\n".join([*lines, "Tools: " + ", ".join(f"{len(names)} {kind}"
+                                                          for kind, names in kinds.items()) + "."])
+    # The key can't equal a plugin slug, so an update of the same plugin keeps its own section.
+    return {"plugin": f"{record['plugin']}/unlisted-tools",
+            "heading": f"{record['plugin']}: tools that need more access",
+            "body": body, "compact": compact}
 
 
 def prepare(source, candidate, record, scratch):
@@ -423,6 +451,13 @@ def propose(root, github, report, plugins=()):
             print(f"Could not report {plugin}:\n" + indent(str(error), "    "))
             failed = True
 
+    for record in report.get("unlisted_tools", []):
+        item = unlisted_item(record)
+        if item is None:
+            print(f"{record['plugin']}: upstream moved, its tools that need more access are the same")
+        else:
+            waiting.append(item)
+
     if github is not None:
         waiting_plugins = {item["plugin"] for item in waiting}
         try:
@@ -483,7 +518,7 @@ def main(argv=None):
         if run(ROOT, "git", "status", "--porcelain"):
             parser.error("--apply requires a clean checkout")
         github = GitHub(ROOT, repository, base, token)
-    return propose(ROOT, github, CHECKER["check"](ROOT, args.plugins), args.plugins)
+    return propose(ROOT, github, CHECKER["check_all"](ROOT, args.plugins), args.plugins)
 
 
 if __name__ == "__main__":

@@ -80,6 +80,53 @@ logo or running a renderer, and pins it in the `ck.json` inventory. The source
 index stays in this checkout; it does not ship with the packages. Nightly
 vendor updates carry forward the reviewed icon unchanged.
 
+## Tools that a service hides until the person allows more
+
+Sentry, Neon and Hugging Face leave tools out of their list when the person
+didn't allow them at sign-in. An agent then never learns that they exist.
+`crates/plexus-module/src/plugin_unlisted_tools/<plugin>.json` names these
+tools, and `plugin_unlisted_tools.rs` answers which of them may be hidden at
+exactly the address in the plugin's `mcp.json`:
+
+```json
+{"name": "create_branch",
+ "summary": "Create a branch of a project.",
+ "allow": [["Branches", "Read and write"]],
+ "scopes": ["write"]}
+```
+
+`allow` has the choices of the service's sign-in page, in the page's words.
+One inner list is enough, and all its entries are needed together, in the
+order of the page. `scopes` has the OAuth permissions to ask for. `allow` is
+empty for Hugging Face: no public source shows its page, but its server decides
+by the permissions alone. An entry can't give access. If one is wrong, an agent
+sees a tool that then can't be used.
+
+`python3 scripts/plugins/build-unlisted-tools.py` makes the files from the
+vendor's public source at the commit in
+`scripts/plugins/unlisted-tools/<plugin>.json`; `--check` compares without
+writing. It reads only the few tables it needs and runs no vendor code. To
+renew a list, set `commit` to the vendor's new one and run the script. It stops
+and names what a person has to do:
+
+- **A tool without a summary.** Write one sentence in our own words under
+  `summaries`, or give the reason under `left_out`. Leave out what allowing more
+  doesn't make usable, such as a beta or a tool for some paid plans.
+- **A tool the vendor doesn't hide any more.** Remove its entry.
+- **A changed table, page text or rule.** The script restates the vendor's
+  filter functions, so it pins each one's checksum. Compare the new function
+  with the reader in the script, adjust the reader, then pin the new checksum.
+
+For Neon, `secret_only` names the tools whose result is only a secret. That
+fact comes from a package outside the repository. To renew it, compare
+`https://mcp.neon.tech/api/list-tools` with the same address plus
+`?secrets=none`: the tools missing from the second list belong there.
+
+The nightly job below reads the same tables at the vendor's newest commit. If
+a tool was added or removed, needs something else, or the source no longer has
+the reviewed form, the summary issue gets a section "`<plugin>`: tools that need
+more access". The job proposes no change to these lists.
+
 ## Nightly update proposals
 
 The **Vendor plugin updates** workflow runs nightly at 04:23 UTC on the
@@ -144,7 +191,8 @@ python3 scripts/plugins/check-upstream.py
 python3 scripts/plugins/propose-upstream.py --dry-run cloudflare
 ```
 
-The checker prints JSON with `updates`, `blocked`, and `errors` arrays. Omit
+The checker prints JSON with `updates`, `blocked`, `errors`, and
+`unlisted_tools` arrays. Omit
 the plugin slug to preview every tracked package. The dry run builds in
 scratch space and prints the waiting summary issue and any blocked issues it
 would write. It skips the workflow's Rust package tests and makes no changes

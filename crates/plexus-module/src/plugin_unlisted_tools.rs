@@ -1,0 +1,224 @@
+//! The plugin tools a service may leave out of its tool list because the
+//! person allowed only a part at sign-in.
+//!
+//! Only a few services hide such tools, and they don't say so in their answer.
+//! Their public source does, so the lists are compiled in.
+//! `scripts/plugins/README.md` says how they are made and renewed.
+
+use serde::Deserialize;
+use std::sync::LazyLock;
+
+const FILES: [&str; 3] = [
+    include_str!("plugin_unlisted_tools/hugging-face.json"),
+    include_str!("plugin_unlisted_tools/neon.json"),
+    include_str!("plugin_unlisted_tools/sentry.json"),
+];
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct List {
+    server: String,
+    // Says where a list comes from; only the tests read it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    source: Source,
+    tools: Vec<UnlistedTool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+// Only the tests read it.
+#[cfg_attr(not(test), allow(dead_code))]
+struct Source {
+    repository: String,
+    commit: String,
+    files: Vec<String>,
+}
+
+/// A tool that the service lists only after the person allowed more.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+// Nothing outside the tests asks for these tools yet.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) struct UnlistedTool {
+    pub(crate) name: String,
+    /// One plain sentence in our own words, never the vendor's text.
+    pub(crate) summary: String,
+    /// What the person chooses on the service's sign-in page, in the page's
+    /// words. One inner list is enough, and all its entries are needed
+    /// together, in the order of the page. Empty if the page has no known
+    /// choice; then `scopes` says what is missing.
+    pub(crate) allow: Vec<Vec<String>>,
+    /// The OAuth permissions to ask for, if the vendor names any.
+    pub(crate) scopes: Vec<String>,
+}
+
+static LISTS: LazyLock<Vec<List>> = LazyLock::new(|| {
+    FILES
+        .iter()
+        .map(|file| serde_json::from_str(file).expect("the tests parse every compiled-in list"))
+        .collect()
+});
+
+/// The tools that may be hidden at exactly this server address, sorted by
+/// name. Any other spelling of the address gets none, because the lists were
+/// reviewed only for the address in our own signed plugin.
+// Nothing outside the tests asks for these tools yet.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn unlisted_tools(server: &str) -> &'static [UnlistedTool] {
+    LISTS
+        .iter()
+        .find(|list| list.server == server)
+        .map_or(&[], |list| &list.tools)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::{collections::BTreeSet, fs, path::PathBuf};
+
+    fn repository() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// Every list file with its plugin slug, read from the folder so that a
+    /// file missing from `FILES` is noticed.
+    fn files() -> Vec<(String, String)> {
+        let folder = repository().join("crates/plexus-module/src/plugin_unlisted_tools");
+        let mut files: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                assert_eq!(path.extension().unwrap(), "json", "{path:?}");
+                let slug = path.file_stem().unwrap().to_str().unwrap().to_owned();
+                (slug, fs::read_to_string(path).unwrap())
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn distinct(values: &[String]) -> bool {
+        values.iter().collect::<BTreeSet<_>>().len() == values.len()
+    }
+
+    #[test]
+    fn every_list_in_the_folder_is_compiled_in() {
+        let contents: Vec<_> = files().into_iter().map(|(_, content)| content).collect();
+        assert_eq!(contents, FILES);
+    }
+
+    #[test]
+    fn lists_are_for_the_address_of_the_plugin_they_are_named_after() {
+        for (slug, content) in files() {
+            let list: List = serde_json::from_str(&content).unwrap();
+            let manifest = repository().join("plugins").join(&slug).join("mcp.json");
+            let manifest: Value =
+                serde_json::from_str(&fs::read_to_string(manifest).unwrap()).unwrap();
+            let servers = manifest["mcpServers"].as_object().unwrap();
+            assert_eq!(servers.len(), 1, "{slug}");
+            assert_eq!(
+                servers.values().next().unwrap()["url"],
+                list.server,
+                "{slug}"
+            );
+        }
+    }
+
+    #[test]
+    fn lists_are_bounded_sorted_and_complete() {
+        for (slug, content) in files() {
+            assert!(content.len() <= 64 * 1024, "{slug}: {}", content.len());
+            let list: List = serde_json::from_str(&content).unwrap();
+            assert!(list.source.repository.starts_with("https://"), "{slug}");
+            assert!(
+                list.source.commit.len() == 40
+                    && list
+                        .source
+                        .commit
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')),
+                "{slug}"
+            );
+            assert!(!list.source.files.is_empty(), "{slug}");
+            assert!((1..=200).contains(&list.tools.len()), "{slug}");
+            assert!(
+                list.tools
+                    .windows(2)
+                    .all(|pair| pair[0].name < pair[1].name),
+                "{slug}: sorted by name without duplicates"
+            );
+            for tool in &list.tools {
+                let at = format!("{slug}: {}", tool.name);
+                assert!(!tool.name.is_empty() && tool.name.len() <= 64, "{at}");
+                assert!(
+                    tool.name
+                        .bytes()
+                        .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_')),
+                    "{at}"
+                );
+                assert!(tool.summary.chars().count() <= 120, "{at}");
+                assert!(tool.summary.ends_with('.'), "{at}");
+                assert!(!tool.summary.chars().any(char::is_control), "{at}");
+                assert!(
+                    !(tool.allow.is_empty() && tool.scopes.is_empty()),
+                    "{at}: neither a choice nor a permission"
+                );
+                for together in &tool.allow {
+                    assert!(!together.is_empty() && distinct(together), "{at}");
+                    assert!(
+                        together.iter().all(|choice| !choice.trim().is_empty()),
+                        "{at}"
+                    );
+                }
+                assert!(distinct(&tool.scopes), "{at}");
+                assert!(tool.scopes.iter().all(|scope| !scope.is_empty()), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_exact_address_has_tools() {
+        let tool = unlisted_tools("https://mcp.sentry.dev/mcp")
+            .iter()
+            .find(|tool| tool.name == "create_alert_rule")
+            .unwrap();
+        assert_eq!(tool.summary, "Create an alert rule.");
+        assert_eq!(tool.allow, [["Manage Projects & Teams"]]);
+        assert_eq!(tool.scopes, ["org:read", "project:read", "alerts:write"]);
+        assert!(!unlisted_tools("https://huggingface.co/mcp?login").is_empty());
+
+        for other in [
+            "",
+            "https://mcp.sentry.dev",
+            "https://mcp.sentry.dev/mcp/",
+            "https://mcp.sentry.dev/mcp/acme",
+            "https://mcp.sentry.dev/mcp?experimental=1",
+            "https://MCP.sentry.dev/mcp",
+            "http://mcp.sentry.dev/mcp",
+            "https://huggingface.co/mcp",
+        ] {
+            assert!(unlisted_tools(other).is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn choices_say_what_is_needed_together_and_what_instead() {
+        let find = |server, name| {
+            unlisted_tools(server)
+                .iter()
+                .find(|tool| tool.name == name)
+                .unwrap()
+        };
+        let neon = find("https://mcp.neon.tech/mcp", "create_branch");
+        assert_eq!(neon.allow, [["Branches", "Read and write"]]);
+        let sentry = find("https://mcp.sentry.dev/mcp", "get_issue_activity");
+        assert_eq!(
+            sentry.allow,
+            [["Inspect Issues & Events"], ["Triage Issues"]]
+        );
+        let hugging_face = find("https://huggingface.co/mcp?login", "hf_jobs");
+        assert!(hugging_face.allow.is_empty());
+        assert_eq!(hugging_face.scopes, ["jobs"]);
+    }
+}

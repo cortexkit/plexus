@@ -1,0 +1,67 @@
+{
+  "server": "https://huggingface.co/mcp?login",
+  "source": {
+    "repository": "https://github.com/huggingface/hf-mcp-server",
+    "commit": "bd80e180c03feb6ab4b6c2f5240a3d2c6f6f6e9a",
+    "files": [
+      "packages/app/src/server/utils/tool-selection-strategy.ts",
+      "packages/app/src/shared/settings.ts",
+      "packages/mcp/src/create-repo.ts",
+      "packages/mcp/src/hf-fs-write.ts",
+      "packages/mcp/src/jobs/jobs-tool.ts",
+      "packages/mcp/src/sandbox-tool.ts",
+      "packages/mcp/src/tool-ids.ts",
+      "packages/mcp/src/whoami/capabilities.ts"
+    ]
+  },
+  "tools": [
+    {
+      "name": "create_repo",
+      "summary": "Create a model, dataset, Space or bucket repository, or duplicate an existing one.",
+      "allow": [],
+      "scopes": [
+        "contribute-repos"
+      ]
+    },
+    {
+      "name": "hf_fs_write",
+      "summary": "Upload, change or delete files in a repository.",
+      "allow": [],
+      "scopes": [
+        "write-repos"
+      ]
+    },
+    {
+      "name": "hf_jobs",
+      "summary": "Run, schedule, inspect and cancel jobs on Hugging Face hardware.",
+      "allow": [],
+      "scopes": [
+        "jobs"
+      ]
+    },
+    {
+      "name": "hf_sandbox",
+      "summary": "Create, inspect and stop a remote sandbox.",
+      "allow": [],
+      "scopes": [
+        "jobs"
+      ]
+    },
+    {
+      "name": "hf_sandbox_exec",
+      "summary": "Run a shell command in a remote sandbox.",
+      "allow": [],
+      "scopes": [
+        "jobs"
+      ]
+    },
+    {
+      "name": "hf_sandbox_fs",
+      "summary": "Read, write and delete files in a remote sandbox.",
+      "allow": [],
+      "scopes": [
+        "jobs"
+      ]
+    }
+  ]
+}
