@@ -38,7 +38,7 @@ Each downloadable program ZIP includes `THIRD-PARTY-NOTICES.md`. The separate ca
 ## Security
 
 - **Credentials stay in the vault.** Service Connections stores only references to vault entries. It fetches a credential for one outgoing request and never returns it, logs it or shows it to a Fonso. A tool call that contains something that looks like a credential is refused.
-- **Who is asking comes from the daemon.** The calling Fonso and module are taken only from the CortexKit daemon's record of the connection, never from the request itself.
+- **Who is asking comes from the CortexKit service.** The calling Fonso and module are taken only from its record of the connection, never from the request itself.
 - **Everything needs an explicit grant.** Each call needs a grant for the calling module, and actions taken as a Fonso also need a grant for that Fonso. An empty grant allows nothing.
 - **Built-in search permissions don't ask you to verify it's you.** Prefrontal, Broca, Third-Party Harnesses (`thalamus-harness`), Basal, and Striatum can use `search` and `searchGitHub` on eligible operator-owned providers. No other module or action is covered. Provider credentials and the usual call checks still apply.
 - **Changing standing permissions needs you.** Manually adding a connection, a grant, a wider set of actions, an "allow" policy, mail recipients, or a GitHub bot or repository asks you to verify it's you on this computer. Revoking a grant, a standing rule, or plugin access from a terminal also needs you to verify it's you. The trusted desktop can confirm a revoke silently, and the Permissions page asks once, not again when Service Connections receives the request. Automatic cleanup does not ask.
