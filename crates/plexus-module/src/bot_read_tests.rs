@@ -116,7 +116,7 @@ pub(crate) async fn send_bound_with_principal(
             false,
         )
         .unwrap();
-    handle_tool_request(frame, &writer, runtime, &routes)
+    handle_tool_request_with_confirmed_test_peer(frame, &writer, runtime, &routes)
         .await
         .unwrap();
     recv_within(

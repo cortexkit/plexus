@@ -2839,37 +2839,35 @@ where
         self.maybe_report_decision_outcome(reservation, dispatch, terminal)
     }
 
+    /// The held request, when `decider` could approve it right now. Writes
+    /// nothing, so a caller can find out whether to ask the person, and about
+    /// what, before [`Self::approve_request`] checks everything again.
+    pub fn approvable_request(
+        &self,
+        principal: &str,
+        request_id: &str,
+        decider: &str,
+    ) -> Result<ActionRequestRecord, Denial> {
+        let request = self.request_for_approval(principal, request_id, decider)?;
+        if RequestStatus::of(&request.status) != RequestStatus::Pending
+            || request.expires_at <= self.now_ms()
+        {
+            return Err(Denial::Policy(undecidable_reason(&request)));
+        }
+        Ok(request)
+    }
+
     pub fn approve_request(
         &self,
         principal: &str,
         request_id: &str,
         decider: &str,
     ) -> Result<DispatchOutcome, Denial> {
-        let request = self
-            .store
-            .action_request(principal, request_id)
-            .map_err(|_| Denial::StoreFailure)?
-            .ok_or(Denial::Policy(PolicyDenial::ApprovalMissing))?;
-        if let Some(denial) = self.dispatch_guard_denial(&request.connection_id) {
-            return Err(denial);
-        }
-        if !self.request_admin(&request, decider)? {
-            return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
-        }
-        self.check_bot_dispatch(&request.principal, &request.connection_id, true)?;
+        let request = self.request_for_approval(principal, request_id, decider)?;
         let bot_linked = self
             .store
             .github_bot_request_linked(principal, request_id)
             .map_err(|_| Denial::StoreFailure)?;
-        // The generic Requests page cannot show the complete Send preview.
-        // Keep the request pending so the person can answer its own card.
-        if request
-            .rule_offer
-            .as_ref()
-            .is_some_and(|offer| offer.email_sender.is_some())
-        {
-            return Err(Denial::EmailSendCardRequired);
-        }
         if !self.store.decide_action_request_as_admin(
             principal,
             request_id,
@@ -2885,15 +2883,7 @@ where
                 .action_request(principal, request_id)
                 .map_err(|_| Denial::StoreFailure)?
                 .ok_or(Denial::Policy(PolicyDenial::ApprovalMissing))?;
-            let reason = match RequestStatus::of(&current.status) {
-                RequestStatus::Consumed => PolicyDenial::ApprovalConsumed,
-                RequestStatus::Approved | RequestStatus::Denied => {
-                    PolicyDenial::ApprovalAlreadyDecided
-                }
-                RequestStatus::Cancelled => PolicyDenial::ApprovalWithdrawn,
-                _ => PolicyDenial::ApprovalExpired,
-            };
-            return Err(Denial::Policy(reason));
+            return Err(Denial::Policy(undecidable_reason(&current)));
         }
         // The operator decided through the `requests` tool before the user
         // answered the request's card on their phone: withdraw the card so
@@ -2921,6 +2911,38 @@ where
             });
         }
         self.dispatch_approved(request, decider)
+    }
+
+    /// Everything that must hold before `decider` may approve this request,
+    /// apart from the request still being open.
+    fn request_for_approval(
+        &self,
+        principal: &str,
+        request_id: &str,
+        decider: &str,
+    ) -> Result<ActionRequestRecord, Denial> {
+        let request = self
+            .store
+            .action_request(principal, request_id)
+            .map_err(|_| Denial::StoreFailure)?
+            .ok_or(Denial::Policy(PolicyDenial::ApprovalMissing))?;
+        if let Some(denial) = self.dispatch_guard_denial(&request.connection_id) {
+            return Err(denial);
+        }
+        if !self.request_admin(&request, decider)? {
+            return Err(Denial::Grant(GrantDenial::ConnectionAdminRequired));
+        }
+        self.check_bot_dispatch(&request.principal, &request.connection_id, true)?;
+        // Only the request's own card shows the whole email. Keep the request
+        // pending so the person can answer it there.
+        if request
+            .rule_offer
+            .as_ref()
+            .is_some_and(|offer| offer.email_sender.is_some())
+        {
+            return Err(Denial::EmailSendCardRequired);
+        }
+        Ok(request)
     }
 
     /// Try again every approval held unsent because its scope could not be
@@ -3577,17 +3599,9 @@ fn resource_denial(
     action: &CatalogAction,
     args: &Value,
 ) -> Option<ResourceDenial> {
-    let filters = connection.resource_filters.as_object();
-    let required = filters
-        .and_then(|value| value.get("required"))
-        .and_then(Value::as_array)
-        .map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-        .unwrap_or_default();
-    let write_enabling = filters
-        .and_then(|value| value.get("write_enabling"))
-        .and_then(Value::as_array)
-        .map(|values| values.iter().filter_map(Value::as_str).collect::<Vec<_>>())
-        .unwrap_or_default();
+    let filters = &connection.resource_filters;
+    let required = filter_keys(filters, "required");
+    let write_enabling = filter_keys(filters, "write_enabling");
     // A missing argument must not let vendor defaults escape an allowlist.
     // Dot-delimited paths use the same convention as manifest filter keys.
     // `required` names the resource every call must target, so it binds reads
@@ -3607,20 +3621,13 @@ fn resource_denial(
             return Some(ResourceDenial::MissingRequiredFilter((*key).to_string()));
         }
     }
-    if let Some(values) = filters
-        .and_then(|value| value.get("values"))
-        .and_then(Value::as_object)
-    {
+    if let Some(values) = filter_values(filters) {
         for (key, allowed) in values {
             if let Some(actual) = resource_path(args, key) {
                 let matches = |candidate: &Value| {
                     filter_value_matches(&connection.app_key, key, candidate, actual)
                 };
-                if let Some(allowed_values) = allowed.as_array() {
-                    if !allowed_values.iter().any(matches) {
-                        return Some(ResourceDenial::ValueNotAllowed(key.clone()));
-                    }
-                } else if !matches(allowed) {
+                if !allowed_values(allowed).iter().any(matches) {
                     return Some(ResourceDenial::ValueNotAllowed(key.clone()));
                 }
             } else {
@@ -3631,8 +3638,82 @@ fn resource_denial(
     None
 }
 
+/// The argument names one list of a stored filter document holds.
+fn filter_keys<'a>(filters: &'a Value, list: &str) -> Vec<&'a str> {
+    filters
+        .get(list)
+        .and_then(Value::as_array)
+        .map(|values| values.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+fn filter_values(filters: &Value) -> Option<&serde_json::Map<String, Value>> {
+    filters.get("values").and_then(Value::as_object)
+}
+
+/// A filter holds one allowed value or a list of them.
+fn allowed_values(allowed: &Value) -> &[Value] {
+    allowed
+        .as_array()
+        .map_or(std::slice::from_ref(allowed), Vec::as_slice)
+}
+
+/// Whether `requested` filters let any call through that [`resource_denial`]
+/// refuses under `current` ones. It compares restriction by restriction, so a
+/// document that drops one restriction counts as wider even if another one it
+/// adds would refuse the same calls.
+///
+/// `server_tools` says whether the connection has tools its own server lists.
+/// Their writes run without any write-enabling key, so for them an emptied
+/// `write_enabling` list drops a restriction instead of switching writes off.
+pub(crate) fn resource_filters_widen(
+    app_key: &str,
+    current: &Value,
+    requested: &Value,
+    server_tools: bool,
+) -> bool {
+    let drops_key = |list: &str| {
+        let kept = filter_keys(requested, list);
+        filter_keys(current, list)
+            .iter()
+            .any(|key| !kept.contains(key))
+    };
+    let writes_widen = match (
+        filter_keys(current, "write_enabling").is_empty(),
+        filter_keys(requested, "write_enabling").is_empty(),
+    ) {
+        (true, still_off) => !still_off,
+        (false, true) => server_tools,
+        (false, false) => drops_key("write_enabling"),
+    };
+    let values_widen = filter_values(current).is_some_and(|current| {
+        current.iter().any(|(key, current)| {
+            let Some(requested) = filter_values(requested).and_then(|values| values.get(key))
+            else {
+                return true;
+            };
+            allowed_values(requested).iter().any(|value| {
+                !allowed_values(current)
+                    .iter()
+                    .any(|allowed| filter_value_matches(app_key, key, allowed, value))
+            })
+        })
+    });
+    drops_key("required") || writes_widen || values_widen
+}
+
 fn resource_path<'a>(args: &'a Value, path: &str) -> Option<&'a Value> {
     path.split('.').try_fold(args, |value, key| value.get(key))
+}
+
+/// Why a request that is no longer open cannot be approved.
+fn undecidable_reason(request: &ActionRequestRecord) -> PolicyDenial {
+    match RequestStatus::of(&request.status) {
+        RequestStatus::Consumed => PolicyDenial::ApprovalConsumed,
+        RequestStatus::Approved | RequestStatus::Denied => PolicyDenial::ApprovalAlreadyDecided,
+        RequestStatus::Cancelled => PolicyDenial::ApprovalWithdrawn,
+        _ => PolicyDenial::ApprovalExpired,
+    }
 }
 
 /// Whether an argument value equals one allowed by a connection's filter.

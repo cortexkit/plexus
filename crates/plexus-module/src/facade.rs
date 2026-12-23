@@ -20,6 +20,9 @@ pub(super) struct FacadeReply {
     // metadata to a success reply.
     pub(super) event_v1_has_v2: bool,
     pub(super) resumed_query: Option<String>,
+    // Set when the person has to confirm the call first. The dispatcher then
+    // runs it, and its reply replaces `body`.
+    pub(super) loosening: Option<LooseningCall>,
 }
 
 /// Serve one facade tool call (a `{name, arguments}` request naming one of
@@ -37,6 +40,7 @@ pub(super) fn facade_tool_reply_with_budget(
 ) -> Result<FacadeReply, ModuleError> {
     let mut event_v1_has_v2 = false;
     let mut resumed_query = None;
+    let mut loosening = None;
     let reply = facade_tool_reply_inner(
         frame,
         object,
@@ -45,12 +49,14 @@ pub(super) fn facade_tool_reply_with_budget(
         budget,
         &mut event_v1_has_v2,
         &mut resumed_query,
+        &mut loosening,
     )?;
     if federated::is_admission_refusal(&reply) {
         return Ok(FacadeReply {
             body: reply,
             event_v1_has_v2,
             resumed_query,
+            loosening,
         });
     }
     let reply = if is_event_get_call(object) {
@@ -95,6 +101,7 @@ pub(super) fn facade_tool_reply_with_budget(
         body: reply,
         event_v1_has_v2,
         resumed_query,
+        loosening,
     })
 }
 
@@ -212,6 +219,7 @@ pub(crate) fn explain_removed_tool(
     refusal
 }
 
+#[allow(clippy::too_many_arguments)]
 fn facade_tool_reply_inner(
     frame: &Frame,
     object: &serde_json::Map<String, Value>,
@@ -220,6 +228,7 @@ fn facade_tool_reply_inner(
     budget: Arc<request_execution::RequestBudget>,
     event_v1_has_v2: &mut bool,
     resumed_query: &mut Option<String>,
+    loosening: &mut Option<LooseningCall>,
 ) -> Result<Value, ModuleError> {
     let held_deadline = budget.deadline;
     let channel = frame.header.channel;
@@ -1143,6 +1152,13 @@ fn facade_tool_reply_inner(
         // default and every write action is denied as write_filters_absent
         // with no way to narrow scope through the tool surface. The store
         // bounds the request against the vendor's reviewed manifest.
+        //
+        // Any program of this user is `direct`, so filters that it widens
+        // wait for the person.
+        (manifest::CONNECTIONS_TOOL, Some("configure")) if principal == Principal::Direct => {
+            *loosening = Some(LooseningCall::Configure(arguments.clone()));
+            return Ok(LooseningCall::unasked());
+        }
         (manifest::CONNECTIONS_TOOL, Some("configure")) => {
             return facade_connections_configure(&call)
         }
@@ -1394,7 +1410,19 @@ fn facade_tool_reply_inner(
         }),
         (manifest::REQUESTS_TOOL, Some("inspect")) => return facade_requests_inspect(&call),
         (manifest::REQUESTS_TOOL, Some("list")) => return facade_requests_list(&call),
-        (manifest::REQUESTS_TOOL, Some("approve")) => return facade_requests_approve(&call),
+        // A held call waits for the person's own answer. No administration
+        // grant stands in for it, so a module or a scoped route is refused.
+        (manifest::REQUESTS_TOOL, Some("approve")) => {
+            let operator = principal == Principal::Direct
+                && mode == CallMode::Classic
+                && route_scope.is_none()
+                && federated_caller.is_none();
+            if !operator {
+                return Ok(approval_needs_person());
+            }
+            *loosening = Some(LooseningCall::Approve(arguments.clone()));
+            return Ok(LooseningCall::unasked());
+        }
         (manifest::REQUESTS_TOOL, Some("deny")) => return facade_requests_deny(&call),
         (manifest::REQUESTS_TOOL, _) => {
             json!({"error": {"code": "invalid_operation", "message": "unsupported request operation"}})

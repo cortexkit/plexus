@@ -161,6 +161,20 @@ impl Case {
                 json!({"plan":super::github_watch_admin_tests::plan(),"dry_run":false})
             }
             manifest::ADMIN_AGENT_POLICY_ENABLE_OP => json!({}),
+            manifest::ADMIN_AGENT_POLICY_DISABLE_OP => {
+                store.set_github_policy_apply(true).unwrap();
+                json!({})
+            }
+            manifest::ADMIN_REMOVE_POLICY_OP => {
+                let policy = store
+                    .set_policy("direct", CONNECTION, "search", "block", None)
+                    .unwrap();
+                json!({"policy_id":policy.policy_id})
+            }
+            manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP => {
+                store.set_web_search_allowance("exa", 10).unwrap();
+                json!({"provider":"exa","count":11,"dry_run":false})
+            }
             manifest::GITHUB_IMPORT_OP | manifest::GITHUB_BIND_OP | manifest::GITHUB_GRANT_OP => {
                 let source = include_str!("../../../catalog/github_rest.jsonc");
                 let manifest = plexus_core::ingest_value(
@@ -266,6 +280,9 @@ const WIDENING: &[&str] = &[
     manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
     manifest::ADMIN_GITHUB_WATCH_PROVISION_OP,
     manifest::ADMIN_AGENT_POLICY_ENABLE_OP,
+    manifest::ADMIN_AGENT_POLICY_DISABLE_OP,
+    manifest::ADMIN_REMOVE_POLICY_OP,
+    manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
 ];
 
 /// The only widening operation the trusted app may confirm without a prompt.
@@ -961,6 +978,7 @@ async fn previews_never_request_confirmation() {
         manifest::GITHUB_IMPORT_OP,
         manifest::GITHUB_BIND_OP,
         manifest::GITHUB_GRANT_OP,
+        manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
         manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP,
         manifest::ADMIN_ADD_WRITE_CONNECTION_OP,
         manifest::ADMIN_ADD_POLL_CONNECTION_OP,
@@ -1025,9 +1043,16 @@ async fn ungated_ceremonies_never_request_confirmation() {
             manifest::ADMIN_REMOVE_POLICY_OP,
             json!({"policy_id":policy["result"]["policy"]["policy_id"]}),
         ),
+        // Calls per minute protect a provider from bursts. They limit no
+        // spending, so raising them asks nobody, unlike the monthly count.
         (
             manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP,
             json!({"backend":"exa","per_caller_per_minute":100,"per_backend_per_minute":200,"dry_run":false}),
+        ),
+        // A first monthly limit, the same one again and a lower one.
+        (
+            manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
+            json!({"provider":"exa","count":100,"dry_run":false}),
         ),
         (
             manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
@@ -1035,11 +1060,10 @@ async fn ungated_ceremonies_never_request_confirmation() {
         ),
         (
             manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
-            json!({"provider":"exa","clear":true,"dry_run":false}),
+            json!({"provider":"exa","count":99,"dry_run":false}),
         ),
         (relay::STATUS_OP, json!({})),
         (manifest::ADMIN_AGENT_POLICY_PREVIEW_OP, json!({})),
-        (manifest::ADMIN_AGENT_POLICY_DISABLE_OP, json!({})),
         (
             manifest::ADMIN_DELETE_CONNECTION_OP,
             json!({"connection_id":CONNECTION,"dry_run":false}),

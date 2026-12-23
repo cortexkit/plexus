@@ -4,7 +4,7 @@
 use cortexkit_store::StoreError;
 use rusqlite::OptionalExtension;
 
-use super::{now_ms, AuditRecord, PlexusStore};
+use super::{now_ms, AuditRecord, LooseningWrite, PlexusStore};
 use crate::web_search::providers::provider_named;
 
 pub const MAX_WEB_SEARCH_ALLOWANCE: u32 = 10_000_000;
@@ -89,6 +89,57 @@ pub struct WebSearchLimits {
     pub per_backend_per_minute: u32,
 }
 
+fn check_allowance(provider: &str, allowance: Option<u32>) -> Result<(), StoreError> {
+    validate_provider(provider)?;
+    if allowance.is_some_and(|count| !(1..=MAX_WEB_SEARCH_ALLOWANCE).contains(&count)) {
+        return Err(StoreError::Backend(
+            "web search allowance must be between 1 and 10000000".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Write or remove one provider's limit in the caller's transaction, with an
+/// audit row when a principal is named, and return the replaced value.
+fn write_allowance_on_conn(
+    conn: &rusqlite::Connection,
+    provider: &str,
+    allowance: Option<u32>,
+    audit_principal: Option<&str>,
+) -> rusqlite::Result<Option<u32>> {
+    let previous = allowance_on_conn(conn, provider)?;
+    if let Some(allowance) = allowance {
+        conn.execute(
+            "INSERT INTO web_search_allowances (provider, allowance) VALUES (?1, ?2)
+             ON CONFLICT (provider) DO UPDATE SET allowance = excluded.allowance",
+            (provider, allowance),
+        )?;
+    } else {
+        conn.execute(
+            "DELETE FROM web_search_allowances WHERE provider = ?1",
+            [provider],
+        )?;
+    }
+    if let Some(principal) = audit_principal {
+        let mut record = AuditRecord::ceremony(
+            principal,
+            None,
+            None,
+            "set_web_search_allowance",
+            "write",
+            None,
+        );
+        record.args_redaction_summary = Some(
+            serde_json::json!({
+                "provider": provider, "previous": previous, "new": allowance,
+            })
+            .to_string(),
+        );
+        super::append_audit_on_conn(conn, &record, None, None, None, None)?;
+    }
+    Ok(previous)
+}
+
 impl PlexusStore {
     /// The operator's ordered names, or None for the Exa compatibility path.
     pub fn web_search_order(&self) -> Result<Option<Vec<String>>, StoreError> {
@@ -165,50 +216,35 @@ impl PlexusStore {
         self.write_web_search_allowance(provider, allowance, Some(principal))
     }
 
+    /// Set the monthly limit, or remove it with `None`, and return the value
+    /// this replaced. Raising or removing a limit lifts the person's own cap
+    /// on what a key may spend, so it needs the limit the person `confirmed`.
+    pub fn change_web_search_allowance(
+        &self,
+        provider: &str,
+        allowance: Option<u32>,
+        confirmed: Option<u32>,
+    ) -> Result<LooseningWrite<Option<u32>, u32>, StoreError> {
+        check_allowance(provider, allowance)?;
+        self.inner.with_overview_write(|conn| {
+            let stored = allowance_on_conn(conn, provider)?;
+            let loosens = stored.is_some_and(|stored| allowance.is_none_or(|new| new > stored));
+            if let Some(refusal) = LooseningWrite::refusal(stored, confirmed.as_ref(), loosens) {
+                return Ok(refusal);
+            }
+            write_allowance_on_conn(conn, provider, allowance, None).map(LooseningWrite::Written)
+        })
+    }
+
     fn write_web_search_allowance(
         &self,
         provider: &str,
         allowance: Option<u32>,
         audit_principal: Option<&str>,
     ) -> Result<Option<u32>, StoreError> {
-        validate_provider(provider)?;
-        if allowance.is_some_and(|count| !(1..=MAX_WEB_SEARCH_ALLOWANCE).contains(&count)) {
-            return Err(StoreError::Backend(
-                "web search allowance must be between 1 and 10000000".into(),
-            ));
-        }
+        check_allowance(provider, allowance)?;
         self.inner.with_overview_write(|conn| {
-            let previous = allowance_on_conn(conn, provider)?;
-            if let Some(allowance) = allowance {
-                conn.execute(
-                    "INSERT INTO web_search_allowances (provider, allowance) VALUES (?1, ?2)
-                     ON CONFLICT (provider) DO UPDATE SET allowance = excluded.allowance",
-                    (provider, allowance),
-                )?;
-            } else {
-                conn.execute(
-                    "DELETE FROM web_search_allowances WHERE provider = ?1",
-                    [provider],
-                )?;
-            }
-            if let Some(principal) = audit_principal {
-                let mut record = AuditRecord::ceremony(
-                    principal,
-                    None,
-                    None,
-                    "set_web_search_allowance",
-                    "write",
-                    None,
-                );
-                record.args_redaction_summary = Some(
-                    serde_json::json!({
-                        "provider": provider, "previous": previous, "new": allowance,
-                    })
-                    .to_string(),
-                );
-                super::append_audit_on_conn(conn, &record, None, None, None, None)?;
-            }
-            Ok(previous)
+            write_allowance_on_conn(conn, provider, allowance, audit_principal)
         })
     }
 

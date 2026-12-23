@@ -40,6 +40,7 @@ mod github_bot_package;
 mod github_react;
 mod grants_would_ask;
 mod local_mcp;
+mod loosening;
 mod management;
 mod permissions;
 mod plugin_access;
@@ -59,6 +60,7 @@ use facade_catalog::*;
 use facade_connections::*;
 use facade_events::*;
 use facade_requests::*;
+use loosening::*;
 use management::*;
 use replies::*;
 pub use routes::RouteBindings;
@@ -303,7 +305,14 @@ async fn handle_tool_request_with_confirmed_test_peer(
         .is_some_and(|request| {
             request["method"].as_str().is_some_and(|method| {
                 operator_confirmation::may_need_confirmation(method, &request["params"])
-            })
+            }) || matches!(
+                (
+                    request["name"].as_str(),
+                    request["arguments"]["op"].as_str()
+                ),
+                (Some(manifest::REQUESTS_TOOL), Some("approve"))
+                    | (Some(manifest::CONNECTIONS_TOOL), Some("configure"))
+            )
         });
     if needs_fake_peer {
         let (proxy, requests) = mpsc::channel(4);

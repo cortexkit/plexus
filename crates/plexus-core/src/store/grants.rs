@@ -122,6 +122,72 @@ pub(super) fn grant_summary_on_conn(
     .optional()
 }
 
+const POLICY_COLUMNS: &str =
+    "policy_id, principal, connection_id, action_selector, effect, expires_at, generation";
+
+fn map_policy_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<PolicyRecord> {
+    Ok(PolicyRecord {
+        policy_id: row.get(0)?,
+        principal: row.get(1)?,
+        connection_id: row.get(2)?,
+        action_selector: row.get(3)?,
+        effect: row.get(4)?,
+        expires_at: row.get(5)?,
+        generation: row.get(6)?,
+    })
+}
+
+fn policy_on_conn(
+    conn: &Connection,
+    principal: &str,
+    policy_id: &str,
+) -> rusqlite::Result<Option<PolicyRecord>> {
+    conn.query_row(
+        &format!("SELECT {POLICY_COLUMNS} FROM policies WHERE principal = ?1 AND policy_id = ?2"),
+        (principal, policy_id),
+        map_policy_row,
+    )
+    .optional()
+}
+
+/// The policy row that [`PlexusStore::set_policy`] would replace.
+fn policy_for_selector_on_conn(
+    conn: &Connection,
+    principal: &str,
+    connection_id: &str,
+    action_selector: &str,
+) -> rusqlite::Result<Option<PolicyRecord>> {
+    conn.query_row(
+        &format!(
+            "SELECT {POLICY_COLUMNS} FROM policies
+             WHERE principal = ?1 AND connection_id = ?2 AND action_selector = ?3
+             ORDER BY policy_id LIMIT 1"
+        ),
+        (principal, connection_id, action_selector),
+        map_policy_row,
+    )
+    .optional()
+}
+
+/// Whether a new `ask_first` or `block` row lets calls through that `current`
+/// would still have held or refused. It does when it ends sooner: from that
+/// moment no row holds the calls back any more. Replacing `block` with an
+/// `ask_first` that stays doesn't count, because the person still answers
+/// every call. A current `allow`, or a row that already ended, holds nothing.
+fn restriction_ends_sooner(
+    current: Option<&PolicyRecord>,
+    expires_at: Option<i64>,
+    now: i64,
+) -> bool {
+    let Some((current, end)) = current.zip(expires_at) else {
+        return false;
+    };
+    current.effect != "allow"
+        && current
+            .expires_at
+            .is_none_or(|current_end| current_end > now && end < current_end)
+}
+
 fn policy_summary_on_conn(
     conn: &Connection,
     principal: &str,
@@ -517,6 +583,45 @@ impl PlexusStore {
         )
     }
 
+    /// Set an `ask_first` or `block` policy, unless it ends before the
+    /// restriction it replaces: that loosens, so it needs the stored row the
+    /// person `confirmed`. An `allow` always loosens and is refused here.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_restriction_audited(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        action_selector: &str,
+        effect: &str,
+        expires_at: Option<i64>,
+        confirmed: Option<&PolicyRecord>,
+        audit: &dyn Fn(&PolicyRecord) -> AuditRecord,
+    ) -> Result<LooseningWrite<PolicyRecord, PolicyRecord>, StoreError> {
+        if !matches!(effect, "ask_first" | "block") {
+            return Err(StoreError::Backend(format!(
+                "'{effect}' is not a restriction"
+            )));
+        }
+        self.inner.with_conn_fenced(|conn| {
+            let stored =
+                policy_for_selector_on_conn(conn, principal, connection_id, action_selector)?;
+            let loosens = restriction_ends_sooner(stored.as_ref(), expires_at, now_ms());
+            if let Some(refusal) = LooseningWrite::refusal(stored, confirmed, loosens) {
+                return Ok(refusal);
+            }
+            Self::set_policy_on_conn(
+                conn,
+                principal,
+                connection_id,
+                action_selector,
+                effect,
+                expires_at,
+                Some(audit),
+            )
+            .map(LooseningWrite::Written)
+        })
+    }
+
     /// Set a standing policy on a connection the app's route owns. Never leave
     /// a new policy behind if the connection disappeared during confirmation.
     pub fn set_owned_policy_audited(
@@ -587,17 +692,10 @@ impl PlexusStore {
     ) -> rusqlite::Result<PolicyRecord> {
         let candidate_id = new_id("policy");
         let now = now_ms();
-        let existing: Option<String> = conn
-            .query_row(
-                "SELECT policy_id FROM policies
-                     WHERE principal = ?1 AND connection_id = ?2 AND action_selector = ?3
-                     ORDER BY policy_id LIMIT 1",
-                (principal, connection_id, action_selector),
-                |row| row.get(0),
-            )
-            .optional()?;
+        let existing =
+            policy_for_selector_on_conn(conn, principal, connection_id, action_selector)?;
         let policy_id = match existing {
-            Some(policy_id) => {
+            Some(PolicyRecord { policy_id, .. }) => {
                 conn.execute(
                     "UPDATE policies SET effect = ?1, expires_at = ?2,
                                 generation = generation + 1, updated_at_ms = ?3
@@ -621,23 +719,8 @@ impl PlexusStore {
                 candidate_id.clone()
             }
         };
-        let policy = conn.query_row(
-            "SELECT policy_id, principal, connection_id, action_selector, effect,
-                        expires_at, generation
-                 FROM policies WHERE principal = ?1 AND policy_id = ?2",
-            (principal, &policy_id),
-            |row| {
-                Ok(PolicyRecord {
-                    policy_id: row.get(0)?,
-                    principal: row.get(1)?,
-                    connection_id: row.get(2)?,
-                    action_selector: row.get(3)?,
-                    effect: row.get(4)?,
-                    expires_at: row.get(5)?,
-                    generation: row.get(6)?,
-                })
-            },
-        )?;
+        let policy = policy_on_conn(conn, principal, &policy_id)?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         append_audit_for(conn, audit, &policy)?;
         Ok(policy)
     }
@@ -645,48 +728,72 @@ impl PlexusStore {
     /// Remove a policy. Returning false for an absent id makes retried operator
     /// removals safe.
     pub fn remove_policy(&self, principal: &str, policy_id: &str) -> Result<bool, StoreError> {
-        self.remove_policy_with(principal, policy_id, None)
+        self.inner
+            .with_conn_fenced(|conn| Self::remove_policy_on_conn(conn, principal, policy_id, None))
     }
 
     /// [`Self::remove_policy`] with its audit row, built from the policy as it
     /// stood just before the delete, appended in the delete's own fenced
     /// transaction. An absent policy removes nothing and writes no row.
+    ///
+    /// Removing anything but an `allow` lifts a restriction, so it needs the
+    /// stored row the person `confirmed`.
     pub fn remove_policy_audited(
         &self,
         principal: &str,
         policy_id: &str,
+        confirmed: Option<&PolicyRecord>,
         audit: &dyn Fn(&PolicySummary) -> AuditRecord,
-    ) -> Result<bool, StoreError> {
-        self.remove_policy_with(principal, policy_id, Some(audit))
+    ) -> Result<LooseningWrite<bool, PolicyRecord>, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let Some(stored) = policy_on_conn(conn, principal, policy_id)? else {
+                return Ok(LooseningWrite::Written(false));
+            };
+            let loosens = stored.effect != "allow";
+            if let Some(refusal) = LooseningWrite::refusal(Some(stored), confirmed, loosens) {
+                return Ok(refusal);
+            }
+            Self::remove_policy_on_conn(conn, principal, policy_id, Some(audit))
+                .map(LooseningWrite::Written)
+        })
     }
 
-    fn remove_policy_with(
-        &self,
+    fn remove_policy_on_conn(
+        conn: &rusqlite::Connection,
         principal: &str,
         policy_id: &str,
         audit: AuditFor<'_, PolicySummary>,
-    ) -> Result<bool, StoreError> {
-        let now = now_ms();
-        self.inner.with_conn_fenced(|conn| {
-            let removed = match audit {
-                Some(_) => policy_summary_on_conn(conn, principal, policy_id, now)?,
-                None => None,
-            };
-            let changed = conn.execute(
-                "DELETE FROM policies WHERE principal = ?1 AND policy_id = ?2",
-                (principal, policy_id),
-            )?;
-            if let (true, Some(removed)) = (changed != 0, removed) {
-                append_audit_for(conn, audit, &removed)?;
-            }
-            Ok(changed != 0)
-        })
+    ) -> rusqlite::Result<bool> {
+        let removed = match audit {
+            Some(_) => policy_summary_on_conn(conn, principal, policy_id, now_ms())?,
+            None => None,
+        };
+        let changed = conn.execute(
+            "DELETE FROM policies WHERE principal = ?1 AND policy_id = ?2",
+            (principal, policy_id),
+        )?;
+        if let (true, Some(removed)) = (changed != 0, removed) {
+            append_audit_for(conn, audit, &removed)?;
+        }
+        Ok(changed != 0)
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn insert_policy(&self, input: &PolicyInput) -> Result<(), StoreError> {
         self.inner
             .with_conn_fenced(|conn| insert_policy_on_conn(conn, input))
+    }
+
+    /// `at_ms` as this computer's local date and time, to the minute, or `None`
+    /// for a time SQLite cannot show.
+    pub fn local_minute(&self, at_ms: i64) -> Result<Option<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT strftime('%Y-%m-%d %H:%M', ?1 / 1000.0, 'unixepoch', 'localtime')",
+                [at_ms],
+                |row| row.get(0),
+            )
+        })
     }
 
     pub(crate) fn matching_policy(
