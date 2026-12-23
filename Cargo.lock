@@ -695,9 +695,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-role-agent-data"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a856462102fc3267c9289c2e1acdff3889c008bfd4d4cc1faa55435300b702d"
+checksum = "7397d255c93c2c0ebe0b23f659f24ceca265ebfe6a6c9fb7206817191e04d7aa"
 dependencies = [
  "serde",
  "serde_json",
