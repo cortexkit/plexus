@@ -40,7 +40,9 @@ Good to know:
 - **One key** covers one person or one organization.
 - **Builds:** you hear about GitHub Actions. Such a key can't see the checks of other build services.
 - **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself.
-- **To stop it,** remove the key. You can also remove single connections on the Permissions page.
+- **A repository is missing?** `ck health plexus` names the repositories that your key can't read. Open the key on GitHub, add them under "Repository access" and save; Service Connections notices it within the hour, without a new key.
+- **Several computers:** one of them watches GitHub, and only for projects whose folder it has itself.
+- **To stop it,** remove the key.
 
 ## Features
 
