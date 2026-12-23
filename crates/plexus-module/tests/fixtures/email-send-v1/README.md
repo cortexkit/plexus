@@ -91,5 +91,4 @@ to `<address>`":
 Plexus files this card only for a Fonso (an agent) on the same computer, for a message
 with exactly one address in `to` and none in `cc` or `bcc`, and only when
 Approvals advertises both `transient-preview-once/v1` and `option-presence/v1`.
-The option is switched off in Plexus for now, so no shipped build files it yet.
 Every other card stays as recorded in `calls.json`.

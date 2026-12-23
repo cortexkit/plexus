@@ -338,7 +338,7 @@ where
         }
         // Approvals can change between the offer and this filing. An answer is
         // judged by the stored offer, so it must not allow more than the card.
-        if offer.email_rule().is_some() && !(preview.is_some() && self.may_offer_email_rules(cards))
+        if offer.email_rule().is_some() && !(preview.is_some() && cards.supports_option_presence())
         {
             offer.choices.remove(ALWAYS_EXACT);
             self.store
@@ -388,10 +388,6 @@ where
         Ok(())
     }
 
-    fn may_offer_email_rules(&self, cards: &ConsentCards) -> bool {
-        self.email_cards_offer_rules && cards.supports_option_presence()
-    }
-
     /// The address a send card may offer a lasting email rule for, or None when
     /// the card keeps its two options. The checks that ask other processes come
     /// last, so a call that fails an earlier one costs nothing extra.
@@ -406,8 +402,7 @@ where
         // The Permissions page saves and lists email rules only for this owner,
         // and only once the computer is known. A rule nobody could see or
         // remove there must not come from a card.
-        if !self.email_cards_offer_rules
-            || holder.agent_id().is_none()
+        if holder.agent_id().is_none()
             || connection.principal != crate::permissions::RULE_OWNER
             || self.local_email_scope(&connection.connection_id).is_none()
         {
@@ -415,7 +410,7 @@ where
         }
         let address = crate::consent_card::email::sole_recipient(args)?;
         crate::consent_card::email::always_option(&address)?;
-        if !cards.supports_transient_preview_once() || !self.may_offer_email_rules(cards) {
+        if !cards.supports_transient_preview_once() || !cards.supports_option_presence() {
             return None;
         }
         let sign_ins = self.credential_source.email_sign_ins().ok()?;

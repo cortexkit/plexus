@@ -1,6 +1,5 @@
 //! The option on a send card that saves a lasting email rule for its one
-//! recipient. The module ships with the option switched off, so these tests
-//! switch it on themselves.
+//! recipient, when Approvals can ask for "Verify it's you" on one option alone.
 
 use super::*;
 
@@ -9,16 +8,14 @@ const OTHER: &str = "sam@example.com";
 /// A fixture whose card may offer the option and whose person passes the
 /// check Approvals asks for when they pick it.
 fn offering(choice: &'static str) -> Fixture {
-    switched_on(Fixture::new(true, choice))
+    able_to_offer(Fixture::new(true, choice))
 }
 
-fn switched_on(mut f: Fixture) -> Fixture {
+fn able_to_offer(f: Fixture) -> Fixture {
     f.cards
         .option_presence_reads
         .store(usize::MAX, Ordering::Relaxed);
     *f.cards.presence.lock().unwrap() = Some("verified");
-    let engine = &mut Arc::get_mut(&mut f.rig.state).unwrap().runtime.engine;
-    *engine = engine.clone().with_email_rule_option(true);
     f
 }
 
@@ -190,20 +187,16 @@ fn a_card_that_misses_one_condition_is_the_card_without_the_option() {
             "{case}: the stored offer must match the card"
         );
     }
-    // The switch, a computer without an id, and an ordinary stored preview.
-    let mut off = offering("pending");
-    let engine = &mut Arc::get_mut(&mut off.rig.state).unwrap().runtime.engine;
-    *engine = engine.clone().with_email_rule_option(false);
+    // A computer without an id, and an ordinary stored preview.
     for (case, f, plain) in [
-        ("switched off", off, Fixture::new(true, "pending")),
         (
             "unknown computer",
-            switched_on(Fixture::new_with_computer(true, "pending", None)),
+            able_to_offer(Fixture::new_with_computer(true, "pending", None)),
             Fixture::new_with_computer(true, "pending", None),
         ),
         (
             "stored preview",
-            switched_on(Fixture::new(false, "pending")),
+            able_to_offer(Fixture::new(false, "pending")),
             Fixture::new(false, "pending"),
         ),
     ] {

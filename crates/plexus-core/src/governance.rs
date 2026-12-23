@@ -1730,9 +1730,6 @@ where
     /// The daemon's machine id, supplied after HELLO. Local Gmail send cards
     /// omit their app routing scope until this is known.
     machine_id: Option<String>,
-    /// Whether a local Gmail send card may offer "Always allow emails to …".
-    /// See [`GovernanceEngine::with_email_rule_option`].
-    email_cards_offer_rules: bool,
     safety_settings: crate::safety_settings::SafetySettings,
     consent_wait_hook: Option<Arc<dyn ConsentWaitHook>>,
     /// Asked with the connection an act would use; answers the denial when the
@@ -1812,7 +1809,6 @@ where
             scope_reader: self.scope_reader.clone(),
             consent_cards: self.consent_cards.clone(),
             machine_id: self.machine_id.clone(),
-            email_cards_offer_rules: self.email_cards_offer_rules,
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             dispatch_guard: self.dispatch_guard.clone(),
@@ -1843,7 +1839,6 @@ where
             scope_reader: None,
             consent_cards: None,
             machine_id: None,
-            email_cards_offer_rules: false,
             safety_settings: Default::default(),
             consent_wait_hook: None,
             dispatch_guard: None,
@@ -2029,16 +2024,6 @@ where
     /// cards filed before it is known omit `scope` rather than blocking the send.
     pub fn with_machine_id(mut self, machine_id: Option<String>) -> Self {
         self.machine_id = machine_id;
-        self
-    }
-
-    /// Let a local Gmail send card with one recipient offer to save a lasting
-    /// email rule for that address. This is the only switch for that option. It
-    /// is off by default and the module does not turn it on yet: the desktop
-    /// and phone apps still have to show the option. When on, Approvals must
-    /// also advertise `option-presence/v1`.
-    pub fn with_email_rule_option(mut self, offered: bool) -> Self {
-        self.email_cards_offer_rules = offered;
         self
     }
 

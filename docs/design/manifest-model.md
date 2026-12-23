@@ -84,9 +84,9 @@ the same members per tool in `mcp.json` under `extensions["io.cortexkit"].tools`
   for the complete message or a standing email rule for the current sender and
   every recipient. Generic action and target rules and an allow policy don't
   pre-approve these actions. Their cards never offer the generic Always choices.
-  A local card with one recipient can offer to save an email rule for exactly
-  that address; this option is switched off for now. The member
-  must be `true` when present and cannot be combined with `ask_first: false`,
+  A local card with one recipient also offers to save an email rule for exactly
+  that address, if Approvals can ask "Verify it's you" for one option alone. The
+  member must be `true` when present and cannot be combined with `ask_first: false`,
   `risk: "read"`, or `targets`; recipients come from the complete message.
 - `unavailable`: a refusal code of 1–64 lowercase ASCII letters, digits, or
   underscores for a tool the server lists but Plexus cannot yet safely run.
