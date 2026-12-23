@@ -377,6 +377,9 @@ mod subscription_lifecycle_tests;
 mod events_get_tests;
 
 #[cfg(test)]
+mod events_get_projects_tests;
+
+#[cfg(test)]
 mod approval_gate_tests;
 
 #[cfg(test)]

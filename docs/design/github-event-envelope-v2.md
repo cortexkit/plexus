@@ -369,11 +369,13 @@ the event because a transient read failed.
 
 | `retryable` | Refusal codes |
 | --- | --- |
-| `true` | `flow_audience_unavailable`, `store_failure`, `resource_exhausted`, `route_not_bound`, `request_deadline_exceeded`, `internal_error` |
+| `true` | `flow_audience_unavailable`, `agent_projects_unavailable`, `store_failure`, `resource_exhausted`, `route_not_bound`, `request_deadline_exceeded`, `internal_error` |
 | `false` | `invalid_request`, `argument_undeclared`, `secret_input_rejected`, `events_get_carrier_refused`, `event_not_visible`, `event_name_mismatch`, `flow_audience_mismatch`, `flow_unknown`, `flow_not_approved`, `flow_audience_conflict`, `call_mode_unsupported`, `flow_carrier_not_admitted`, `flow_scope_required` |
 
 `flow_audience_unavailable` includes an unreachable core, a malformed audience
-reply, and an unknown refusal from core. `route_not_bound` is retryable because
+reply, and an unknown refusal from core. `agent_projects_unavailable` means that
+Entorhinal could not say which projects a flow's Fonso belongs to, which decides
+whether the flow may read the event. `route_not_bound` is retryable because
 the route can be stale after a Plexus restart; the next attempt opens a new one.
 All other refusals default to `false`, so a newly introduced code still carries
 the field and needs an explicit transient classification to enable retries.

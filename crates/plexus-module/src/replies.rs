@@ -344,6 +344,7 @@ pub(super) fn with_event_get_retryable(mut reply: Value) -> Value {
             error.get("code").and_then(Value::as_str),
             Some(
                 "flow_audience_unavailable"
+                    | "agent_projects_unavailable"
                     | "store_failure"
                     | "resource_exhausted"
                     | "route_not_bound"

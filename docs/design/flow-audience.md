@@ -8,6 +8,8 @@ issue reads (`github.issue.get`, `github.issue_comments.list`, and
 reads. `scope::basal_flow_read_agent` selects these routes, as it does for
 `events_get`. Every named repository must currently belong to that Fonso's bot;
 search cannot combine an owned repository with another bot's repository.
+`events_get` additionally shows events stored under one of the Fonso's projects
+and events of items the flow itself watches; `github_read` does not.
 The shared read check runs before connection resolution, grants or reservations
 and rechecks each page before authorization and dispatch. A repository outside
 those bindings refuses `repository_not_visible` with `transmission: not_sent`.

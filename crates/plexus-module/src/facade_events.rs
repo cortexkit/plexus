@@ -739,7 +739,7 @@ pub(super) fn partial_ack_reply<E: std::fmt::Display>(
 }
 
 pub(super) fn event_get_reply(
-    store: &PlexusStore,
+    runtime: &ModuleRuntime,
     arguments: &serde_json::Map<String, Value>,
     principal_key: &str,
     route_scope: Option<&CallScope>,
@@ -747,6 +747,7 @@ pub(super) fn event_get_reply(
     offer_v2_hint: bool,
     event_v1_has_v2: &mut bool,
 ) -> Value {
+    let store: &PlexusStore = &runtime.store;
     let is_basal_flow = principal_key == principal::BASAL_PRINCIPAL
         && route_scope.is_some_and(|scope| scope.flow_id.is_some());
     let is_prefrontal = plexus_core::github::is_prefrontal(principal_key);
@@ -808,22 +809,44 @@ pub(super) fn event_get_reply(
     // Who may see the event decides which reader is used:
     // - a flow run by Basal (the flow module) whose session the daemon stamped
     //   with an agent reads as that agent, so it sees only events from
-    //   repositories bound to that agent's GitHub bot and items watched by
-    //   that exact flow;
+    //   repositories bound to that agent's GitHub bot, items watched by that
+    //   exact flow, and events stored under one of that agent's projects. The
+    //   last rule needs no bot, so a Fonso hears about its own project's
+    //   repository before anyone sets a bot up;
     // - every other caller, Prefrontal core included, reads only through its own
     //   events_consume grants, even on a route that carries an agent, so an
     //   agent's scope never widens a module's access.
-    let reader = if let (Some(agent_id), Some(flow_id)) = (
-        plexus_core::scope::basal_flow_read_agent(principal_key, route_scope),
-        route_scope.and_then(|scope| scope.flow_id.as_deref()),
-    ) {
-        EventReader::AgentFlow { agent_id, flow_id }
-    } else {
-        EventReader::Consumer {
-            principal: principal_key,
-        }
+    let agent_flow = plexus_core::scope::basal_flow_read_agent(principal_key, route_scope)
+        .zip(route_scope.and_then(|scope| scope.flow_id.as_deref()));
+    let read = |projects: Option<&std::collections::BTreeSet<String>>| {
+        let reader = match agent_flow {
+            Some((agent_id, flow_id)) => EventReader::AgentFlow {
+                agent_id,
+                flow_id,
+                projects,
+            },
+            None => EventReader::Consumer {
+                principal: principal_key,
+            },
+        };
+        store.event_by_key_version(event_key, reader, plexus_core::now_ms(), version as u8)
     };
-    match store.event_by_key_version(event_key, reader, plexus_core::now_ms(), version as u8) {
+    let mut outcome = read(None);
+    if let (Ok(EventLookupOutcome::ProjectsNeeded), Some((agent_id, _))) = (&outcome, agent_flow) {
+        // The store is not held while the agent registry is asked.
+        outcome = match runtime.agent_projects.of(agent_id) {
+            Ok(projects) => read(Some(&projects)),
+            // Not `event_not_visible`: a flow takes that as final and drops the
+            // event, while this one it retries.
+            Err(plexus_core::agent_projects::ProjectsUnavailable) => {
+                return tool_error(
+                    "agent_projects_unavailable",
+                    "could not check which projects this Fonso belongs to; try again later",
+                )
+            }
+        };
+    }
+    match outcome {
         Ok(EventLookupOutcome::Found(event)) => {
             if let Some(audience) = audience {
                 match flow_audience::try_repository_allowed(store, audience, &event.headers.repo) {
@@ -875,9 +898,11 @@ pub(super) fn event_get_reply(
                 })
             }
         }
-        Ok(EventLookupOutcome::NotFound) | Ok(EventLookupOutcome::NotVisible) => {
-            tool_error("event_not_visible", "event not visible")
-        }
+        Ok(
+            EventLookupOutcome::NotFound
+            | EventLookupOutcome::NotVisible
+            | EventLookupOutcome::ProjectsNeeded,
+        ) => tool_error("event_not_visible", "event not visible"),
         Err(error) => crate::wire::store_failure("read event", "event could not be read", &error),
     }
 }

@@ -21,6 +21,7 @@ macro_rules! eprintln {
 }
 
 pub mod actor_attribution;
+pub mod agent_projects;
 pub mod agent_registry;
 pub mod agent_retirement;
 pub mod backoff;
