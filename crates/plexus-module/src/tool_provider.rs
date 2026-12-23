@@ -13,8 +13,8 @@ use cortexkit_role_tool_provider::{
     ops, CATALOG_DIRECT, CATALOG_REMOVED, CATALOG_TOOLS, CATALOG_TOOLS_OMIT, PROVIDES,
 };
 use plexus_core::{
-    manifest::{Risk, TransportKind},
-    storage::catalog_plugins::Install,
+    manifest::{AppManifest, Risk, TransportKind},
+    storage::catalog_plugins::{is_local_plugin, Install},
     text::refusal_echo,
     PlexusStore,
 };
@@ -31,6 +31,7 @@ use subc_protocol::{
 
 use crate::answer_shape::Shape;
 use crate::manifest::{self, CODE_SEARCH_CAPABILITY, CODE_SEARCH_TOOL, WEB_SEARCH_TOOL};
+use crate::plugin_unlisted_tools::{unlisted_tools, UnlistedTool};
 use cortexkit_role_tool_provider::result::ResultFormat;
 
 fn invalid_request(field: &str, message: impl Into<String>) -> ErrorBody {
@@ -352,9 +353,53 @@ pub(super) struct PluginTool {
     pub(super) action: String,
     advertised: bool,
     pub(super) learning: AnswerLearning,
+    /// The service may hide this tool because the sign-in is too narrow, and
+    /// its list doesn't have it. A tool the service once listed keeps its
+    /// other members, which say what a flow reads about its removal.
+    hidden: Option<HiddenTool>,
+}
+
+/// A tool that the service leaves out of its list, from our reviewed lists.
+struct HiddenTool {
+    tool: &'static UnlistedTool,
+    /// The row for code programs and for the search by plugin.
+    row: CatalogTool,
+    /// Whether that row is shown. A call that names the tool is answered
+    /// either way, because a program can still have an older list.
+    shown: bool,
+}
+
+impl HiddenTool {
+    fn new(name: &str, tag: &str, tool: &'static UnlistedTool, shown: bool) -> Self {
+        // The real schema is known only once the service lists the tool.
+        let schema = json!({"type": "object", "properties": {}, "additionalProperties": true});
+        let digest = schema_digest(&schema).expect("the schema is JCS-compatible");
+        let mut row = CatalogTool::new(name, digest, 1, schema)
+            .with_capabilities(vec![tag.to_owned()])
+            .with_modes(vec![CallMode::Codemode])
+            .with_result_format(ResultFormat::ToolResultV1);
+        row.description = Some(format!(
+            "{} Needs more access; using it asks the person.",
+            tool.summary
+        ));
+        Self { tool, row, shown }
+    }
 }
 
 impl PluginTool {
+    /// The row a code program sees for this tool now, if any.
+    fn program_row(&self) -> Option<&CatalogTool> {
+        match &self.hidden {
+            Some(hidden) => hidden.shown.then_some(&hidden.row),
+            None => self.advertised.then_some(&self.definition),
+        }
+    }
+
+    /// The entry of our list for a tool that the service hides.
+    pub(super) fn hidden(&self) -> Option<&'static UnlistedTool> {
+        self.hidden.as_ref().map(|hidden| hidden.tool)
+    }
+
     /// Whether the plugin's tool is active: not held for review and not
     /// switched off.
     pub(super) fn active(&self) -> bool {
@@ -433,6 +478,37 @@ pub(super) enum AnswerLearning {
 }
 
 type ServerTools = BTreeMap<String, Vec<(PluginTool, bool)>>;
+
+/// The tools that the service installed as `install` may be hiding now, by
+/// their names there, and whether to show them. Our list counts only for a
+/// signed plugin at exactly the address it was reviewed for, and whatever the
+/// service lists itself is never in it.
+fn hidden_tools(
+    store: &PlexusStore,
+    install: &Install,
+    manifest: &AppManifest,
+) -> Result<(BTreeMap<&'static str, &'static UnlistedTool>, bool), cortexkit_store::StoreError> {
+    let tools = if is_local_plugin(&install.package) {
+        &[]
+    } else {
+        unlisted_tools(&manifest.transport.url)
+    };
+    if tools.is_empty() {
+        return Ok(Default::default());
+    }
+    let Some(service) = store.service_tools(&install.connection_id, &manifest.transport.url)?
+    else {
+        return Ok(Default::default());
+    };
+    let hidden = tools
+        .iter()
+        .filter(|tool| !service.taken.contains(&tool.name))
+        // More access wouldn't make such a tool usable.
+        .filter(|tool| !manifest.holds_credential_tool(&tool.name))
+        .map(|tool| (tool.name.as_str(), tool))
+        .collect();
+    Ok((hidden, service.asks && service.list_read))
+}
 
 /// The server's own description, normalized and capped, followed by one
 /// sentence of ours saying what the call does. The sentence follows the row's
@@ -517,6 +593,7 @@ impl PluginSnapshot {
             ..Self::default()
         };
         let mut server_tools = ServerTools::new();
+        let mut never_listed = ServerTools::new();
         let mut server_packages = BTreeMap::new();
         for install in store.catalog_plugin_installs()? {
             snapshot.connections.insert(install.connection_id.clone());
@@ -529,7 +606,14 @@ impl PluginSnapshot {
             // Older installs can lack a tag until package review backfills it.
             // A tagged tool can still be advertised without a guide.
             if let Some(tag) = &install.capability_tag {
-                if snapshot.add_install(store, &install, tag, is_revoked, &mut server_tools)? {
+                if snapshot.add_install(
+                    store,
+                    &install,
+                    tag,
+                    is_revoked,
+                    &mut server_tools,
+                    &mut never_listed,
+                )? {
                     server_packages.insert(install.connection_id.clone(), install.package.clone());
                     if let Some(title) = install.capability_title.as_ref().filter(|_| !is_revoked) {
                         snapshot
@@ -545,7 +629,9 @@ impl PluginSnapshot {
                 }
             }
         }
+        let listed_names: BTreeSet<_> = server_tools.keys().cloned().collect();
         snapshot.add_server_tools(server_tools, &retired_claims);
+        snapshot.add_never_listed(never_listed, &listed_names, &retired_claims);
         snapshot.record_server_offers(server_packages);
         if !snapshot.connections.is_empty() {
             let mut tools = facade_catalog().0.clone();
@@ -553,8 +639,7 @@ impl PluginSnapshot {
                 snapshot
                     .tools
                     .values()
-                    .filter(|tool| tool.advertised)
-                    .map(|tool| tool.definition.clone()),
+                    .filter_map(|tool| tool.program_row().cloned()),
             );
             let guides: Vec<_> = snapshot.guides.iter().collect();
             snapshot.generation = Some(
@@ -575,6 +660,7 @@ impl PluginSnapshot {
         tag: &str,
         revoked: bool,
         server_tools: &mut ServerTools,
+        never_listed: &mut ServerTools,
     ) -> Result<bool, cortexkit_store::StoreError> {
         let invalid = || {
             cortexkit_store::StoreError::Backend(format!(
@@ -591,6 +677,7 @@ impl PluginSnapshot {
             .ok_or_else(invalid)?
             .replace('-', "_");
         if manifest.tools.is_some() {
+            let (mut hidden, shown) = hidden_tools(store, install, &manifest)?;
             let descriptions: BTreeMap<_, _> = store
                 .server_tools(
                     plexus_core::storage::catalog_plugins::OWNER,
@@ -672,6 +759,9 @@ impl PluginSnapshot {
                     let access = access_line(&manifest.name, action.title.as_deref(), &action.name);
                     flow_row(&definition, &access)
                 });
+                let hidden = hidden
+                    .remove(action.name.as_str())
+                    .map(|tool| HiddenTool::new(&name, tag, tool, shown));
                 let tool = PluginTool {
                     definition,
                     flow,
@@ -679,8 +769,26 @@ impl PluginSnapshot {
                     action: action.name,
                     advertised: action.status == "active",
                     learning,
+                    hidden,
                 };
                 server_tools.entry(name).or_default().push((tool, revoked));
+            }
+            for (action, tool) in hidden {
+                let name = format!("{prefix}_{action}");
+                if !valid_server_tool_name(&name) {
+                    continue;
+                }
+                let hidden = HiddenTool::new(&name, tag, tool, shown);
+                let tool = PluginTool {
+                    definition: hidden.row.clone(),
+                    flow: None,
+                    connection: install.connection_id.clone(),
+                    action: action.to_owned(),
+                    advertised: false,
+                    learning: AnswerLearning::Off,
+                    hidden: Some(hidden),
+                };
+                never_listed.entry(name).or_default().push((tool, revoked));
             }
             return Ok(true);
         }
@@ -733,6 +841,7 @@ impl PluginSnapshot {
                         action: action.name.clone(),
                         advertised: true,
                         learning: AnswerLearning::Off,
+                        hidden: None,
                     },
                 )
                 .is_some()
@@ -743,24 +852,52 @@ impl PluginSnapshot {
         Ok(false)
     }
 
-    fn add_server_tools(&mut self, candidates: ServerTools, retired: &BTreeMap<String, String>) {
-        let facade_names: BTreeSet<_> = facade_catalog()
-            .0
-            .iter()
-            .map(|tool| tool.name.as_str())
-            .collect();
+    /// Who already uses this tool name.
+    fn name_owner<'a>(
+        &'a self,
+        name: &str,
+        retired: &'a BTreeMap<String, String>,
+    ) -> Option<&'a str> {
+        self.tools
+            .get(name)
+            .map(|tool| tool.connection.as_str())
+            .or_else(|| self.revoked_tools.get(name).map(String::as_str))
+            .or_else(|| retired.get(name).map(String::as_str))
+            .or_else(|| {
+                let facade = &facade_catalog().0;
+                let taken = facade.iter().any(|tool| tool.name == name);
+                taken.then_some("Plexus facade")
+            })
+    }
+
+    /// Add the tools that no service has listed yet. Such a tool never takes a
+    /// name from another one: where the name doesn't tell the two apart, it is
+    /// left out.
+    fn add_never_listed(
+        &mut self,
+        candidates: ServerTools,
+        listed: &BTreeSet<String>,
+        retired: &BTreeMap<String, String>,
+    ) {
         for (name, mut tools) in candidates {
-            let reserved = self
-                .tools
-                .get(&name)
-                .map(|tool| tool.connection.as_str())
-                .or_else(|| self.revoked_tools.get(&name).map(String::as_str))
-                .or_else(|| retired.get(&name).map(String::as_str))
-                .or_else(|| {
-                    facade_names
-                        .contains(name.as_str())
-                        .then_some("Plexus facade")
-                });
+            if tools.len() > 1
+                || listed.contains(&name)
+                || self.name_owner(&name, retired).is_some()
+            {
+                continue;
+            }
+            let (tool, revoked) = tools.pop().expect("at least one tool per name");
+            if revoked {
+                self.revoked_tools.insert(name, tool.connection);
+            } else {
+                self.tools.insert(name, tool);
+            }
+        }
+    }
+
+    fn add_server_tools(&mut self, candidates: ServerTools, retired: &BTreeMap<String, String>) {
+        for (name, mut tools) in candidates {
+            let reserved = self.name_owner(&name, retired);
             // Names must not depend on install order. A held or switched-off
             // tool still occupies its name so an old call cannot target a peer.
             if reserved.is_some() || tools.len() > 1 {
@@ -786,12 +923,13 @@ impl PluginSnapshot {
     fn record_server_offers(&mut self, packages: BTreeMap<String, String>) {
         let mut offers: BTreeMap<_, Vec<_>> =
             packages.values().map(|name| (name, Vec::new())).collect();
-        for tool in self.tools.values().filter(|tool| tool.advertised) {
-            if let Some(package) = packages.get(&tool.connection) {
+        for tool in self.tools.values() {
+            if let (Some(package), Some(row)) = (packages.get(&tool.connection), tool.program_row())
+            {
                 offers
                     .get_mut(package)
                     .expect("server-listed install")
-                    .push(tool.definition.clone());
+                    .push(row.clone());
             }
         }
         self.server_offers = offers
@@ -1011,8 +1149,7 @@ fn select_with_plugin_tags(
             plugins
                 .tools
                 .values()
-                .filter(|tool| tool.advertised)
-                .map(|tool| &tool.definition)
+                .filter_map(PluginTool::program_row)
                 .filter(|tool| tool.capabilities.iter().any(|tag| selected.contains(tag)))
                 .cloned(),
         );
@@ -1056,6 +1193,15 @@ impl PluginRows<'_> {
         }
     }
 
+    /// The row to list for this tool now. Flows get no hidden tools: they run
+    /// without a person who could be asked.
+    fn offered<'a>(&self, tool: &'a PluginTool) -> Option<&'a CatalogTool> {
+        match self {
+            Self::Program(_) => tool.program_row(),
+            Self::Flow(_) => tool.flow.as_ref().filter(|_| tool.advertised),
+        }
+    }
+
     fn allows(&self, connection: &str) -> bool {
         match self {
             Self::Program(granted) | Self::Flow(Some(granted)) => granted(connection),
@@ -1073,11 +1219,10 @@ fn append_plugin_rows<'a>(
     want_removed: bool,
 ) -> BTreeSet<&'a str> {
     let offered = || {
-        plugins
-            .tools
-            .values()
-            .filter(|tool| tool.advertised)
-            .filter_map(|tool| rows.row(tool).map(|row| (tool.connection.as_str(), row)))
+        plugins.tools.values().filter_map(|tool| {
+            rows.offered(tool)
+                .map(|row| (tool.connection.as_str(), row))
+        })
     };
     // Check each plugin once, not once per tool: each check reads the store.
     let usable: BTreeSet<&str> = offered()
@@ -1150,6 +1295,9 @@ fn removal_candidates(
         .into_iter()
         .filter_map(|(connection, action, removal)| {
             let tool = tools.get(&(connection.as_str(), action.as_str()))?;
+            if rows.offered(tool).is_some() {
+                return None;
+            }
             let row = rows.row(tool)?;
             let title = plugins.server_titles.get(&connection)?;
             Some(RemovedTool::new(

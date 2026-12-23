@@ -150,6 +150,7 @@ const TABLES: &[&str] = &[
     "access_request_askers",
     "access_asks_off",
     "access_declines",
+    "access_sign_ins",
     "access_card_closings",
     "access_notices",
     // Install the ordinary rows first, before restoring their write fences.
@@ -645,9 +646,11 @@ fn identity(table: &str, row: &Record) -> String {
         "elicitation_answers_cursor" => vec![],
         "federated_rows" | "federated_card_records" => vec!["id"],
         "federated_processed_cards" => vec!["card_ref"],
-        "access_requests" | "access_asks_off" => vec!["principal", "connection_id"],
+        "access_requests" | "access_asks_off" | "access_sign_ins" => {
+            vec!["principal", "connection_id"]
+        }
         "access_request_askers" | "access_notices" => vec!["request_id", "agent_id"],
-        "access_declines" => vec!["principal", "connection_id", "scope"],
+        "access_declines" => vec!["principal", "connection_id", "kind", "name"],
         "access_card_closings" => vec!["card_id"],
         _ => vec!["subscription_id"],
     };

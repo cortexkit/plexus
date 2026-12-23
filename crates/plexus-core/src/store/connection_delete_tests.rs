@@ -47,6 +47,7 @@ const CASCADED_KEYED_TABLES: &[(&str, &str)] = &[
     ),
     ("access_asks_off", "principal = ?1 AND connection_id = ?2"),
     ("access_declines", "principal = ?1 AND connection_id = ?2"),
+    ("access_sign_ins", "principal = ?1 AND connection_id = ?2"),
     (
         "connection_tool_changes",
         "principal = ?1 AND connection_id = ?2",

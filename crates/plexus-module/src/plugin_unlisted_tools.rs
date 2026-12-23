@@ -37,8 +37,6 @@ struct Source {
 /// A tool that the service lists only after the person allowed more.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-// Nothing outside the tests asks for these tools yet.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct UnlistedTool {
     pub(crate) name: String,
     /// One plain sentence in our own words, never the vendor's text.
@@ -53,6 +51,24 @@ pub(crate) struct UnlistedTool {
     pub(crate) scopes: Vec<String>,
 }
 
+impl UnlistedTool {
+    /// What is missing for this tool, as every card, reply and event says it:
+    /// `Branches + Read and write` for choices needed together, and
+    /// `Seer or Triage Issues` for choices of which one is enough. Without
+    /// known page words these are the names of the permissions.
+    pub(crate) fn missing_words(&self) -> String {
+        if self.allow.is_empty() {
+            return self.scopes.join(" + ");
+        }
+        let choices: Vec<_> = self
+            .allow
+            .iter()
+            .map(|together| together.join(" + "))
+            .collect();
+        choices.join(" or ")
+    }
+}
+
 static LISTS: LazyLock<Vec<List>> = LazyLock::new(|| {
     FILES
         .iter()
@@ -63,8 +79,6 @@ static LISTS: LazyLock<Vec<List>> = LazyLock::new(|| {
 /// The tools that may be hidden at exactly this server address, sorted by
 /// name. Any other spelling of the address gets none, because the lists were
 /// reviewed only for the address in our own signed plugin.
-// Nothing outside the tests asks for these tools yet.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn unlisted_tools(server: &str) -> &'static [UnlistedTool] {
     LISTS
         .iter()
@@ -175,6 +189,29 @@ mod tests {
         }
     }
 
+    /// Agent Coordination takes only such texts in its event, and a renewed
+    /// list must not break that.
+    #[test]
+    fn words_for_what_is_missing_are_plain_text_everywhere() {
+        let mut checked = 0;
+        for (slug, content) in files() {
+            let list: List = serde_json::from_str(&content).unwrap();
+            for tool in &list.tools {
+                let words = tool.missing_words();
+                let at = format!("{slug}: {}: {words}", tool.name);
+                assert!(
+                    words.bytes().all(|byte| (b' '..=b'~').contains(&byte)),
+                    "{at}"
+                );
+                assert!(!words.contains(['"', '\'', '\\', '`']), "{at}");
+                assert!(words.split(' ').all(|word| !word.is_empty()), "{at}");
+                assert!(words.len() <= 160, "{at}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 200, "{checked}");
+    }
+
     #[test]
     fn only_the_exact_address_has_tools() {
         let tool = unlisted_tools("https://mcp.sentry.dev/mcp")
@@ -210,13 +247,19 @@ mod tests {
         };
         let neon = find("https://mcp.neon.tech/mcp", "create_branch");
         assert_eq!(neon.allow, [["Branches", "Read and write"]]);
+        assert_eq!(neon.missing_words(), "Branches + Read and write");
         let sentry = find("https://mcp.sentry.dev/mcp", "get_issue_activity");
         assert_eq!(
             sentry.allow,
             [["Inspect Issues & Events"], ["Triage Issues"]]
         );
+        assert_eq!(
+            sentry.missing_words(),
+            "Inspect Issues & Events or Triage Issues"
+        );
         let hugging_face = find("https://huggingface.co/mcp?login", "hf_jobs");
         assert!(hugging_face.allow.is_empty());
         assert_eq!(hugging_face.scopes, ["jobs"]);
+        assert_eq!(hugging_face.missing_words(), "jobs");
     }
 }

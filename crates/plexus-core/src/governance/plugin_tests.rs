@@ -372,3 +372,51 @@ fn plugin_awaiting_recovery_refuses_new_and_already_reserved_calls() {
     );
     assert_eq!(f.sent(), 0);
 }
+
+/// A tool that the service hides is judged like a listed one that changes
+/// data, up to the permissions. Nothing is reserved, no approval is requested
+/// and nothing is sent, and each attempt has its audit row.
+#[test]
+fn a_hidden_tool_passes_the_same_permissions_and_goes_no_further() {
+    let f = Fixture::new();
+    let journal = || -> Vec<(String, Option<String>, String)> {
+        f.store().sql_for_test(|conn| {
+            conn.prepare(
+                "SELECT reason_code, risk, agent_id FROM audit_journal
+                 WHERE action='update' ORDER BY journal_id",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+        })
+    };
+    let judged = |reason: &str| (reason.to_owned(), Some("write".into()), AGENT.to_owned());
+    f.engine.check_unlisted_tool(request(UPDATE)).unwrap();
+    assert_eq!(journal(), [judged("needs_more_access")]);
+
+    f.store()
+        .set_policy(OWNER, CONNECTION, UPDATE, "block", None)
+        .unwrap();
+    let denial = f.engine.check_unlisted_tool(request(UPDATE)).unwrap_err();
+    assert_eq!(denial, Denial::Policy(PolicyDenial::Blocked));
+    f.revoke_module_grant();
+    let denial = f.engine.check_unlisted_tool(request(UPDATE)).unwrap_err();
+    assert_eq!(
+        journal(),
+        [
+            judged("needs_more_access"),
+            judged("policy_blocked"),
+            // Refused before anybody asks what the tool does.
+            (denial.reason_code().into(), None, AGENT.into()),
+        ]
+    );
+    // The module lost its permission, and a listed tool is refused alike.
+    assert_eq!(f.engine.authorize(request(UPDATE)).unwrap_err(), denial);
+    let kept: i64 = f.store().sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM reservations) + (SELECT COUNT(*) FROM action_requests)",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!((kept, f.sent()), (0, 0));
+}

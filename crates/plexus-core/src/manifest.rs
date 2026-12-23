@@ -71,6 +71,16 @@ impl AppManifest {
                 == Some(MCP_OAUTH_PROFILE))
         .then_some(self.transport.url.as_str())
     }
+
+    /// Whether a tool of this name stays held for good once the server lists
+    /// it, because its answer is a credential.
+    pub fn holds_credential_tool(&self, name: &str) -> bool {
+        credential_returning_tool(name)
+            || self
+                .actions_baseline
+                .iter()
+                .any(|action| action.name == name && action.returns_credential_material())
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

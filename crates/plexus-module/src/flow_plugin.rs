@@ -49,6 +49,10 @@ pub(super) fn admit(
             "plugin access is given per Fonso, and this flow belongs to no Fonso",
         ));
     }
+    if tool.hidden().is_some() && !tool.reads() {
+        // It counts as a tool that changes data until the service lists it.
+        return Err(not_read_only());
+    }
     if !tool.active() {
         return Err(unavailable(state, tool));
     }

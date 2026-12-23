@@ -475,6 +475,7 @@ fn reason(code: &str) -> String {
         "connection_not_found" => "The connection could not be found",
         "connection_disabled" | "connection_revoked" => "The connection is turned off",
         "federated_pairing_ended" => "The pairing has ended",
+        "needs_more_access" => "The sign-in at the service doesn't allow this tool yet",
         _ => return format!("Stopped by a safety check ({})", cut(code, LABEL_CHARS)),
     }
     .into()

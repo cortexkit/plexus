@@ -103,6 +103,14 @@ Hugging Face: no public source shows its page, but its server decides by the
 permissions alone. An entry can't give access. If one is wrong, an agent
 sees a tool that then can't be used.
 
+A code program and the search by plugin show such a tool while the service's
+own list doesn't have it, marked with "Needs more access; using it asks the
+person." Two kinds never get this mark: a tool that the service lists or the
+person switched off, and one that returns a credential, such as Neon's
+`get_connection_string`. Service Connections holds the second kind back for good
+once it is listed, so more access wouldn't make it usable. It can stay on the
+list, which only repeats what the vendor hides.
+
 `python3 scripts/plugins/build-unlisted-tools.py` makes the files from the
 vendor's public source at the commit in
 `scripts/plugins/unlisted-tools/<plugin>.json`; `--check` compares without

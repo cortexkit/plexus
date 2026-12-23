@@ -256,6 +256,67 @@ where
         })
     }
 
+    /// The grants and the policy for a tool without a catalog row of its own.
+    /// It counts as one that changes data, whatever a reviewed label or an
+    /// earlier row says about it.
+    fn judge_unlisted_tool(
+        &self,
+        request: &AuthorizationRequest,
+        args_hash: &str,
+        connection: &ConnectionRecord,
+    ) -> Result<(), Denial> {
+        let action = CatalogAction {
+            connection_id: connection.connection_id.clone(),
+            principal: connection.principal.clone(),
+            name: request.action.clone(),
+            title: None,
+            schema: serde_json::json!({"type": "object"}),
+            schema_hash: String::new(),
+            risk: "write".into(),
+            severity: String::new(),
+            ask_first: true,
+            status: "active".into(),
+            quarantine_reason: None,
+            reconciliation: None,
+            generation: 0,
+            tool_label: Some("write".into()),
+        };
+        let judged = match self.evaluate_authority(request, connection, &action, self.now_ms()) {
+            Ok(value) if value.policy_effect == "block" => {
+                Err((value.grant, Denial::Policy(PolicyDenial::Blocked)))
+            }
+            Ok(value) => Ok(value.grant),
+            Err(denial) => Err((None, denial)),
+        };
+        match judged {
+            Ok(grant) => {
+                self.audit_authorization_decision(
+                    request,
+                    args_hash,
+                    Some(connection),
+                    Some(&action),
+                    grant.as_ref(),
+                    "catalog",
+                    "deny",
+                    "needs_more_access",
+                    None,
+                );
+                Ok(())
+            }
+            Err((grant, denial)) => {
+                self.audit_denial(
+                    request,
+                    args_hash,
+                    Some(connection),
+                    Some(&action),
+                    grant.as_ref(),
+                    &denial,
+                );
+                Err(denial)
+            }
+        }
+    }
+
     pub(super) fn authorize_inner(
         &self,
         mut request: AuthorizationRequest,
@@ -447,6 +508,12 @@ where
                 &denial,
             );
             return Err(denial);
+        }
+        if request.unlisted_tool {
+            let args_hash = hash_args(&request.args)?;
+            return self
+                .judge_unlisted_tool(&request, &args_hash, &connection)
+                .map(|()| None);
         }
         let action = match self.store.catalog_action(
             &connection.principal,

@@ -1,0 +1,30 @@
+{
+  "bots": [],
+  "connections": [
+    {
+      "app_key": "cortexkit__sentry",
+      "ask_for_access": true,
+      "connection_id": "plugin-cortexkit__sentry",
+      "credential": "oauth:mcp:mcp.sentry.dev",
+      "enabled_for": 2,
+      "name": "Sentry",
+      "needs_access": {
+        "asked_at_ms": 1798045000000,
+        "card_id": "el_1",
+        "scopes": [
+          "Triage Issues"
+        ]
+      },
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-sentry",
+      "state": "active",
+      "tools": {
+        "held": 0,
+        "usable": 2
+      },
+      "url": "https://mcp.sentry.dev/mcp"
+    }
+  ],
+  "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "search": []
+}

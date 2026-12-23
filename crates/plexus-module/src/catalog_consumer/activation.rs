@@ -751,6 +751,31 @@ pub(crate) fn discover_added(state: &ModuleState, id: &str) {
         .log_connection_probe(OWNER, id, result.map(|_| ()));
 }
 
+/// Read a plugin's tools with the person's new sign-in. Whether the list was
+/// read completely.
+pub(crate) fn discover_after_sign_in(
+    state: &ModuleState,
+    id: &str,
+    sign_in: &plexus_core::storage::service_tool_lists::PersonSignIn,
+) -> bool {
+    #[cfg(test)]
+    if state.runtime.offline_added_discovery {
+        return false;
+    }
+    // A session at the service belongs to the sign-in it was opened with.
+    refresh_connection(state, id);
+    let result = state.runtime.reconciler.discover_after_sign_in(
+        id,
+        state.runtime.credential_source().as_ref(),
+        sign_in,
+    );
+    let read = result.is_ok();
+    state
+        .health
+        .log_connection_probe(OWNER, id, result.map(|_| ()));
+    read
+}
+
 #[cfg(test)]
 pub(in crate::catalog_consumer) mod tests;
 #[cfg(test)]

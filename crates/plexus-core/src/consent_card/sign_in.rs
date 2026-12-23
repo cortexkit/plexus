@@ -37,17 +37,33 @@ pub enum SignInCardState {
 /// Permission names separated by commas, with the rest counted when they don't
 /// fit: "a, b and 12 more". The first name is always whole.
 pub fn listed_scopes(scopes: &BTreeSet<String>, quote: &str) -> String {
+    listed(
+        scopes
+            .iter()
+            .map(|scope| format!("{quote}{scope}{quote}"))
+            .collect(),
+    )
+}
+
+/// The page's words for the tools, each once and in the quotes that a person
+/// expects around a button's text. They can hold an "or" of their own.
+fn quoted_words(request: &AccessRequest) -> BTreeSet<String> {
+    let tools = request.wanted.values();
+    tools.map(|tool| format!("“{}”", tool.words)).collect()
+}
+
+fn listed(names: Vec<String>) -> String {
+    let count = names.len();
     let mut shown: Vec<String> = Vec::new();
     let mut chars = 0;
-    for scope in scopes {
-        let scope = format!("{quote}{scope}{quote}");
-        chars += scope.chars().count() + 2;
+    for name in names {
+        chars += name.chars().count() + 2;
         if !shown.is_empty() && chars > LISTED_CHARS {
             break;
         }
-        shown.push(scope);
+        shown.push(name);
     }
-    let more = scopes.len() - shown.len();
+    let more = count - shown.len();
     if more > 0 {
         return format!("{} and {more} more", shown.join(", "));
     }
@@ -105,18 +121,53 @@ fn wish(request: &AccessRequest, service: &str, labels: &BTreeMap<String, String
 /// The filing for an open request. Filing it again changes the open card.
 pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) -> Value {
     let service = bounded_label(&request.service, 80).unwrap_or_else(|| "The service".into());
-    let one = request.missing.len() == 1;
+    let lacking = request.lacking();
+    let one = lacking.len() == 1;
+    let words = quoted_words(request);
     let wish = wish(request, &service, labels);
     let decision =
         format!("You decide on {service}'s own page, and only there a permission is added.");
-    let prompt = if request.signed_in_without {
+    // Permissions and tools are looked for at different times after a sign-in,
+    // so each is named only once it is known not to be there.
+    let mut not_ticked: Vec<String> = Vec::new();
+    if request.signed_in_without {
+        not_ticked.extend(request.missing.iter().map(|scope| format!("`{scope}`")));
+    }
+    if request.listed_without {
+        not_ticked.extend(words.iter().cloned());
+    }
+    let prompt = if not_ticked.is_empty() {
+        format!("{wish} The sign-in doesn't allow that yet. {decision}")
+    } else {
+        let isnt = if not_ticked.len() == 1 {
+            "isn't"
+        } else {
+            "aren't"
+        };
         format!(
-            "You signed in at {service}, but {} {} ticked there yet. {wish} {decision}",
-            listed_scopes(&request.missing, "`"),
-            if one { "isn't" } else { "aren't" },
+            "You signed in at {service}, but {} {isnt} ticked there yet. {wish} {decision}",
+            listed(not_ticked),
+        )
+    };
+    let missing = if one || words.is_empty() {
+        listed_scopes(&lacking, "")
+    } else {
+        listed(request.missing.iter().cloned().chain(words).collect())
+    };
+    let on_that_page = if request.wanted.is_empty() {
+        format!(
+            "Tick the missing {}; {service} may not do it by itself",
+            if one { "permission" } else { "permissions" }
         )
     } else {
-        format!("{wish} The sign-in doesn't allow that yet. {decision}")
+        // A service that hides tools starts its page anew, so ticking only
+        // what is new there would take away the rest.
+        let what = if one {
+            format!("“{missing}”")
+        } else {
+            "what is missing".into()
+        };
+        format!("Tick {what}, and again what you allowed before. The page may not remember it.")
     };
     json!({
         "kind": "consent",
@@ -127,11 +178,9 @@ pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) 
         "title": format!("{service} needs more access"),
         "prompt": prompt,
         "facts": [
-            {"label": "Missing", "value": listed_scopes(&request.missing, "")},
+            {"label": "Missing", "value": missing},
             {"label": "Counts for", "value": format!("Every Fonso that may use {service}")},
-            {"label": "On that page", "value": format!(
-                "Tick the missing {}; {service} may not do it by itself",
-                if one { "permission" } else { "permissions" })},
+            {"label": "On that page", "value": on_that_page},
         ],
         "sign_in": {
             "label": "Add access…",
@@ -271,7 +320,7 @@ impl ConsentCards {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::access_requests::AccessAsker;
+    use crate::storage::access_requests::{AccessAsker, WantedTool};
 
     fn set(scopes: impl IntoIterator<Item = impl Into<String>>) -> BTreeSet<String> {
         scopes.into_iter().map(Into::into).collect()
@@ -287,6 +336,9 @@ mod tests {
             challenged: &missing | &set(["account:read"]),
             missing,
             signed_in_without: false,
+            wanted: BTreeMap::new(),
+            wanted_signed_in_at_ms: None,
+            listed_without: false,
             card_id: None,
             revision: 1,
             sent_revision: 0,
@@ -339,6 +391,63 @@ mod tests {
             .starts_with("PLEX, ALF, CUE and 2 more want to use Cloudflare. "));
         assert!(prompt(&request(&[("unknown-id", "Execute")], missing))
             .starts_with("A Fonso (unknown-id) wants to use “Execute” in Cloudflare. "));
+    }
+
+    /// Every sentence about a tool that the service hides, alone and beside a
+    /// permission. What a sign-in lacks is named once it is known, not before.
+    #[test]
+    fn the_card_says_what_to_tick_in_the_pages_words() {
+        let tool = |words: &str| WantedTool {
+            words: words.into(),
+            scopes: set(["event:write"]),
+        };
+        let text = |request: &AccessRequest| {
+            let body = request_body(request, &labels());
+            let prompt = body["prompt"].as_str().unwrap();
+            (
+                prompt.split(" PLEX ").next().unwrap().to_owned(),
+                body["facts"][0]["value"].as_str().unwrap().to_owned(),
+                body["facts"][2]["value"].as_str().unwrap().to_owned(),
+            )
+        };
+        let mut card = request(&[("plex", "Update issue")], BTreeSet::new());
+        card.wanted
+            .insert("update_issue".into(), tool("Triage Issues"));
+        let (prompt, missing, page) = text(&card);
+        assert!(prompt.starts_with(
+            "PLEX wants to use “Update issue” in Cloudflare. The sign-in doesn't allow that yet. "
+        ));
+        assert_eq!(missing, "Triage Issues");
+        assert_eq!(page, "Tick “Triage Issues”, and again what you allowed before. The page may not remember it.");
+        card.listed_without = true;
+        let (prompt, ..) = text(&card);
+        assert_eq!(
+            prompt,
+            "You signed in at Cloudflare, but “Triage Issues” isn't ticked there yet."
+        );
+
+        // A second tool behind the same choice changes nothing to read.
+        card.wanted
+            .insert("link_issue".into(), tool("Triage Issues"));
+        assert_eq!(text(&card).1, "Triage Issues");
+        card.wanted.insert("get_doc".into(), tool("Docs or Seer"));
+        card.missing = set(["workers:write"]);
+        let (prompt, missing, page) = text(&card);
+        assert_eq!(
+            prompt,
+            "You signed in at Cloudflare, but “Docs or Seer” and “Triage Issues” aren't ticked there yet."
+        );
+        assert_eq!(missing, "workers:write, “Docs or Seer” and “Triage Issues”");
+        assert_eq!(
+            page,
+            "Tick what is missing, and again what you allowed before. The page may not remember it."
+        );
+        card.signed_in_without = true;
+        card.listed_without = false;
+        assert_eq!(
+            text(&card).0,
+            "You signed in at Cloudflare, but `workers:write` isn't ticked there yet."
+        );
     }
 
     #[test]

@@ -1,0 +1,21 @@
+{
+  "body": {
+    "agent_id": "agent_plex",
+    "cause": "access_added",
+    "grant_instance": "0000000000000000",
+    "package": "@cortexkit/plugin-sentry",
+    "permissions": [
+      "Triage Issues"
+    ],
+    "request_id": "access-0000000000000000",
+    "state": "granted",
+    "summary": "Finds what goes wrong in your apps.",
+    "title": "Sentry"
+  },
+  "event": "plugin_access_changed",
+  "headers": {
+    "agent": "agent_plex",
+    "package": "@cortexkit/plugin-sentry"
+  },
+  "version": 1
+}

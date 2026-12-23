@@ -1270,6 +1270,19 @@ fn facade_tool_reply_inner(
                 if flow_plugin_call {
                     return flow_plugin::dispatch(state, plugin_tool, engine, request, &budget);
                 }
+                if let Some((tool, unlisted)) =
+                    plugin_tool.and_then(|tool| Some((tool, tool.hidden()?)))
+                {
+                    if let Err(denial) = engine.check_unlisted_tool(request.clone()) {
+                        return denial_response(&denial);
+                    }
+                    let agent = route_scope.as_ref().and_then(CallScope::plugin_run_agent);
+                    // Without an answer the service lists the tool by now, and
+                    // the call goes on like any other.
+                    if let Some(reply) = more_access::not_listed(state, tool, unlisted, agent) {
+                        return reply;
+                    }
+                }
                 let result = if name == manifest::INVOKE_TOOL {
                     engine.invoke_held_with_usage(
                         request,
