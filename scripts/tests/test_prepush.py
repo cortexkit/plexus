@@ -58,7 +58,7 @@ exit "${REMOTE_RC:-0}"
         self.assertIn(f'PASS prepush: {self.sha}', result.stdout)
         phases = self.log.read_text().splitlines()
         self.assertEqual(phases[0], 'fast --fast')
-        self.assertIn('--platform linux --vcpus 8 --net', phases[1])
+        self.assertIn('--platform linux --vcpus 8 --memory 12 --net', phases[1])
         self.assertTrue(phases[1].endswith('-- bash scripts/prepush.sh --full'))
         self.assertEqual(self.prepush('--require-pass', self.sha).returncode, 0)
         tag = git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
