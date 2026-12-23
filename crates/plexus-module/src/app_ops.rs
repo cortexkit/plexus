@@ -632,14 +632,8 @@ impl Request {
                             .connection_name_with_account(&connection, Some(&manifest.name))
                             .map_err(|error| store_failure(&error))?;
                         let words = action_words_to(&manifest, &params.action);
-                        let phrase =
-                            action_verb_phrase(&display_name, &params.action, &label, words);
-                        let with = if words.is_some() {
-                            format!(" with {display_name}")
-                        } else {
-                            String::new()
-                        };
-                        let summary = format!("Let Fonsos {phrase}{with} without asking");
+                        let phrase = action_phrase(&display_name, &params.action, &label, words);
+                        let summary = format!("Let Fonsos {phrase} without asking");
                         (params, Some((manifest, summary)))
                     })
                 })
@@ -1086,7 +1080,7 @@ fn policy_row<'a>(
     }
 }
 
-fn action_title(action: &CatalogAction) -> &str {
+pub(super) fn action_title(action: &CatalogAction) -> &str {
     plexus_core::text::short_title(action.title.as_deref()).unwrap_or(&action.name)
 }
 
@@ -1203,7 +1197,23 @@ fn bounded_policy_list(
     Ok(body)
 }
 
-fn action_words_to<'a>(manifest: &'a AppManifest, action: &str) -> Option<&'a str> {
+/// What a call to `action` does on the connection shown as `connection`. The
+/// manifest's own wording doesn't name the connection, so it is added.
+pub(super) fn action_phrase(
+    connection: &str,
+    action: &str,
+    title: &str,
+    words: Option<&str>,
+) -> String {
+    let phrase = action_verb_phrase(connection, action, title, words);
+    if words.is_some() {
+        format!("{phrase} with {connection}")
+    } else {
+        phrase
+    }
+}
+
+pub(super) fn action_words_to<'a>(manifest: &'a AppManifest, action: &str) -> Option<&'a str> {
     if action == "*" {
         return None;
     }

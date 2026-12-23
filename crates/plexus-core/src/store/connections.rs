@@ -501,12 +501,69 @@ impl PlexusStore {
         caller: &str,
         requested: &Value,
     ) -> Result<ConfigureOutcome, StoreError> {
+        let gate = |_: &Connection, _: &Value| Ok(None);
+        match self.configure_filters_with(owner, connection_id, caller, requested, gate)? {
+            LooseningWrite::Written(outcome) => Ok(outcome),
+            LooseningWrite::NeedsCheck(()) | LooseningWrite::Changed => {
+                unreachable!("this gate never refuses")
+            }
+        }
+    }
+
+    /// [`Self::configure_connection_filters_if_admin`], except that filters
+    /// allowing anything the stored ones don't need the stored filters the
+    /// person `confirmed`.
+    pub fn configure_connection_filters_checked(
+        &self,
+        owner: &str,
+        connection_id: &str,
+        caller: &str,
+        requested: &Value,
+        confirmed: Option<&Value>,
+    ) -> Result<LooseningWrite<ConfigureOutcome, Value>, StoreError> {
+        let gate = |conn: &Connection, filters: &Value| {
+            let stored: Option<(String, String, bool)> = conn
+                .query_row(
+                    "SELECT c.app_key, c.resource_filters,
+                        EXISTS(SELECT 1 FROM catalog_actions a WHERE a.principal=c.principal
+                               AND a.connection_id=c.connection_id AND a.tool_label IS NOT NULL)
+                     FROM connections c WHERE c.principal=?1 AND c.connection_id=?2",
+                    (owner, connection_id),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            // A connection that is gone is reported by the write itself.
+            let Some((app_key, stored, server_tools)) = stored else {
+                return Ok(None);
+            };
+            let stored = parse_json_column(&stored)?;
+            let widens =
+                crate::governance::resource_filters_widen(&app_key, &stored, filters, server_tools);
+            Ok(LooseningWrite::refusal(Some(stored), confirmed, widens))
+        };
+        self.configure_filters_with(owner, connection_id, caller, requested, gate)
+    }
+
+    /// `gate` runs inside the write's transaction with the filters about to be
+    /// stored, and stops the write by returning a refusal.
+    fn configure_filters_with<S>(
+        &self,
+        owner: &str,
+        connection_id: &str,
+        caller: &str,
+        requested: &Value,
+        gate: impl Fn(
+            &Connection,
+            &Value,
+        ) -> rusqlite::Result<Option<LooseningWrite<ConfigureOutcome, S>>>,
+    ) -> Result<LooseningWrite<ConfigureOutcome, S>, StoreError> {
+        let done = |outcome| Ok(LooseningWrite::Written(outcome));
         if !self.has_connection_admin_grant(owner, connection_id, caller)? {
-            return Ok(ConfigureOutcome::AdminRequired);
+            return done(ConfigureOutcome::AdminRequired);
         }
         let filters = match self.checked_connection_filters(owner, connection_id, requested)? {
             Ok(filters) => filters,
-            Err(refusal) => return Ok(refusal),
+            Err(refusal) => return done(refusal),
         };
         let stored = serde_json::to_string(&filters)
             .map_err(|error| StoreError::Backend(error.to_string()))?;
@@ -514,16 +571,20 @@ impl PlexusStore {
         let now = now_ms();
         self.inner.with_conn_fenced(|conn| {
             if !connection_admin_grant_on_conn(conn, owner, connection_id, caller, now)? {
-                return Ok(ConfigureOutcome::AdminRequired);
+                return Ok(LooseningWrite::Written(ConfigureOutcome::AdminRequired));
             }
             if frozen_connection(conn, owner, connection_id)? {
-                return Ok(ConfigureOutcome::AgentMoving);
+                return Ok(LooseningWrite::Written(ConfigureOutcome::AgentMoving));
             }
-            if set_connection_filters_on_conn(conn, owner, connection_id, &stored, now)? {
-                Ok(ConfigureOutcome::Configured(filters))
+            if let Some(refusal) = gate(conn, &filters)? {
+                return Ok(refusal);
+            }
+            let written = set_connection_filters_on_conn(conn, owner, connection_id, &stored, now)?;
+            Ok(LooseningWrite::Written(if written {
+                ConfigureOutcome::Configured(filters)
             } else {
-                Ok(ConfigureOutcome::ConnectionNotFound)
-            }
+                ConfigureOutcome::ConnectionNotFound
+            }))
         })
     }
 

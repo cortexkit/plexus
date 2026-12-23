@@ -195,7 +195,12 @@ impl Fixture {
             PROTOCOL_VERSION,
             FrameType::Request,
             wire::control_flags(),
-            if body.get("method").is_some() { 3 } else { 2 },
+            // The operator manages and approves on an unscoped route.
+            if body.get("method").is_some() || body["name"] == "requests" {
+                3
+            } else {
+                2
+            },
             1,
             8,
             serde_json::to_vec(&body).unwrap(),

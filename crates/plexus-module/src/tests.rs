@@ -1642,6 +1642,9 @@ mod web_search_provider_admin_tests;
 #[path = "composite_admin_tests.rs"]
 mod composite_admin_tests;
 
+#[path = "loosening_tests.rs"]
+mod loosening_tests;
+
 #[path = "github_watch_admin_tests.rs"]
 mod github_watch_admin_tests;
 

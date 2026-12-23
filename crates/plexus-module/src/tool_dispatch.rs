@@ -756,9 +756,12 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     let search_started = tool
         .is_some_and(|name| matches!(name, manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL))
         .then(std::time::Instant::now);
-    let facade_reply = blocking_section(|| {
+    let mut facade_reply = blocking_section(|| {
         facade_tool_reply_with_budget(&frame, object, state, route_bindings, budget)
     })?;
+    if let Some(call) = facade_reply.loosening.take() {
+        facade_reply.body = call.run(state, &operator_route).await?;
+    }
     let resumed_display = facade_reply
         .resumed_query
         .as_deref()

@@ -1,0 +1,843 @@
+//! A plain program of this user can tighten what the person set, and loosens
+//! nothing before the person confirms it.
+
+use super::web_search_provider_admin_tests::{count, snapshot, sql};
+use super::*;
+use plexus_core::{AuthorizationRequest, Denial, GrantInput};
+use subc_protocol::session::{OperatorConfirmReply, OperatorConfirmRequest};
+
+const MAIL: &str = "mail";
+const SEND: &str = "send";
+const READ: &str = "read_mail";
+const DECLINED: Result<(), &str> = Err("operator_declined");
+const HOUR: i64 = 60 * 60 * 1000;
+
+struct Fixture {
+    path: DiagnosticStorePath,
+    store: Arc<PlexusStore>,
+    state: Arc<ModuleState>,
+    transport: Arc<MockTransport>,
+}
+
+struct Outcome {
+    reply: Value,
+    /// The operation and summary of every check the request asked for.
+    checks: Vec<(String, String)>,
+}
+
+impl Outcome {
+    fn code(&self) -> &str {
+        self.reply["error"]["code"].as_str().unwrap_or("")
+    }
+
+    fn asked(&self) -> bool {
+        !self.checks.is_empty()
+    }
+}
+
+impl Fixture {
+    fn new(label: &str) -> Self {
+        let path = DiagnosticStorePath::new(label);
+        let store = Arc::new(crate::test_support::open_file_store(&path));
+        let schema = json!({"type":"object","properties":{
+            "team":{"type":"string"},"folder":{"type":"string"}},"additionalProperties":false});
+        let manifest = plexus_core::ingest_value(json!({
+            "schema_version":1,"key":"mail_fixture","name":"Mailer",
+            "description":"loosening fixture","reuse_path":"openapi_shim","reuse_rationale":"fixture",
+            "tier":"S1","transport":{"kind":"rest_api","url":"http://127.0.0.1:0"},
+            "auth":{"mode":"none"},"credential_bindings":[],
+            "resource_filters":{"required":[],"optional":["folder"],"write_enabling":["team"]},
+            "actions_baseline":[
+                {"name":SEND,"risk":"write","words":{"to":"send email to","does":"sends email"},
+                 "http":{"method":"POST","path":"/send","args_schema":schema}},
+                {"name":READ,"risk":"read",
+                 "http":{"method":"GET","path":"/read","args_schema":schema}}],
+            "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":60}},
+            "availability":"ga"
+        }))
+        .unwrap();
+        store.upsert_manifest("system", &manifest).unwrap();
+        store
+            .insert_connection(
+                "direct",
+                MAIL,
+                "mail_fixture",
+                "active",
+                &json!({"required":[],"write_enabling":["team"]}),
+            )
+            .unwrap();
+        store
+            .seed_catalog_from_manifest("direct", MAIL, "mail_fixture")
+            .unwrap();
+        for (grantee, kind) in [
+            ("direct", "invoke"),
+            ("direct", "connection_admin"),
+            ("reserved:aft", "connection_admin"),
+        ] {
+            store
+                .insert_grant(&GrantInput {
+                    grant_id: format!("{grantee}-{kind}"),
+                    principal: "direct".into(),
+                    connection_id: MAIL.into(),
+                    grantee_principal: grantee.into(),
+                    risk_ceiling: "write".into(),
+                    action_selectors: vec!["*".into()],
+                    authority_kind: kind.into(),
+                    expires_at: None,
+                })
+                .unwrap();
+        }
+        let transport = Arc::new(MockTransport::default());
+        let state = Arc::new(ModuleState {
+            health: Arc::new(health::HealthState::new()),
+            runtime: ModuleRuntime::with_stub_credentials_and_mock_transport(
+                Arc::clone(&store),
+                Arc::new(StubCredentialSource::default()),
+                Arc::clone(&transport),
+            ),
+        });
+        Self {
+            path,
+            store,
+            state,
+            transport,
+        }
+    }
+
+    /// Everything stored, apart from the audit trail a refusal adds to.
+    fn stored(&self) -> Vec<(String, Vec<String>)> {
+        snapshot(&self.path, false)
+    }
+
+    fn refusals(&self, operation: &str, code: &str) -> i64 {
+        count(
+            &self.path,
+            &format!(
+                "SELECT COUNT(*) FROM audit_journal WHERE gate='operator_confirmation'
+                 AND decision='deny' AND outcome='refused' AND action='{operation}'
+                 AND reason_code='{code}'"
+            ),
+        )
+    }
+
+    async fn direct(&self, body: Value, decision: Result<(), &str>) -> Outcome {
+        self.send(Principal::Direct, None, body, decision, || {})
+            .await
+    }
+
+    /// Serve one request, answering every check with `decision`. Each check
+    /// must come before anything is written; `meanwhile` then runs, as another
+    /// writer would while the person answers.
+    async fn send(
+        &self,
+        principal: Principal,
+        scope: Option<subc_protocol::scope::ScopeStamp>,
+        body: Value,
+        decision: Result<(), &str>,
+        meanwhile: impl Fn(),
+    ) -> Outcome {
+        let (writer, mut frames) = mpsc::channel(4);
+        let bindings = Arc::new(RouteBindings::new());
+        bindings
+            .insert_mode(
+                7,
+                3,
+                principal,
+                scope.as_ref().map(CallScope::from_stamp),
+                derive_call_mode(scope.as_ref()),
+            )
+            .unwrap();
+        let before = snapshot(&self.path, true);
+        let frame = Frame::build_with_version(
+            PROTOCOL_VERSION,
+            FrameType::Request,
+            wire::control_flags(),
+            7,
+            3,
+            92,
+            serde_json::to_vec(&body).unwrap(),
+        )
+        .unwrap();
+        let peer = async {
+            let mut checks = Vec::new();
+            loop {
+                let frame: Frame = recv_within(
+                    frames.recv(),
+                    crate::bounded::HANG_GUARD,
+                    "a reply or a check",
+                )
+                .await;
+                if frame.header.channel != 0 {
+                    return Outcome {
+                        reply: serde_json::from_slice(&frame.body).unwrap(),
+                        checks,
+                    };
+                }
+                let asked: OperatorConfirmRequest = serde_json::from_slice(&frame.body).unwrap();
+                assert!(operator_confirmation::valid_summary(&asked.summary));
+                assert_eq!(
+                    snapshot(&self.path, true),
+                    before,
+                    "something was written before the check"
+                );
+                checks.push((asked.operation.unwrap(), asked.summary));
+                meanwhile();
+                let (kind, body) = match decision {
+                    Ok(()) => (
+                        FrameType::Response,
+                        serde_json::to_vec(&OperatorConfirmReply::confirmed()).unwrap(),
+                    ),
+                    Err(code) => (
+                        FrameType::Error,
+                        serde_json::to_vec(&ErrorBody::new(code, "fake peer reason")).unwrap(),
+                    ),
+                };
+                let answer = Frame::build_with_version(
+                    frame.header.ver,
+                    kind,
+                    wire::control_flags(),
+                    0,
+                    0,
+                    frame.header.corr,
+                    body,
+                )
+                .unwrap();
+                assert!(bindings.control_replies.complete(answer));
+            }
+        };
+        let handler = handle_tool_request(frame, &writer, &self.state, &bindings);
+        let (result, outcome) = tokio::join!(handler, peer);
+        result.unwrap();
+        if let Some(method) = body["method"].as_str().filter(|_| outcome.asked()) {
+            assert!(
+                operator_confirmation::may_need_confirmation(method, &body["params"]),
+                "ck plexus-admin would not wait for the person: {body}"
+            );
+        }
+        outcome
+    }
+
+    /// Hold a send for the person.
+    fn hold(&self) -> String {
+        let request = AuthorizationRequest::new("direct", MAIL, SEND, json!({"team":"core"}));
+        match self.state.runtime.engine.authorize(request) {
+            Err(Denial::ActionRequestCreated { request_id }) => request_id,
+            other => panic!("the send was not held: {other:?}"),
+        }
+    }
+
+    fn policy(&self, action: &str, effect: &str, ends_at: Option<i64>) -> String {
+        self.store
+            .set_policy("direct", MAIL, action, effect, ends_at)
+            .unwrap()
+            .policy_id
+    }
+}
+
+fn approve(request_id: &str) -> Value {
+    json!({"name":"requests","arguments":{"op":"approve","request_id":request_id}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn approving_a_held_call_always_asks_and_names_it() {
+    let f = Fixture::new("loosening-approve");
+    let id = f.hold();
+    let before = f.stored();
+    // The person's saved choice to skip repeated prompts covers only
+    // choices they made before. A held call is a new one.
+    f.state
+        .runtime
+        .engine
+        .safety_settings()
+        .apply(plexus_core::safety_settings::SafetyChoices {
+            skip_repeat_choices: true,
+            ..Default::default()
+        });
+    for (round, reason) in ["operator_declined", "operator_presence_unavailable"]
+        .into_iter()
+        .enumerate()
+    {
+        let refused = f.direct(approve(&id), Err(reason)).await;
+        assert_eq!(refused.code(), "operator_confirmation_declined");
+        assert_eq!(f.stored(), before, "{reason}");
+        assert_eq!(
+            f.refusals("requests.approve", "operator_confirmation_declined"),
+            round as i64 + 1
+        );
+    }
+    assert!(f.transport.requests().is_empty());
+
+    let approved = f.direct(approve(&id), Ok(())).await;
+    assert_eq!(
+        approved.checks,
+        [(
+            "requests.approve".to_owned(),
+            "Let a program on this computer send email with Mailer".to_owned()
+        )]
+    );
+    assert_eq!(
+        approved.reply["result"]["transmission"], "completed",
+        "{}",
+        approved.reply
+    );
+    assert_eq!(f.transport.requests().len(), 1);
+
+    let again = f.direct(approve(&id), Ok(())).await;
+    assert_eq!(again.code(), "approval_consumed");
+    assert!(!again.asked(), "a settled request needs no check");
+
+    // A Fonso's call names the Fonso.
+    let id = f.hold();
+    sql(
+        &f.path,
+        "UPDATE action_requests SET agent_id='agent-plex', scope_owner='reserved:prefrontal',
+             scope_ref='worker', scope_epoch=1 WHERE status='pending'",
+    );
+    let refused = f.direct(approve(&id), DECLINED).await;
+    assert_eq!(refused.checks[0].1, "Let agent-plex send email with Mailer");
+
+    let declared = manifest::build("plexus").confirm_operations.unwrap();
+    assert!(!declared.iter().any(|op| [
+        "requests.approve",
+        "connections.configure",
+        "events.set_project"
+    ]
+    .contains(&op.as_str())));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nobody_else_approves_a_held_call_even_with_an_administration_grant() {
+    let f = Fixture::new("loosening-approve-others");
+    let id = f.hold();
+    let before = snapshot(&f.path, true);
+    let aft = || Principal::Reserved {
+        module_id: "aft".into(),
+    };
+    let scope = || Some(crate::consent_test_support::worker_stamp("worker", 1));
+    for (principal, scope) in [
+        (aft(), None),
+        (aft(), scope()),
+        (Principal::Direct, scope()),
+    ] {
+        for id in [id.as_str(), "unknown"] {
+            let refused = f
+                .send(principal.clone(), scope.clone(), approve(id), Ok(()), || {})
+                .await;
+            assert_eq!(refused.code(), "approval_needs_person", "{}", refused.reply);
+            assert!(!refused.asked());
+        }
+    }
+    assert_eq!(snapshot(&f.path, true), before);
+    assert!(f.transport.requests().is_empty());
+
+    let denied = f
+        .direct(
+            json!({"name":"requests","arguments":{"op":"deny","request_id":id}}),
+            DECLINED,
+        )
+        .await;
+    assert_eq!(denied.reply["result"]["denied"], true, "{}", denied.reply);
+    assert!(!denied.asked(), "denying only narrows");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_settled_while_the_person_verifies_is_not_sent() {
+    for (change, code) in [
+        ("status='cancelled'", "approval_withdrawn"),
+        ("status='denied'", "approval_already_decided"),
+        ("expires_at=1", "approval_expired"),
+    ] {
+        let f = Fixture::new("loosening-approve-race");
+        let id = f.hold();
+        let late = f
+            .send(Principal::Direct, None, approve(&id), Ok(()), || {
+                sql(&f.path, &format!("UPDATE action_requests SET {change}"));
+            })
+            .await;
+        assert!(late.asked());
+        assert_eq!(late.code(), code, "{}", late.reply);
+        assert!(f.transport.requests().is_empty(), "{change}");
+    }
+}
+
+fn remove(policy_id: &str) -> Value {
+    json!({"method":manifest::ADMIN_REMOVE_POLICY_OP,"params":{"policy_id":policy_id}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_a_restriction_asks_and_removing_an_allow_does_not() {
+    let f = Fixture::new("loosening-remove");
+    for (effect, action, summary) in [
+        (
+            "block",
+            SEND,
+            "Remove the setting that blocks calls to send email with Mailer",
+        ),
+        (
+            "ask_first",
+            READ,
+            "Remove the setting that asks first before letting a Fonso use Mailer for Read_mail",
+        ),
+    ] {
+        let id = f.policy(action, effect, None);
+        let before = f.stored();
+        let refused = f.direct(remove(&id), DECLINED).await;
+        assert_eq!(refused.code(), "operator_confirmation_declined");
+        assert_eq!(
+            refused.checks,
+            [(
+                manifest::ADMIN_REMOVE_POLICY_OP.to_owned(),
+                summary.to_owned()
+            )]
+        );
+        assert_eq!(f.stored(), before);
+        assert!(
+            f.refusals(
+                manifest::ADMIN_REMOVE_POLICY_OP,
+                "operator_confirmation_declined"
+            ) > 0
+        );
+
+        let removed = f.direct(remove(&id), Ok(())).await;
+        assert_eq!(
+            removed.reply["result"]["removed"], true,
+            "{}",
+            removed.reply
+        );
+        let gone = f.direct(remove(&id), DECLINED).await;
+        assert_eq!(gone.reply["result"]["removed"], false);
+        assert!(!gone.asked(), "a removed policy needs no check");
+    }
+    let id = f.policy(SEND, "allow", None);
+    let removed = f.direct(remove(&id), DECLINED).await;
+    assert_eq!(
+        removed.reply["result"]["removed"], true,
+        "{}",
+        removed.reply
+    );
+    assert!(!removed.asked());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_policy_that_changed_while_the_person_answered_is_not_removed() {
+    let f = Fixture::new("loosening-remove-race");
+    let id = f.policy(SEND, "ask_first", None);
+    let late = f
+        .send(Principal::Direct, None, remove(&id), Ok(()), || {
+            f.policy(SEND, "block", None);
+        })
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    let left = f.store.list_policies("direct", Some(MAIL)).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].effect, "block");
+}
+
+fn restrict(effect: &str, ends_at: Option<i64>) -> Value {
+    let mut params = json!({"connection_id":MAIL,"action_selector":SEND,"effect":effect});
+    if let Some(ends_at) = ends_at {
+        params["expires_at"] = json!(ends_at);
+    }
+    json!({"method":manifest::ADMIN_SET_POLICY_OP,"params":params})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restriction_asks_only_when_it_ends_before_the_stored_one() {
+    let now = plexus_core::now_ms();
+    let (soon, later) = (Some(now + HOUR), Some(now + 2 * HOUR));
+    let ended = Some(now - HOUR);
+    for (stored, effect, ends_at, asks) in [
+        (Some(("block", None)), "ask_first", None, false),
+        (Some(("ask_first", None)), "block", None, false),
+        (Some(("block", None)), "block", soon, true),
+        (Some(("block", None)), "ask_first", soon, true),
+        (Some(("ask_first", None)), "block", soon, true),
+        (Some(("ask_first", later)), "ask_first", soon, true),
+        (Some(("ask_first", soon)), "ask_first", soon, false),
+        (Some(("ask_first", soon)), "block", later, false),
+        (Some(("block", soon)), "ask_first", None, false),
+        // Nothing held these calls back, so an end takes nothing away.
+        (Some(("block", ended)), "block", soon, false),
+        (Some(("allow", None)), "ask_first", soon, false),
+        (None, "block", soon, false),
+    ] {
+        let case = format!("{stored:?} -> {effect} {ends_at:?}");
+        let f = Fixture::new("loosening-restrict");
+        if let Some((effect, ends_at)) = stored {
+            f.policy(SEND, effect, ends_at);
+        }
+        let before = f.stored();
+        let first = f.direct(restrict(effect, ends_at), DECLINED).await;
+        assert_eq!(first.asked(), asks, "{case}: {}", first.reply);
+        if asks {
+            assert_eq!(first.code(), "operator_confirmation_declined", "{case}");
+            assert_eq!(f.stored(), before, "{case}");
+            let (operation, summary) = &first.checks[0];
+            assert_eq!(operation, manifest::ADMIN_SET_POLICY_OP);
+            assert!(
+                summary.starts_with("Only until 20") && summary.ends_with("send email with Mailer"),
+                "{summary}"
+            );
+            let confirmed = f.direct(restrict(effect, ends_at), Ok(())).await;
+            assert!(confirmed.asked(), "{case}");
+        }
+        let rows = f.store.list_policies("direct", Some(MAIL)).unwrap();
+        assert_eq!(rows.len(), 1, "{case}");
+        assert_eq!(
+            (rows[0].effect.as_str(), rows[0].expires_at),
+            (effect, ends_at),
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restriction_that_changed_while_the_person_answered_is_kept() {
+    let end = Some(plexus_core::now_ms() + HOUR);
+    for changed in [
+        "UPDATE policies SET effect='block', generation=generation+1",
+        "DELETE FROM policies",
+    ] {
+        let f = Fixture::new("loosening-restrict-race");
+        f.policy(SEND, "ask_first", None);
+        let late = f
+            .send(
+                Principal::Direct,
+                None,
+                restrict("ask_first", end),
+                Ok(()),
+                || sql(&f.path, changed),
+            )
+            .await;
+        assert_eq!(late.code(), "stale_plan", "{changed}: {}", late.reply);
+        let rows = f.store.list_policies("direct", Some(MAIL)).unwrap();
+        assert!(
+            rows.iter()
+                .all(|row| row.effect == "block" && row.expires_at.is_none()),
+            "{changed}: {rows:?}"
+        );
+    }
+}
+
+fn configure(filters: Value) -> Value {
+    json!({"name":"connections","arguments":{"op":"configure","connection":MAIL,"resource_filters":filters}})
+}
+
+fn with_required(filters: &Value) -> Value {
+    let mut stored = filters.clone();
+    stored["required"] = json!([]);
+    stored
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn filters_ask_only_when_they_let_something_new_through() {
+    let off = json!({"write_enabling":[]});
+    let on = json!({"write_enabling":["team"]});
+    let teams = |teams: Value| json!({"write_enabling":["team"],"values":{"team":teams}});
+    for (stored, requested, asks) in [
+        (off.clone(), on.clone(), true),
+        (on.clone(), on.clone(), false),
+        (on.clone(), off.clone(), false),
+        (on.clone(), teams(json!(["core"])), false),
+        (teams(json!(["core"])), on.clone(), true),
+        (teams(json!(["core"])), teams(json!(["core", "ops"])), true),
+        (teams(json!(["core", "ops"])), teams(json!("ops")), false),
+        (teams(json!("core")), teams(json!(["core"])), false),
+        (teams(json!("core")), teams(json!("CORE")), true),
+        (
+            teams(json!(["core"])),
+            json!({"write_enabling":["team"],"values":{"team":["core"],"folder":["inbox"]}}),
+            false,
+        ),
+        (
+            teams(json!(["core"])),
+            json!({"write_enabling":["team"],"values":{"folder":["inbox"]}}),
+            true,
+        ),
+    ] {
+        let case = format!("{stored} -> {requested}");
+        let f = Fixture::new("loosening-configure");
+        f.store
+            .set_connection_filters("direct", MAIL, &with_required(&stored))
+            .unwrap();
+        let before = f.stored();
+        let first = f.direct(configure(requested.clone()), DECLINED).await;
+        assert_eq!(first.asked(), asks, "{case}: {}", first.reply);
+        if asks {
+            assert_eq!(first.code(), "operator_confirmation_declined", "{case}");
+            assert_eq!(f.stored(), before, "{case}");
+            let opens_writes = stored == off;
+            assert_eq!(
+                first.checks,
+                [(
+                    "connections.configure".to_owned(),
+                    format!(
+                        "Loosen the resource filters of Mailer{}",
+                        if opens_writes {
+                            ", so that actions that change things can run"
+                        } else {
+                            ""
+                        }
+                    )
+                )]
+            );
+            assert_eq!(
+                f.refusals("connections.configure", "operator_confirmation_declined"),
+                1
+            );
+            let confirmed = f.direct(configure(requested.clone()), Ok(())).await;
+            assert!(confirmed.asked(), "{case}");
+        }
+        assert_eq!(
+            f.store
+                .connection("direct", MAIL)
+                .unwrap()
+                .unwrap()
+                .resource_filters,
+            with_required(&requested),
+            "{case}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switching_write_filters_off_asks_when_a_server_lists_the_tools() {
+    // A server's own write tools run without a write-enabling key, so the key
+    // they had to name is a restriction that this would drop.
+    let f = Fixture::new("loosening-configure-server");
+    sql(
+        &f.path,
+        "UPDATE catalog_actions SET tool_label='changes_data' WHERE name='send'",
+    );
+    let outcome = f
+        .direct(configure(json!({"write_enabling":[]})), DECLINED)
+        .await;
+    assert!(outcome.asked(), "{}", outcome.reply);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn filters_that_changed_while_the_person_answered_are_kept() {
+    let f = Fixture::new("loosening-configure-race");
+    f.store
+        .set_connection_filters("direct", MAIL, &json!({"required":[],"write_enabling":[]}))
+        .unwrap();
+    let narrower = json!({"required":[],"write_enabling":[],"values":{"folder":["inbox"]}});
+    let late = f
+        .send(
+            Principal::Direct,
+            None,
+            configure(json!({"write_enabling":["team"]})),
+            Ok(()),
+            || {
+                f.store
+                    .set_connection_filters("direct", MAIL, &narrower)
+                    .unwrap();
+            },
+        )
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    let stored = f.store.connection("direct", MAIL).unwrap().unwrap();
+    assert_eq!(stored.resource_filters, narrower);
+}
+
+fn allowance(params: Value) -> Value {
+    let mut params = params;
+    params["provider"] = json!("tavily");
+    json!({"method":manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,"params":params})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_monthly_search_limit_asks_only_when_it_is_raised_or_removed() {
+    let f = Fixture::new("loosening-allowance");
+    let stored = || f.store.web_search_allowance("tavily").unwrap();
+    for (params, left) in [
+        (json!({"count":1000,"dry_run":false}), 1000),
+        (json!({"count":1000,"dry_run":false}), 1000),
+        (json!({"count":900,"dry_run":false}), 900),
+        (json!({"count":5000,"dry_run":true}), 900),
+        (json!({"clear":true}), 900),
+    ] {
+        let outcome = f.direct(allowance(params.clone()), DECLINED).await;
+        assert!(outcome.reply.get("result").is_some(), "{}", outcome.reply);
+        assert!(!outcome.asked(), "{params}");
+        assert_eq!(stored(), Some(left), "{params}");
+    }
+    for (params, summary, left) in [
+        (
+            json!({"count":2_000_000,"dry_run":false}),
+            "answer 2,000,000 searches a month instead of 900",
+            Some(2_000_000),
+        ),
+        (
+            json!({"clear":true,"dry_run":false}),
+            "Remove the monthly search limit of",
+            None,
+        ),
+    ] {
+        let before = stored();
+        let refused = f.direct(allowance(params.clone()), DECLINED).await;
+        assert_eq!(refused.code(), "operator_confirmation_declined");
+        assert!(
+            refused.checks[0].1.contains(summary)
+                && refused.checks[0].1.to_lowercase().contains("tavily"),
+            "{:?}",
+            refused.checks
+        );
+        assert_eq!(stored(), before);
+        let confirmed = f.direct(allowance(params), Ok(())).await;
+        assert!(confirmed.asked());
+        assert_eq!(stored(), left, "{}", confirmed.reply);
+    }
+
+    f.store.set_web_search_allowance("tavily", 10).unwrap();
+    let late = f
+        .send(
+            Principal::Direct,
+            None,
+            allowance(json!({"count":20,"dry_run":false})),
+            Ok(()),
+            || {
+                f.store.set_web_search_allowance("tavily", 5).unwrap();
+            },
+        )
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    assert_eq!(stored(), Some(5));
+}
+
+/// A watch of `owner` on a repository, or on nothing in particular.
+fn watch(f: &Fixture, id: &str, owner: &str, fixed_args: Value) {
+    sql(
+        &f.path,
+        &format!(
+            "INSERT INTO trigger_subscriptions(subscription_id,principal,connection_id,action,
+                 cadence_s,cursor_kind,schema_hash,status,created_at_ms,fixed_args)
+             VALUES ('{id}','{owner}','{MAIL}','{READ}',60,'snapshot_diff','hash','active',1,'{fixed_args}')"
+        ),
+    );
+}
+
+fn project_of(f: &Fixture, owner: &str, id: &str) -> Option<String> {
+    f.store.subscription(owner, id).unwrap().unwrap().project_id
+}
+
+fn set_project(id: &str, project: Value) -> Value {
+    json!({"name":"events","arguments":{"op":"set_project","subscription_id":id,"project_id":project}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_project_reads_a_watch_only_after_the_person_agrees() {
+    let mut f = Fixture::new("loosening-project");
+    Arc::get_mut(&mut f.state)
+        .unwrap()
+        .runtime
+        .plugin_access_fleet = Some(crate::plugin_access::tests::FixtureFleet::listing(
+        json!({"agents":[
+            {"agentId":"a","displayName":"A"},
+            {"agentId":"b","displayName":"B","project":{"id":"p1","name":"Plexus"}},
+        ]}),
+    ));
+    let repository = json!({"owner":"cortexkit","repo":"engram"});
+    watch(&f, "repo", "direct", repository.clone());
+    watch(&f, "plain", "direct", json!({}));
+    for (id, project, summary) in [
+        (
+            "repo",
+            "p1",
+            "Let the Fonsos of the project Plexus read the events of cortexkit/engram",
+        ),
+        (
+            "repo",
+            "p2",
+            "Let the Fonsos of the project p2 read the events of cortexkit/engram",
+        ),
+        (
+            "plain",
+            "p1",
+            "Let the Fonsos of the project Plexus read the events of the read_mail watch on Mailer",
+        ),
+    ] {
+        let before = f.stored();
+        let refused = f.direct(set_project(id, json!(project)), DECLINED).await;
+        assert_eq!(refused.code(), "operator_confirmation_declined");
+        assert_eq!(
+            refused.checks,
+            [("events.set_project".to_owned(), summary.to_owned())]
+        );
+        assert_eq!(f.stored(), before);
+        assert!(f.refusals("events.set_project", "operator_confirmation_declined") > 0);
+        let set = f.direct(set_project(id, json!(project)), Ok(())).await;
+        assert_eq!(set.reply["result"]["project_id"], project, "{}", set.reply);
+        assert_eq!(project_of(&f, "direct", id).as_deref(), Some(project));
+    }
+    // The same project again, no project, and a watch that doesn't exist.
+    for (id, project, left) in [
+        ("plain", json!("p1"), Some("p1")),
+        ("plain", json!(" p1 "), Some("p1")),
+        ("plain", json!(" "), None),
+        ("repo", Value::Null, None),
+    ] {
+        let outcome = f.direct(set_project(id, project.clone()), DECLINED).await;
+        assert!(outcome.reply.get("result").is_some(), "{}", outcome.reply);
+        assert!(!outcome.asked(), "{id} {project}");
+        assert_eq!(project_of(&f, "direct", id).as_deref(), left);
+    }
+    let missing = f.direct(set_project("none", json!("p1")), DECLINED).await;
+    assert_eq!(missing.code(), "subscription_not_found");
+    assert!(!missing.asked());
+
+    let late = f
+        .send(
+            Principal::Direct,
+            None,
+            set_project("repo", json!("p1")),
+            Ok(()),
+            || {
+                f.store
+                    .set_subscription_project("direct", "repo", Some("p3"))
+                    .unwrap();
+            },
+        )
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    assert_eq!(project_of(&f, "direct", "repo").as_deref(), Some("p3"));
+
+    // A module still routes its own watches without a check.
+    watch(&f, "aft", "reserved:aft", repository);
+    let module = f
+        .send(
+            Principal::Reserved {
+                module_id: "aft".into(),
+            },
+            None,
+            set_project("aft", json!("p1")),
+            DECLINED,
+            || {},
+        )
+        .await;
+    assert!(!module.asked(), "{}", module.reply);
+    assert_eq!(
+        project_of(&f, "reserved:aft", "aft").as_deref(),
+        Some("p1"),
+        "{}",
+        module.reply
+    );
+}
+
+#[test]
+fn a_long_name_still_gives_a_summary_the_daemon_accepts() {
+    let f = Fixture::new("loosening-long");
+    let mut policy = f
+        .store
+        .set_policy("direct", MAIL, SEND, "ask_first", None)
+        .unwrap();
+    policy.connection_id = "long\u{202e}\n".repeat(80);
+    policy.action_selector = "x".repeat(300);
+    for summary in [
+        remove_restriction_summary(&f.store, &policy),
+        ending_restriction_summary(&f.store, &policy, "ask_first", Some(i64::MAX)),
+        ending_restriction_summary(&f.store, &policy, "block", Some(plexus_core::now_ms())),
+    ] {
+        assert!(operator_confirmation::valid_summary(&summary), "{summary}");
+    }
+}

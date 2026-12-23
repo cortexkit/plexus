@@ -1144,6 +1144,32 @@ pub enum OwnedPolicyOutcome {
     ActionNotFound,
 }
 
+/// The outcome of a write that needs the person's confirmation when it loosens
+/// what is stored. The store decides that inside the write's own transaction,
+/// so a state read earlier can never let a loosening write through unasked.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LooseningWrite<T, S> {
+    Written(T),
+    /// Nothing was written: the write would loosen this stored state. Ask the
+    /// person, then repeat the write naming the state they confirmed.
+    NeedsCheck(S),
+    /// Nothing was written: the stored state is no longer the one the person
+    /// confirmed.
+    Changed,
+}
+
+impl<T, S: PartialEq> LooseningWrite<T, S> {
+    /// Why the write must stop before changing `stored`, or `None` when it may
+    /// go ahead. `confirmed` is the state the person was asked about, if any.
+    pub(super) fn refusal(stored: Option<S>, confirmed: Option<&S>, loosens: bool) -> Option<Self> {
+        match confirmed {
+            Some(_) if stored.as_ref() != confirmed => Some(Self::Changed),
+            None if loosens => Some(stored.map_or(Self::Changed, Self::NeedsCheck)),
+            _ => None,
+        }
+    }
+}
+
 /// One policy as an operator reads it, with the connection's vendor and its
 /// current liveness derived by the store.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -1280,6 +1306,16 @@ pub struct ActionRequestRecord {
 }
 
 impl ActionRequestRecord {
+    /// The agent whose call this request holds, or `None` for a call that a
+    /// module or program made without one.
+    pub fn agent_id(&self) -> Option<&str> {
+        let scoped = self
+            .scope
+            .as_ref()
+            .and_then(|scope| scope.agent_id.as_deref());
+        scoped.or_else(|| self.rule_offer.as_ref()?.holder.agent_id())
+    }
+
     /// Whether this request's arguments were cleared when it settled.
     pub(crate) fn args_cleared(&self) -> bool {
         self.transient_preview_refiles.is_some()

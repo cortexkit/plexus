@@ -290,7 +290,7 @@ async fn approve_and_deny_act_on_the_request_the_caller_named() {
         pending.status, "pending",
         "the second request must still be awaiting a decision: {pending:?}"
     );
-    handle_tool_request(
+    handle_tool_request_with_confirmed_test_peer(
         tool_frame(
             33,
             manifest::REQUESTS_TOOL,
@@ -338,7 +338,7 @@ async fn approve_and_deny_act_on_the_request_the_caller_named() {
     );
 
     // Approving it again must name the used approval, not a lapsed window.
-    handle_tool_request(
+    handle_tool_request_with_confirmed_test_peer(
         tool_frame(
             34,
             manifest::REQUESTS_TOOL,

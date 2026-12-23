@@ -267,6 +267,9 @@ set-policy --connection <id> --action <selector> --effect allow|ask_first|block
     Set the matching policy. `allow` removes the approval requirement for
     matching actions; use it only when that is the intended posture. `*` matches
     every action on the connection.
+    `allow` asks you to verify it's you, and so does an ask_first or block with
+    an --expires-ms that ends before the ask_first or block it replaces. Any
+    other ask_first or block applies at once.
 
 list-policies [--connection <id>] [--all]
     Every policy you hold, with the vendor named and state derived
@@ -274,6 +277,9 @@ list-policies [--connection <id>] [--all]
     Expired policies are hidden and counted by default; --all includes them.
 
 remove-policy --policy <id>
+    Removing an ask_first or block policy lifts a restriction, so it asks you to
+    verify it's you once. Removing an allow policy, or one that is already gone,
+    needs no check.
 
 review-action --connection <id> --action <name>
     Shows the prior pinned hash, current hash, and added, removed, or type-changed
@@ -2223,6 +2229,10 @@ fn call_module(
         })?;
         if request["method"] == plexus_module::manifest::ADMIN_REVOKE_GRANT_OP && confirmation {
             eprintln!("If the grant exists, verify it's you on this computer to remove it.");
+        } else if confirmation && asks_only_to_loosen(&request) {
+            eprintln!(
+                "If this loosens what is set now, verify it's you on this computer to apply it."
+            );
         } else if confirmation {
             eprintln!("waiting for you to verify it's you on this computer…");
         }
@@ -2238,6 +2248,19 @@ fn call_module(
         serde_json::from_slice(&bytes)
             .map_err(|error| Failure::unknown(format!("decode response: {error}")))
     })
+}
+
+/// Whether the module asks the person only when the stored state makes this
+/// change a loosening one, which this command cannot know.
+fn asks_only_to_loosen(request: &Value) -> bool {
+    use plexus_module::manifest::{
+        ADMIN_REMOVE_POLICY_OP, ADMIN_SET_POLICY_OP, ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
+    };
+    match request["method"].as_str() {
+        Some(ADMIN_REMOVE_POLICY_OP | ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP) => true,
+        Some(ADMIN_SET_POLICY_OP) => request["params"]["effect"] != "allow",
+        _ => false,
+    }
 }
 
 fn admin_call_options(confirmation: bool) -> subc_client_rs::CallOptions {

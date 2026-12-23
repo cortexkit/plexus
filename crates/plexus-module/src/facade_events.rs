@@ -495,62 +495,77 @@ pub(super) fn facade_events_unsubscribe(call: &FacadeArguments<'_>) -> Result<Va
     })
 }
 
-pub(super) fn facade_events_set_project(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {
-    let state = call.state;
-    let arguments = call.arguments;
-    let principal_key = call.principal_key;
-    Ok({
-        let Some(subscription_id) = subscription_id_arg(arguments) else {
-            return Ok(
-                json!({"error": {"code": "invalid_request", "message": "set_project requires subscription_id"}}),
-            );
-        };
-        // An explicit null clears the binding. An absent `project_id` is
-        // refused rather than read as a clear: otherwise a misspelled
-        // field name (projectId, project) would silently wipe the binding
-        // the caller meant to set. Any other value is refused for the same
-        // reason.
-        let project_id = match arguments.get("project_id") {
-            None => {
-                return Ok(json!({"error": {
-                    "code": "invalid_request",
-                    "message": "set_project requires project_id (a string, or null to clear)",
-                    "missing": ["project_id"],
-                }}));
-            }
-            Some(Value::Null) => None,
-            Some(Value::String(project_id)) if project_id.chars().any(char::is_control) => {
-                return Ok(json!({"error": {
-                    "code": "invalid_request",
-                    "message": "project_id must not contain control characters",
-                }}));
-            }
-            Some(Value::String(project_id)) => Some(project_id.as_str()),
-            Some(_) => {
-                return Ok(json!({"error": {
-                    "code": "invalid_request",
-                    "message": "project_id must be a string, or null to clear",
-                }}));
-            }
-        };
-        match state
-            .store()
-            .set_subscription_project(principal_key, subscription_id, project_id)
-        {
-            Ok(true) => json!({"result": {
-                "subscription_id": subscription_id,
-                "project_id": project_id
-            }}),
-            Ok(false) => {
-                json!({"error": {"code": "subscription_not_found", "message": "subscription was not found"}})
-            }
-            Err(error) => crate::wire::store_failure(
-                "subscription project set",
-                "subscription project could not be set",
-                &error,
-            ),
+/// The subscription and the project a `set_project` call names, or its refusal.
+pub(super) fn set_project_arguments(
+    arguments: &serde_json::Map<String, Value>,
+) -> Result<(&str, Option<&str>), Value> {
+    let invalid = |message: &str| json!({"error": {"code": "invalid_request", "message": message}});
+    let Some(subscription_id) = subscription_id_arg(arguments) else {
+        return Err(invalid("set_project requires subscription_id"));
+    };
+    // An explicit null clears the binding. An absent `project_id` is
+    // refused rather than read as a clear: otherwise a misspelled
+    // field name (projectId, project) would silently wipe the binding
+    // the caller meant to set. Any other value is refused for the same
+    // reason.
+    let project_id = match arguments.get("project_id") {
+        None => {
+            return Err(json!({"error": {
+                "code": "invalid_request",
+                "message": "set_project requires project_id (a string, or null to clear)",
+                "missing": ["project_id"],
+            }}));
         }
-    })
+        Some(Value::Null) => None,
+        Some(Value::String(project_id)) if project_id.chars().any(char::is_control) => {
+            return Err(invalid("project_id must not contain control characters"));
+        }
+        Some(Value::String(project_id)) => Some(project_id.as_str()),
+        Some(_) => return Err(invalid("project_id must be a string, or null to clear")),
+    };
+    Ok((subscription_id, project_id))
+}
+
+pub(super) fn set_project_reply(
+    subscription_id: &str,
+    project_id: Option<&str>,
+    found: bool,
+) -> Value {
+    if found {
+        json!({"result": {
+            "subscription_id": subscription_id,
+            "project_id": project_id
+        }})
+    } else {
+        json!({"error": {"code": "subscription_not_found", "message": "subscription was not found"}})
+    }
+}
+
+pub(super) fn set_project_failure(error: &cortexkit_store::StoreError) -> Value {
+    crate::wire::store_failure(
+        "subscription project set",
+        "subscription project could not be set",
+        error,
+    )
+}
+
+/// Set a watch's project for a module. A `direct` call goes through
+/// [`LooseningCall::SetProject`] instead, which can ask the person.
+pub(super) fn facade_events_set_project(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {
+    let (subscription_id, project_id) = match set_project_arguments(call.arguments) {
+        Ok(arguments) => arguments,
+        Err(refusal) => return Ok(refusal),
+    };
+    Ok(
+        match call.state.store().set_subscription_project(
+            call.principal_key,
+            subscription_id,
+            project_id,
+        ) {
+            Ok(found) => set_project_reply(subscription_id, project_id, found),
+            Err(error) => set_project_failure(&error),
+        },
+    )
 }
 
 pub(super) fn facade_events_set_deliver_to(

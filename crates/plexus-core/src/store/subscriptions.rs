@@ -377,6 +377,30 @@ const UNREADABLE_REPOSITORY: &str = "(s.consecutive_vendor_failures > 0
     AND EXISTS (SELECT 1 FROM github_repo_id_cache r WHERE r.refused_at_ms IS NOT NULL
         AND r.repo = lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))))";
 
+/// The project a caller named. An empty or whitespace-only string is treated
+/// as CLEARING rather than stored as a project named "". A stored empty string
+/// would satisfy a consumer's "is it present" check while carrying no routing
+/// information, which is worse than absence because it silently passes the
+/// gate that exists to catch absence.
+fn named_project(project_id: Option<&str>) -> Option<&str> {
+    project_id.map(str::trim).filter(|value| !value.is_empty())
+}
+
+fn set_project_on_conn(
+    conn: &Connection,
+    principal: &str,
+    subscription_id: &str,
+    project_id: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let changed = conn.execute(
+        "UPDATE trigger_subscriptions SET project_id = ?1,
+             project_source = CASE WHEN ?1 IS NULL THEN NULL ELSE 'hand' END
+         WHERE principal = ?2 AND subscription_id = ?3",
+        rusqlite::params![project_id, principal, subscription_id],
+    )?;
+    Ok(changed > 0)
+}
+
 impl PlexusStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn subscribe(
@@ -1053,20 +1077,41 @@ impl PlexusStore {
         subscription_id: &str,
         project_id: Option<&str>,
     ) -> Result<bool, StoreError> {
-        // An empty or whitespace-only string is treated as CLEARING rather than
-        // stored as a project named "". A stored empty string would satisfy a
-        // consumer's "is it present" check while carrying no routing
-        // information, which is worse than absence because it silently passes
-        // the gate that exists to catch absence.
-        let normalized = project_id.map(str::trim).filter(|value| !value.is_empty());
         self.inner.with_conn_fenced(|conn| {
-            let changed = conn.execute(
-                "UPDATE trigger_subscriptions SET project_id = ?1,
-                     project_source = CASE WHEN ?1 IS NULL THEN NULL ELSE 'hand' END
-                 WHERE principal = ?2 AND subscription_id = ?3",
-                rusqlite::params![normalized, principal, subscription_id],
-            )?;
-            Ok(changed > 0)
+            set_project_on_conn(conn, principal, subscription_id, named_project(project_id))
+        })
+    }
+
+    /// [`Self::set_subscription_project`], except that naming a project other
+    /// than the stored one needs the stored project the person `confirmed`:
+    /// the flows of that project's agents may then read the watch's events
+    /// without any grant.
+    pub fn set_subscription_project_checked(
+        &self,
+        principal: &str,
+        subscription_id: &str,
+        project_id: Option<&str>,
+        confirmed: Option<&Option<String>>,
+    ) -> Result<LooseningWrite<bool, Option<String>>, StoreError> {
+        let project_id = named_project(project_id);
+        self.inner.with_conn_fenced(|conn| {
+            let stored: Option<Option<String>> = conn
+                .query_row(
+                    "SELECT project_id FROM trigger_subscriptions
+                     WHERE principal = ?1 AND subscription_id = ?2",
+                    (principal, subscription_id),
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(stored) = stored else {
+                return Ok(LooseningWrite::Written(false));
+            };
+            let loosens = project_id.is_some() && stored.as_deref() != project_id;
+            if let Some(refusal) = LooseningWrite::refusal(Some(stored), confirmed, loosens) {
+                return Ok(refusal);
+            }
+            set_project_on_conn(conn, principal, subscription_id, project_id)
+                .map(LooseningWrite::Written)
         })
     }
 

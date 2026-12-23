@@ -1,4 +1,4 @@
-//! Facade approval-request inspection, listing and decisions.
+//! Facade approval-request inspection, listing and denial.
 
 use super::*;
 
@@ -48,32 +48,6 @@ pub(super) fn facade_requests_list(call: &FacadeArguments<'_>) -> Result<Value, 
                 crate::wire::store_failure("requests read", "requests could not be read", &error)
             }
         }
-    })
-}
-
-pub(super) fn facade_requests_approve(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {
-    let state = call.state;
-    let arguments = call.arguments;
-    let principal_key = call.principal_key;
-    Ok({
-        let Some(request_id) = arguments.get("request_id").and_then(Value::as_str) else {
-            return Ok(
-                json!({"error": {"code": "invalid_request", "message": "approve requires request_id"}}),
-            );
-        };
-        // Approving dispatches the call, which may reach a blocking vendor
-        // transport and, for a request raised under a daemon scope, waits
-        // on the daemon's scope.describe reply.
-        blocking_section(|| {
-            match state
-                .runtime
-                .engine
-                .approve_request(principal_key, request_id, principal_key)
-            {
-                Ok(outcome) => dispatch_response(outcome),
-                Err(denial) => denial_response(&denial),
-            }
-        })
     })
 }
 

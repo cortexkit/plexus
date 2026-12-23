@@ -29,6 +29,7 @@
 use std::sync::Arc;
 
 use plexus_core::storage::web_search_store::{WebSearchLimits, MAX_WEB_SEARCH_ALLOWANCE};
+use plexus_core::storage::LooseningWrite;
 use plexus_core::web_search::providers::{provider_named, PROVIDER_NAMES};
 use plexus_core::{
     AuditRecord, Ceiling, CeremonyRefusal, DeleteConnectionOutcome, GrantMintRequest, PolicyRecord,
@@ -885,51 +886,112 @@ fn repin_refusal_response(refusal: &RepinActionRefusal) -> Value {
     json!({"error": {"code": refusal.code(), "message": refusal.to_string()}})
 }
 
-/// Create or update the policy scope an operator names.
+/// Create or update the policy scope an operator names, for a change that
+/// needs no further confirmation: an `allow` the caller already confirmed, or
+/// a restriction. A restriction that turns out to loosen the stored one is
+/// refused; [`set_restriction`] asks the person about those.
 pub(crate) fn set_policy(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
+    write_policy(state, principal_key, params, None)
+        .unwrap_or_else(|_| crate::loosening::changed_while_asking())
+}
+
+/// Set an `ask_first` or `block` policy. One that ends before the stored
+/// restriction would have needs the person, because calls run unasked from
+/// that moment on.
+pub(crate) async fn set_restriction(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    crate::loosening::ask_if_loosening(
+        state,
+        route,
+        manifest::ADMIN_SET_POLICY_OP,
+        |stored: &PolicyRecord| {
+            crate::loosening::ending_restriction_summary(
+                state.store(),
+                stored,
+                params["effect"].as_str().unwrap_or_default(),
+                params["expires_at"].as_i64(),
+            )
+        },
+        |confirmed| write_policy(state, principal_key, params, confirmed),
+    )
+    .await
+}
+
+/// Write the policy, or answer with the stored row the person must confirm
+/// losing first.
+fn write_policy(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+    confirmed: Option<&PolicyRecord>,
+) -> Result<Value, Box<PolicyRecord>> {
+    let invalid =
+        |message: &str| Ok(json!({"error": {"code": "invalid_request", "message": message}}));
     let Some(connection_id) = params.get("connection_id").and_then(Value::as_str) else {
-        return json!({"error": {"code": "invalid_request", "message": "set_policy requires connection_id"}});
+        return invalid("set_policy requires connection_id");
     };
     let Some(action_selector) = params.get("action_selector").and_then(Value::as_str) else {
-        return json!({"error": {"code": "invalid_request", "message": "set_policy requires action_selector"}});
+        return invalid("set_policy requires action_selector");
     };
     if action_selector.is_empty() {
-        return json!({"error": {"code": "invalid_request", "message": "action_selector must not be empty"}});
+        return invalid("action_selector must not be empty");
     }
     let Some(effect) = params.get("effect").and_then(Value::as_str) else {
-        return json!({"error": {"code": "invalid_request", "message": "set_policy requires effect"}});
+        return invalid("set_policy requires effect");
     };
     if !matches!(effect, "allow" | "ask_first" | "block") {
-        return json!({"error": {"code": "invalid_request", "message": "effect must be allow, ask_first, or block"}});
+        return invalid("effect must be allow, ask_first, or block");
     }
     let expires_at = match parse_optional_expiry(params) {
         Ok(expires_at) => expires_at,
-        Err(response) => return response,
+        Err(response) => return Ok(response),
     };
     // The audit row is written in the policy write's own transaction.
-    match state.store().set_policy_audited(
-        principal_key,
-        connection_id,
-        action_selector,
-        effect,
-        expires_at,
-        &|_| {
-            let mut audit = AuditRecord::ceremony(
+    let audit = |_: &PolicyRecord| {
+        let mut audit = AuditRecord::ceremony(
+            principal_key,
+            None,
+            Some(connection_id),
+            "set_policy",
+            "write",
+            None,
+        );
+        audit.risk = None;
+        audit.args_redaction_summary = Some(format!("policy effect={effect}"));
+        audit
+    };
+    let store = state.store();
+    let result = if effect == "allow" {
+        store
+            .set_policy_audited(
                 principal_key,
-                None,
-                Some(connection_id),
-                "set_policy",
-                "write",
-                None,
-            );
-            audit.risk = None;
-            audit.args_redaction_summary = Some(format!("policy effect={effect}"));
-            audit
-        },
-    ) {
-        Ok(policy) => json!({"result": {"policy": policy_json(&policy)}}),
-        Err(error) => crate::wire::store_failure("policy set", "policy could not be set", &error),
-    }
+                connection_id,
+                action_selector,
+                effect,
+                expires_at,
+                &audit,
+            )
+            .map(LooseningWrite::Written)
+    } else {
+        store.set_restriction_audited(
+            principal_key,
+            connection_id,
+            action_selector,
+            effect,
+            expires_at,
+            confirmed,
+            &audit,
+        )
+    };
+    crate::loosening::answer(
+        result,
+        |policy| json!({"result": {"policy": policy_json(&policy)}}),
+        |error| crate::wire::store_failure("policy set", "policy could not be set", error),
+    )
 }
 
 /// List policy rows an operator owns, optionally narrowed to one connection.
@@ -953,40 +1015,63 @@ pub(crate) fn list_policies(
     }
 }
 
-/// Remove a policy. Retrying an already-completed removal is safe.
-pub(crate) fn remove_policy(
+/// Remove a policy. Retrying an already-completed removal is safe. Removing
+/// an `ask_first` or `block` lifts a restriction, so the person confirms it.
+pub(crate) async fn remove_policy(
     state: &Arc<ModuleState>,
     principal_key: &str,
     params: &Value,
-) -> Value {
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    crate::loosening::ask_if_loosening(
+        state,
+        route,
+        manifest::ADMIN_REMOVE_POLICY_OP,
+        |stored| crate::loosening::remove_restriction_summary(state.store(), stored),
+        |confirmed| delete_policy(state, principal_key, params, confirmed),
+    )
+    .await
+}
+
+/// Delete the policy, or answer with the stored restriction the person must
+/// confirm losing first.
+fn delete_policy(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+    confirmed: Option<&PolicyRecord>,
+) -> Result<Value, Box<PolicyRecord>> {
     let Some(policy_id) = params.get("policy_id").and_then(Value::as_str) else {
-        return json!({"error": {"code": "invalid_request", "message": "remove_policy requires policy_id"}});
+        return Ok(
+            json!({"error": {"code": "invalid_request", "message": "remove_policy requires policy_id"}}),
+        );
     };
     // The store reads the policy and writes the audit row naming it inside
     // the delete's own transaction, as set_policy's row is written.
-    match state
-        .store()
-        .remove_policy_audited(principal_key, policy_id, &|removed| {
-            let mut audit = AuditRecord::ceremony(
-                principal_key,
-                removed.app_key.as_deref(),
-                Some(removed.connection_id.as_str()),
-                "remove_policy",
-                "write",
-                None,
-            );
-            audit.risk = None;
-            audit.args_redaction_summary = Some(format!(
-                "policy {policy_id} removed; effect={}",
-                removed.effect
-            ));
-            audit
-        }) {
-        Ok(removed) => json!({"result": {"removed": removed}}),
-        Err(error) => {
-            crate::wire::store_failure("policy removed", "policy could not be removed", &error)
-        }
-    }
+    let result =
+        state
+            .store()
+            .remove_policy_audited(principal_key, policy_id, confirmed, &|removed| {
+                let mut audit = AuditRecord::ceremony(
+                    principal_key,
+                    removed.app_key.as_deref(),
+                    Some(removed.connection_id.as_str()),
+                    "remove_policy",
+                    "write",
+                    None,
+                );
+                audit.risk = None;
+                audit.args_redaction_summary = Some(format!(
+                    "policy {policy_id} removed; effect={}",
+                    removed.effect
+                ));
+                audit
+            });
+    crate::loosening::answer(
+        result,
+        |removed| json!({"result": {"removed": removed}}),
+        |error| crate::wire::store_failure("policy removed", "policy could not be removed", error),
+    )
 }
 
 /// Delete a connection, with every row keyed by it except its audit rows and
@@ -1297,23 +1382,59 @@ pub(crate) fn set_web_search_order(
     }})
 }
 
-pub(crate) fn set_web_search_allowance(
+/// Set or clear a provider's monthly search count. Raising or clearing it
+/// lifts the person's own limit on what a paid key may spend, so they confirm
+/// it. The per-minute limits of [`set_web_search_limit`] need no confirmation:
+/// they protect the provider from bursts and limit no spending.
+pub(crate) async fn set_web_search_allowance(
     state: &Arc<ModuleState>,
     principal_key: &str,
     params: &Value,
-) -> Value {
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    crate::loosening::ask_if_loosening(
+        state,
+        route,
+        manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
+        |stored: &u32| {
+            crate::loosening::allowance_summary(
+                state.store(),
+                params["provider"].as_str().unwrap_or_default(),
+                *stored,
+                params["count"]
+                    .as_u64()
+                    .and_then(|count| count.try_into().ok()),
+            )
+        },
+        |confirmed| write_web_search_allowance(state, principal_key, params, confirmed.copied()),
+    )
+    .await
+}
+
+/// Write the monthly count, or answer with the stored one the person must
+/// confirm lifting first.
+fn write_web_search_allowance(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+    confirmed: Option<u32>,
+) -> Result<Value, Box<u32>> {
     let Some(provider) = params.get("provider").and_then(Value::as_str) else {
-        return json!({"error": {"code": "invalid_request", "message": "web search allowance requires provider"}});
+        return Ok(
+            json!({"error": {"code": "invalid_request", "message": "web search allowance requires provider"}}),
+        );
     };
     if let Err(error) = known_web_search_provider(provider) {
-        return error;
+        return Ok(error);
     }
     let clear = match web_search_clear(params) {
         Ok(clear) => clear,
-        Err(error) => return error,
+        Err(error) => return Ok(error),
     };
     if clear && params.get("count").is_some() {
-        return json!({"error": {"code": "invalid_request", "message": "clear takes no count"}});
+        return Ok(
+            json!({"error": {"code": "invalid_request", "message": "clear takes no count"}}),
+        );
     }
     let proposed = if clear {
         None
@@ -1323,37 +1444,42 @@ pub(crate) fn set_web_search_allowance(
             .and_then(Value::as_u64)
             .filter(|count| (1..=u64::from(MAX_WEB_SEARCH_ALLOWANCE)).contains(count))
         else {
-            return json!({"error": {"code": "invalid_request", "message": format!("count must be an integer in 1..={MAX_WEB_SEARCH_ALLOWANCE}")}});
+            return Ok(
+                json!({"error": {"code": "invalid_request", "message": format!("count must be an integer in 1..={MAX_WEB_SEARCH_ALLOWANCE}")}}),
+            );
         };
         Some(count as u32)
     };
     let dry_run = match boolean_flag(params, "dry_run", true) {
         Ok(value) => value,
-        Err(error) => return error,
+        Err(error) => return Ok(error),
     };
-    let previous = if dry_run {
-        state.store().web_search_allowance(provider)
-    } else if let Some(count) = proposed {
-        state.store().set_web_search_allowance(provider, count)
+    let store = state.store();
+    let result = if dry_run {
+        store
+            .web_search_allowance(provider)
+            .map(LooseningWrite::Written)
     } else {
-        state.store().clear_web_search_allowance(provider)
+        store.change_web_search_allowance(provider, proposed, confirmed)
     };
-    let previous = match previous {
-        Ok(previous) => previous,
-        Err(error) => {
-            return crate::wire::store_failure(
+    crate::loosening::answer(
+        result,
+        |previous| {
+            web_search_change_result(
+                state,
+                principal_key,
+                "set_web_search_allowance",
+                dry_run,
+                json!({"provider": provider, "previous": previous, "new": proposed}),
+            )
+        },
+        |error| {
+            crate::wire::store_failure(
                 "web search allowance change",
                 "web search allowance could not be read or changed",
-                &error,
+                error,
             )
-        }
-    };
-    web_search_change_result(
-        state,
-        principal_key,
-        "set_web_search_allowance",
-        dry_run,
-        json!({"provider": provider, "previous": previous, "new": proposed}),
+        },
     )
 }
 

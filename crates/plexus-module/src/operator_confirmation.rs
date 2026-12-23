@@ -111,8 +111,13 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | crate::app_ops::ADD_MCP
         | crate::app_ops::REMOVE_MCP
         | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
+        | manifest::ADMIN_AGENT_POLICY_DISABLE_OP
+        | manifest::ADMIN_REMOVE_POLICY_OP
         | manifest::ADMIN_REPIN_ACTION_OP => true,
-        manifest::ADMIN_SET_POLICY_OP => params["effect"] == "allow",
+        // A restriction with an end can replace one that lasts longer.
+        manifest::ADMIN_SET_POLICY_OP => {
+            params["effect"] == "allow" || !params["expires_at"].is_null()
+        }
         manifest::ADMIN_REBIND_CREDENTIAL_OP => params["apply"] == true,
         manifest::ADMIN_WIDEN_CEILING_OP
         | manifest::GITHUB_BIND_OP
@@ -125,6 +130,7 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | manifest::ADMIN_LABEL_ADD_OP
         | manifest::ADMIN_GRANT_LABEL_OP
         | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
+        | manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP
         | manifest::ADMIN_GITHUB_WATCH_PROVISION_OP => params["dry_run"] == false,
         _ => false,
     }
@@ -133,8 +139,12 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
 pub(crate) fn summary(method: &str, params: &Value) -> Option<String> {
     // The composite operations bundle several changes and read part of their
     // plan from the store, so each handler builds its summary from its own
-    // plan and asks exactly once.
-    if !may_need_confirmation(method, params) || is_composite(method) {
+    // plan and asks exactly once. A policy other than `allow` loosens only if
+    // the stored one lasts longer, which its handler finds out.
+    if !may_need_confirmation(method, params)
+        || is_composite(method)
+        || (method == manifest::ADMIN_SET_POLICY_OP && params["effect"] != "allow")
+    {
         return None;
     }
     // Only authority identifiers are included, never credential IDs, inventory
@@ -174,6 +184,12 @@ pub(crate) fn summary(method: &str, params: &Value) -> Option<String> {
         manifest::ADMIN_REBIND_CREDENTIAL_OP => {
             format!("replace credential authority on {connection}")
         }
+        // While the policies are applied, a newer version can also take
+        // rights away. Switched off, every right already granted stays.
+        manifest::ADMIN_AGENT_POLICY_DISABLE_OP => {
+            "stop applying signed GitHub Fonso policies, so that they no longer take rights away"
+                .to_string()
+        }
         manifest::GITHUB_IMPORT_OP => "import GitHub App handle authority".to_string(),
         manifest::GITHUB_BIND_OP => format!(
             "bind repository authority to GitHub handle {}",
@@ -208,6 +224,8 @@ fn is_composite(method: &str) -> bool {
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
             | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
             | manifest::ADMIN_REVOKE_GRANT_OP
+            | manifest::ADMIN_REMOVE_POLICY_OP
+            | manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP
             | crate::plugin_access::REVOKE
             | plexus_core::permissions::REVOKE_METHOD
             | crate::app_ops::ADD_MCP

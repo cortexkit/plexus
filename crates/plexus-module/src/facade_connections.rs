@@ -154,6 +154,27 @@ pub(super) fn connect_time_catalog(
     }
 }
 
+/// The connection and the filters a configure call names.
+pub(super) fn configure_arguments(
+    arguments: &serde_json::Map<String, Value>,
+) -> Result<(&str, &Value), Value> {
+    let Some(connection_id) = arguments.get("connection").and_then(Value::as_str) else {
+        return Err(
+            json!({"error": {"code": "invalid_request", "message": "configure requires connection"}}),
+        );
+    };
+    let Some(filters) = arguments.get("resource_filters") else {
+        return Err(
+            json!({"error": {"code": "invalid_request", "message": "configure requires resource_filters"}}),
+        );
+    };
+    Ok((connection_id, filters))
+}
+
+/// Configure filters without asking the person: for a module that holds the
+/// connection's administration grant, and for an operator command whose own
+/// confirmation already covered the filters. A `direct` tool call goes through
+/// [`LooseningCall::Configure`] instead.
 pub(super) fn facade_connections_configure(
     call: &FacadeArguments<'_>,
 ) -> Result<Value, ModuleError> {
@@ -161,15 +182,9 @@ pub(super) fn facade_connections_configure(
     let arguments = call.arguments;
     let principal_key = call.principal_key;
     Ok({
-        let Some(connection_id) = arguments.get("connection").and_then(Value::as_str) else {
-            return Ok(
-                json!({"error": {"code": "invalid_request", "message": "configure requires connection"}}),
-            );
-        };
-        let Some(filters) = arguments.get("resource_filters") else {
-            return Ok(
-                json!({"error": {"code": "invalid_request", "message": "configure requires resource_filters"}}),
-            );
+        let (connection_id, filters) = match configure_arguments(arguments) {
+            Ok(arguments) => arguments,
+            Err(refusal) => return Ok(refusal),
         };
         // The store checks the admin grant and writes the filters in one
         // fenced transaction, so a grant revoked mid-request cannot be outrun.
@@ -234,12 +249,16 @@ pub(super) fn configure_outcome_response(
                 "expected": expected
             }})
         }
-        Err(error) => crate::wire::store_failure(
-            "filters configured",
-            "filters could not be configured",
-            &error,
-        ),
+        Err(error) => configure_failure(&error),
     }
+}
+
+pub(super) fn configure_failure(error: &cortexkit_store::StoreError) -> Value {
+    crate::wire::store_failure(
+        "filters configured",
+        "filters could not be configured",
+        error,
+    )
 }
 
 pub(super) fn facade_connections_revoke(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {

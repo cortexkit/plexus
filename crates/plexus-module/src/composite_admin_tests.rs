@@ -172,7 +172,7 @@ async fn an_applied_write_connection_asks_once_and_writes_what_the_manual_comman
 
     // The manual sequence, through the surfaces the admin client and the
     // facade use: ticket, connect, admin grant, configure, one invoke grant
-    // per agent and the allow policy, five confirmations.
+    // per agent and the allow policy, six confirmations.
     let manual = write_fixture("write-manual", Some(vendor.endpoint()));
     let mut prompts = 0;
     let issued = call(
@@ -244,7 +244,7 @@ async fn an_applied_write_connection_asks_once_and_writes_what_the_manual_comman
     .await;
     assert!(allowed.reply.get("result").is_some(), "{}", allowed.reply);
     prompts += allowed.prompts.len();
-    assert_eq!(prompts, 5, "the manual sequence asks five times");
+    assert_eq!(prompts, 6, "the manual sequence asks six times");
 
     assert_same_rows(
         &combined.path,
