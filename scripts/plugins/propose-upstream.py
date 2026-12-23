@@ -446,7 +446,9 @@ def propose(root, github, report, plugins=()):
                 failed = True
         body = summary_body(waiting, github.repository, github.base)
         try:
-            github.report_summary(body, bool(waiting))
+            # After a failed lookup an update may still wait, so only a clean run closes the issue.
+            if waiting or not failed:
+                github.report_summary(body, bool(waiting))
         except CHECKER["CHECK_ERRORS"] as error:
             print(f"Could not report {SUMMARY_TITLE}:\n" + indent(str(error), "    "))
             failed = True

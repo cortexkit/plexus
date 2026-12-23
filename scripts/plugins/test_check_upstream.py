@@ -569,6 +569,20 @@ class NightlyPropose(unittest.TestCase):
         self.assertEqual(github.writes, [])
         self.assertEqual(len(github.comments), 1)
 
+    def test_a_failed_lookup_keeps_the_issue_open(self):
+        for name in self.NAMES:
+            self.move_skill(name)
+        github, code, _ = self.run_propose()
+        self.assertEqual(code, 0)
+        github.writes.clear()
+
+        unread = {"updates": [], "blocked": [],
+                  "errors": [{"plugin": name, "reason": "lookup failed"} for name in self.NAMES]}
+        _, code, _ = self.run_propose(github, unread)
+        self.assertEqual(code, 1)
+        self.assertEqual(github.writes, [])
+        self.assertEqual(len(github.open_summaries()), 1)
+
     def test_branch_with_foreign_commit_stays_and_is_logged(self):
         self.move_skill("alpha")
         github, code, _ = self.run_propose()
