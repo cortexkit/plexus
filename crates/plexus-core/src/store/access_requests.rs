@@ -17,7 +17,8 @@ use cortexkit_store::StoreError;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// How long "Not now" keeps the same permissions from being asked for again.
+/// How long "Not now" keeps the same permissions and tools from being asked for
+/// again.
 pub const DECLINED_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a notice waits for an Agent Coordination that can take it.
 const NOTICE_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -436,7 +437,8 @@ impl PlexusStore {
     }
 
     /// Record a call that needs more access: open a request, extend the open
-    /// one, or say why nobody is asked. `can_file` says whether Approvals can show the card.
+    /// one, or say why nobody is asked. `can_file` says whether Approvals can
+    /// show the card.
     pub fn ask_for_access(
         &self,
         ask: &AccessAsk<'_>,
