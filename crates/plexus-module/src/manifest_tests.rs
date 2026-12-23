@@ -1062,6 +1062,7 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             "connections.tools.set",
             "connections.add_mcp",
             "connections.remove_mcp",
+            "connections.ask_for_access.set",
             "rules.add",
             "policies.list",
             "policies.set",
@@ -1131,7 +1132,7 @@ fn every_phone_operation_has_words_a_person_can_read() {
         .as_array()
         .expect("phone operations");
     let mut titles = std::collections::BTreeSet::new();
-    assert_eq!(rows.len(), 13);
+    assert_eq!(rows.len(), 14);
     for row in rows {
         // Connected Devices ignores a longer text and falls back to the name.
         for (field, limit) in [("title", 60), ("description", 120)] {
