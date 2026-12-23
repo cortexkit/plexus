@@ -766,6 +766,36 @@ fn a_bot_first_bound_by_the_vaults_grants_can_write() {
     assert_eq!(actions(&calls), ["create_issue"]);
 }
 
+/// The vault lists what a Fonso's bot may do once its own grants decide it, so
+/// the Permissions page doesn't get the same permission from here as well.
+#[test]
+fn a_bot_the_vaults_grants_decide_has_no_permission_row_here() {
+    let fixture = with_imported_bot("vault-grants-rows", import_new_app);
+    let of_the_bot = || {
+        plexus_core::permissions::list(&fixture.store, Some("agent-fixture"), 1)
+            .unwrap()
+            .iter()
+            .map(|row| row.to_wire()["scope"].clone())
+            .collect::<Vec<_>>()
+    };
+    let (active, checked) = signed_policy(1, &["comment"], the_imported_bot());
+    fixture.store.set_github_policy_apply(true).unwrap();
+    fixture
+        .store
+        .apply_github_policy((&active, &checked))
+        .unwrap();
+    assert_eq!(of_the_bot(), ["github_bot_speak"]);
+    apply_the_vaults_grants(&fixture.store);
+    let kept = fixture
+        .store
+        .list_grants("direct", "github-handle-app-fixture")
+        .unwrap();
+    assert!(kept
+        .iter()
+        .any(|row| row.grant_id.starts_with("policy:github:")));
+    assert_eq!(of_the_bot(), Vec::<Value>::new());
+}
+
 /// Without a choice only the vault's own grants are applied. A signed policy
 /// waits for the operator, and an explicit "off" holds in either mode.
 #[test]

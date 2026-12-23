@@ -52,7 +52,7 @@ enum Home {
     Unknown,
 }
 
-pub(super) fn last_seen_grants(conn: &Connection) -> rusqlite::Result<bool> {
+pub(crate) fn last_seen_grants(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM github_bot_grants_observation WHERE mode='grants')",
         [],
