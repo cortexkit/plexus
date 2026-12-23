@@ -442,6 +442,10 @@ impl CatalogReconciler {
                     .store
                     .is_catalog_plugin_connection(principal, connection_id, &manifest.key)
                     .unwrap_or(false)
+                    || self
+                        .store
+                        .is_github_key_connection(principal, connection_id)
+                        .unwrap_or(false)
                 {
                     // Report against the exact record used for discovery, not
                     // a binding that may have changed during the vendor call.

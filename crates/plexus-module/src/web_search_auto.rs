@@ -1,4 +1,5 @@
-//! Reconcile scoped vault listings into search connections and attested App handles.
+//! Reconcile scoped vault listings into search connections, attested App
+//! handles and GitHub watching.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -34,6 +35,17 @@ fn unknown_method(reply: &Value) -> bool {
     ["/code", "/error/code", "/result/error/code"]
         .iter()
         .any(|path| reply.pointer(path).and_then(Value::as_str) == Some("unknown_method"))
+}
+
+/// Whether this list would have shown every record of `category`, so that a
+/// record's absence says something. Without a permission on the whole category
+/// it doesn't: right after a start the vault answers before the service has
+/// attested the permissions this module declares. The vault lists a category's
+/// records to a holder of either operation.
+pub(crate) fn lists_category(reply: &Value, category: &str) -> bool {
+    ["read", "list"]
+        .iter()
+        .any(|operation| category_granted(reply, category, operation) == Some(true))
 }
 
 fn charge_metadata(row: &Value) -> Result<VaultChargeMetadata, ()> {
@@ -139,6 +151,7 @@ struct Reconciler {
     relist: Option<(i64, i64)>,
     warned_unsupported: bool,
     apps: app_import::Reconciler,
+    github: crate::github_key_auto::Reconciler,
 }
 
 impl Reconciler {
@@ -155,6 +168,7 @@ impl Reconciler {
     /// Whether a re-list is due.
     fn due(&self, now: i64) -> bool {
         self.apps.due(now)
+            || self.github.due(now)
             || self
                 .retries
                 .values()
@@ -188,6 +202,9 @@ impl Reconciler {
                         "search key reconciliation could not read or write its store; it will retry"
                     );
                 }
+                // Last, because discovery at GitHub may take a while and the
+                // search keys shouldn't wait for it.
+                self.github.reconcile(state, &reply, now, notice);
             }
             _ => {
                 self.apps.defer_retry(now);
@@ -243,14 +260,9 @@ impl Reconciler {
                 .iter()
                 .map(|(key, metadata)| (key.credential_id.clone(), *metadata)),
         );
-        // Without a permission on the whole category, a key's absence says
-        // nothing: right after a start the vault answers before the service has
-        // attested the permissions this module declares. Revoking is final for a
-        // key, so it needs a list that would have shown the key. The vault lists
-        // a category's records to a holder of either operation.
-        let complete = ["read", "list"]
-            .iter()
-            .any(|operation| category_granted(reply, CATEGORY, operation) == Some(true));
+        // Revoking is final for a key, so it needs a list that would have
+        // shown the key.
+        let complete = lists_category(reply, CATEGORY);
         self.retries.retain(|key, _| active.contains_key(key));
         let store = state.store();
         let recorded = store.auto_search_connections(OWNER)?;
@@ -395,6 +407,9 @@ fn spawn_with_reconnect_delay(
                                     state.runtime.catalog_plugin_wakes.vault.notify_one();
                                 }
                                 blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), now, false));
+                            }
+                            if reconcile.github.follow_up_due(now) {
+                                blocking_section(|| reconcile.github.follow_up(&state, now));
                             }
                         }
                     }

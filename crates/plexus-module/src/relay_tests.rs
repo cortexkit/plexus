@@ -1409,7 +1409,7 @@ async fn installation_bound_list_queues_only_matching_repositories() {
     add_other_repository(&scratch);
     sql(
         &scratch,
-        "INSERT INTO github_repo_id_cache VALUES ('org/repo',7,1,1)",
+        "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms) VALUES ('org/repo',7,1,1)",
     );
     replay(
         store.clone(),
@@ -2156,7 +2156,7 @@ async fn unwatched_and_identity_changed_repositories_are_dropped_and_acked() {
         if changed {
             sql(
                 &scratch,
-                "INSERT INTO github_repo_id_cache VALUES ('org/repo',999,1,1)",
+                "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms) VALUES ('org/repo',999,1,1)",
             );
         } else {
             sql(
@@ -2334,7 +2334,7 @@ async fn webhook_seeds_null_repository_identity_for_the_polled_copy() {
     let (scratch, store, sub) = fixture("relay-null-repository-id");
     sql(
         &scratch,
-        "INSERT INTO github_repo_id_cache VALUES ('org/repo',NULL,1,NULL)",
+        "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms) VALUES ('org/repo',NULL,1,NULL)",
     );
     replay(store.clone(), vec![hello(), full_event()], true).await;
     let repo_id = store.repo_id_cache("org/repo").unwrap().unwrap().repo_id;

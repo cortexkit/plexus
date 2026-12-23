@@ -3333,7 +3333,7 @@ mod tests {
             let f = Fixture::new();
             if let Some(id) = cached {
                 f.sql(&format!(
-                    "INSERT INTO github_repo_id_cache VALUES ('owner/repo',{id},1,2)"
+                    "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms) VALUES ('owner/repo',{id},1,2)"
                 ));
             }
             f.sql("UPDATE trigger_subscriptions SET project_id='project-ci',project_source='hand'");

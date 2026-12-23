@@ -1790,6 +1790,34 @@ CREATE TABLE built_in_connections (
 );
 ",
     },
+    // What the person's GitHub key in the vault set up on this computer: which
+    // keys were handled, what became of each connection made for one, and
+    // which repository watches rest on the key alone.
+    Migration {
+        version: 100,
+        statements: "
+CREATE TABLE github_key_setups (
+    credential_id TEXT NOT NULL,
+    incarnation TEXT NOT NULL,
+    record_version INTEGER NOT NULL CHECK(record_version > 0),
+    outcome TEXT NOT NULL CHECK(outcome IN ('connected','left_alone')),
+    handled_at_ms INTEGER NOT NULL,
+    key_gone_at_ms INTEGER,
+    PRIMARY KEY (credential_id, incarnation)
+);
+CREATE TABLE github_key_connections (
+    connection_id TEXT PRIMARY KEY NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('live','key_gone','person_removed')),
+    changed_at_ms INTEGER NOT NULL
+);
+CREATE TABLE github_key_watches (
+    subscription_id TEXT PRIMARY KEY NOT NULL
+);
+-- When GitHub last answered that the key may not see the repository. A failed
+-- lookup without an answer from GitHub leaves it as it is.
+ALTER TABLE github_repo_id_cache ADD COLUMN refused_at_ms INTEGER;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

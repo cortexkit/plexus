@@ -99,16 +99,16 @@ fn next_step(
 }
 
 /// Whether discovery has replaced the open schema a new connection starts with.
-fn action_pinned(
+pub(super) fn action_pinned(
     conn: &Connection,
-    built_in: &BuiltInConnection,
     connection_id: &str,
+    action: &str,
 ) -> rusqlite::Result<bool> {
     let schema: Option<String> = conn
         .query_row(
             "SELECT schema_json FROM catalog_actions
              WHERE principal=?1 AND connection_id=?2 AND name=?3 AND status='active'",
-            (OWNER, connection_id, built_in.action),
+            (OWNER, connection_id, action),
             |row| row.get(0),
         )
         .optional()?;
@@ -172,7 +172,7 @@ impl PlexusStore {
         self.inner.with_conn_fenced(|conn| {
             if decided(conn, built_in.app_key)?
                 || next_step(conn, built_in)? != Some(BuiltInStep::Discover)
-                || !action_pinned(conn, built_in, built_in.connection_id)?
+                || !action_pinned(conn, built_in.connection_id, built_in.action)?
             {
                 return Ok(false);
             }
@@ -213,7 +213,7 @@ impl PlexusStore {
                 || default_search::reviewed_search_action(conn, OWNER, app_key)?
                     != Some(built_in.action)
                 || next_step(conn, built_in)?.is_none()
-                || action_pinned(conn, built_in, built_in.connection_id)?
+                || action_pinned(conn, built_in.connection_id, built_in.action)?
             {
                 return Ok(false);
             }

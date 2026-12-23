@@ -279,6 +279,28 @@ enum DueDecision {
     BreakerTripped,
 }
 
+/// Requests from outside the scheduler for work it would otherwise do later.
+/// Each is taken by the next pass that may do that work.
+#[derive(Default)]
+pub struct SchedulerWakes {
+    ownership: AtomicBool,
+    credentials_repaired: AtomicBool,
+}
+
+impl SchedulerWakes {
+    /// Reconcile repository ownership in the next pass instead of within the
+    /// hour, because more repositories can be watched now.
+    pub fn reconcile_ownership(&self) {
+        self.ownership.store(true, Ordering::Release);
+    }
+
+    /// A person replaced a credential. Watches that wait an hour after an old
+    /// one was refused are polled again; one that is still refused waits anew.
+    pub fn credentials_repaired(&self) {
+        self.credentials_repaired.store(true, Ordering::Release);
+    }
+}
+
 /// Decides when trigger subscriptions are polled and drives one poll cycle for
 /// each that is due.
 ///
@@ -304,6 +326,8 @@ where
     agent_sweep_resume: Arc<crate::agent_retirement::SweepResume>,
     repository_registry: Option<Arc<dyn crate::repository_ownership::RepositoryRegistry>>,
     ownership_throttle: crate::repository_ownership::OwnershipThrottle,
+    /// Requests for work that would otherwise wait for its timer.
+    wakes: Arc<SchedulerWakes>,
     /// Shared with ownership wakes so all passes serialize and resume together.
     ownership_resume: Arc<crate::repository_ownership::OwnershipResume>,
     /// Watches waiting out [`CREDENTIAL_REPAIR_RETRY_MS`], by subscription id,
@@ -454,6 +478,7 @@ where
             agent_sweep_resume: Default::default(),
             repository_registry: None,
             ownership_throttle: Default::default(),
+            wakes: Default::default(),
             ownership_resume: Default::default(),
             credential_repair_waits: Mutex::new(Default::default()),
             vault_start_ms: None,
@@ -590,6 +615,12 @@ where
         self
     }
 
+    /// Let the owner ask for work before its timer; see [`SchedulerWakes`].
+    pub fn with_wakes(mut self, wakes: Arc<SchedulerWakes>) -> Self {
+        self.wakes = wakes;
+        self
+    }
+
     pub fn store(&self) -> &Arc<PlexusStore> {
         &self.store
     }
@@ -674,11 +705,25 @@ where
         }
         let budget_now = test_clock.unwrap_or(&std::time::Instant::now);
         let deadline = budget_now() + self.pass_budget;
+        if self
+            .wakes
+            .credentials_repaired
+            .swap(false, Ordering::AcqRel)
+        {
+            self.credential_repair_waits
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .clear();
+        }
         if self.may_run(PassTask::RepositoryOwnership) {
             if let Some(registry) = &self.repository_registry {
+                // Both are always asked, so that a pass clears a request and
+                // restarts the hour at once. The role was checked first, so a
+                // request made while standing by waits for the role.
+                let requested = self.wakes.ownership.swap(false, Ordering::AcqRel);
                 // Without the count, the hourly pass still catches up.
                 let replaced = self.store.repository_identity_changes().unwrap_or(0);
-                if self.ownership_throttle.due(now_ms, replaced) {
+                if self.ownership_throttle.due(now_ms, replaced) || requested {
                     crate::repository_ownership::run_and_report(
                         &self.store,
                         registry.as_ref(),

@@ -269,6 +269,10 @@ impl PlexusStore {
                     });
                 }
             }
+            // The person may have removed some of the connections made for
+            // their key. That is no gap in this computer's authority: it
+            // watches with the ones that are left.
+            let removed = github_key_auto::person_removed(conn)?;
             let mut result = GithubWatchAuthority::default();
             for WatchRequirements { key, owner, operator_polls, outside_poll } in rows {
                 for (connection, action) in &operator_polls {
@@ -277,7 +281,7 @@ impl PlexusStore {
                     // the role to another computer. Every other status needs a person.
                     if !conn.query_row("SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2 AND status IN ('active','degraded'))",
                         (&owner, connection), |r| r.get::<_, bool>(0))? {
-                        result.missing_connection = true;
+                        result.missing_connection |= owner != OWNER || !removed.contains(connection);
                         continue;
                     }
                     let grants = subscriptions_store::poll_grants_on_conn(conn, &owner, Some(connection), now)?;

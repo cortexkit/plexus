@@ -656,7 +656,7 @@ impl Pending {
 
     /// `store` defaults to one with every connection and poll grant the role
     /// needs.
-    async fn spawn(
+    pub(crate) async fn spawn(
         now: u64,
         store: Option<Arc<PlexusStore>>,
         credentials: Arc<dyn CredentialSource>,

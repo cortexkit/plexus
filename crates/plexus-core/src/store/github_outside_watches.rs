@@ -128,7 +128,7 @@ pub(super) fn poll_grant(
     )
 }
 
-fn retire_after_removing(
+pub(super) fn retire_after_removing(
     conn: &Connection,
     predicate: &str,
     args: impl rusqlite::Params + Clone,

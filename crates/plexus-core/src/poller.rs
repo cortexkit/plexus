@@ -2441,6 +2441,7 @@ where
             }
         };
         let mut grant_missing = false;
+        let mut refused = false;
         let resolved = match request
             .map(|request| authorize_and_dispatch_read(&self.engine, request))
         {
@@ -2464,6 +2465,12 @@ where
                 grant_missing = true;
                 None
             }
+            Some(Err(GovernedReadFailure::VendorFailed { code, .. }))
+                if matches!(code.as_str(), "http_403" | "http_404") =>
+            {
+                refused = true;
+                None
+            }
             _ => None,
         };
         if resolved.is_none() {
@@ -2476,6 +2483,11 @@ where
         let update = store
             .record_repo_id_resolution(&name, resolved, at_ms)
             .map_err(store_failure)?;
+        if refused {
+            store
+                .record_repo_refused(&name, at_ms)
+                .map_err(store_failure)?;
+        }
         if matches!(update, RepoIdUpdate::IdentityChanged { .. }) {
             self.count_repo_identity(RepoIdentityCounter::IdentityChanged, 1);
             return Err(PollCycle::Suspended {
@@ -2775,7 +2787,25 @@ where
                 reason: GITHUB_WATCH_NOT_HELD.into(),
             },
             GovernedReadFailure::Denied(ref denial) => {
-                self.suspend(principal, subscription_id, denial.reason_code())
+                let code = denial.reason_code();
+                if code == "connection_disabled" {
+                    match self.waits_for_sign_in(principal, subscription_id) {
+                        // The same wait as for a credential the vault refuses:
+                        // the watch goes on by itself once the key is replaced.
+                        Ok(true) => {
+                            return PollCycle::Inconclusive {
+                                code: "credential_auth_required".into(),
+                            }
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            return PollCycle::StoreFailed {
+                                reason: error.to_string(),
+                            }
+                        }
+                    }
+                }
+                self.suspend(principal, subscription_id, code)
             }
             GovernedReadFailure::NotSent { ref code, .. }
                 if matches!(
@@ -2793,6 +2823,22 @@ where
                 }
             }
         }
+    }
+
+    /// Whether the watch's connection waits for the person to replace its
+    /// credential, rather than being switched off.
+    fn waits_for_sign_in(
+        &self,
+        principal: &str,
+        subscription_id: &str,
+    ) -> Result<bool, cortexkit_store::StoreError> {
+        let store = self.engine.store();
+        let Some(subscription) = store.subscription(principal, subscription_id)? else {
+            return Ok(false);
+        };
+        Ok(store
+            .connection(principal, &subscription.connection_id)?
+            .is_some_and(|connection| connection.status == "auth_required"))
     }
 
     /// Count one vendor failure toward the subscription's streak.
@@ -4182,6 +4228,13 @@ pub(crate) fn vault_may_not_know_us(cycle: &PollCycle) -> bool {
 /// succeeds again.
 pub(crate) fn needs_credential_repair(cycle: &PollCycle) -> bool {
     matches!(cycle, PollCycle::Inconclusive { code } if CREDENTIAL_REPAIR_CODES.contains(&code.as_str()))
+}
+
+/// Drop a connection from the health report's credential repairs, because it was
+/// revoked together with its credential. No poll will complete on it, so nothing
+/// else would.
+pub fn forget_credential_repair(principal: &str, connection_id: &str) {
+    accounting::clear_credential_repair(&format!("{principal}/{connection_id}"));
 }
 
 /// Make a credential that needs repair loud without suspending anything.

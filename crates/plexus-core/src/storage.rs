@@ -276,6 +276,7 @@ pub use event_outbox::{
 
 #[path = "store/repository_ownership.rs"]
 mod repository_ownership_store;
+pub(crate) use repository_ownership_store::WatchConsent;
 
 #[path = "store/allowlist_upgrade.rs"]
 pub(crate) mod allowlist_upgrade;
@@ -305,6 +306,9 @@ pub mod web_search_auto;
 
 #[path = "store/built_in_connections.rs"]
 pub mod built_in_connections;
+
+#[path = "store/github_key_auto.rs"]
+pub mod github_key_auto;
 
 #[path = "store/github/mod.rs"]
 pub mod github_store;
