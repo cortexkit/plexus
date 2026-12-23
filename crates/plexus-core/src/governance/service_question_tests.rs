@@ -333,7 +333,7 @@ fn a_stricter_gate_wins_over_the_service_question() {
                 )
                 .unwrap();
         }),
-        ("catalog_disabled", |store| {
+        ("catalog_action_disabled", |store| {
             store.sql_for_test(|conn| {
                 conn.execute_batch("UPDATE catalog_actions SET status='disabled'")
             });
@@ -563,6 +563,16 @@ fn a_used_card_does_not_block_the_same_read_again() {
         "approval_consumed"
     );
     assert_eq!(rig.seen().len(), 1);
+
+    // "Always allow" lets other writes run, but not the one that used the card.
+    rig.cards.set(ALWAYS_ACTION);
+    assert_done(rig.call(agent_call(&["other"]).with_call_key("third")));
+    assert_eq!(
+        code(rig.call(agent_call(&["other"]).with_call_key("fourth"))),
+        "approval_consumed"
+    );
+    assert_done(rig.call(agent_call(&["another"]).with_call_key("fifth")));
+    assert_eq!(rig.cards.filed().len(), 2);
 }
 
 #[test]
