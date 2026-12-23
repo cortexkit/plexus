@@ -1,11 +1,13 @@
 use super::{discover_added, refresh_connection, ModuleState};
-use plexus_core::credentials::{valid_credential_id, CkcredRoutePeer};
+use plexus_core::credentials::{valid_credential_id, vault_start, CkcredRoutePeer};
 use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
 use plexus_core::storage::catalog_plugins::{is_local_plugin, Install};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use tokio::time::Instant;
 
 const CATEGORY: &str = "connector";
+const NOT_GRANTED: &str = "scoped vault requires a connector category grant with list and read";
 const INVALID_LIST: &str = "scoped vault credential listing is incomplete; no bindings changed";
 
 // Personal server keys live in the connector group Service Connections can
@@ -24,13 +26,39 @@ fn is_personal_server_key(id: &str) -> bool {
 pub(crate) struct Reconcile {
     last_error: Option<&'static str>,
     ambiguous: BTreeSet<String>,
+    /// The next [`vault_start`] check, while the vault hasn't confirmed the
+    /// permission since `started`. Without `started` every answer is believed.
+    start_check: Option<Instant>,
+    started: Option<Instant>,
 }
 
 impl Reconcile {
-    pub(super) fn apply(&mut self, state: &ModuleState) {
+    pub(super) fn starting_at(now: Instant) -> Self {
+        Self {
+            started: Some(now),
+            ..Self::default()
+        }
+    }
+
+    /// When [`Self::apply`] has to run again without a notice.
+    pub(super) fn next_check(&self) -> Option<Instant> {
+        self.start_check
+    }
+
+    pub(super) fn apply(&mut self, state: &ModuleState, now: Instant) {
+        self.start_check = self.started.and_then(|started| {
+            vault_start::next_check(now.saturating_duration_since(started))
+                .map(|check| started + check)
+        });
         let error = self
             .reconcile(state, state.runtime.vault_peer.as_deref())
             .err();
+        if error.is_none() {
+            self.start_check = None;
+        } else if self.start_check.is_some() {
+            // Expected right after a start. The last check logs what is left.
+            return;
+        }
         if error != self.last_error {
             if let Some(error) = error {
                 tracing::warn!(
@@ -88,6 +116,9 @@ impl Reconcile {
             .call("credential.list_scoped", json!({}))
             .map_err(|_| "scoped vault list is unavailable")?;
         let granted = connector_grant(&reply)?;
+        if !granted && self.start_check.is_some() {
+            return Err(NOT_GRANTED);
+        }
         let keys = if granted {
             active_credentials(&reply)?
         } else {
@@ -189,7 +220,7 @@ impl Reconcile {
         if granted {
             Ok(())
         } else {
-            Err("scoped vault requires a connector category grant with list and read")
+            Err(NOT_GRANTED)
         }
     }
 }
@@ -234,17 +265,27 @@ struct ActiveCredentials<'a> {
 }
 
 fn connector_grant(reply: &Value) -> Result<bool, &'static str> {
-    let grants = reply
-        .pointer("/result/grant_tuples")
-        .and_then(Value::as_array)
-        .ok_or(INVALID_LIST)?;
-    Ok(["list", "read"].into_iter().all(|operation| {
-        grants.iter().any(|grant| {
-            grant["operation"] == operation
-                && grant["selector_kind"] == "category"
-                && grant["selector"] == CATEGORY
-        })
-    }))
+    Ok(
+        category_granted(reply, CATEGORY, "list").ok_or(INVALID_LIST)?
+            && category_granted(reply, CATEGORY, "read").ok_or(INVALID_LIST)?,
+    )
+}
+
+/// Whether a scoped list was made with this permission on a whole category,
+/// typed by hand or declared in the manifest. Only then does a record's absence
+/// from it mean anything. `None` when the reply is no list, such as a refusal.
+pub(crate) fn category_granted(reply: &Value, category: &str, operation: &str) -> Option<bool> {
+    Some(
+        reply
+            .pointer("/result/grant_tuples")?
+            .as_array()?
+            .iter()
+            .any(|grant| {
+                grant["operation"] == operation
+                    && grant["selector_kind"] == "category"
+                    && grant["selector"] == category
+            }),
+    )
 }
 
 fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static str> {

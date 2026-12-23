@@ -624,16 +624,18 @@ pub(crate) fn spawn(
             return;
         };
         let mut activation = Activation::default();
-        let mut vault = vault::Reconcile::default();
+        let mut vault = vault::Reconcile::starting_at(tokio::time::Instant::now());
         let mut tick = tokio::time::interval(BACKSTOP);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_error = None;
         loop {
+            let vault_check = vault.next_check();
             let install = tokio::select! {
                 _ = stop.recv() => return,
                 _ = tick.tick() => true,
                 _ = state.runtime.catalog_plugin_wakes.install.notified() => true,
                 _ = state.runtime.catalog_plugin_wakes.vault.notified() => false,
+                _ = tokio::time::sleep_until(vault_check.unwrap_or_else(tokio::time::Instant::now)), if vault_check.is_some() => false,
             };
             if install {
                 let peer = Entorhinal::new(Some(connection_file));
@@ -665,7 +667,7 @@ pub(crate) fn spawn(
                     );
                 }
             }
-            blocking_section(|| vault.apply(&state));
+            blocking_section(|| vault.apply(&state, tokio::time::Instant::now()));
         }
     })
 }

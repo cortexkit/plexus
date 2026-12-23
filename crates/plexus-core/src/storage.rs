@@ -303,6 +303,9 @@ pub(crate) mod web_search_card_wait;
 #[path = "store/web_search_auto.rs"]
 pub mod web_search_auto;
 
+#[path = "store/built_in_connections.rs"]
+pub mod built_in_connections;
+
 #[path = "store/github/mod.rs"]
 pub mod github_store;
 

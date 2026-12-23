@@ -15,6 +15,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 mod installation_repositories;
 mod policy_token;
+pub mod vault_start;
 pub use installation_repositories::{
     InstallationRepositories, InstallationRepositoriesFailure, InstallationRepository,
 };

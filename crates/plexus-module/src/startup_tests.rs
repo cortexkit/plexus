@@ -565,6 +565,57 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_without_network_serves_and_stops_normally() {
+    let (mut input, mut reader) = tokio::io::duplex(8192);
+    let (writer, mut responses) = mpsc::channel(16);
+    let (stores, store) = oneshot::channel();
+    let module = tokio::spawn(async move {
+        module_loop_with_composition(
+            &mut reader,
+            writer,
+            &config(),
+            Arc::new(health::HealthState::new()),
+            Arc::new(RouteBindings::new()),
+            move |store, _| {
+                let mut runtime = runtime_for_test(Arc::clone(&store));
+                runtime.connect_built_ins = true;
+                runtime.endpoint_override = Some(crate::test_support::closed_loopback_url("/mcp"));
+                let _ = stores.send(store);
+                runtime
+            },
+        )
+        .await
+    });
+    let hello = hello(&mut input, &mut responses).await;
+    let update = ready_update(&mut responses, &hello).await;
+    ready_ack(&mut input, &update).await;
+    let store = store.await.unwrap();
+    // The try ran and failed: it leaves the connection without a pinned schema.
+    assert!(
+        crate::test_support::eventually(RESPONSE_DEADLINE, || {
+            store
+                .connection("direct", "conn-grep-app")
+                .unwrap()
+                .is_some_and(|connection| connection.status == "degraded")
+        })
+        .await
+    );
+    drop(store);
+    write_frame(&mut input, &bind(90)).await.unwrap();
+    assert_eq!(
+        reply(&mut responses, 90).await.header.ty,
+        FrameType::Response
+    );
+    write_frame(&mut input, &stop_notice()).await.unwrap();
+    tokio::time::timeout(crate::bounded::HANG_GUARD, module)
+        .await
+        .expect("module stops")
+        .unwrap()
+        .unwrap();
+    assert_writer_closed(&mut responses).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_startup_never_sends_ready() {
     let (mut input, mut reader) = tokio::io::duplex(8192);
     let (writer, mut responses) = mpsc::channel(8);

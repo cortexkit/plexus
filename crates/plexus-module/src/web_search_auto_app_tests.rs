@@ -539,6 +539,32 @@ fn an_imported_app_is_bound_only_when_policy_apply_is_enabled() {
     assert!(!store.grants_held_by_agent(AGENT).unwrap().is_empty());
 }
 
+#[test]
+fn a_first_list_without_permissions_changes_nothing_about_an_imported_app() {
+    let mut f = Fixture::new(AgentLookup::Known, true);
+    f.attest();
+    let stored = |f: &Fixture| {
+        let store = f.state.store();
+        (
+            format!("{:?}", f.handle().unwrap()),
+            store.list_all_grants(OWNER).unwrap(),
+            store.connection(OWNER, CONNECTION).unwrap(),
+            store.list_audit(OWNER).unwrap().len(),
+        )
+    };
+    let before = stored(&f);
+    for answer in answers_without_search_permission() {
+        f.watcher = Reconciler::default();
+        f.watcher
+            .list_and_reconcile(&f.state, &AnsweringVault(answer.clone()), 18, true);
+        assert_eq!(stored(&f), before, "{answer}");
+        assert!(f.state.runtime.rest_transport.has_connection(CONNECTION));
+    }
+    f.attest();
+    assert_eq!(stored(&f), before);
+    assert_eq!(f.imports()["imported"], json!([SLUG]));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn auth_watch_wake_retries_a_pending_app_on_a_fresh_listing() {
     let mut f = Fixture::new(AgentLookup::Unknown, true);

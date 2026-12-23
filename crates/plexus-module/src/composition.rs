@@ -269,6 +269,9 @@ pub struct ModuleRuntime {
     /// Optional endpoint override used by the conformance harness when the
     /// reviewed manifest URL should not be contacted.
     pub endpoint_override: Option<String>,
+    /// Whether to make the built-in connections by itself. Off in the test
+    /// constructors, whose fixtures must not reach the public services.
+    pub(crate) connect_built_ins: bool,
     /// The `web_search` tool's backend, rate limiter and result cache. Held
     /// behind an `Arc` so its in-memory state outlives any one call.
     pub web_search: Arc<WebSearchService>,
@@ -412,6 +415,7 @@ impl ModuleRuntime {
             github_handle_credentials,
             github_control_reader: None,
             endpoint_override: None,
+            connect_built_ins: true,
             web_search: Arc::new(web_search.with_route_fact_publisher(route_facts.clone())),
             display_peer: usage_peer
                 .as_ref()
@@ -493,6 +497,7 @@ impl ModuleRuntime {
             github_handle_credentials: None,
             github_control_reader: None,
             endpoint_override: None,
+            connect_built_ins: false,
             web_search: Arc::new(
                 WebSearchService::production().with_stored_order_router_for_test(),
             ),
@@ -572,6 +577,7 @@ impl ModuleRuntime {
             github_handle_credentials: None,
             github_control_reader: None,
             endpoint_override,
+            connect_built_ins: false,
             manifest_binding_wake: Default::default(),
             app_import_wake: Default::default(),
             route_facts: Default::default(),

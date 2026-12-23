@@ -501,17 +501,27 @@ impl PlexusStore {
         entry: Narrowing,
         audit: &AuditRecord,
     ) -> rusqlite::Result<bool> {
-        if let Some(path) = &self.grant_journal {
-            crate::label_journal::append(
-                &path.with_file_name(crate::label_journal::NAME),
-                std::slice::from_ref(&entry),
-            )?;
-        }
-        let applied = entry.apply(conn)? != 0;
+        let applied = self.journal_label_narrowing(conn, &entry)?;
         if applied {
             append_audit_on_conn(conn, audit, None, None, None, None)?;
         }
         Ok(applied)
+    }
+
+    /// Journal a narrowing beside the database, then apply it, so that a store
+    /// restored from an older backup replays it. Returns whether a row changed.
+    pub(super) fn journal_label_narrowing(
+        &self,
+        conn: &Connection,
+        entry: &Narrowing,
+    ) -> rusqlite::Result<bool> {
+        if let Some(path) = &self.grant_journal {
+            crate::label_journal::append(
+                &path.with_file_name(crate::label_journal::NAME),
+                std::slice::from_ref(entry),
+            )?;
+        }
+        Ok(entry.apply(conn)? != 0)
     }
 
     pub fn list_label_grants(

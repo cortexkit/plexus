@@ -2444,6 +2444,23 @@
           }
         ],
         "version": 1
+      },
+      "claustrum": {
+        "grants": [
+          {
+            "category": "connector",
+            "operation": "read"
+          },
+          {
+            "category": "connector",
+            "operation": "list"
+          },
+          {
+            "category": "web-search",
+            "operation": "read"
+          }
+        ],
+        "v": 1
       }
     },
     "provides": [

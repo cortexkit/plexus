@@ -6,7 +6,7 @@ use super::*;
 /// reviewed argument schema on it. Governance's undeclared-argument check
 /// treats a schema without `properties` as open, so a row holding this refuses
 /// no argument at all.
-fn placeholder_catalog_schema() -> Value {
+pub(super) fn placeholder_catalog_schema() -> Value {
     serde_json::json!({"type": "object", "additionalProperties": true})
 }
 

@@ -669,6 +669,33 @@ VALUES ('direct','tavily','apikey:tavily','00000000000000000000000000000001',2,'
     assert_eq!(scalar::<i64>(&new, "SELECT appended_at_ms FROM web_search_auto_connections WHERE provider='brave' AND revoked_at_ms IS NULL"), 3000);
 }
 
+/// Without its row, the new store would take an unfinished built-in connection
+/// for the operator's own and never finish it. The row can name a connection
+/// that doesn't exist yet.
+#[test]
+fn a_started_built_in_connection_survives_store_cutover() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    source
+        .with_conn_fenced(|conn| {
+            conn.execute(
+                "INSERT INTO built_in_connections VALUES ('grep_app','conn-grep-app')",
+                [],
+            )
+        })
+        .unwrap();
+    drop(source);
+    f.import();
+    assert_eq!(
+        scalar::<String>(
+            &f.destination(),
+            "SELECT connection_id FROM built_in_connections WHERE app_key='grep_app'"
+        ),
+        "conn-grep-app"
+    );
+}
+
 #[test]
 fn github_bot_package_decision_survives_store_cutover() {
     let f = Fixture::new();
@@ -1228,6 +1255,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "github_actions_quota"
             | "event_outbox_counters"
             | "web_search_auto_connections"
+            | "built_in_connections"
             | "catalog_plugin_installs"
             | "catalog_plugin_pick_offers"
             | "catalog_plugin_retired_tool_names"

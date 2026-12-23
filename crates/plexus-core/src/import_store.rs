@@ -103,6 +103,9 @@ const TABLES: &[&str] = &[
     // person revoked it. Without these rows the new store would reconnect a
     // provider the person revoked, or append it to the order again.
     "web_search_auto_connections",
+    // Connections Plexus started by itself. Without these rows the new store
+    // would take an unfinished one for the operator's own and never finish it.
+    "built_in_connections",
     // The answer cursor from when plexus read card answers from prefrontal.
     // Nothing reads or advances it now (Cingulate answers each held call
     // directly), but the table stays because migrations are additive, so an
@@ -614,6 +617,7 @@ fn identity(table: &str, row: &Record) -> String {
             vec!["principal", "request_id"]
         }
         "web_search_limits" => vec!["backend"],
+        "built_in_connections" => vec!["app_key"],
         "web_search_order" => vec![],
         "web_search_allowances" => vec!["provider"],
         "web_search_allowance_counts" => vec!["principal", "provider", "month_utc"],
@@ -733,6 +737,8 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
         // These rows deliberately outlive a deleted connection: a missing
         // connection is how the person's revoke is remembered. They grant
         // nothing themselves, so a dangling connection id is carried as is.
+    } else if table == "built_in_connections" {
+        // Written before the connection exists and kept after it is deleted.
     } else if table == "catalog_plugin_installs" {
         // Keep the installed pin even if the operator deleted its connection.
         // Replaying the same pin must not recreate a deleted connection.

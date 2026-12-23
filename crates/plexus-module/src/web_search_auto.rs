@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use plexus_core::credentials::CkcredRoutePeer;
+use plexus_core::credentials::{vault_start, CkcredRoutePeer};
 use plexus_core::storage::web_search_auto::SearchKey;
 use plexus_core::web_search::providers::provider_for_vault_service;
 use plexus_core::web_search::VaultChargeMetadata;
@@ -12,14 +12,23 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
+use crate::catalog_consumer::activation::vault::category_granted;
 use crate::{blocking_section, web_search_provider_admin, ModuleState};
 
 #[path = "web_search_auto_app_import.rs"]
 mod app_import;
 
 const OWNER: &str = "direct";
+const CATEGORY: &str = "web-search";
 const MIN_RETRY_MS: i64 = 60_000;
 const MAX_RETRY_MS: i64 = 3_600_000;
+const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(60);
+
+/// The wait after a failed try, given the wait before it: one minute, doubling
+/// to one hour. Every connection Plexus makes by itself uses these waits.
+pub(crate) fn retry_delay_ms(previous: Option<i64>) -> i64 {
+    previous.map_or(MIN_RETRY_MS, |delay| (delay * 2).min(MAX_RETRY_MS))
+}
 
 fn unknown_method(reply: &Value) -> bool {
     ["/code", "/error/code", "/result/error/code"]
@@ -72,9 +81,9 @@ fn active_keys(reply: &Value) -> Result<BTreeMap<SearchKey, VaultChargeMetadata>
             continue;
         };
         if row["state"] != "active"
-            || !row["categories"].as_array().is_some_and(|categories| {
-                categories.iter().any(|category| category == "web-search")
-            })
+            || !row["categories"]
+                .as_array()
+                .is_some_and(|categories| categories.iter().any(|category| category == CATEGORY))
         {
             continue;
         }
@@ -124,6 +133,10 @@ fn listed_app_ids(reply: &Value) -> Option<BTreeMap<String, i64>> {
 #[derive(Default)]
 struct Reconciler {
     retries: BTreeMap<SearchKey, (i64, i64)>,
+    /// When to ask again after the list failed or was refused, and the wait
+    /// before that. A list that failed for a passing reason, such as a locked
+    /// vault, changes nothing the vault would send a notice about.
+    relist: Option<(i64, i64)>,
     warned_unsupported: bool,
     apps: app_import::Reconciler,
 }
@@ -141,7 +154,12 @@ impl Reconciler {
 
     /// Whether a re-list is due.
     fn due(&self, now: i64) -> bool {
-        self.apps.due(now) || self.retries.values().any(|(next, _)| *next <= now)
+        self.apps.due(now)
+            || self
+                .retries
+                .values()
+                .chain(&self.relist)
+                .any(|(next, _)| *next <= now)
     }
 
     fn list_and_reconcile(
@@ -152,7 +170,9 @@ impl Reconciler {
         notice: bool,
     ) {
         match peer.call("credential.list_scoped", json!({})) {
-            Ok(reply) => {
+            // A refusal can also arrive as an ordinary reply without a list.
+            Ok(reply) if reply.pointer("/result/credentials").is_some() => {
+                self.relist = None;
                 if self
                     .reconcile_with_app_clock(
                         state,
@@ -169,10 +189,13 @@ impl Reconciler {
                     );
                 }
             }
-            Err(_) => {
+            _ => {
                 self.apps.defer_retry(now);
+                let delay = retry_delay_ms(self.relist.map(|(_, delay)| delay));
+                self.relist = Some((now.saturating_add(delay), delay));
                 tracing::warn!(
                     target: "search",
+                    retry_after_ms = delay,
                     "scoped search key list is unavailable; no connections changed"
                 )
             }
@@ -220,6 +243,14 @@ impl Reconciler {
                 .iter()
                 .map(|(key, metadata)| (key.credential_id.clone(), *metadata)),
         );
+        // Without a permission on the whole category, a key's absence says
+        // nothing: right after a start the vault answers before the service has
+        // attested the permissions this module declares. Revoking is final for a
+        // key, so it needs a list that would have shown the key. The vault lists
+        // a category's records to a holder of either operation.
+        let complete = ["read", "list"]
+            .iter()
+            .any(|operation| category_granted(reply, CATEGORY, operation) == Some(true));
         self.retries.retain(|key, _| active.contains_key(key));
         let store = state.store();
         let recorded = store.auto_search_connections(OWNER)?;
@@ -232,7 +263,7 @@ impl Reconciler {
                 .as_ref()
                 .is_some_and(|connection| connection.status == "revoked")
                 || (connection.is_none() && row.appended_at_ms.is_some());
-            let removed = !active.contains_key(&row.key);
+            let removed = complete && !active.contains_key(&row.key);
             if removed || person_revoked {
                 if let Some(id) = store.revoke_auto_search_connection(
                     OWNER,
@@ -293,10 +324,7 @@ impl Reconciler {
                 }
                 self.retries.remove(key);
             } else {
-                let delay = self
-                    .retries
-                    .get(key)
-                    .map_or(MIN_RETRY_MS, |(_, delay)| (*delay * 2).min(MAX_RETRY_MS));
+                let delay = retry_delay_ms(self.retries.get(key).map(|(_, delay)| *delay));
                 self.retries
                     .insert(key.clone(), (now.saturating_add(delay), delay));
                 tracing::warn!(
@@ -315,21 +343,31 @@ pub(crate) fn spawn(
     state: Arc<ModuleState>,
     stop: mpsc::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
-    spawn_with_reconnect_delay(state, stop, Duration::from_secs(60))
+    spawn_with_reconnect_delay(state, stop, MAX_RECONNECT_DELAY)
+}
+
+/// The wait before opening the watch again, `away` after the last one that
+/// lasted. The first waits are short, because the service closes the first route
+/// shortly after a start and only the next one has the declared permissions. A
+/// vault that stays away is asked once a minute.
+fn reconnect_delay(away: Duration) -> Duration {
+    vault_start::next_check(away).map_or(MAX_RECONNECT_DELAY, |check| check - away)
 }
 
 fn spawn_with_reconnect_delay(
     state: Arc<ModuleState>,
     mut stop: mpsc::Receiver<()>,
-    reconnect_delay: Duration,
+    longest_delay: Duration,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let Some(peer) = state.runtime.vault_peer.clone() else {
             return;
         };
         let mut reconcile = Reconciler::default();
+        let mut away_since = tokio::time::Instant::now();
         loop {
             let watch = blocking_section(|| peer.watch_scoped());
+            let opened = tokio::time::Instant::now();
             if let Ok(mut watch) = watch {
                 let mut tick = tokio::time::interval(Duration::from_secs(1));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -351,15 +389,24 @@ fn spawn_with_reconnect_delay(
                         _ = tick.tick() => {
                             let now = plexus_core::storage::now_ms();
                             if reconcile.due(now) {
+                                if reconcile.relist.is_some() {
+                                    // The plugins' own list needs the same route
+                                    // and permissions, so it was refused as well.
+                                    state.runtime.catalog_plugin_wakes.vault.notify_one();
+                                }
                                 blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), now, false));
                             }
                         }
                     }
                 }
             }
+            if opened.elapsed() >= MAX_RECONNECT_DELAY {
+                away_since = tokio::time::Instant::now();
+            }
+            let wait = reconnect_delay(away_since.elapsed());
             tokio::select! {
                 _ = stop.recv() => return,
-                _ = tokio::time::sleep(reconnect_delay) => {}
+                _ = tokio::time::sleep(wait.min(longest_delay)) => {}
             }
         }
     })

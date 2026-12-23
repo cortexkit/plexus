@@ -1,7 +1,7 @@
 use super::{role_reply, RoleLease, GITHUB_WATCH_ROLE};
 use crate::blocking_section;
 use futures_util::future::BoxFuture;
-use plexus_core::credentials::{CredentialError, PermanentCredentialError};
+use plexus_core::credentials::{vault_start, CredentialError, PermanentCredentialError};
 use plexus_core::PlexusStore;
 use serde_json::{json, Value};
 use std::{future, path::Path, sync::Arc, time::Duration};
@@ -10,6 +10,7 @@ use subc_client_rs::{
 };
 use subc_protocol::{error_codes, BindIdentity, ErrorBody, RouteTarget};
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -97,6 +98,7 @@ pub(crate) async fn run_github_watch(
             overview,
             checked_structure: 0,
             unread: false,
+            started: Instant::now(),
         },
     )
     .await;
@@ -111,6 +113,7 @@ struct Eligibility {
     overview: tokio::sync::watch::Receiver<plexus_core::storage::OverviewChanges>,
     checked_structure: u64,
     unread: bool,
+    started: Instant,
 }
 
 impl Eligibility {
@@ -172,7 +175,14 @@ impl Eligibility {
     }
 
     async fn next_check(&mut self) {
-        let wait = if self.unread { RETRY } else { CHECK_CANDIDATE };
+        // Right after a start a missing key can also mean that the vault doesn't
+        // know this module yet.
+        let settling = vault_start::next_check(self.started.elapsed()).is_some();
+        let wait = if self.unread || settling {
+            RETRY
+        } else {
+            CHECK_CANDIDATE
+        };
         tokio::select! {
             _ = self.ready.changed() => {},
             _ = self.overview.wait_for(|signal| signal.structure != self.checked_structure) => {},

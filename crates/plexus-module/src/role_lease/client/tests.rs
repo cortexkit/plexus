@@ -274,6 +274,24 @@ async fn github_watch_gives_up_on_definite_credential_loss_even_when_another_key
     rig.finish().await;
 }
 
+/// Right after a start the vault can say that a key doesn't exist only because
+/// it doesn't know this module yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn github_watch_asks_again_within_seconds_when_its_key_is_missing_at_the_start() {
+    let (credentials, mut reads) = WatchCredentials::new();
+    credentials.source.set_error(
+        OPERATOR_GITHUB.as_bytes(),
+        CredentialError::Permanent(PermanentCredentialError::NotFound),
+    );
+    let pending = Pending::for_github_watch(credentials.clone(), None).await;
+    credential_read(&mut reads, OPERATOR_GITHUB).await;
+    credentials.unlock_vault();
+    credential_read(&mut reads, OPERATOR_GITHUB).await;
+    let rig = pending.open().await;
+    assert_eq!(rig.role.health_status()["candidate"], true);
+    rig.finish().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn github_watch_retries_an_initial_failed_read_without_opening_a_route() {
     let (credentials, mut reads) = WatchCredentials::new();
