@@ -2328,93 +2328,119 @@
               "phone",
               "app"
             ],
+            "description": "The plugins on this computer and who can use each of them.",
             "name": "plugin_access.list",
-            "surface": "management"
+            "surface": "management",
+            "title": "See which Fonsos can use which plugin"
           },
           {
             "audience": [
               "phone",
               "app"
             ],
+            "description": "You verify it's you before the Fonso gets access.",
             "name": "plugin_access.grant",
-            "surface": "management"
+            "surface": "management",
+            "title": "Let a Fonso use a plugin"
           },
           {
             "audience": [
               "app"
             ],
+            "description": "The Fonso loses access at once.",
             "name": "plugin_access.revoke",
-            "surface": "management"
+            "surface": "management",
+            "title": "Stop a Fonso from using a plugin"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "Services, web search and bots, and whether they work. Keys and passwords are never shown.",
             "name": "connections.overview",
-            "surface": "management"
+            "surface": "management",
+            "title": "See connected services"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "The email account behind each connected mail service.",
             "name": "connections.email_senders",
-            "surface": "management"
+            "surface": "management",
+            "title": "See the addresses that mail is sent from"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "What the installed plugins need from a service such as Google.",
             "name": "connections.sign_in_scopes",
-            "surface": "management"
+            "surface": "management",
+            "title": "See what access a sign-in asks for"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "Which tools run, which ask you first and which are blocked, and your rules.",
             "name": "policies.list",
-            "surface": "management"
+            "surface": "management",
+            "title": "See what a service's tools may do"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "Each call with its time, the Fonso and whether it was allowed.",
             "name": "audit.list",
-            "surface": "management"
+            "surface": "management",
+            "title": "See what Fonsos did with a service"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "Always allow a tool, or never send mail to an address. You verify it's you when it allows more.",
             "name": "rules.add",
-            "surface": "management"
+            "surface": "management",
+            "title": "Add a rule for a service"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "You verify it's you when a tool may do more than before.",
             "name": "policies.set",
-            "surface": "management"
+            "surface": "management",
+            "title": "Change whether a tool runs, asks or is blocked"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "Also shows new and changed tools that wait for your approval.",
             "name": "connections.tools",
-            "surface": "management"
+            "surface": "management",
+            "title": "See the tools of a plugin or server"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "You verify it's you before Fonsos can use them.",
             "name": "connections.tools.approve",
-            "surface": "management"
+            "surface": "management",
+            "title": "Approve new and changed tools"
           },
           {
             "audience": [
               "phone"
             ],
+            "description": "Also changes whether a tool counts as reading or changing data.",
             "name": "connections.tools.set",
-            "surface": "management"
+            "surface": "management",
+            "title": "Turn a tool on or off"
           }
         ],
         "version": 1
