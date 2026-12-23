@@ -187,13 +187,14 @@ closed.
 Approval cards are filed with the module named `cingulate`. If that route
 cannot be opened, plexus logs it and starts without approval cards.
 
-With the module running, `ck plexus-admin` is the operator client. It connects
+With the module running, `ck plexus-admin` is the operator client (from a source
+build, run the program itself as shown here). It connects
 as a direct client of the same daemon, issues binding tickets, and mints grants
 and policies:
 
 ```sh
-ck plexus-admin --help
-ck plexus-admin list-grants
+target/debug/ck-plexus-admin --help
+target/debug/ck-plexus-admin list-grants
 ```
 
 An operator intent that takes several steps, each giving Fonsos more access,

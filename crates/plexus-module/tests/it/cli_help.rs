@@ -179,7 +179,7 @@ fn no_service_names_tried_places_and_the_plain_sentence() {
         assert_eq!(output.status.code(), Some(2), "{args:?}: {stderr}");
         assert!(output.stdout.is_empty(), "{args:?}: {:?}", output.stdout);
         assert!(
-            stderr.contains("CortexKit's service doesn't seem to run")
+            stderr.contains("The CortexKit service doesn't seem to be running")
                 && stderr.contains("ck stack status"),
             "{args:?}: {stderr}"
         );

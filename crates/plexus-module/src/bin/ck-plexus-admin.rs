@@ -137,7 +137,7 @@ impl Failure {
 }
 
 const USAGE: &str = "\
-ck plexus-admin — operator ceremony for the connectors plane
+ck plexus-admin — manage Service Connections from the terminal
 
 usage: ck plexus-admin <command> [--subc <connection file>] [flags]
 
@@ -661,7 +661,7 @@ fn resolve_connection_file(flags: &Flags) -> Result<PathBuf, Failure> {
         .map(|found| found.discovered.path)
         .map_err(|error| {
             Failure::transport(format!(
-                "{error}. CortexKit's service doesn't seem to run and `ck stack status` shows it."
+                "{error}. The CortexKit service doesn't seem to be running. Check it with `ck stack status`."
             ))
         })
 }
