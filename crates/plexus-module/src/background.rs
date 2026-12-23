@@ -558,6 +558,11 @@ pub(super) fn spawn_watched_trigger_scheduler(
                         if sweep_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
                             state.runtime.rest_transport.sweep_idle();
                         }
+                        // Start-up and the probes read whole tool lists, far more
+                        // than the module needs in between.
+                        if health_probe_due {
+                            subc_os::release_free_memory();
+                        }
                     });
                 }
                 _ = async {

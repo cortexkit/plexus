@@ -31,9 +31,9 @@ tracing = "0.1"
 # of client versions, so after a move cargo can leave an older copy in the lock:
 # check `cargo tree -d`, and move that copy with `cargo update --precise`.
 subc-protocol = "=0.40.9"
-subc-os = "=0.1.82"
+subc-os = "=0.1.83"
 subc-transport = "=0.20.1"
-subc-control = "=0.52.11"
+subc-control = "=0.52.12"
 subc-daemon = "=0.69.1"
 subc-jsonc = "=0.1.5"
 subc-client-rs = "=0.52.20"
