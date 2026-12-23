@@ -13,13 +13,21 @@ from pathlib import Path
 from runpy import run_path
 from textwrap import indent
 from typing import Any
-from urllib.parse import urlencode
 
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECKER = run_path(str(Path(__file__).with_name("check-upstream.py")))
 BUILDER = CHECKER["BUILDER"]
 LABEL = "vendor-update"
+SUMMARY_TITLE = "Vendor plugin updates are waiting"
+BOT_LOGIN = "github-actions[bot]"
+BOT_NAME = "github-actions[bot]"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+BRANCH_PREFIX = "vendor-update/"
+ISSUE_BODY_LIMIT = 65536
+INTRO = "Review these vendor plugin updates together before publishing."
+CLOSE_COMMENT = "Nothing is waiting for review any more. Closing this issue."
+SHORTENED_NOTE = "Some change lists are shortened to fit this issue. Open the comparison link above for every change."
 
 
 def run(root, *args, env=None, input=None, log=False):
@@ -87,7 +95,7 @@ def review_licenses(before, after, default):
         BUILDER.require(old == new, f"{path}: license changed from {old} to {new}")
 
 
-def pr_body(record, before, after):
+def update_body(record, before, after):
     lines = [*upstream_lines(record), ""]
     for title, old, new in (("Skills", skill_files(before), skill_files(after)), ("Files", before, after)):
         lines += [f"## {title}", ""]
@@ -97,6 +105,93 @@ def pr_body(record, before, after):
             lines.append("")
     lines.append("Publishing is separate and requires human batch approval.")
     return "\n".join(lines)
+
+
+def shipped_content(files):
+    """Comparable package contents, without version bumps and the digests that follow from them."""
+    ck = BUILDER.json_object(files["ck.json"][0], "ck.json")
+    plugin = BUILDER.json_object(files["plugin.json"][0], "plugin.json")
+    upstream = BUILDER.json_object(files["upstream.json"][0], "upstream.json")
+    ck.pop("version", None)
+    plugin.pop("version", None)
+    # The commit records where upstream was read; the other upstream fields describe what we ship.
+    upstream.pop("commit", None)
+    # Digests and sizes of these manifests follow from the fields ignored above. Licence files stay in.
+    ck["files"] = [entry for entry in ck.get("files", [])
+                   if entry.get("path") not in {"ck.json", "plugin.json", "upstream.json"}]
+    result = {path: value for path, value in files.items()
+              if path not in {"ck.json", "plugin.json", "upstream.json"}}
+    result["ck.json"] = (ck, files["ck.json"][1])
+    result["plugin.json"] = (plugin, files["plugin.json"][1])
+    result["upstream.json"] = (upstream, files["upstream.json"][1])
+    return result
+
+
+def counts_text(old, new):
+    return ", ".join(f"{len(names)} {kind.lower()}" for kind, names in changes(old, new).items())
+
+
+def trim_lists(text, keep):
+    lines = text.split("\n")
+    out = []
+    index = 0
+    trimmed = False
+    while index < len(lines):
+        if lines[index].startswith("- "):
+            end = index
+            while end < len(lines) and lines[end].startswith("- "):
+                end += 1
+            run = lines[index:end]
+            out.extend(run[:keep])
+            if len(run) > keep:
+                out.append(f"- ... {len(run) - keep} more (see the comparison link above)")
+                trimmed = True
+            index = end
+        else:
+            out.append(lines[index])
+            index += 1
+    return "\n".join(out), trimmed
+
+
+def summary_body(items, repository, base, limit=ISSUE_BODY_LIMIT):
+    """Render the waiting issue, shortening the largest plugins first to fit GitHub's limit."""
+    ordered = sorted(items, key=lambda item: item["plugin"])
+    levels = {item["plugin"]: 0 for item in ordered}
+
+    def detail_for(item):
+        level = levels[item["plugin"]]
+        if level == 0:
+            return item["body"]
+        if level == 1:
+            trimmed, changed = trim_lists(item["body"], 20)
+            text = trimmed + "\n\n" + SHORTENED_NOTE if changed else ""
+            if changed and len(text) < len(item["body"]):
+                return text
+        return item["compact"] + "\n\n" + SHORTENED_NOTE
+
+    def render():
+        sections = [INTRO]
+        for item in ordered:
+            name = item["plugin"]
+            version = item["version"]
+            url = f"https://github.com/{repository}/compare/{base}...vendor-update/{name}"
+            heading = f"## {name} {version}"
+            link = f"[Compare vendor-update/{name} with {base}]({url})"
+            sections.append(heading + "\n\n" + link + "\n\n" + detail_for(item))
+        return "\n\n---\n\n".join(sections)
+
+    body = render()
+    while len(body.encode("utf-8")) > limit:
+        candidates = [item for item in ordered if levels[item["plugin"]] < 2]
+        if not candidates:
+            # Reachable only with far more plugins than GitHub's own repository limits.
+            marker = "\n\n... The rest of this body is omitted to fit GitHub's size limit.\n"
+            budget = max(0, limit - len(marker.encode("utf-8")))
+            return body.encode("utf-8")[:budget].decode("utf-8", "ignore") + marker
+        largest = max(candidates, key=lambda item: (len(detail_for(item).encode("utf-8")), item["plugin"]))
+        levels[largest["plugin"]] += 1
+        body = render()
+    return body
 
 
 def upstream_lines(record):
@@ -125,9 +220,15 @@ def prepare(source, candidate, record, scratch):
         BUILDER.require(not {".git", ".gitattributes"}.intersection(path.lower().split("/")),
                         f"vendor package path would affect Git staging: {path}")
     BUILDER.build(candidate, scratch, check=True)
-    body = pr_body(record, before, after)
-    BUILDER.require(len(body) <= 65536, "the package changes exceed GitHub's PR body limit")
-    return f"vendor-update: {candidate.name} {version}", body
+    if shipped_content(before) == shipped_content(after):
+        return None
+    body = update_body(record, before, after)
+    compact = "\n".join([
+        *upstream_lines(record), "",
+        f"Skills: {counts_text(skill_files(before), skill_files(after))}.",
+        f"Files: {counts_text(before, after)}.",
+    ])
+    return version, body, compact
 
 
 @contextmanager
@@ -165,24 +266,67 @@ class GitHub:
         response = json.loads(raw)
         return [item for page in response for item in page] if pages else response
 
-    def blocked(self, title, body):
+    def own_issue(self, title):
+        # A person can open an issue with the same title. Only the bot's own open issue is ours to edit.
         issues = self.api("issues?state=open&per_page=100", pages=True)
-        issue = next((item for item in issues if item["title"] == title and "pull_request" not in item), None)
+        return next((item for item in issues
+                     if item.get("title") == title and "pull_request" not in item
+                     and (item.get("user") or {}).get("login") == BOT_LOGIN), None)
+
+    def blocked(self, title, body):
+        issue = self.own_issue(title)
         if issue is None:
             self.api("issues", method="POST", data={"title": title, "body": body})
-        elif issue["body"] != body:
+        elif issue.get("body") != body:
             self.api(f"issues/{issue['number']}", method="PATCH", data={"body": body})
+
+    def report_summary(self, body, waiting):
+        issue = self.own_issue(SUMMARY_TITLE)
+        if waiting:
+            if issue is None:
+                self.ensure_label()
+                self.api("issues", method="POST",
+                         data={"title": SUMMARY_TITLE, "body": body, "labels": [LABEL]})
+            elif issue.get("body") != body:
+                self.api(f"issues/{issue['number']}", method="PATCH", data={"body": body})
+        elif issue is not None:
+            self.api(f"issues/{issue['number']}/comments", method="POST", data={"body": CLOSE_COMMENT})
+            self.api(f"issues/{issue['number']}", method="PATCH", data={"state": "closed"})
+
+    def ensure_label(self):
+        if not any(label["name"] == LABEL for label in self.api("labels?per_page=100", pages=True)):
+            self.api("labels", method="POST", data={"name": LABEL, "color": "1D76DB"})
 
     def branch_tip(self, ref):
         output = run(self.root, *self.git, "ls-remote", "--heads", "--", self.remote, ref, env=self.env)
         return output.split("\t", 1)[0] if output else ""
 
-    def propose(self, plugin, title, body, relative):
-        branch = f"vendor-update/{plugin}"
+    def vendor_branches(self):
+        output = run(self.root, *self.git, "ls-remote", "--heads", "--", self.remote, env=self.env)
+        branches = {}
+        prefix = f"refs/heads/{BRANCH_PREFIX}"
+        for line in output.splitlines():
+            sha, _, ref = line.partition("\t")
+            if ref.startswith(prefix) and CHECKER["SLUG"].fullmatch(ref[len(prefix):]):
+                branches[ref[len(prefix):]] = sha
+        return branches
+
+    def own_commit(self, sha):
+        commit = self.api(f"commits/{sha}").get("commit", {})
+        for role in ("author", "committer"):
+            person = commit.get(role) or {}
+            if (person.get("name"), person.get("email")) == (BOT_NAME, BOT_EMAIL):
+                return True
+        return False
+
+    def delete_branch(self, plugin):
+        ref = f"refs/heads/{BRANCH_PREFIX}{plugin}"
+        run(self.root, *self.git, "push", "--delete", "--", self.remote, ref, env=self.env)
+
+    def push_branch(self, plugin, title, relative):
+        branch = f"{BRANCH_PREFIX}{plugin}"
         ref = f"refs/heads/{branch}"
         base = run(self.root, "git", "rev-parse", "HEAD")
-        if self.branch_tip(f"refs/heads/{self.base}") != base:
-            raise ValueError(f"{self.base} advanced since checkout; retry on the current default branch")
         old = self.branch_tip(ref)
         run(self.root, "git", "add", "--force", "--all", "--", relative)
         tree = run(self.root, "git", "write-tree")
@@ -190,32 +334,18 @@ class GitHub:
             run(self.root, *self.git, "fetch", "--depth=1", "--no-tags", "--", self.remote, ref, env=self.env)
             if run(self.root, "git", "rev-parse", "FETCH_HEAD") != old:
                 raise ValueError(f"{branch} advanced during the check; retry")
-        owner = self.repository.split("/", 1)[0]
-        query = urlencode({"state": "all", "head": f"{owner}:{branch}", "base": self.base})
-        pulls = self.api(f"pulls?{query}")
-        pr = next((pull for pull in pulls if pull["state"] == "open"), None)
         # A newer default branch alone does not warrant rewriting an identical proposal.
-        changed = not old or run(self.root, "git", "diff-tree", "-r", "--name-only", old, tree, "--", relative)
-        if not changed and pr is None and any(pull["head"]["sha"] == old for pull in pulls):
-            print(f"Leaving the closed PR for {branch} alone; the proposed package is unchanged.")
+        changed = not old or bool(run(self.root, "git", "diff-tree", "-r", "--name-only", old, tree, "--", relative))
+        if not changed:
+            print(f"Leaving {branch} unchanged; the proposed package is identical.")
             return
-        if changed:
-            commit = run(self.root, "git", "-c", "user.name=github-actions[bot]", "-c",
-                         "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-                         "commit-tree", tree, "-p", base, "-m", title)
-            run(self.root, *self.git, "push", f"--force-with-lease={ref}:{old}", "--",
-                self.remote, f"{commit}:{ref}", env=self.env)
-
-        data = {"title": title, "body": body}
-        if pr is None:
-            pr = self.api("pulls", method="POST", data=dict(data, head=branch, base=self.base))
-        elif any(pr[key] != value for key, value in data.items()):
-            pr = self.api(f"pulls/{pr['number']}", method="PATCH", data=data)
-        if not any(label["name"] == LABEL for label in pr["labels"]):
-            if not any(label["name"] == LABEL for label in self.api("labels?per_page=100", pages=True)):
-                self.api("labels", method="POST", data={"name": LABEL, "color": "1D76DB"})
-            self.api(f"issues/{pr['number']}/labels", method="POST", data={"labels": [LABEL]})
-        print(pr["html_url"])
+        if self.branch_tip(f"refs/heads/{self.base}") != base:
+            raise ValueError(f"{self.base} advanced since checkout; retry on the current default branch")
+        commit = run(self.root, "git", "-c", f"user.name={BOT_NAME}", "-c",
+                     f"user.email={BOT_EMAIL}", "commit-tree", tree, "-p", base, "-m", title)
+        run(self.root, *self.git, "push", f"--force-with-lease={ref}:{old}", "--",
+            self.remote, f"{commit}:{ref}", env=self.env)
+        print(f"Pushed {branch}")
 
 
 def block(github, record, reason):
@@ -228,12 +358,34 @@ def block(github, record, reason):
         github.blocked(title, body)
 
 
-def propose(root, github, report):
+def summary_target(root):
+    """Repository and default branch for comparison links outside --apply."""
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    if not repository:
+        result = subprocess.run(["git", "config", "--get", "remote.origin.url"], cwd=root,
+                                text=True, capture_output=True, check=False)
+        url = result.stdout.strip().removesuffix(".git").rstrip("/")
+        tail = url.split("github.com")[-1].lstrip(":/") if "github.com" in url else ""
+        repository = tail if re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", tail) else ""
+    base = os.environ.get("VENDOR_BASE_BRANCH") or "main"
+    return repository, base
+
+
+def propose(root, github, report, plugins=()):
     failed = bool(report["errors"])
     for problem in report["errors"]:
         print("Upstream lookup failed: " + json.dumps(problem))
     if github and report["updates"]:
         run(root, "python3", "-m", "unittest", "discover", "-s", "scripts/plugins", "-p", "test_*.py", log=True)
+    if github is not None:
+        checked = set(plugins) if plugins else {path.parent.name for path in (root / "plugins").glob("*/upstream.json")}
+        mentioned = {record["plugin"] for record in report["blocked"] + report["updates"] + report["errors"]}
+        # Plugins whose tracked tip still equals the default-branch pin have no newer vendor version.
+        retire = checked - mentioned
+    else:
+        retire = set()
+
+    waiting = []
     for record in report["blocked"] + report["updates"]:
         plugin = record["plugin"]
         try:
@@ -245,12 +397,17 @@ def propose(root, github, report):
             with tempfile.TemporaryDirectory(prefix="vendor-candidate-", dir=scratch) as temporary:
                 candidate = Path(temporary) / plugin
                 try:
-                    title, body = prepare(root / "plugins" / plugin, candidate, record, scratch)
+                    prepared = prepare(root / "plugins" / plugin, candidate, record, scratch)
                 except CHECKER["CHECK_ERRORS"] as error:
                     block(github, record, str(error))
                     continue
+                if prepared is None:
+                    print(f"{plugin}: upstream moved, nothing we ship changed")
+                    retire.add(plugin)
+                    continue
+                version, body, compact = prepared
                 if github is None:
-                    print(f"Would open or update PR: {title} (vendor-update/{plugin}; label: {LABEL})\n\n{body}")
+                    waiting.append({"plugin": plugin, "version": version, "body": body, "compact": compact})
                     continue
                 with checkout_candidate(root, candidate) as relative:
                     try:
@@ -259,10 +416,48 @@ def propose(root, github, report):
                     except (OSError, ValueError) as error:
                         block(github, record, str(error))
                         continue
-                    github.propose(plugin, title, body, relative)
+                    title = f"vendor-update: {plugin} {version}"
+                    github.push_branch(plugin, title, relative)
+                waiting.append({"plugin": plugin, "version": version, "body": body, "compact": compact})
         except CHECKER["CHECK_ERRORS"] as error:
             print(f"Could not report {plugin}:\n" + indent(str(error), "    "))
             failed = True
+
+    if github is not None:
+        waiting_plugins = {item["plugin"] for item in waiting}
+        try:
+            remote_branches = github.vendor_branches()
+        except CHECKER["CHECK_ERRORS"] as error:
+            print("Could not list vendor-update branches:\n" + indent(str(error), "    "))
+            remote_branches = {}
+            failed = True
+        for plugin in sorted(remote_branches.keys() - waiting_plugins):
+            if plugin not in retire:
+                continue
+            branch = f"{BRANCH_PREFIX}{plugin}"
+            try:
+                if not github.own_commit(remote_branches[plugin]):
+                    print(f"Leaving {branch} alone: its tip commit is not from this job.")
+                    continue
+                github.delete_branch(plugin)
+                print(f"Deleted {branch}; its update is no longer waiting.")
+            except CHECKER["CHECK_ERRORS"] as error:
+                print(f"Could not delete {branch}:\n" + indent(str(error), "    "))
+                failed = True
+        body = summary_body(waiting, github.repository, github.base)
+        try:
+            github.report_summary(body, bool(waiting))
+        except CHECKER["CHECK_ERRORS"] as error:
+            print(f"Could not report {SUMMARY_TITLE}:\n" + indent(str(error), "    "))
+            failed = True
+        return int(failed)
+
+    repository, base = summary_target(root)
+    if waiting:
+        body = summary_body(waiting, repository, base)
+        print(f"Would write issue: {SUMMARY_TITLE} (label: {LABEL})\n\n{body}")
+    else:
+        print(f"Nothing is waiting; would close the issue {SUMMARY_TITLE} if it is open.")
     return int(failed)
 
 
@@ -286,7 +481,7 @@ def main(argv=None):
         if run(ROOT, "git", "status", "--porcelain"):
             parser.error("--apply requires a clean checkout")
         github = GitHub(ROOT, repository, base, token)
-    return propose(ROOT, github, CHECKER["check"](ROOT, args.plugins))
+    return propose(ROOT, github, CHECKER["check"](ROOT, args.plugins), args.plugins)
 
 
 if __name__ == "__main__":
