@@ -161,7 +161,7 @@ impl Drop for AllowanceHold<'_> {
         if let Some(reservation) = self.reservation.take() {
             if let Err(error) = self.store.release_web_search_allowance(reservation) {
                 tracing::error!(
-                    target: "web_search",
+                    target: "search",
                     %error,
                     "web_search allowance release failed"
                 );
@@ -436,7 +436,7 @@ impl WebSearchService {
                     Ok(queued) => queued,
                     Err(error) => {
                         tracing::warn!(
-                            target: "web_search",
+                            target: "search",
                             %decision_id,
                             %error,
                             "route fact enqueue failed"
@@ -455,7 +455,7 @@ impl WebSearchService {
             routing::ROUTING_REPORT_TIMEOUT,
         ) {
             tracing::warn!(
-                target: "web_search",
+                target: "search",
                 %decision_id,
                 ?error,
                 "web_search route.report failed"
@@ -610,7 +610,7 @@ impl WebSearchService {
                             .web_search_allowance_used(name, &connection.principal, (self.clock)())
                             .map_err(|error| {
                                 tracing::error!(
-                                    target: "web_search",
+                                    target: "search",
                                     provider = %name,
                                     %error,
                                     "web_search allowance unreadable"
@@ -623,7 +623,7 @@ impl WebSearchService {
                     }
                     Err(error) => {
                         tracing::error!(
-                            target: "web_search",
+                            target: "search",
                             provider = %name,
                             %error,
                             "web_search allowance unreadable"
@@ -664,7 +664,7 @@ impl WebSearchService {
                 Some(peer) => Some(peer),
                 None => {
                     tracing::warn!(
-                        target: "web_search",
+                        target: "search",
                         "web_search has no routing provider to choose a search provider"
                     );
                     return Err(WebSearchRefusal::RoutingUnavailable);
@@ -704,7 +704,7 @@ impl WebSearchService {
                 Ok(facts) => facts,
                 Err(why) => {
                     tracing::warn!(
-                        target: "web_search",
+                        target: "search",
                         error = %why,
                         "web_search routing cannot serve search"
                     );
@@ -737,14 +737,14 @@ impl WebSearchService {
                         // Routing may not have read a route plexus just
                         // declared, so this is not yet "nothing can serve".
                         tracing::warn!(
-                            target: "web_search",
+                            target: "search",
                             refusal_code = reason,
                             "web_search routing found no route inside the redeclaration window"
                         );
                         return Err(WebSearchRefusal::RoutingUnavailable);
                     }
                     tracing::info!(
-                        target: "web_search",
+                        target: "search",
                         refusal_code = reason,
                         "web_search routing found no adequate route"
                     );
@@ -753,7 +753,7 @@ impl WebSearchService {
                 routing::SelectOutcome::Unavailable(why) => {
                     self.expire_routing_facts();
                     tracing::warn!(
-                        target: "web_search",
+                        target: "search",
                         error = %why,
                         "web_search route.select failed"
                     );
@@ -765,7 +765,7 @@ impl WebSearchService {
                 .position(|candidate| candidate.route == selection.route)
             else {
                 tracing::warn!(
-                    target: "web_search",
+                    target: "search",
                     provider = %selection.route.provider,
                     model = %selection.route.model,
                     "web_search routing answered a route plexus did not offer"
@@ -903,7 +903,7 @@ impl WebSearchService {
                         }
                         Err(error) => {
                             tracing::error!(
-                                target: "web_search",
+                                target: "search",
                                 provider = %name,
                                 %error,
                                 "web_search allowance unreadable"
@@ -960,7 +960,7 @@ impl WebSearchService {
                             Some(WebSearchRefusal::Governance(Box::new(denial.clone())));
                     }
                     tracing::warn!(
-                        target: "web_search",
+                        target: "search",
                         connection_id = %connection.connection_id,
                         reason = %denial.reason_code(),
                         "web_search chain authorization refused"
@@ -1074,7 +1074,7 @@ impl WebSearchService {
                     outcome::Classified::Serve(results) => results,
                     outcome::Classified::Reject => {
                         tracing::warn!(
-                            target: "web_search",
+                            target: "search",
                             provider = %name,
                             "web_search request rejected"
                         );

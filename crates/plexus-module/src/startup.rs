@@ -192,7 +192,7 @@ pub(super) fn spawn(
                     ));
                 } else {
                     tracing::info!(
-                        target: "web_search",
+                        target: "search",
                         "the daemon does not take catalog.update_role_declarations; routing keeps the routes plexus declared at HELLO"
                     );
                 }

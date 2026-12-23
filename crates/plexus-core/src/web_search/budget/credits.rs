@@ -141,13 +141,13 @@ impl Credits {
                     );
                 }
                 if was_outage {
-                    tracing::info!(target: "web_search", "Spending Tracker recovered; web searches are receiving allowance balances again");
+                    tracing::info!(target: "search", "Spending Tracker recovered; web searches are receiving allowance balances again");
                 }
             }
             None => {
                 state.failed_at = Some(now);
                 if !was_outage {
-                    tracing::warn!(target: "web_search", "Spending Tracker allowance balances unavailable; web searches use the last known ones or none");
+                    tracing::warn!(target: "search", "Spending Tracker allowance balances unavailable; web searches use the last known ones or none");
                 }
             }
         }

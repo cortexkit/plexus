@@ -229,7 +229,7 @@ impl ClaimedSearch {
             Ok(false) => WebSearchRefusal::ResumeUnavailable,
             Err(error) => {
                 tracing::warn!(
-                    target: "web_search",
+                    target: "search",
                     %error,
                     "cannot return a waiting web search to ready"
                 );
@@ -252,14 +252,14 @@ impl ClaimedSearch {
 
     fn forget(&self, store: &PlexusStore) {
         if let Err(error) = store.remove_search_card(&self.resume_id) {
-            tracing::warn!(target: "web_search", %error, "cannot forget a settled search card");
+            tracing::warn!(target: "search", %error, "cannot forget a settled search card");
         }
     }
 
     fn queue_withdrawal(&self, store: &PlexusStore, retry_at_ms: i64) {
         if let Err(error) = store.abandon_search_card(&self.resume_id, retry_at_ms) {
             tracing::warn!(
-                target: "web_search",
+                target: "search",
                 %error,
                 "cannot queue withdrawal of a search card"
             );
@@ -325,7 +325,7 @@ impl WebSearchService {
                     store.remove_search_card(&row.resume_id)?;
                     if self.withdrawal_outage.swap(false, Ordering::Relaxed) {
                         tracing::info!(
-                            target: "web_search",
+                            target: "search",
                             "Spending Tracker is accepting search card withdrawals again"
                         );
                     }
@@ -335,7 +335,7 @@ impl WebSearchService {
                         let waiting = store.count_search_card_withdrawals()?;
                         if !self.withdrawal_outage.swap(true, Ordering::Relaxed) {
                             tracing::warn!(
-                                target: "web_search",
+                                target: "search",
                                 waiting_count = waiting,
                                 "Spending Tracker did not accept a search card withdrawal"
                             );
@@ -377,7 +377,7 @@ impl WebSearchService {
             next_check_at_ms: now_ms.saturating_add(POLL_MS),
         };
         if let Err(error) = engine.store().insert_search_card(&row) {
-            tracing::warn!(target: "web_search", %error, "cannot store a waiting web search");
+            tracing::warn!(target: "search", %error, "cannot store a waiting web search");
             if let Some(peer) = &self.budget_peer {
                 let _ = peer.withdraw(&row.budget_owner, &row.request_id);
             }
@@ -403,12 +403,12 @@ impl WebSearchService {
             .store()
             .claim_search_card(resume_id, &caller_key(audit), self.now_ms())
             .map_err(|error| {
-                tracing::warn!(target: "web_search", %error, "cannot claim a waiting web search");
+                tracing::warn!(target: "search", %error, "cannot claim a waiting web search");
                 WebSearchRefusal::SpendCheckUnavailable
             })?
             .ok_or(WebSearchRefusal::ResumeUnavailable)?;
         let search: StoredSearch = serde_json::from_str(&payload).map_err(|error| {
-            tracing::warn!(target: "web_search", %error, "cannot read a claimed web search");
+            tracing::warn!(target: "search", %error, "cannot read a claimed web search");
             let _ = engine.store().abandon_search_card(resume_id, self.now_ms());
             WebSearchRefusal::SpendCheckUnavailable
         })?;

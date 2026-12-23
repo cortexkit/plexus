@@ -415,7 +415,7 @@ impl CatalogRoute {
         // read that change and stopped using the Tracker's closed route.
         #[cfg(feature = "test-support")]
         tracing::info!(
-            target: "web_search",
+            target: "search",
             catalog_generation = catalog.generation,
             is_tracker_installed = catalog.tracker_installed,
             "budget route read the daemon catalog"

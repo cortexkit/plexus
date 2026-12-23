@@ -132,7 +132,7 @@ impl Reconciler {
     fn unsupported(&mut self) {
         if !self.warned_unsupported {
             tracing::warn!(
-                target: "web_search",
+                target: "search",
                 "vault scoped search metadata is unsupported or incomplete; automatic connection is disabled until a complete snapshot is available"
             );
             self.warned_unsupported = true;
@@ -164,7 +164,7 @@ impl Reconciler {
                     .is_err()
                 {
                     tracing::warn!(
-                        target: "web_search",
+                        target: "search",
                         "search key reconciliation could not read or write its store; it will retry"
                     );
                 }
@@ -172,7 +172,7 @@ impl Reconciler {
             Err(_) => {
                 self.apps.defer_retry(now);
                 tracing::warn!(
-                    target: "web_search",
+                    target: "search",
                     "scoped search key list is unavailable; no connections changed"
                 )
             }
@@ -285,7 +285,7 @@ impl Reconciler {
                         .is_some_and(Vec::is_empty);
                     if empty {
                         tracing::info!(
-                            target: "web_search",
+                            target: "search",
                             provider = %key.provider,
                             "connected search provider without minting per-connection grants"
                         );
@@ -300,7 +300,7 @@ impl Reconciler {
                 self.retries
                     .insert(key.clone(), (now.saturating_add(delay), delay));
                 tracing::warn!(
-                    target: "web_search",
+                    target: "search",
                     provider = %key.provider,
                     retry_after_ms = delay,
                     "search provider did not complete discovery/enrollment; retrying after a delay or on the next vault notice"

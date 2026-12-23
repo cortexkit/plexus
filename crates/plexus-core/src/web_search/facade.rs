@@ -142,7 +142,7 @@ fn resolve_connection_inner(
     let store_failure = |error: cortexkit_store::StoreError| {
         match tool {
             SearchTool::Web => tracing::error!(
-                target: "web_search",
+                target: "search",
                 error = %error,
                 "web_search connection lookup failed"
             ),
@@ -226,7 +226,7 @@ fn resolve_connection_inner(
                 .collect::<Vec<_>>();
             match tool {
                 SearchTool::Web => tracing::warn!(
-                    target: "web_search",
+                    target: "search",
                     caller = %caller,
                     connections = ?eligible_connections,
                     "web_search caller is ambiguous across connections"
@@ -272,7 +272,7 @@ pub(crate) fn policy_effect(
         .map_err(|error| {
             match tool {
                 SearchTool::Web => tracing::error!(
-                    target: "web_search",
+                    target: "search",
                     error = %error,
                     "web_search policy lookup failed"
                 ),
@@ -306,7 +306,7 @@ pub(crate) fn standing_checks(
     if let Some(reason) = connection_denial(connection) {
         match tool {
             SearchTool::Web => tracing::warn!(
-                target: "web_search",
+                target: "search",
                 connection_id = %connection.connection_id,
                 denial = ?reason,
                 "web_search connection cannot serve"
@@ -325,7 +325,7 @@ pub(crate) fn standing_checks(
         "quarantined" => {
             match tool {
                 SearchTool::Web => tracing::warn!(
-                    target: "web_search",
+                    target: "search",
                     connection_id = %connection.connection_id,
                     "web_search action quarantined"
                 ),
@@ -397,7 +397,7 @@ pub(crate) fn vendor_body(
             // line ties that failure to the search call.
             match tool {
                 SearchTool::Web => tracing::warn!(
-                    target: "web_search",
+                    target: "search",
                     backend = %backend,
                     connection_id = %connection_id,
                     dispatch_result = ?other,

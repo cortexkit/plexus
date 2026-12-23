@@ -27,14 +27,16 @@
 /// Each name has to correspond to something that exists in the code rather than
 /// to a category someone liked. The shared log maps a target it cannot parse
 /// back to the bare `plexus` root, so a typo would cost the attribution
-/// silently; the module crate's doctor tests fail on a target missing here.
+/// silently; the module crate's doctor tests fail on a target missing here. A
+/// name is lowercase letters, digits and hyphens: with an underscore the shared
+/// log can't parse it.
 pub const COMPONENTS: &[&str] = &[
     // Publishing event notices to the fleet bus: the outbox drain and the labels
     // each notice carries.
     "bus",
     // Vendor catalog discovery and the action inventory it maintains.
     "catalog",
-    // Consent cards filed with Prefrontal core for calls held for approval,
+    // Consent cards filed with Approvals (Cingulate) for calls held for approval,
     // and the user's answers read back from them.
     "consent",
     // Authorization, the audit journal, uncertain-write reconciliation, and the
@@ -48,12 +50,12 @@ pub const COMPONENTS: &[&str] = &[
     "relay",
     // One scheduling pass: due selection, retention trims, per-pass diagnosis.
     "scheduler",
+    // The governed web search tool: its rate limits, cache and backend calls.
+    "search",
     // The store itself: schema posture, and store faults answered on the facade.
     "storage",
     // The vendor transports: MCP remote, the local MCP route adapter, REST.
     "transport",
-    // The governed web search tool: its rate limits, cache and backend calls.
-    "web_search",
     // The subc route surface: binds, frames, and call admission.
     "wire",
 ];

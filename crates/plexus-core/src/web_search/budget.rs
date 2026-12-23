@@ -172,7 +172,7 @@ impl CatalogBudgetPeer {
                     matches!(why, VerdictFailure::OwnerAbsent) && self.tracker_last_read_absent();
                 if !expected && !self.outage.swap(true, Ordering::Relaxed) {
                     tracing::warn!(
-                        target: "web_search",
+                        target: "search",
                         error = %why,
                         "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict"
                     );
@@ -182,7 +182,7 @@ impl CatalogBudgetPeer {
         };
         if self.outage.swap(false, Ordering::Relaxed) {
             tracing::info!(
-                target: "web_search",
+                target: "search",
                 "Spending Tracker recovered; paid web searches are receiving spend verdicts again"
             );
         }
@@ -306,7 +306,7 @@ impl CatalogBudgetPeer {
                     .insert((field, value.to_owned()));
                 if first {
                     tracing::warn!(
-                        target: "web_search",
+                        target: "search",
                         limit = field,
                         %value,
                         "Spending Tracker returned an unrecognized limit; paid web search refused"

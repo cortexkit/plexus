@@ -674,7 +674,7 @@ impl WebSearchService {
             // keeps the engine's own rows as its record and is still returned.
             Ok(response) if response.cached && recorded.is_err() => {
                 tracing::error!(
-                    target: "web_search",
+                    target: "search",
                     caller = %audit.search.caller,
                     connection_id = audit.search.connection_id,
                     "web_search cache hit withheld: its audit row could not be written"
