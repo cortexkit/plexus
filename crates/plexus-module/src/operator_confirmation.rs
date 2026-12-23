@@ -4,6 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
+use subc_control::operator_prompt;
+use subc_protocol::manifest::is_display_safe_char;
 use subc_protocol::session::{OperatorConfirmReply, OperatorConfirmRequest};
 use subc_protocol::{ErrorBody, Frame, FrameType};
 use tokio::sync::mpsc;
@@ -24,30 +26,19 @@ pub(crate) fn should_prompt(state: &crate::ModuleState, repeats_choice: bool) ->
 
 pub(crate) const MAX_SUMMARY_CHARS: usize = 200;
 
-/// Copied from subc-daemon 0.37.0, src/operator_confirm.rs::valid_summary.
-/// Target the deployed daemon's contract, independently of the test daemon version.
+/// The rule of subc-daemon 0.69.1, src/operator_confirm.rs::valid_summary,
+/// which isn't public. The character rule is the one the daemon itself calls.
 pub fn valid_summary(summary: &str) -> bool {
     !summary.is_empty()
         && summary.chars().count() <= MAX_SUMMARY_CHARS
         && summary.trim() == summary
-        && !summary.chars().any(unsafe_summary_char)
-}
-
-fn unsafe_summary_char(c: char) -> bool {
-    c.is_control()
-        || matches!(c,
-            '\u{200b}'..='\u{200f}'
-            | '\u{202a}'..='\u{202e}'
-            | '\u{2028}' | '\u{2029}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{feff}'
-        )
+        && summary.chars().all(is_display_safe_char)
 }
 
 pub(crate) fn label(text: &str, max_chars: usize, fallback: &str) -> String {
     let clean: String = text
         .chars()
-        .map(|c| if unsafe_summary_char(c) { ' ' } else { c })
+        .map(|c| if is_display_safe_char(c) { c } else { ' ' })
         .collect();
     plexus_core::text::bounded_label(&clean, max_chars).unwrap_or_else(|| fallback.into())
 }
@@ -93,6 +84,19 @@ impl Refusal {
             reason: reason.to_string(),
         }
     }
+}
+
+/// Whether a refusal's message is one of the core's finished sentences. The
+/// admin client prints those without the code in front. A sentence this build
+/// doesn't know yet is printed with its code.
+pub fn is_finished_sentence(message: &str) -> bool {
+    [
+        operator_prompt::SETUP_REQUIRED_REFUSAL,
+        operator_prompt::ROOT_USER_REFUSAL,
+        operator_prompt::NO_PRESENCE_REFUSAL,
+        operator_prompt::NOWHERE_TO_ASK_REFUSAL,
+    ]
+    .contains(&message)
 }
 
 /// Whether this request can need confirmation, without consulting mutable state.
@@ -428,7 +432,12 @@ pub(crate) async fn confirm_with_timeout(
             } else {
                 "operator_confirmation_unavailable"
             },
-            reason: format!("{}: {}", error.code, error.message),
+            // The core's sentence tells the person what to do. `detail` itself is
+            // for programs and never goes into the message.
+            reason: operator_prompt::refusal_sentence_in(error.detail.as_ref()).map_or_else(
+                || format!("{}: {}", error.code, error.message),
+                str::to_owned,
+            ),
         }),
         _ => Err(Refusal::unavailable("unreadable Verify it's you refusal")),
     }

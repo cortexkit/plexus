@@ -2174,7 +2174,7 @@ const FIXTURE_MODULE_IDS: [&str; 2] = ["entorhinal", "claustrum"];
 /// Wait until plexus is registered AND serving, and the fixture modules it
 /// calls are registered. Returns plexus's `catalog.list` entry.
 ///
-/// Being listed in `catalog.list` does not mean a module can serve a route yet,
+/// Being listed as running in `catalog.list` does not mean a module can serve a route yet,
 /// for two reasons, both seen failing these tests on Linux under load:
 ///
 /// - Plexus sends HELLO before opening its store, ingesting its catalog and
@@ -2226,7 +2226,12 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
             let response: ClientControlResponse =
                 serde_json::from_slice(&frame.body).expect("catalog response");
             if let ClientControlResponse::CatalogList { modules, .. } = &response {
-                if modules.iter().any(|module| module.module_id == module_id) {
+                // The daemon also lists installed modules that haven't
+                // registered yet, with their lifecycle state.
+                if modules
+                    .iter()
+                    .any(|module| module.module_id == module_id && module.is_running())
+                {
                     if module_id == MODULE_ID {
                         plexus_entry = Some(response);
                     }
@@ -3197,11 +3202,16 @@ async fn registration_channel_admin_confirmation_reaches_daemon_and_fails_closed
     .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("operator_confirmation_unavailable"),
+    // The person reads what to do, without the codes of the refusal.
+    assert_eq!(
+        stderr.lines().last(),
+        Some(format!("{}.", subc_control::operator_prompt::SETUP_REQUIRED_REFUSAL).as_str()),
         "{stderr}"
     );
-    assert!(stderr.contains("operator_presence_unavailable"), "{stderr}");
+    assert!(
+        !stderr.contains("operator_confirmation_unavailable"),
+        "{stderr}"
+    );
     assert!(output.stdout.is_empty(), "no ticket may be returned");
     // A headless daemon's named refusal proves that operator.confirm used the
     // real registration connection, not the harness's permissive TCP proxy.

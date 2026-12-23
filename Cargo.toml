@@ -19,7 +19,7 @@ members = [
 # From crates.io, matching the source subc-daemon uses. Two copies would each
 # carry their own "installed logger" static, so the in-process test daemon would
 # log through a copy no subscriber was ever installed on, and go silent.
-cortexkit-log = "=0.3.7"
+cortexkit-log = "=0.3.9"
 cortexkit-role-budget = "=0.1.9"
 tracing = "0.1"
 # Exact pins, moved together on purpose. A caret on subc-daemon alone resolved
@@ -27,19 +27,21 @@ tracing = "0.1"
 # two copies of each wire crate: a type from one does not match the same type
 # from the other, and the in-process test daemon would speak a different
 # protocol from the module it tests. Keep these pins together so both sides
-# share the same frame and control message types.
-subc-protocol = "=0.40.0"
-subc-os = "=0.1.63"
-subc-transport = "=0.20.0"
-subc-control = "=0.49.0"
-subc-daemon = "=0.59.2"
+# share the same frame and control message types. The bus crates accept a range
+# of client versions, so after a move cargo can leave an older copy in the lock:
+# check `cargo tree -d`, and move that copy with `cargo update --precise`.
+subc-protocol = "=0.40.9"
+subc-os = "=0.1.82"
+subc-transport = "=0.20.1"
+subc-control = "=0.52.11"
+subc-daemon = "=0.69.1"
 subc-jsonc = "=0.1.5"
-subc-client-rs = "=0.49.1"
+subc-client-rs = "=0.52.20"
 
 # Exact pins, moved together. cortexkit-log already depends on the registry
 # cortexkit-store-types; a second copy from anywhere else would be a distinct
 # type to the compiler.
-cortexkit-store = { version = "=0.5.4", features = ["sqlite"] }
+cortexkit-store = { version = "=0.5.7", features = ["sqlite"] }
 cortexkit-store-types = "=0.2.4"
 
 serde = { version = "1", features = ["derive"] }
