@@ -101,7 +101,8 @@ grant for the caller, and are further restricted to a Fonso-stamped Basal
 flow's own Fonso or the audience of a workspace flow without one. Global flows
 without a Fonso and ordinary module callers retain their grant-based reach. `generation`
 is the global `github_repo_binding_generation`, not a generation of the filtered
-view. Basal can cache by it and re-read when it moves. This store-only read writes
+view. It moves when a binding changes and when a bot is enabled or disabled, so
+Basal can cache by it and re-read when it moves. This store-only read writes
 one `github.bindings.list` audit row, makes no GitHub request, charges no read
 budget and needs no role. Tool catalogs require a flat
 input schema, so only `action` is schema-required. Runtime validation still

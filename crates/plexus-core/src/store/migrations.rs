@@ -1766,6 +1766,19 @@ CREATE INDEX connection_tool_changes_newest
     ON connection_tool_changes (principal, connection_id, change_id);
 "#,
     },
+    // Readers keep a bindings list until its generation moves, and the list
+    // names only enabled bots. A bot that is enabled or disabled therefore
+    // changes it, just as a binding does.
+    Migration {
+        version: 98,
+        statements: "
+CREATE TRIGGER github_app_handle_status AFTER UPDATE OF status ON github_app_handle
+WHEN NEW.status <> OLD.status
+BEGIN
+    UPDATE github_repo_binding_generation SET generation = generation + 1 WHERE singleton = 1;
+END;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

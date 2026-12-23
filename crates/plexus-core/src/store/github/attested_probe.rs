@@ -331,4 +331,37 @@ mod tests {
             "an enabled handle must wake the reconciler"
         );
     }
+
+    /// The bindings list leaves out disabled bots, so its generation has to
+    /// move when a bot appears in it or leaves it, and only then.
+    #[test]
+    fn enabling_and_disabling_a_bot_moves_the_generation_of_the_bindings_list() {
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
+        .unwrap();
+        let handle = pending_handle(&store);
+        let mut last = store.github_repo_binding_generation().unwrap();
+        let mut moved = || {
+            let now = store.github_repo_binding_generation().unwrap();
+            now != std::mem::replace(&mut last, now)
+        };
+        let claim = store.claim_attested_probe(&handle, 1, 901).unwrap();
+        assert!(!moved(), "a probe that only starts changes no bot");
+        assert!(store
+            .complete_attested_probe(&handle, claim.unwrap(), 2)
+            .unwrap());
+        assert!(moved(), "the bot is in the list now");
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE github_app_handle SET proven_at=3, status=status",
+                [],
+            )
+        });
+        assert!(!moved(), "a newer proof changes no bot");
+        store.retire_github_agent(&handle.agent_id).unwrap();
+        assert!(moved(), "the bot left the list");
+        store.retire_github_agent(&handle.agent_id).unwrap();
+        assert!(!moved(), "it was disabled before");
+    }
 }
