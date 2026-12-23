@@ -19,6 +19,8 @@ fn isolated_admin(args: &[&str]) -> (Scratch, Command) {
     command
         .args(args)
         .env_clear()
+        // Windows can't open any socket without this variable.
+        .envs(std::env::var_os("SystemRoot").map(|path| ("SystemRoot", path)))
         .env("HOME", scratch.join("home"))
         .env("USERPROFILE", scratch.join("home"))
         .env("XDG_RUNTIME_DIR", scratch.join("run"))

@@ -1856,6 +1856,8 @@ fn isolate_admin_environment<'a>(
     }
     command
         .env_clear()
+        // Windows can't open any socket without this variable.
+        .envs(std::env::var_os("SystemRoot").map(|path| ("SystemRoot", path)))
         .env("HOME", root.join("home"))
         .env("USERPROFILE", root.join("home"))
         .env("TMPDIR", root.join("tmp"))
