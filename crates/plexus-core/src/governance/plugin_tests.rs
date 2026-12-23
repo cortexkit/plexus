@@ -374,8 +374,8 @@ fn plugin_awaiting_recovery_refuses_new_and_already_reserved_calls() {
 }
 
 /// A tool that the service hides is judged like a listed one that changes
-/// data, up to the permissions. Nothing is reserved, asked or sent, and each
-/// attempt has its audit row.
+/// data, up to the permissions. Nothing is reserved, no approval is requested
+/// and nothing is sent, and each attempt has its audit row.
 #[test]
 fn a_hidden_tool_passes_the_same_permissions_and_goes_no_further() {
     let f = Fixture::new();
