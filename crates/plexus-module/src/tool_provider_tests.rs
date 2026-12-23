@@ -664,6 +664,7 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
                 action: "search".into(),
                 advertised: true,
                 learning: AnswerLearning::Off,
+                hidden: None,
             },
         );
         snapshot.guides.insert(
@@ -1133,6 +1134,7 @@ fn catalog_omit_preserves_plugin_selectors_on_head_and_flow() {
                 action: "read".to_owned(),
                 advertised: true,
                 learning: AnswerLearning::Off,
+                hidden: None,
             },
         )]),
         ..PluginSnapshot::default()

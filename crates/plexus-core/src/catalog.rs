@@ -16,6 +16,7 @@ use crate::mcp_route::{
 };
 use crate::rest_api::{RestConnection, RestTransport};
 use crate::storage::catalog_plugins::{LocalServer, LocalServerRecord};
+use crate::storage::service_tool_lists::PersonSignIn;
 use crate::storage::{
     CatalogAction, CatalogActionInput, PlexusStore, ServerObservation, CATALOG_PRINCIPAL,
 };
@@ -426,6 +427,45 @@ impl CatalogReconciler {
         credential_source: &dyn CredentialSource,
         endpoint_override: Option<&str>,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
+        // Taken before the credential is resolved, so the list is never said
+        // to belong to a sign-in that arrived while it was read.
+        let sign_in = self.store.known_sign_in(principal, connection_id)?;
+        self.discover_with_sign_in(
+            principal,
+            connection_id,
+            credential_source,
+            endpoint_override,
+            sign_in.as_ref().map(|sign_in| (sign_in, false)),
+        )
+    }
+
+    /// Read a plugin's tools again because the person signed in anew. `sign_in`
+    /// is that sign-in as the vault lists it.
+    pub fn discover_after_sign_in(
+        &self,
+        connection_id: &str,
+        credential_source: &dyn CredentialSource,
+        sign_in: &PersonSignIn,
+    ) -> Result<Vec<DiscoveredAction>, CatalogError> {
+        self.discover_with_sign_in(
+            crate::storage::catalog_plugins::OWNER,
+            connection_id,
+            credential_source,
+            None,
+            Some((sign_in, true)),
+        )
+    }
+
+    /// `sign_in` is the person's sign-in that the binding stands for, and
+    /// whether it is one that the store hasn't seen yet.
+    fn discover_with_sign_in(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        credential_source: &dyn CredentialSource,
+        endpoint_override: Option<&str>,
+        sign_in: Option<(&PersonSignIn, bool)>,
+    ) -> Result<Vec<DiscoveredAction>, CatalogError> {
         let (manifest, prepared, credential, binding) = self.prepare_connection(
             principal,
             connection_id,
@@ -433,6 +473,22 @@ impl CatalogReconciler {
             endpoint_override,
         )?;
         let outcome = self.refresh_prepared(principal, &prepared, &manifest, &credential);
+        if let (Ok(discovered), Some((sign_in, new)), Some(Tools::FromServer)) =
+            (&outcome, sign_in, manifest.tools)
+        {
+            let read_with = matches!(&binding, Some(ConnectionCredentialBinding::Reference(id))
+                if *id == sign_in.credential_id);
+            if read_with {
+                let listed = discovered.iter().map(|tool| tool.name.clone()).collect();
+                self.store.tool_list_read(
+                    connection_id,
+                    &manifest.transport.url,
+                    sign_in,
+                    new,
+                    &listed,
+                )?;
+            }
+        }
         if matches!(
             &outcome,
             Err(CatalogError::Transport(McpRemoteError::AuthRejected))

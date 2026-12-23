@@ -1,24 +1,32 @@
-//! A service refuses a plugin's call because the sign-in lacks a permission.
+//! A plugin's call needs more access than the sign-in has.
 //!
-//! The refused call returns at once and tells the Fonso what is missing. The
+//! Either the service refuses it and names the permissions, or the service
+//! leaves the tool out of its list. In the second case our own list says what
+//! the person has to choose, and the call never leaves this program.
+//!
+//! The call returns at once and tells the Fonso what is missing. The
 //! person gets one card per connection, whose button opens the service's
 //! sign-in. A task of its own files, changes and closes that card and tells the
 //! Fonsos how it ended, all from the store's rows, so nothing is lost when this
 //! program or one of the others restarts. The vault says when the person has
-//! signed in and what the service granted then.
+//! signed in and what the service granted then; for a tool the service's own
+//! list says it, which is read again after each such sign-in.
 //!
 //! Nothing of this is sent to a program that doesn't declare that it can take
 //! it: without such an Approvals nobody is asked, and notices wait for an
 //! Agent Coordination that knows them.
 
 use super::*;
+use crate::catalog_consumer::activation;
+use crate::plugin_unlisted_tools::{unlisted_tools, UnlistedTool};
 use plexus_core::consent_card::sign_in::{card_accepts, listed_scopes, SignInCardState};
 use plexus_core::consent_card::{ConsentCards, ElicitationCallError};
 use plexus_core::scope_challenge::ScopeChallenge;
 use plexus_core::storage::access_requests::{
-    AccessAnswer, AccessAsk, AccessNotice, AccessRequest, PluginSignIn,
+    lacking, AccessAnswer, AccessAsk, AccessNotice, AccessRequest, PluginSignIn, WantedTool,
 };
 use plexus_core::storage::catalog_plugins::OWNER;
+use plexus_core::storage::service_tool_lists::PersonSignIn;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::time::Duration;
@@ -113,17 +121,87 @@ pub(crate) fn refused(
         ));
         return refusal;
     }
-    let answer =
-        ask(state, tool, agent, &sign_in, row, challenge, &missing).unwrap_or_else(|error| {
+    let need = Need {
+        missing: &missing,
+        challenged: challenge.names(),
+        wanted: None,
+    };
+    let answer = listed_title(state, tool)
+        .and_then(|title| ask(state, tool, agent, &sign_in, row, &need, &title))
+        .unwrap_or_else(|error| {
             log_store_failure(&error);
             AccessAnswer::Unavailable
         });
-    let names = listed_scopes(&missing, "");
+    let transmission = refusal["result"]["transmission"].take();
+    needs_more_access(state, tool, service, &missing, answer, transmission)
+}
+
+/// The answer to a call to a tool that the service leaves out of its list, and
+/// the start of the card for it. `None` when the service lists the tool by now.
+pub(crate) fn not_listed(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+    unlisted: &UnlistedTool,
+    agent: Option<&str>,
+) -> Option<Value> {
+    let sign_in = match state.store().plugin_sign_in(&tool.connection) {
+        Ok(Some(sign_in)) => sign_in,
+        Ok(None) => return Some(denial_response(&plexus_core::Denial::PluginToolUnavailable)),
+        Err(error) => {
+            log_store_failure(&error);
+            return Some(denial_response(&plexus_core::Denial::StoreFailure));
+        }
+    };
+    let row = sign_in
+        .credential_id
+        .as_deref()
+        .and_then(|id| read_sign_in(state, id));
+    let wanted = WantedTool {
+        words: unlisted.missing_words(),
+        scopes: unlisted.scopes.iter().cloned().collect(),
+    };
+    let need = Need {
+        missing: &BTreeSet::new(),
+        challenged: &wanted.scopes,
+        wanted: Some((&unlisted.name, &wanted)),
+    };
+    // Only our own words reach the card: the service may have listed this tool
+    // before, and its title is still stored.
+    let title = plexus_core::governance::name_in_words(&unlisted.name);
+    let answer = ask(state, tool, agent, &sign_in, row, &need, &title).unwrap_or_else(|error| {
+        log_store_failure(&error);
+        AccessAnswer::Unavailable
+    });
+    if answer == AccessAnswer::Listed {
+        return None;
+    }
+    let names = lacking(&BTreeSet::new(), [&wanted]);
+    let transmission = json!("not_sent");
+    Some(needs_more_access(
+        state,
+        tool,
+        &sign_in.service,
+        &names,
+        answer,
+        transmission,
+    ))
+}
+
+/// The reply that names what is missing and says whether the person was asked.
+fn needs_more_access(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+    service: &str,
+    missing: &BTreeSet<String>,
+    answer: AccessAnswer,
+    transmission: Value,
+) -> Value {
+    let names = listed_scopes(missing, "");
     let card = match answer {
         AccessAnswer::Asked => "filed",
         AccessAnswer::Declined => "declined",
         AccessAnswer::Off => "off",
-        AccessAnswer::Unavailable => "unavailable",
+        AccessAnswer::Unavailable | AccessAnswer::Listed => "unavailable",
     };
     let rest = match answer {
         AccessAnswer::Asked if tells_fonsos(state) => {
@@ -138,16 +216,16 @@ pub(crate) fn refused(
         AccessAnswer::Off => {
             "The person doesn't want to be asked for more access there. Don't repeat the call; go on without it.".to_owned()
         }
-        AccessAnswer::Unavailable => {
+        AccessAnswer::Unavailable | AccessAnswer::Listed => {
             format!("Nobody was asked. The person can add it at {service}; don't repeat the call before that.")
         }
     };
     json!({"error": {
         "code": NEEDS_MORE_ACCESS,
         "message": format!("{service} needs more access for this: {names}. {rest}"),
-        "transmission": refusal["result"]["transmission"],
+        "transmission": transmission,
         "retryable": false,
-        "detail": {"connection_id": connection_id, "scopes": missing, "card": card},
+        "detail": {"connection_id": tool.connection, "scopes": missing, "card": card},
     }})
 }
 
@@ -159,14 +237,40 @@ fn tells_fonsos(state: &ModuleState) -> bool {
     cards(state).is_some_and(ConsentCards::takes_access_notices)
 }
 
+/// What one call needs, in the terms of [`AccessAsk`].
+struct Need<'a> {
+    missing: &'a BTreeSet<String>,
+    challenged: &'a BTreeSet<String>,
+    wanted: Option<(&'a str, &'a WantedTool)>,
+}
+
+/// A listed tool's title, as the card quotes it.
+fn listed_title(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+) -> Result<String, cortexkit_store::StoreError> {
+    let action = state
+        .store()
+        .catalog_action(OWNER, &tool.connection, &tool.action)?;
+    Ok(action.map_or_else(
+        || tool.action.clone(),
+        |mut action| {
+            // A reviewed tool without a title of its own is listed under its
+            // bare name; the card reads better with ordinary words.
+            action.title = action.title.filter(|title| *title != tool.action);
+            plexus_core::governance::action_label(&action, &tool.action).into_owned()
+        },
+    ))
+}
+
 fn ask(
     state: &ModuleState,
     tool: &tool_provider::PluginTool,
     agent: Option<&str>,
     sign_in: &PluginSignIn,
     row: Option<SignInRow>,
-    challenge: &ScopeChallenge,
-    missing: &BTreeSet<String>,
+    need: &Need<'_>,
+    title: &str,
 ) -> Result<AccessAnswer, cortexkit_store::StoreError> {
     // Without the vault's row nobody could tell later whether the person signed
     // in again, so no card starts from such a call; the next one can.
@@ -180,28 +284,18 @@ fn ask(
     let Some(grant_instance) = store.catalog_plugin_grant_instance(agent, &sign_in.package)? else {
         return Ok(AccessAnswer::Unavailable);
     };
-    let title = store
-        .catalog_action(OWNER, &tool.connection, &tool.action)?
-        .map_or_else(
-            || tool.action.clone(),
-            |mut action| {
-                // A reviewed tool without a title of its own is listed under
-                // its bare name; the card reads better with ordinary words.
-                action.title = action.title.filter(|title| *title != tool.action);
-                plexus_core::governance::action_label(&action, &tool.action).into_owned()
-            },
-        );
     store.ask_for_access(
         &AccessAsk {
             connection_id: &tool.connection,
             credential_id,
             resource: &row.resource,
             signed_in_at_ms: row.signed_in_at_ms,
-            missing,
-            challenged: challenge.names(),
+            missing: need.missing,
+            challenged: need.challenged,
+            wanted: need.wanted,
             agent_id: agent,
             grant_instance: &grant_instance,
-            tool: &title,
+            tool: title,
         },
         cards(state).is_some_and(ConsentCards::supports_sign_in),
         plexus_core::storage::now_ms(),
@@ -245,9 +339,42 @@ pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
         }
         Ok(())
     });
-    if let Err(error) = looked {
+    if let Err(error) = looked.and_then(|()| read_lists_after_sign_ins(state, listing)) {
         log_store_failure(&error);
     }
+}
+
+/// Read a plugin's tool list again when the person signed in anew: only the
+/// list says which tools the service shows now. The first sign-in seen at a
+/// connection needs it only where our list names tools that may be hidden.
+fn read_lists_after_sign_ins(
+    state: &ModuleState,
+    listing: &Value,
+) -> Result<(), cortexkit_store::StoreError> {
+    for plugin in state.store().listed_plugins()? {
+        let Some(row) = sign_in_row(listing, &plugin.credential_id)
+            .filter(|row| row.general_mcp && !row.retired)
+        else {
+            continue;
+        };
+        let sign_in = PersonSignIn {
+            credential_id: plugin.credential_id,
+            signed_in_at_ms: row.signed_in_at_ms,
+        };
+        if plugin.known.as_ref() == Some(&sign_in) {
+            continue;
+        }
+        let read = plugin.known.is_some() || !unlisted_tools(&plugin.address).is_empty();
+        // The sign-in is kept only after the list was tried, so that a restart
+        // in between tries it again. After a failure the next ordinary reading
+        // of the list, within a minute, says what the card waits for.
+        if !read || !activation::discover_after_sign_in(state, &plugin.connection_id, &sign_in) {
+            state
+                .store()
+                .sign_in_without_list(&plugin.connection_id, &sign_in)?;
+        }
+    }
+    Ok(())
 }
 
 struct Retry {

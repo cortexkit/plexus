@@ -255,6 +255,8 @@ pub mod access_requests;
 mod connections_overview;
 #[path = "store/queued_store.rs"]
 mod queued_store;
+#[path = "store/service_tool_lists.rs"]
+pub mod service_tool_lists;
 pub use connections_overview::{connection_display_name, ConnectionsOverview, OverviewChanges};
 
 #[path = "store/relay.rs"]

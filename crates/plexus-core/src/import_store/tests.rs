@@ -1340,6 +1340,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "access_request_askers"
             | "access_asks_off"
             | "access_declines"
+            | "access_sign_ins"
             | "access_card_closings"
             | "access_notices"
             | "target_rules"

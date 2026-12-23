@@ -2,6 +2,8 @@
 //!
 //! A connection has at most one open request. It holds what the card says and
 //! who asked, so a restart can change or close the card and tell the Fonsos.
+//! A request is about permissions that the service refused a call for, about
+//! tools that the service leaves out of its list, or about both.
 //! Everything still owed to another program after a request ends (closing the
 //! card, telling a Fonso) is a row of its own until it is done. A database
 //! trigger adds the closing row when a request with a card is deleted, so that
@@ -13,7 +15,7 @@ use crate::credentials::ConnectionCredentialBinding;
 use crate::scope_challenge::within_bounds;
 use cortexkit_store::StoreError;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How long "Not now" keeps the same permissions from being asked for again.
 pub const DECLINED_FOR_MS: i64 = 24 * 60 * 60 * 1000;
@@ -24,6 +26,29 @@ pub const MCP_SIGN_IN_PREFIX: &str = "oauth:mcp:";
 
 type Names = BTreeSet<String>;
 
+/// A tool that the service lists only after the person allowed more there.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WantedTool {
+    /// What the person has to choose on the service's sign-in page. It comes
+    /// from our own reviewed list, never from the service.
+    pub words: String,
+    /// The permissions that the new sign-in asks for.
+    pub scopes: Names,
+}
+
+type Wanted = BTreeMap<String, WantedTool>;
+
+/// What a request, a Fonso's refusal and its notice name as not there yet:
+/// permissions by their names, tools by the page's words for them. Tools that
+/// need the same choice make one entry.
+pub fn lacking<'a>(
+    missing: &Names,
+    wanted: impl IntoIterator<Item = &'a WantedTool>,
+) -> BTreeSet<String> {
+    let words = wanted.into_iter().map(|tool| tool.words.clone());
+    missing.iter().cloned().chain(words).collect()
+}
+
 /// What a plugin's connection signs in with now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSignIn {
@@ -33,7 +58,8 @@ pub struct PluginSignIn {
     pub credential_id: Option<String>,
 }
 
-/// One refused call, as far as the person has to know about it.
+/// One call that needs more access, as far as the person has to know about it:
+/// the service refused it for `missing`, or doesn't list the `wanted` tool.
 #[derive(Debug, Clone)]
 pub struct AccessAsk<'a> {
     pub connection_id: &'a str,
@@ -43,8 +69,11 @@ pub struct AccessAsk<'a> {
     /// When the person's present sign-in was saved, if the vault knows it.
     pub signed_in_at_ms: Option<i64>,
     pub missing: &'a Names,
-    /// Everything the service named, which a new sign-in has to ask for.
+    /// Everything a new sign-in has to ask for. For a refused call that is all
+    /// the service named.
     pub challenged: &'a Names,
+    /// The tool's name at the service.
+    pub wanted: Option<(&'a str, &'a WantedTool)>,
     pub agent_id: &'a str,
     pub grant_instance: &'a str,
     pub tool: &'a str,
@@ -60,6 +89,8 @@ pub enum AccessAnswer {
     Off,
     /// No card can be shown.
     Unavailable,
+    /// The service lists the wanted tool by now, so there is nothing to ask.
+    Listed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,7 +98,7 @@ pub struct AccessAsker {
     pub agent_id: String,
     pub grant_instance: String,
     pub tool: String,
-    /// What this Fonso was refused for.
+    /// What this Fonso was refused for, as [`lacking`] names it.
     pub permissions: Names,
 }
 
@@ -83,6 +114,13 @@ pub struct AccessRequest {
     /// The person has signed in since the request began, and `missing` still
     /// wasn't granted.
     pub signed_in_without: bool,
+    /// The tools that the service doesn't list yet, by name.
+    pub wanted: BTreeMap<String, WantedTool>,
+    /// The person's sign-in that `wanted` was last compared with.
+    pub wanted_signed_in_at_ms: Option<i64>,
+    /// The service's tool list was read after a newer sign-in, and `wanted`
+    /// still wasn't in it.
+    pub listed_without: bool,
     pub card_id: Option<String>,
     /// Counts changes to what the card says; `sent_revision` is what the card
     /// said when Approvals last confirmed it, zero before that.
@@ -93,6 +131,12 @@ pub struct AccessRequest {
     pub service: String,
     /// The sign-in the connection uses now, if it has one.
     pub bound_credential_id: Option<String>,
+}
+
+impl AccessRequest {
+    pub fn lacking(&self) -> BTreeSet<String> {
+        lacking(&self.missing, self.wanted.values())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,12 +184,12 @@ pub(super) fn facts_on_conn(
     // A request whose card isn't filed yet has nothing the person can open.
     let needs_access = conn
         .query_row(
-            "SELECT missing, card_id, created_at_ms FROM access_requests
+            "SELECT missing, card_id, created_at_ms, wanted FROM access_requests
              WHERE principal=?1 AND connection_id=?2 AND card_id IS NOT NULL",
             (OWNER, connection_id),
             |row| {
                 Ok(NeedsAccess {
-                    scopes: names(row.get(0)?)?,
+                    scopes: lacking(&names(row.get(0)?)?, wanted(row.get(3)?)?.values()),
                     card_id: row.get(1)?,
                     asked_at_ms: row.get(2)?,
                 })
@@ -162,11 +206,15 @@ fn names(json: String) -> rusqlite::Result<Names> {
     parse_json_column(&json)
 }
 
-fn json(names: &Names) -> String {
-    serde_json::to_string(names).expect("a list of names is JSON")
+fn wanted(json: String) -> rusqlite::Result<Wanted> {
+    parse_json_column(&json)
 }
 
-fn asks_on_conn(conn: &Connection, connection_id: &str) -> rusqlite::Result<bool> {
+fn json(value: &impl serde::Serialize) -> String {
+    serde_json::to_string(value).expect("names are JSON")
+}
+
+pub(super) fn asks_on_conn(conn: &Connection, connection_id: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM access_asks_off WHERE principal=?1 AND connection_id=?2)",
         (OWNER, connection_id),
@@ -243,7 +291,8 @@ fn requests_on_conn(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec
     let mut requests: Vec<AccessRequest> = conn
         .prepare(
             "SELECT connection_id, request_id, credential_id, resource, signed_in_at_ms, missing,
-                challenged, signed_in_without, card_id, revision, sent_revision
+                challenged, signed_in_without, card_id, revision, sent_revision,
+                wanted, wanted_signed_in_at_ms, listed_without
              FROM access_requests WHERE principal=?1 AND (?2 IS NULL OR ?2 IN (connection_id, request_id))
              ORDER BY connection_id",
         )?
@@ -257,6 +306,9 @@ fn requests_on_conn(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec
                 missing: names(row.get(5)?)?,
                 challenged: names(row.get(6)?)?,
                 signed_in_without: row.get(7)?,
+                wanted: wanted(row.get(11)?)?,
+                wanted_signed_in_at_ms: row.get(12)?,
+                listed_without: row.get(13)?,
                 card_id: row.get(8)?,
                 revision: row.get(9)?,
                 sent_revision: row.get(10)?,
@@ -383,8 +435,8 @@ impl PlexusStore {
             .with_read(|conn| sign_in_on_conn(conn, connection_id))
     }
 
-    /// Record a refused call: open a request, extend the open one, or say why
-    /// nobody is asked. `can_file` says whether Approvals can show the card.
+    /// Record a call that needs more access: open a request, extend the open
+    /// one, or say why nobody is asked. `can_file` says whether Approvals can show the card.
     pub fn ask_for_access(
         &self,
         ask: &AccessAsk<'_>,
@@ -392,24 +444,21 @@ impl PlexusStore {
         now: i64,
     ) -> Result<AccessAnswer, StoreError> {
         self.inner.with_overview_write(|conn| {
+            if let Some((tool, _)) = ask.wanted {
+                if names_taken_on_conn(conn, ask.connection_id)?.contains(tool) {
+                    return Ok(AccessAnswer::Listed);
+                }
+            }
             if !asks_on_conn(conn, ask.connection_id)? {
                 return Ok(AccessAnswer::Off);
             }
             let open = request_on_conn(conn, ask.connection_id)?;
-            if !open.as_ref().is_some_and(|open| ask.missing.is_subset(&open.missing)) {
-                conn.execute(
-                    "DELETE FROM access_declines WHERE declined_at_ms<=?1",
-                    [now - DECLINED_FOR_MS],
-                )?;
-                let declined: Names = conn
-                    .prepare(
-                        "SELECT scope FROM access_declines WHERE principal=?1 AND connection_id=?2",
-                    )?
-                    .query_map((OWNER, ask.connection_id), |row| row.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-                if ask.missing.is_subset(&declined) {
-                    return Ok(AccessAnswer::Declined);
-                }
+            let on_card = open.as_ref().is_some_and(|open| {
+                ask.missing.is_subset(&open.missing)
+                    && ask.wanted.is_none_or(|(tool, _)| open.wanted.contains_key(tool))
+            });
+            if !on_card && declined_on_conn(conn, ask, now)? {
+                return Ok(AccessAnswer::Declined);
             }
             if !can_file && open.as_ref().is_none_or(|open| open.card_id.is_none())
                 || sign_in_on_conn(conn, ask.connection_id)?.is_none()
@@ -422,12 +471,14 @@ impl PlexusStore {
                     let request_id = new_id("access");
                     conn.execute(
                         "INSERT INTO access_requests(principal, connection_id, request_id, credential_id,
-                             resource, signed_in_at_ms, missing, challenged, created_at_ms)
-                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+                             resource, signed_in_at_ms, missing, challenged, created_at_ms, wanted,
+                             wanted_signed_in_at_ms)
+                         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?6)",
                         params![OWNER, ask.connection_id, request_id, ask.credential_id, ask.resource,
-                            ask.signed_in_at_ms, json(ask.missing), json(ask.challenged), now],
+                            ask.signed_in_at_ms, json(ask.missing), json(ask.challenged), now,
+                            json(&wanted_by(ask))],
                     )?;
-                    put_asker_on_conn(conn, &request_id, ask, ask.missing)?;
+                    put_asker_on_conn(conn, &request_id, ask, &refused_for(ask))?;
                 }
             }
             Ok(AccessAnswer::Asked)
@@ -459,9 +510,15 @@ impl PlexusStore {
     ) -> Result<(), StoreError> {
         self.inner.with_overview_write(|conn| {
             let kept = conn.execute(
-                "UPDATE access_requests SET card_id=?2, sent_revision=?3, sent_missing=?4
-                 WHERE request_id=?1",
-                params![sent.request_id, card_id, sent.revision, json(&sent.missing)],
+                "UPDATE access_requests SET card_id=?2, sent_revision=?3, sent_missing=?4,
+                     sent_wanted=?5 WHERE request_id=?1",
+                params![
+                    sent.request_id,
+                    card_id,
+                    sent.revision,
+                    json(&sent.missing),
+                    json(&sent.wanted.keys().collect::<Vec<_>>())
+                ],
             )?;
             if kept == 0 {
                 close_on_conn(conn, card_id, &sent.connection_id, None, now)?;
@@ -485,8 +542,8 @@ impl PlexusStore {
         })
     }
 
-    /// The person answered the card. "Not now" counts for the permissions that
-    /// the card named, not for one that was still on its way to it.
+    /// The person answered the card. "Not now" counts for the permissions and
+    /// tools that the card named, not for one that was still on its way to it.
     pub fn access_declined(
         &self,
         request_id: &str,
@@ -501,19 +558,16 @@ impl PlexusStore {
                 stop_asking_on_conn(conn, &request.connection_id, CardEnd::Settled, now)?;
                 return Ok(());
             }
-            let shown = names(conn.query_row(
-                "SELECT sent_missing FROM access_requests WHERE request_id=?1",
-                [request_id],
-                |row| row.get(0),
-            )?)?;
-            for scope in &shown {
-                conn.execute(
-                    "INSERT INTO access_declines(principal, connection_id, scope, declined_at_ms)
-                     VALUES (?1,?2,?3,?4)
-                     ON CONFLICT DO UPDATE SET declined_at_ms=excluded.declined_at_ms",
-                    params![OWNER, request.connection_id, scope, now],
-                )?;
-            }
+            conn.execute(
+                "INSERT INTO access_declines(principal, connection_id, kind, name, declined_at_ms)
+                 SELECT r.principal, r.connection_id, 'permission', shown.value, ?2
+                     FROM access_requests r, json_each(r.sent_missing) shown WHERE r.request_id=?1
+                 UNION ALL
+                 SELECT r.principal, r.connection_id, 'tool', shown.value, ?2
+                     FROM access_requests r, json_each(r.sent_wanted) shown WHERE r.request_id=?1
+                 ON CONFLICT DO UPDATE SET declined_at_ms=excluded.declined_at_ms",
+                (request_id, now),
+            )?;
             notify_on_conn(conn, &request, false, now)?;
             end_on_conn(conn, &request, CardEnd::Settled, now)
         })
@@ -521,8 +575,9 @@ impl PlexusStore {
 
     /// The person signed in again and the service granted `scopes`. The request
     /// ends when nothing it asked for is missing any more. A sign-in whose
-    /// permissions nobody knows ends it as well: the next refusal says better
-    /// what is missing.
+    /// permissions nobody knows counts as if it had them: the next refusal says
+    /// better what is missing. Whether a wanted tool is there now is said by
+    /// the service's tool list alone, which is read later.
     pub fn access_signed_in(
         &self,
         request_id: &str,
@@ -543,14 +598,21 @@ impl PlexusStore {
             let missing: Names = scopes
                 .map(|scopes| request.missing.difference(scopes).cloned().collect())
                 .unwrap_or_default();
-            if missing.is_empty() {
+            let without = !missing.is_empty();
+            if !without && request.wanted.is_empty() {
                 notify_on_conn(conn, &request, true, now)?;
                 return end_on_conn(conn, &request, CardEnd::Added, now);
             }
             conn.execute(
-                "UPDATE access_requests SET signed_in_at_ms=?2, missing=?3, signed_in_without=1,
-                     revision=revision+1 WHERE request_id=?1",
-                params![request_id, signed_in_at_ms, json(&missing)],
+                "UPDATE access_requests SET signed_in_at_ms=?2, missing=?3, signed_in_without=?4,
+                     revision=revision+?5 WHERE request_id=?1",
+                params![
+                    request_id,
+                    signed_in_at_ms,
+                    json(&missing),
+                    without,
+                    without || missing != request.missing
+                ],
             )?;
             Ok(())
         })
@@ -658,6 +720,97 @@ impl PlexusStore {
     }
 }
 
+/// The names that no hidden tool may use at this connection: what the service
+/// lists, held back by us or not, and what the person switched off.
+pub(super) fn names_taken_on_conn(
+    conn: &Connection,
+    connection_id: &str,
+) -> rusqlite::Result<Names> {
+    conn.prepare(
+        "SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2
+             AND tool_annotations_hash IS NOT NULL AND status<>'disabled'
+         UNION SELECT action FROM connection_tool_choices
+             WHERE principal=?1 AND connection_id=?2 AND off=1",
+    )?
+    .query_map((OWNER, connection_id), |row| row.get(0))?
+    .collect()
+}
+
+/// Whether the person said "Not now" to everything this call needs less than a
+/// day ago.
+fn declined_on_conn(conn: &Connection, ask: &AccessAsk<'_>, now: i64) -> rusqlite::Result<bool> {
+    conn.execute(
+        "DELETE FROM access_declines WHERE declined_at_ms<=?1",
+        [now - DECLINED_FOR_MS],
+    )?;
+    let declined = |kind: &str| -> rusqlite::Result<Names> {
+        conn.prepare(
+            "SELECT name FROM access_declines WHERE principal=?1 AND connection_id=?2 AND kind=?3",
+        )?
+        .query_map((OWNER, ask.connection_id, kind), |row| row.get(0))?
+        .collect()
+    };
+    Ok(ask.missing.is_subset(&declined("permission")?)
+        && match ask.wanted {
+            Some((tool, _)) => declined("tool")?.contains(tool),
+            None => true,
+        })
+}
+
+/// The service's tool list was read completely with the person's sign-in of
+/// `signed_in_at_ms` at `credential_id`, and has `listed`. A tool that is in it
+/// is there, whenever the person signed in. That one is not there is said on
+/// the card only after a sign-in that is newer than the one the request began
+/// with: before that nobody had a chance to tick it.
+pub(super) fn tools_listed_on_conn(
+    conn: &Connection,
+    connection_id: &str,
+    credential_id: &str,
+    signed_in_at_ms: Option<i64>,
+    listed: &Names,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let Some(request) = request_on_conn(conn, connection_id)? else {
+        return Ok(());
+    };
+    if request.wanted.is_empty() || request.credential_id != credential_id {
+        return Ok(());
+    }
+    let mut wanted = request.wanted.clone();
+    wanted.retain(|tool, _| !listed.contains(tool));
+    if wanted.is_empty() && request.missing.is_empty() {
+        notify_on_conn(conn, &request, true, now)?;
+        return end_on_conn(conn, &request, CardEnd::Added, now);
+    }
+    let newer = signed_in_at_ms > request.wanted_signed_in_at_ms;
+    let without = !wanted.is_empty() && (newer || request.listed_without);
+    if !newer && wanted == request.wanted {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE access_requests SET wanted=?2, wanted_signed_in_at_ms=?3, listed_without=?4,
+             revision=revision+1 WHERE request_id=?1",
+        params![
+            request.request_id,
+            json(&wanted),
+            signed_in_at_ms.max(request.wanted_signed_in_at_ms),
+            without
+        ],
+    )?;
+    Ok(())
+}
+
+fn wanted_by(ask: &AccessAsk<'_>) -> Wanted {
+    let wanted = ask.wanted.into_iter();
+    wanted
+        .map(|(tool, wanted)| (tool.to_owned(), wanted.clone()))
+        .collect()
+}
+
+fn refused_for(ask: &AccessAsk<'_>) -> Names {
+    lacking(ask.missing, ask.wanted.map(|(_, wanted)| wanted))
+}
+
 fn put_asker_on_conn(
     conn: &Connection,
     request_id: &str,
@@ -680,8 +833,8 @@ fn put_asker_on_conn(
     Ok(())
 }
 
-/// Add one refused call to the open request. The card changes only when a
-/// permission, a Fonso or the tool it wants is new.
+/// Add one call to the open request. The card changes only when a permission, a
+/// tool or a Fonso is new.
 fn extend_on_conn(
     conn: &Connection,
     open: AccessRequest,
@@ -692,8 +845,8 @@ fn extend_on_conn(
         .iter()
         .find(|asker| asker.agent_id == ask.agent_id);
     let refused_for = asker.map_or_else(
-        || ask.missing.clone(),
-        |asker| &asker.permissions | ask.missing,
+        || refused_for(ask),
+        |asker| &asker.permissions | &refused_for(ask),
     );
     put_asker_on_conn(conn, &open.request_id, ask, &refused_for)?;
     if open.credential_id != ask.credential_id {
@@ -701,38 +854,53 @@ fn extend_on_conn(
         // one lacked says nothing any more.
         conn.execute(
             "UPDATE access_requests SET credential_id=?2, resource=?3, signed_in_at_ms=?4, missing=?5,
-                 challenged=?6, signed_in_without=0, revision=revision+1 WHERE request_id=?1",
+                 challenged=?6, signed_in_without=0, wanted=?7, wanted_signed_in_at_ms=?4,
+                 listed_without=0, revision=revision+1 WHERE request_id=?1",
             params![open.request_id, ask.credential_id, ask.resource, ask.signed_in_at_ms,
-                json(ask.missing), json(ask.challenged)],
+                json(ask.missing), json(ask.challenged), json(&wanted_by(ask))],
         )?;
         return Ok(());
     }
     let mut missing = &open.missing | ask.missing;
+    let mut wanted = open.wanted.clone();
+    wanted.extend(wanted_by(ask));
     let mut challenged = &open.challenged | ask.challenged;
     if !within_bounds(&challenged) {
-        // The vault adds what the sign-in already has, so the missing ones are
-        // enough. Without room even for those, the newest refusal counts.
-        challenged = missing.clone();
+        // The vault adds what the sign-in already has, so what is missing is
+        // enough. Without room even for that, the newest call counts.
+        let for_tools = wanted.values().flat_map(|tool| &tool.scopes);
+        challenged = missing.iter().chain(for_tools).cloned().collect();
     }
     if !within_bounds(&challenged) {
         missing = ask.missing.clone();
+        wanted = wanted_by(ask);
         challenged = ask.challenged.clone();
     }
     let same = missing == open.missing
+        && wanted == open.wanted
         && challenged == open.challenged
         && asker.is_some_and(|asker| asker.tool == ask.tool);
     if !same {
+        // The first permission or the first tool starts its own comparison
+        // with the sign-in it was asked for at.
+        let first =
+            |empty: bool, known: Option<i64>| if empty { ask.signed_in_at_ms } else { known };
         conn.execute(
-            // The person's last sign-in was about the permissions the card
-            // named then, so a new one starts with the ordinary text.
+            // The person's last sign-in was about what the card named then, so
+            // something new starts with the ordinary text.
             "UPDATE access_requests SET missing=?2, challenged=?3, revision=revision+1,
-                 signed_in_without=signed_in_without AND ?4
+                 signed_in_without=signed_in_without AND ?4, signed_in_at_ms=?5,
+                 wanted=?6, listed_without=listed_without AND ?7, wanted_signed_in_at_ms=?8
              WHERE request_id=?1",
             params![
                 open.request_id,
                 json(&missing),
                 json(&challenged),
-                missing == open.missing
+                missing == open.missing,
+                first(open.missing.is_empty(), open.signed_in_at_ms),
+                json(&wanted),
+                wanted == open.wanted,
+                first(open.wanted.is_empty(), open.wanted_signed_in_at_ms),
             ],
         )?;
     }

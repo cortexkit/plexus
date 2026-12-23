@@ -1829,9 +1829,10 @@ ALTER TABLE github_manifest_binding ADD COLUMN refusal_code TEXT;
 ",
     },
     // A service can refuse a plugin's call because the sign-in lacks a
-    // permission. The person gets one card per connection for it; these tables
-    // hold what it says, who asked, the person's answers, and what is still to
-    // be said to Approvals and the Fonsos once a request has ended.
+    // permission, or leave a tool out of its list for that reason. The person
+    // gets one card per connection for it; these tables hold what it says, who
+    // asked, the person's answers, and what is still to be said to Approvals
+    // and the Fonsos once a request has ended.
     Migration {
         version: 102,
         statements: "
@@ -1845,10 +1846,17 @@ CREATE TABLE access_requests (
     missing TEXT NOT NULL,
     challenged TEXT NOT NULL,
     signed_in_without INTEGER NOT NULL DEFAULT 0 CHECK(signed_in_without IN (0, 1)),
+    -- The tools that the service doesn't list yet, by name. A tool list says
+    -- whether they are there, the vault's listing says it for permissions, and
+    -- the two come at different times. So each has a sign-in time of its own.
+    wanted TEXT NOT NULL DEFAULT '{}',
+    wanted_signed_in_at_ms INTEGER,
+    listed_without INTEGER NOT NULL DEFAULT 0 CHECK(listed_without IN (0, 1)),
     card_id TEXT,
     revision INTEGER NOT NULL DEFAULT 1,
     sent_revision INTEGER NOT NULL DEFAULT 0,
     sent_missing TEXT NOT NULL DEFAULT '[]',
+    sent_wanted TEXT NOT NULL DEFAULT '[]',
     created_at_ms INTEGER NOT NULL,
     PRIMARY KEY (principal, connection_id),
     FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
@@ -1870,9 +1878,21 @@ CREATE TABLE access_asks_off (
 CREATE TABLE access_declines (
     principal TEXT NOT NULL,
     connection_id TEXT NOT NULL,
-    scope TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('permission', 'tool')),
+    name TEXT NOT NULL,
     declined_at_ms INTEGER NOT NULL,
-    PRIMARY KEY (principal, connection_id, scope),
+    PRIMARY KEY (principal, connection_id, kind, name),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
+);
+-- The person's newest sign-in that a plugin's connection was seen with, and
+-- the server address whose tool list was read completely with it.
+CREATE TABLE access_sign_ins (
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    credential_id TEXT NOT NULL,
+    signed_in_at_ms INTEGER,
+    listed_address TEXT,
+    PRIMARY KEY (principal, connection_id),
     FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
 );
 -- No foreign key: the card still has to be closed after its connection is gone.

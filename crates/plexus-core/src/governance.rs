@@ -189,6 +189,9 @@ pub struct AuthorizationRequest {
     /// card collects the consent the answer needs. Every stricter gate decides
     /// as it would without this.
     service_asked: bool,
+    /// The service leaves this plugin tool out of its list. The call is judged
+    /// up to the permissions and goes no further.
+    unlisted_tool: bool,
 }
 
 /// Authority claimed by an interactive call an agent or operator made.
@@ -348,6 +351,7 @@ impl AuthorizationRequest {
             federated_search_use: None,
             federated_answer: None,
             service_asked: false,
+            unlisted_tool: false,
         }
     }
 
@@ -2323,6 +2327,15 @@ where
         self.authorize_inner(request, true).map(|_| ())
     }
 
+    /// Check a call to a plugin tool that the service leaves out of its list
+    /// because the sign-in is too narrow. The Fonso's and the module's
+    /// permission are judged as for a listed tool that changes data. Nothing is
+    /// reserved or sent, and either outcome leaves its audit row.
+    pub fn check_unlisted_tool(&self, mut request: AuthorizationRequest) -> Result<(), Denial> {
+        request.unlisted_tool = true;
+        self.authorize_inner(request, true).map(|_| ())
+    }
+
     pub fn revalidate_and_dispatch(&self, reservation: &Reservation) -> DispatchOutcome {
         self.dispatch_reserved(reservation, None, None, None)
     }
@@ -3452,16 +3465,19 @@ pub fn action_label<'a>(action: &'a CatalogAction, fallback: &'a str) -> Cow<'a,
     if let Some(title) = crate::text::short_title(action.title.as_deref()) {
         return Cow::Borrowed(title);
     }
-    let fallback = fallback.replace(['_', '.'], " ");
-    let mut chars = fallback.chars();
-    Cow::Owned(
-        chars
-            .next()
-            .into_iter()
-            .flat_map(char::to_uppercase)
-            .chain(chars)
-            .collect(),
-    )
+    Cow::Owned(name_in_words(fallback))
+}
+
+/// An action's name as words: `create_alert_rule` is "Create alert rule".
+pub fn name_in_words(name: &str) -> String {
+    let words = name.replace(['_', '.'], " ");
+    let mut chars = words.chars();
+    chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(chars)
+        .collect()
 }
 
 fn connection_fingerprint(connection_id: &str) -> String {

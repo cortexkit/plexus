@@ -1,6 +1,7 @@
 use super::*;
 use crate::storage::catalog_plugins::{AddedMcpManifest, InstallPicks, McpAuth};
 use crate::storage::plexus_store_descriptor;
+use crate::storage::service_tool_lists::PersonSignIn;
 use crate::test_scratch::{open_store, Scratch};
 
 const ID: &str = "plugin-added__cloudflare";
@@ -49,6 +50,7 @@ fn ask(store: &PlexusStore, agent: &str, missing: &[&str], now: i64) -> AccessAn
                 signed_in_at_ms: Some(10),
                 missing: &missing,
                 challenged: &challenged,
+                wanted: None,
                 agent_id: agent,
                 grant_instance: "instance",
                 tool: "Execute",
@@ -57,6 +59,45 @@ fn ask(store: &PlexusStore, agent: &str, missing: &[&str], now: i64) -> AccessAn
             now,
         )
         .unwrap()
+}
+
+/// A call to a tool that the service doesn't list. Its words and permission
+/// are made from its name.
+fn want(store: &PlexusStore, agent: &str, tool: &str, now: i64) -> AccessAnswer {
+    let wanted = WantedTool {
+        words: format!("Choice {tool}"),
+        scopes: set(&[&format!("{tool}:use")]),
+    };
+    store
+        .ask_for_access(
+            &AccessAsk {
+                connection_id: ID,
+                credential_id: SIGN_IN,
+                resource: RESOURCE,
+                signed_in_at_ms: Some(10),
+                missing: &Names::new(),
+                challenged: &wanted.scopes,
+                wanted: Some((tool, &wanted)),
+                agent_id: agent,
+                grant_instance: "instance",
+                tool,
+            },
+            true,
+            now,
+        )
+        .unwrap()
+}
+
+/// The service's complete list, read with the sign-in of this time.
+fn listed(store: &PlexusStore, at: i64, tools: &[&str]) -> Option<AccessRequest> {
+    let sign_in = PersonSignIn {
+        credential_id: SIGN_IN.into(),
+        signed_in_at_ms: Some(at),
+    };
+    store
+        .tool_list_read(ID, RESOURCE, &sign_in, true, &set(tools))
+        .unwrap();
+    open(store)
 }
 
 fn open(store: &PlexusStore) -> Option<AccessRequest> {
@@ -236,6 +277,86 @@ fn a_new_sign_in_ends_the_request_only_with_everything_in_it() {
     assert_ne!(open(&store).unwrap().request_id, request.request_id);
 }
 
+/// The list decides about wanted tools and the grant about permissions, each
+/// at its own time. "Not ticked" needs a sign-in after the request began.
+#[test]
+fn a_wanted_tool_is_there_when_the_list_has_it() {
+    let (_scratch, store) = store("access-wanted");
+    assert_eq!(want(&store, "ada", "a", 1), AccessAnswer::Asked);
+    assert_eq!(want(&store, "bob", "b", 1), AccessAnswer::Asked);
+    ask(&store, "bob", &["p"], 1);
+    let request = file(&store, "el_1");
+    assert_eq!(request.lacking(), set(&["Choice a", "Choice b", "p"]));
+    assert_eq!(
+        request.challenged,
+        set(&["a:use", "account:read", "b:use", "p"])
+    );
+    // The list was read again, and nobody signed in.
+    assert_eq!(listed(&store, 10, &["other"]), Some(request.clone()));
+
+    // A grant says nothing about the tools, whatever it holds.
+    let granted = set(&["p", "a:use", "b:use"]);
+    store
+        .access_signed_in(&request.request_id, 11, Some(&granted), 2)
+        .unwrap();
+    let request = open(&store).unwrap();
+    assert_eq!(request.lacking(), set(&["Choice a", "Choice b"]));
+    assert!(!request.signed_in_without && !request.listed_without);
+
+    let request = listed(&store, 11, &["a"]).unwrap();
+    assert_eq!(request.lacking(), set(&["Choice b"]));
+    assert!(request.listed_without);
+    // The same list once more, and one read with the older sign-in.
+    assert_eq!(listed(&store, 11, &["a"]), Some(request.clone()));
+    assert_eq!(listed(&store, 9, &["a"]), Some(request));
+    // The service's own list wins, also without another sign-in.
+    assert_eq!(listed(&store, 11, &["a", "b"]), None);
+    assert_eq!(
+        closings(&store),
+        [("el_1".into(), Some("access_added".into()))]
+    );
+    assert_eq!(
+        notices(&store),
+        [
+            ("ada".into(), true, set(&["Choice a"])),
+            ("bob".into(), true, set(&["Choice b", "p"]))
+        ]
+    );
+}
+
+#[test]
+fn not_now_counts_for_the_tools_that_the_card_named() {
+    let (_scratch, store) = store("access-wanted-not-now");
+    want(&store, "ada", "a", 1);
+    let request = file(&store, "el_1");
+    want(&store, "bob", "b", 2);
+    store
+        .access_declined(&request.request_id, false, 100)
+        .unwrap();
+    let almost = 100 + DAY - 1;
+    assert_eq!(want(&store, "bob", "a", almost), AccessAnswer::Declined);
+    // A permission with a tool's name is something else.
+    assert_eq!(ask(&store, "bob", &["a"], almost), AccessAnswer::Asked);
+    assert_eq!(want(&store, "bob", "b", almost), AccessAnswer::Asked);
+    assert_eq!(want(&store, "ada", "a", 100 + DAY), AccessAnswer::Asked);
+}
+
+/// Another account's list says nothing about the request.
+#[test]
+fn only_a_list_of_the_same_account_decides() {
+    let (_scratch, store) = store("access-wanted-account");
+    want(&store, "ada", "a", 1);
+    let request = open(&store);
+    let other = PersonSignIn {
+        credential_id: "oauth:mcp:work".into(),
+        signed_in_at_ms: Some(20),
+    };
+    store
+        .tool_list_read(ID, RESOURCE, &other, true, &set(&["a"]))
+        .unwrap();
+    assert_eq!(open(&store), request);
+}
+
 #[test]
 fn an_answer_that_came_before_the_closing_counts() {
     let (_scratch, store) = store("access-race");
@@ -293,6 +414,7 @@ fn another_account_starts_the_comparison_anew() {
         signed_in_at_ms: None,
         missing: &missing,
         challenged: &challenged,
+        wanted: None,
         agent_id: "ada",
         grant_instance: "instance",
         tool: "Execute",
@@ -319,6 +441,7 @@ fn nothing_is_stored_while_no_card_can_be_shown() {
         signed_in_at_ms: None,
         missing: &missing,
         challenged: &missing,
+        wanted: None,
         agent_id: "ada",
         grant_instance: "instance",
         tool: "Execute",
@@ -402,11 +525,16 @@ fn migration_102_starts_empty_and_an_import_keeps_the_open_request() {
 
     let (source, store) = store("access-import-source");
     ask(&store, "ada", &["a"], 1);
+    want(&store, "ada", "tool", 1);
+    listed(&store, 11, &["other"]);
     let request = file(&store, "el_1");
+    assert!(request.listed_without);
     drop(store);
     let target = Scratch::directory("access-import-target");
     let target = target.path().join("store.db");
     crate::import_store::import_store(source.path(), &target).unwrap();
     let imported = open_store(&plexus_store_descriptor(target.to_str().unwrap())).unwrap();
     assert_eq!(open(&imported), Some(request));
+    let known = imported.known_sign_in(OWNER, ID).unwrap().unwrap();
+    assert_eq!(known.signed_in_at_ms, Some(11));
 }

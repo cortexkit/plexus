@@ -1,8 +1,8 @@
 # More access at a plugin's service (v1)
 
 Recorded from Service Connections' real handlers: a call to a plugin's tool is
-refused by a stand-in service over real HTTP, and everything after that is what
-the other programs get. The stand-in for Approvals applies the rules of its
+refused by a stand-in service over real HTTP, or the stand-in leaves the tool
+out of its list, and everything after that is what the other programs get. The stand-in for Approvals applies the rules of its
 recorded samples (`../consent-sign-in-v1`, tag `consent-sign-in-v1` at commit
 `7b2da66d` of the public `cortexkit/cingulate`), and the vault's rows are its
 recorded ones (`../mcp-more-access-v1`).
@@ -23,6 +23,23 @@ recorded ones (`../mcp-more-access-v1`).
 | `card-signed-in-without.json` | The change after a sign-in without the permission | Approvals |
 | `card-extended.json` | The change when another Fonso needs one more | Approvals |
 | `card-closed-access-added.json`, `card-closed.json` | The closing with and without a reason | Approvals |
+
+The same for a tool that the service leaves out of its list, here Sentry's
+`update_issue`. The four cards of `a_hidden_tool_brings_the_card_until_the_service_lists_it`
+are sent in the order of this table, for one and the same open card:
+
+| File | What it is | For |
+|---|---|---|
+| `catalog-hidden-tool.json` | Two rows of a code program's `tool.catalog`: a hidden tool and a listed one | Automations, Fonsos |
+| `refusal-hidden-tool.json` | The reply to a call to it: the person was asked. `scopes` has the words of the service's sign-in page | Fonsos |
+| `refusal-hidden-tool-off.json` | The same from a program with an older list after "Don't ask again" | Fonsos |
+| `overview-hidden-tool.json` | `connections.overview` with these words in `needs_access` | Apps |
+| `card-hidden-tool-filed.json` | 1. The first filing | Approvals |
+| `card-hidden-tool-not-ticked.json` | 2. The change after a sign-in without the choice | Approvals |
+| `card-hidden-tool-extended.json` | 3. The change when another Fonso needs a tool behind another choice | Approvals |
+| `card-hidden-tool-one-left.json` | 4. The change after a sign-in with only one of the two choices | Approvals |
+| `card-hidden-tool-and-permission.json` | A first filing for a hidden tool and a permission that the service refused another call for | Approvals |
+| `event-hidden-tool-added.json` | `plugin_access_changed` with these words in `permissions` | Agent Coordination |
 
 Replies to calls are `tool-result/v1` bodies; `structuredContent` is the error a
 code program gets. Fixed values replace what each run draws anew: `request_id`,

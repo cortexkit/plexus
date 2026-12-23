@@ -23,6 +23,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
 
+/// The tools that a service leaves out of its list.
+#[path = "more_access_hidden_tests.rs"]
+mod hidden;
+
 const PACKAGE: &str = "@cortexkit/plugin-cloudflare";
 const CONNECTION: &str = "plugin-cortexkit__cloudflare";
 const SIGN_IN: &str = "oauth:mcp:mcp.example.test";
@@ -333,9 +337,16 @@ impl ElicitationRoute for Approvals {
     }
 }
 
-/// Cloudflare's part: which permissions its sign-in has, and which a tool needs.
+/// The service's part: which permissions its sign-in has, and which a tool
+/// needs. One that hides tools also has a list, which changes with the sign-in.
 #[derive(Default)]
 struct Service {
+    listed: BTreeSet<String>,
+    /// Refuse the next readings of the list.
+    list_fails: bool,
+    list_reads: usize,
+    /// The names of the tools that were really called.
+    called: Vec<String>,
     granted: BTreeSet<String>,
     needs: BTreeMap<String, BTreeSet<String>>,
     /// Refuse in the tool's result instead of with a status.
@@ -345,15 +356,34 @@ struct Service {
 }
 
 impl Service {
-    fn reply(&self, rpc: &Value) -> (u16, String, Value) {
+    fn reply(&mut self, rpc: &Value) -> (u16, String, Value) {
         let result = |result: Value| json!({"jsonrpc":"2.0","id":rpc["id"],"result":result});
         let text = |text: &str| json!([{"type":"text","text":text}]);
         match rpc["method"].as_str().unwrap() {
             "server/discover" => (400, String::new(), json!({})),
             "initialize" => (200, String::new(), result(json!({}))),
             "notifications/initialized" => (202, String::new(), json!({})),
+            "tools/list" => {
+                self.list_reads += 1;
+                if self.list_fails {
+                    return (
+                        500,
+                        String::new(),
+                        json!({"error":"private vendor wording"}),
+                    );
+                }
+                let tools: Vec<_> = self.listed.iter().map(|name| json!({
+                    "name": name, "description": "private vendor wording",
+                    "inputSchema": {"type":"object","properties":{}},
+                    "annotations": {"readOnlyHint": name.starts_with("search") || name.starts_with("get")},
+                })).collect();
+                (200, String::new(), result(json!({"tools":tools})))
+            }
             "tools/call" => {
-                let needs = &self.needs[rpc["params"]["name"].as_str().unwrap()];
+                let name = rpc["params"]["name"].as_str().unwrap();
+                self.called.push(name.to_owned());
+                let nothing = BTreeSet::new();
+                let needs = self.needs.get(name).unwrap_or(&nothing);
                 if needs.is_subset(&self.granted) && !self.role {
                     return (200, String::new(), result(json!({"content":text("done")})));
                 }
@@ -384,6 +414,7 @@ impl Service {
 }
 
 struct Rig {
+    connection: &'static str,
     _scratch: Scratch,
     path: String,
     endpoint: String,
@@ -509,6 +540,7 @@ impl Rig {
         let path = scratch.to_str().unwrap().to_owned();
         let state = module(&path, &endpoint, &approvals, &vault);
         let rig = Self {
+            connection: CONNECTION,
             _scratch: scratch,
             path,
             endpoint,
@@ -569,7 +601,7 @@ impl Rig {
         self.state = module(&self.path, &self.endpoint, &self.approvals, &self.vault);
         self.follow = Follow::default();
         // As at a real start, before the vault's first listing.
-        let connection = vec![CONNECTION.to_owned()];
+        let connection = vec![self.connection.to_owned()];
         crate::catalog_consumer::activation::refresh_tools(&self.state, connection, false);
         self.list();
     }
@@ -590,23 +622,15 @@ impl Rig {
     }
 
     async fn call(&self, agent: &str, tool: &str) -> Value {
-        let run = ScopeStamp::new(
-            principal("prefrontal"),
-            "fixture-scope",
-            1,
-            ScopeKind::Ephemeral,
-        )
-        .with_owner_authorized(true)
-        .with_attributes(
-            ScopeAttributes::new()
-                .with_agent_id(Some(agent.into()))
-                .with_delegates(false)
-                .with_run_id(Some("fixture-run".into())),
-        );
-        self.call_on(run, CallMode::Codemode, tool).await
+        self.call_on(run_of(agent), CallMode::Codemode, tool).await
     }
 
     async fn call_on(&self, scope: ScopeStamp, mode: CallMode, tool: &str) -> Value {
+        let request = json!({"name":tool,"arguments":{}});
+        self.request_on(scope, mode, &request).await
+    }
+
+    async fn request_on(&self, scope: ScopeStamp, mode: CallMode, request: &Value) -> Value {
         let routes = Arc::new(RouteBindings::new());
         let bind = bind_route(
             &self.state,
@@ -617,7 +641,7 @@ impl Rig {
         )
         .await;
         assert_eq!(bind.header.ty, FrameType::Response, "{:?}", bind.body);
-        call_request(&self.state, &routes, &json!({"name":tool,"arguments":{}})).await
+        call_request(&self.state, &routes, request).await
     }
 
     /// The `card` value of a refused call.
@@ -639,6 +663,34 @@ impl Rig {
         let overview = self.state.store().connections_overview(1, false).unwrap();
         serde_json::to_value(overview).unwrap()["connections"][0].clone()
     }
+}
+
+/// A code program that this Fonso started.
+fn run_of(agent: &str) -> ScopeStamp {
+    ScopeStamp::new(
+        principal("prefrontal"),
+        "fixture-scope",
+        1,
+        ScopeKind::Ephemeral,
+    )
+    .with_owner_authorized(true)
+    .with_attributes(
+        ScopeAttributes::new()
+            .with_agent_id(Some(agent.into()))
+            .with_delegates(false)
+            .with_run_id(Some("fixture-run".into())),
+    )
+}
+
+/// A flow that acts as this Fonso.
+fn flow_of(agent: &str) -> ScopeStamp {
+    ScopeStamp::new(principal("basal"), "digest", 1, ScopeKind::Head)
+        .with_owner_authorized(true)
+        .with_attributes(
+            ScopeAttributes::new()
+                .with_agent_id(Some(agent.into()))
+                .with_flow_id(Some("digest".into())),
+        )
 }
 
 fn principal(module_id: &str) -> Principal {
@@ -1114,14 +1166,7 @@ async fn who_is_not_asked_reads_why() {
     let mut rig = Rig::new("more_access_added");
     rig.needs("execute", &["workers:write"]);
     rig.service.lock().unwrap().in_result = true;
-    let flow = ScopeStamp::new(principal("basal"), "digest", 1, ScopeKind::Head)
-        .with_owner_authorized(true)
-        .with_attributes(
-            ScopeAttributes::new()
-                .with_agent_id(Some(PLEX.into()))
-                .with_flow_id(Some("digest".into())),
-        );
-    let refusal = rig.call_on(flow, CallMode::Flow, EXECUTE).await;
+    let refusal = rig.call_on(flow_of(PLEX), CallMode::Flow, EXECUTE).await;
     let error = &refusal["structuredContent"];
     assert_eq!(error["code"], "needs_more_access", "{refusal}");
     assert_eq!(error["detail"]["card"], "unavailable");
