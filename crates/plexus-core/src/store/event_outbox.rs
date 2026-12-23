@@ -873,6 +873,18 @@ impl PlexusStore {
         })
     }
 
+    /// How often a watched owner/name turned out to be another repository.
+    pub(crate) fn repository_identity_changes(&self) -> Result<i64, StoreError> {
+        self.inner.with_read(|conn| {
+            Ok(conn
+                .query_row(OUTBOX_COUNTER_VALUE, ["repository_identity_changed"], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .unwrap_or(0))
+        })
+    }
+
     /// Count other events sharing the key of an outbox event from an active watch.
     pub fn outbox_overlapping_key_rows(&self) -> Result<i64, StoreError> {
         self.inner

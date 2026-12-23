@@ -446,6 +446,44 @@ fn hourly_throttle_runs_on_scheduler_pass_and_defers_unanswered() {
 }
 
 #[test]
+fn a_replaced_repository_is_watched_again_on_the_next_pass() {
+    let (store, engine, _) = fixture();
+    bind(&store, "owner/repo");
+    let registry = Arc::new(Registry::empty());
+    registry.own("owner", "repo");
+    let scheduler = crate::scheduler::Scheduler::new(engine, 604_800_000)
+        .with_repository_registry(registry.clone());
+    let active = || {
+        store
+            .list_subscriptions("direct", None, None)
+            .unwrap()
+            .iter()
+            .filter(|row| row.status == "active")
+            .count()
+    };
+    let now = crate::now_ms();
+    scheduler.run_pass(&[], now);
+    assert_eq!(active(), 2);
+    store
+        .record_repo_id_resolution("owner/repo", Some(101), now)
+        .unwrap();
+    store
+        .record_repo_id_resolution("owner/repo", Some(202), now)
+        .unwrap();
+    assert_eq!(active(), 0);
+
+    scheduler.run_pass(&[], now + 1_000);
+    assert_eq!(active(), 2);
+
+    // One replacement starts one pass; after it the hour counts again.
+    registry.calls.lock().unwrap().clear();
+    scheduler.run_pass(&[], now + 2_000);
+    assert_eq!(*registry.calls.lock().unwrap(), vec![]);
+    scheduler.run_pass(&[], now + 1_000 + RECONCILE_INTERVAL_MS);
+    assert!(!registry.calls.lock().unwrap().is_empty());
+}
+
+#[test]
 fn stop_at_first_unanswered_defers_remaining_and_enumeration() {
     let (store, _, _) = fixture();
     watch(&store, "owner", "a");

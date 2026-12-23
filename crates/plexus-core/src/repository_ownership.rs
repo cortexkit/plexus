@@ -125,22 +125,29 @@ pub struct OwnershipReport {
 }
 
 /// Records when the last reconciliation started, so the once-a-second scheduler
-/// tick runs it at most once per `RECONCILE_INTERVAL_MS` (one hour). A pass that
-/// stops because entorhinal did not answer is not retried on the next tick; the
+/// tick runs it once per `RECONCILE_INTERVAL_MS` (one hour), and right after
+/// another repository took over a watched name. That change suspends the name's
+/// watches, and only this pass creates the ones for the new repository; until
+/// then, everything that happens in it goes unnoticed. A pass that stops because
+/// the project registry did not answer is not retried on the next tick; the
 /// remainder waits for the next interval, which starts after the repository
 /// that went unanswered (see [`OwnershipResume`]).
 #[derive(Default)]
-pub struct OwnershipThrottle(Mutex<Option<i64>>);
+pub struct OwnershipThrottle(Mutex<Option<(i64, i64)>>);
 impl OwnershipThrottle {
-    pub fn due(&self, now_ms: i64) -> bool {
+    /// `replaced` is how often a repository was replaced so far
+    /// (`PlexusStore::repository_identity_changes`).
+    pub fn due(&self, now_ms: i64, replaced: i64) -> bool {
         let mut last = self
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if last.is_some_and(|last| now_ms.saturating_sub(last) < RECONCILE_INTERVAL_MS) {
+        if last.is_some_and(|(at, seen)| {
+            replaced <= seen && now_ms.saturating_sub(at) < RECONCILE_INTERVAL_MS
+        }) {
             return false;
         }
-        *last = Some(now_ms);
+        *last = Some((now_ms, replaced));
         true
     }
 }

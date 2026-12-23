@@ -676,7 +676,9 @@ where
         let deadline = budget_now() + self.pass_budget;
         if self.may_run(PassTask::RepositoryOwnership) {
             if let Some(registry) = &self.repository_registry {
-                if self.ownership_throttle.due(now_ms) {
+                // Without the count, the hourly pass still catches up.
+                let replaced = self.store.repository_identity_changes().unwrap_or(0);
+                if self.ownership_throttle.due(now_ms, replaced) {
                     crate::repository_ownership::run_and_report(
                         &self.store,
                         registry.as_ref(),
