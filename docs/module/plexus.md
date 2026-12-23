@@ -27,7 +27,7 @@ Most of it works without any steps once it is installed.
 
 Service Connections works the same way on macOS, Linux and Windows. The differences are how its files are protected (see Security) and which release targets are published for your system.
 
-Each downloadable program ZIP includes `THIRD-PARTY-NOTICES.md`. The separate catalog ZIP contains only the reviewed service manifests.
+Each downloadable program ZIP includes `THIRD-PARTY-NOTICES.md`. The separate catalog ZIP contains the reviewed service manifests and Plexus's license.
 
 - Connected service types: REST APIs and remote MCP servers, each described by a reviewed catalog file.
 - Plugin tools: turn on a plugin for a Fonso to make its tools available in that Fonso's code programs, without editing a tool plan. That Fonso's automations can also use the plugin's read-only tools; anything that changes data, or asks for approval, stays out of automations. Plugin tools are not direct tools. Turning a plugin on does not approve any call that needs its own approval.

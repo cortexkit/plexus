@@ -51,10 +51,10 @@ is compiled into a shipped binary.
 
 ### Copies from Prefrontal, cortexkit-cloud and cortexkit-account
 
-Prefrontal is distributed under the Sustainable Use License, and
-cortexkit-cloud and cortexkit-account have no published license. All three are
-owned by Ufuk Altinok, who
-permits publishing the copies listed here under this repository's MIT License.
+Prefrontal and cortexkit-account are licensed under the MIT License, with the
+same notice and text as this repository's [LICENSE](LICENSE). cortexkit-cloud
+has no published license. All three are owned by Ufuk Altinok, who permits
+publishing the copies listed here under this repository's MIT License.
 The copies are:
 
 - From Prefrontal (https://github.com/cortexkit/prefrontal):

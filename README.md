@@ -127,7 +127,7 @@ at the root. The workflow checks both against the release dependency graph
 before notarization, checksums or upload, including in rehearsals. On macOS,
 it signs the executables with Developer ID before packaging and notarizes the
 checked ZIPs. The separate catalog ZIP contains only reviewed manifests from
-the same commit and is byte-identical across targets. Each ZIP has its own
+the same commit and Plexus's license, and is byte-identical across targets. Each ZIP has its own
 SHA-256 checksum file. The workflow verifies files downloaded from a draft
 release before publishing it.
 
