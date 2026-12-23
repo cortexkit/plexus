@@ -807,6 +807,89 @@ async fn discovery_failure_keeps_connection_inert_then_next_notice_completes_it(
     assert!(reconciler.retries.is_empty());
 }
 
+/// A list without records, made with read permission on these categories.
+pub(super) fn empty_list(categories: Value) -> Value {
+    let grants: Vec<_> = categories
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|category| json!({"operation":"read","selector":category,"selector_kind":"category"}))
+        .collect();
+    json!({"result":{"credentials":[],"grants":grants.len(),"grant_tuples":grants,"view":"view"}})
+}
+
+/// What the vault can answer before the service has attested this module's
+/// declared permissions, or while only another category is permitted.
+pub(super) fn answers_without_search_permission() -> [Value; 3] {
+    let mut other = empty_list(json!(["connector"]));
+    other["result"]["credentials"] = json!([{
+        "id":"oauth:linear","provider":"linear","type":"oauth","state":"active",
+        "categories":["connector"],
+        "incarnation":"00000000000000000000000000000009","record_version":1
+    }]);
+    [
+        json!({"result":{"error":{"class":"permanent","code":"not_found"}}}),
+        empty_list(json!([])),
+        other,
+    ]
+}
+
+struct AnsweringVault(Value);
+
+impl CkcredRoutePeer for AnsweringVault {
+    fn call(&self, _method: &str, _params: Value) -> Result<Value, CkcredRouteError> {
+        Ok(self.0.clone())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_list_with_the_search_permission_can_revoke_a_connection() {
+    let state = fixture(true);
+    let mut reconciler = Reconciler::default();
+    reconciler.reconcile(&state, &only("exa"), 0, true).unwrap();
+    let live = || {
+        let row = state.store().auto_search_connections(OWNER).unwrap();
+        assert_eq!(row.len(), 1);
+        (
+            connections(state.store(), "exa_rest")[0].status.clone(),
+            row[0].revoked_at_ms,
+        )
+    };
+    assert_eq!(live(), ("active".into(), None));
+    for answer in answers_without_search_permission() {
+        // At a start, and at any later time.
+        for mut reconciler in [Reconciler::default(), std::mem::take(&mut reconciler)] {
+            reconciler.list_and_reconcile(&state, &AnsweringVault(answer.clone()), 1, true);
+            assert_eq!(live(), ("active".into(), None), "{answer}");
+        }
+    }
+    reconciler.list_and_reconcile(
+        &state,
+        &AnsweringVault(empty_list(json!(["web-search"]))),
+        2,
+        true,
+    );
+    let (status, revoked) = live();
+    assert_eq!(status, "revoked");
+    assert!(revoked.is_some());
+}
+
+#[test]
+fn a_closed_watch_reopens_quickly_and_a_vault_that_stays_away_is_asked_once_a_minute() {
+    let mut delay = None;
+    let mut seconds = Vec::new();
+    for _ in 0..8 {
+        let next = next_reconnect_delay(delay, Duration::from_secs(2));
+        seconds.push(next.as_secs());
+        delay = Some(next);
+    }
+    assert_eq!(seconds, [1, 2, 4, 8, 16, 32, 60, 60]);
+    assert_eq!(
+        next_reconnect_delay(delay, Duration::from_secs(60)),
+        Duration::from_secs(1)
+    );
+}
+
 /// Refuses the scoped list until `allowed`.
 struct RefusingVault {
     allowed: std::sync::atomic::AtomicBool,
@@ -1132,7 +1215,7 @@ async fn without_a_role_search_keys_still_connect_and_revoke() {
     assert!(!unheld.runtime.watch_github.held());
     let mut reconciler = Reconciler::default();
     reconciler
-        .reconcile(&unheld, &json!({"result":{"credentials":[]}}), 1, true)
+        .reconcile(&unheld, &empty_list(json!(["web-search"])), 1, true)
         .unwrap();
     reconciler
         .reconcile(&unheld, &only("kimi-for-coding"), 2, true)

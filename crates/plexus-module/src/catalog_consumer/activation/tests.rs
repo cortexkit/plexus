@@ -1034,6 +1034,110 @@ async fn connector_list_without_category_read_authority_never_binds() {
     assert_binding(&state, "auth_required", None, Some(id));
 }
 
+/// Answers each list from `answers`, then keeps giving the last one.
+struct ChangingVault {
+    answers: std::sync::Mutex<Vec<Value>>,
+}
+
+impl ChangingVault {
+    fn new(answers: Vec<Value>) -> Arc<Self> {
+        Arc::new(Self {
+            answers: std::sync::Mutex::new(answers),
+        })
+    }
+
+    fn set(&self, answer: Value) {
+        *self.answers.lock().unwrap() = vec![answer];
+    }
+}
+
+impl plexus_core::credentials::CkcredRoutePeer for ChangingVault {
+    fn call(&self, _: &str, _: Value) -> Result<Value, plexus_core::credentials::CkcredRouteError> {
+        let mut answers = self.answers.lock().unwrap();
+        Ok(if answers.len() > 1 {
+            answers.remove(0)
+        } else {
+            answers[0].clone()
+        })
+    }
+}
+
+fn without_permission() -> Value {
+    json!({"result":{"credentials":[],"grants":0,"grant_tuples":[],"view":"view"}})
+}
+
+fn refused() -> Value {
+    json!({"result":{"error":{"class":"permanent","code":"not_found"}}})
+}
+
+#[tokio::test]
+async fn a_missing_connector_permission_is_believed_only_half_a_minute_after_the_start() {
+    let id = "oauth:linear";
+    let granted = vault(vec![oauth(id, "active")]).0;
+    let (_scratch, mut state) = credential_fixture(AuthMode::Oauth).await;
+    let peer = ChangingVault::new(vec![granted.clone()]);
+    state.runtime.vault_peer = Some(peer.clone());
+    let start = tokio::time::Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
+    vault::Reconcile::default().apply(&state, start);
+    assert_binding(&state, "active", Some(id), Some(id));
+
+    let mut reconcile = vault::Reconcile::starting_at(start);
+    peer.set(without_permission());
+    for (now, next) in [(0, 1), (1, 3), (3, 7), (7, 15), (15, 31), (30, 31)] {
+        reconcile.apply(&state, after(now));
+        assert_eq!(reconcile.next_check(), Some(after(next)), "after {now} s");
+        assert_binding(&state, "active", Some(id), Some(id));
+    }
+    reconcile.apply(&state, after(31));
+    assert_eq!(reconcile.next_check(), None);
+    assert_binding(&state, "auth_required", None, Some(id));
+
+    // The permission shows up at one of the checks.
+    peer.set(granted);
+    vault::Reconcile::default().apply(&state, start);
+    let mut reconcile = vault::Reconcile::starting_at(start);
+    peer.set(refused());
+    reconcile.apply(&state, start);
+    assert_eq!(reconcile.next_check(), Some(after(1)));
+    peer.set(vault(vec![oauth(id, "active")]).0);
+    reconcile.apply(&state, after(1));
+    assert_eq!(reconcile.next_check(), None);
+    assert_binding(&state, "active", Some(id), Some(id));
+}
+
+/// No vault notice, no install notice and no reachable Entorhinal: the
+/// background task asks again by itself.
+#[tokio::test(start_paused = true)]
+async fn plugins_find_their_sign_in_after_a_refused_first_list() {
+    let id = "oauth:linear";
+    let (scratch, mut state) = credential_fixture(AuthMode::Oauth).await;
+    state.runtime.vault_peer = Some(ChangingVault::new(vec![
+        refused(),
+        without_permission(),
+        vault(vec![oauth(id, "active")]).0,
+    ]));
+    state.runtime.catalog_consumer_connection_file = Some(scratch.join("no-connection-file"));
+    let state = Arc::new(state);
+    let started = tokio::time::Instant::now();
+    let (_running, stop) = mpsc::channel(1);
+    let task = spawn(Arc::clone(&state), stop);
+    while state
+        .store()
+        .connection_credential_reference(OWNER, ID)
+        .unwrap()
+        .is_none()
+    {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "never asked again"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_binding(&state, "active", Some(id), Some(id));
+    task.abort();
+}
+
 struct AckRefusalPeer<'a> {
     signed: &'a Signed,
     generation: Value,
