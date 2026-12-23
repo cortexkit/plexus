@@ -286,7 +286,12 @@ async fn github_watch_asks_again_within_seconds_when_its_key_is_missing_at_the_s
     let pending = Pending::for_github_watch(credentials.clone(), None).await;
     credential_read(&mut reads, OPERATOR_GITHUB).await;
     credentials.unlock_vault();
+    let refused = Instant::now();
     credential_read(&mut reads, OPERATOR_GITHUB).await;
+    assert!(
+        refused.elapsed() < CHECK_CANDIDATE / 2,
+        "asked again only at the regular check"
+    );
     let rig = pending.open().await;
     assert_eq!(rig.role.health_status()["candidate"], true);
     rig.finish().await;
