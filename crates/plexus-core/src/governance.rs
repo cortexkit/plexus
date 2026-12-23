@@ -356,8 +356,8 @@ impl AuthorizationRequest {
     /// confirmation, or when this already is that second attempt.
     ///
     /// The second attempt has its own request id, because audit rows of one
-    /// attempt share an id. The id is built from the first one, so the rows of
-    /// both attempts can be matched.
+    /// attempt share an id. The id is built from the first one, so the row that
+    /// files the card can be matched with the attempt the service questioned.
     fn after_service_asks(&self) -> Option<Self> {
         let can_ask = !self.service_asked
             && self.has_consent_scope()

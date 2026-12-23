@@ -220,8 +220,9 @@ approval Service Connections can't give for this call, and nothing was done.
 The vendor's message and form are never relayed. The dispatch audit row adds
 `vendor_approval:answered` or `vendor_approval:refused` with the consent basis,
 or `vendor_approval:needs_consent` when only the person's consent was missing.
-The rows of the second attempt carry the first one's request id behind a
-`confirm_` prefix.
+The second attempt's authorization row carries the first one's request id
+behind a `confirm_` prefix and names the held request, like any held call; the
+approved dispatch is found through that held request.
 
 ## Supported controls and descriptive metadata
 

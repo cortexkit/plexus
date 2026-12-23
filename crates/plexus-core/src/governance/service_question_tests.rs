@@ -211,8 +211,8 @@ fn an_allowed_read_gets_one_card_and_then_one_answer() {
     assert_eq!(filed[0]["prompt"], PROMPT);
     assert_eq!(filed[0]["facts"].as_array().unwrap().len(), 2);
 
-    // The first attempt was allowed, was not sent, and says why. The second
-    // one carries its id, so the two can be read together.
+    // The first attempt was allowed, was not sent, and says why. The row that
+    // files the card carries its id, so the two can be read together.
     let rows: Vec<(String, String, Option<String>, String)> =
         rig.engine.store().sql_for_test(|conn| {
             conn.prepare(

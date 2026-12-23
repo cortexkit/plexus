@@ -163,8 +163,8 @@ fn rig(choice: &'static str, replies: Vec<Value>) -> Rig {
             reconciliation: None,
         })
         .unwrap();
-    // An agent's call needs its own grant beside the module's, for the head
-    // that calls directly and for the module that carries flows.
+    // An agent's call needs a grant for the agent beside the calling module's,
+    // both for a direct call and for one that Automations makes in a flow.
     let db = rusqlite::Connection::open(scratch.path()).unwrap();
     for principal in ["direct", "reserved:basal"] {
         for agent in [None, Some(AGENT)] {
@@ -263,17 +263,11 @@ impl Rig {
 
     /// The outcomes of the calls that reached the transport, in order.
     fn dispatched(&self) -> Vec<(Option<String>, String)> {
-        let mut rows: Vec<_> = self
-            .store
+        self.store
             .list_audit("direct")
             .unwrap()
             .into_iter()
             .filter(|row| row.gate.as_deref() == Some("dispatch"))
-            .collect();
-        // The first attempt's row names the bare request id, and the second
-        // one repeats it behind a prefix.
-        rows.sort_by_key(|row| row.request_id.as_ref().map(String::len));
-        rows.into_iter()
             .map(|row| {
                 let summary = row.args_redaction_summary.unwrap();
                 let (_, event) = summary.split_once("vendor_approval:").unwrap();
