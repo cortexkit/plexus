@@ -102,7 +102,7 @@ pub(crate) fn data_directory(descriptor: &StorageDescriptor) -> Option<PathBuf> 
 
 pub(crate) fn write_best_effort(data_directory: &Path) {
     if let Err(error) = write_catalog(data_directory) {
-        plexus_core::diag!(warn storage: "could not write Engram backup catalog: {error}");
+        tracing::warn!(target: "storage", %error, "could not write Engram backup catalog");
     }
 }
 

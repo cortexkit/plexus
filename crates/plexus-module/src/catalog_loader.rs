@@ -233,9 +233,10 @@ pub(super) fn ingest_catalog_from(
     let pins = store
         .pin_handle_placeholder_schemas()
         .map_err(|error| ModuleError::Message(format!("pin handle schemas: {error}")))?;
-    eprintln!(info catalog:
-        "pinned reviewed argument schemas on {} GitHub handle catalog rows that held the open placeholder",
-        pins.pinned.len()
+    tracing::info!(
+        target: "catalog",
+        pinned_count = pins.pinned.len(),
+        "pinned reviewed argument schemas on GitHub handle catalog rows that held the open placeholder"
     );
     let mut per_connection: std::collections::BTreeMap<(&str, &str), usize> =
         std::collections::BTreeMap::new();
@@ -245,8 +246,12 @@ pub(super) fn ingest_catalog_from(
             .or_default() += 1;
     }
     for ((principal, connection_id), count) in per_connection {
-        eprintln!(debug catalog:
-            "pinned reviewed argument schemas on {count} catalog rows of {principal}/{connection_id}"
+        tracing::debug!(
+            target: "catalog",
+            pinned_count = count,
+            %principal,
+            %connection_id,
+            "pinned reviewed argument schemas on a connection's catalog rows"
         );
     }
     // Every handle on the same manifest has the same gap, because the missing
@@ -257,8 +262,12 @@ pub(super) fn ingest_catalog_from(
         *gaps.entry((gap.action.as_str(), gap.reason)).or_default() += 1;
     }
     for ((action, reason), count) in gaps {
-        eprintln!(warn catalog:
-            "GitHub handle action {action} keeps the open placeholder schema on {count} connections: {reason}"
+        tracing::warn!(
+            target: "catalog",
+            %action,
+            connection_count = count,
+            detail = %reason,
+            "GitHub handle action keeps the open placeholder schema"
         );
     }
     Ok(())

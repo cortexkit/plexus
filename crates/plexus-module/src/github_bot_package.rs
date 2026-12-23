@@ -11,7 +11,6 @@ mod worker;
 
 use cortexkit_store::StoreError;
 use plexus_core::agent_registry::{AgentLookup, AgentRegistry, Residence};
-use plexus_core::diag;
 use plexus_core::github_identity::SubcPrefrontalRoutePeer;
 use plexus_core::storage::github_store::agent_move::BotMoveGate;
 use plexus_core::storage::{
@@ -128,7 +127,10 @@ impl Progress {
         match code {
             "version_pending" => {
                 if !self.reported_pending {
-                    diag!(info governance: "GitHub bot package version is awaiting Basal approval");
+                    tracing::info!(
+                        target: "governance",
+                        "GitHub bot package version is awaiting Basal approval"
+                    );
                     self.reported_pending = true;
                 }
             }
@@ -137,7 +139,12 @@ impl Progress {
                 let key = (agent.to_owned(), code.to_owned());
                 if let std::collections::hash_map::Entry::Vacant(entry) = self.warned.entry(key) {
                     entry.insert(Instant::now());
-                    diag!(warn governance: "GitHub bot package decision for {agent} refused by Basal: {code}");
+                    tracing::warn!(
+                        target: "governance",
+                        agent_id = %agent,
+                        refusal = %code,
+                        "GitHub bot package decision refused by Basal"
+                    );
                 }
             }
         }
@@ -310,8 +317,14 @@ impl Pass<'_> {
                     row.acked = true;
                     row.last_code = None;
                     self.store.save_github_bot_package_decision(agent, row)?;
-                    diag!(info governance: "GitHub bot package applied for {agent}: {} v{} generation {}",
-                        row.decision.as_str(), row.version, row.generation);
+                    tracing::info!(
+                        target: "governance",
+                        agent_id = %agent,
+                        decision = row.decision.as_str(),
+                        package_version = row.version,
+                        generation = row.generation,
+                        "GitHub bot package applied"
+                    );
                     return Ok(());
                 }
                 Call::Refused(refusal) => refusal,
@@ -320,7 +333,11 @@ impl Pass<'_> {
                 row.acked = true;
                 row.last_code = Some(refusal.code);
                 self.store.save_github_bot_package_decision(agent, row)?;
-                diag!(info governance: "GitHub bot package for {agent} moved away with its Fonso; nothing more to do here");
+                tracing::info!(
+                    target: "governance",
+                    agent_id = %agent,
+                    "GitHub bot package moved away with its Fonso; nothing more to do here"
+                );
                 return Ok(());
             }
             let new_generation = match refusal.code.as_str() {

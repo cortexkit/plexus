@@ -558,7 +558,11 @@ pub(super) fn bus_sink(
         tokio::spawn(async move {
             for (agent, package, body) in notices {
                 if let Err(code) = bus.publish_plugin_access(&agent, &package, body).await {
-                    plexus_core::diag!(warn bus: "plugin_access_changed notice not published: {code}");
+                    tracing::warn!(
+                        target: "bus",
+                        %code,
+                        "plugin_access_changed notice not published"
+                    );
                 }
             }
         });

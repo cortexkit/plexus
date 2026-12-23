@@ -109,16 +109,13 @@ pub(super) fn spawn_background_tasks(
                     let outcome = blocking_section(|| claim_state.runtime.watch_github.refresh());
                     let code = outcome.as_ref().err().map(|error| error.code.clone());
                     if code != last_refresh_error {
-                        match &outcome {
-                            Err(error) => eprintln!(warn wire: "GitHub watch role refresh failed ({}): {}", error.code, error.message),
-                            Ok(_) => eprintln!(info wire: "GitHub watch role refresh recovered"),
-                        }
+                        log_watch_role_refresh(outcome.as_ref().err());
                         last_refresh_error = code;
                     }
                     // Search runs on every computer, so its spending-card
                     // withdrawals are retried with or without the lease.
                     if let Err(error) = blocking_section(|| claim_state.runtime.web_search.retry_spending_withdrawals(claim_state.store())) {
-                        plexus_core::diag!(warn wire: "could not retry search card withdrawals: {error}");
+                        log_withdrawal_retry_failed(&error);
                     }
                     // A Fonso's bot runs on the computer where the Fonso
                     // lives, so every computer keeps its bot policy current,
@@ -143,7 +140,11 @@ pub(super) fn spawn_background_tasks(
     // one-time initialization.
     tokio::task::spawn_blocking(|| {
         if let Err(error) = plexus_probe::ProbeSandbox::warm_up() {
-            eprintln!(warn scheduler: "probe sandbox warm-up failed; initialization will retry on use: {error}");
+            tracing::warn!(
+                target: "scheduler",
+                %error,
+                "probe sandbox warm-up failed; initialization will retry on use"
+            );
         }
     });
     let (scheduler_shutdown, scheduler_stop) = mpsc::channel::<()>(1);
@@ -266,15 +267,32 @@ pub(super) async fn stop_task_watching(
     match tokio::time::timeout(grace, &mut task).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
-            eprintln!(warn wire: "{name} task ended abnormally before shutdown: {error}");
+            tracing::warn!(
+                target: "wire",
+                task = name,
+                %error,
+                "background task ended abnormally before shutdown"
+            );
         }
         Err(_) => {
             match legs.and_then(|legs| legs.current()) {
-                Some(leg) => plexus_core::diag!(info wire:
-                    "{name} task is waiting on a vendor leg for {} ({} {}, running {:?}) at the end of its {grace:?} shutdown grace; aborting the task without waiting for the vendor",
-                    leg.purpose, leg.connection_id, leg.action, leg.started.elapsed()),
+                Some(leg) => tracing::info!(
+                    target: "wire",
+                    task = name,
+                    purpose = %leg.purpose,
+                    connection_id = %leg.connection_id,
+                    action = %leg.action,
+                    running_ms = leg.started.elapsed().as_millis(),
+                    grace_ms = grace.as_millis(),
+                    "background task is waiting on a vendor leg at the end of its shutdown grace; aborting the task without waiting for the vendor"
+                ),
                 None => {
-                    eprintln!(warn wire: "{name} task did not stop within {grace:?} of shutdown; aborting it")
+                    tracing::warn!(
+                        target: "wire",
+                        task = name,
+                        grace_ms = grace.as_millis(),
+                        "background task did not stop within its shutdown grace; aborting it"
+                    )
                 }
             }
             task.abort();
@@ -288,6 +306,43 @@ pub(super) fn watch_gate_transition(gate: &Value) -> (Value, Value, Value) {
         gate["epoch"].clone(),
         gate["holder_name"].clone(),
     )
+}
+
+// The next four functions hold log lines for `tokio::select!` branches. The
+// generator that lists every log sentence for problem reports cannot see a call
+// written inside another macro.
+
+fn log_watch_role_refresh(failure: Option<&ErrorBody>) {
+    match failure {
+        Some(error) => tracing::warn!(
+            target: "wire",
+            refusal = %error.code,
+            error = %error.message,
+            "GitHub watch role refresh failed"
+        ),
+        None => tracing::info!(target: "wire", "GitHub watch role refresh recovered"),
+    }
+}
+
+fn log_withdrawal_retry_failed(error: &impl std::fmt::Display) {
+    tracing::warn!(target: "wire", %error, "could not retry search card withdrawals");
+}
+
+fn log_watch_gate(gate: &Value) {
+    tracing::info!(
+        target: "scheduler",
+        state = gate["state"].as_str(),
+        %gate,
+        "watch.github scheduler gate"
+    );
+}
+
+fn log_schedule_read_failed(error: &impl std::fmt::Display) {
+    tracing::warn!(
+        target: "scheduler",
+        %error,
+        "scheduler active-subscription schedule failed"
+    );
 }
 
 #[cfg(test)]
@@ -395,7 +450,7 @@ pub(super) fn spawn_watched_trigger_scheduler(
                      let gate = state.runtime.watch_github.health_status();
                     let transition = watch_gate_transition(&gate);
                     if last_gate_state.as_ref() != Some(&transition) {
-                         plexus_core::diag!(info scheduler: "watch.github scheduler gate: {gate}");
+                        log_watch_gate(&gate);
                         last_gate_state = Some(transition);
                     }
                     // Every computer runs the pass and probes its own
@@ -459,9 +514,7 @@ pub(super) fn spawn_watched_trigger_scheduler(
                                 state.health.stamp_scheduler_no_active_subscriptions();
                             }
                             Err(error) => {
-                                eprintln!(warn scheduler:
-                                    "scheduler active-subscription schedule failed: {error}"
-                                );
+                                log_schedule_read_failed(&error);
                             }
                         }
                         state
@@ -554,9 +607,21 @@ impl PollPassDiagnostics {
         let details = examples.join(" ");
         let suffix = if total > 8 { " ..." } else { "" };
         if repeated {
-            plexus_core::diag!(debug scheduler: "scheduler pass: {total} of {attempted} polls did not complete: {details}{suffix}");
+            tracing::debug!(
+                target: "scheduler",
+                incomplete_count = total,
+                attempted_count = attempted,
+                examples = %format_args!("{details}{suffix}"),
+                "scheduler pass: polls did not complete"
+            );
         } else {
-            plexus_core::diag!(warn scheduler: "scheduler pass: {total} of {attempted} polls did not complete: {details}{suffix}");
+            tracing::warn!(
+                target: "scheduler",
+                incomplete_count = total,
+                attempted_count = attempted,
+                examples = %format_args!("{details}{suffix}"),
+                "scheduler pass: polls did not complete"
+            );
         }
     }
 }
@@ -669,13 +734,13 @@ pub(super) fn refresh_store_health(state: &ModuleState, principals: &[String]) {
                     });
                 }
                 Err(error) => {
-                    plexus_core::diag!(warn health: "outbox overlap read failed: {error}")
+                    tracing::warn!(target: "health", %error, "outbox overlap read failed")
                 }
             }
         }
         match state.store().event_outbox_health() {
             Ok(outbox) => cached.gauges = Some(outbox),
-            Err(error) => plexus_core::diag!(warn health: "outbox health read failed: {error}"),
+            Err(error) => tracing::warn!(target: "health", %error, "outbox health read failed"),
         }
         if let Some(sample) = &cached.overlap {
             metrics["overlappingKeyRows"] = json!(sample.rows);
@@ -698,7 +763,7 @@ pub(super) fn refresh_store_health(state: &ModuleState, principals: &[String]) {
     {
         Ok(cadence) => metrics["effectiveCiCadenceS"] = json!(cadence),
         Err(error) => {
-            eprintln!(warn health: "CI quota cadence read failed: {error}");
+            tracing::warn!(target: "health", %error, "CI quota cadence read failed");
             metrics["effectiveCiCadenceS"] = Value::Null;
         }
     }
@@ -709,7 +774,7 @@ pub(super) fn refresh_store_health(state: &ModuleState, principals: &[String]) {
     ) {
         Ok(snapshot) => Some(snapshot),
         Err(error) => {
-            eprintln!(warn health: "web search health read failed: {error}");
+            tracing::warn!(target: "health", %error, "web search health read failed");
             None
         }
     };
@@ -744,7 +809,12 @@ fn effective_ci_cadence_from_store(
                     }
                 }
             }
-            Err(error) => eprintln!(warn health: "CI cadence read failed for {principal}: {error}"),
+            Err(error) => tracing::warn!(
+                target: "health",
+                %principal,
+                %error,
+                "CI cadence read failed"
+            ),
         }
     }
     stored_cadence
@@ -761,8 +831,11 @@ pub(super) fn run_health_probes_for(
         let connections = match state.store().list_connections(principal) {
             Ok(connections) => connections,
             Err(error) => {
-                eprintln!(warn health:
-                    "health probe connection listing failed for principal {principal}: {error}"
+                tracing::warn!(
+                    target: "health",
+                    %principal,
+                    %error,
+                    "health probe connection listing failed"
                 );
                 continue;
             }
@@ -833,8 +906,10 @@ pub(super) fn health_probe_principals(state: &ModuleState) -> Vec<String> {
         // Falling back to direct narrows polling as well as probing. The
         // selection-failure gauge cannot see omitted principals: they never
         // reach selection. Keep the lost coverage visible in the diagnostic.
-        Err(error) => eprintln!(error health:
-            "health probe principal enumeration failed for stored subscription and connection owners; falling back to principal direct only: {error}"
+        Err(error) => tracing::error!(
+            target: "health",
+            %error,
+            "health probe principal enumeration failed for stored subscription and connection owners; falling back to principal direct only"
         ),
     }
     principals
@@ -895,10 +970,10 @@ mod tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let levels: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("polls did not complete:"))
+            .filter(|line| line.contains("polls did not complete"))
             .map(|line| cortexkit_log::parse_line(line).unwrap().level)
             .collect();
         assert_eq!(levels, [Warn, Debug, Warn, Warn, Warn], "{stderr}");
-        assert!(stderr.contains("2 of 2 polls did not complete: two=inconclusive:transport_transient three=inconclusive:transport_transient"), "{stderr}");
+        assert!(stderr.contains("polls did not complete incomplete_count=2 attempted_count=2 examples=\"two=inconclusive:transport_transient three=inconclusive:transport_transient\""), "{stderr}");
     }
 }

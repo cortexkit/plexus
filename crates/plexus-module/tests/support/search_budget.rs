@@ -1170,7 +1170,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     const RECOVERY: &str = "Spending Tracker recovered; paid web searches";
     // Logged only by test-support builds, each time the budget route reads
     // a catalog snapshot.
-    const TRACKER_ABSENT: &str = "Spending Tracker installed=false";
+    const TRACKER_ABSENT: &str = "is_tracker_installed=false";
 
     for query in ["no owner first", "no owner second"] {
         let body = federated_body(search(&mut head, query).await);
@@ -1363,9 +1363,18 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         "an installed Tracker that never replies warns once"
     );
     assert_eq!(warning_count("budget.verdict timeout"), 1);
-    assert_eq!(warning_count("unrecognized limit scope \"workspace\""), 1);
-    assert_eq!(warning_count("unrecognized limit scope \"fleet\""), 1);
-    assert_eq!(warning_count("unrecognized limit period \"week\""), 1);
+    assert_eq!(
+        warning_count("unrecognized limit; paid web search refused limit=scope value=workspace"),
+        1
+    );
+    assert_eq!(
+        warning_count("unrecognized limit; paid web search refused limit=scope value=fleet"),
+        1
+    );
+    assert_eq!(
+        warning_count("unrecognized limit; paid web search refused limit=period value=week"),
+        1
+    );
 
     // Web searches report the same catalog row, so pick the invoke's report
     // as the one that was not there before the call. Wait for every earlier
@@ -1410,7 +1419,8 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(warning_count(RECOVERY), initial_outages + 1);
     for (reason, error, answer, expected_outages) in [
         (
-            "budget.verdict refusal code=\"malformed\" field=\"est_cost_nanos\"",
+            // The log writer escapes the quotes inside a quoted field value.
+            r#"budget.verdict refusal code=\"malformed\" field=\"est_cost_nanos\""#,
             Some(
                 json!({"code":"malformed","message":"fixture refused verdict","detail":{"field":"est_cost_nanos"}}),
             ),

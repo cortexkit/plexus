@@ -319,7 +319,14 @@ impl RoleLease {
             &next.source,
             &next.code,
         ) {
-            plexus_core::diag!(info wire: "{GITHUB_WATCH_ROLE}: {} -> {} epoch={:?} holder_name={:?}", before.state, next.state, next.epoch, next.holder_name);
+            tracing::info!(
+                target: "wire",
+                previous_state = before.state,
+                state = next.state,
+                epoch = next.epoch,
+                holder_name = next.holder_name,
+                "watch.github state changed"
+            );
         }
         self.gate.decide_by_role_read(next.state == "held");
         reply

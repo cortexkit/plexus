@@ -163,8 +163,8 @@ fn module_log_under(spec: &str) -> String {
             tracing::Level::WARN,
             "dependency-warn connection error"
         );
-        eprintln!(info relay: "plexus-info relay state changed: connected");
-        eprintln!(debug scheduler: "plexus-debug scheduling pass selected nothing");
+        tracing::info!(target: "relay", "plexus-info relay state changed: connected");
+        tracing::debug!(target: "scheduler", "plexus-debug scheduling pass selected nothing");
     });
     let text = std::fs::read_to_string(handle.path()).unwrap();
     std::fs::remove_dir_all(logs).unwrap();
@@ -176,7 +176,7 @@ fn module_log_under(spec: &str) -> String {
 #[test]
 fn an_event_first_met_on_another_thread_still_reaches_the_log() {
     fn emit(message: &str) {
-        eprintln!(warn relay: "{message}");
+        tracing::warn!(target: "relay", "{message}");
     }
     let scratch = Scratch::database("first-met-elsewhere");
     let logs = scratch.path().with_extension("logs");
@@ -200,7 +200,7 @@ fn own_crate_info_keeps_plexus_component_names() {
     let (layer, handle) = safe_log_layer(config).unwrap();
     tracing::subscriber::with_default(tracing_subscriber::Registry::default().with(layer), || {
         plexus_core::log_ownership_test_info();
-        eprintln!(info relay: "plexus-module-ownership-positive-control");
+        tracing::info!(target: "relay", "plexus-module-ownership-positive-control");
     });
     let text = std::fs::read_to_string(handle.path()).unwrap();
     std::fs::remove_dir_all(logs).unwrap();
@@ -392,7 +392,7 @@ fn async_nats_connector_retry_lines_stay_out_while_bus_client_warn_passes() {
                     tracing::Level::WARN,
                     "bus connection to nats://ck-bus lost; reconnecting bus-client-warn-kept"
                 );
-                eprintln!(info bus: "plexus-own-info-kept");
+                tracing::info!(target: "bus", "plexus-own-info-kept");
             },
         );
         let text = std::fs::read_to_string(handle.path()).unwrap();
@@ -2253,7 +2253,7 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
                         &mut self.0, crate::bounded::HANG_GUARD, "real JetStream server cleanup deadline",
                     ) {
                         if std::thread::panicking() {
-                            eprintln!(warn bus: "{error}");
+                            tracing::warn!(target: "bus", %error, "real JetStream server cleanup failed");
                         } else {
                             panic!("{error}");
                         }
@@ -2615,7 +2615,7 @@ async fn duplicate_retry_after_publish_before_stamp_finishes_both_versions() {
         let stderr = String::from_utf8(output.stderr).unwrap();
         let lines: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("outbox notice retry acknowledged:"))
+            .filter(|line| line.contains("outbox notice retry acknowledged"))
             .collect();
         assert_eq!(
             lines.len(),
@@ -2632,7 +2632,7 @@ async fn duplicate_retry_after_publish_before_stamp_finishes_both_versions() {
             assert_eq!(parsed.level, cortexkit_log::ParsedLevel::Debug);
             assert_eq!(parsed.logger, "plexus.bus");
             assert!(line.ends_with(&format!(
-                    "outbox notice retry acknowledged: subject=ck.box_test.event.plexus.github_issue_changed.v{version} id={id} event_key={key} stream_sequence={sequence}"
+                    "outbox notice retry acknowledged subject=ck.box_test.event.plexus.github_issue_changed.v{version} notice_id={id} event_key={key} stream_sequence={sequence}"
                 )), "duplicate retry diagnostic identity: {line}");
         }
         return;

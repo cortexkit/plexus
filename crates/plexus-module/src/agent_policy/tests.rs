@@ -298,9 +298,9 @@ fn rollout_logs_only_changed_pairs_from_accepted_active_replies() {
     assert_eq!(
         messages,
         [
-            "in progress: active manifest 41 policy 8, newest manifest 42 policy 9",
-            "in progress: active manifest 41 policy 8, newest manifest 43 policy 9",
-            "in progress: active manifest 41 policy 8, newest manifest 43 policy 10",
+            "in progress active_manifest_version=41 active_policy_version=8 newest_manifest_version=42 newest_policy_version=9",
+            "in progress active_manifest_version=41 active_policy_version=8 newest_manifest_version=43 newest_policy_version=9",
+            "in progress active_manifest_version=41 active_policy_version=8 newest_manifest_version=43 newest_policy_version=10",
             "cleared",
         ],
         "{text}"

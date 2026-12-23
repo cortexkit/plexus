@@ -1,7 +1,6 @@
 use super::{ActivePolicy, Snapshot};
 use crate::{composition::ModuleRuntime, health::HealthState};
 use plexus_core::credentials::{CkcredRoutePeer, PolicyTokenFailure, PolicyTokenMode};
-use plexus_core::diag;
 use plexus_core::github::agent_policy::SuffixMatch;
 use plexus_core::github::credential::{
     BotCredentialDenial, BotCredentialFailure, GithubPolicyTokens, RepoGetFailure,
@@ -76,7 +75,7 @@ impl Tokens {
             }
         };
         if log {
-            diag!(warn governance: "GitHub bot credential refused: agent={agent:?} reason={reason}");
+            tracing::warn!(target: "governance", agent_id = %agent, reason, "GitHub bot credential refused for an agent");
         }
     }
 
@@ -224,7 +223,12 @@ impl Tokens {
             Err(failure) => {
                 if matches!(usage, TokenUse::Bot(_)) && failure.is_grants_action_required() {
                     WARN_GRANTS_ACTION_REQUIRED.call_once(|| {
-                        diag!(warn governance: "vault requires an action binding: code=action_required kind={kind:?}");
+                        tracing::warn!(
+                            target: "governance",
+                            code = "action_required",
+                            permission_kind = %kind,
+                            "vault requires an action binding"
+                        );
                     });
                 }
                 let denial = match failure.error.failure {

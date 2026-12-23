@@ -129,7 +129,7 @@ fn action_available(action: &CatalogAction) -> bool {
 }
 
 fn store_failure(error: &impl std::fmt::Display) -> ErrorBody {
-    plexus_core::diag!(warn storage: "operator app store operation failed: {error}");
+    tracing::warn!(target: "storage", %error, "operator app store operation failed");
     ErrorBody::new(
         "store_failure",
         "the operator app operation could not access the store",
@@ -360,15 +360,19 @@ impl Request {
         };
         let action = match actions {
             [] => "-".into(),
-            [name] => format!("{name:?}"),
+            [name] => (*name).to_owned(),
             names if names.len() <= 10 => format!("{names:?}"),
             names => format!("{:?} +{} more", &names[..10], names.len() - 10),
         };
         // Log selectors only. Summaries and refusal details can include private
-        // holder or target information; Debug formatting escapes vendor names.
-        plexus_core::diag!(info wire:
-            "app confirmation method={} connection_id={connection_id:?} action={action} outcome={outcome}",
-            method.name()
+        // holder or target information. The log writer escapes vendor names.
+        tracing::info!(
+            target: "wire",
+            method = method.name(),
+            %connection_id,
+            %action,
+            outcome,
+            "app confirmation"
         );
         result
     }

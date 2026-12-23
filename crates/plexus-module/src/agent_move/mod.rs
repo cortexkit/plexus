@@ -121,22 +121,42 @@ async fn reconcile_transport(
         }
         let runtime = &live.runtime;
         if enabled {
-            runtime.reconciler.register_connection_transport(&owner, &connection, runtime.endpoint_override.as_deref())
+            runtime
+                .reconciler
+                .register_connection_transport(
+                    &owner,
+                    &connection,
+                    runtime.endpoint_override.as_deref(),
+                )
                 .map_err(|error| {
-                    plexus_core::diag!(error catalog: "Moved bot transport registration failed for {connection}: {error}");
+                    tracing::error!(
+                        target: "catalog",
+                        connection_id = %connection,
+                        %error,
+                        "Moved bot transport registration failed"
+                    );
                     unavailable()
                 })?;
             if !runtime.rest_transport.has_connection(&connection) {
                 return Err(unavailable());
             }
         } else {
-            runtime.reconciler.unregister_connection_transport(&connection).map_err(|error| {
-                plexus_core::diag!(error catalog: "Moved bot transport unregistration failed for {connection}: {error}");
-                unavailable()
-            })?;
+            runtime
+                .reconciler
+                .unregister_connection_transport(&connection)
+                .map_err(|error| {
+                    tracing::error!(
+                        target: "catalog",
+                        connection_id = %connection,
+                        %error,
+                        "Moved bot transport unregistration failed"
+                    );
+                    unavailable()
+                })?;
         }
         Ok(())
-    }).await
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -585,7 +605,12 @@ async fn activate(
     })
     .await?;
     if without_key {
-        plexus_core::diag!(warn wire: "Restored Fonso {} without an active GitHub bot because the archive's fleet key is unavailable (cut {cut})", agent.expect("staged agent"));
+        tracing::warn!(
+            target: "wire",
+            agent_id = %agent.expect("staged agent"),
+            %cut,
+            "Restored Fonso without an active GitHub bot because the archive's fleet key is unavailable"
+        );
     }
     Ok(response)
 }

@@ -113,8 +113,11 @@ pub(super) fn connect_time_catalog(
             .store()
             .seed_catalog_from_manifest(principal_key, connection_id, app_key)
     {
-        eprintln!(warn catalog:
-            "catalog seed failed during connect of {connection_id}: {error}"
+        tracing::warn!(
+            target: "catalog",
+            %connection_id,
+            %error,
+            "catalog seed failed during connect"
         );
         return (
             "degraded",
@@ -145,7 +148,7 @@ pub(super) fn connect_time_catalog(
         // operator can diagnose a degraded discovery whose reply gives no
         // reason.
         Err(error) => {
-            eprintln!(warn catalog: "discovery degraded during connect: {error}");
+            tracing::warn!(target: "catalog", %error, "discovery degraded during connect");
             ("degraded", None)
         }
     }

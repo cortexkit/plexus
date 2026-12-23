@@ -1384,7 +1384,7 @@ async fn overflow_stub_logs_gap_and_reconciles() {
         crate::test_support::assert_exactly_one_test_passed(TEST, &output);
         let gaps: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains(" WARN  plexus.relay: relay overflow gap at seq="))
+            .filter(|line| line.contains(" WARN  plexus.relay: relay overflow gap"))
             .collect();
         assert_eq!(
             gaps.len(),
@@ -1392,7 +1392,7 @@ async fn overflow_stub_logs_gap_and_reconciles() {
             "an overflow must log one gap warning: {stderr}"
         );
         assert!(
-            gaps[0].ends_with("; full reconcile queued"),
+            gaps[0].contains("full reconcile queued seq="),
             "the gap warning must say a full reconcile was queued: {}",
             gaps[0]
         );
@@ -1801,7 +1801,7 @@ async fn relay_4001_logs_one_redacted_rejection_transition() {
             lines[0],
             cortexkit_log::ParsedLevel::Warn,
             "plexus.relay",
-            "relay state changed: credential_rejected cause=close 4001",
+            "relay state changed state=credential_rejected cause=close_4001",
         );
         assert!(
             !lines[0].contains("relay-log-secret"),
@@ -2468,7 +2468,8 @@ async fn local_store_failures_log_the_underlying_cause() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         assert!(
-            stderr.contains("event commit store failure") && stderr.contains("relay_cursor"),
+            stderr.contains("relay store failure operation=\"event commit\"")
+                && stderr.contains("relay_cursor"),
             "local store errors must be logged with their cause: {stderr}"
         );
         return;
@@ -3413,23 +3414,23 @@ fn relay_polling_mode_changes_log_once_with_reason() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         for reason in reasons {
-            let message = format!("GitHub polling mode changed: mode=normal reason={reason}");
+            let message = format!("GitHub polling mode changed mode=normal reason={reason}");
             assert_eq!(
                 stderr.matches(&message).count(),
                 1,
                 "every fallback must log its reason exactly once: {stderr}"
             );
         }
-        assert_eq!(stderr.matches("GitHub polling mode changed: mode=relay_slow reason=healthy_relay_window_elapsed").count(), reasons.len() + 1, "slow entry must log once: {stderr}");
+        assert_eq!(stderr.matches("GitHub polling mode changed mode=relay_slow reason=healthy_relay_window_elapsed").count(), reasons.len() + 1, "slow entry must log once: {stderr}");
         assert_eq!(
             stderr
-                .matches("GitHub polling kept relay_slow: reason=clean_resume")
+                .matches("GitHub polling kept relay_slow reason=clean_resume")
                 .count(),
             1,
             "clean resume needs one explanation: {stderr}"
         );
         assert_eq!(
-            stderr.matches("GitHub polling mode changed:").count(),
+            stderr.matches("GitHub polling mode changed mode=").count(),
             reasons.len() * 2 + 1,
             "reads must not repeat transition logs: {stderr}"
         );
@@ -3491,12 +3492,12 @@ fn relay_marker_logging_counts_committed_watches_and_suppresses_repeats() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         assert_eq!(
-            stderr.matches("relay markers made watches due:").count(),
+            stderr.matches("relay markers made watches due").count(),
             1,
             "marker bursts need one rate-limited line: {stderr}"
         );
         assert!(
-            stderr.contains("latest_reason=installation_bound markers=1 watch_marks=2"),
+            stderr.contains("latest_reason=installation_bound marker_count=1 watch_mark_count=2"),
             "log must count the affected watches: {stderr}"
         );
         return;
@@ -3547,25 +3548,25 @@ async fn relay_invalid_payload_is_info_and_identity_change_is_warn() {
             drops[0],
             cortexkit_log::ParsedLevel::Info,
             "plexus.relay",
-            "relay event dropped reason=InvalidPayload seq=2 event=issues action=Some(\"opened\")",
+            "relay event dropped reason=relay_drop_invalid_payload seq=2 event=issues action=opened",
         );
         let identity_warnings: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("repository org/repo identity changed"))
+            .filter(|line| line.contains("repository identity changed"))
             .collect();
         assert_eq!(identity_warnings.len(), 1, "{stderr}");
         diagnostic_logging::assert_diagnostic(
             identity_warnings[0],
             cortexkit_log::ParsedLevel::Warn,
             "plexus.storage",
-            "repository org/repo identity changed from 101 to 999; suspended 2 watches",
+            "repository identity changed; its watches are suspended repository=org/repo old_repository_number=101 new_repository_number=999 suspended_count=2",
         );
         assert!(
-            !stderr.contains("reason=RepositoryIdentityChanged"),
+            !stderr.contains("reason=relay_drop_repository_identity_changed"),
             "the identity warning must not be duplicated by a per-event INFO line: {stderr}"
         );
         assert!(
-            !stderr.contains("reason=UnsupportedEvent"),
+            !stderr.contains("reason=relay_drop_unsupported_event"),
             "routine relay drops must be silent at INFO: {stderr}"
         );
         return;
@@ -3620,7 +3621,7 @@ async fn relay_logs_ci_completions_only_when_polling_stored_them_first() {
     const TEST: &str =
         "relay::tests::relay_logs_ci_completions_only_when_polling_stored_them_first";
     const LABEL: &str = "relay-late-ci-log";
-    const MESSAGE: &str = "CI webhook dropped as already delivered by polling:";
+    const MESSAGE: &str = "CI webhook dropped as already delivered by polling";
     if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
         let scratch = prepare_relay_log_fixture(LABEL);
         let exe = std::env::current_exe().unwrap();
@@ -3650,7 +3651,9 @@ async fn relay_logs_ci_completions_only_when_polling_stored_them_first() {
                 line,
                 cortexkit_log::ParsedLevel::Info,
                 "plexus.relay",
-                &format!("{MESSAGE} repo=org/repo kind={kind} github_id=7 late_ms=12345"),
+                &format!(
+                    "{MESSAGE} repository=org/repo ci_kind={kind} github_number=7 late_ms=12345"
+                ),
             );
         }
         return;
@@ -3766,19 +3769,19 @@ async fn relay_drops_are_debug_and_hourly_summary_counts_committed_activity() {
         );
         let (before_hour, after_hour) = stderr.split_once("before-hour\n").unwrap();
         assert!(
-            !before_hour.contains("relay activity summary:"),
+            !before_hour.contains("relay activity summary"),
             "summary must wait a full hour: {stderr}"
         );
         let summaries: Vec<_> = after_hour
             .lines()
-            .filter(|line| line.contains("relay activity summary:"))
+            .filter(|line| line.contains("relay activity summary"))
             .collect();
         assert_eq!(summaries.len(), 1, "idle hours must be skipped: {stderr}");
         diagnostic_logging::assert_diagnostic(
             summaries[0],
             cortexkit_log::ParsedLevel::Info,
             "plexus.relay",
-            "relay activity summary: stored=1 dropped=[{\"count\":1,\"event\":\"issues\",\"reason\":\"AlreadyDelivered\"},{\"count\":1,\"event\":\"check_run\",\"reason\":\"UnsupportedEvent\"},{\"count\":2,\"event\":\"workflow_job\",\"reason\":\"UnsupportedEvent\"},{\"count\":1,\"event\":\"issues\",\"reason\":\"UnwatchedRepository\"}]",
+            r#"relay activity summary stored_count=1 dropped="[{\"count\":1,\"event\":\"issues\",\"reason\":\"AlreadyDelivered\"},{\"count\":1,\"event\":\"check_run\",\"reason\":\"UnsupportedEvent\"},{\"count\":2,\"event\":\"workflow_job\",\"reason\":\"UnsupportedEvent\"},{\"count\":1,\"event\":\"issues\",\"reason\":\"UnwatchedRepository\"}]""#,
         );
         return;
     }

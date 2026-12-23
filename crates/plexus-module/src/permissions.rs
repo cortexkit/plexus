@@ -67,8 +67,14 @@ pub(super) async fn run(
     let mode = Some(&binding.mode);
     let scope = binding.scope.as_ref();
     if !admitted(&caller, mode, scope) {
-        eprintln!(info wire: "{method} refused: caller {caller} is not the operator (mode {mode:?}, flow {})",
-            scope.and_then(|scope| scope.flow_id.as_deref()).unwrap_or("none"));
+        tracing::info!(
+            target: "wire",
+            %method,
+            %caller,
+            ?mode,
+            flow = %scope.and_then(|scope| scope.flow_id.as_deref()).unwrap_or("none"),
+            "operator method refused: the caller is not the operator"
+        );
         return Ok(tool_error(OPERATOR_REQUIRED, OPERATOR_REQUIRED_MESSAGE));
     }
     if let Some(field) = request
@@ -193,7 +199,12 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
     let store = state.store();
     let missing = || json!({"result":{"outcome":"not_found"}});
     let unreadable = |error: &dyn std::fmt::Debug| {
-        plexus_core::diag!(warn governance: "permissions.revoke could not read row {id} before confirming: {error:?}");
+        tracing::warn!(
+            target: "governance",
+            row_id = %id,
+            ?error,
+            "permissions.revoke could not read the row before confirming"
+        );
         RevokeCheck::Device(unreadable_summary())
     };
     if id.starts_with("plxe_") {
@@ -464,19 +475,40 @@ fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
         |changes, recovery| publish_changes(state, changes, recovery),
     ) {
         Ok(RevokeOutcome::Revoked(grants)) => {
-            eprintln!(info governance: "permissions.revoke by {caller}: row {id} revoked {} grant(s)", grants.len());
+            tracing::info!(
+                target: "governance",
+                %caller,
+                row_id = %id,
+                grants_revoked_count = grants.len(),
+                "permissions.revoke revoked grants"
+            );
             json!({"result": {"outcome": "revoked"}})
         }
         Ok(RevokeOutcome::FederatedRevoked) => {
-            plexus_core::diag!(info governance: "permissions.revoke by {caller}: federated row {id} revoked");
+            tracing::info!(
+                target: "governance",
+                %caller,
+                row_id = %id,
+                "permissions.revoke revoked a federated row"
+            );
             json!({"result": {"outcome": "revoked"}})
         }
         Ok(RevokeOutcome::LabelRevoked) => {
-            plexus_core::diag!(info governance: "permissions.revoke by {caller}: label grant row {id} revoked");
+            tracing::info!(
+                target: "governance",
+                %caller,
+                row_id = %id,
+                "permissions.revoke revoked a label grant row"
+            );
             json!({"result": {"outcome": "revoked"}})
         }
         Ok(RevokeOutcome::RuleRevoked) => {
-            plexus_core::diag!(info governance: "permissions.revoke by {caller}: standing rule {id} revoked");
+            tracing::info!(
+                target: "governance",
+                %caller,
+                row_id = %id,
+                "permissions.revoke revoked a standing rule"
+            );
             json!({"result": {"outcome": "revoked"}})
         }
         Ok(RevokeOutcome::NotFound) => json!({"result": {"outcome": "not_found"}}),

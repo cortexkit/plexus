@@ -474,10 +474,20 @@ impl PluginSnapshot {
         for issue in self.issues.difference(previous) {
             match issue {
                 OfferIssue::Invalid { name, connection } => {
-                    plexus_core::diag!(warn catalog: "omitting invalid plugin tool {name:?} on {connection:?}");
+                    tracing::warn!(
+                        target: "catalog",
+                        tool = %name,
+                        %connection,
+                        "omitting invalid plugin tool"
+                    );
                 }
                 OfferIssue::Collision { name, connections } => {
-                    plexus_core::diag!(warn catalog: "omitting server-listed plugin tool {name:?}: name collision ({connections})");
+                    tracing::warn!(
+                        target: "catalog",
+                        tool = %name,
+                        %connections,
+                        "omitting server-listed plugin tool: name collision"
+                    );
                 }
             }
         }
@@ -485,7 +495,7 @@ impl PluginSnapshot {
 
     fn load_or_disable(store: &PlexusStore, revoked: &RevokedPlugins) -> Self {
         Self::load(store, revoked).unwrap_or_else(|error| {
-            plexus_core::diag!(warn catalog: "could not refresh the plugin tool snapshot: {error}");
+            tracing::warn!(target: "catalog", %error, "could not refresh the plugin tool snapshot");
             // Routing from a superseded snapshot could target an install that
             // no longer owns the connection.
             Self {
@@ -1126,7 +1136,7 @@ fn removal_candidates(
     let removals = match removals {
         Ok(removals) => removals,
         Err(error) => {
-            plexus_core::diag!(warn catalog: "could not read removed plugin tools: {error}");
+            tracing::warn!(target: "catalog", %error, "could not read removed plugin tools");
             return Vec::new();
         }
     };
@@ -1293,7 +1303,12 @@ fn catalog_answer(
         let omitted = guides.count();
         if omitted != 0 {
             plugins.guide_limit_warned.get_or_init(|| {
-                plexus_core::diag!(warn catalog: "omitting {omitted} capability guides: catalog limit is {MAX_CAPABILITY_GUIDES}");
+                tracing::warn!(
+                    target: "catalog",
+                    omitted_count = omitted,
+                    limit_count = MAX_CAPABILITY_GUIDES,
+                    "omitting capability guides over the catalog limit"
+                );
             });
         }
         answer = answer.with_capability_guides(served);

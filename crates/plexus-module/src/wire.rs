@@ -31,7 +31,7 @@ pub(crate) fn store_failure(
     message: &str,
     error: &impl std::fmt::Display,
 ) -> Value {
-    eprintln!(warn storage: "store failure during {operation}: {error}");
+    tracing::warn!(target: "storage", operation, %error, "store failure");
     json!({"error": {"code": "store_failure", "message": message}})
 }
 

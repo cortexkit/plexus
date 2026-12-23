@@ -100,7 +100,11 @@ impl SearchDeclarations {
         let (live, unrouted) = match routing::live_routes(store, principals) {
             Ok(found) => found,
             Err(error) => {
-                plexus_core::diag!(warn web_search: "web search routes could not be read for the routing declaration: {error}");
+                tracing::warn!(
+                    target: "web_search",
+                    %error,
+                    "web search routes could not be read for the routing declaration"
+                );
                 return;
             }
         };
@@ -111,8 +115,10 @@ impl SearchDeclarations {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             for provider in unrouted {
                 if logged.insert(provider) {
-                    plexus_core::diag!(info web_search:
-                        "web search provider {provider} is connected but has no routing catalog row, so it is not declared and searches will not use it"
+                    tracing::info!(
+                        target: "web_search",
+                        %provider,
+                        "web search provider is connected but has no routing catalog row, so it is not declared and searches will not use it"
                     );
                 }
             }
@@ -125,14 +131,16 @@ impl SearchDeclarations {
             return;
         }
         if let Err(error) = crate::blocking_section(|| self.send(&live)) {
-            plexus_core::diag!(warn web_search: "routing declaration update failed: {error}");
+            tracing::warn!(target: "web_search", %error, "routing declaration update failed");
             return;
         }
         if live.iter().any(|route| !declared.contains(route)) {
             search.note_routes_added();
         }
-        plexus_core::diag!(info web_search:
-            "routing declaration now lists {} web search route(s)", live.len()
+        tracing::info!(
+            target: "web_search",
+            route_count = live.len(),
+            "routing declaration updated"
         );
         *self
             .status

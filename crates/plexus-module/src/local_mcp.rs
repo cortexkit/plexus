@@ -88,7 +88,12 @@ pub(crate) fn reviewed_entry(
             ServerEntryError::NotConfigured => SERVER_NOT_CONFIGURED,
             ServerEntryError::Unavailable => ADAPTER_UNAVAILABLE,
             ServerEntryError::Protocol(reason) => {
-                plexus_core::diag!(warn wire: "local MCP adapter entry for {server} refused: {reason}");
+                tracing::warn!(
+                    target: "wire",
+                    %server,
+                    error = %reason,
+                    "local MCP adapter entry refused"
+                );
                 ADAPTER_PROTOCOL_ERROR
             }
         })?;
@@ -126,7 +131,7 @@ pub(crate) fn still_reviewed(
             _ => ADAPTER_UNAVAILABLE,
         }),
         Err(error) => {
-            plexus_core::diag!(warn wire: "local MCP server check for {connection_id} failed: {error}");
+            tracing::warn!(target: "wire", %connection_id, %error, "local MCP server check failed");
             Err(ADAPTER_UNAVAILABLE)
         }
     }
@@ -257,7 +262,12 @@ impl AdapterServers {
                 }
                 Err(code) => {
                     if state.warned.insert(key) {
-                        plexus_core::diag!(warn wire: "local MCP server {} left out of the overview: {code}", listing.server);
+                        tracing::warn!(
+                            target: "wire",
+                            server = %listing.server,
+                            refusal = %code,
+                            "local MCP server left out of the overview"
+                        );
                     }
                 }
             }
@@ -299,13 +309,26 @@ fn note_list_failure(last: &mut Option<String>, error: &ServerListError) {
     }
     match error {
         ServerListError::Unavailable => {
-            plexus_core::diag!(debug wire: "local MCP adapter server list not read: {code}");
+            tracing::debug!(
+                target: "wire",
+                %code,
+                "local MCP adapter server list not read: the adapter is unavailable"
+            );
         }
         ServerListError::Refused(_) => {
-            plexus_core::diag!(warn wire: "local MCP adapter refused its server list: '{code}'");
+            tracing::warn!(
+                target: "wire",
+                refusal = %code,
+                "local MCP adapter refused its server list"
+            );
         }
         ServerListError::Protocol(reason) => {
-            plexus_core::diag!(warn wire: "local MCP adapter server list not read: {code}: {reason}");
+            tracing::warn!(
+                target: "wire",
+                %code,
+                error = %reason,
+                "local MCP adapter server list not read: its reply is invalid"
+            );
         }
     }
     *last = Some(code);

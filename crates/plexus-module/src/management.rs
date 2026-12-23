@@ -74,8 +74,11 @@ pub(super) async fn handle_management_request(
         // "unknown plexus management operation" is true and useless to someone
         // who does not yet know they are on the wrong surface.
         let method = diagnostic_label(method);
-        eprintln!(info wire:
-            "management call refused: '{method}' is not a management operation on channel {channel}; facade tools take {{name, arguments}}"
+        tracing::info!(
+            target: "wire",
+            %method,
+            channel,
+            "management call refused: not a management operation; facade tools take name and arguments"
         );
         return send_tool_error(
             writer,
@@ -311,7 +314,7 @@ pub(super) async fn handle_management_request(
                     }
                 }
                 (Err(error), _) => {
-                    eprintln!(warn wire: "GitHub inventory could not be decoded: {error}");
+                    tracing::warn!(target: "wire", %error, "GitHub inventory could not be decoded");
                     json!({"error":{"code":"inventory_invalid"}})
                 }
                 (_, None) => json!({"error":{"code":"installation_repositories_unavailable"}}),
@@ -557,7 +560,13 @@ pub(crate) fn register_handle_connection_transports(
             connection_id,
             state.runtime.endpoint_override.as_deref(),
         ) {
-            eprintln!(error catalog: "handle transport registration failed for connection {principal_key}/{connection_id}: {error}");
+            tracing::error!(
+                target: "catalog",
+                principal = %principal_key,
+                %connection_id,
+                %error,
+                "handle transport registration failed"
+            );
         }
     }
 }

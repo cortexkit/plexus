@@ -3,7 +3,6 @@
 use crate::{blocking_section, ModuleState};
 use plexus_core::agent_registry::BotResidence;
 use plexus_core::credentials::{CkcredRoutePeer, CkcredWatch};
-use plexus_core::diag;
 use plexus_core::github::agent_policy::bot_grants;
 use plexus_core::github::agent_policy::{
     check_github, read_active, ActivePolicy, ApplyPlan, CheckedGitHub, PolicyRollout, ReadFailure,
@@ -75,7 +74,13 @@ impl Checked {
         let version = self.active.policy.version;
         for unserved in &self.github.unserved {
             if self.logged_unserved.insert(unserved.name.clone()) {
-                diag!(warn governance: "agent policy version {version} does not serve {:?}: {}", unserved.name, unserved.reason);
+                tracing::warn!(
+                    target: "governance",
+                    version,
+                    name = %unserved.name,
+                    reason = unserved.reason,
+                    "agent policy version does not serve an entry"
+                );
             }
         }
     }
@@ -164,7 +169,7 @@ impl Snapshot {
         match reply {
             Err(ReadFailure::Unsupported) => {
                 if !self.logged_absence {
-                    diag!(info governance: "vault does not serve agent policy");
+                    tracing::info!(target: "governance", "vault does not serve agent policy");
                     self.logged_absence = true;
                 }
                 self.observation = Observation::Absent;
@@ -174,7 +179,11 @@ impl Snapshot {
                 if let Some(checked) = &self.checked {
                     if !previously_none {
                         let version = checked.active.policy.version;
-                        diag!(warn governance: "vault reports no active policy; keeping version {version}");
+                        tracing::warn!(
+                            target: "governance",
+                            version,
+                            "vault reports no active policy; keeping the last version"
+                        );
                     }
                 } else {
                     self.observation = Observation::None;
@@ -220,10 +229,16 @@ impl Snapshot {
             return;
         }
         if let Some(newest) = active.rollout {
-            diag!(info governance: "policy rollout in progress: active manifest {} policy {}, newest manifest {} policy {}",
-                active.manifest_version, active.policy.version, newest.manifest_version, newest.policy_version);
+            tracing::info!(
+                target: "governance",
+                active_manifest_version = active.manifest_version,
+                active_policy_version = active.policy.version,
+                newest_manifest_version = newest.manifest_version,
+                newest_policy_version = newest.policy_version,
+                "policy rollout in progress"
+            );
         } else {
-            diag!(info governance: "policy rollout cleared");
+            tracing::info!(target: "governance", "policy rollout cleared");
         }
     }
 
@@ -245,7 +260,10 @@ impl Snapshot {
             was_unreadable
         } else {
             if !was_unreadable {
-                diag!(warn governance: "stored GitHub catalog is unreadable; keeping the last agent policy check, if any");
+                tracing::warn!(
+                    target: "governance",
+                    "stored GitHub catalog is unreadable; keeping the last agent policy check, if any"
+                );
             }
             false
         }
@@ -253,7 +271,10 @@ impl Snapshot {
 
     fn unreadable(&mut self) {
         if self.observation != Observation::Unreadable {
-            diag!(warn governance: "vault policy read failed; keeping the last checked policy, if any");
+            tracing::warn!(
+                target: "governance",
+                "vault policy read failed; keeping the last checked policy, if any"
+            );
         }
         self.observation = Observation::Unreadable;
     }
@@ -374,14 +395,14 @@ fn update_apply(state: &ModuleState, apply: bool) {
             })
             .collect();
         for conflict in conflicts.difference(&snapshot.logged_conflicts) {
-            diag!(warn governance: "agent policy conflict: {conflict}");
+            tracing::warn!(target: "governance", %conflict, "agent policy conflict");
         }
         snapshot.logged_conflicts = conflicts;
         snapshot.apply = Some(health_plan(&plan));
     }
     if let Some(error) = failed {
         if !snapshot.apply_failed {
-            diag!(warn governance: "could not reconcile agent policy: {error}");
+            tracing::warn!(target: "governance", %error, "could not reconcile agent policy");
         }
         snapshot.apply_failed = true;
     }
@@ -487,7 +508,11 @@ fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool
         snapshot.residence_unknown = residence_unknown;
         if error != snapshot.grants_apply_error {
             if let Some(error) = &error {
-                diag!(warn governance: "could not reconcile vault bot grants: {error}");
+                tracing::warn!(
+                    target: "governance",
+                    %error,
+                    "could not reconcile vault bot grants"
+                );
             }
             snapshot.grants_apply_error = error;
         }

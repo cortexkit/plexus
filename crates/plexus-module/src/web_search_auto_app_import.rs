@@ -4,7 +4,6 @@ use crate::bot_setup::{Placement, Placements};
 use crate::ModuleState;
 use plexus_core::agent_registry::AgentLookup;
 use plexus_core::credentials::valid_credential_id;
-use plexus_core::diag;
 use plexus_core::github::control::{self, AttestedApp, AttestedImport, ExistingAttestedApp};
 use plexus_core::storage::relay::canonical_app_id;
 use serde_json::Value;
@@ -109,7 +108,12 @@ impl Reconciler {
     fn log_once(&mut self, slug: &str, reason: &'static str) {
         if self.logged.insert((slug.to_owned(), reason)) {
             let label: String = slug.chars().take(100).collect();
-            diag!(warn governance: "vault App {label:?} refused for automatic import: {reason}");
+            tracing::warn!(
+                target: "governance",
+                app = %label,
+                reason,
+                "vault App refused for automatic import"
+            );
         }
     }
 }

@@ -149,7 +149,7 @@ where
             if error != last_error {
                 if let Some(code) = error {
                     if !waiting_for_session {
-                        plexus_core::diag!(warn bus: "plugin offer notice not published: {code}");
+                        tracing::warn!(target: "bus", code, "plugin offer notice not published");
                     }
                 }
                 last_error = error;

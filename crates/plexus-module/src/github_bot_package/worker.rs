@@ -1,7 +1,6 @@
 use super::{Counts, Pass, Peer, Progress, HOUR};
 use crate::{blocking_section, ModuleState};
 use futures_util::FutureExt;
-use plexus_core::diag;
 use serde_json::{json, Value};
 use std::{
     future::pending,
@@ -66,7 +65,11 @@ pub(super) async fn run(state: &ModuleState, mut stop: mpsc::Receiver<()>, peer:
                 retry
             }
             Err(error) => {
-                diag!(warn governance: "GitHub bot package store pass failed: {error}");
+                tracing::warn!(
+                    target: "governance",
+                    %error,
+                    "GitHub bot package store pass failed"
+                );
                 true
             }
         };

@@ -125,7 +125,7 @@ fn spawn_every(
                     pass.follow_ready(now)
                 };
                 if let Err(code) = result {
-                    plexus_core::diag!(warn governance: "manifest binding pass failed: {code}");
+                    tracing::warn!(target: "governance", refusal = %code, "manifest binding pass failed");
                 }
                 if progress.stopped() {
                     watch = None;

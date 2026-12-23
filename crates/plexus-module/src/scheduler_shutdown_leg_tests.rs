@@ -110,7 +110,7 @@ fn shutdown_during_a_health_probe_names_the_probe_at_info() {
         crate::test_support::assert_exactly_one_test_passed(TEST, &output);
         let lines: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("trigger scheduler task"))
+            .filter(|line| line.contains("task=\"trigger scheduler\""))
             .collect();
         assert_eq!(
             lines.len(),
@@ -128,9 +128,9 @@ fn shutdown_during_a_health_probe_names_the_probe_at_info() {
         // The probe's age varies, so check the text on either side of it.
         assert!(
             lines[0].contains(
-                "trigger scheduler task is waiting on a vendor leg for health probe (conn-probe catalog discovery, running "
+                "background task is waiting on a vendor leg at the end of its shutdown grace; aborting the task without waiting for the vendor task=\"trigger scheduler\" purpose=\"health probe\" connection_id=conn-probe action=\"catalog discovery\" running_ms="
             ) && lines[0].ends_with(
-                "at the end of its 50ms shutdown grace; aborting the task without waiting for the vendor"
+                " grace_ms=50"
             ),
             "{}",
             lines[0]

@@ -123,7 +123,11 @@ impl RouteBindings {
         self.connections_watches.close(Some(channel), None);
         if routes.len() >= MAX_ROUTE_BINDINGS {
             if self.should_log_route_capacity(std::time::Instant::now()) {
-                eprintln!(warn wire: "route binding capacity exhausted ({MAX_ROUTE_BINDINGS} open routes); daemon close notifications may be missing");
+                tracing::warn!(
+                    target: "wire",
+                    open_route_count = MAX_ROUTE_BINDINGS,
+                    "route binding capacity exhausted; daemon close notifications may be missing"
+                );
             }
             return Err(ModuleError::RouteCapacity);
         }
@@ -262,7 +266,7 @@ pub(super) async fn handle_control_request(
                 )
                 .await;
             }
-            eprintln!(warn wire: "refused undecodable control request: {error}");
+            tracing::warn!(target: "wire", %error, "refused undecodable control request");
             let response = wire::build_error_frame(
                 frame.header.ver,
                 0,
@@ -362,8 +366,11 @@ pub(super) async fn handle_control_request(
                         && !display_reader
                         && !principal::trust_for_principal(&principal).is_first_party()))
             {
-                eprintln!(info wire:
-                    "route bind from principal '{bind_label}' on channel {route_channel}: REFUSED (not first-party)"
+                tracing::info!(
+                    target: "wire",
+                    principal = %bind_label,
+                    channel = route_channel,
+                    "route bind refused: the principal is not first-party"
                 );
                 return send_principal_denied(
                     writer,
@@ -373,8 +380,11 @@ pub(super) async fn handle_control_request(
                 )
                 .await;
             }
-            eprintln!(debug wire:
-                "route bind from principal '{bind_label}' on channel {route_channel}: ACCEPTED"
+            tracing::debug!(
+                target: "wire",
+                principal = %bind_label,
+                channel = route_channel,
+                "route bind accepted"
             );
             let accepted = principal.ok_or_else(|| {
                 ModuleError::Message("route admission lost principal".to_string())
@@ -427,14 +437,16 @@ pub(super) async fn handle_control_request(
             // every worker preflight and tool route under a scope, which made
             // this the most frequent line in the log.
             if let Some(scope) = &scope {
-                eprintln!(debug wire:
-                    "route bind on channel {route_channel} is under scope {}/{}@{} (agent {}, delegates {}, owner authorized {})",
-                    scope.owner,
-                    scope.scope_ref,
-                    scope.scope_epoch,
-                    scope.agent_id.as_deref().unwrap_or("none"),
-                    scope.delegates,
-                    scope.owner_authorized
+                tracing::debug!(
+                    target: "wire",
+                    channel = route_channel,
+                    owner = %scope.owner,
+                    scope_ref = %scope.scope_ref,
+                    scope_epoch = scope.scope_epoch,
+                    agent_id = %scope.agent_id.as_deref().unwrap_or("none"),
+                    is_delegate = scope.delegates,
+                    is_owner_authorized = scope.owner_authorized,
+                    "route bind is under a scope"
                 );
             }
             match route_bindings.insert_bound(

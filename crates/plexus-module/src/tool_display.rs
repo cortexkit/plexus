@@ -45,17 +45,33 @@ const DISCOVERY_TTL: Duration = Duration::from_secs(60);
 const QUERY_FIELD: &str = "query";
 type DiscoveryResult = Result<Option<String>, ModuleCallError>;
 
-fn log_skip(principal: Option<&Principal>, reason: &'static str) {
-    log_skip_with_details(principal, reason, format_args!(""));
+/// Which correlation members a call without a usable `call_key` carried.
+#[derive(Clone, Copy)]
+struct PresentMembers {
+    call_key: bool,
+    schema_pin: bool,
+    origin: bool,
 }
 
-fn log_skip_with_details(
+fn log_skip(principal: Option<&Principal>, reason: &'static str) {
+    log_skip_with_members(principal, reason, None);
+}
+
+fn log_skip_with_members(
     principal: Option<&Principal>,
     reason: &'static str,
-    details: std::fmt::Arguments<'_>,
+    present: Option<PresentMembers>,
 ) {
     log_once(principal, reason, |principal| {
-        plexus_core::diag!(info wire: "search display write skipped: principal={principal} reason={reason}{details}");
+        tracing::info!(
+            target: "wire",
+            %principal,
+            reason,
+            has_call_key = present.map(|present| present.call_key),
+            has_schema_pin = present.map(|present| present.schema_pin),
+            has_origin = present.map(|present| present.origin),
+            "search display write skipped"
+        );
     });
 }
 
@@ -420,29 +436,28 @@ fn write_for_body(
 ) -> Option<DisplayWrite> {
     let members = call_members(object);
     let Some(call_key) = members.get("call_key").filter(|value| !value.is_null()) else {
-        log_skip_with_details(
+        log_skip_with_members(
             Some(attested_principal),
-            "call_key is missing",
-            format_args!(
-                " call_key_present={} schema_pin_present={} origin_present={}",
-                object.contains_key("call_key"),
-                object.contains_key("schema_pin"),
-                object.contains_key("origin"),
-            ),
+            "call_key_missing",
+            Some(PresentMembers {
+                call_key: object.contains_key("call_key"),
+                schema_pin: object.contains_key("schema_pin"),
+                origin: object.contains_key("origin"),
+            }),
         );
         return None;
     };
     let log = |reason| log_skip(Some(attested_principal), reason);
     let Some(schema_pin) = members.get("schema_pin").filter(|value| !value.is_null()) else {
-        log("schema_pin is missing");
+        log("schema_pin_missing");
         return None;
     };
     let Some(call_key) = call_key.as_str() else {
-        log("call_key is not a string");
+        log("call_key_not_a_string");
         return None;
     };
     let Some(schema_pin) = schema_pin.as_str() else {
-        log("schema_pin is not a string");
+        log("schema_pin_not_a_string");
         return None;
     };
     let runner = if object.get("origin").is_some_and(Value::is_object) {
@@ -453,7 +468,7 @@ fn write_for_body(
         {
             Some(carrier) => carrier,
             None => {
-                log("relay origin has no valid carrier");
+                log("relay_origin_without_valid_carrier");
                 return None;
             }
         }
@@ -461,7 +476,7 @@ fn write_for_body(
         attested_principal.clone()
     };
     let Some(view) = search_views().get(schema_pin) else {
-        log("no served search view matches the schema pin");
+        log("schema_pin_matches_no_served_view");
         return None;
     };
     let mut body = make_body();
@@ -480,7 +495,7 @@ fn write_for_body(
         return Some(DisplayWrite::new(runner, call_key, kind, schema_pin, body));
     }
     if validate_record(&body, &view.record_schema).is_err() {
-        log("record does not fit its view schema");
+        log("record_does_not_fit_view_schema");
         return None;
     }
     let write = DisplayWrite::new(runner, call_key, kind, schema_pin, body);
@@ -491,7 +506,7 @@ fn write_for_body(
         1_000,
     );
     if validate_write(&write, &limits).is_err() {
-        log("record does not fit display.write parameters or limits");
+        log("record_does_not_fit_display_write_limits");
         return None;
     }
     Some(write)
@@ -545,23 +560,23 @@ pub(crate) fn spawn_record(
     let principal = match route_bindings.binding(frame.header.channel, frame.header.epoch) {
         Ok(Some(binding)) => binding.principal,
         Ok(None) => {
-            log_skip(None, "the call's route is not bound");
+            log_skip(None, "route_not_bound");
             return;
         }
         Err(_) => {
-            log_skip(None, "the call's route binding could not be read");
+            log_skip(None, "route_binding_unreadable");
             return;
         }
     };
     let Some(tool) = object.get("name").and_then(Value::as_str) else {
-        log_skip(Some(&principal), "the search call has no tool name");
+        log_skip(Some(&principal), "tool_name_missing");
         return;
     };
     let Some(write) = write_for_call(object, &principal, tool, produced, served, duration) else {
         return;
     };
     let Some(peer) = state.runtime.display_peer.clone() else {
-        log_skip(Some(&principal), "no display peer was configured");
+        log_skip(Some(&principal), "display_peer_not_configured");
         return;
     };
     let discovery = Arc::clone(&state.runtime.display_discovery);
@@ -572,7 +587,7 @@ pub(crate) fn spawn_record(
         })
         .await;
         if result.is_err() {
-            log_skip(Some(&principal), "the display writer task failed");
+            log_skip(Some(&principal), "display_writer_task_failed");
         }
     });
 }
@@ -601,26 +616,30 @@ fn log_write_reply(principal: &Principal, reply: &Value) {
     if result.and_then(Value::as_str) == Some("stored") {
         return;
     }
-    let outcome = if let Some(code) = reply
+    // Both labels are the display server's text, so neither is a code of ours.
+    let refusal = reply
         .pointer("/error/code")
         .or_else(|| reply.get("code"))
         .and_then(Value::as_str)
-    {
-        format!("error_code={}", reply_label(code))
-    } else {
-        let label = match result {
-            Some(Value::String(value)) => reply_label(value),
-            Some(Value::Number(value)) => value.to_string(),
-            Some(Value::Bool(value)) => value.to_string(),
-            Some(Value::Null) => "null".into(),
-            Some(Value::Object(_)) => "<object>".into(),
-            Some(Value::Array(_)) => "<array>".into(),
-            None => "<missing>".into(),
-        };
-        format!("result={label}")
-    };
+        .map(reply_label);
+    let result = refusal.is_none().then(|| match result {
+        Some(Value::String(value)) => reply_label(value),
+        Some(Value::Number(value)) => value.to_string(),
+        Some(Value::Bool(value)) => value.to_string(),
+        Some(Value::Null) => "null".into(),
+        Some(Value::Object(_)) => "<object>".into(),
+        Some(Value::Array(_)) => "<array>".into(),
+        None => "<missing>".into(),
+    });
+    let outcome = format!("{refusal:?} {result:?}");
     log_once(Some(principal), &outcome, |principal| {
-        plexus_core::diag!(info wire: "search display write unexpected reply: principal={principal} {outcome}");
+        tracing::info!(
+            target: "wire",
+            %principal,
+            refusal,
+            result,
+            "search display write unexpected reply"
+        );
     });
 }
 
@@ -628,7 +647,7 @@ fn reply_label(value: &str) -> String {
     // Success dispositions and error codes are short identifiers, not free
     // text. Do not copy arbitrary response strings into the module log.
     if validate_code(value) && !redact_secret_shaped_words(value).1 {
-        format!("{value:?}")
+        value.to_owned()
     } else {
         "<redacted>".into()
     }
@@ -687,11 +706,11 @@ fn discover_module(
     match discovery.module(peer) {
         Ok(Some(module)) => Some(module),
         Ok(None) => {
-            log("no single tool-display module");
+            log("no_single_tool_display_module");
             None
         }
         Err(_) => {
-            log("module catalog unavailable");
+            log("module_catalog_unavailable");
             None
         }
     }
@@ -709,7 +728,7 @@ fn send_write(
     let params = match serde_json::to_value(write) {
         Ok(params) => params,
         Err(_) => {
-            log("display.write parameters could not be encoded");
+            log("display_write_parameters_not_encodable");
             return;
         }
     };
@@ -736,19 +755,19 @@ fn send_write(
     match result {
         Ok(reply) => log_write_reply(principal, &reply),
         Err(ModuleCallError::Refused { code, .. }) => log(match code.as_str() {
-            DISPLAY_WRITE_CONFLICT => "a different body is already stored",
-            subc_protocol::error_codes::UNKNOWN_MODULE => "display module is unknown",
-            subc_protocol::error_codes::TARGET_UNAVAILABLE => "display route is unavailable",
-            subc_protocol::error_codes::MODULE_WARMING => "display module is warming",
-            subc_protocol::error_codes::MODULE_RELOADING => "display module is reloading",
-            subc_protocol::error_codes::MODULE_REMOVED => "display module was removed",
-            DISPLAY_WRITER_UNVERIFIED => "display writer was not verified",
-            DISPLAY_TOO_LARGE => "display server refused the record size",
-            "invalid_params" => "display server refused the write parameters",
-            _ => "display server refused the write",
+            DISPLAY_WRITE_CONFLICT => "different_body_already_stored",
+            subc_protocol::error_codes::UNKNOWN_MODULE => "display_module_unknown",
+            subc_protocol::error_codes::TARGET_UNAVAILABLE => "display_route_unavailable",
+            subc_protocol::error_codes::MODULE_WARMING => "display_module_warming",
+            subc_protocol::error_codes::MODULE_RELOADING => "display_module_reloading",
+            subc_protocol::error_codes::MODULE_REMOVED => "display_module_removed",
+            DISPLAY_WRITER_UNVERIFIED => "display_writer_unverified",
+            DISPLAY_TOO_LARGE => "display_server_refused_record_size",
+            "invalid_params" => "display_server_refused_write_parameters",
+            _ => "display_server_refused_write",
         }),
         Err(ModuleCallError::NoAnswer) => {
-            log("display server did not answer");
+            log("display_server_did_not_answer");
         }
     }
 }

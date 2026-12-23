@@ -5,7 +5,6 @@ use std::{sync::Arc, time::Duration};
 use cortexkit_bus_client::{BusClient, EventItem, EventReader};
 use cortexkit_bus_naming::AccountNames;
 use plexus_core::{
-    diag,
     permissions::{apply_durable_revoke, DurableRevokeOutcome, GrantRevokeDrain},
     storage::now_ms,
 };
@@ -81,7 +80,7 @@ pub(super) fn spawn(
             .await;
             if let Err(step) = result {
                 if failures == 0 {
-                    diag!(info bus: "durable grant revoke reader will retry: {step}");
+                    tracing::info!(target: "bus", %step, "durable grant revoke reader will retry");
                 }
                 let delay = plexus_core::backoff::doubling_ms(1_000, failures, 9, 300_000);
                 failures = failures.saturating_add(1);
@@ -129,7 +128,7 @@ pub(super) async fn apply_next(
         return event.term().await.map_err(|_| "terminate");
     };
     if revoke.module != "plexus" {
-        diag!(warn bus: "dropping a grant revoke addressed to another module");
+        tracing::warn!(target: "bus", "dropping a grant revoke addressed to another module");
         return event.term().await.map_err(|_| "terminate");
     }
     let confirm = apply_revoke(state, revoke).await?;

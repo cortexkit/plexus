@@ -176,7 +176,7 @@ async fn declined_app_confirmation_logs_only_method_selectors_and_outcome() {
         lines[0],
         cortexkit_log::ParsedLevel::Info,
         "plexus.wire",
-        "app confirmation method=rules.add connection_id=\"shared\" action=\"send\" outcome=declined",
+        "app confirmation method=rules.add connection_id=shared action=send outcome=declined",
     );
     assert!(!output.contains("private@example.test"));
 }

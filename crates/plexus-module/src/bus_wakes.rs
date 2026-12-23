@@ -12,7 +12,6 @@ use cortexkit_bus_nats::NatsConnection;
 use cortexkit_bus_trait::{
     BusResult, Register, RegisterEntry, RegisterUpdate, RegisterWatch, WatchEvent,
 };
-use plexus_core::diag;
 use serde::Deserialize;
 
 use crate::ModuleState;
@@ -138,7 +137,7 @@ impl ModuleEventReader for SessionEvents {
             }
             EventItem::Delivery(_) => ModuleEventItem::Ignored,
             EventItem::Malformed(_) => {
-                diag!(debug bus: "malformed event received");
+                tracing::debug!(target: "bus", "malformed event received");
                 ModuleEventItem::Malformed
             }
             _ => return Err("unknown_event_item".into()),
@@ -170,7 +169,7 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
         .ok()
         .filter(|pointer| pointer.feed == "answers" && !pointer.elicitation_id.is_empty())
     else {
-        diag!(debug bus: "malformed card settlement ignored");
+        tracing::debug!(target: "bus", "malformed card settlement ignored");
         return Ok(());
     };
     let store = state.store().clone();
@@ -190,7 +189,7 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
     if pending {
         state.runtime.manifest_binding_wake.notify_one();
     } else {
-        diag!(debug bus: "card settlement is not a pending manifest binding");
+        tracing::debug!(target: "bus", "card settlement is not a pending manifest binding");
     }
     Ok(())
 }
@@ -255,7 +254,7 @@ pub async fn run_module_event_reader(
             }
             _ => {
                 if !logged {
-                    diag!(info bus: "module event reader deferred");
+                    tracing::info!(target: "bus", "module event reader deferred");
                     logged = true;
                 }
                 failures = failures.saturating_add(1);
@@ -347,7 +346,11 @@ async fn run_change_watch(state: Arc<ModuleState>, source: impl ChangesSource) {
         .await;
         if let Err(error) = result {
             if !logged {
-                diag!(info bus: "entorhinal changes unavailable; timers remain active: {error}");
+                tracing::info!(
+                    target: "bus",
+                    %error,
+                    "entorhinal changes unavailable; timers remain active"
+                );
                 logged = true;
             }
             failures += 1;

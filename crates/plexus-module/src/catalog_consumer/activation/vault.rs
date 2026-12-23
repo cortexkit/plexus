@@ -1,6 +1,5 @@
 use super::{discover_added, refresh_connection, ModuleState};
 use plexus_core::credentials::{valid_credential_id, CkcredRoutePeer};
-use plexus_core::diag;
 use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
 use plexus_core::storage::catalog_plugins::{is_local_plugin, Install};
 use serde_json::{json, Value};
@@ -34,7 +33,11 @@ impl Reconcile {
             .err();
         if error != self.last_error {
             if let Some(error) = error {
-                diag!(warn catalog: "plugin credential reconciliation deferred: {error}");
+                tracing::warn!(
+                    target: "catalog",
+                    %error,
+                    "plugin credential reconciliation deferred"
+                );
             }
             self.last_error = error;
         }
@@ -146,9 +149,18 @@ impl Reconcile {
                 Err(count) => {
                     if !self.ambiguous.contains(&install.package) {
                         if resource.is_some() {
-                            diag!(info catalog: "plugin {:?} has {count} active vault records for its server address; choose a record before it can connect", install.package);
+                            tracing::info!(
+                                target: "catalog",
+                                package = %install.package,
+                                record_count = count,
+                                "plugin has several active vault records for its server address; choose a record before it can connect"
+                            );
                         } else {
-                            diag!(warn catalog: "plugin {:?} has multiple active vault records and no default; choose a record before it can connect", install.package);
+                            tracing::warn!(
+                                target: "catalog",
+                                package = %install.package,
+                                "plugin has multiple active vault records and no default; choose a record before it can connect"
+                            );
                         }
                     }
                     ambiguous.insert(install.package.clone());

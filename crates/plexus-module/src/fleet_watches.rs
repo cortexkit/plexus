@@ -191,7 +191,13 @@ pub(super) async fn drain(
 }
 
 fn warn_local_only(key: &str, size: usize, code: &str) {
-    plexus_core::diag!(warn bus: "GitHub fleet watch {key} stays local-only ({size} bytes, {code}); a later change can retry replication");
+    tracing::warn!(
+        target: "bus",
+        watch = %key,
+        size_bytes = size,
+        code,
+        "GitHub fleet watch stays local-only; a later change can retry replication"
+    );
 }
 
 /// This computer's copy of the shared watches, kept current by a push consumer.
@@ -363,7 +369,11 @@ pub(super) async fn run(js: &jetstream::Context, box_id: &BoxId, state: &ModuleS
         )
         .await;
         if !warned {
-            plexus_core::diag!(warn bus: "GitHub fleet watches unavailable ({}); queued changes will retry", result.unwrap_err());
+            tracing::warn!(
+                target: "bus",
+                code = %result.unwrap_err(),
+                "GitHub fleet watches unavailable; queued changes will retry"
+            );
             warned = true;
         }
         tokio::time::sleep(RETRY).await;
@@ -410,7 +420,10 @@ pub(super) async fn sync_once(
             }
             // The link works, so this computer stays ready to watch GitHub
             // while it reads the watches again.
-            plexus_core::diag!(warn bus: "a change to the shared GitHub watches was lost on its way; reading them all again");
+            tracing::warn!(
+                target: "bus",
+                "a change to the shared GitHub watches was lost on its way; reading them all again"
+            );
             mirror = snapshot().await?;
         }
     };
@@ -441,7 +454,11 @@ pub(super) async fn sync_once(
                 }
                 Err(code) if !*warned => {
                     *warned = true;
-                    plexus_core::diag!(warn bus: "GitHub fleet watches unavailable ({code}); queued changes will retry");
+                    tracing::warn!(
+                        target: "bus",
+                        %code,
+                        "GitHub fleet watches unavailable; queued changes will retry"
+                    );
                 }
                 Err(_) => {}
             }

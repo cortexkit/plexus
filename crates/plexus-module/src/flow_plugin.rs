@@ -147,7 +147,7 @@ pub(super) fn dispatch(
             let _ = send.send(Finish::Done(Box::new(result)));
         });
     if let Err(error) = spawned {
-        plexus_core::diag!(warn wire: "could not start a flow's plugin read: {error}");
+        tracing::warn!(target: "wire", %error, "could not start a flow's plugin read");
         return tool_error(
             "resource_exhausted",
             "could not start the read; nothing was sent",

@@ -1235,7 +1235,7 @@ async fn adapter_text_and_tool_errors_never_reach_the_log() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         assert!(stderr.contains("spawn_failed"), "{stderr}");
-        assert!(stderr.contains("bytes of result not logged"), "{stderr}");
+        assert!(stderr.contains("unlogged_result_bytes="), "{stderr}");
         for secret in [PLAIN_VALUE, TOKEN_REF] {
             assert!(
                 !stderr.contains(secret),
