@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-neon",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "Neon",
   "summary": "Manage Neon Postgres projects, branches, and databases.",
@@ -29,18 +29,18 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "6c1925f1813ca1380eee88000292588e722eb62a3f27f47b319c191a42da4b3e",
+      "sha256": "1c477fe06ad069e32d94578c8dc5c1359d2796dcfdced72d25a3aa6419b11873",
       "bytes": 254
     },
     {
       "path": "skills/neon-ai-gateway/SKILL.md",
-      "sha256": "348fc982c35310e1285fd96516df40a140b3122c826c299935b49579ca440085",
-      "bytes": 25039
+      "sha256": "5170134f9f6cb19db053287f2c315c5157d37ef19e6a5eaa796f6bf045b5b957",
+      "bytes": 22321
     },
     {
       "path": "skills/neon-auth/SKILL.md",
-      "sha256": "fae71a91e6b2b309175b9e0b67d2711baab3208f830bbd01ec48b10471c118ea",
-      "bytes": 15798
+      "sha256": "d9cd159124e78ae6193c8b8c3cbcaeccd412da27ea1f9a5cb0459ebfb8e6d22b",
+      "bytes": 15824
     },
     {
       "path": "skills/neon-auth/references/managed-auth.md",
@@ -59,8 +59,8 @@
     },
     {
       "path": "skills/neon-functions/SKILL.md",
-      "sha256": "4cd350eb6fa515814f16e7205f89334b02ce4725930c569b5da8c13d647ca85e",
-      "bytes": 17150
+      "sha256": "29fffd3c32a916bddb9b9259c15e72995ebcd3e5b8ca42c740de43531b629201",
+      "bytes": 17176
     },
     {
       "path": "skills/neon-functions/references/agent-backend.md",
@@ -69,8 +69,8 @@
     },
     {
       "path": "skills/neon-functions/references/ai-sdk.md",
-      "sha256": "cf3b6b124caff2faff3fe9f79c20ae949eada7f3e6b9e832192f714a1e8f60f6",
-      "bytes": 6806
+      "sha256": "4d2ea782d3e0c90f1deda92b42d75722218511779510b36819742d8d9e197c18",
+      "bytes": 6796
     },
     {
       "path": "skills/neon-functions/references/environment-variables.md",
@@ -84,8 +84,8 @@
     },
     {
       "path": "skills/neon-functions/references/mastra-studio.md",
-      "sha256": "68b22e99930334df82dc63634aa2bf1c344bf99ed89da94b75151411d503fd92",
-      "bytes": 6412
+      "sha256": "dff86dffbc141303a604b060e7cb85934ebcb975b1239f6e17fd870e89e0287a",
+      "bytes": 6614
     },
     {
       "path": "skills/neon-functions/references/mcp.md",
@@ -139,13 +139,13 @@
     },
     {
       "path": "skills/neon-object-storage/SKILL.md",
-      "sha256": "eb7958dbd27dd1a0ec5b2a9f29ba11928517864ea2dd41e568314ba735c182da",
-      "bytes": 15105
+      "sha256": "b72a733cbb9974359b470b2cdf31250db27dd875dad44e7187acf8f799bf245d",
+      "bytes": 15131
     },
     {
       "path": "skills/neon-postgres/SKILL.md",
-      "sha256": "a0782ada96cafc8e30fbcc8d667f40d5a8fe6df781424c10a22da1452e71bb5e",
-      "bytes": 23537
+      "sha256": "46bc102ede0f5b47532b3f353cf64bd65491158dbdb7119bd599c156e90ddc01",
+      "bytes": 23594
     },
     {
       "path": "skills/neon-postgres/references/branching.md",
@@ -164,13 +164,13 @@
     },
     {
       "path": "skills/neon-postgres/references/hybrid-search.md",
-      "sha256": "047b80f8d23df81565bb030a9c3b0a79dd7eea86da1b7b64c2e861e20dfd78d5",
-      "bytes": 10636
+      "sha256": "545cd202cddb700f5bdc69d792834d811788343430adac388a139ba5c33fc82a",
+      "bytes": 10883
     },
     {
       "path": "skills/neon-postgres/references/lakebase-search-drizzle.md",
-      "sha256": "1e9c764004a40010186b89647d92fb1ee79eeaba64a674cf01e75415413e8067",
-      "bytes": 10159
+      "sha256": "ea070d5753fa368ecec968d7af33909a46d7157585a793e926ad02e0a1e761ca",
+      "bytes": 10057
     },
     {
       "path": "skills/neon-postgres/references/roles.md",
@@ -179,13 +179,13 @@
     },
     {
       "path": "skills/neon-postgres/references/vector-search.md",
-      "sha256": "062a6d1d7aa8185731d2ce5aa9efa201dfae64221a3383e42b66e4f5a438a84f",
-      "bytes": 12491
+      "sha256": "d5bba2d992dc9c9f2682f43212d7c91523cdf539234eaf3fe53aa7d5883589bd",
+      "bytes": 12220
     },
     {
       "path": "skills/neon-realtime/SKILL.md",
-      "sha256": "2a88276381c09a02ba9c4d97c6805beea9fbd0e207b73c8beb3ef237a6dbb7b3",
-      "bytes": 16760
+      "sha256": "d63e9c7462a1f6c2446f9caed00f7cea982edb02bf598e826f0c258481d75e91",
+      "bytes": 16786
     },
     {
       "path": "skills/neon-realtime/references/mutations.md",
@@ -214,8 +214,8 @@
     },
     {
       "path": "skills/neon/SKILL.md",
-      "sha256": "a94ddda60d229258627802471b5d53d14c880aac48c743c7835ed819d99eb04f",
-      "bytes": 24159
+      "sha256": "f4a1bb0443bb450cd90e68ffea89636f04caef9392a61d2e170236db3dbccb2d",
+      "bytes": 24216
     },
     {
       "path": "skills/neon/references/auth.md",
@@ -229,8 +229,8 @@
     },
     {
       "path": "skills/neon/references/claimable-neon.md",
-      "sha256": "5f14dd8641ed899ab8e409c40611d835778d2de8217b698a552b70dee85325f9",
-      "bytes": 8537
+      "sha256": "a3d1dfa67b0a7dbdcb4b0bd0ec1bfea9d3954343f2ce7cb8b2b0c6a23f3ee411",
+      "bytes": 8799
     },
     {
       "path": "skills/neon/references/function-triggers.md",
@@ -239,8 +239,8 @@
     },
     {
       "path": "skills/neon/references/getting-started.md",
-      "sha256": "0eed6c5bd773ae667192b8f85dbd743a075870d72accb98de3358ae92b6f8575",
-      "bytes": 7541
+      "sha256": "c1df278fbf87c3ce2b03e0325e83b8a7a5cab7ed882a82f316df0f3cf23650b3",
+      "bytes": 7732
     },
     {
       "path": "skills/neon/references/logs-loki.md",
@@ -269,7 +269,7 @@
     },
     {
       "path": "upstream.json",
-      "sha256": "f2a8accd5bfb4def948b4d2619f5d4f52cd238cdeba2b7d698f02acd5c5450fe",
+      "sha256": "28cf3d881c3af5a2f878b098726babc79de66471990a746a73d0a836f33d348f",
       "bytes": 450
     }
   ],

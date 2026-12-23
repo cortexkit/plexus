@@ -3,6 +3,6 @@
   "name": "neon",
   "displayName": "Neon",
   "description": "Manage Neon Postgres projects, branches, and databases.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "license": "MIT AND Apache-2.0"
 }

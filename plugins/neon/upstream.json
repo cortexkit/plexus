@@ -3,7 +3,7 @@
   "repository": "https://github.com/neondatabase/agent-skills.git",
   "subdirectory": ".",
   "manifest": "agent-plugins",
-  "commit": "49da82f58bd3e9d5dd843129597d34393cb7a0c8",
+  "commit": "e9c49e3135ea4ba3efe1fc6a5272b42997a876c2",
   "ref": "main",
   "license": "Apache-2.0",
   "skills": [
