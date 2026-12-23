@@ -55,7 +55,7 @@ pub fn captured_by_parent(test: &str, context: &str) -> bool {
         message.starts_with(&format!("audit append failed: {context}")),
         "{stderr}"
     );
-    assert!(message.contains("principal=\"direct\""), "{stderr}");
+    assert!(message.contains("principal=direct "), "{stderr}");
     assert!(
         message.contains("injected audit insert failure"),
         "{stderr}"

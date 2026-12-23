@@ -420,7 +420,7 @@ fn handle_credential_naming_another_app_refuses_unknown_with_zero_contact() {
 fn bot_request_handle_refusal_audits_and_logs_stamped_agent() {
     const TEST: &str = "bot_request_handle_refusal_audits_and_logs_stamped_agent";
     const CHILD: &str = "PLEXUS_BOT_REQUEST_STDERR_CHILD";
-    const MESSAGE: &str = "bot_request handle refused (agent_handle_unknown) for caller reserved:aft: stamped agent agent-fixture";
+    const MESSAGE: &str = "bot_request handle refused code=agent_handle_unknown caller=reserved:aft agent_id=agent-fixture";
 
     if std::env::var(CHILD).as_deref() == Ok(TEST) {
         logging::init_child();

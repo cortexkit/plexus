@@ -341,7 +341,15 @@ impl PlexusStore {
             let plan =
                 self.prepare_subscription("direct", connection, action, 300, &seed, &args, true)?;
             let Ok(mut plan) = plan else {
-                eprintln!(warn scheduler: "automatic watches skipped for {owner}/{repo}: {connection}/{action} refused: {plan:?}");
+                tracing::warn!(
+                    target: "scheduler",
+                    %owner,
+                    repository = %repo,
+                    connection_id = %connection,
+                    %action,
+                    refusal = ?plan,
+                    "automatic watches skipped: preparing the subscription was refused"
+                );
                 return Ok(0);
             };
             if !ready
@@ -350,7 +358,12 @@ impl PlexusStore {
                     .connection("direct", connection)?
                     .is_none_or(|c| c.app_key != "github")
             {
-                eprintln!(warn scheduler: "automatic watches skipped for {owner}/{repo}: inactive/missing actor source or unexpected poll shape");
+                tracing::warn!(
+                    target: "scheduler",
+                    %owner,
+                    repository = %repo,
+                    "automatic watches skipped: inactive/missing actor source or unexpected poll shape"
+                );
                 return Ok(0);
             }
             plan.actor_source = Some(ActorSource {
@@ -591,7 +604,11 @@ fn repository_arguments(id: &str, args: &str) -> rusqlite::Result<(String, Strin
             Ok((owner.into(), repo.into()))
         }
         _ => {
-            diag!(warn governance: "repository watch {id} has malformed fixed arguments");
+            tracing::warn!(
+                target: "governance",
+                subscription_id = %id,
+                "repository watch has malformed fixed arguments"
+            );
             Err(rusqlite::Error::InvalidParameterName(
                 "malformed repository watch arguments".into(),
             ))

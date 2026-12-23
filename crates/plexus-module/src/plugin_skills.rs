@@ -270,7 +270,11 @@ pub(crate) fn bus_sink(bus: Arc<crate::bus::RouteFactBus>) -> Sink {
                     )
                     .await
                 {
-                    plexus_core::diag!(warn bus: "plugin_skills_changed notice not published: {code}");
+                    tracing::warn!(
+                        target: "bus",
+                        %code,
+                        "plugin_skills_changed notice not published"
+                    );
                 }
             }
         });

@@ -142,10 +142,12 @@ impl GateReply {
     /// Log the stamped agent so an operator can diagnose a failed bot binding.
     fn refuse_g2(self, code: impl Into<String>) -> Self {
         let code = code.into();
-        eprintln!(warn governance:
-            "bot_request handle refused ({code}) for caller {}: stamped agent {}",
-            self.caller_principal,
-            self.claimed_agent_id.as_deref().unwrap_or("")
+        tracing::warn!(
+            target: "governance",
+            %code,
+            caller = %self.caller_principal,
+            agent_id = %self.claimed_agent_id.as_deref().unwrap_or(""),
+            "bot_request handle refused"
         );
         self.refuse("G2", code)
     }

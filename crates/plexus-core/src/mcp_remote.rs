@@ -21,9 +21,10 @@ use crate::http_support::{
     build_headers, classify_reqwest_error, credentialed_redirect_policy, duration_ms,
     read_body_bounded, redact_value, redacted_endpoint, redirect_location_for_log,
     reqwest_error_cause, response_throttle, throttle_deadline, throttle_gate, throttle_refusal,
-    with_request_deadline, BodyReadFailure, ConnectTarget, HttpAttemptFailure, ThrottleGate,
-    TransportClock, VendorConnectDiagnostics, DEFAULT_CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
-    DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BODY_BYTES, POOLED_CONNECTION_IDLE_LIMIT,
+    with_request_deadline, BodyReadFailure, ConnectTarget, FailedRequest, HttpAttemptFailure,
+    ThrottleGate, TransportClock, VendorConnectDiagnostics, DEFAULT_CONNECT_TIMEOUT,
+    DEFAULT_IDLE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BODY_BYTES,
+    POOLED_CONNECTION_IDLE_LIMIT,
 };
 use crate::manifest::CredentialBinding;
 #[cfg(test)]
@@ -151,7 +152,10 @@ impl fmt::Display for McpRemoteError {
 impl std::error::Error for McpRemoteError {}
 
 fn poisoned_lock_error() -> McpRemoteError {
-    eprintln!(error transport: "{POISONED_LOCK_MESSAGE}");
+    tracing::error!(
+        target: "transport",
+        "MCP transport lock is poisoned; retry after pool recovery or restart if it persists"
+    );
     McpRemoteError::PoisonedLock
 }
 
@@ -607,8 +611,10 @@ impl McpRemoteTransport {
         let mut removed = 0;
         entries.retain(|connection_id, entry| {
             if entry.is_poisoned() {
-                eprintln!(error transport:
-                    "MCP connection {connection_id} evicted: a panic poisoned its pooled entry"
+                tracing::error!(
+                    target: "transport",
+                    %connection_id,
+                    "MCP connection evicted: a panic poisoned its pooled entry"
                 );
                 self.panic_recoveries.fetch_add(1, Ordering::Relaxed);
                 removed += 1;
@@ -691,7 +697,10 @@ impl McpRemoteTransport {
         match outcome {
             Ok(result) => result,
             Err(_) => {
-                eprintln!(error transport: "MCP discovery panicked; the session was discarded");
+                tracing::error!(
+                    target: "transport",
+                    "MCP discovery panicked; the session was discarded"
+                );
                 self.panic_recoveries.fetch_add(1, Ordering::Relaxed);
                 if state.rebuild(&config).is_err() {
                     reset_session(&mut state);
@@ -1034,7 +1043,7 @@ impl McpRemoteTransport {
                     is_connect,
                     failure,
                     self.clock.now(),
-                    format_args!("MCP HTTP transport failed: {failure:?}: {cause}"),
+                    FailedRequest::Mcp { cause: &cause },
                 );
                 Err(AttemptError::Http(failure))
             }
@@ -1051,7 +1060,7 @@ fn request_headers(
     session_id: Option<&str>,
 ) -> Result<HeaderMap, AttemptError> {
     let mut headers = build_headers(&config.credential_bindings, credential).map_err(|_| {
-        eprintln!(warn transport: "MCP credential could not be rendered as a header");
+        tracing::warn!(target: "transport", "MCP credential could not be rendered as a header");
         AttemptError::Local(McpRemoteError::Configuration)
     })?;
     headers.insert(
@@ -1163,9 +1172,10 @@ impl Transport for McpRemoteTransport {
             Ok(Ok(outcome)) => outcome,
             Ok(Err(refusal)) => return *refusal,
             Err(_) => {
-                eprintln!(error transport:
-                    "MCP request on connection {} panicked mid-request; reported as outcome unknown and the session discarded",
-                    request.connection_id
+                tracing::error!(
+                    target: "transport",
+                    connection_id = %request.connection_id,
+                    "MCP request panicked mid-request; reported as outcome unknown and the session discarded"
                 );
                 self.panic_recoveries.fetch_add(1, Ordering::Relaxed);
                 if state.rebuild(&config).is_err() {
@@ -1182,7 +1192,7 @@ impl Transport for McpRemoteTransport {
                 ..
             }) => {
                 let Ok(result) = tool_result_from_response(body) else {
-                    eprintln!(warn transport: "MCP vendor response was invalid");
+                    tracing::warn!(target: "transport", "MCP vendor response was invalid");
                     return TransportResponse::unknown_with_error("mcp_protocol_error");
                 };
                 if result
@@ -1206,10 +1216,11 @@ impl Transport for McpRemoteTransport {
                         Some((GrepAppToolError::RateLimited, response)) => {
                             state.throttle_until =
                                 throttle_deadline(state.clock.now(), GREP_APP_RATE_LIMIT_DELAY);
-                            eprintln!(warn transport:
-                                "vendor tool rate limit on {}: retry after {}ms",
-                                request.action,
-                                duration_ms(GREP_APP_RATE_LIMIT_DELAY)
+                            tracing::warn!(
+                                target: "transport",
+                                action = %request.action,
+                                retry_after_ms = duration_ms(GREP_APP_RATE_LIMIT_DELAY),
+                                "vendor tool rate limit"
                             );
                             return response;
                         }
@@ -1219,12 +1230,17 @@ impl Transport for McpRemoteTransport {
                     // those details in the operator log, but return a fixed caller-facing
                     // error so callers can match `mcp_tool_error` without vendor prose.
                     if mirrored {
-                        diag!(warn transport: "vendor tool error on {}", request.action);
+                        tracing::warn!(
+                            target: "transport",
+                            action = %request.action,
+                            "vendor tool error"
+                        );
                     } else {
-                        eprintln!(warn transport:
-                            "vendor tool error on {}: {}",
-                            request.action,
-                            crate::http_support::bounded_text_for_log(&error_text, 4096)
+                        tracing::warn!(
+                            target: "transport",
+                            action = %request.action,
+                            vendor_text = %crate::http_support::bounded_text_for_log(&error_text, 4096),
+                            "vendor tool error"
                         );
                     }
                     // Arguments mirrored into request headers can come back in
@@ -1340,7 +1356,10 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
                 TransportResponse::unknown_with_error("response_too_large")
             }
             _ => {
-                eprintln!(warn transport: "MCP vendor request failed without a usable reply");
+                tracing::warn!(
+                    target: "transport",
+                    "MCP vendor request failed without a usable reply"
+                );
                 TransportResponse::vendor_error("mcp_request_failed")
             }
         },
@@ -1368,7 +1387,12 @@ fn valid_param_headers(action: &DiscoveredAction) -> bool {
     match param_headers::validate(&action.input_schema) {
         Ok(()) => true,
         Err(reason) => {
-            diag!(warn transport: "excluding MCP tool {:?}: {reason}", action.name);
+            tracing::warn!(
+                target: "transport",
+                tool = %action.name,
+                error = %reason,
+                "MCP tool excluded: its parameter headers are invalid"
+            );
             false
         }
     }
@@ -1525,7 +1549,13 @@ fn decode_response(
         .unwrap_or("")
         .to_ascii_lowercase();
     if let Some(delay) = retry_after.filter(|_| signals.is_empty()) {
-        eprintln!(warn transport: "MCP vendor throttle: status={status} path={path} retry_after_ms={}", duration_ms(delay));
+        tracing::warn!(
+            target: "transport",
+            status,
+            endpoint = %path,
+            retry_after_ms = duration_ms(delay),
+            "MCP vendor throttle"
+        );
         return Ok(HttpReply {
             error_signal: None,
             status,
@@ -1542,12 +1572,24 @@ fn decode_response(
         // turn this POST into a GET, or too many hops. The agent sees only the
         // status; where it pointed is for the operator.
         let location = redirect_location_for_log(response.headers());
-        eprintln!(warn transport: "MCP redirect not followed: status={status} path={path} location={location}");
+        tracing::warn!(
+            target: "transport",
+            status,
+            endpoint = %path,
+            %location,
+            "MCP redirect not followed"
+        );
     }
     if (200..300).contains(&status) && content_type.contains("text/event-stream") {
-        let body = read_matching_sse_response(response, expected_id, responder).inspect_err(|_| {
-            eprintln!(warn transport: "MCP SSE response failed or exceeded its limit: status={status} path={path}");
-        })?;
+        let body =
+            read_matching_sse_response(response, expected_id, responder).inspect_err(|_| {
+                tracing::warn!(
+                    target: "transport",
+                    status,
+                    endpoint = %path,
+                    "MCP SSE response failed or exceeded its limit"
+                );
+            })?;
         return Ok(HttpReply {
             error_signal: mcp_error_signal(signals, status, &headers, &body),
             status,
@@ -1566,7 +1608,14 @@ fn decode_response(
     let body = match read_body_bounded(response, limit) {
         Ok(body) => body,
         Err(BodyReadFailure { failure, cause }) => {
-            eprintln!(warn transport: "MCP response body failed: status={status} path={path}: {failure:?}: {cause}");
+            tracing::warn!(
+                target: "transport",
+                status,
+                endpoint = %path,
+                ?failure,
+                error = %cause,
+                "MCP response body failed"
+            );
             if status == 503 && retry_after.is_some() {
                 return Ok(HttpReply {
                     error_signal: crate::error_signals::evaluate(signals, status, &headers, None),
@@ -1581,7 +1630,13 @@ fn decode_response(
         }
     };
     if body.truncated && success {
-        eprintln!(warn transport: "MCP response exceeded {MAX_RESPONSE_BODY_BYTES} bytes: status={status} path={path}");
+        tracing::warn!(
+            target: "transport",
+            limit_bytes = MAX_RESPONSE_BODY_BYTES,
+            status,
+            endpoint = %path,
+            "MCP response exceeded its size limit"
+        );
         return Err(AttemptError::Local(McpRemoteError::ResponseTooLarge));
     }
     let text = body.text;
@@ -1592,12 +1647,18 @@ fn decode_response(
         let header_mismatch = matches!(mode, WireMode::Modern(_))
             && parsed.as_ref().is_some_and(modern::reports_header_mismatch);
         if let Some(delay) = retry_after {
-            eprintln!(warn transport: "MCP vendor throttle: status={status} path={path} retry_after_ms={}", duration_ms(delay));
+            tracing::warn!(
+                target: "transport",
+                status,
+                endpoint = %path,
+                retry_after_ms = duration_ms(delay),
+                "MCP vendor throttle"
+            );
         } else if !(matches!(mode, WireMode::Probe) && matches!(status, 400 | 404 | 405)) {
             // These probe statuses can be part of era negotiation, not a
             // failed tool request. Auth and other failures still get logged.
             crate::rest_api::log_vendor_error(
-                "MCP",
+                crate::rest_api::VendorTransport::Mcp,
                 &reqwest::Method::POST,
                 &path,
                 status,
@@ -1779,7 +1840,12 @@ fn read_matching_sse_response(
         let read = reader.read(&mut byte).map_err(|error| {
             let failure = crate::http_support::classify_body_io_error(&error);
             let cause = crate::http_support::body_io_error_cause(error);
-            eprintln!(warn transport: "MCP SSE body read failed: {failure:?}: {cause}");
+            tracing::warn!(
+                target: "transport",
+                ?failure,
+                error = %cause,
+                "MCP SSE body read failed"
+            );
             AttemptError::Http(failure)
         })?;
         total += read;
@@ -1887,15 +1953,19 @@ pub(crate) fn classify_json_rpc_error(error: &Value) -> McpRemoteError {
     }
     // Only the operator log gets the server's code and message. The caller
     // gets a fixed diagnostic because server text may contain secrets.
-    diag!(warn transport:
-        "vendor rpc error: code={} message={}",
-        error
-            .get("code")
-            .map_or_else(|| "<none>".to_string(), |value| crate::http_support::bounded_json_for_log(value, 128)),
-        crate::http_support::bounded_text_for_log(error
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("<none>"), 4096)
+    let code = error.get("code").map_or_else(
+        || "<none>".to_string(),
+        |value| crate::http_support::bounded_json_for_log(value, 128),
+    );
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("<none>");
+    tracing::warn!(
+        target: "transport",
+        vendor_error = %code,
+        vendor_text = %crate::http_support::bounded_text_for_log(message, 4096),
+        "vendor rpc error"
     );
     McpRemoteError::Vendor
 }

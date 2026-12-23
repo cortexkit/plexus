@@ -28,20 +28,18 @@ fn plexus_bind_identity() -> BindIdentity {
     BindIdentity::new("plexus", "module")
 }
 
-fn peer_failure_warning(role: &str, target: &str) -> String {
-    format!(
-        "configured {role} peer {} unavailable; keeping the route fail-closed",
-        crate::diagnostic_label(target)
-    )
-}
-
 fn configured_peer<T, E>(result: Result<T, E>, role: &str, target: &str) -> Option<T> {
     match result {
         Ok(peer) => Some(peer),
         Err(_) => {
             // Called once per startup connection attempt, never by retry loops.
             // Peer error bodies and connection-file contents are not printable.
-            eprintln!(warn wire: "{}", peer_failure_warning(role, target));
+            tracing::warn!(
+                target: "wire",
+                role,
+                target_module = %crate::diagnostic_label(target),
+                "configured peer unavailable; keeping the route fail-closed"
+            );
             None
         }
     }
@@ -117,8 +115,11 @@ impl LocalRouteObserver for LocalServers {
             check_local_server_entry(&self.store, &route, LOCAL_SERVER_OWNER, connection_id)
         {
             route.unregister_connection(connection_id);
-            plexus_core::diag!(warn catalog:
-                "local MCP server entry check after a program start failed for {connection_id}: {error}; its calls are held until the entry is read again"
+            tracing::warn!(
+                target: "catalog",
+                %connection_id,
+                %error,
+                "local MCP server entry check after a program start failed; its calls are held until the entry is read again"
             );
         }
     }
@@ -131,7 +132,12 @@ impl LocalRouteObserver for LocalServers {
             self.store
                 .hold_local_server(LOCAL_SERVER_OWNER, connection_id, "server_changed")
         {
-            plexus_core::diag!(warn catalog: "holding local MCP server {connection_id} failed: {error}");
+            tracing::warn!(
+                target: "catalog",
+                %connection_id,
+                %error,
+                "local MCP server could not be held"
+            );
         }
     }
 }
@@ -364,7 +370,7 @@ impl ModuleRuntime {
             OnceLock::from(crate::plugin_skills::bus_sink(route_facts.clone()));
         let (web_search, usage_peer) = production_web_search(connection_file);
         if let Err(error) = web_search.recover_spending_cards(&store) {
-            plexus_core::diag!(warn wire: "could not recover unsettled search cards: {error}");
+            tracing::warn!(target: "wire", %error, "could not recover unsettled search cards");
         }
         Self {
             federated_admission: crate::federated::Admission::default(),
@@ -632,7 +638,12 @@ fn production_web_search(
             (search, Some(route))
         }
         Err(_) => {
-            eprintln!(warn wire: "{}", peer_failure_warning("web search routing", "routing/v1"));
+            tracing::warn!(
+                target: "wire",
+                role = "web search routing",
+                target_module = "routing/v1",
+                "configured peer unavailable; keeping the route fail-closed"
+            );
             (WebSearchService::production(), None)
         }
     }
@@ -687,9 +698,12 @@ fn with_freshness_check(
                 format!("transport kind '{kind}' is not available"),
             )),
             Err(other) => {
-                plexus_core::diag!(warn catalog:
-                    "freshness check for {}/{} could not complete: {other}",
-                    reservation.connection_id, reservation.action
+                tracing::warn!(
+                    target: "catalog",
+                    connection_id = %reservation.connection_id,
+                    action = %reservation.action,
+                    error = %other,
+                    "freshness check could not complete"
                 );
                 Some((
                     "freshness_check_failed".to_string(),
@@ -710,9 +724,12 @@ fn with_freshness_check(
             "freshness",
         );
         if let Err(error) = store.append_audit(&audit) {
-            plexus_core::diag!(error governance:
-                "audit append failed: freshness check for {}/{}: {error}",
-                reservation.connection_id, reservation.action
+            tracing::error!(
+                target: "governance",
+                connection_id = %reservation.connection_id,
+                action = %reservation.action,
+                %error,
+                "audit append failed: freshness check"
             );
         }
         refusal.map_or(Ok(()), Err)
@@ -769,7 +786,12 @@ fn production_repository_registry(
             )),
         )),
         Err(_) => {
-            eprintln!(warn scheduler: "{}", peer_failure_warning("repository ownership", "entorhinal"));
+            tracing::warn!(
+                target: "scheduler",
+                role = "repository ownership",
+                target_module = "entorhinal",
+                "configured peer unavailable; keeping the route fail-closed"
+            );
             None
         }
     }
@@ -865,15 +887,15 @@ mod tests {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(output.status.success(), "{stderr}");
             assert!(
-                stderr.contains("configured agent registry peer entorhinal unavailable"),
+                stderr.contains("configured peer unavailable"),
                 "configured peer failure must be visible: {stderr}"
             );
             let line = stderr
                 .lines()
-                .find(|line| line.contains("configured agent registry peer entorhinal unavailable"))
+                .find(|line| line.contains("configured peer unavailable"))
                 .expect("configured peer failure must be visible");
             diagnostic_logging::assert_diagnostic(line, cortexkit_log::ParsedLevel::Warn, "plexus.wire",
-                "configured agent registry peer entorhinal unavailable; keeping the route fail-closed");
+                "configured peer unavailable; keeping the route fail-closed role=\"agent registry\" target_module=entorhinal");
             assert!(
                 !stderr.contains("opaque-token-secret"),
                 "peer errors must not be dumped: {stderr}"
@@ -881,9 +903,6 @@ mod tests {
             return;
         }
         diagnostic_logging::init_child();
-        let message = peer_failure_warning("agent registry", "entorhinal");
-        assert!(message.contains("agent registry") && message.contains("entorhinal"));
-        assert!(message.contains("fail-closed"));
         assert!(configured_peer::<u8, _>(
             Err("opaque-token-secret"),
             "agent registry",

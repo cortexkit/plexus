@@ -199,7 +199,7 @@ impl<'a> PollingCadences<'a> {
                 // A failed quota read defers timed CI polls for this pass rather
                 // than risking requests beyond the budget.
                 self.store.ci_quota_cadence_s().unwrap_or_else(|error| {
-                    eprintln!(warn scheduler: "CI cadence read failed: {error}");
+                    tracing::warn!(target: "scheduler", %error, "CI cadence read failed");
                     i64::MAX
                 })
             })
@@ -211,12 +211,18 @@ impl<'a> PollingCadences<'a> {
                 subscription.action.as_str(),
                 "list_issues" | "list_pull_requests"
             ) {
-                let paired = self.relay_paired_subscriptions
+                let paired = self
+                    .relay_paired_subscriptions
                     .entry(subscription.principal.clone())
                     .or_insert_with(|| {
-                        self.store.relay_paired_subscription_ids(&subscription.principal)
+                        self.store
+                            .relay_paired_subscription_ids(&subscription.principal)
                             .unwrap_or_else(|error| {
-                                eprintln!(warn scheduler: "relay cadence pairing read failed: {error}");
+                                tracing::warn!(
+                                    target: "scheduler",
+                                    %error,
+                                    "relay cadence pairing read failed"
+                                );
                                 HashSet::new()
                             })
                     });
@@ -234,7 +240,11 @@ impl<'a> PollingCadences<'a> {
                     .store
                     .list_connections(&subscription.principal)
                     .unwrap_or_else(|error| {
-                        eprintln!(warn scheduler: "relay cadence connection read failed: {error}");
+                        tracing::warn!(
+                            target: "scheduler",
+                            %error,
+                            "relay cadence connection read failed"
+                        );
                         Vec::new()
                     });
                 let github = connections
@@ -584,7 +594,7 @@ where
             ) {
                 Ok(candidates) => candidates,
                 Err(error) => {
-                    eprintln!(warn scheduler: "due selection failed for principal {principal}: {error}");
+                    tracing::warn!(target: "scheduler", %principal, %error, "due selection failed");
                     continue;
                 }
             };
@@ -670,7 +680,7 @@ where
                     )
                 })
             {
-                eprintln!(warn scheduler: "write reconciliation sweep failed: {error}");
+                tracing::warn!(target: "scheduler", %error, "write reconciliation sweep failed");
             }
         }
         if self.stop_requested() {
@@ -702,7 +712,7 @@ where
         };
         if event_retention_due && self.may_run(PassTask::EventRetention) {
             if let Err(error) = self.store.prune_route_facts(now_ms) {
-                eprintln!(warn scheduler: "route fact retention failed: {error}");
+                tracing::warn!(target: "scheduler", %error, "route fact retention failed");
             }
             match self.store.prune_all_events_until(
                 crate::poller::UNACKED_MAX_AGE_MS,
@@ -711,11 +721,15 @@ where
                 || self.stop_requested(),
             ) {
                 Ok(removed) if removed > 0 => {
-                    eprintln!(info scheduler: "event retention pruned {removed} row(s)");
+                    tracing::info!(
+                        target: "scheduler",
+                        pruned_count = removed,
+                        "event retention pruned rows"
+                    );
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    eprintln!(warn scheduler: "event retention pass failed: {error}");
+                    tracing::warn!(target: "scheduler", %error, "event retention pass failed");
                 }
             }
         }
@@ -725,7 +739,11 @@ where
         if housekeeping_due {
             if self.may_run(PassTask::SearchCardRetention) {
                 if let Err(error) = self.store.prune_search_cards(now_ms) {
-                    crate::diag!(warn scheduler: "search card retention pass failed: {error}");
+                    tracing::warn!(
+                        target: "scheduler",
+                        %error,
+                        "search card retention pass failed"
+                    );
                 }
             }
             if self.may_run(PassTask::OutsideWatchHousekeeping) {
@@ -740,7 +758,11 @@ where
                     },
                 );
                 if let Err(error) = housekeeping {
-                    crate::diag!(warn scheduler: "outside GitHub watch housekeeping failed: {}", error.code());
+                    tracing::warn!(
+                        target: "scheduler",
+                        code = error.code(),
+                        "outside GitHub watch housekeeping failed"
+                    );
                 }
             }
             if self.may_run(PassTask::CeremonyRetention) {
@@ -748,7 +770,7 @@ where
                     .store
                     .prune_ceremony_history(now_ms, self.audit_retention_window_ms)
                 {
-                    eprintln!(warn scheduler: "ceremony retention pass failed: {error}");
+                    tracing::warn!(target: "scheduler", %error, "ceremony retention pass failed");
                 }
             }
             if self.stop_requested() {
@@ -766,11 +788,15 @@ where
                         // back into the table with self-referential noise. The operator log
                         // records the destructive pass without manufacturing more journal
                         // history that will itself be pruned later.
-                        eprintln!(info scheduler: "audit retention pruned {removed} row(s)");
+                        tracing::info!(
+                            target: "scheduler",
+                            pruned_count = removed,
+                            "audit retention pruned rows"
+                        );
                     }
                     Ok(_) => {}
                     Err(error) => {
-                        eprintln!(warn scheduler: "audit retention pass failed: {error}");
+                        tracing::warn!(target: "scheduler", %error, "audit retention pass failed");
                     }
                 }
             }
@@ -781,11 +807,15 @@ where
             if self.may_run(PassTask::ReceiptSweep) {
                 match crate::github::sweeper::sweep_receipts(&self.store, now_ms) {
                     Ok(uncertain) if !uncertain.is_empty() => {
-                        eprintln!(warn scheduler: "receipt sweep recorded {} uncertain write(s)", uncertain.len());
+                        tracing::warn!(
+                            target: "scheduler",
+                            uncertain_count = uncertain.len(),
+                            "receipt sweep recorded uncertain writes"
+                        );
                     }
                     Ok(_) => {}
                     Err(error) => {
-                        eprintln!(warn scheduler: "receipt sweep failed: {error}");
+                        tracing::warn!(target: "scheduler", %error, "receipt sweep failed");
                     }
                 }
             }
@@ -796,11 +826,19 @@ where
             if self.may_run(PassTask::ReservationRetention) {
                 match self.store.prune_reservations(now_ms) {
                     Ok(removed) if removed > 0 => {
-                        eprintln!(info scheduler: "reservation retention pruned {removed} row(s)");
+                        tracing::info!(
+                            target: "scheduler",
+                            pruned_count = removed,
+                            "reservation retention pruned rows"
+                        );
                     }
                     Ok(_) => {}
                     Err(error) => {
-                        eprintln!(warn scheduler: "reservation retention pass failed: {error}");
+                        tracing::warn!(
+                            target: "scheduler",
+                            %error,
+                            "reservation retention pass failed"
+                        );
                     }
                 }
             }
@@ -824,7 +862,11 @@ where
                         })
                 });
             if retried > 0 {
-                eprintln!(debug scheduler: "retried {retried} approval(s) waiting on a scope");
+                tracing::debug!(
+                    target: "scheduler",
+                    approval_count = retried,
+                    "retried approvals waiting on a scope"
+                );
             }
         }
 
@@ -846,7 +888,12 @@ where
                         .map(|(sub, github)| (principal.clone(), sub, github)),
                 ),
                 Err(error) => {
-                    eprintln!(error scheduler: "scheduler selection failed for principal {principal}: {error}");
+                    tracing::error!(
+                        target: "scheduler",
+                        %principal,
+                        %error,
+                        "scheduler selection failed"
+                    );
                     selection_failures += 1;
                 }
             }

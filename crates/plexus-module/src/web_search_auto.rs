@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use plexus_core::credentials::CkcredRoutePeer;
-use plexus_core::diag;
 use plexus_core::storage::web_search_auto::SearchKey;
 use plexus_core::web_search::providers::provider_for_vault_service;
 use plexus_core::web_search::VaultChargeMetadata;
@@ -132,7 +131,10 @@ struct Reconciler {
 impl Reconciler {
     fn unsupported(&mut self) {
         if !self.warned_unsupported {
-            diag!(warn web_search: "vault scoped search metadata is unsupported or incomplete; automatic connection is disabled until a complete snapshot is available");
+            tracing::warn!(
+                target: "web_search",
+                "vault scoped search metadata is unsupported or incomplete; automatic connection is disabled until a complete snapshot is available"
+            );
             self.warned_unsupported = true;
         }
     }
@@ -161,12 +163,18 @@ impl Reconciler {
                     )
                     .is_err()
                 {
-                    diag!(warn web_search: "search key reconciliation could not read or write its store; it will retry");
+                    tracing::warn!(
+                        target: "web_search",
+                        "search key reconciliation could not read or write its store; it will retry"
+                    );
                 }
             }
             Err(_) => {
                 self.apps.defer_retry(now);
-                diag!(warn web_search: "scoped search key list is unavailable; no connections changed")
+                tracing::warn!(
+                    target: "web_search",
+                    "scoped search key list is unavailable; no connections changed"
+                )
             }
         }
     }
@@ -194,7 +202,7 @@ impl Reconciler {
         // import itself takes only Apps whose Fonso lives here.
         if let Some(ids) = listed_app_ids(reply) {
             if let Err(error) = state.health.relay.observe_app_ids(state.store(), ids) {
-                diag!(warn relay: "could not cross-check vault App IDs: {error}");
+                tracing::warn!(target: "relay", %error, "could not cross-check vault App IDs");
             }
         }
         self.apps.reconcile(state, reply, app_clock);
@@ -276,7 +284,11 @@ impl Reconciler {
                         .and_then(Value::as_array)
                         .is_some_and(Vec::is_empty);
                     if empty {
-                        diag!(info web_search: "connected search provider {} without minting per-connection grants", key.provider);
+                        tracing::info!(
+                            target: "web_search",
+                            provider = %key.provider,
+                            "connected search provider without minting per-connection grants"
+                        );
                     }
                 }
                 self.retries.remove(key);
@@ -287,7 +299,12 @@ impl Reconciler {
                     .map_or(MIN_RETRY_MS, |(_, delay)| (*delay * 2).min(MAX_RETRY_MS));
                 self.retries
                     .insert(key.clone(), (now.saturating_add(delay), delay));
-                diag!(warn web_search: "search provider {} did not complete discovery/enrollment; retry in {} seconds or on the next vault notice", key.provider, delay / 1000);
+                tracing::warn!(
+                    target: "web_search",
+                    provider = %key.provider,
+                    retry_after_ms = delay,
+                    "search provider did not complete discovery/enrollment; retrying after a delay or on the next vault notice"
+                );
             }
         }
         Ok(())

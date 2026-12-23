@@ -178,7 +178,13 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     let generation = match store.github_repo_binding_generation() {
         Ok(generation) => generation,
         Err(error) => {
-            eprintln!(warn storage: "GitHub binding generation preflight failed for request {request_id}, nonce {nonce}: {error}");
+            tracing::warn!(
+                target: "storage",
+                %request_id,
+                %nonce,
+                %error,
+                "GitHub binding generation preflight failed"
+            );
             let mut reply = gates::run_scoped_mode(
                 store,
                 caller_principal,
@@ -211,7 +217,13 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 json!({"status":"refused","refusal_code":"store_failure","retry_same_nonce":true})
             };
             if let Err(error) = store.audit_github_facade(&reply) {
-                eprintln!(error storage: "GitHub facade audit failed for nonce {nonce}, request {}: {error}", reply.request_id);
+                tracing::error!(
+                    target: "storage",
+                    %nonce,
+                    request_id = %reply.request_id,
+                    %error,
+                    "GitHub facade audit failed"
+                );
             }
             return Some(json!({"result":outcome}));
         }
@@ -251,7 +263,13 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         _ => replay_or_refusal(&reply),
     };
     if let Err(error) = store.audit_github_facade(&reply) {
-        eprintln!(error storage: "GitHub facade audit failed for nonce {nonce}, request {}: {error}", reply.request_id);
+        tracing::error!(
+            target: "storage",
+            %nonce,
+            request_id = %reply.request_id,
+            %error,
+            "GitHub facade audit failed"
+        );
     }
     Some(json!({"result":outcome, "repo_binding_generation":generation}))
 }

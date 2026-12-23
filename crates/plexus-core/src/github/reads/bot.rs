@@ -481,7 +481,11 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> BotCall<'_, C, T> {
             },
             now,
         ) {
-            eprintln!(warn governance: "recording a GitHub bot rate limit failed: {error}");
+            tracing::warn!(
+                target: "governance",
+                %error,
+                "recording a GitHub bot rate limit failed"
+            );
         }
     }
 }

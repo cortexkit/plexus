@@ -402,11 +402,11 @@ fn sse_body_failures_have_an_operator_cause_and_path() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(
-        stderr.contains("MCP SSE body read failed:"),
+        stderr.contains("MCP SSE body read failed failure="),
         "SSE read failure must name the cause: {stderr}"
     );
     assert!(
-        stderr.contains("status=200 path=/"),
+        stderr.contains("status=200 endpoint=/"),
         "SSE read failure must name its endpoint path: {stderr}"
     );
 }

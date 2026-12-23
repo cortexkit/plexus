@@ -165,7 +165,7 @@ impl WatchError {
 }
 
 fn store_failure(error: cortexkit_store::StoreError) -> WatchError {
-    crate::diag!(warn poller: "outside watch store operation failed: {error}");
+    tracing::warn!(target: "poller", %error, "outside watch store operation failed");
     WatchError::StoreFailure
 }
 
@@ -495,7 +495,11 @@ pub(crate) fn housekeeping<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
 ) -> Result<(), WatchError> {
     let store = engine.store();
     for repo in store.expire_outside_watches(now).map_err(store_failure)? {
-        crate::diag!(warn poller: "ended outside watches for {repo}: no affirmative public check in 24 hours");
+        tracing::warn!(
+            target: "poller",
+            repository = %repo,
+            "ended outside watches: no affirmative public check in 24 hours"
+        );
     }
     for repo in store
         .outside_watch_rechecks_due(now)
@@ -522,7 +526,12 @@ pub(crate) fn housekeeping<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 .outside_watch_end_repository(&repo)
                 .map_err(store_failure)?,
             Err(error) if first => {
-                crate::diag!(warn poller: "paused outside polling for {repo}: public check inconclusive ({})", error.code())
+                tracing::warn!(
+                    target: "poller",
+                    repository = %repo,
+                    code = error.code(),
+                    "paused outside polling: public check inconclusive"
+                )
             }
             Err(_) => {}
         }

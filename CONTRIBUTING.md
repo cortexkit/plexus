@@ -81,6 +81,69 @@ The train, staging, release and deployment-acceptance scripts under `scripts/`
 are maintainer tooling. They need repository push rights or a live operator
 installation, and a pull request never needs them.
 
+## Log lines
+
+A daemon log line is one plain `tracing` macro: a literal target, named fields
+and a fixed sentence.
+
+```rust
+tracing::warn!(
+    target: "governance",
+    connection_id = %id,
+    error = %error,
+    "local server could not be held"
+);
+```
+
+`ck doctor --issue` builds a public problem report, and it shows only sentences
+and fields listed in `crates/plexus-module/doctor-manifest.json`. That list is
+generated from the log calls, so never put a value into the sentence and never
+write a log call inside another macro (`tokio::select!`, `macro_rules!`); put it
+in a function instead. Two different faults get two different sentences.
+
+**After adding or changing a log call**, regenerate the list and commit it:
+
+```sh
+scripts/log-manifest.sh --write
+```
+
+The first run builds the generator at the version the script pins. The gate
+fails when the list and the code differ, or when the generator cannot read a
+call. A bare `eprintln!` does not compile in the daemon crates; text a person
+reads on a terminal is written `std::eprintln!`.
+
+**The level** answers what an operator does when the line appears:
+
+- `error`: something is broken and needs a person. A guard failed closed, a
+  record was lost, an invariant did not hold.
+- `warn`: something degraded or was refused and the system continued. Worth
+  noticing during an incident, not worth waking anyone.
+- `info`: routine work that completed, or a fact about one request that is gone
+  once the moment passes, such as which principal a bind resolved to.
+- `debug`: detail an operator can regenerate on demand, useful only to someone
+  already inside this subsystem.
+
+The default shows `info` and above. A `debug` line stays out of an operator's
+way until they ask for it by component: `CK_LOG=plexus.poller=debug`.
+
+**The target** is one of the components in
+`crates/plexus-core/src/logging.rs`, each described there. A test fails on any
+other target.
+
+**A field's name decides whether its value is published.** The names `code`,
+`reason`, `state`, `cause`, `kind`, `outcome`, `level` and `version`, and names
+ending in `_code`, `_reason`, `_state`, `_version`, `_count`, `_bytes`, `_ms`,
+`_id`, `_ref`, `_path`, `_dir` or `_file`, among others, reach a public report
+(ids and paths only as an alias). Use them only for Plexus's own fixed codes,
+its numbers, ids and its own files. Free text goes into a name that is not
+published: an error's text is `error`, and anything a vendor or another module
+wrote, a URL, a repository, a query or a person's name gets a plain name such as
+`vendor_text`, `endpoint`, `repository`, `query` or `name`. The one exception is
+the refusal code of another CortexKit module, such as the vault: that is
+`refusal_code`, because a report about a refusal is no use without it. When
+unsure, choose a name that is not published. Section 5 of the `cortexkit-doctor` crate's
+CONTRACT.md has the full rules.
+
 ## Once a change has a go
 
 - `./scripts/rust-test-gate.sh` must pass.

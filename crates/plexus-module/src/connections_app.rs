@@ -78,7 +78,7 @@ pub(super) fn unadmitted() -> ErrorBody {
 }
 
 fn store_failure(error: &impl std::fmt::Display) -> ErrorBody {
-    plexus_core::diag!(warn storage: "connections app store operation failed: {error}");
+    tracing::warn!(target: "storage", %error, "connections app store operation failed");
     ErrorBody::new(
         "store_failure",
         "connections app data could not be read or changed",

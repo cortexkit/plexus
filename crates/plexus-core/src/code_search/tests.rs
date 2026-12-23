@@ -41,11 +41,11 @@ fn store_and_reply_errors_keep_operator_diagnostics() {
     assert!(output.status.success(), "diagnostic fixture must complete");
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("github_code_search reply unreadable:"),
+        stderr.contains("github_code_search reply unreadable error="),
         "reply error cause must reach operator logs: {stderr}"
     );
     assert!(
-        stderr.contains("github_code_search store lookup failed:")
+        stderr.contains("github_code_search store lookup failed error=")
             && stderr.contains("web_search_limits"),
         "store error cause must reach operator logs: {stderr}"
     );

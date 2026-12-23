@@ -225,7 +225,11 @@ impl plexus_core::web_search::routing::RouteFactPublisher for RouteFactBus {
                 .await
                 .map_err(|_| "route_fact_publish_failed")?;
             if receipt.duplicate() {
-                plexus_core::diag!(debug bus: "route fact retry acknowledged: id={msg_id}");
+                tracing::debug!(
+                    target: "bus",
+                    notice_id = %msg_id,
+                    "route fact retry acknowledged"
+                );
             }
             Ok(())
         })
@@ -293,7 +297,12 @@ pub(crate) fn notice_headers(
     .map(|(name, _)| name)
     .collect();
     if !undeclared.is_empty() {
-        eprintln!(warn bus: "{event_name} notice withheld undeclared labels {undeclared:?}");
+        tracing::warn!(
+            target: "bus",
+            event = %event_name,
+            labels = ?undeclared,
+            "notice withheld undeclared labels"
+        );
     }
     for name in declaration.headers {
         let value = match *name {
@@ -573,9 +582,13 @@ async fn drain_version_pass(
         let (subject, digest, mut headers) = match prepare_notice(account, event, version) {
             Ok(notice) => notice,
             Err(reason) => {
-                eprintln!(error bus:
-                    "outbox event {} (v{version}, {}) cannot be published and is skipped: {reason}",
-                    event.event_key, event.event_name
+                tracing::error!(
+                    target: "bus",
+                    event_key = %event.event_key,
+                    version,
+                    event = %event.event_name,
+                    error = %reason,
+                    "outbox event cannot be published and is skipped"
                 );
                 mark_unpublishable(
                     store,
@@ -613,7 +626,13 @@ async fn drain_version_pass(
         {
             Ok(receipt) => receipt,
             Err(error) if error == "nats_publish_refused" => {
-                eprintln!(warn bus: "outbox publish refused: event_key={} version={version} code=nats_publish_refused", event.event_key);
+                tracing::warn!(
+                    target: "bus",
+                    event_key = %event.event_key,
+                    version,
+                    code = "nats_publish_refused",
+                    "outbox publish refused"
+                );
                 refused.push(event.event_key.clone());
                 unpublishable.advance(version, cursor.clone());
                 first_error.get_or_insert(error);
@@ -627,9 +646,13 @@ async fn drain_version_pass(
         if receipt.duplicate() {
             // A stored event has one immutable notice id per version. A duplicate
             // acknowledges that same notice after a publish-before-stamp crash.
-            eprintln!(debug bus:
-                "outbox notice retry acknowledged: subject={subject} id={notice_id} event_key={} stream_sequence={}",
-                event.event_key, receipt.stream_sequence()
+            tracing::debug!(
+                target: "bus",
+                %subject,
+                %notice_id,
+                event_key = %event.event_key,
+                stream_sequence = receipt.stream_sequence(),
+                "outbox notice retry acknowledged"
             );
         }
 
@@ -1032,7 +1055,10 @@ pub(crate) fn spawn_outbox_drain(
                         )) => {
                             state.health.note_bus_not_set_up();
                             if !no_setup_logged {
-                                plexus_core::diag!(info bus: "no hub configured; will retry the shared bus session");
+                                tracing::info!(
+                                    target: "bus",
+                                    "no hub configured; will retry the shared bus session"
+                                );
                                 no_setup_logged = true;
                             }
                             None
@@ -1040,7 +1066,11 @@ pub(crate) fn spawn_outbox_drain(
                         OutboxPassError::Connect(error) => {
                             state.health.note_bus_connect_failed();
                             if !connect_failure_logged {
-                                plexus_core::diag!(info bus: "shared bus session unavailable ({}); timers remain active", error.log_code());
+                                tracing::info!(
+                                    target: "bus",
+                                    code = error.log_code(),
+                                    "shared bus session unavailable; timers remain active"
+                                );
                                 connect_failure_logged = true;
                             }
                             None

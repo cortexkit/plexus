@@ -51,9 +51,11 @@ where
             .store
             .abandon_reservation(&reservation.principal, &reservation.reservation_id)
         {
-            eprintln!(error governance:
-                "could not abandon unsent reservation {}: {error}",
-                reservation.reservation_id
+            tracing::error!(
+                target: "governance",
+                reservation_id = %reservation.reservation_id,
+                %error,
+                "could not abandon unsent reservation"
             );
         }
     }
@@ -110,32 +112,43 @@ where
             ApprovalScopeVerdict::Hold(reason) => (reason, true),
         };
         if let Err(error) = &answer {
-            eprintln!(warn governance:
-                "scope read for approval {} failed: {}",
-                bound.request_id, error.0
+            tracing::warn!(
+                target: "governance",
+                request_id = %bound.request_id,
+                error = %error.0,
+                "scope read for approval failed"
             );
         }
         if let Err(error) = self
             .store
             .abandon_reservation(&reservation.principal, &reservation.reservation_id)
         {
-            eprintln!(error governance:
-                "could not abandon reservation {} after its approval's scope check: {error}",
-                reservation.reservation_id
+            tracing::error!(
+                target: "governance",
+                reservation_id = %reservation.reservation_id,
+                %error,
+                "could not abandon reservation after its approval's scope check"
             );
         }
         if held {
-            eprintln!(info governance:
-                "approval {} held unsent ({code}): scope {}/{}@{} not confirmed yet",
-                bound.request_id, bound.owner, bound.scope_ref, bound.scope_epoch
+            tracing::info!(
+                target: "governance",
+                request_id = %bound.request_id,
+                code,
+                owner = %bound.owner,
+                scope_ref = %bound.scope_ref,
+                scope_epoch = bound.scope_epoch,
+                "approval held unsent: its scope is not confirmed yet"
             );
             if let Err(error) = self
                 .store
                 .hold_scoped_approval(&reservation.principal, &bound.request_id)
             {
-                eprintln!(error governance:
-                    "could not mark approval {} as waiting: {error}",
-                    bound.request_id
+                tracing::error!(
+                    target: "governance",
+                    request_id = %bound.request_id,
+                    %error,
+                    "could not mark approval as waiting"
                 );
             }
             self.audit_dispatch_denial(reservation, crate::scope::APPROVED_WAITING);
@@ -146,17 +159,24 @@ where
                 Retryability::AutoRetryable,
             ));
         }
-        eprintln!(warn governance:
-            "approval {} not run ({code}): scope {}/{}@{}",
-            bound.request_id, bound.owner, bound.scope_ref, bound.scope_epoch
+        tracing::warn!(
+            target: "governance",
+            request_id = %bound.request_id,
+            code,
+            owner = %bound.owner,
+            scope_ref = %bound.scope_ref,
+            scope_epoch = bound.scope_epoch,
+            "approval not run: its scope refused it"
         );
         if let Err(error) =
             self.store
                 .refuse_scoped_approval(&reservation.principal, &bound.request_id, code)
         {
-            eprintln!(error governance:
-                "could not retire approval {} after its scope refused it: {error}",
-                bound.request_id
+            tracing::error!(
+                target: "governance",
+                request_id = %bound.request_id,
+                %error,
+                "could not retire approval after its scope refused it"
             );
         }
         self.audit_dispatch_denial(reservation, code);
@@ -225,7 +245,13 @@ where
                 &connection.connection_id,
                 &reservation.action,
             )
-            .inspect_err(|error| eprintln!(error governance: "catalog unreadable during authority recheck: {error}"))
+            .inspect_err(|error| {
+                tracing::error!(
+                    target: "governance",
+                    %error,
+                    "catalog unreadable during authority recheck"
+                )
+            })
             .ok()
             .flatten()
             .and_then(|action| {
@@ -235,9 +261,17 @@ where
                     &reservation.action,
                     reservation.args.clone(),
                 );
-                request.attributed_agent_id.clone_from(&reservation.attributed_agent_id);
+                request
+                    .attributed_agent_id
+                    .clone_from(&reservation.attributed_agent_id);
                 self.capture_authority_baseline(connection, &request, &action)
-                    .inspect_err(|error| eprintln!(error governance: "authority snapshot unreadable: {error:?}"))
+                    .inspect_err(|error| {
+                        tracing::error!(
+                            target: "governance",
+                            ?error,
+                            "authority snapshot unreadable"
+                        )
+                    })
                     .ok()
             });
         let dimension = current

@@ -1704,7 +1704,10 @@ fn retain_unstored_keyed_events<E>(
         // failed lookup must not discard a new revision or prevent subscribers
         // from being notified that an event is ready.
         Err(_) => {
-            crate::diag!(warn poller: "stored event key lookup failed; retaining candidates for insert-time deduplication");
+            tracing::warn!(
+                target: "poller",
+                "stored event key lookup failed; retaining candidates for insert-time deduplication"
+            );
             return 0;
         }
     };
@@ -1758,7 +1761,10 @@ fn retain_unstored_payloads<E>(
             // unchanged. Keep it so insert-time dedupe may spend some work, but
             // a real same-timestamp edit is never discarded permanently.
             Err(_) => {
-                eprintln!(warn poller: "stored payload lookup failed; retaining candidates for insert-time deduplication");
+                tracing::warn!(
+                    target: "poller",
+                    "stored payload lookup failed; retaining candidates for insert-time deduplication"
+                );
                 return 0;
             }
         }
@@ -2175,8 +2181,12 @@ where
         let id = &subscription.subscription_id;
         let interval_ms = crate::scheduler::relay_retry_interval_ms(id, retry_s, cadence_s);
         if interval_ms < cadence_s.saturating_mul(1000) {
-            let seconds = (interval_ms + 999) / 1000;
-            diag!(info poller: "{id}: inconclusive after a relay marker; retrying in {seconds}s");
+            tracing::info!(
+                target: "poller",
+                subscription_id = %id,
+                retry_after_ms = interval_ms,
+                "poll inconclusive after a relay marker; retrying soon"
+            );
         }
     }
 
@@ -2229,7 +2239,12 @@ where
         ) {
             Ok(stored) => stored.iter().filter(|stored| !**stored).count(),
             Err(error) => {
-                eprintln!(warn poller: "late row lookup failed subscription={:?}: {error}", subscription.subscription_id);
+                tracing::warn!(
+                    target: "poller",
+                    subscription_id = %subscription.subscription_id,
+                    %error,
+                    "late row lookup failed"
+                );
                 0
             }
         }
@@ -2315,7 +2330,12 @@ where
         // the watched read: this cycle publishes with what the cache already
         // holds, nothing is stamped or counted, and the next poll asks again.
         let unclaimed = |error: &dyn std::fmt::Display| {
-            eprintln!(warn poller: "repository identity skipped for {name}: store failure: {error}");
+            tracing::warn!(
+                target: "poller",
+                repository = %name,
+                %error,
+                "repository identity skipped: store failure"
+            );
         };
         let resolution_due = cache_entry
             .as_ref()
@@ -2630,7 +2650,7 @@ where
                 ) {
                     // Same as the vendor path: a successful observation stays
                     // successful if the later trim fails. Retention retries.
-                    eprintln!(warn poller: "subscription retention failed: {error}");
+                    tracing::warn!(target: "poller", %error, "subscription retention failed");
                 }
                 PollCycle::Completed {
                     inserted: outcomes
@@ -2672,7 +2692,12 @@ where
     ) -> PollCycle {
         if let ProbeError::Execution { message } = error {
             if let Some(message) = crate::text::bounded_label(message, 512) {
-                diag!(warn poller: "probe {subscription_id} execution failed: {message}");
+                tracing::warn!(
+                    target: "poller",
+                    %subscription_id,
+                    error = %message,
+                    "probe execution failed"
+                );
             }
         }
         match probe_run_outcome(error) {
@@ -2829,7 +2854,12 @@ where
             let late_rows = self.count_late_rows(principal, subscription, &advance.events);
             if late_rows > 0 {
                 accounting::record_late_rows(&subscription.subscription_id, late_rows);
-                eprintln!(info poller: "ordered_timestamp_late_rows subscription_id={:?} count={late_rows}", subscription.subscription_id);
+                tracing::info!(
+                    target: "poller",
+                    subscription_id = %subscription.subscription_id,
+                    late_row_count = late_rows,
+                    "ordered_timestamp_late_rows"
+                );
             }
             settle_ordered_window(
                 &subscription.cursor_state,
@@ -2867,9 +2897,16 @@ where
             }
         }
         retain_changed_replay_candidates(&mut advance.events, &mut advance.dropped, |candidates| {
-            store.unchanged_event_payloads(principal, &subscription.subscription_id, candidates).inspect_err(|error| {
-                eprintln!(warn poller: "stored payload lookup failed subscription={:?}: {error}", subscription.subscription_id);
-            })
+            store
+                .unchanged_event_payloads(principal, &subscription.subscription_id, candidates)
+                .inspect_err(|error| {
+                    tracing::warn!(
+                        target: "poller",
+                        subscription_id = %subscription.subscription_id,
+                        %error,
+                        "stored payload lookup failed"
+                    );
+                })
         });
         // Only a watch with an actor source spends vendor reads on enrichment,
         // so only it pays for the extra per-item lookup. Without one, an
@@ -2886,13 +2923,20 @@ where
                             "stored payload lookup failure injected by a test".to_string(),
                         ));
                     }
-                    store.unchanged_event_payloads(
-                        principal,
-                        &subscription.subscription_id,
-                        candidates,
-                    ).inspect_err(|error| {
-                        eprintln!(warn poller: "stored payload lookup failed subscription={:?}: {error}", subscription.subscription_id);
-                    })
+                    store
+                        .unchanged_event_payloads(
+                            principal,
+                            &subscription.subscription_id,
+                            candidates,
+                        )
+                        .inspect_err(|error| {
+                            tracing::warn!(
+                                target: "poller",
+                                subscription_id = %subscription.subscription_id,
+                                %error,
+                                "stored payload lookup failed"
+                            );
+                        })
                 },
             )
         } else {
@@ -3020,7 +3064,7 @@ where
                     UNACKED_MAX_AGE_MS,
                     UNACKED_MAX_ROWS,
                 ) {
-                    eprintln!(warn poller: "subscription retention failed: {error}");
+                    tracing::warn!(target: "poller", %error, "subscription retention failed");
                 }
                 PollCycle::Completed {
                     inserted: outcomes
@@ -3544,14 +3588,22 @@ fn log_actor_unknown(subscription: &TriggerSubscription, event: &DerivedEvent, r
             event.vendor_event_id.clone(),
         ));
     if first {
-        crate::diag!(warn poller:
-            "actor_enrichment_unknown subscription={:?} item={:?} actor_source={:?} reason={reason}",
-            subscription.subscription_id, event.vendor_event_id, subscription.actor_source
+        tracing::warn!(
+            target: "poller",
+            subscription_id = %subscription.subscription_id,
+            item = %event.vendor_event_id,
+            actor_source = ?subscription.actor_source,
+            detail = %reason,
+            "actor_enrichment_unknown"
         );
     } else {
-        crate::diag!(debug poller:
-            "actor_enrichment_unknown subscription={:?} item={:?} actor_source={:?} reason={reason}",
-            subscription.subscription_id, event.vendor_event_id, subscription.actor_source
+        tracing::debug!(
+            target: "poller",
+            subscription_id = %subscription.subscription_id,
+            item = %event.vendor_event_id,
+            actor_source = ?subscription.actor_source,
+            detail = %reason,
+            "actor_enrichment_unknown"
         );
     }
 }
@@ -4139,12 +4191,22 @@ fn track_credential_repair(principal: &str, connection_id: &str, cycle: &PollCyc
     match cycle {
         PollCycle::Inconclusive { code } if needs_credential_repair(cycle) => {
             if accounting::mark_credential_repair(&connection, code) {
-                eprintln!(error poller: "credential_needs_repair connection={connection:?} code={code}: watches on this connection are retried at most hourly until the credential is repaired");
+                tracing::error!(
+                    target: "poller",
+                    %connection,
+                    %code,
+                    "credential_needs_repair: watches on this connection are retried at most hourly until the credential is repaired"
+                );
             }
         }
         PollCycle::Completed { .. } => {
             if let Some(code) = accounting::clear_credential_repair(&connection) {
-                eprintln!(info poller: "credential_repaired connection={connection:?} previous_code={code}");
+                tracing::info!(
+                    target: "poller",
+                    %connection,
+                    previous_code = %code,
+                    "credential_repaired"
+                );
             }
         }
         _ => {}

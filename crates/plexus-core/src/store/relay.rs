@@ -43,7 +43,13 @@ fn log_marker_due(reason: &str, watches: usize) {
     // Count committed watch marks, including repeats; suppressed markers join the next line.
     let mut log = MARKER_LOG.lock().unwrap();
     if let Some((markers, watches)) = log.record(watches, Instant::now()) {
-        diag!(info relay: "relay markers made watches due: latest_reason={reason} markers={markers} watch_marks={watches}");
+        tracing::info!(
+            target: "relay",
+            latest_reason = reason,
+            marker_count = markers,
+            watch_mark_count = watches,
+            "relay markers made watches due"
+        );
     }
 }
 
@@ -205,7 +211,13 @@ impl AppRelayMetadataSnapshot {
             return false;
         };
         if self.reported.insert(reference.into(), (stored, vault)) != Some((stored, vault)) {
-            diag!(warn relay: "relay App ID mismatch: handle={handle:?} stored_app_id={stored} vault_app_id={vault}");
+            tracing::warn!(
+                target: "relay",
+                app_handle_id = %handle,
+                stored_app = stored,
+                vault_app = vault,
+                "relay App ID mismatch"
+            );
         }
         true
     }
@@ -294,9 +306,23 @@ fn record_drop<I>(
     event_outbox::increment(conn, reason.counter(), 1)?;
     // Malformed payloads need immediate visibility; a changed GitHub repository ID already emits a storage warning.
     if reason == DropReason::InvalidPayload {
-        diag!(info relay: "relay event dropped reason={reason:?} seq={} event={} action={:?}", event.seq, event.event, event.action);
+        tracing::info!(
+            target: "relay",
+            reason = reason.counter(),
+            seq = event.seq,
+            event = %event.event,
+            action = event.action.as_deref(),
+            "relay event dropped"
+        );
     } else {
-        diag!(debug relay: "relay event dropped reason={reason:?} seq={} event={} action={:?}", event.seq, event.event, event.action);
+        tracing::debug!(
+            target: "relay",
+            reason = reason.counter(),
+            seq = event.seq,
+            event = %event.event,
+            action = event.action.as_deref(),
+            "relay event dropped"
+        );
     }
     Ok(CommitOutcome::Dropped(reason))
 }
@@ -532,7 +558,11 @@ impl PlexusStore {
             let mut committed = old.as_ref().filter(|_| !changed).map_or(0, |c| c.committed_seq);
             if changed {
                 reset = Some(CoverageReset::StreamChanged);
-                diag!(warn relay: "relay {source} stream changed; full reconcile queued");
+                tracing::warn!(
+                    target: "relay",
+                    %source,
+                    "relay stream changed; full reconcile queued"
+                );
                 watches += reconcile(conn, None, ReconcileReason::CoverageReset)?;
             }
             let floor = hello.oldest_seq - 1;
@@ -543,13 +573,25 @@ impl PlexusStore {
             // holds and reconcile everything, as for a changed stream.
             if !changed && committed >= hello.next_seq {
                 reset = Some(CoverageReset::SequenceReset);
-                diag!(warn relay: "relay {source} sequence went back from committed {committed} to next {}; full reconcile queued", hello.next_seq);
+                tracing::warn!(
+                    target: "relay",
+                    %source,
+                    committed_seq = committed,
+                    next_seq = hello.next_seq,
+                    "relay sequence went back; full reconcile queued"
+                );
                 watches += reconcile(conn, None, ReconcileReason::CoverageReset)?;
                 committed = floor.max(hello.last_acked_seq.min(hello.next_seq - 1));
             }
             if committed < floor || committed < hello.last_acked_seq {
                 reset = reset.or(Some(CoverageReset::Gap));
-                diag!(warn relay: "relay {source} gap {}..{}; full reconcile queued", committed + 1, floor.max(hello.last_acked_seq));
+                tracing::warn!(
+                    target: "relay",
+                    %source,
+                    first_missing_seq = committed + 1,
+                    last_missing_seq = floor.max(hello.last_acked_seq),
+                    "relay gap; full reconcile queued"
+                );
                 watches += reconcile(conn, None, ReconcileReason::CoverageReset)?;
                 committed = floor.max(hello.last_acked_seq);
             }
@@ -631,13 +673,22 @@ impl PlexusStore {
         let mut late_ci = None;
         self.inner.with_conn_fenced(|conn| {
             let current = cursor(conn, source)?.ok_or_else(protocol_error)?;
-            if current.stream_id != stream { return Err(protocol_error()); }
-            if event.seq <= current.committed_seq { return Ok(()); }
-            if event.seq != current.committed_seq + 1 { return Err(protocol_error()); }
+            if current.stream_id != stream {
+                return Err(protocol_error());
+            }
+            if event.seq <= current.committed_seq {
+                return Ok(());
+            }
+            if event.seq != current.committed_seq + 1 {
+                return Err(protocol_error());
+            }
             let seq = i64::try_from(event.seq)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
             let advance = || {
-                conn.execute("UPDATE relay_cursor SET committed_seq=?1 WHERE source=?2 AND stream_id=?3", (seq, source, stream))?;
+                conn.execute(
+                    "UPDATE relay_cursor SET committed_seq=?1 WHERE source=?2 AND stream_id=?3",
+                    (seq, source, stream),
+                )?;
                 fleet_watches::stage_relay_cursor(conn, source)
             };
             let admitted = match app {
@@ -661,20 +712,37 @@ impl PlexusStore {
                         Stub::Overflow => "overflow",
                     };
                     for repo in repositories {
-                        due_watches += reconcile(conn, Some((&repo, None)), ReconcileReason::WebhookMarker)?;
+                        due_watches +=
+                            reconcile(conn, Some((&repo, None)), ReconcileReason::WebhookMarker)?;
                     }
                     if matches!(stub, Stub::Overflow) {
-                        diag!(warn relay: "relay {source} overflow gap at seq={}; bound repositories queued for reconcile", event.seq);
+                        tracing::warn!(
+                            target: "relay",
+                            %source,
+                            seq = event.seq,
+                            "relay overflow gap; bound repositories queued for reconcile"
+                        );
                     }
                 }
-                Some(Stub::Oversized) => { marker_reason = "oversized"; due_watches += reread(conn, event)?; }
-                Some(Stub::RateLimited) => { marker_reason = "rate_limited"; due_watches += reread(conn, event)?; }
+                Some(Stub::Oversized) => {
+                    marker_reason = "oversized";
+                    due_watches += reread(conn, event)?;
+                }
+                Some(Stub::RateLimited) => {
+                    marker_reason = "rate_limited";
+                    due_watches += reread(conn, event)?;
+                }
                 Some(Stub::Overflow) if app.is_some() => {
                     marker_reason = "overflow";
                     due_watches += reread(conn, event)?;
                 }
                 Some(Stub::Overflow) => {
-                    diag!(warn relay: "relay overflow gap at seq={} installation={}; full reconcile queued", event.seq, installation_id.unwrap_or_default());
+                    tracing::warn!(
+                        target: "relay",
+                        seq = event.seq,
+                        installation = installation_id.unwrap_or_default(),
+                        "relay overflow gap; full reconcile queued"
+                    );
                     // Relay installations are not agent bot Apps; without an authoritative mapping, reconcile all watches.
                     marker_reason = "overflow";
                     due_watches += reconcile(conn, None, ReconcileReason::WebhookMarker)?;
@@ -682,15 +750,32 @@ impl PlexusStore {
                 None if event.event == "cortexkit_installation_bound" => {
                     marker_reason = "installation_bound";
                     match event.body.get("repositories") {
-                        Some(Value::Null) => due_watches += reconcile(conn, None, ReconcileReason::WebhookMarker)?,
-                        Some(Value::Array(repos)) => for repo in repos {
-                            if let Some((name, id)) = repository_item(repo) { due_watches += reconcile(conn, Some((&name, Some(id))), ReconcileReason::WebhookMarker)?; }
-                        },
+                        Some(Value::Null) => {
+                            due_watches += reconcile(conn, None, ReconcileReason::WebhookMarker)?
+                        }
+                        Some(Value::Array(repos)) => {
+                            for repo in repos {
+                                if let Some((name, id)) = repository_item(repo) {
+                                    due_watches += reconcile(
+                                        conn,
+                                        Some((&name, Some(id))),
+                                        ReconcileReason::WebhookMarker,
+                                    )?;
+                                }
+                            }
+                        }
                         _ => return Err(protocol_error()),
                     }
                 }
                 None => {
-                    if let Err(reason) = admit(conn, event, received, &self.ci_runs, &mut due_watches, &mut late_ci)? {
+                    if let Err(reason) = admit(
+                        conn,
+                        event,
+                        received,
+                        &self.ci_runs,
+                        &mut due_watches,
+                        &mut late_ci,
+                    )? {
                         outcome = record_drop(conn, event, reason)?;
                     } else {
                         outcome = CommitOutcome::Stored;
@@ -706,7 +791,14 @@ impl PlexusStore {
             late_ms,
         }) = late_ci
         {
-            diag!(info relay: "CI webhook dropped as already delivered by polling: repo={repo} kind={kind} github_id={id} late_ms={late_ms}");
+            tracing::info!(
+                target: "relay",
+                repository = %repo,
+                ci_kind = %kind,
+                github_number = %id,
+                late_ms,
+                "CI webhook dropped as already delivered by polling"
+            );
         }
         log_marker_due(marker_reason, due_watches);
         if committed_new && event.stub.is_none() && event.event == "workflow_run" {

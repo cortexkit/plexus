@@ -58,7 +58,11 @@ pub(super) fn repair_local_watch_suspensions(store: &SqliteStore) -> Result<(), 
             Ok(repaired)
         })?;
         if repaired > 0 {
-            crate::diag!(info storage: "reactivated {repaired} mirrored GitHub watch(es) suspended by local authorization");
+            tracing::info!(
+                target: "storage",
+                watch_count = repaired,
+                "reactivated mirrored GitHub watches suspended by local authorization"
+            );
         }
     }
     Ok(())

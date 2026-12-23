@@ -248,8 +248,11 @@ where
     /// marked; one the claim already consumed is left alone.
     fn hold_approval_for_retry(&self, principal: &str, request_id: &str) {
         if let Err(error) = self.store.hold_scoped_approval(principal, request_id) {
-            eprintln!(error governance:
-                "could not hold approval {request_id} for retry: {error}"
+            tracing::error!(
+                target: "governance",
+                %request_id,
+                %error,
+                "could not hold approval for retry"
             );
         }
     }
@@ -272,8 +275,11 @@ where
             Ok(Some(request)) => request,
             Ok(None) => return Err(Denial::StoreFailure),
             Err(error) => {
-                eprintln!(warn consent:
-                    "consent card for request {request_id} was not filed (store_failure): {error}"
+                tracing::warn!(
+                    target: "consent",
+                    %request_id,
+                    %error,
+                    "consent card was not filed (store_failure)"
                 );
                 return Err(Denial::StoreFailure);
             }
@@ -318,9 +324,10 @@ where
                 .mark_transient_preview_request(&connection.principal, request_id)
                 .map_err(|_| Denial::StoreFailure)?;
             if email.is_none() && !cards.supports_transient_preview() {
-                crate::diag!(warn consent:
-                    "consent card for request {request_id} was not filed: Approvals does not advertise {}",
-                    crate::consent_card::transient_preview::CAPABILITY
+                tracing::warn!(
+                    target: "consent",
+                    %request_id,
+                    "consent card was not filed: Approvals does not advertise transient-preview/v1"
                 );
                 return Err(self.refuse_unfiled_preview_card(&request));
             }
@@ -366,9 +373,11 @@ where
             &offer,
             self.safety_settings.choices().require_card_presence,
         ) {
-            eprintln!(warn consent:
-                "consent card for request {request_id} was not filed ({}); it stays pending for the operator",
-                error.code()
+            tracing::warn!(
+                target: "consent",
+                %request_id,
+                error = %error.code(),
+                "consent card was not filed; the request stays pending for the operator"
             );
             // A temporary preview has no operator fallback: without a card the
             // held arguments would wait in the store with nobody to show them.
@@ -456,9 +465,11 @@ where
             "withdrawn",
             &request.requester,
         ) {
-            crate::diag!(warn consent:
-                "could not cancel request {} after its card was refused: {error}",
-                request.request_id
+            tracing::warn!(
+                target: "consent",
+                request_id = %request.request_id,
+                %error,
+                "could not cancel request after its card was refused"
             );
         }
         self.audit_approval_resolution(request, &request.requester, "consent_unavailable");
@@ -484,7 +495,12 @@ where
         action: &str,
         error: &crate::consent_card::ElicitationCallError,
     ) -> Denial {
-        eprintln!(warn consent: "consent_unavailable for action {action} ({})", error.code());
+        tracing::warn!(
+            target: "consent",
+            %action,
+            error = %error.code(),
+            "consent_unavailable for an action"
+        );
         Denial::ConsentUnavailable {
             action: action.into(),
         }
@@ -552,9 +568,11 @@ where
             return None;
         }
         // The card id identifies the case; the preview text is never logged.
-        crate::diag!(warn consent:
-            "approved card {id} does not record the preview built for request {}; nothing was sent",
-            request.request_id
+        tracing::warn!(
+            target: "consent",
+            card_id = %id,
+            request_id = %request.request_id,
+            "approved card does not record the preview built for its request; nothing was sent"
         );
         Some(self.refuse_held_preview_call(request, id))
     }
@@ -577,9 +595,12 @@ where
                 )
             });
         if let Err(error) = settled {
-            crate::diag!(warn consent:
-                "could not close request {} after refusing card {id}: {error}",
-                request.request_id
+            tracing::warn!(
+                target: "consent",
+                request_id = %request.request_id,
+                card_id = %id,
+                %error,
+                "could not close request after refusing its card"
             );
         }
         self.audit_approval_resolution(request, &decider, "consent_unavailable");
@@ -699,9 +720,11 @@ where
                     if let Some(denial) = self.approved_preview_refusal(&request, id, &record) {
                         if let Err(error) = cards.report_execution(scope, id, APPROVED_NOT_EXECUTED)
                         {
-                            crate::diag!(warn consent:
-                                "could not report execution for {id} ({})",
-                                error.code()
+                            tracing::warn!(
+                                target: "consent",
+                                card_id = %id,
+                                error = %error.code(),
+                                "could not report execution to a consent card"
                             );
                         }
                         return Err(denial);
@@ -780,7 +803,12 @@ where
                     .map(execution_from_dispatch)
                     .unwrap_or(APPROVED_NOT_EXECUTED);
                 if let Err(error) = cards.report_execution(scope, id, execution) {
-                    eprintln!(warn consent: "could not report execution for {id} ({})", error.code());
+                    tracing::warn!(
+                        target: "consent",
+                        card_id = %id,
+                        error = %error.code(),
+                        "could not report execution to a consent card"
+                    );
                 }
                 if let Err(denial) = &result {
                     if !denial.clears_by_waiting() {

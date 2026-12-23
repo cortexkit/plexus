@@ -11,7 +11,7 @@ use super::*;
 use crate::github::reads::bot::{self, EnvelopeShape};
 
 fn refused_locally(reason: &str) -> TransportResponse {
-    eprintln!(warn transport: "REST bot read refused locally: {reason}");
+    tracing::warn!(target: "transport", error = reason, "REST bot read refused locally");
     local_not_sent()
 }
 
@@ -104,7 +104,7 @@ pub(super) fn send(
     let mut headers = match build_headers(&config.credential_bindings, credential) {
         Ok(headers) => headers,
         Err(_) => {
-            eprintln!(warn transport: "REST credential header binding is invalid");
+            tracing::warn!(target: "transport", "REST credential header binding is invalid");
             return local_not_sent();
         }
     };
@@ -158,7 +158,12 @@ fn classify(
     let limit = rate_limit(&headers);
     if let Some(delay) = response_throttle(status, &headers) {
         *throttle_until = throttle_deadline(clock.now(), delay);
-        eprintln!(warn transport: "REST vendor throttle: status={status} retry_after_ms={}", duration_ms(delay));
+        tracing::warn!(
+            target: "transport",
+            status,
+            retry_after_ms = duration_ms(delay),
+            "REST vendor throttle"
+        );
         let mut throttled = crate::http_support::throttled_response("REST", delay);
         throttled.error_message = Some(projection(status, &limit));
         return throttled;
@@ -172,7 +177,14 @@ fn classify(
     let body = match read_body_bounded(response, body_limit) {
         Ok(body) => body,
         Err(BodyReadFailure { failure, cause }) => {
-            eprintln!(warn transport: "REST response body failed on {method} {path}: {failure:?}: {cause}");
+            tracing::warn!(
+                target: "transport",
+                %method,
+                endpoint = %path,
+                ?failure,
+                error = %cause,
+                "REST response body failed"
+            );
             return match failure {
                 HttpAttemptFailure::Timeout => timeout_response(),
                 failure => failure
@@ -198,7 +210,13 @@ fn classify(
         return failed;
     }
     if body.truncated {
-        eprintln!(warn transport: "REST bot read on {method} {path} exceeded {} bytes", bot::MAX_BOT_READ_BODY_BYTES);
+        tracing::warn!(
+            target: "transport",
+            %method,
+            endpoint = %path,
+            limit_bytes = bot::MAX_BOT_READ_BODY_BYTES,
+            "REST bot read exceeded its size limit"
+        );
         let mut refused = TransportResponse::vendor_error("response_too_large");
         refused.error_message = Some(projection(status, &limit));
         return refused;

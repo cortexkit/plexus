@@ -216,29 +216,29 @@ fn tool_display_logs_skips_once_without_call_content() {
         assert!(output.status.success(), "{stderr}");
         let skips: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("search display write skipped:"))
+            .filter(|line| line.contains("search display write skipped"))
             .collect();
         assert_eq!(skips.len(), 7, "{stderr}");
         for (line, (principal, reason)) in skips.into_iter().zip([
-            ("reserved:broca", "schema_pin is missing"),
-            ("direct", "schema_pin is missing"),
+            ("reserved:broca", "schema_pin_missing"),
+            ("direct", "schema_pin_missing"),
             (
                 "direct",
-                "call_key is missing call_key_present=false schema_pin_present=true origin_present=false",
+                "call_key_missing has_call_key=false has_schema_pin=true has_origin=false",
             ),
             (
                 "reserved:broca",
-                "call_key is missing call_key_present=true schema_pin_present=false origin_present=true",
+                "call_key_missing has_call_key=true has_schema_pin=false has_origin=true",
             ),
-            ("direct", "no served search view matches the schema pin"),
-            ("direct", "display server refused the write"),
-            ("reserved:broca", "display server refused the write"),
+            ("direct", "schema_pin_matches_no_served_view"),
+            ("direct", "display_server_refused_write"),
+            ("reserved:broca", "display_server_refused_write"),
         ]) {
             crate::test_logging::assert_diagnostic(
                 line,
                 cortexkit_log::ParsedLevel::Info,
                 "plexus.wire",
-                &format!("search display write skipped: principal={principal} reason={reason}"),
+                &format!("search display write skipped principal={principal} reason={reason}"),
             );
         }
         assert!(!stderr.contains("private-"), "{stderr}");
@@ -308,12 +308,12 @@ fn tool_display_logs_unexpected_reply_once_per_principal_and_outcome() {
         assert!(output.status.success(), "{stderr}");
         let lines: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("search display write unexpected reply:"))
+            .filter(|line| line.contains("search display write unexpected reply"))
             .collect();
         let expected = [
-            r#"principal=direct result="duplicate""#,
-            r#"principal=reserved:broca result="duplicate""#,
-            r#"principal=reserved:broca error_code="invalid_params""#,
+            "principal=direct result=duplicate",
+            "principal=reserved:broca result=duplicate",
+            "principal=reserved:broca refusal_code=invalid_params",
             "principal=reserved:broca result=<object>",
             "principal=reserved:broca result=<redacted>",
         ];
@@ -323,7 +323,7 @@ fn tool_display_logs_unexpected_reply_once_per_principal_and_outcome() {
                 line,
                 cortexkit_log::ParsedLevel::Info,
                 "plexus.wire",
-                &format!("search display write unexpected reply: {outcome}"),
+                &format!("search display write unexpected reply {outcome}"),
             );
         }
         assert!(!stderr.contains("private-"), "{stderr}");

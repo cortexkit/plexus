@@ -51,10 +51,10 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                 .as_ref()
                 .is_some_and(|cards| cards.supports_transient_preview())
         {
-            crate::diag!(warn consent:
-                "paired-computer card for {} was not filed: Approvals does not advertise {}",
-                request.action,
-                crate::consent_card::transient_preview::CAPABILITY
+            tracing::warn!(
+                target: "consent",
+                action = %request.action,
+                "paired-computer card was not filed: Approvals does not advertise transient-preview/v1"
             );
             return Err(unavailable());
         }
@@ -325,8 +325,10 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         // arguments; Approvals records its digest, never the text.
         if let Some(expected) = preview_digest {
             if answer.grants() && !crate::consent_card::preview_digest_matches(&reply, expected) {
-                crate::diag!(warn consent:
-                    "approved paired-computer card {id} does not record the preview built for the held call; nothing was sent"
+                tracing::warn!(
+                    target: "consent",
+                    card_id = %id,
+                    "approved paired-computer card does not record the preview built for the held call; nothing was sent"
                 );
                 return Err(unavailable());
             }

@@ -147,7 +147,11 @@ impl Eligibility {
         let result = match authority {
             Ok((authority, keys_unread)) => {
                 for id in authority.missing_grants.difference(&self.refused) {
-                    plexus_core::diag!(warn scheduler: "GitHub watching refused locally for {id}: required poll grant is missing");
+                    tracing::warn!(
+                        target: "scheduler",
+                        connection = %id,
+                        "GitHub watching refused locally: required poll grant is missing"
+                    );
                 }
                 self.refused = authority.missing_grants;
                 if authority.missing_connection {
@@ -191,7 +195,11 @@ impl Eligibility {
                 // interrupt GitHub watching on a computer that can still do it.
                 Some(ineligible) if ineligible.unread && role.gate.granted() => {
                     if !logged {
-                        plexus_core::diag!(warn wire: "{GITHUB_WATCH_ROLE} kept while its eligibility check fails ({})", ineligible.reason);
+                        tracing::warn!(
+                            target: "wire",
+                            reason = ineligible.reason,
+                            "watch.github kept while its eligibility check fails"
+                        );
                         logged = true;
                     }
                 }
@@ -288,7 +296,11 @@ async fn run_role(
             Exit::Refused(error) | Exit::Ended(error)
                 if last_error.as_deref() != Some(error.code.as_str()) =>
             {
-                plexus_core::diag!(warn wire: "{GITHUB_WATCH_ROLE} lease unavailable ({})", error.code);
+                tracing::warn!(
+                    target: "wire",
+                    refusal_code = %error.code,
+                    "watch.github lease unavailable"
+                );
                 last_error = Some(error.code);
             }
             Exit::Refused(_) | Exit::Ended(_) => {}

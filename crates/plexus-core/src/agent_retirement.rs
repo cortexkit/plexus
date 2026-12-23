@@ -97,7 +97,12 @@ fn sweep_retired_agents_with_budget(
             Ok(true) => {}
             Err(error) => {
                 sweep.revocation_failures += 1;
-                eprintln!(warn governance: "retired agent {agent_id:?}: cleanup failed: {error}");
+                tracing::warn!(
+                    target: "governance",
+                    %agent_id,
+                    %error,
+                    "retired agent cleanup failed"
+                );
             }
             Ok(false) => {
                 // The sweep runs inline in the scheduler pass, and a lookup
@@ -155,12 +160,24 @@ fn revoke_agent(
                     &grant.connection_id,
                     &grant.grant_id,
                 )) {
-                    eprintln!(error governance: "audit append failed: agent_retired revoke_grant principal={:?} grant_id={:?}: {error}", grant.principal, grant.grant_id);
+                    tracing::error!(
+                        target: "governance",
+                        principal = %grant.principal,
+                        grant_id = %grant.grant_id,
+                        %error,
+                        "audit append failed: agent_retired revoke_grant"
+                    );
                 }
             }
             Err(error) => {
                 sweep.revocation_failures += 1;
-                eprintln!(error governance: "retired agent {agent_id:?}: revoking grant {:?} failed: {error}", grant.grant_id);
+                tracing::error!(
+                    target: "governance",
+                    %agent_id,
+                    grant_id = %grant.grant_id,
+                    %error,
+                    "retired agent grant could not be revoked"
+                );
             }
         }
     }
@@ -187,27 +204,48 @@ fn run_and_report_with_sweep(
     let sweep = match sweep(resume_after.as_deref()) {
         Ok(sweep) => sweep,
         Err(error) => {
-            eprintln!(warn governance: "agent retirement sweep failed: {error}");
+            tracing::warn!(target: "governance", %error, "agent retirement sweep failed");
             return;
         }
     };
     *resume_after = sweep.stopped_at.clone();
     drop(resume_after);
     if sweep.agents_unresolved > 0 {
-        eprintln!(warn governance: "agent retirement sweep deferred {} agent(s): registry unavailable or pass budget exhausted", sweep.agents_unresolved);
+        tracing::warn!(
+            target: "governance",
+            agent_count = sweep.agents_unresolved,
+            "agent retirement sweep deferred agents: registry unavailable or pass budget exhausted"
+        );
     }
     if sweep.grants_revoked > 0 {
-        eprintln!(info governance: "agent retirement sweep: {} agent(s) gone, {} grant(s) revoked", sweep.agents_gone.len(), sweep.grants_revoked);
+        tracing::info!(
+            target: "governance",
+            agents_gone_count = sweep.agents_gone.len(),
+            grants_revoked_count = sweep.grants_revoked,
+            "agent retirement sweep revoked grants"
+        );
     }
     for agent_id in &sweep.agents_gone {
         match store.github_handles_for_agent(agent_id) {
             Ok(handles) => {
                 for handle in handles {
-                    eprintln!(info governance: "github handle {} belongs to retired agent {agent_id:?} (status {}); rebind repositories {:?} to a new agent", handle.app_handle_id, handle.status, handle.repositories);
+                    tracing::info!(
+                        target: "governance",
+                        app_handle_id = %handle.app_handle_id,
+                        %agent_id,
+                        status = %handle.status,
+                        repositories = ?handle.repositories,
+                        "github handle belongs to retired agent; rebind its repositories to a new agent"
+                    );
                 }
             }
             Err(error) => {
-                eprintln!(warn governance: "agent retirement sweep could not read handles of {agent_id:?}: {error}");
+                tracing::warn!(
+                    target: "governance",
+                    %agent_id,
+                    %error,
+                    "agent retirement sweep could not read the agent's handles"
+                );
             }
         }
     }

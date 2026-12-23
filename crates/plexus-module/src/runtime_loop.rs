@@ -440,7 +440,10 @@ where
             && matches!(frame.header.ty, FrameType::Response | FrameType::Error)
         {
             if !control_replies.complete(frame) {
-                eprintln!(warn wire: "unmatched control reply (late, duplicate or unknown correlation)");
+                tracing::warn!(
+                    target: "wire",
+                    "unmatched control reply (late, duplicate or unknown correlation)"
+                );
             }
             continue;
         }

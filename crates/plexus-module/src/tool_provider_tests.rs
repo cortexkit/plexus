@@ -1785,7 +1785,7 @@ async fn provider_refusals_warn_once_without_request_values() {
         assert!(output.status.success(), "{stderr}");
         let lines: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("tool call refused: op="))
+            .filter(|line| line.contains("tool call refused op="))
             .collect();
         assert_eq!(
             lines.len(),
@@ -1816,10 +1816,10 @@ async fn provider_refusals_warn_once_without_request_values() {
         ];
         for (line, expected_message) in lines.iter().zip(messages) {
             assert!(
-                line.contains(&format!("message={expected_message} argument_keys=")),
+                line.contains(&format!("error=\"{expected_message}\" argument_keys=")),
                 "{line}"
             );
-            let message = &line[line.find("tool call refused:").unwrap()..];
+            let message = &line[line.find("tool call refused").unwrap()..];
             diagnostic_logging::assert_diagnostic(
                 line,
                 cortexkit_log::ParsedLevel::Warn,
@@ -1829,7 +1829,7 @@ async fn provider_refusals_warn_once_without_request_values() {
             for field in [
                 "caller=direct",
                 "code=invalid_request",
-                "message=",
+                "error=",
                 "argument_keys=",
                 "params_keys=",
             ] {

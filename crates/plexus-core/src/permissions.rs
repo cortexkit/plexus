@@ -1475,7 +1475,11 @@ fn recover_plugin_revoke(
         Ok(Some(changes)) => on_plugin_changes(changes, true),
         Ok(None) => (),
         Err(recovery) => {
-            crate::diag!(error governance: "plugin grant recovery after permissions.revoke failed: {recovery}");
+            tracing::error!(
+                target: "governance",
+                error = %recovery,
+                "plugin grant recovery after permissions.revoke failed"
+            );
         }
     }
 }
@@ -1495,7 +1499,13 @@ fn audit_grant_revocation(
         &grant.grant_id,
         id,
     )) {
-        crate::diag!(error governance: "audit append failed: permissions.revoke principal={:?} grant_id={:?}: {error}", grant.principal, grant.grant_id);
+        tracing::error!(
+            target: "governance",
+            principal = %grant.principal,
+            grant_id = %grant.grant_id,
+            %error,
+            "audit append failed: permissions.revoke"
+        );
     }
 }
 

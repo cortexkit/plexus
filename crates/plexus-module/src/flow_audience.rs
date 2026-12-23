@@ -246,7 +246,7 @@ pub fn repository_allowed(store: &PlexusStore, audience: &Audience, repository: 
     match try_repository_allowed(store, audience, repository) {
         Ok(allowed) => allowed,
         Err(error) => {
-            eprintln!(warn governance: "flow audience repository lookup failed: {error}");
+            tracing::warn!(target: "governance", %error, "flow audience repository lookup failed");
             false
         }
     }

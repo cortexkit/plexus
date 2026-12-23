@@ -8,7 +8,6 @@ use super::{
     key_is_loaded, picks, skills, Package, Refusal,
 };
 use crate::{blocking_section, tool_provider::RevokedPlugins, ModuleState};
-use plexus_core::diag;
 use plexus_core::storage::catalog_plugins::{
     is_local_plugin, CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin,
     OWNER,
@@ -285,7 +284,11 @@ impl Activation {
 
     fn block(&mut self, id: &str) {
         if self.blocked.insert(id.to_owned()) {
-            diag!(warn catalog: "plugin activation blocked (activation_blocked) for generation {id:?}: a pinned version was revoked");
+            tracing::warn!(
+                target: "catalog",
+                generation_id = %id,
+                "plugin activation blocked (activation_blocked): a pinned version was revoked"
+            );
         }
     }
 
@@ -374,7 +377,11 @@ impl Activation {
                     .insert(generation.generation_id.clone())
             {
                 let id = &generation.generation_id;
-                diag!(info catalog: "plugin removals skipped: generation {id} was built without plexus as a consumer");
+                tracing::info!(
+                    target: "catalog",
+                    generation_id = %id,
+                    "plugin removals skipped: the generation was built without plexus as a consumer"
+                );
             }
             let refresh = !applied.changed_connections.is_empty();
             changed(applied.changed_connections, refresh);
@@ -396,7 +403,11 @@ impl Activation {
                     Err(error) if error.code == "caller_forbidden" => {
                         // This consumer is not required for the generation.
                         // The id is final: settle it without retrying it.
-                        diag!(debug catalog: "plugin activation ack refused (caller_forbidden) for generation {:?}: not a required consumer; settling", generation.generation_id);
+                        tracing::debug!(
+                            target: "catalog",
+                            generation_id = %generation.generation_id,
+                            "plugin activation ack refused (caller_forbidden): not a required consumer; settling"
+                        );
                         self.acked = Some(generation.generation_id);
                     }
                     Err(error)
@@ -584,7 +595,12 @@ async fn apply(
             )
             .map_err(store_failure)?;
         if let Some(reason) = skipped {
-            diag!(info catalog: "plugin picks ignored for generation {:?}: {reason}", generation.generation_id);
+            tracing::info!(
+                target: "catalog",
+                generation_id = %generation.generation_id,
+                detail = %reason,
+                "plugin picks ignored"
+            );
         }
         Ok(applied)
     })
@@ -632,12 +648,21 @@ pub(crate) fn spawn(
                 let error = result.err().map(|error| (error.code, error.detail));
                 if error != last_error {
                     if let Some((code, detail)) = &error {
-                        diag!(warn catalog: "plugin activation deferred ({code}): {detail:?}");
+                        tracing::warn!(
+                            target: "catalog",
+                            refusal_code = %code,
+                            error = ?detail,
+                            "plugin activation deferred"
+                        );
                     }
                     last_error = error;
                 }
                 if let Err(error) = skills::backfill(&state, &peer).await {
-                    diag!(warn catalog: "plugin skill inventory backfill deferred: {error}");
+                    tracing::warn!(
+                        target: "catalog",
+                        %error,
+                        "plugin skill inventory backfill deferred"
+                    );
                 }
             }
             blocking_section(|| vault.apply(&state));
@@ -669,11 +694,21 @@ fn refresh_connection(state: &ModuleState, connection_id: &str) {
                 connection_id,
                 state.runtime.endpoint_override.as_deref(),
             ) {
-                diag!(warn catalog: "plugin transport registration failed for {connection_id}: {error}");
+                tracing::warn!(
+                    target: "catalog",
+                    %connection_id,
+                    %error,
+                    "plugin transport registration failed"
+                );
             }
         }
         Err(error) => {
-            diag!(warn catalog: "plugin transport registration skipped for {connection_id}: {error}")
+            tracing::warn!(
+                target: "catalog",
+                %connection_id,
+                %error,
+                "plugin transport registration skipped"
+            )
         }
         Ok(_) => {}
     }

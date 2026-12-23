@@ -42,7 +42,9 @@ fn identity_mismatch_retry_logs_no_second_error() {
         f.pass().discover(NOW + 1_800_000).unwrap();
     });
     assert_eq!(f.vault.proposals(), 3);
-    let message = format!("manifest binding stopped for {SLUG}: identity_mismatch");
+    let message = format!(
+        "manifest binding stopped for a bot app_handle_id={SLUG} refusal_code=identity_mismatch"
+    );
     let stops: Vec<_> = logs
         .lines()
         .filter(|line| line.contains(&message))
@@ -66,8 +68,10 @@ fn identity_mismatch_recovery_files_the_card_and_logs_the_clear() {
         *f.vault.reply.lock().unwrap() = sample("refusal.identity_mismatch");
         f.pass().discover(NOW + 905_000).unwrap();
     });
-    let stopped = format!("manifest binding stopped for {SLUG}: identity_mismatch");
-    let cleared = format!("manifest binding stop cleared for {SLUG}");
+    let stopped = format!(
+        "manifest binding stopped for a bot app_handle_id={SLUG} refusal_code=identity_mismatch"
+    );
+    let cleared = format!("manifest binding stop cleared app_handle_id={SLUG}");
     let levels: Vec<_> = logs
         .lines()
         .filter_map(|line| {
@@ -275,7 +279,7 @@ fn transient_card_reads_back_off_then_recover_without_a_second_notice() {
     assert_eq!(f.cards.checked.borrow().len(), 9);
     for (level, message) in [
         ("WARN", "retrying with backoff"),
-        ("INFO", "card read recovered"),
+        ("INFO", "manifest binding card recovered operation=\"read\""),
     ] {
         let entries: Vec<_> = logs.lines().filter(|line| line.contains(message)).collect();
         assert_eq!(entries.len(), 1, "{logs}");

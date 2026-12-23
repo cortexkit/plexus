@@ -447,7 +447,7 @@ fn signed_url_never_appears_in_operator_diagnostics() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{stderr}");
     assert!(
-        stderr.contains("REST log storage failed: status=500 destination=[signed URL redacted]"),
+        stderr.contains("REST log storage failed status=500 destination=\"[signed URL redacted]\""),
         "{stderr}"
     );
     assert!(!stderr.contains("SIGNED-URL-SECRET"), "{stderr}");

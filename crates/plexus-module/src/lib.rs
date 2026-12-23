@@ -7,14 +7,16 @@
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 #![cfg_attr(windows, deny(unsafe_code))]
 
-// Shadow the standard macro throughout the daemon crate. The fleet event lives in
-// `plexus-core`, which this crate already depends on, so every daemon diagnostic
-// receives shared-log attribution without a second implementation. A site must
-// name a level and a component, both documented on `plexus_core::diag!`; a bare
-// message does not compile.
+/// Refuse a bare `eprintln!` in this crate. A daemon diagnostic goes to the
+/// shared log through `tracing`, as `plexus_core::logging` describes; standard
+/// error meant for a person at a terminal is written `std::eprintln!`.
+#[allow(unused_macros)]
 macro_rules! eprintln {
-    ($level:ident $component:ident: $($arg:tt)*) => {
-        plexus_core::diag!($level $component: $($arg)*)
+    ($($arg:tt)*) => {
+        compile_error!(
+            "log through tracing with a literal target (see plexus_core::logging), \
+             or write std::eprintln! for text a person reads on a terminal"
+        )
     };
 }
 

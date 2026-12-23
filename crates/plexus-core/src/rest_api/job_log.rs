@@ -7,7 +7,7 @@ pub(super) const MAX_LOG_READ_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) const LOG_DEADLINE: Duration = Duration::from_secs(30);
 
 pub(super) fn refused(code: &str) -> TransportResponse {
-    eprintln!(warn transport: "REST log download refused: {code}");
+    tracing::warn!(target: "transport", code, "REST log download refused");
     TransportResponse::vendor_error(code)
 }
 
@@ -27,7 +27,7 @@ pub(super) fn storage_failure(status: u16, _url: &reqwest::Url) -> TransportResp
     // Unlike a reviewed API endpoint, even the path of a signed storage URL can
     // be a credential. Keep the entire destination out of operator diagnostics.
     let destination = "[signed URL redacted]";
-    eprintln!(warn transport: "REST log storage failed: status={status} destination={destination}");
+    tracing::warn!(target: "transport", status, destination, "REST log storage failed");
     refused("job_log_download_failed")
 }
 

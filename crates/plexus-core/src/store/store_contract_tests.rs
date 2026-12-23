@@ -1450,7 +1450,7 @@ fn reconciliation_warning_never_renders_sensitive_record_fragments() {
         .expect("positive control: actual production warning reached stderr");
     let error = serde_json::from_str::<crate::reconciliation::OutcomeUnknownRecord>(BAD_RECORD)
         .unwrap_err();
-    let message=format!("write reconciliation record does not decode; settling it as ambiguous: principal={:?} request_id={:?}: class={:?} line={} column={}","owner","unknown",error.classify(),error.line(),error.column());
+    let message=format!("write reconciliation record does not decode; settling it as ambiguous principal={} request_id={} class={:?} line={} column={}","owner","unknown",error.classify(),error.line(),error.column());
     logging::assert_diagnostic(
         line,
         cortexkit_log::ParsedLevel::Warn,
@@ -1685,7 +1685,7 @@ fn corrupt_catalog_rows_report_one_content_free_warning_per_action() {
             1,
             "one warning per action per pass: {message}: {stderr}"
         );
-        assert!(lines[0].contains("action=\"read\""));
+        assert!(lines[0].contains(" action=read "));
         let parsed = cortexkit_log::parse_line(lines[0]).unwrap();
         assert_eq!(parsed.logger, "plexus.storage");
         assert_eq!(parsed.level, cortexkit_log::ParsedLevel::Warn);
@@ -1906,8 +1906,8 @@ fn relay_identity_changes_warn_once_per_new_id() {
     );
     assert!(warnings.iter().all(|line| line.logger == "plexus.storage"));
     for message in [
-        "identity changed from 1 to 2",
-        "identity changed from 2 to 3",
+        "old_repository_number=1 new_repository_number=2",
+        "old_repository_number=2 new_repository_number=3",
     ] {
         assert_eq!(
             stderr.lines().filter(|line| line.contains(message)).count(),

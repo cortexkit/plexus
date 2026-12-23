@@ -165,7 +165,11 @@ impl ClaimMinter for Minter {
         let stopping = self.stopping.borrow();
         if *stopping {
             if let Err(ClaimError::Refused { code }) = &result {
-                plexus_core::diag!(debug wire: "registration claim.mint refused during shutdown: {code}");
+                tracing::debug!(
+                    target: "wire",
+                    refusal_code = %code,
+                    "registration claim.mint refused during shutdown"
+                );
             }
             // subc-client-rs stops the current reconnect loop on Unavailable.
             // Neither a fresh claim nor a retryable refusal should escape shutdown.
@@ -174,9 +178,12 @@ impl ClaimMinter for Minter {
         if let Err(error) = &result {
             // Report the code, never the daemon-authored error body or claim.
             if let ClaimError::Refused { code } = error {
-                plexus_core::diag!(warn wire: "registration claim.mint refused: {code}");
+                tracing::warn!(target: "wire", refusal_code = %code, "registration claim.mint refused");
             }
-            plexus_core::diag!(warn wire: "registration claim.mint failed; outbound connection refused");
+            tracing::warn!(
+                target: "wire",
+                "registration claim.mint failed; outbound connection refused"
+            );
         }
         result
     }

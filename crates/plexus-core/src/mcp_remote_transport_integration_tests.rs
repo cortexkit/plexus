@@ -175,7 +175,7 @@ fn vendor_error_diagnostics_are_bounded() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     let lines: Vec<_> = stderr
         .lines()
-        .filter(|line| line.contains("vendor rpc error:") || line.contains("vendor tool error on"))
+        .filter(|line| line.contains("vendor rpc error") || line.contains("vendor tool error"))
         .collect();
     assert_eq!(lines.len(), 2);
     println!(
@@ -1209,24 +1209,24 @@ fn connect_outage_logs_host_transitions_and_periodic_summaries() {
         "expected two first failures, two summaries, and two HTTP 500s: {stderr}"
     );
     assert!(
-        lines[0].contains("MCP HTTP transport failed: Connect:")
-            && lines[0].contains("host 127.0.0.1"),
+        lines[0].contains("MCP HTTP transport failed failure=Connect error=")
+            && lines[0].contains("host=127.0.0.1"),
         "{}",
         lines[0]
     );
     assert!(
-        lines[1].contains("MCP HTTP transport failed: Connect:")
-            && lines[1].contains("host 127.0.0.2"),
+        lines[1].contains("MCP HTTP transport failed failure=Connect error=")
+            && lines[1].contains("host=127.0.0.2"),
         "{}",
         lines[1]
     );
     assert!(
-        lines[2].contains("still unreachable: 41 failed connects across 2 hosts since "),
+        lines[2].contains("still unreachable failed_connect_count=41 host_count=2 since="),
         "{}",
         lines[2]
     );
     assert!(
-        lines[3].contains("still unreachable: 81 failed connects across 2 hosts since "),
+        lines[3].contains("still unreachable failed_connect_count=81 host_count=2 since="),
         "{}",
         lines[3]
     );
@@ -1241,7 +1241,8 @@ fn connect_outage_logs_host_transitions_and_periodic_summaries() {
     assert_eq!(recoveries.len(), 1, "{stderr}");
     assert!(
         recoveries[0].contains(" INFO  plexus.transport:")
-            && recoveries[0].contains("host 127.0.0.1 reachable again after 50 failed connects"),
+            && recoveries[0]
+                .contains("host reachable again host=127.0.0.1 failed_connect_count=50"),
         "{stderr}"
     );
     assert!(!stderr.contains("CONNECT_CANARY"), "{stderr}");
@@ -1281,13 +1282,16 @@ fn mcp_http_failure_writes_mcp_operator_diagnostic() {
     assert!(output.status.success(), "{stderr}");
     let line = stderr
         .lines()
-        .find(|line| line.contains("vendor error on"))
+        .find(|line| line.contains("vendor error"))
         .expect("operator diagnostic on stderr");
     let parsed = cortexkit_log::parse_line(line).expect("fleet log line");
     assert_eq!(parsed.level, cortexkit_log::ParsedLevel::Warn);
     assert_eq!(parsed.logger, "plexus.transport");
-    assert!(line.contains("MCP vendor error on POST /mcp"), "{stderr}");
-    assert!(!line.contains("REST vendor error on"), "{stderr}");
+    assert!(
+        line.contains("MCP vendor error method=POST endpoint=/mcp"),
+        "{stderr}"
+    );
+    assert!(!line.contains("REST vendor error"), "{stderr}");
     assert!(line.contains("status=503"), "{stderr}");
     assert!(!line.contains("?token=abc"), "{stderr}");
 }
@@ -1364,10 +1368,10 @@ fn a_transport_failure_logs_its_cause_without_the_url() {
     assert!(port.parse::<u16>().is_ok(), "port from {endpoint}");
 
     let message = line
-        .split_once("MCP HTTP transport failed: ")
+        .split_once("MCP HTTP transport failed failure=")
         .map(|(_, message)| message)
         .expect("diagnostic message");
-    let (category, cause) = message.split_once(": ").expect("category then cause");
+    let (category, cause) = message.split_once(" error=").expect("category then cause");
     assert_eq!(category, "Request", "{stderr}");
     // The cause must say more than the category: the error and the
     // chain beneath it, here the connection the server dropped.
@@ -1399,7 +1403,7 @@ fn a_transport_failure_never_logs_a_query_credential() {
     }
     let (_, stderr, line) = hang_up_diagnostic(TEST);
     assert!(
-        line.contains("MCP HTTP transport failed: Request: "),
+        line.contains("MCP HTTP transport failed failure=Request error="),
         "{stderr}"
     );
     assert!(!line.contains("SENTINEL"), "{stderr}");

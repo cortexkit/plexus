@@ -408,7 +408,7 @@ async fn selection_log_fixture() {
 fn selection_failure_logs_principal_and_error_to_stderr() {
     let stderr = module_diagnostic_output("tests::selection_log_fixture");
     let prefix =
-        " ERROR plexus.scheduler: scheduler selection failed for principal selection-owner:";
+        " ERROR plexus.scheduler: scheduler selection failed principal=selection-owner error=";
     let line = stderr
         .lines()
         .find(|line| line.contains(prefix))
@@ -690,7 +690,7 @@ fn failed_request_fixture() {
 fn a_request_whose_handler_fails_is_answered_and_logged() {
     let stderr = module_diagnostic_output("tests::failed_request_fixture");
     assert!(
-            stderr.contains("plexus.wire: request on channel 3 epoch 1 correlation 77 failed before its reply was sent: route binding state was poisoned"),
+            stderr.contains("plexus.wire: request failed before its reply was sent channel=3 epoch=1 correlation=77 error=\"route binding state was poisoned\""),
             "{stderr}"
         );
 }
@@ -700,7 +700,7 @@ fn health_probe_listing_failure_logs_principal_and_error_to_stderr() {
     let stderr = module_diagnostic_output("tests::health_probe_listing_error_fixture");
     assert!(
             stderr.contains(
-                " WARN  plexus.health: health probe connection listing failed for principal probe-owner:"
+                " WARN  plexus.health: health probe connection listing failed principal=probe-owner error="
             ),
             "{stderr}"
         );
@@ -713,8 +713,8 @@ fn health_probe_listing_failure_logs_principal_and_error_to_stderr() {
 #[test]
 fn health_probe_principals_failure_logs_narrowing_and_error_to_stderr() {
     let stderr = module_diagnostic_output("tests::health_probe_principals_error_fixture");
-    assert!(stderr.contains(" ERROR plexus.health: health probe principal enumeration failed for stored subscription and connection owners; falling back to principal direct only:"), "{stderr}");
-    let prefix = "falling back to principal direct only:";
+    assert!(stderr.contains(" ERROR plexus.health: health probe principal enumeration failed for stored subscription and connection owners; falling back to principal direct only error="), "{stderr}");
+    let prefix = "falling back to principal direct only error=";
     let line = stderr
         .lines()
         .find(|line| line.contains(prefix))
@@ -732,7 +732,7 @@ fn health_probe_principals_failure_logs_narrowing_and_error_to_stderr() {
 #[test]
 fn health_probe_store_failure_logs_the_underlying_cause() {
     let stderr = module_diagnostic_output("tests::health_probe_connection_error_fixture");
-    let prefix = " WARN  plexus.health: health probe failed for principal probe-owner, connection probe-owner-a: catalog store operation failed: storage backend:";
+    let prefix = " WARN  plexus.health: health probe failed principal=probe-owner connection_id=probe-owner-a error=\"catalog store operation failed: storage backend:";
     let line = stderr
         .lines()
         .find(|line| line.contains(prefix))
@@ -752,7 +752,7 @@ fn health_probe_flap_logs_warn_then_debug_then_info() {
         .lines()
         .filter(|line| {
             line.contains("plexus.health: health probe ")
-                && line.contains("connection probe-owner-a")
+                && line.contains("connection_id=probe-owner-a")
         })
         .collect();
     assert_eq!(lines.len(), 3, "{stderr}");
@@ -770,10 +770,11 @@ fn health_probe_flap_logs_warn_then_debug_then_info() {
     );
 }
 
-/// The text a diagnostic line carries after `prefix`, trimmed.
+/// The text a diagnostic line carries after `prefix`, without the quotes the
+/// log writer puts around a value with spaces.
 fn cause_after<'a>(line: &'a str, prefix: &str) -> &'a str {
     line.split_once(prefix)
-        .map_or("", |(_, cause)| cause.trim())
+        .map_or("", |(_, cause)| cause.trim().trim_matches('"'))
 }
 
 /// One imported GitHub handle connection in the production shape: the
@@ -1459,8 +1460,8 @@ fn shutdown_overrun_inside_a_vendor_leg_is_info_naming_the_subscription() {
             in_leg[0]
         );
         assert!(
-            in_leg[0].contains("leg-test scheduler task is waiting on a vendor leg for subscription sub-stuck (conn-stuck read_action, running ")
-                && in_leg[0].ends_with("at the end of its 50ms shutdown grace; aborting the task without waiting for the vendor"),
+            in_leg[0].contains("background task is waiting on a vendor leg at the end of its shutdown grace; aborting the task without waiting for the vendor task=\"leg-test scheduler\" purpose=\"subscription sub-stuck\" connection_id=conn-stuck action=read_action running_ms=")
+                && in_leg[0].ends_with(" grace_ms=50"),
             "{}",
             in_leg[0]
         );
@@ -1477,7 +1478,7 @@ fn shutdown_overrun_inside_a_vendor_leg_is_info_naming_the_subscription() {
             elsewhere[0],
             cortexkit_log::ParsedLevel::Warn,
             "plexus.wire",
-            "idle-test scheduler task did not stop within 50ms of shutdown; aborting it",
+            "background task did not stop within its shutdown grace; aborting it task=\"idle-test scheduler\" grace_ms=50",
         );
         let recon: Vec<_> = stderr
             .lines()
@@ -1492,7 +1493,7 @@ fn shutdown_overrun_inside_a_vendor_leg_is_info_naming_the_subscription() {
             recon[0]
         );
         assert!(
-            recon[0].contains("recon-test scheduler task is waiting on a vendor leg for write reconciliation (conn-recon search, running "),
+            recon[0].contains("task=\"recon-test scheduler\" purpose=\"write reconciliation\" connection_id=conn-recon action=search running_ms="),
             "{}",
             recon[0]
         );
@@ -1714,7 +1715,7 @@ fn revoke_then_probe_fixture() {
 fn a_revoked_connection_is_neither_probed_nor_logged() {
     let stderr = module_diagnostic_output("tests::revoke_then_probe_fixture");
     assert!(
-        stderr.contains("health probe failed for principal direct, connection conn-keep-rest"),
+        stderr.contains("health probe failed principal=direct connection_id=conn-keep-rest"),
         "the active sibling must still be probed and logged: {stderr}"
     );
     assert!(
@@ -2120,7 +2121,7 @@ async fn wire_success_is_debug_but_refused_bind_is_info() {
         let stderr =
             module_diagnostic_output("tests::wire_success_is_debug_but_refused_bind_is_info");
         assert!(
-            !stderr.contains(": ACCEPTED"),
+            !stderr.contains("route bind accepted"),
             "accepted binds must be silent at INFO: {stderr}"
         );
         assert!(
@@ -2129,7 +2130,7 @@ async fn wire_success_is_debug_but_refused_bind_is_info() {
         );
         let refusals: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("REFUSED (not first-party)"))
+            .filter(|line| line.contains("route bind refused"))
             .collect();
         assert_eq!(
             refusals.len(),
@@ -2140,7 +2141,7 @@ async fn wire_success_is_debug_but_refused_bind_is_info() {
             refusals[0],
             cortexkit_log::ParsedLevel::Info,
             "plexus.wire",
-            "route bind from principal 'reserved:subc-mcp' on channel 4: REFUSED (not first-party)",
+            "route bind refused: the principal is not first-party principal=reserved:subc-mcp channel=4",
         );
         return;
     }
@@ -2204,7 +2205,7 @@ fn diagnostic_shadow_fixture() {
     if !diagnostic_child() {
         return;
     }
-    eprintln!(warn wire: "diagnostic_shadow_probe");
+    tracing::warn!(target: "wire", "diagnostic_shadow_probe");
 }
 
 #[test]

@@ -1745,14 +1745,14 @@ fn grants_action_required_warns_once_and_keeps_permanent_read_refusal() {
     );
     let lines: Vec<_> = stderr
         .lines()
-        .filter(|line| line.contains("vault requires an action binding:"))
+        .filter(|line| line.contains("vault requires an action binding"))
         .collect();
     assert_eq!(lines.len(), 1, "{stderr}");
     crate::test_logging::assert_diagnostic(
         lines[0],
         cortexkit_log::ParsedLevel::Warn,
         "plexus.governance",
-        "vault requires an action binding: code=action_required kind=\"github.issue.get\"",
+        "vault requires an action binding code=action_required permission_kind=github.issue.get",
     );
 }
 
@@ -1811,7 +1811,7 @@ fn narrowed_vault_refusal_is_logged_once_without_changing_the_read_refusal() {
         lines[0],
         cortexkit_log::ParsedLevel::Warn,
         "plexus.governance",
-        "GitHub bot credential refused: handle=app-fixture action=github.repo.get policy_kind=github.issue.get repository=org/repo key_path=narrowed operation=credential.policy_token vault_code=\"not_installed\" vault_class=\"permanent\" count=1",
+        "GitHub bot credential refused app_handle_id=app-fixture action=github.repo.get policy_kind=github.issue.get repository=org/repo key_path_mode=narrowed operation=credential.policy_token vault_refusal_code=not_installed vault_class=permanent refusal_count=1",
     );
 }
 
@@ -1866,7 +1866,7 @@ fn different_policy_kinds_are_logged_separately_within_the_minute() {
             line,
             cortexkit_log::ParsedLevel::Warn,
             "plexus.governance",
-            &format!("GitHub bot credential refused: handle=app-fixture action=github.repo.get policy_kind={kind} repository=org/repo key_path=narrowed operation=credential.policy_token vault_code=\"not_installed\" vault_class=\"permanent\" count=1"),
+            &format!("GitHub bot credential refused app_handle_id=app-fixture action=github.repo.get policy_kind={kind} repository=org/repo key_path_mode=narrowed operation=credential.policy_token vault_refusal_code=not_installed vault_class=permanent refusal_count=1"),
         );
     }
 }

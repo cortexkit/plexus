@@ -563,8 +563,14 @@ impl PlexusStore {
             ));
         };
         if let Some(change) = change {
-            crate::diag!(info catalog: "{connection} changed its tools: {} added, {} changed, {} removed",
-                change.added, change.changed, change.removed);
+            tracing::info!(
+                target: "catalog",
+                connection_id = %connection,
+                added_count = change.added,
+                changed_count = change.changed,
+                removed_count = change.removed,
+                "connection changed its tools"
+            );
         }
         Ok(())
     }

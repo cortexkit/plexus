@@ -136,9 +136,7 @@ fn log_tool_provider_refusal(
     let preset = object
         .get("preset")
         .and_then(Value::as_str)
-        .filter(|preset| subc_protocol::tool_call::validate_preset(preset).is_ok())
-        .map(|preset| format!(" preset={preset}"))
-        .unwrap_or_default();
+        .filter(|preset| subc_protocol::tool_call::validate_preset(preset).is_ok());
     // Catalog decoding errors may include malformed JSON values. Keep those
     // values out of the logs.
     let message = if error["detail"]["field"] == "arguments" {
@@ -150,7 +148,17 @@ fn log_tool_provider_refusal(
     let caller = diagnostic_label(&caller);
     let code = error["code"].as_str().unwrap_or("unknown");
     let message = diagnostic_label(message);
-    eprintln!(warn wire: "tool call refused: op={op} caller={caller} code={code} message={message} argument_keys={argument_keys:?} params_keys={params_keys:?}{preset}");
+    tracing::warn!(
+        target: "wire",
+        %op,
+        %caller,
+        code,
+        error = %message,
+        ?argument_keys,
+        ?params_keys,
+        preset,
+        "tool call refused"
+    );
     Ok(())
 }
 
@@ -302,7 +310,13 @@ fn facade_tool_reply_inner(
     // approval, so its carrier or its scope's owner can withdraw it with
     // `tool.withdraw`. A call that runs in its own request keeps nothing.
     if let Some(refusal) = call_key_refusal(object.get(CALL_KEY_FIELD)) {
-        eprintln!(info wire: "tool call refused: malformed {CALL_KEY_FIELD} on channel {channel} (tool '{log_name}'): {refusal}");
+        tracing::info!(
+            target: "wire",
+            channel,
+            tool = %log_name,
+            error = %refusal,
+            "tool call refused: malformed call_key"
+        );
         return Ok(json!({"error": {
             "code": "invalid_request",
             "message": refusal,
@@ -318,7 +332,13 @@ fn facade_tool_reply_inner(
     let relay_origin = match relay_origin_of(object) {
         Ok(relay_origin) => relay_origin,
         Err(refusal) => {
-            eprintln!(info wire: "tool call refused: malformed {} on channel {channel} (tool '{log_name}')", refusal.field);
+            tracing::info!(
+                target: "wire",
+                field = %refusal.field,
+                channel,
+                tool = %log_name,
+                "tool call refused: malformed relay origin field"
+            );
             return Ok(json!({"error": {
                 "code": "invalid_request",
                 "message": refusal.message,
@@ -359,7 +379,12 @@ fn facade_tool_reply_inner(
         // before any handler runs leaves no trace otherwise, so an operator
         // cannot tell a REFUSED call from one that never arrived -- and those
         // have different owners.
-        eprintln!(info wire: "tool call refused: unknown facade tool '{log_name}' on channel {channel}");
+        tracing::info!(
+            target: "wire",
+            tool = %log_name,
+            channel,
+            "tool call refused: unknown facade tool"
+        );
         return Ok(tool_error("unknown_method", "unknown plexus facade tool"));
     }
 
@@ -387,8 +412,12 @@ fn facade_tool_reply_inner(
         // bound correctly moments earlier. Without both numbers the log cannot
         // distinguish that from a client that never bound at all, and the two
         // have different fixes.
-        eprintln!(info wire:
-            "tool call refused: no binding for channel {channel} epoch {epoch} (tool '{log_name}') -- a bind on a DIFFERENT channel/epoch does not cover this call"
+        tracing::info!(
+            target: "wire",
+            channel,
+            epoch,
+            tool = %log_name,
+            "tool call refused: no binding for its channel and epoch; a bind on a DIFFERENT channel/epoch does not cover this call"
         );
         return Ok(tool_error(
             "route_not_bound",
@@ -498,7 +527,12 @@ fn facade_tool_reply_inner(
                 .is_some_and(|scope| scope.flow_id.is_some()))
         && !ADMITTED_FLOW_CARRIERS.contains(&principal_key.as_str())
     {
-        eprintln!(info wire: "tool call refused: flow carrier {principal_key} is not admitted (tool '{log_name}')");
+        tracing::info!(
+            target: "wire",
+            carrier = %principal_key,
+            tool = %log_name,
+            "tool call refused: flow carrier is not admitted"
+        );
         return Ok(json!({"error": {
             "code": "flow_carrier_not_admitted",
             "message": format!("flow carrier {principal_key} is not admitted"),
@@ -523,7 +557,12 @@ fn facade_tool_reply_inner(
             .as_ref()
             .is_some_and(|scope| scope.flow_id.is_some())
     {
-        eprintln!(info wire: "tool call refused: flow carrier {principal_key} sent no flow scope (tool '{log_name}')");
+        tracing::info!(
+            target: "wire",
+            carrier = %principal_key,
+            tool = %log_name,
+            "tool call refused: flow carrier sent no flow scope"
+        );
         return Ok(json!({"error": {
             "code": "flow_scope_required",
             "message": format!("{principal_key} carries only flow calls; this route carries no flow scope"),
@@ -2361,7 +2400,7 @@ fn withdraw_response(
 ) -> Value {
     let invalid = |field: &str, message: String| json!({"error": {"code": "invalid_request", "field": field, "message": message}});
     let not_permitted = |why: &str| {
-        eprintln!(info wire: "tool.withdraw refused for {caller}: {why}");
+        tracing::info!(target: "wire", %caller, detail = %why, "tool.withdraw refused");
         json!({"error": {"code": WITHDRAW_NOT_PERMITTED, "message": why}})
     };
     // The call being withdrawn is named inside `arguments`. A top-level key

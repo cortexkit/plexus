@@ -267,10 +267,25 @@ fn account_outcomes<'a>(
 /// before the line had a level that could.
 ///
 /// A named function rather than an inline site because `check_identity` takes
-/// its sink as an argument, which is the seam that lets a test capture the
-/// rendered alarm.
-fn identity_violation_alarm(args: std::fmt::Arguments<'_>) {
-    eprintln!(error poller: "{args}");
+/// its sink as an argument, which is the seam that lets a test observe the
+/// alarm.
+fn identity_violation_alarm(violation: IdentityViolation<'_>) {
+    tracing::error!(
+        target: "poller",
+        subscription_id = %violation.subscription_id,
+        items_examined_count = violation.examined,
+        events_emitted_count = violation.inserted,
+        dropped_count = violation.dropped,
+        "poll_accounting_identity_violation"
+    );
+}
+
+/// The numbers of one poll whose items were neither emitted nor dropped.
+struct IdentityViolation<'a> {
+    subscription_id: &'a str,
+    examined: usize,
+    inserted: usize,
+    dropped: usize,
 }
 
 /// The injected event sink keeps accounting testable without owning a subscriber.
@@ -280,11 +295,16 @@ fn check_identity(
     examined: usize,
     inserted: usize,
     dropped: usize,
-    log: &mut impl FnMut(std::fmt::Arguments<'_>),
+    log: &mut impl FnMut(IdentityViolation<'_>),
 ) -> bool {
     let balanced = inserted.checked_add(dropped) == Some(examined);
     if !balanced {
-        log(format_args!("poll_accounting_identity_violation subscription_id={subscription_id:?} items_examined={examined} events_emitted={inserted} dropped={dropped}"));
+        log(IdentityViolation {
+            subscription_id,
+            examined,
+            inserted,
+            dropped,
+        });
     }
     balanced
 }
@@ -380,7 +400,7 @@ mod tests {
             lines[0],
             cortexkit_log::ParsedLevel::Error,
             "plexus.poller",
-            "poll_accounting_identity_violation subscription_id=\"subscription-canary\" items_examined=4 events_emitted=1 dropped=2",
+            "poll_accounting_identity_violation subscription_id=subscription-canary items_examined_count=4 events_emitted_count=1 dropped_count=2",
         );
     }
 

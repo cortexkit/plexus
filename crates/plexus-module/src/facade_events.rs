@@ -362,10 +362,12 @@ pub(super) fn facade_events_list(call: &FacadeArguments<'_>) -> Result<Value, Mo
         // Log the principal resolved from the route stamp so an operator can
         // distinguish a quiet feed from a consumer using the wrong identity.
         // The caller's intended identity does not establish its actual authority.
-        eprintln!(info governance:
-            "events list from principal '{principal_key}' (connection={}, subscription={})",
-            connection_id.unwrap_or("<any>"),
-            subscription_id.unwrap_or("<any>")
+        tracing::info!(
+            target: "governance",
+            principal = %principal_key,
+            connection_id = %connection_id.unwrap_or("<any>"),
+            subscription_id = %subscription_id.unwrap_or("<any>"),
+            "events list"
         );
         // This projection names every grant the caller can exercise, so a
         // principal and connection absent from `grants` has no consume grant.

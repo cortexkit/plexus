@@ -159,7 +159,11 @@ impl Watches {
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&key);
             if let Err(error) = terminal {
-                plexus_core::diag!(debug wire: "connections watch terminal could not be sent: {error}");
+                tracing::debug!(
+                    target: "wire",
+                    %error,
+                    "connections watch terminal could not be sent"
+                );
             }
         });
         Ok(())

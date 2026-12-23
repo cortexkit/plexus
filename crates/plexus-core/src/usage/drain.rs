@@ -88,7 +88,11 @@ impl UsageDrain {
         self.next = match self.pass(&now_ms) {
             Ok(delay) => delay.map(|delay| Instant::now() + delay),
             Err(error) => {
-                diag!(error scheduler: "Spending Tracker usage outbox could not be drained: {error}");
+                tracing::error!(
+                    target: "scheduler",
+                    %error,
+                    "Spending Tracker usage outbox could not be drained"
+                );
                 Some(Instant::now() + Duration::from_secs(1))
             }
         };
@@ -96,7 +100,10 @@ impl UsageDrain {
 
     fn note_outage(&mut self) {
         if !self.outage_warned {
-            diag!(warn scheduler: "Spending Tracker unavailable; holding pending usage reports for retry");
+            tracing::warn!(
+                target: "scheduler",
+                "Spending Tracker unavailable; holding pending usage reports for retry"
+            );
             self.outage_warned = true;
         }
     }
@@ -137,7 +144,11 @@ impl UsageDrain {
                 break;
             }
             let Ok(params) = serde_json::from_str(&row.params_json) else {
-                diag!(error scheduler: "Spending Tracker usage payload is unreadable for producer_ref {:?}", row.producer_ref);
+                tracing::error!(
+                    target: "scheduler",
+                    producer = %row.producer_ref,
+                    "Spending Tracker usage payload is unreadable"
+                );
                 self.store.remove_usage(&row.producer_ref)?;
                 continue;
             };
@@ -173,7 +184,11 @@ impl UsageDrain {
                     self.store.remove_usage(&row.producer_ref)?
                 }
                 Some("quarantined_redelivery") => {
-                    diag!(error scheduler: "Spending Tracker quarantined conflicting usage for producer_ref {:?}", row.producer_ref);
+                    tracing::error!(
+                        target: "scheduler",
+                        producer = %row.producer_ref,
+                        "Spending Tracker quarantined conflicting usage"
+                    );
                     self.store.remove_usage(&row.producer_ref)?;
                 }
                 _ => {

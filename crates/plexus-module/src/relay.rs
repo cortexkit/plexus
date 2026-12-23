@@ -282,7 +282,12 @@ impl Status {
             .into_iter()
             .map(|((reason, event), count)| json!({"reason": reason, "event": event, "count": count}))
             .collect();
-        eprintln!(info relay: "relay activity summary: stored={} dropped={}", activity.stored, json!(dropped));
+        tracing::info!(
+            target: "relay",
+            stored_count = activity.stored,
+            dropped = %json!(dropped),
+            "relay activity summary"
+        );
     }
 
     #[cfg(test)]
@@ -397,7 +402,14 @@ impl Status {
             && prior.stream_id.as_ref() == Some(&stream)
             && reset.is_none();
         if clean_resume {
-            eprintln!(info relay: "GitHub polling kept relay_slow: reason=clean_resume disconnect_ms={} stream_unchanged=true reset=none", now.saturating_duration_since(disconnected.unwrap()).as_millis());
+            tracing::info!(
+                target: "relay",
+                reason = "clean_resume",
+                disconnect_ms = now.saturating_duration_since(disconnected.unwrap()).as_millis(),
+                is_stream_unchanged = true,
+                reset = "none",
+                "GitHub polling kept relay_slow"
+            );
         } else if disconnected.is_some() || reset.is_some() {
             let reason = reset.map_or("stream_changed", |reset| reset.name());
             // A reset hello already queued reconciliation in its store transaction.
@@ -448,7 +460,12 @@ impl Status {
         }
         let slow = Self::slow_at(status, now);
         if slow != status.logged_slow {
-            eprintln!(info relay: "GitHub polling mode changed: mode={} reason={}", if slow { "relay_slow" } else { "normal" }, if slow { "healthy_relay_window_elapsed" } else { status.last_clock_reset });
+            tracing::info!(
+                target: "relay",
+                mode = if slow { "relay_slow" } else { "normal" },
+                reason = if slow { "healthy_relay_window_elapsed" } else { status.last_clock_reset },
+                "GitHub polling mode changed"
+            );
             status.logged_slow = slow;
         }
         slow
@@ -624,7 +641,12 @@ impl Status {
         }
         status.missed_events = status.missed_events.saturating_add(misses);
         Self::fall_back(&mut status, "relay_missed_events", true);
-        plexus_core::diag!(warn relay: "GitHub relay connected but not delivering: reason=relay_missed_events count={misses}");
+        tracing::warn!(
+            target: "relay",
+            reason = "relay_missed_events",
+            missed_count = misses,
+            "GitHub relay connected but not delivering"
+        );
         Self::observe(&mut status, now);
         self.1.notify_one();
     }
@@ -639,9 +661,9 @@ enum RejectionCause {
 impl RejectionCause {
     fn name(self) -> &'static str {
         match self {
-            Self::Close4001 => "close 4001",
-            Self::Http401AtConnect => "HTTP 401 at connect",
-            Self::InvalidAuthorizationHeader => "invalid authorization header",
+            Self::Close4001 => "close_4001",
+            Self::Http401AtConnect => "http_401_at_connect",
+            Self::InvalidAuthorizationHeader => "invalid_authorization_header",
         }
     }
 }
@@ -651,25 +673,43 @@ fn log_transition(source: Source, state: State, cause: Option<RejectionCause>) {
         match (state, cause) {
             (State::NoCredential, _) => {}
             (State::Connected | State::NotHome, _) => {
-                plexus_core::diag!(info relay: "relay github-apps state changed: {}", state.name())
+                tracing::info!(
+                    target: "relay",
+                    state = state.name(),
+                    "relay github-apps state changed"
+                )
             }
             (_, Some(cause)) => {
-                plexus_core::diag!(warn relay: "relay github-apps state changed: {} cause={}", state.name(), cause.name())
+                tracing::warn!(
+                    target: "relay",
+                    state = state.name(),
+                    cause = cause.name(),
+                    "relay github-apps state changed"
+                )
             }
             (_, None) => {
-                plexus_core::diag!(warn relay: "relay github-apps state changed: {}", state.name())
+                tracing::warn!(
+                    target: "relay",
+                    state = state.name(),
+                    "relay github-apps state changed"
+                )
             }
         }
         return;
     }
     match (state, cause) {
         (State::Connected | State::NotHome, _) => {
-            plexus_core::diag!(info relay: "relay state changed: {}", state.name());
+            tracing::info!(target: "relay", state = state.name(), "relay state changed");
         }
         (State::CredentialRejected, Some(cause)) => {
-            eprintln!(warn relay: "relay state changed: {} cause={}", state.name(), cause.name());
+            tracing::warn!(
+                target: "relay",
+                state = state.name(),
+                cause = cause.name(),
+                "relay state changed"
+            );
         }
-        _ => eprintln!(warn relay: "relay state changed: {}", state.name()),
+        _ => tracing::warn!(target: "relay", state = state.name(), "relay state changed"),
     }
 }
 
@@ -774,11 +814,11 @@ fn local_store_failed<T>(
     match result {
         Ok(Ok(_)) => false,
         Ok(Err(error)) => {
-            eprintln!(warn relay: "relay {operation} store failure: {error}");
+            tracing::warn!(target: "relay", operation, %error, "relay store failure");
             true
         }
         Err(error) => {
-            eprintln!(warn relay: "relay {operation} worker failure: {error}");
+            tracing::warn!(target: "relay", operation, %error, "relay worker failure");
             true
         }
     }
@@ -821,7 +861,7 @@ async fn dial(url: &str, credential: &[u8], watcher: &Arc<RoleLease>) -> Result<
             // this connection against the vault's current record and the relay's
             // list of live credentials when checking a rotation.
             if let Some(id) = credential_id(credential) {
-                eprintln!(info relay: "relay connection opened with credential id {id}");
+                tracing::info!(target: "relay", credential_id = %id, "relay connection opened");
             }
             socket
         })
@@ -875,7 +915,7 @@ async fn protocol_error<S: AsyncRead + AsyncWrite + Unpin>(
             reason: "invalid relay protocol".into(),
         })))
         .await;
-    eprintln!(warn relay: "relay protocol error; reconnecting");
+    tracing::warn!(target: "relay", "relay protocol error; reconnecting");
     Failure::Reconnecting
 }
 
@@ -1256,7 +1296,11 @@ async fn run_connections(
             Ok(Err(error)) => {
                 let state = credential_failure_state(&error);
                 if source == Source::Github {
-                    eprintln!(warn relay: "relay credential lookup failed: {}", error.class());
+                    tracing::warn!(
+                        target: "relay",
+                        code = error.class(),
+                        "relay credential lookup failed"
+                    );
                     status.transition(source, state, None);
                 } else if state == State::NoCredential
                     || status.state(source) != State::NoCredential
@@ -1268,7 +1312,11 @@ async fn run_connections(
             }
             Err(error) => {
                 if source == Source::Github || status.state(source) != State::NoCredential {
-                    plexus_core::diag!(warn relay: "relay credential lookup worker failed: {error}");
+                    tracing::warn!(
+                        target: "relay",
+                        %error,
+                        "relay credential lookup worker failed"
+                    );
                     status.transition(source, State::Reconnecting, None);
                 }
                 delay = credential_recheck_delay(&mut credential_recheck);

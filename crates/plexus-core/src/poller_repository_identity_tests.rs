@@ -784,8 +784,8 @@ fn actor_unknown_warns_once_per_subscription_item_then_debugs() {
         assert_eq!(parsed.level, level, "{line}");
         assert_eq!(parsed.logger, "plexus.poller");
     }
-    assert!(lines[0].contains("reason=same_second_ambiguity method=get_comments count=1"));
-    assert!(lines[1].contains("reason=call_cap_exhausted count=1"));
+    assert!(lines[0].contains("detail=\"same_second_ambiguity method=get_comments count=1\""));
+    assert!(lines[1].contains("detail=\"call_cap_exhausted count=1\""));
 }
 
 #[test]

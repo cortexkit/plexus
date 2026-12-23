@@ -56,4 +56,7 @@
   use `ckdev-...` process names, not production `ck-...` names.
 - Use `plexus_core::test_scratch` for test scratch files and directories, not
   raw shared temporary paths.
-- Use `diag!(<level> <component>: ...)` for daemon logging, not bare `eprintln!`.
+- For daemon logging use `tracing::warn!(target: "<component>", field = %value, "fixed sentence")`
+  and its siblings, not bare `eprintln!`. After changing a log call, run
+  `scripts/log-manifest.sh --write` and commit the list. See "Log lines" in
+  `CONTRIBUTING.md`.

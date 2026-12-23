@@ -477,7 +477,7 @@ async fn searxng_diagnostics_fixture() {
     );
     // A known last line: the parent test finds it to show the child's stderr
     // really carries the module's log lines.
-    eprintln!(warn health: "searxng diagnostics fixture finished");
+    tracing::warn!(target: "health", "searxng diagnostics fixture finished");
 }
 
 #[test]

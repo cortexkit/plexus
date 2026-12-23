@@ -445,7 +445,13 @@ fn seed_catalog_actions(
         inserted += 1;
     }
     for (action, reason) in skipped {
-        crate::diag!(warn storage: "catalog action skipped: app={app_key:?} action={action:?} reason={reason}");
+        tracing::warn!(
+            target: "storage",
+            app = %app_key,
+            %action,
+            reason,
+            "catalog action skipped"
+        );
     }
     Ok(inserted)
 }
@@ -1739,7 +1745,15 @@ impl PlexusStore {
                         reason: "stored schema does not parse",
                     });
                     if corrupt_logged.insert((app_key.clone(), action.clone())) {
-                        crate::diag!(warn storage: "catalog schema does not parse: app={app_key:?} action={action:?}: class={:?} line={} column={}",error.classify(),error.line(),error.column());
+                        tracing::warn!(
+                            target: "storage",
+                            app = %app_key,
+                            %action,
+                            class = ?error.classify(),
+                            line = error.line(),
+                            column = error.column(),
+                            "catalog schema does not parse"
+                        );
                     }
                     continue;
                 }

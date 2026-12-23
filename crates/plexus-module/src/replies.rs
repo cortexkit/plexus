@@ -7,7 +7,12 @@ use super::*;
 /// than an error that would read as "nothing happened"; the warning and the
 /// log line say the journal is missing this row.
 pub(super) fn warn_audit_failed(response: &mut Value, what: &str, error: &dyn std::fmt::Display) {
-    eprintln!(error governance: "audit append failed after {what} took effect: {error}");
+    tracing::error!(
+        target: "governance",
+        operation = %what,
+        %error,
+        "audit append failed after an operation took effect"
+    );
     if let Some(object) = response.as_object_mut() {
         object.insert(
             "warning".into(),

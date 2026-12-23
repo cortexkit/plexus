@@ -781,7 +781,9 @@ async fn draining_fences_claim_mint_and_logs_racing_refusal_once_at_debug() {
         mint_lines[0],
         cortexkit_log::ParsedLevel::Debug,
         "plexus.wire",
-        &format!("registration claim.mint refused during shutdown: {CLAIM_UNREDEEMED_LIMIT}"),
+        &format!(
+            "registration claim.mint refused during shutdown refusal_code={CLAIM_UNREDEEMED_LIMIT}"
+        ),
     );
 }
 

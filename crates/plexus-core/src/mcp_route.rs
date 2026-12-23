@@ -355,7 +355,7 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
                     message,
                     detail,
                 } => {
-                    eprintln!(warn transport: "{}", refusal_log_line(&code, &message));
+                    log_adapter_refusal(&code, &message);
                     Err(RouteDiscoveryError::Refused { code, detail })
                 }
             }
@@ -381,7 +381,7 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
                 if code == "server_not_configured" {
                     return Err(ServerEntryError::NotConfigured);
                 }
-                eprintln!(warn transport: "{}", refusal_log_line(&code, &message));
+                log_adapter_refusal(&code, &message);
                 Err(ServerEntryError::Unavailable)
             }
             Err(_) => Err(ServerEntryError::Unavailable),
@@ -431,11 +431,19 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
         let expect = match self.expect_digest(&connection_id) {
             Ok(expect) => expect,
             Err(ExpectDigestError::RecordUnreadable) => {
-                eprintln!(warn transport: "local MCP server record for {connection_id} is unreadable; the call was not sent");
+                tracing::warn!(
+                    target: "transport",
+                    %connection_id,
+                    "local MCP server record is unreadable; the call was not sent"
+                );
                 return TransportResponse::vendor_error("mcp_route_transport_error").not_sent();
             }
             Err(ExpectDigestError::CapabilityUnknown) => {
-                eprintln!(warn transport: "the local MCP adapter's capabilities could not be read; the call to {connection_id} was not sent");
+                tracing::warn!(
+                    target: "transport",
+                    %connection_id,
+                    "the local MCP adapter's capabilities could not be read; the call was not sent"
+                );
                 return adapter_unavailable();
             }
         };
@@ -492,7 +500,7 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
                 TransportResponse::unknown_with_error("mcp_protocol_error")
             }
             Err(McpRouteError::Transport) => {
-                eprintln!(warn transport: "local MCP adapter request failed");
+                tracing::warn!(target: "transport", "local MCP adapter request failed");
                 TransportResponse::unknown_with_error("mcp_route_transport_error")
             }
         }
@@ -506,7 +514,7 @@ impl<P: McpRoutePeer + ?Sized> Transport for McpRouteTransport<P> {
         _credential: &ResolvedCredential,
     ) -> TransportResponse {
         let Ok(server) = self.server_for(&request.connection_id) else {
-            eprintln!(warn transport: "local MCP adapter connection is not configured");
+            tracing::warn!(target: "transport", "local MCP adapter connection is not configured");
             return TransportResponse::vendor_error("mcp_route_transport_error").not_sent();
         };
         self.dispatch_for_server(request, server)
@@ -676,7 +684,10 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
             ..
         } => {
             if !result.is_object() {
-                eprintln!(warn transport: "local MCP adapter returned an invalid tool response");
+                tracing::warn!(
+                    target: "transport",
+                    "local MCP adapter returned an invalid tool response"
+                );
                 return with_provenance(
                     TransportResponse::unknown_with_error("mcp_protocol_error"),
                     served_from,
@@ -698,7 +709,7 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
             {
-                eprintln!(warn transport: "{}", tool_error_log_line(&result));
+                log_tool_error(&result);
                 return with_provenance(
                     TransportResponse::vendor_error("mcp_tool_error"),
                     served_from,
@@ -724,21 +735,18 @@ fn with_provenance(
     response
 }
 
-/// Format the operator log line for an adapter refusal code this transport
-/// does not recognize (one outside the fixed list matched in
-/// `adapter_refusal_response`).
+/// Logs an adapter refusal code this transport does not recognize (one outside
+/// the fixed list matched in `adapter_refusal_response`).
 ///
-/// Kept apart from the `eprintln!` so a test can check the line's content: the
-/// point is that the line NAMES the offending code, and a print alone cannot
-/// be asserted. `rest_api::vendor_error_log_line` is split out the same way.
-/// The adapter's text is not logged, only its length: a local program's
-/// output can repeat its environment, secrets included.
-fn unknown_code_log_line(code: &str, message: &str) -> String {
-    format!(
-        "local MCP adapter sent unknown refusal code '{}' ({} bytes of adapter text not logged)",
-        crate::text::refusal_echo(code),
-        message.len()
-    )
+/// The line NAMES the offending code. The adapter's text is not logged, only
+/// its length: a local program's text can repeat its environment.
+fn log_unknown_code(code: &str, message: &str) {
+    tracing::warn!(
+        target: "transport",
+        adapter_refusal = %crate::text::refusal_echo(code),
+        unlogged_text_bytes = message.len(),
+        "local MCP adapter sent an unknown refusal code"
+    );
 }
 
 fn adapter_refusal_response(
@@ -771,7 +779,7 @@ fn adapter_refusal_response(
         // "which code" — and without it, answering means instrumenting the
         // adapter. Only the length of the adapter's message is logged.
         _ => {
-            eprintln!(warn transport: "{}", unknown_code_log_line(&code, &message));
+            log_unknown_code(&code, &message);
             return TransportResponse::unknown_with_error("mcp_route_protocol_error");
         }
     };
@@ -787,7 +795,7 @@ fn adapter_refusal_response(
     // can repeat its environment. The agent gets the fixed phrase every other
     // vendor failure gets and the operator log gets the code and the
     // message's length; the closed refusal code still says what happened.
-    eprintln!(warn transport: "{}", refusal_log_line(&code, &message));
+    log_adapter_refusal(&code, &message);
     TransportResponse {
         transmission,
         retryability,
@@ -803,23 +811,26 @@ fn adapter_refusal_response(
     }
 }
 
-/// The operator log line for a tool result marked `isError`. A local
-/// program's error text can repeat its environment, so only its size is
-/// logged.
-fn tool_error_log_line(result: &Value) -> String {
+/// Logs a tool result marked `isError`. A local program's error text can
+/// repeat its environment, so only its size is logged.
+fn log_tool_error(result: &Value) {
     let size = serde_json::to_vec(result).map_or(0, |bytes| bytes.len());
-    format!("local MCP adapter vendor tool error ({size} bytes of result not logged)")
+    tracing::warn!(
+        target: "transport",
+        unlogged_result_bytes = size,
+        "local MCP adapter vendor tool error"
+    );
 }
 
-/// Format the operator diagnostic for an adapter refusal in the closed route
-/// vocabulary: the code and the length of the adapter's message, never its
-/// text.
-fn refusal_log_line(code: &str, message: &str) -> String {
-    format!(
-        "local MCP adapter refused '{}' ({} bytes of adapter text not logged)",
-        crate::text::refusal_echo(code),
-        message.len()
-    )
+/// Logs an adapter refusal in the closed route vocabulary: the code and the
+/// length of the adapter's message, never its text.
+fn log_adapter_refusal(code: &str, message: &str) {
+    tracing::warn!(
+        target: "transport",
+        adapter_refusal = %crate::text::refusal_echo(code),
+        unlogged_text_bytes = message.len(),
+        "local MCP adapter refused"
+    );
 }
 
 /// Production route peer backed by the shared subc Rust client. The connection
@@ -1267,10 +1278,15 @@ mod tests {
         assert!(message.contains("ck module logs plexus"), "{message}");
         assert!(!message.contains("ghs_SECRET123"), "{message}");
         assert!(!message.contains("?token=abc"), "{message}");
-        let line = tool_error_log_line(&json!({"isError": true, "content": [{
-            "type": "text", "text": "ghs_SECRET123 https://example.test/?token=abc"
-        }]}));
-        assert!(line.contains("bytes of result not logged"), "{line}");
+        let line = crate::test_log_capture::capture_logs(|| {
+            log_tool_error(&json!({"isError": true, "content": [{
+                "type": "text", "text": "ghs_SECRET123 https://example.test/?token=abc"
+            }]}))
+        });
+        assert!(
+            line.contains("local MCP adapter vendor tool error unlogged_result_bytes="),
+            "{line}"
+        );
         assert!(
             !line.contains("ghs_SECRET123") && !line.contains("token"),
             "{line}"
@@ -1426,7 +1442,9 @@ mod tests {
                 "{code} relayed adapter text to the agent: {response:?}"
             );
         }
-        let line = refusal_log_line("spawn_failed", leaked);
+        let line = crate::test_log_capture::capture_logs(|| {
+            log_adapter_refusal("spawn_failed", leaked);
+        });
         assert!(line.contains("spawn_failed"), "{line}");
         assert!(line.contains(&leaked.len().to_string()), "{line}");
         assert!(
@@ -1555,7 +1573,9 @@ mod tests {
         // lives on the OPERATOR path. Asserting the log line rather than the
         // reply is the difference between testing what an agent sees and testing
         // what a person diagnosing a version skew can act on.
-        let line = unknown_code_log_line("unrecognized_code", "adapter said why");
+        let line = crate::test_log_capture::capture_logs(|| {
+            log_unknown_code("unrecognized_code", "adapter said why");
+        });
         assert!(
             line.contains("unrecognized_code"),
             "the diagnostic must name the code the adapter sent, or diagnosing a \
@@ -1563,7 +1583,7 @@ mod tests {
         );
         // The adapter's own words stay out of the log; their length does not.
         assert!(!line.contains("adapter said why"), "{line}");
-        assert!(line.contains("16 bytes"), "{line}");
+        assert!(line.contains("unlogged_text_bytes=16"), "{line}");
     }
 
     fn route_poller_fixture(label: &str) -> RoutePollerFixture {

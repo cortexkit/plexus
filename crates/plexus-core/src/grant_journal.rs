@@ -115,7 +115,12 @@ pub(crate) fn scan_records<T>(
                 });
             }
             Err(error) => {
-                eprintln!(warn governance: "{}: skipping an unterminated final line left by an interrupted append ({error}); it was never acknowledged", path.display())
+                tracing::warn!(
+                    target: "governance",
+                    journal_path = %path.display(),
+                    %error,
+                    "skipping an unterminated final journal line left by an interrupted append; it was never acknowledged"
+                )
             }
         }
     }
@@ -233,9 +238,10 @@ fn drop_torn_tail(path: &Path, valid: impl FnOnce(&[u8]) -> bool) -> std::io::Re
         file.write_all(b"\n")?;
         return file.sync_all();
     }
-    eprintln!(warn governance:
-        "{}: removing an unterminated final line left by an interrupted append",
-        path.display()
+    tracing::warn!(
+        target: "governance",
+        journal_path = %path.display(),
+        "removing an unterminated final journal line left by an interrupted append"
     );
     file.set_len(keep)?;
     file.sync_all()

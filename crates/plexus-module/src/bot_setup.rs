@@ -224,7 +224,13 @@ pub(crate) fn note(
     };
     let first = skipped.insert(key);
     if first {
-        plexus_core::diag!(info governance: "{work} skips the bot of Fonso {agent} on this computer: {reason}");
+        tracing::info!(
+            target: "governance",
+            %work,
+            agent_id = %agent,
+            detail = %reason,
+            "bot skipped on this computer"
+        );
     }
     first
 }

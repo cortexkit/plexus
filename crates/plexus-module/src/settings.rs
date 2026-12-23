@@ -488,7 +488,11 @@ impl ConfigConnection {
                         "anchor_pending" | "config_gated" | "not_delivery_target"
                     ) =>
                 {
-                    plexus_core::diag!(warn wire: "waiting for managed settings ({})", body.code);
+                    tracing::warn!(
+                        target: "wire",
+                        code = %body.code,
+                        "waiting for managed settings"
+                    );
                     self.changed.notified().await;
                     continue;
                 }
@@ -516,7 +520,11 @@ impl ConfigConnection {
         report.result = ConfigApplyResult::Nack;
         report.reasons = vec!["Plexus could not initialize with the delivered settings".into()];
         if let Err(error) = self.submit(&report).await {
-            plexus_core::diag!(warn wire: "reporting startup configuration failure: {error}");
+            tracing::warn!(
+                target: "wire",
+                %error,
+                "could not report the startup configuration failure"
+            );
         }
     }
 
@@ -529,7 +537,7 @@ impl ConfigConnection {
         match self.submit(&report).await {
             Ok(()) => None,
             Err(error) => {
-                plexus_core::diag!(warn wire: "reporting managed settings: {error}");
+                tracing::warn!(target: "wire", %error, "reporting managed settings failed");
                 // `anchor_pending` means the daemon hasn't finished recording
                 // this view's approval yet. The SDK allows sending the same
                 // report again on the next change notice, so keep it for then.
@@ -555,7 +563,7 @@ impl ConfigConnection {
             let reply = match self.get().await {
                 Ok(reply) => reply,
                 Err(error) => {
-                    plexus_core::diag!(warn wire: "refreshing managed settings: {error}");
+                    tracing::warn!(target: "wire", %error, "refreshing managed settings failed");
                     continue;
                 }
             };
@@ -568,7 +576,11 @@ impl ConfigConnection {
             if reply.pending.is_some() {
                 retry = self.report_or_retry(report(view, result)).await;
             } else if let Err(reason) = result {
-                plexus_core::diag!(warn wire: "retaining previous managed settings: {reason}");
+                tracing::warn!(
+                    target: "wire",
+                    error = %reason,
+                    "retaining previous managed settings"
+                );
             }
         }
     }
@@ -596,7 +608,7 @@ impl ConfigConnection {
                     Ok(hint) if hint.project_id.is_none() => self.changed.notify_one(),
                     Ok(_) => {}
                     Err(_) => {
-                        plexus_core::diag!(warn wire: "ignoring malformed config.changed")
+                        tracing::warn!(target: "wire", "ignoring malformed config.changed")
                     }
                 }
                 true

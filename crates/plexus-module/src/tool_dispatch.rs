@@ -89,7 +89,14 @@ pub(super) async fn handle_frame(
                     return Ok(true);
                 }
                 Err(error) => {
-                    eprintln!(error wire: "request on channel {} epoch {} correlation {} failed before its reply was sent: {error}", frame.header.channel, frame.header.epoch, frame.header.corr);
+                    tracing::error!(
+                        target: "wire",
+                        channel = frame.header.channel,
+                        epoch = frame.header.epoch,
+                        correlation = frame.header.corr,
+                        %error,
+                        "request failed before its reply was sent"
+                    );
                     send_tool_error(
                         writer,
                         frame.header.ver,
@@ -182,7 +189,7 @@ pub(super) async fn handle_frame(
                 tokio::spawn(async move {
                     let _permits = (permit, principal_permit);
                     if let Err(error) = agent_move::serve(&state, &writer, &frame).await {
-                        plexus_core::diag!(warn wire: "could not send agent-data reply: {error}");
+                        tracing::warn!(target: "wire", %error, "could not send agent-data reply");
                     }
                 });
                 return Ok(true);
@@ -204,7 +211,7 @@ pub(super) async fn handle_frame(
                         .run(&state, method, body.expect("app operation decoded"))
                         .await;
                     if let Err(error) = request.reply(&frame, &state, method, result).await {
-                        plexus_core::diag!(warn wire: "could not send operator app reply: {error}");
+                        tracing::warn!(target: "wire", %error, "could not send operator app reply");
                     }
                 });
                 return Ok(true);
@@ -230,7 +237,11 @@ pub(super) async fn handle_frame(
                     let _permit = permit;
                     let _principal_permit = principal_permit;
                     if let Err(error) = catalog_consumer::serve(frame, &writer, &state).await {
-                        plexus_core::diag!(warn wire: "could not send plugin catalog check reply: {error}");
+                        tracing::warn!(
+                            target: "wire",
+                            %error,
+                            "could not send plugin catalog check reply"
+                        );
                     }
                 });
                 return Ok(true);
@@ -287,12 +298,20 @@ pub(super) async fn handle_frame(
                     );
                     runtime.block_on(async {
                         if let Some(request) = app_request {
-                            let result = connections_app::execute(&state, &binding.principal, request);
-                            if let Err(error) = connections_app::reply(&writer, &frame, result).await {
-                                plexus_core::diag!(warn wire: "could not send connections app reply: {error}");
+                            let result =
+                                connections_app::execute(&state, &binding.principal, request);
+                            if let Err(error) =
+                                connections_app::reply(&writer, &frame, result).await
+                            {
+                                tracing::warn!(
+                                    target: "wire",
+                                    %error,
+                                    "could not send connections app reply"
+                                );
                             }
                         } else {
-                            serve_tool_request(frame, &writer, &state, &route_bindings, budget).await;
+                            serve_tool_request(frame, &writer, &state, &route_bindings, budget)
+                                .await;
                         }
                     })
                 })
@@ -311,7 +330,7 @@ pub(super) async fn answer_worker_failure(
     writer: &mpsc::Sender<Frame>,
 ) {
     if let Err(error) = result {
-        eprintln!(warn wire: "request worker failed: {error}");
+        tracing::warn!(target: "wire", %error, "request worker failed");
         if let Err(error) = send_tool_error(
             writer,
             coordinates.0,
@@ -323,7 +342,7 @@ pub(super) async fn answer_worker_failure(
         )
         .await
         {
-            eprintln!(error wire: "could not send request worker failure: {error}");
+            tracing::error!(target: "wire", %error, "could not send request worker failure");
         }
     }
 }
@@ -352,8 +371,13 @@ pub(super) async fn serve_tool_request(
     else {
         return;
     };
-    eprintln!(error wire:
-        "request on channel {channel} epoch {epoch} correlation {correlation} failed before its reply was sent: {error}"
+    tracing::error!(
+        target: "wire",
+        channel,
+        epoch,
+        correlation,
+        %error,
+        "request failed before its reply was sent"
     );
     if let Err(send_error) = send_tool_error(
         writer,
@@ -366,8 +390,13 @@ pub(super) async fn serve_tool_request(
     )
     .await
     {
-        eprintln!(error wire:
-            "could not send the internal_error reply on channel {channel} epoch {epoch} correlation {correlation}: {send_error}"
+        tracing::error!(
+            target: "wire",
+            channel,
+            epoch,
+            correlation,
+            error = %send_error,
+            "could not send the internal_error reply"
         );
     }
 }
@@ -470,9 +499,12 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     // gates. Saturated requests are refused earlier by handle_frame, so an
     // absent entry log can also mean admission capacity was exhausted.
     // Log only shape and wire coordinates: arguments can contain vendor data.
-    eprintln!(debug wire:
-        "tool frame received on channel {channel} epoch {epoch} ({} bytes)",
-        frame.body.len()
+    tracing::debug!(
+        target: "wire",
+        channel,
+        epoch,
+        frame_bytes = frame.body.len(),
+        "tool frame received"
     );
     if frame.body.len() > MAX_REQUEST_BYTES {
         return send_tool_error(

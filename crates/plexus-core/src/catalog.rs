@@ -236,7 +236,12 @@ fn check_local_server_entry_inner(
             return Err(CatalogError::LocalServer("adapter_unavailable".into()));
         }
         Err(ServerEntryError::Protocol(reason)) => {
-            crate::diag!(warn catalog: "local MCP adapter entry for {connection_id} is invalid: {reason}");
+            tracing::warn!(
+                target: "catalog",
+                %connection_id,
+                error = %reason,
+                "local MCP adapter entry is invalid"
+            );
             fail(None);
             return Err(CatalogError::LocalServer("adapter_protocol_error".into()));
         }
@@ -249,7 +254,11 @@ fn check_local_server_entry_inner(
             Ok(LocalEntryCheck::Unchanged)
         }
         crate::storage::catalog_plugins::LocalEntryObservation::Changed => {
-            crate::diag!(info catalog: "local MCP server settings changed for {connection_id}; its tools are held for review");
+            tracing::info!(
+                target: "catalog",
+                %connection_id,
+                "local MCP server settings changed; its tools are held for review"
+            );
             Ok(LocalEntryCheck::Changed)
         }
     }
@@ -277,7 +286,13 @@ fn mark_refresh_failed(
             .map(|_| ())
     };
     if let Err(error) = result {
-        crate::diag!(warn catalog: "mark degraded health failed for connection {principal}/{connection_id}: {error}");
+        tracing::warn!(
+            target: "catalog",
+            %principal,
+            %connection_id,
+            %error,
+            "mark degraded health failed"
+        );
     }
 }
 
@@ -467,7 +482,10 @@ impl CatalogReconciler {
         let connections = match self.store.list_connections(principal) {
             Ok(connections) => connections,
             Err(_) => {
-                crate::diag!(warn catalog: "transport registration skipped: connection store read failed");
+                tracing::warn!(
+                    target: "catalog",
+                    "transport registration skipped: connection store read failed"
+                );
                 return 0;
             }
         };
@@ -481,7 +499,13 @@ impl CatalogReconciler {
             match self.load_connection(principal, &summary.connection_id, None) {
                 Ok(_) => registered += 1,
                 Err(error) => {
-                    crate::diag!(warn catalog: "transport registration skipped for connection {principal}/{}: {error}", summary.connection_id)
+                    tracing::warn!(
+                        target: "catalog",
+                        %principal,
+                        connection_id = %summary.connection_id,
+                        %error,
+                        "transport registration skipped"
+                    )
                 }
             }
         }
@@ -628,12 +652,16 @@ impl CatalogReconciler {
             .connection_credential_binding(principal, connection_id)
             .map_err(CatalogError::from)?
             .ok_or(CatalogError::Credential)?;
-        let credential = handle
-            .resolve(credential_source)
-            .map_err(|error| {
-                eprintln!(warn catalog: "catalog credential resolution failed for connection {principal}/{connection_id}: class {}", error.class());
-                CatalogError::Credential
-            })?;
+        let credential = handle.resolve(credential_source).map_err(|error| {
+            tracing::warn!(
+                target: "catalog",
+                %principal,
+                %connection_id,
+                code = error.class(),
+                "catalog credential resolution failed"
+            );
+            CatalogError::Credential
+        })?;
         Ok((manifest, prepared, credential, Some(handle)))
     }
 
@@ -697,10 +725,20 @@ impl CatalogReconciler {
         } else {
             crate::manifest::ManifestSource::Reviewed
         };
-        let manifest: AppManifest = crate::manifest::validated_manifest_from(&manifest_value, source)
-            .map_err(|error| {
-                let class = match error { crate::manifest::ManifestError::InvalidJson(_) => "invalid_json", crate::manifest::ManifestError::InvalidField(_) => "invalid_field" };
-                eprintln!(warn catalog: "catalog manifest validation failed for connection {principal}/{connection_id}, app {}: class {class}", connection.app_key);
+        let manifest: AppManifest =
+            crate::manifest::validated_manifest_from(&manifest_value, source).map_err(|error| {
+                let class = match error {
+                    crate::manifest::ManifestError::InvalidJson(_) => "invalid_json",
+                    crate::manifest::ManifestError::InvalidField(_) => "invalid_field",
+                };
+                tracing::warn!(
+                    target: "catalog",
+                    %principal,
+                    %connection_id,
+                    app = %connection.app_key,
+                    code = class,
+                    "catalog manifest validation failed"
+                );
                 CatalogError::Manifest
             })?;
         let prepared = match manifest.transport.kind {
@@ -798,8 +836,12 @@ impl CatalogReconciler {
             return Ok(());
         };
         self.unregister_transports(connection_id);
-        crate::diag!(error transport:
-            "connection id {connection_id:?} cannot be registered for owners {principal:?} and {other:?}"
+        tracing::error!(
+            target: "transport",
+            %connection_id,
+            %principal,
+            other_principal = %other,
+            "connection id cannot be registered for two owners"
         );
         Err(CatalogError::Store(
             "connection transport is ambiguous".into(),
@@ -877,7 +919,13 @@ impl CatalogReconciler {
                     &address,
                     "server_changed",
                 ) {
-                    crate::diag!(warn catalog: "holding local server {principal}/{id} failed: {error}");
+                    tracing::warn!(
+                        target: "catalog",
+                        %principal,
+                        connection_id = %id,
+                        %error,
+                        "local server could not be held"
+                    );
                 }
                 return Err(CatalogError::LocalServer(code));
             }
@@ -983,7 +1031,13 @@ impl CatalogReconciler {
         match refresh() {
             Ok(_) => Ok(Freshness::Refreshed),
             Err(error) => {
-                crate::diag!(warn catalog: "catalog freshness refresh failed for connection {principal}/{connection_id}: {error}");
+                tracing::warn!(
+                    target: "catalog",
+                    %principal,
+                    %connection_id,
+                    %error,
+                    "catalog freshness refresh failed"
+                );
                 self.mark_degraded_id(principal, connection_id);
                 Err(CatalogError::StaleWrite)
             }
@@ -1192,7 +1246,13 @@ impl CatalogReconciler {
             .store
             .clear_connection_degraded(principal, connection_id)
         {
-            eprintln!(warn catalog: "clear degraded health failed for connection {principal}/{connection_id}: {error}");
+            tracing::warn!(
+                target: "catalog",
+                %principal,
+                %connection_id,
+                %error,
+                "clear degraded health failed"
+            );
         }
     }
 

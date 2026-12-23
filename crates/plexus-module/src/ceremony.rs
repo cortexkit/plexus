@@ -1195,7 +1195,13 @@ pub(crate) fn set_web_search_limit(
         previous.per_caller_per_minute, previous.per_backend_per_minute
     ));
     if let Err(error) = state.store().append_audit(&record) {
-        eprintln!(error governance: "audit append failed: ceremony set_web_search_limit principal={principal_key:?} backend={backend:?}: {error}");
+        tracing::error!(
+            target: "governance",
+            principal = %principal_key,
+            %backend,
+            %error,
+            "audit append failed: ceremony set_web_search_limit"
+        );
     }
     json!({"result": {
         "backend": backend,
@@ -1257,7 +1263,13 @@ fn web_search_change_result(
         let mut record = AuditRecord::ceremony(principal_key, None, None, action, "write", None);
         record.args_redaction_summary = Some(change.to_string());
         if let Err(error) = state.store().append_audit(&record) {
-            eprintln!(error governance: "audit append failed: ceremony {action} principal={principal_key:?}: {error}");
+            tracing::error!(
+                target: "governance",
+                %action,
+                principal = %principal_key,
+                %error,
+                "audit append failed: ceremony"
+            );
         }
     }
     change["dry_run"] = json!(dry_run);

@@ -691,7 +691,14 @@ run_phase "cargo fmt (workspace members) -- --check" \
 
 run_phase "embedded probe guest notices" python3 scripts/check-guest-notices.py
 
-[ "$mode" != --fast ] || exit 0
+# Every log call must be one the doctor manifest lists. The fast preflight
+# compiles nothing, so there it runs only when the generator is already built.
+if [ "$mode" = --fast ]; then
+  run_phase "log sentences match the doctor manifest" \
+    bash scripts/log-manifest.sh --if-installed
+  exit 0
+fi
+run_phase "log sentences match the doctor manifest" bash scripts/log-manifest.sh
 
 # Test scripts/train*.sh, scripts/watch-ci.sh and staging verification against
 # stubbed external tools. The runner fails if a test fails or it finds no tests.

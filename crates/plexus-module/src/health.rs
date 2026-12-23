@@ -27,7 +27,6 @@ const BUS_UNREACHABLE_AFTER_SECS: u64 = 60;
 /// until it is worth reporting, instead of being swallowed a few seconds at a
 /// time and never showing up anywhere.
 const HOST_SUSPENSION_MIN_MS: u64 = 5_000;
-const MILLIS_PER_MINUTE: f64 = 60_000.0;
 /// How long, in awake time, health stays degraded after a report first sees
 /// the transports' panic-recovery count rise.
 ///
@@ -420,14 +419,31 @@ impl HealthState {
             Err(error) => {
                 let reason = error.to_string();
                 if failures.get(&key) == Some(&reason) {
-                    plexus_core::diag!(debug health: "health probe failed for principal {principal}, connection {connection}: {reason}");
+                    tracing::debug!(
+                        target: "health",
+                        %principal,
+                        connection_id = %connection,
+                        error = %reason,
+                        "health probe failed"
+                    );
                 } else {
-                    plexus_core::diag!(warn health: "health probe failed for principal {principal}, connection {connection}: {reason}");
+                    tracing::warn!(
+                        target: "health",
+                        %principal,
+                        connection_id = %connection,
+                        error = %reason,
+                        "health probe failed"
+                    );
                     failures.insert(key, reason);
                 }
             }
             Ok(()) if failures.remove(&key).is_some() => {
-                plexus_core::diag!(info health: "health probe recovered for principal {principal}, connection {connection}");
+                tracing::info!(
+                    target: "health",
+                    %principal,
+                    connection_id = %connection,
+                    "health probe recovered"
+                );
             }
             Ok(()) => {}
         }
@@ -676,10 +692,10 @@ impl HealthState {
             // Claiming it twice would report one sleep as two shorter ones.
             return None;
         }
-        eprintln!(info health:
-            "host was suspended for {suspended_ms}ms ({:.1} minutes); \
-             scheduler stall verdicts measure awake time",
-            suspended_ms as f64 / MILLIS_PER_MINUTE
+        tracing::info!(
+            target: "health",
+            suspended_ms,
+            "host was suspended; scheduler stall verdicts measure awake time"
         );
         Some(suspended_ms)
     }

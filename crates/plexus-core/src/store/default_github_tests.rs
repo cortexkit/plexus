@@ -325,9 +325,11 @@ fn github_startup_never_widens_a_handle_ceiling_and_warns_once() {
     assert_eq!(grants[0].risk_ceiling, "read");
     let warnings: Vec<_> = output
         .lines()
-        .filter(|line| line.contains("GitHub default for"))
+        .filter(|line| {
+            line.contains("GitHub default omitted actions outside the connection ceiling")
+        })
         .collect();
     assert_eq!(warnings.len(), 1, "{output}");
     assert!(warnings[0].contains("WARN"));
-    assert!(warnings[0].contains("github-handle-example omitted actions outside the connection ceiling: github.issue.search, github.issue_comment.get, github.issue_comments.list, add_reaction"));
+    assert!(warnings[0].contains("github-handle-example missing_actions=github.issue.search, github.issue_comment.get, github.issue_comments.list, add_reaction"));
 }

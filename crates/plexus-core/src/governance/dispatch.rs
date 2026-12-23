@@ -151,9 +151,11 @@ where
             Err(error) => {
                 // A failed read is not a missing credential: the connection
                 // may be fine, and a retry can succeed.
-                eprintln!(error governance:
-                    "connection {} unreadable at dispatch: {error}",
-                    reservation.connection_id
+                tracing::error!(
+                    target: "governance",
+                    connection_id = %reservation.connection_id,
+                    %error,
+                    "connection unreadable at dispatch"
                 );
                 self.abandon_unsent_reservation(reservation);
                 self.audit_dispatch_denial(reservation, "store_failure");
@@ -373,9 +375,11 @@ where
             &reservation.approved_args,
             target_denied,
         ) {
-            eprintln!(error governance:
-                "could not undo the claim of unsent reservation {}; an approval behind it stays consumed: {error}",
-                reservation.reservation_id
+            tracing::error!(
+                target: "governance",
+                reservation_id = %reservation.reservation_id,
+                %error,
+                "could not undo the claim of an unsent reservation; an approval behind it stays consumed"
             );
         }
         Some(outcome)
@@ -427,9 +431,11 @@ where
             Ok(None) => return None,
             Ok(Some(loss)) => self.refuse_lost_authority(reservation, loss, false),
             Err(error) => {
-                eprintln!(error governance:
-                    "authority of reservation {} unreadable before sending: {error}",
-                    reservation.reservation_id
+                tracing::error!(
+                    target: "governance",
+                    reservation_id = %reservation.reservation_id,
+                    %error,
+                    "reservation authority unreadable before sending"
                 );
                 self.refuse_store_failure(reservation, "the call's authority could not be read")
             }
@@ -655,7 +661,14 @@ where
                 "decision_plane",
             )
         }) {
-            eprintln!(error governance: "audit append failed: outcome_report_failed principal={:?} actor={:?} request_id={:?}: {error}", reservation.principal, reservation.actor, reservation.request_id);
+            tracing::error!(
+                target: "governance",
+                principal = %reservation.principal,
+                actor = %reservation.actor,
+                request_id = %reservation.request_id,
+                %error,
+                "audit append failed: outcome_report_failed"
+            );
         }
         outcome
     }
@@ -713,7 +726,7 @@ where
                 // not by the connection's vault-reference binding resolver.
                 Ok(Some(_)) => return Ok(CredentialMaterial::GithubApp),
                 Err(error) => {
-                    eprintln!(error governance: "handle authority unreadable: {error:?}");
+                    tracing::error!(target: "governance", ?error, "handle authority unreadable");
                     return Err(CredentialDenial::StoreUnavailable);
                 }
                 Ok(None) => {}
@@ -726,7 +739,11 @@ where
             Ok(Some(binding)) => Ok(CredentialMaterial::Bound(binding)),
             Ok(None) => Err(CredentialDenial::Missing),
             Err(error) => {
-                eprintln!(error governance: "connection credential binding unreadable: {error}");
+                tracing::error!(
+                    target: "governance",
+                    %error,
+                    "connection credential binding unreadable"
+                );
                 Err(CredentialDenial::StoreUnavailable)
             }
         }
@@ -1020,7 +1037,18 @@ where
             )
         };
         if let Err(error) = result {
-            eprintln!(error governance: "audit append failed: authorization decision={decision:?} reason={reason:?} principal={:?} actor={:?} acting_principal={:?} request_id={:?} action={:?}: {error}", connection.map(|value| value.principal.as_str()).unwrap_or(&request.principal), request.actor, request.principal, request.request_id, request.action);
+            tracing::error!(
+                target: "governance",
+                %decision,
+                %reason,
+                principal = %connection.map(|value| value.principal.as_str()).unwrap_or(&request.principal),
+                actor = %request.actor,
+                acting_principal = %request.principal,
+                request_id = %request.request_id,
+                action = %request.action,
+                %error,
+                "audit append failed: authorization"
+            );
         }
     }
 
@@ -1073,7 +1101,15 @@ where
             },
             None,
         ) {
-            eprintln!(error governance: "audit append failed: dispatch denial reason={reason:?} principal={:?} actor={:?} request_id={:?}: {error}", reservation.principal, reservation.actor, reservation.request_id);
+            tracing::error!(
+                target: "governance",
+                %reason,
+                principal = %reservation.principal,
+                actor = %reservation.actor,
+                request_id = %reservation.request_id,
+                %error,
+                "audit append failed: dispatch denial"
+            );
         }
     }
 
@@ -1105,9 +1141,13 @@ where
         reservation.receipt.as_ref().and_then(|claim| {
             self.store
                 .github_receipt(&claim.agent_id, &claim.request_nonce)
-                .inspect_err(
-                    |error| eprintln!(error governance: "receipt fingerprint unreadable: {error}"),
-                )
+                .inspect_err(|error| {
+                    tracing::error!(
+                        target: "governance",
+                        %error,
+                        "receipt fingerprint unreadable"
+                    )
+                })
                 .ok()
                 .flatten()
                 .map(|row| row.request_fingerprint)
@@ -1158,7 +1198,15 @@ where
             },
             usage,
         ) {
-            eprintln!(error governance: "audit append failed: dispatch result outcome={outcome:?} principal={:?} actor={:?} request_id={:?}: {error}", reservation.principal, reservation.actor, reservation.request_id);
+            tracing::error!(
+                target: "governance",
+                result = ?outcome,
+                principal = %reservation.principal,
+                actor = %reservation.actor,
+                request_id = %reservation.request_id,
+                %error,
+                "audit append failed: dispatch result"
+            );
         }
     }
 

@@ -160,7 +160,11 @@ impl Drop for AllowanceHold<'_> {
         }
         if let Some(reservation) = self.reservation.take() {
             if let Err(error) = self.store.release_web_search_allowance(reservation) {
-                eprintln!(error web_search: "web_search allowance release failed: {error}");
+                tracing::error!(
+                    target: "web_search",
+                    %error,
+                    "web_search allowance release failed"
+                );
             }
         }
     }
@@ -426,13 +430,21 @@ impl WebSearchService {
     ) {
         let params = routing::report_params(decision_id, status, facts.attempt_outcomes);
         // A crash after dispatch audit but before this insert can lose one report, as today's call can.
-        let queued = self.route_fact_publisher.is_some() && routing::route_report_message_id(&params).is_some_and(|msg_id| match store.enqueue_route_fact(&msg_id, &params, crate::storage::now_ms()) {
-            Ok(queued) => queued,
-            Err(error) => {
-                eprintln!(warn web_search: "route fact enqueue for {decision_id} failed: {error}");
-                false
-            }
-        });
+        let queued = self.route_fact_publisher.is_some()
+            && routing::route_report_message_id(&params).is_some_and(|msg_id| {
+                match store.enqueue_route_fact(&msg_id, &params, crate::storage::now_ms()) {
+                    Ok(queued) => queued,
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "web_search",
+                            %decision_id,
+                            %error,
+                            "route fact enqueue failed"
+                        );
+                        false
+                    }
+                }
+            });
         if queued && routing::routing_advertises_route_fact_stream(facts) {
             return;
         }
@@ -442,7 +454,12 @@ impl WebSearchService {
             scope,
             routing::ROUTING_REPORT_TIMEOUT,
         ) {
-            eprintln!(warn web_search: "web_search route.report for {decision_id} failed: {error:?}");
+            tracing::warn!(
+                target: "web_search",
+                %decision_id,
+                ?error,
+                "web_search route.report failed"
+            );
         }
     }
 
@@ -590,13 +607,14 @@ impl WebSearchService {
                     Ok(Some(allowance)) => {
                         let used = engine
                             .store()
-                            .web_search_allowance_used(
-                                name,
-                                &connection.principal,
-                                (self.clock)(),
-                            )
+                            .web_search_allowance_used(name, &connection.principal, (self.clock)())
                             .map_err(|error| {
-                                eprintln!(error web_search: "web_search allowance unreadable for {name}: {error}");
+                                tracing::error!(
+                                    target: "web_search",
+                                    provider = %name,
+                                    %error,
+                                    "web_search allowance unreadable"
+                                );
                                 SkipReason::Unavailable
                             })?;
                         if used >= allowance {
@@ -604,7 +622,12 @@ impl WebSearchService {
                         }
                     }
                     Err(error) => {
-                        eprintln!(error web_search: "web_search allowance unreadable for {name}: {error}");
+                        tracing::error!(
+                            target: "web_search",
+                            provider = %name,
+                            %error,
+                            "web_search allowance unreadable"
+                        );
                         return Err(SkipReason::Unavailable);
                     }
                 }
@@ -640,7 +663,10 @@ impl WebSearchService {
             match self.routing_peer(&candidates) {
                 Some(peer) => Some(peer),
                 None => {
-                    eprintln!(warn web_search: "web_search has no routing provider to choose a search provider");
+                    tracing::warn!(
+                        target: "web_search",
+                        "web_search has no routing provider to choose a search provider"
+                    );
                     return Err(WebSearchRefusal::RoutingUnavailable);
                 }
             }
@@ -677,7 +703,11 @@ impl WebSearchService {
             let facts = match self.routing_facts(peer, timeout) {
                 Ok(facts) => facts,
                 Err(why) => {
-                    eprintln!(warn web_search: "web_search routing cannot serve search: {why}");
+                    tracing::warn!(
+                        target: "web_search",
+                        error = %why,
+                        "web_search routing cannot serve search"
+                    );
                     return Err(WebSearchRefusal::RoutingUnavailable);
                 }
             };
@@ -706,15 +736,27 @@ impl WebSearchService {
                     if (self.clock)().saturating_sub(added_at) < routing::DECLARATION_GRACE_MS {
                         // Routing may not have read a route plexus just
                         // declared, so this is not yet "nothing can serve".
-                        eprintln!(warn web_search: "web_search routing found no route ({reason:?}) inside the redeclaration window");
+                        tracing::warn!(
+                            target: "web_search",
+                            refusal_code = reason,
+                            "web_search routing found no route inside the redeclaration window"
+                        );
                         return Err(WebSearchRefusal::RoutingUnavailable);
                     }
-                    eprintln!(info web_search: "web_search routing found no adequate route: {reason:?}");
+                    tracing::info!(
+                        target: "web_search",
+                        refusal_code = reason,
+                        "web_search routing found no adequate route"
+                    );
                     break;
                 }
                 routing::SelectOutcome::Unavailable(why) => {
                     self.expire_routing_facts();
-                    eprintln!(warn web_search: "web_search route.select failed: {why}");
+                    tracing::warn!(
+                        target: "web_search",
+                        error = %why,
+                        "web_search route.select failed"
+                    );
                     return Err(WebSearchRefusal::RoutingUnavailable);
                 }
             };
@@ -722,9 +764,11 @@ impl WebSearchService {
                 .iter()
                 .position(|candidate| candidate.route == selection.route)
             else {
-                eprintln!(warn web_search:
-                    "web_search routing answered route {}/{}, which plexus did not offer",
-                    selection.route.provider, selection.route.model
+                tracing::warn!(
+                    target: "web_search",
+                    provider = %selection.route.provider,
+                    model = %selection.route.model,
+                    "web_search routing answered a route plexus did not offer"
                 );
                 return Err(WebSearchRefusal::RoutingUnavailable);
             };
@@ -858,7 +902,12 @@ impl WebSearchService {
                             return Err(SkipReason::Allowance)
                         }
                         Err(error) => {
-                            eprintln!(error web_search: "web_search allowance unreadable for {name}: {error}");
+                            tracing::error!(
+                                target: "web_search",
+                                provider = %name,
+                                %error,
+                                "web_search allowance unreadable"
+                            );
                             return Err(SkipReason::Unavailable);
                         }
                     },
@@ -906,8 +955,16 @@ impl WebSearchService {
                     request
                 };
                 let reservation = engine.authorize(request).map_err(|denial| {
-                    if audit.federated.is_some() { federated_gate_refusal = Some(WebSearchRefusal::Governance(Box::new(denial.clone()))); }
-                    eprintln!(warn web_search: "web_search chain authorization refused on {} ({})", connection.connection_id, denial.reason_code());
+                    if audit.federated.is_some() {
+                        federated_gate_refusal =
+                            Some(WebSearchRefusal::Governance(Box::new(denial.clone())));
+                    }
+                    tracing::warn!(
+                        target: "web_search",
+                        connection_id = %connection.connection_id,
+                        reason = %denial.reason_code(),
+                        "web_search chain authorization refused"
+                    );
                     SkipReason::for_refusal(&self.refusal_for_denial(caller, &denial))
                 })?;
                 audit.search.request_id = Some(reservation.request_id.clone());
@@ -1016,7 +1073,11 @@ impl WebSearchService {
                 let results = match classified {
                     outcome::Classified::Serve(results) => results,
                     outcome::Classified::Reject => {
-                        eprintln!(warn web_search: "web_search request rejected by {}", name);
+                        tracing::warn!(
+                            target: "web_search",
+                            provider = %name,
+                            "web_search request rejected"
+                        );
                         request_rejected = true;
                         return Err(SkipReason::Unavailable);
                     }

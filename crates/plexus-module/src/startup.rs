@@ -34,12 +34,15 @@ impl Initialized {
 
     pub fn log_timings(&self, dispatch_entered: Instant) {
         if let Some(t) = &self.timings {
-            eprintln!(info wire:
-                "startup phases: store_open_catalog_ingest_ms={} composition_ms={} principal_discovery_ms={} transport_registration_ms={} hello_to_dispatch_loop_ms={} hello_to_ready_ms={}",
-                t.store.as_millis(), t.composition.as_millis(),
-                t.discovery.as_millis(), t.registration.as_millis(),
-                dispatch_entered.duration_since(t.started).as_millis(),
-                t.started.elapsed().as_millis(),
+            tracing::info!(
+                target: "wire",
+                store_open_catalog_ingest_ms = t.store.as_millis(),
+                composition_ms = t.composition.as_millis(),
+                principal_discovery_ms = t.discovery.as_millis(),
+                transport_registration_ms = t.registration.as_millis(),
+                hello_to_dispatch_loop_ms = dispatch_entered.duration_since(t.started).as_millis(),
+                hello_to_ready_ms = t.started.elapsed().as_millis(),
+                "startup phases"
             );
         }
     }
@@ -156,8 +159,11 @@ pub(super) fn spawn(
                     check_cancelled()?;
                     let registered = state.runtime.reconciler.register_transports(&principal);
                     if registered > 0 {
-                        eprintln!(info transport:
-                            "registered {registered} transport endpoint(s) for principal '{principal}' before scheduling"
+                        tracing::info!(
+                            target: "transport",
+                            endpoint_count = registered,
+                            %principal,
+                            "registered transport endpoints before scheduling"
                         );
                     }
                 }
@@ -185,7 +191,8 @@ pub(super) fn spawn(
                         ),
                     ));
                 } else {
-                    eprintln!(info web_search:
+                    tracing::info!(
+                        target: "web_search",
                         "the daemon does not take catalog.update_role_declarations; routing keeps the routes plexus declared at HELLO"
                     );
                 }
@@ -304,9 +311,10 @@ async fn set_ready(
             result => {
                 // A timeout or cancellation leaves the catalog outcome unknown.
                 // Do not overlap it with another update; reconnect instead.
-                let message = format!("readiness update unanswered: {result:?}");
-                eprintln!(warn wire: "{message}");
-                return Err(ModuleError::Message(message));
+                tracing::warn!(target: "wire", error = ?result, "readiness update unanswered");
+                return Err(ModuleError::Message(format!(
+                    "readiness update unanswered: {result:?}"
+                )));
             }
         };
         if reply.header.ty == FrameType::Response
@@ -324,8 +332,13 @@ async fn set_ready(
         } else {
             None
         };
-        eprintln!(warn wire: "readiness update refused (attempt {attempt}/{ATTEMPTS}): {}",
-            message.as_deref().unwrap_or("invalid catalog.update reply"));
+        tracing::warn!(
+            target: "wire",
+            attempt_count = attempt,
+            max_attempt_count = ATTEMPTS,
+            error = %message.as_deref().unwrap_or("invalid catalog.update reply"),
+            "readiness update refused"
+        );
         if message.is_none() || attempt == ATTEMPTS {
             return Err(ModuleError::Message("readiness update failed".into()));
         }

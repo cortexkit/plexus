@@ -50,7 +50,7 @@ pub(crate) fn capture_logs(run: impl FnOnce()) -> String {
 #[test]
 fn first_event_on_another_thread_does_not_disable_capture() {
     fn emit(message: &str) {
-        crate::diag!(error governance: "{message}");
+        tracing::error!(target: "governance", "{message}");
     }
 
     let logs = capture_logs(|| {

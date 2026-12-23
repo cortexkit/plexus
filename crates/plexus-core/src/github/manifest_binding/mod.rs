@@ -177,9 +177,20 @@ impl ApprovalPass<'_> {
         if self.progress.logged.insert(key) {
             match repository {
                 Some(repository) => {
-                    crate::diag!(warn governance: "manifest binding: {code}: bot {handle}, repository {repository}")
+                    tracing::warn!(
+                        target: "governance",
+                        refusal_code = %code,
+                        app_handle_id = %handle,
+                        %repository,
+                        "manifest binding refused for a repository"
+                    )
                 }
-                None => crate::diag!(warn governance: "manifest binding: {code}: bot {handle}"),
+                None => tracing::warn!(
+                    target: "governance",
+                    refusal_code = %code,
+                    app_handle_id = %handle,
+                    "manifest binding refused for a bot"
+                ),
             }
         }
     }
@@ -196,7 +207,7 @@ impl ApprovalPass<'_> {
                 .disabled_logged_at
                 .is_none_or(|last| now.saturating_sub(last) >= 3_600_000)
             {
-                crate::diag!(info governance: "manifest binding: one_tap_disabled");
+                tracing::info!(target: "governance", "manifest binding is off: one_tap_disabled");
                 self.progress.disabled_logged_at = Some(now);
             }
             return Ok(());
@@ -227,13 +238,21 @@ impl ApprovalPass<'_> {
                         .insert(record.agent_id.clone(), now)
                         .is_none()
                 }) {
-                    crate::diag!(error governance: "manifest binding stopped for {}: {}",
-                        record.app_handle_id, failure.code());
+                    tracing::error!(
+                        target: "governance",
+                        app_handle_id = %record.app_handle_id,
+                        refusal_code = %failure.code(),
+                        "manifest binding stopped for a bot"
+                    );
                 }
             }
             Remedy::Stop => {
                 self.progress.stopped = true;
-                crate::diag!(error governance: "manifest binding stopped: {}", failure.code());
+                tracing::error!(
+                    target: "governance",
+                    refusal_code = %failure.code(),
+                    "manifest binding stopped"
+                );
             }
         }
         Ok(())
@@ -246,7 +265,11 @@ impl ApprovalPass<'_> {
             .remove(&record.agent_id)
             .is_some()
         {
-            crate::diag!(info governance: "manifest binding stop cleared for {}", record.app_handle_id);
+            tracing::info!(
+                target: "governance",
+                app_handle_id = %record.app_handle_id,
+                "manifest binding stop cleared"
+            );
         }
     }
 
@@ -296,8 +319,13 @@ impl ApprovalPass<'_> {
             return Ok(false);
         }
         self.clear_card_retries(record);
-        crate::diag!(info governance: "manifest binding: policy already bound {} for {} (card {})",
-            record.repository, record.agent_id, record.card_id.as_deref().unwrap_or("none"));
+        tracing::info!(
+            target: "governance",
+            repository = %record.repository,
+            agent_id = %record.agent_id,
+            card_id = %record.card_id.as_deref().unwrap_or("none"),
+            "manifest binding: policy already bound the repository"
+        );
         Ok(true)
     }
 
@@ -331,8 +359,14 @@ impl ApprovalPass<'_> {
             .remove(&(op, id.into()))
             .is_some()
         {
-            crate::diag!(info governance: "manifest binding: card {} recovered for {} ({id}, agent {})",
-                op.label(), record.repository, record.agent_id);
+            tracing::info!(
+                target: "governance",
+                operation = op.label(),
+                repository = %record.repository,
+                card = %id,
+                agent_id = %record.agent_id,
+                "manifest binding card recovered"
+            );
         }
     }
 
@@ -353,8 +387,15 @@ impl ApprovalPass<'_> {
             };
             self.save(record, Some(event))?;
             self.clear_card_retries(record);
-            crate::diag!(warn governance: "manifest binding: card {} settled for {} (card {}, agent {}): {code}",
-                op.label(), record.repository, record.card_id.as_deref().unwrap_or("none"), record.agent_id);
+            tracing::warn!(
+                target: "governance",
+                operation = op.label(),
+                repository = %record.repository,
+                card_id = %record.card_id.as_deref().unwrap_or("none"),
+                agent_id = %record.agent_id,
+                refusal_code = %code,
+                "manifest binding card settled without an answer"
+            );
             return Ok(());
         }
 
@@ -367,8 +408,15 @@ impl ApprovalPass<'_> {
         let delay_ms = if let Some(retry) = self.progress.card_retries.get(&key) {
             (2 * retry.delay_ms).min(600_000)
         } else {
-            crate::diag!(warn governance: "manifest binding: card {} failed for {} ({id}, agent {}): {code}; retrying with backoff",
-                op.label(), record.repository, record.agent_id);
+            tracing::warn!(
+                target: "governance",
+                operation = op.label(),
+                repository = %record.repository,
+                card = %id,
+                agent_id = %record.agent_id,
+                refusal_code = %code,
+                "manifest binding card failed; retrying with backoff"
+            );
             30_000
         };
         self.progress.card_retries.insert(
@@ -548,8 +596,13 @@ impl ApprovalPass<'_> {
                             handle.app_handle_id, record.repository
                         ))
                     {
-                        crate::diag!(info governance: "manifest binding: repository_bound_elsewhere: bot {}, repository {}, held by bot {owner}",
-                            handle.app_handle_id, record.repository);
+                        tracing::info!(
+                            target: "governance",
+                            app_handle_id = %handle.app_handle_id,
+                            repository = %record.repository,
+                            holder_app_handle_id = %owner,
+                            "manifest binding: repository_bound_elsewhere"
+                        );
                     }
                     continue;
                 }
@@ -757,7 +810,11 @@ impl ApprovalPass<'_> {
                 Ok(Some(repositories)) => repositories,
                 Ok(None) | Err(InstallationFailure::NotLocal) => continue,
                 Err(error) => {
-                    crate::diag!(warn governance: "manifest binding: {}", error.code());
+                    tracing::warn!(
+                        target: "governance",
+                        refusal_code = %error.code(),
+                        "manifest binding could not read a bot's installation"
+                    );
                     continue;
                 }
             };
@@ -852,7 +909,11 @@ impl ApprovalPass<'_> {
                         }.to_owned())
                     }
                     Err(error) => {
-                        crate::diag!(warn governance: "manifest binding: {}", error.code());
+                        tracing::warn!(
+                            target: "governance",
+                            refusal_code = %error.code(),
+                            "manifest binding proposal failed"
+                        );
                         continue;
                     }
                 };

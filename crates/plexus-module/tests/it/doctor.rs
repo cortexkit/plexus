@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -297,6 +298,22 @@ fn doctor_fix_refuses_a_finding_without_a_plan() {
     .unwrap();
     assert_eq!(refusal.result(), FixResult::Refused);
     assert_eq!(refusal.code(), Some("plan_changed"));
+}
+
+/// The list holds the target of every log call in the daemon crates, so this
+/// also catches a misspelled target and a component nothing logs under.
+#[test]
+fn doctor_manifest_targets_are_exactly_the_known_log_components() {
+    let manifest: serde_json::Value =
+        serde_json::from_str(include_str!("../../doctor-manifest.json")).unwrap();
+    let targets: BTreeSet<_> = manifest["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|template| template["target"].as_str().unwrap())
+        .collect();
+    let components: BTreeSet<_> = plexus_core::logging::COMPONENTS.iter().copied().collect();
+    assert_eq!(targets, components);
 }
 
 #[test]

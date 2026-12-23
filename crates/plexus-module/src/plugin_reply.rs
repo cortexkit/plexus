@@ -204,8 +204,12 @@ pub(super) fn learn(state: &ModuleState, tool: &PluginTool, facade: &Value) {
         // Publish the new description now rather than on the next refresh.
         Ok(true) => state.runtime.plugin_tools.replace(state.store()),
         Ok(false) => {}
-        Err(error) => plexus_core::diag!(warn catalog:
-            "could not record the answer outline of plugin action {:?}: {error}", tool.action),
+        Err(error) => tracing::warn!(
+            target: "catalog",
+            action = %tool.action,
+            %error,
+            "could not record the answer outline of a plugin action"
+        ),
     }
 }
 

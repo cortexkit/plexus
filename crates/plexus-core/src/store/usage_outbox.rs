@@ -51,7 +51,10 @@ impl PlexusStore {
             Ok((inserted, dropped))
         })?;
         if dropped && !*overflow {
-            diag!(warn scheduler: "Spending Tracker usage outbox is full; dropping its oldest reports");
+            tracing::warn!(
+                target: "scheduler",
+                "Spending Tracker usage outbox is full; dropping its oldest reports"
+            );
             *overflow = true;
         }
         if inserted {

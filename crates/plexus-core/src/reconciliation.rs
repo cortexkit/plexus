@@ -243,7 +243,11 @@ where
                 .store()
                 .abandon_reservation(&reservation.principal, &reservation.reservation_id)
             {
-                crate::diag!(warn governance: "reconciliation reservation cleanup failed: {error}");
+                tracing::warn!(
+                    target: "governance",
+                    %error,
+                    "reconciliation reservation cleanup failed"
+                );
             }
             return self.finish_reconcile(
                 record,
@@ -260,7 +264,11 @@ where
                 .store()
                 .abandon_reservation(&reservation.principal, &reservation.reservation_id)
             {
-                crate::diag!(warn governance: "reconciliation reservation cleanup failed: {error}");
+                tracing::warn!(
+                    target: "governance",
+                    %error,
+                    "reconciliation reservation cleanup failed"
+                );
             }
             return self.finish_reconcile(
                 record,
@@ -279,7 +287,12 @@ where
         if let ReconcileResult::Retrying { reason } = &result {
             // Settling now would delete the queued record after a single
             // failed read, although the vendor may answer on the next sweep.
-            crate::diag!(info governance: "write reconciliation read-back will be retried: request_id={:?} reason={reason}", record.request_id);
+            tracing::info!(
+                target: "governance",
+                request_id = %record.request_id,
+                detail = %reason,
+                "write reconciliation read-back will be retried"
+            );
             return result;
         }
         self.finish_reconcile(record, result)
@@ -300,7 +313,7 @@ where
             .store()
             .finish_write_reconciliation(record, status, reason)
         {
-            eprintln!(warn governance: "write reconciliation completion failed: {error}");
+            tracing::warn!(target: "governance", %error, "write reconciliation completion failed");
             return ReconcileResult::Retrying {
                 reason: "completion_store_failed".into(),
             };
@@ -341,7 +354,15 @@ where
             response_class: None,
             reconciliation_of: Some(record.request_id.clone()),
         }) {
-            eprintln!(error governance: "audit append failed: reconciliation status={status:?} principal={:?} actor={:?} request_id={:?}: {error}", record.principal, record.actor, record.request_id);
+            tracing::error!(
+                target: "governance",
+                state = %status,
+                principal = %record.principal,
+                actor = %record.actor,
+                request_id = %record.request_id,
+                %error,
+                "audit append failed: reconciliation"
+            );
         }
         result
     }
@@ -538,7 +559,11 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             )
         };
         if let Err(error) = saved {
-            eprintln!(warn governance: "unknown write reconciliation persistence failed: {error}");
+            tracing::warn!(
+                target: "governance",
+                %error,
+                "unknown write reconciliation persistence failed"
+            );
             status.status = "unreconcilable".to_string();
             status.reason = Some(
                 if crate::secret_input::contains_secret_input(&record.args) {
@@ -554,7 +579,11 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                 &status.status,
                 status.reason.as_deref(),
             ) {
-                crate::diag!(warn governance: "unknown write fallback persistence failed: {error}");
+                tracing::warn!(
+                    target: "governance",
+                    %error,
+                    "unknown write fallback persistence failed"
+                );
             }
         }
 
@@ -627,7 +656,11 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                     .store()
                     .backoff_write_reconciliation(&pending.record, now_ms)
                 {
-                    crate::diag!(warn governance: "write reconciliation backoff failed: {error}");
+                    tracing::warn!(
+                        target: "governance",
+                        %error,
+                        "write reconciliation backoff failed"
+                    );
                 }
             }
         }

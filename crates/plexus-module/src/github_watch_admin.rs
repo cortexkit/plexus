@@ -157,7 +157,12 @@ fn apply(state: &ModuleState, planned: &Planned) -> Value {
                     &spec.connection_id,
                     state.runtime.endpoint_override.as_deref(),
                 ) {
-                    plexus_core::diag!(warn transport: "GitHub watch connection {} committed but transport registration failed: {error}", spec.connection_id);
+                    tracing::warn!(
+                        target: "transport",
+                        connection_id = %spec.connection_id,
+                        %error,
+                        "GitHub watch connection committed but transport registration failed"
+                    );
                     response["warning"] = json!({"code": "transport_registration_failed",
                         "message": "provisioning committed, but a transport could not be registered; see the module log"});
                 }

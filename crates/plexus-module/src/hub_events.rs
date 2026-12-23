@@ -49,7 +49,7 @@ const COMMIT_EVENT: &str = "commit_event";
 /// strings carry subjects and server replies, never credentials.
 fn because<E: std::fmt::Display>(code: &'static str) -> impl FnOnce(E) -> &'static str {
     move |error| {
-        plexus_core::diag!(info bus: "GitHub hub events: {code}: {error}");
+        tracing::info!(target: "bus", code, %error, "GitHub hub events step failed");
         code
     }
 }
@@ -271,7 +271,12 @@ pub(super) async fn consume(
                 {
                     return "term_event";
                 }
-                plexus_core::diag!(warn bus: "GitHub hub event rejected ({code}): {}", rejection_id(&message, key));
+                tracing::warn!(
+                    target: "bus",
+                    code,
+                    event_key = %rejection_id(&message, key),
+                    "GitHub hub event rejected"
+                );
                 health.note_github_hub_rejection();
                 continue;
             }
@@ -289,7 +294,12 @@ pub(super) async fn consume(
                 }
                 if refused_logged.is_none_or(|logged| logged.elapsed() >= REFUSED_LOG_PERIOD) {
                     refused_logged = Some(tokio::time::Instant::now());
-                    plexus_core::diag!(warn bus: "GitHub hub event not stored ({code}): {}; it will be delivered again", rejection_id(&message, None));
+                    tracing::warn!(
+                        target: "bus",
+                        code,
+                        event_key = %rejection_id(&message, None),
+                        "GitHub hub event not stored; it will be delivered again"
+                    );
                 }
                 continue;
             }
@@ -334,7 +344,7 @@ fn warn_outage(outage_logged: &AtomicBool, code: &str) {
     // Publishing can observe the same outage as the consumer (for example if
     // the stream vanishes while a batch is in flight). Log that outage once.
     if !outage_logged.swap(true, Ordering::Relaxed) {
-        plexus_core::diag!(warn bus: "GitHub hub events unavailable ({code}); the outbox will retry");
+        tracing::warn!(target: "bus", code, "GitHub hub events unavailable; the outbox will retry");
     }
 }
 

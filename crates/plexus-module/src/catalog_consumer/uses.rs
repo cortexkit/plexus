@@ -4,7 +4,6 @@ use super::{activation::INSTALL_GENERATION, blobs::Entorhinal};
 use crate::{blocking_section, ModuleState};
 use plexus_core::{
     agent_registry::{AgentLookup, AgentRegistry},
-    diag,
     storage::catalog_plugins::{PluginAccessState, PluginPairChange},
     PlexusStore,
 };
@@ -265,7 +264,7 @@ impl Reporter {
             .get(&label)
             .is_none_or(|last| now.duration_since(*last) >= WARN_INTERVAL)
         {
-            diag!(warn catalog: "plugin use report deferred ({label})");
+            tracing::warn!(target: "catalog", refusal_code = %label, "plugin use report deferred");
             self.warned.insert(label, now);
         }
     }

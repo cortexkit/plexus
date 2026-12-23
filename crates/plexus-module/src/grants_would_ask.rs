@@ -49,7 +49,7 @@ pub(super) fn run(
         .into();
     audit.args_redaction_summary = Some(json!({"event":METHOD,"caller":{"agent_id":params["agent_id"],"flow_id":params["flow_id"]},"counts":counts}).to_string());
     if let Err(error) = state.store().append_audit_scoped(&audit, scope) {
-        eprintln!(error governance: "could not audit grants.would_ask: {error}");
+        tracing::error!(target: "governance", %error, "could not audit grants.would_ask");
         return tool_error("store_failure", "could not audit grants.would_ask");
     }
     reply
@@ -282,7 +282,12 @@ fn evaluate_item(
         // as an invalid one: the verdict stays a fail-closed "no", with the
         // reason naming the failure so a caller can retry.
         Err(plexus_core::Denial::StoreFailure) => {
-            eprintln!(warn governance: "grants.would_ask could not read the store for {}/{}", target.tool, target.action);
+            tracing::warn!(
+                target: "governance",
+                tool = %target.tool,
+                action = %target.action,
+                "grants.would_ask could not read the store"
+            );
             verdict(result, "no", "store_failure")
         }
         Err(denial) => verdict(result, "no", denial.reason_code()),

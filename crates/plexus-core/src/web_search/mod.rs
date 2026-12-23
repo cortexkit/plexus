@@ -673,10 +673,11 @@ impl WebSearchService {
             // passes the checks and the rate limit again. A dispatched search
             // keeps the engine's own rows as its record and is still returned.
             Ok(response) if response.cached && recorded.is_err() => {
-                eprintln!(error web_search:
-                    "web_search cache hit for {} on {:?} withheld: its audit row could not be written",
-                    audit.search.caller,
-                    audit.search.connection_id
+                tracing::error!(
+                    target: "web_search",
+                    caller = %audit.search.caller,
+                    connection_id = audit.search.connection_id,
+                    "web_search cache hit withheld: its audit row could not be written"
                 );
                 Err(WebSearchRefusal::BackendUnavailable {
                     backend: response.backend,

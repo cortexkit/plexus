@@ -97,9 +97,11 @@ pub(super) fn guard(action: &str, reply: Value, _reads_tool_result_v1: bool) -> 
         return reply;
     }
     let size = format.model_visible_bytes(&reply).expect("legacy body");
-    plexus_core::diag!(warn wire:
-        "github_read action {} returned {size} model-visible bytes; refusing oversized reply",
-        super::diagnostic_label(action)
+    tracing::warn!(
+        target: "wire",
+        action = %super::diagnostic_label(action),
+        reply_bytes = size,
+        "github_read reply is too large; refusing it"
     );
     let transmission = reply
         .pointer("/error/transmission")
