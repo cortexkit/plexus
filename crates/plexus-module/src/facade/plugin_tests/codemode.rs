@@ -4,9 +4,12 @@ use plexus_core::consent_card::{
     ConsentCards, ElicitationCallError, ElicitationRoute, CONSENT_AWAIT, CONSENT_DETACH,
     CONSENT_GET, CONSENT_REPORT_EXECUTION, CONSENT_REQUEST,
 };
+use plexus_core::credentials::{CredentialSource, ResolvedCredential};
 use plexus_core::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
 use plexus_core::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
 use plexus_core::storage::catalog_plugins::{OWNER, PLUGIN_CARRIER};
+use plexus_core::transport::{Transport, TransportRequest, TransportResponse, VendorApprovalEvent};
+use plexus_core::GovernanceEngine;
 use std::{sync::Mutex, time::Duration};
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
 
@@ -823,6 +826,27 @@ impl ScopeReader for RunReader {
     }
 }
 
+/// A service that asks the person for a confirmation whenever a call comes
+/// without consent, as Google's mail server does for some reads. Only answered
+/// calls reach the mock behind it.
+struct AsksWithoutConsent(Arc<MockTransport>);
+
+impl Transport for AsksWithoutConsent {
+    fn dispatch(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+    ) -> TransportResponse {
+        if request.consent.is_given() {
+            return self.0.dispatch(request, credential);
+        }
+        request
+            .vendor_approval
+            .record(VendorApprovalEvent::NeedsConsent);
+        TransportResponse::vendor_error("server_input_required_unsupported").not_sent()
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ChangeWhileHeld {
     None,
@@ -869,11 +893,13 @@ async fn answer_held_plugin_call_on(
         answer: Mutex::new(answer_rx),
     });
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-    runtime.engine = runtime
-        .engine
-        .clone()
-        .with_scope_reader(reader.clone())
-        .with_consent_cards(Arc::new(ConsentCards::new(cards)));
+    runtime.engine = GovernanceEngine::new(
+        runtime.store.clone(),
+        Arc::new(StubCredentialSource::default()) as Arc<dyn CredentialSource>,
+        Arc::new(AsksWithoutConsent(transport.clone())) as Arc<dyn Transport>,
+    )
+    .with_scope_reader(reader.clone())
+    .with_consent_cards(Arc::new(ConsentCards::new(cards)));
     install_server_tools(&state);
     let routes = bound_declaring(
         &state,
@@ -948,6 +974,22 @@ async fn detached_plugin_card_resumes_by_call_key() {
         answer_held_plugin_call("zeta_edit", "detach", ChangeWhileHeld::None).await;
     assert_eq!(reply["isError"], false, "{reply}");
     assert_eq!(sends, 1);
+}
+
+/// `zeta_search` is labelled as a read and has no card of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_read_the_service_questions_waits_for_one_card() {
+    for (choice, change, sent) in [
+        ("approve", ChangeWhileHeld::None, 1),
+        ("detach", ChangeWhileHeld::None, 1),
+        ("deny", ChangeWhileHeld::None, 0),
+        ("approve", ChangeWhileHeld::RevokeGrant, 0),
+        ("approve", ChangeWhileHeld::EndRun, 0),
+    ] {
+        let (reply, sends) = answer_held_plugin_call("zeta_search", choice, change).await;
+        assert_eq!(reply["isError"], sent == 0, "{choice}: {reply}");
+        assert_eq!(sends, sent, "{choice}: {reply}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
