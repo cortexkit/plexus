@@ -134,12 +134,16 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
-            "google-calendar", "Google Calendar", "https://calendarmcp.googleapis.com/mcp/v1self",
+            "google-calendar", "Google Calendar", "https://calendarmcp.googleapis.com/mcp/v1",
             "See your list of calendars; See and edit your calendar events",
         ),
         (
             "google-chat", "Google Chat", "https://chatmcp.googleapis.com/mcp/v1self",
             "See who is in your chats and groups; Read your chat messages and see reactions; See your chats and groups; See and change where you left off reading your chats; See and change your chat group settings",
+        ),
+        (
+            "google-contacts", "Google Contacts", "https://people.googleapis.com/mcp/v1",
+            "See and download your contacts; See and download your organization's directory; See your personal and public profile information",
         ),
         (
             "google-docs", "Google Docs", "https://docsmcp.googleapis.com/mcp/v1self",
@@ -150,7 +154,7 @@ async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines(
             "Create, see, edit, and delete files you use with this app; See and download all your stored files",
         ),
         (
-            "google-gmail", "Gmail", "https://gmailmcp.googleapis.com/mcp/v1self",
+            "google-gmail", "Gmail", "https://gmailmcp.googleapis.com/mcp/v1",
             "Read and change your email, and send email; See and change your email settings and filters",
         ),
         (
@@ -166,16 +170,36 @@ async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines(
             "Create, edit, organize, and delete your tasks; See your tasks",
         ),
     ] {
-        let (tools_line, actions_baseline) = if plugin == "google-gmail" {
-            (
+        let (tools_line, overrides) = match plugin {
+            "google-gmail" => (
                 "Its tools are listed after you connect. Writes ask you first, except for these tools when the service marks them as non-destructive writes: Create draft, Update draft.",
                 json!({
+                    "send_message":{
+                        "risk":"write","ask_first":true,"transient_preview":true,"email_send":true,
+                        "args_allowed":["to","cc","bcc","subject","body","includeSignature"],
+                        "args_fixed":{"includeSignature":false},
+                        "words":{"to":"send email to","does":"sends email"}
+                    },
+                    "reply":{
+                        "risk":"write","unavailable":"email_route_unverified",
+                        "words":{"to":"reply to","does":"replies to email"}
+                    },
+                    "forward":{
+                        "risk":"write","unavailable":"email_route_unverified",
+                        "words":{"to":"forward email to","does":"forwards email"}
+                    },
                     "create_draft":{"risk":"write","ask_first":false},
                     "update_draft":{"risk":"write","ask_first":false}
                 }),
-            )
-        } else {
-            (SERVER_LISTED_CARD, json!({}))
+            ),
+            "google-calendar" => (
+                SERVER_LISTED_CARD,
+                json!({"delete_event":{
+                    "ask_first":true,
+                    "words":{"to":"delete calendar event","does":"deletes calendar events"}
+                }}),
+            ),
+            _ => (SERVER_LISTED_CARD, json!({})),
         };
         let result = check_package_review(
             plugin,
@@ -183,7 +207,7 @@ async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines(
             url,
             json!([{"provider":"google-workspace"}]),
             tools_line,
-            actions_baseline,
+            overrides,
         )
         .await;
         let card = result["card_section"].as_str().unwrap();
@@ -231,7 +255,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 39);
+    assert_eq!(count, 40);
 }
 
 #[test]

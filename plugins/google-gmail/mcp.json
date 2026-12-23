@@ -3,7 +3,7 @@
   "mcpServers": {
     "google-gmail": {
       "type": "streamable-http",
-      "url": "https://gmailmcp.googleapis.com/mcp/v1self",
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
       "extensions": {
         "io.cortexkit": {
           "auth": {
@@ -15,6 +15,43 @@
             ]
           },
           "tools": {
+            "send_message": {
+              "risk": "write",
+              "ask_first": true,
+              "transient_preview": true,
+              "email_send": true,
+              "args_allowed": [
+                "to",
+                "cc",
+                "bcc",
+                "subject",
+                "body",
+                "includeSignature"
+              ],
+              "args_fixed": {
+                "includeSignature": false
+              },
+              "words": {
+                "to": "send email to",
+                "does": "sends email"
+              }
+            },
+            "reply": {
+              "risk": "write",
+              "unavailable": "email_route_unverified",
+              "words": {
+                "to": "reply to",
+                "does": "replies to email"
+              }
+            },
+            "forward": {
+              "risk": "write",
+              "unavailable": "email_route_unverified",
+              "words": {
+                "to": "forward email to",
+                "does": "forwards email"
+              }
+            },
             "create_draft": {
               "risk": "write",
               "ask_first": false

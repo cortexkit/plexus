@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-contacts",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Google Contacts",
+  "summary": "Find people in Google Contacts and in your organization's directory.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6586f8ab1b94802c4d9d35593410a4c3f889fef4f7605512250a57464213d1db",
+      "bytes": 631
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "fa41b5349e37b5b5b323f8216750ecb31439a3e1aad518cb08b3aec45343fdcd",
+      "bytes": 274
+    },
+    {
+      "path": "skills/google-contacts-guide/SKILL.md",
+      "sha256": "34a32738e4422d23beaace960e732ecc7f8f5cce3854124d0c42802ab447e1e4",
+      "bytes": 1202
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.google_contacts/v1",
+      "guide": "skills/google-contacts-guide/SKILL.md"
+    }
+  }
+}
