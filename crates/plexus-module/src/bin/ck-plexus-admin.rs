@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{json, Value};
@@ -30,13 +30,31 @@ const EXIT_TRANSPORT: u8 = 2;
 const EXIT_UNKNOWN: u8 = 3;
 const EXIT_USAGE: u8 = 64;
 
+/// One headline line `ck` lists for this tool after `--ck-domain` succeeds.
+const DOMAIN_HEADLINE: &str =
+    "Service Connections: list and remove permissions, add services and search providers";
+
 fn main() -> ExitCode {
+    // `ck` allows two seconds for the `--ck-domain` probe and treats any failure
+    // as "not a ck command". Answer before rustls, log setup, thread protection
+    // or environment scrubbing run, and only for `--ck-domain` alone: beside any
+    // other argument it must not print a headline or exit 0.
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    if raw.iter().any(|arg| arg == "--ck-domain") {
+        if raw.len() == 1 {
+            println!("{DOMAIN_HEADLINE}");
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("ck plexus-admin: --ck-domain is valid only as the only argument");
+        return ExitCode::from(EXIT_USAGE);
+    }
+
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     install_diagnostics();
     // The main thread waits on the operator's confirmation and carries the
     // reply, so it is protected like the runtime threads it starts.
     if let Err(error) = plexus_core::thread_protection::protect_current_thread() {
-        eprintln!("ck-plexus-admin: {error}");
+        eprintln!("ck plexus-admin: {error}");
         return ExitCode::FAILURE;
     }
     // This is a standalone operator client, never a supervised module. When it
@@ -119,9 +137,9 @@ impl Failure {
 }
 
 const USAGE: &str = "\
-ck-plexus-admin — operator ceremony for the connectors plane
+ck plexus-admin — operator ceremony for the connectors plane
 
-usage: ck-plexus-admin <command> --subc <connection file> [flags]
+usage: ck plexus-admin <command> [--subc <connection file>] [flags]
 
 commands:
   label-add          add a label to a connection after you verify it's you (or --dry-run)
@@ -181,7 +199,7 @@ import-store --from <old.db> --to <new.db>
     Vault references are carried unchanged; revoked legacy bindings are scrubbed.
 
 common flags (online commands):
-  --subc <path>      daemon connection file (required)
+  --subc <path>      daemon connection file (optional; discovered when omitted)
   --module <id>      plexus module id (default: plexus)
 
 top-level options:
@@ -573,20 +591,13 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     }
     if command == "issue-ticket" {
         validate_ticket_flags(&flags)?;
-        let connection_file = flags.required("--subc")?;
+        let connection_file = resolve_connection_file(&flags)?;
         let module_id = flags.value("--module").unwrap_or(DEFAULT_MODULE_ID);
         let app = flags.required("--app")?;
         let (auth_mode, takes_instance_url) =
-            catalog_app_requirements(Path::new(connection_file), module_id, app)?;
+            catalog_app_requirements(&connection_file, module_id, app)?;
         let (method, params) = issue_ticket_request(&flags, &auth_mode, takes_instance_url)?;
-        return preview_then_apply(
-            command,
-            Path::new(connection_file),
-            module_id,
-            method,
-            params,
-            &flags,
-        );
+        return preview_then_apply(command, &connection_file, module_id, method, params, &flags);
     }
 
     let (method, params) = match command.as_str() {
@@ -620,34 +631,39 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             return Err(Failure::usage(format!("unknown command '{other}'")));
         }
     };
-    let connection_file = flags.required("--subc")?;
+    let connection_file = resolve_connection_file(&flags)?;
     let module_id = flags.value("--module").unwrap_or(DEFAULT_MODULE_ID);
     if command == "github-watch" && flags.has("--apply") {
         let mut preview_params = params.clone();
         preview_params["dry_run"] = json!(true);
-        let preview = call_management(
-            Path::new(connection_file),
-            module_id,
-            method,
-            preview_params,
-        )?;
+        let preview = call_management(&connection_file, module_id, method, preview_params)?;
         if preview.get("error").is_some() {
             return report(command, &preview, &flags);
         }
         eprintln!("{:#}", preview["result"]);
     }
     if matches!(command.as_str(), "label-add" | "grant-label") {
-        return preview_then_apply(
-            command,
-            Path::new(connection_file),
-            module_id,
-            method,
-            params,
-            &flags,
-        );
+        return preview_then_apply(command, &connection_file, module_id, method, params, &flags);
     }
-    let response = call_management(Path::new(connection_file), module_id, method, params)?;
+    let response = call_management(&connection_file, module_id, method, params)?;
     report(command, &response, &flags)
+}
+
+/// Resolve the daemon connection file by the transport's own reader rule: an
+/// explicit `--subc` path, then `SUBC_CONNECTION_FILE` (which `main` leaves in
+/// place when it scrubs fleet identity variables), then the runtime, installed
+/// run and temp locations. Both `--subc` and `SUBC_CONNECTION_FILE` are exclusive
+/// candidates inside `discover_reachable`, so a wrong path never falls back to
+/// another daemon.
+fn resolve_connection_file(flags: &Flags) -> Result<PathBuf, Failure> {
+    let explicit = flags.value("--subc").map(Path::new);
+    subc_transport::connection_file::discover_reachable(explicit)
+        .map(|found| found.discovered.path)
+        .map_err(|error| {
+            Failure::transport(format!(
+                "{error}. CortexKit's service doesn't seem to run and `ck stack status` shows it."
+            ))
+        })
 }
 
 fn preview_then_apply(
@@ -1056,7 +1072,7 @@ fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
 
 fn option_description(flag: &str) -> &'static str {
     match flag {
-        "--subc" => "Daemon connection file (required)",
+        "--subc" => "Daemon connection file (optional; discovered when omitted)",
         "--module" => "Plexus module id (default: plexus)",
         "--from" => "Source store path",
         "--to" => "Destination store path",
@@ -1118,7 +1134,7 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
         _ => "",
     };
     println!(
-        "usage: ck-plexus-admin {}{child_name}{positional} [options]\n\n{}",
+        "usage: ck plexus-admin {}{child_name}{positional} [options]\n\n{}",
         spec.name,
         child.map_or(spec.description, |(_, description)| description)
     );
@@ -3748,13 +3764,20 @@ mod tests {
         assert_eq!(params["dry_run"], false);
 
         // `run` routes the command: with every op flag present it gets as far
-        // as needing the daemon connection, rather than calling it unknown.
+        // as resolving the daemon connection file, rather than calling it
+        // unknown. Name an explicit absent `--subc` so discovery cannot find
+        // any real daemon in the test process's environment.
         let mut command = vec!["handle-grant"];
         command.extend(args);
+        command.extend(["--subc", "/nonexistent/handle-grant-conn.json"]);
         let command: Vec<String> = command.iter().map(|value| value.to_string()).collect();
         let failure = run(&command).unwrap_err();
-        assert_eq!(failure.code, EXIT_USAGE);
-        assert!(failure.message.contains("--subc"), "{}", failure.message);
+        assert_eq!(failure.code, EXIT_TRANSPORT);
+        assert!(
+            failure.message.contains("handle-grant-conn.json"),
+            "{}",
+            failure.message
+        );
         assert!(USAGE.contains("handle-grant"));
 
         // The carrier must not travel in `--module`, which names the plexus
@@ -3897,13 +3920,20 @@ mod tests {
         assert_eq!(params["dry_run"], false);
 
         // `run` routes the command: with every op flag present it gets as far
-        // as needing the daemon connection, rather than calling it unknown.
+        // as resolving the daemon connection file, rather than calling it
+        // unknown. An explicit absent `--subc` stops discovery from finding a
+        // real daemon in the test process's environment.
         let mut command = vec!["handle-bind"];
         command.extend(args);
+        command.extend(["--subc", "/nonexistent/handle-bind-conn.json"]);
         let command: Vec<String> = command.iter().map(|value| value.to_string()).collect();
         let failure = run(&command).unwrap_err();
-        assert_eq!(failure.code, EXIT_USAGE);
-        assert!(failure.message.contains("--subc"), "{}", failure.message);
+        assert_eq!(failure.code, EXIT_TRANSPORT);
+        assert!(
+            failure.message.contains("handle-bind-conn.json"),
+            "{}",
+            failure.message
+        );
         assert!(USAGE.contains("handle-bind"));
         assert_eq!(flags(&args).value("--module"), None);
 
@@ -3947,9 +3977,16 @@ mod tests {
             "subc".into(),
             "--repo".into(),
             "org/repo".into(),
+            "--subc".into(),
+            "/nonexistent/handle-unbind-conn.json".into(),
         ])
         .unwrap_err();
-        assert!(failure.message.contains("--subc"), "{}", failure.message);
+        assert_eq!(failure.code, EXIT_TRANSPORT);
+        assert!(
+            failure.message.contains("handle-unbind-conn.json"),
+            "{}",
+            failure.message
+        );
     }
 
     #[test]
@@ -3969,8 +4006,14 @@ mod tests {
         );
         let mut command = vec!["rebind-credential"];
         command.extend(args);
+        command.extend(["--subc", "/nonexistent/rebind-conn.json"]);
         let failure = run(&command.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap_err();
-        assert!(failure.message.contains("--subc"));
+        assert_eq!(failure.code, EXIT_TRANSPORT);
+        assert!(
+            failure.message.contains("rebind-conn.json"),
+            "{}",
+            failure.message
+        );
         let lines = rebind_credential_lines(&json!({"connection_id":"conn-exa",
             "current_binding_kind":"handle", "credential_id":"apikey:exa", "applied":false,
             "handle":"ckh_never_print", "payload":"secret-never-print"}))
@@ -4035,10 +4078,15 @@ mod tests {
 
         let mut command = vec!["delete-connection"];
         command.extend(args);
+        command.extend(["--subc", "/nonexistent/delete-conn.json"]);
         let command: Vec<String> = command.iter().map(|value| value.to_string()).collect();
         let failure = run(&command).unwrap_err();
-        assert_eq!(failure.code, EXIT_USAGE);
-        assert!(failure.message.contains("--subc"), "{}", failure.message);
+        assert_eq!(failure.code, EXIT_TRANSPORT);
+        assert!(
+            failure.message.contains("delete-conn.json"),
+            "{}",
+            failure.message
+        );
         assert!(USAGE.contains("delete-connection --connection <id>"));
         assert!(!USAGE.contains("retire-connection"));
 

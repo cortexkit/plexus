@@ -96,3 +96,102 @@ fn a_non_utf8_argument_does_not_panic() {
     );
     assert_ne!(output.status.code(), Some(101), "{stderr}");
 }
+
+fn admin_probe_command(root: &std::path::Path, args: &[&str]) -> Command {
+    use std::fs;
+
+    for name in ["home", "tmp", "run", "local"] {
+        fs::create_dir_all(root.join(name)).expect("create probe sandbox directory");
+    }
+    let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
+    let mut command = Command::new(&binary);
+    command
+        .args(args)
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("USERPROFILE", root.join("home"))
+        .env("TMPDIR", root.join("tmp"))
+        .env("TEMP", root.join("tmp"))
+        .env("TMP", root.join("tmp"))
+        .env("XDG_RUNTIME_DIR", root.join("run"))
+        .env("LOCALAPPDATA", root.join("local"))
+        // Poison values prove the probe answers before logging, fleet identity
+        // handling, connection-file discovery or a runtime can touch them.
+        .env("RUST_LOG", "trace")
+        .env("SUBC_MODULE_ID", "probe-decoy-module")
+        .env("SUBC_LAUNCH_NONCE", "probe-decoy-nonce")
+        .env("SUBC_CONNECTION_FILE", root.join("absent-connection.json"));
+    command
+}
+
+#[test]
+fn admin_ck_domain_handshake_is_one_fast_silent_line_before_anything_else() {
+    use std::time::{Duration, Instant};
+
+    let scratch = plexus_core::test_scratch::Scratch::directory("admin-domain-probe");
+    let started = Instant::now();
+    let mut command = admin_probe_command(scratch.path(), &["--ck-domain"]);
+    let output = bounded::child_output(&mut command, "admin --ck-domain probe")
+        .expect("run ck-plexus-admin --ck-domain");
+    let elapsed = started.elapsed();
+
+    assert!(
+        output.status.success(),
+        "--ck-domain exited {:?}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "--ck-domain took {elapsed:?}, over the two-second handshake budget"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "--ck-domain must write nothing to stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8(output.stdout).expect("UTF-8 headline"),
+        "Service Connections: list and remove permissions, add services and search providers\n"
+    );
+}
+
+#[test]
+fn admin_ck_domain_is_refused_beside_other_arguments_and_kept_out_of_help() {
+    let scratch = plexus_core::test_scratch::Scratch::directory("admin-domain-probe-args");
+    for args in [
+        &["--ck-domain", "extra"][..],
+        &["--ck-domain", "--help"][..],
+        &["--help", "--ck-domain"][..],
+        &["--version", "--ck-domain"][..],
+        &["list-grants", "--ck-domain"][..],
+        &["list-grants", "--subc", "x", "--ck-domain"][..],
+    ] {
+        let mut command = admin_probe_command(scratch.path(), args);
+        let output = bounded::child_output(&mut command, "refused --ck-domain combination")
+            .expect("run refused --ck-domain combination");
+        assert!(
+            !output.status.success(),
+            "{args:?} must not be accepted: {:?}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        assert!(
+            output.stdout.is_empty(),
+            "{args:?} must not print a headline or help on stdout: {:?}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            !stderr.is_empty() && !stderr.contains("panicked"),
+            "{args:?}: {stderr}"
+        );
+    }
+
+    let mut help_command = admin_probe_command(scratch.path(), &["--help"]);
+    let help = bounded::child_output(&mut help_command, "admin --help").expect("run admin --help");
+    assert!(help.status.success());
+    assert!(
+        !String::from_utf8_lossy(&help.stdout).contains("--ck-domain"),
+        "--help must not advertise the handshake flag"
+    );
+}

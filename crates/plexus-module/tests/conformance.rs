@@ -1343,9 +1343,10 @@ async fn operator_can_reach_invoke_from_an_empty_store_over_the_wire() {
         let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
         let connection_file = daemon.connection_file_path.clone();
         let grant = unbounded_grant_id.to_owned();
+        let admin_home = daemon.directory.join(format!("admin-revoke-{index}"));
         let output = tokio::task::spawn_blocking(move || {
             bounded::child_output(
-                std::process::Command::new(binary)
+                isolate_admin_environment(&mut std::process::Command::new(&binary), &admin_home)
                     .arg("revoke-grant")
                     .arg("--subc")
                     .arg(connection_file)
@@ -1370,6 +1371,71 @@ async fn operator_can_reach_invoke_from_an_empty_store_over_the_wire() {
             "attempt {index}"
         );
     }
+
+    // `ck plexus-admin list-grants` reaches the service with no `--subc` when
+    // SUBC_CONNECTION_FILE names it. A decoy SUBC_MODULE_ID in the inherited
+    // environment also proves main still scrubs fleet identity variables while
+    // leaving SUBC_CONNECTION_FILE alone.
+    let admin_binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
+    let env_home = daemon.directory.join("admin-subc-env");
+    let env_connection_file = daemon.connection_file_path.clone();
+    let env_admin = admin_binary.clone();
+    let implicit = tokio::task::spawn_blocking(move || {
+        bounded::child_output(
+            isolate_admin_environment(&mut std::process::Command::new(&env_admin), &env_home)
+                .arg("list-grants")
+                .env("SUBC_MODULE_ID", "decoy-supervised-module")
+                .env("SUBC_CONNECTION_FILE", &env_connection_file),
+            "admin list-grants via SUBC_CONNECTION_FILE",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let implicit_stdout = String::from_utf8_lossy(&implicit.stdout);
+    let implicit_stderr = String::from_utf8_lossy(&implicit.stderr);
+    assert!(
+        implicit.status.success()
+            && implicit_stdout.contains("grant(s)")
+            && implicit_stdout.contains("linear"),
+        "list-grants without --subc must use SUBC_CONNECTION_FILE: status={} stdout={implicit_stdout:?} stderr={implicit_stderr:?}",
+        implicit.status
+    );
+
+    // With the same live service reachable through SUBC_CONNECTION_FILE, an
+    // explicit `--subc` path that does not work must fail rather than fall back
+    // to that service.
+    let wrong_home = daemon.directory.join("admin-wrong-subc");
+    let wrong_fallback_connection = daemon.connection_file_path.clone();
+    let wrong_path = daemon.directory.join("absent-explicit-subc.json");
+    let wrong_path_child = wrong_path.clone();
+    let wrong_explicit = tokio::task::spawn_blocking(move || {
+        bounded::child_output(
+            isolate_admin_environment(&mut std::process::Command::new(&admin_binary), &wrong_home)
+                .arg("list-grants")
+                .arg("--subc")
+                .arg(&wrong_path_child)
+                .env("SUBC_CONNECTION_FILE", &wrong_fallback_connection),
+            "admin list-grants with wrong explicit --subc",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let wrong_stderr = String::from_utf8_lossy(&wrong_explicit.stderr);
+    assert!(
+        !wrong_explicit.status.success(),
+        "wrong explicit --subc must fail, not fall back"
+    );
+    assert!(
+        wrong_explicit.stdout.is_empty(),
+        "no grants may be returned by a fallback service: {:?}",
+        wrong_explicit.stdout
+    );
+    assert!(
+        wrong_stderr.contains(&wrong_path.display().to_string()),
+        "error must name the explicit path: {wrong_stderr}"
+    );
 
     drop(client);
     daemon.stop();
@@ -1776,6 +1842,29 @@ fn conformance_catalog_dir() -> PathBuf {
 
 fn shipped_catalog_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog")
+}
+
+/// Point an operator-CLI child's home, runtime and temp directories into the
+/// fixture tree so it cannot discover or read state belonging to a daemon on
+/// the machine running the test.
+fn isolate_admin_environment<'a>(
+    command: &'a mut std::process::Command,
+    root: &Path,
+) -> &'a mut std::process::Command {
+    for name in ["home", "tmp", "run", "local"] {
+        fs::create_dir_all(root.join(name)).expect("create isolated admin directory");
+    }
+    command
+        .env_clear()
+        .env("HOME", root.join("home"))
+        .env("USERPROFILE", root.join("home"))
+        .env("TMPDIR", root.join("tmp"))
+        .env("TEMP", root.join("tmp"))
+        .env("TMP", root.join("tmp"))
+        .env("XDG_RUNTIME_DIR", root.join("run"))
+        .env("LOCALAPPDATA", root.join("local"))
+        .env("APPDATA", root.join("local"));
+    command
 }
 
 async fn start_live_daemon() -> (LiveDaemonGuard, subc_transport::ConnectionInfo) {
@@ -2745,8 +2834,10 @@ async fn every_shipped_manifest_is_reachable_through_the_operator_ceremony() {
         let binary = admin_binary.clone();
         let connection_file = daemon.connection_file_path.clone();
         let invoked_app = app_key.clone();
+        let admin_home = daemon.directory.join(format!("admin-ticket-{app_key}"));
         let output = tokio::task::spawn_blocking(move || {
-            let mut command = std::process::Command::new(binary);
+            let mut raw_command = std::process::Command::new(&binary);
+            let command = isolate_admin_environment(&mut raw_command, &admin_home);
             command
                 .arg("issue-ticket")
                 .arg("--subc")
@@ -2763,7 +2854,7 @@ async fn every_shipped_manifest_is_reachable_through_the_operator_ceremony() {
                     .arg("--instance-url")
                     .arg("https://searxng-fixture.invalid");
             }
-            bounded::child_output(&mut command, "test binary command")
+            bounded::child_output(command, "test binary command")
         })
         .await
         .expect("join operator CLI")
@@ -2855,12 +2946,13 @@ async fn descriptor_nonce_reaches_hello_provenance_and_a_later_vault_read() {
     );
     let binary = admin_binary;
     let connection_file = daemon.connection_file_path.clone();
+    let admin_home = daemon.directory.join("admin-descriptor-nonce");
     // Exa authenticates with an API key, so before issuing its ticket plexus
     // reads the named credential from the vault to prove it exists. That read
     // must reach claustrum even though the daemon supplies a stale vault override.
     let output = tokio::task::spawn_blocking(move || {
         bounded::child_output(
-            std::process::Command::new(binary)
+            isolate_admin_environment(&mut std::process::Command::new(&binary), &admin_home)
                 .arg("issue-ticket")
                 .arg("--subc")
                 .arg(connection_file)
@@ -3080,9 +3172,10 @@ async fn registration_channel_admin_confirmation_reaches_daemon_and_fails_closed
     open_management_route(&mut client).await;
     let binary = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
     let connection_file = daemon.connection_file_path.clone();
+    let admin_home = daemon.directory.join("admin-registration-channel");
     let output = tokio::task::spawn_blocking(move || {
         bounded::child_output(
-            std::process::Command::new(binary)
+            isolate_admin_environment(&mut std::process::Command::new(&binary), &admin_home)
                 .arg("issue-ticket")
                 .arg("--subc")
                 .arg(connection_file)

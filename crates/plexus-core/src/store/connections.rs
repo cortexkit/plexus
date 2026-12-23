@@ -242,7 +242,7 @@ pub(super) fn decode_connection_binding(
 }
 
 pub(crate) fn removed_binding_error(connection_id: &str) -> String {
-    format!("handle_bindings_removed: non-revoked connection(s) {connection_id}; use ck-plexus-admin rebind-credential with credential_id on the previous build before opening this store")
+    format!("handle_bindings_removed: non-revoked connection(s) {connection_id}; use ck plexus-admin rebind-credential with credential_id on the previous build before opening this store")
 }
 
 pub(crate) fn is_reference_binding(value: &[u8]) -> bool {
