@@ -647,6 +647,7 @@ async fn a_new_customers_key_alone_leads_to_a_stored_event() {
         .await
     );
     assert_eq!(watching().1["candidate"], false);
+    assert!(eventually(WAIT, || !module.vault.watches.lock().unwrap().is_empty()).await);
 
     // The person stores the key.
     credentials.set_success(CREDENTIAL_ID.as_bytes(), b"first-key".to_vec(), None, 1);

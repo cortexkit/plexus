@@ -2441,6 +2441,7 @@ where
             }
         };
         let mut grant_missing = false;
+        let mut refused = false;
         let resolved = match request
             .map(|request| authorize_and_dispatch_read(&self.engine, request))
         {
@@ -2464,6 +2465,12 @@ where
                 grant_missing = true;
                 None
             }
+            Some(Err(GovernedReadFailure::VendorFailed { code, .. }))
+                if matches!(code.as_str(), "http_403" | "http_404") =>
+            {
+                refused = true;
+                None
+            }
             _ => None,
         };
         if resolved.is_none() {
@@ -2476,6 +2483,11 @@ where
         let update = store
             .record_repo_id_resolution(&name, resolved, at_ms)
             .map_err(store_failure)?;
+        if refused {
+            store
+                .record_repo_refused(&name, at_ms)
+                .map_err(store_failure)?;
+        }
         if matches!(update, RepoIdUpdate::IdentityChanged { .. }) {
             self.count_repo_identity(RepoIdentityCounter::IdentityChanged, 1);
             return Err(PollCycle::Suspended {

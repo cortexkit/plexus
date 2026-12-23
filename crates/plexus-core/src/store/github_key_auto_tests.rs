@@ -159,7 +159,7 @@ fn an_owned_repository_is_watched_on_the_key_alone_once_schemas_are_pinned() {
     let store = open(&db);
     let registry = owned("owner", "repo");
 
-    // Without a key or a bot nothing is watched, as before.
+    // Without a key or a bot nothing is watched.
     let report = pass(&store, &registry);
     assert_eq!(report.unbound_owned_remotes, ["owner/repo"]);
     apply(&store, &key("inc", 1));
@@ -411,6 +411,14 @@ fn a_replaced_key_is_tried_on_every_watch_at_once() {
     store
         .record_repo_id_resolution("owner/repo", None, now)
         .unwrap();
+    // A lookup that failed without an answer from GitHub says nothing about the
+    // key, so the failing watches still count as work.
+    assert!(store.unreadable_repositories().unwrap().is_empty());
+    assert_eq!(
+        store.active_subscription_schedule().unwrap(),
+        Some((2, 300))
+    );
+    store.record_repo_refused("Owner/Repo", now).unwrap();
     assert_eq!(store.unreadable_repositories().unwrap(), ["owner/repo"]);
     assert_eq!(store.active_subscription_schedule().unwrap(), None);
     store.github_key_needs_attention().unwrap();

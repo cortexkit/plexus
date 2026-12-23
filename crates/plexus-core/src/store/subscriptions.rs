@@ -366,14 +366,16 @@ fn json_type_name(value: &Value) -> &'static str {
 }
 
 /// A watch `s` of a repository that GitHub doesn't show to the key. Two
-/// separate reads agree on it: the vendor answered the watch's own polls with a
-/// failure since the last success, and the repository's id was asked for and
-/// never learned. A fault at GitHub or on the way there counts for neither.
+/// separate reads agree on it: GitHub answered the watch's own polls with a
+/// failure since the last success, and it answered the question for the
+/// repository itself with 403 or 404. An outage or a broken connection gives no
+/// such answer.
 const UNREADABLE_REPOSITORY: &str = "(s.consecutive_vendor_failures > 0
     AND s.outside_github_watch = 0 AND json_valid(s.fixed_args)
     AND EXISTS (SELECT 1 FROM connections c WHERE c.principal = s.principal
         AND c.connection_id = s.connection_id AND c.app_key IN ('github','github_actions'))
     AND EXISTS (SELECT 1 FROM github_repo_id_cache r WHERE r.repo_id IS NULL
+        AND r.refused_at_ms IS NOT NULL
         AND r.repo = lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))))";
 
 impl PlexusStore {

@@ -1813,6 +1813,9 @@ CREATE TABLE github_key_connections (
 CREATE TABLE github_key_watches (
     subscription_id TEXT PRIMARY KEY NOT NULL
 );
+-- When GitHub last answered that the key may not see the repository. A failed
+-- lookup without an answer from GitHub leaves it as it is.
+ALTER TABLE github_repo_id_cache ADD COLUMN refused_at_ms INTEGER;
 ",
     },
 ];
