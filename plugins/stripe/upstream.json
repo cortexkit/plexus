@@ -3,7 +3,7 @@
   "repository": "https://github.com/stripe/ai.git",
   "subdirectory": "providers/agent-plugins/plugin",
   "manifest": "agent-plugins",
-  "commit": "071b938af90f59729b516c2ad48b83580341b5c0",
+  "commit": "a5ce32a26dfa46cc41835fb33dbbf0b1d7443618",
   "ref": "main",
   "license": "MIT",
   "skills": [
