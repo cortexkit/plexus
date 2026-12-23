@@ -66,6 +66,11 @@ the connections and poll grants for the watches. A connection counts while it is
 active or degraded: a later health probe can clear `degraded` without anyone
 acting, so one failed probe must not move the role. A connection that needs a new
 sign-in, is pending or revoked, or is missing makes the computer ineligible.
+
+Where the watching connections were made from the person's own GitHub key in the
+vault, and at least one of them is in use, only that key is required. Polling
+alone is the normal way there; relay keys are used as soon as they exist. Such a
+computer also stays eligible without a connection that the person removed.
 [Provisioning](../rollout/github-watch-provisioning.md) sets those up on another
 computer. A computer that doesn't qualify never opens the lease route; health
 then reports `candidate: false` with a `candidateReason`.

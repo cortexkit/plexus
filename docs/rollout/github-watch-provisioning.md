@@ -1,5 +1,7 @@
 # Provision another GitHub watcher
 
+A computer whose vault holds `apikey:github` needs none of this: the CortexKit service sets up the same connections by itself, unless one of them already exists. Use this command to copy a setup that was made by hand.
+
 Run the export on the computer that already watches, after its mirror has caught up:
 
 ```sh
