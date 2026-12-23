@@ -317,7 +317,7 @@ pub(crate) fn assert_bind_ack(frame: &subc_protocol::Frame) {
     );
 }
 
-fn catalog_manifest_value(file: &str) -> serde_json::Value {
+pub(crate) fn catalog_manifest_value(file: &str) -> serde_json::Value {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../catalog")
         .join(file);

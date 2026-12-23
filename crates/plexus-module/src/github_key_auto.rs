@@ -150,7 +150,7 @@ impl Reconciler {
                         tracing::warn!(
                             target: "catalog",
                             refusal_code = refusal.code,
-                            message = %refusal.message,
+                            reason = %refusal.message,
                             "the GitHub key's connections could not be made yet"
                         );
                         return Ok(false);

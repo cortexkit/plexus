@@ -1,0 +1,444 @@
+use super::*;
+use crate::repository_ownership::{
+    reconcile, OwnershipReport, RemoteResolution, RepositoryRegistry,
+};
+use crate::test_scratch::Scratch;
+use cortexkit_project_identity::EnumerateReply;
+use serde_json::json;
+
+const ISSUES: &str = "conn-github";
+const PRS: &str = "conn-github-prs";
+const COMMENTS: &str = "conn-github-comments";
+const CI: &str = crate::poller::GITHUB_ACTIONS_CONNECTION;
+
+fn open(db: &Scratch) -> PlexusStore {
+    let store = PlexusStore::open(&plexus_store_descriptor(db.path().to_string_lossy())).unwrap();
+    for source in [
+        include_str!("../../../../catalog/github.jsonc"),
+        include_str!("../../../../catalog/github_actions.jsonc"),
+    ] {
+        let source = subc_jsonc::jsonc_to_json(source).unwrap();
+        let manifest =
+            crate::manifest::ingest_value(serde_json::from_str(&source).unwrap()).unwrap();
+        store.upsert_manifest(CATALOG_PRINCIPAL, &manifest).unwrap();
+    }
+    store
+}
+
+fn key(incarnation: &str, record_version: u64) -> GithubKey {
+    GithubKey {
+        incarnation: incarnation.into(),
+        record_version,
+    }
+}
+
+fn apply(store: &PlexusStore, key: &GithubKey) -> KeyApplied {
+    store
+        .apply_github_key(key)
+        .unwrap()
+        .map_err(|refusal| refusal.message)
+        .unwrap()
+}
+
+/// What discovery does: replace the open schema of every MCP action.
+fn pin(store: &PlexusStore) {
+    let schema = json!({"type":"object","properties":{
+        "owner":{"type":"string"},"repo":{"type":"string"},"since":{"type":"string"},
+        "orderBy":{"type":"string"},"direction":{"type":"string"},"perPage":{"type":"integer"},
+        "page":{"type":"integer"},"after":{"type":"string"},"sort":{"type":"string"},
+        "state":{"type":"string"}},"required":["owner","repo"]});
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE catalog_actions SET schema_json=?1, schema_hash='pinned'
+             WHERE connection_id IN (SELECT connection_id FROM connections WHERE app_key='github')",
+            [schema.to_string()],
+        )
+    });
+}
+
+fn set_up(db: &Scratch) -> PlexusStore {
+    let store = open(db);
+    apply(&store, &key("inc", 1));
+    pin(&store);
+    store
+}
+
+fn status(store: &PlexusStore, id: &str) -> Option<String> {
+    store.connection(OWNER, id).unwrap().map(|row| row.status)
+}
+
+/// One project whose folder has the `origin` in `remote`, or none.
+#[derive(Default)]
+struct Registry {
+    remote: Option<(&'static str, &'static str)>,
+    listed: bool,
+}
+
+impl RepositoryRegistry for Registry {
+    fn resolve_remote(&self, owner: &str, repo: &str) -> RemoteResolution {
+        if self.remote == Some((owner, repo)) {
+            RemoteResolution::Found("project".into())
+        } else {
+            RemoteResolution::None
+        }
+    }
+    fn enumerate(&self) -> Option<EnumerateReply> {
+        let remotes = self
+            .remote
+            .map(|(owner, repo)| json!({"name":"origin","owner":owner,"repo":repo,"owned":true}));
+        let mut projects = json!([]);
+        if self.listed {
+            projects = json!([{"projectId":"project","name":"test","roots":["/test"],
+                "implicit":false,"refKind":"local","rootRecords":[{"root":"/test",
+                "identity":"unbound","approval":{"state":"unapproved"},
+                "remotes":remotes.into_iter().collect::<Vec<_>>()}]}]);
+        }
+        Some(
+            serde_json::from_value(
+                json!({"projects":projects,"workspaces":[],"generation":0,"incarnation":"t"}),
+            )
+            .unwrap(),
+        )
+    }
+}
+
+fn owned(owner: &'static str, repo: &'static str) -> Registry {
+    Registry {
+        remote: Some((owner, repo)),
+        listed: true,
+    }
+}
+
+fn pass(store: &PlexusStore, registry: &Registry) -> OwnershipReport {
+    reconcile(store, registry, now_ms()).unwrap()
+}
+
+/// `(action, repository, project, reads who changed an item)` of every watch
+/// still in use.
+fn watches(store: &PlexusStore) -> Vec<(String, String, Option<String>, bool)> {
+    let mut found: Vec<_> = store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .into_iter()
+        .filter(|watch| watch.status != "retired")
+        .map(|watch| {
+            let repo = watch.fixed_args["repo"].as_str().unwrap().to_owned();
+            (
+                watch.action,
+                repo,
+                watch.project_id,
+                watch.actor_source.is_some(),
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+fn watch(action: &str, repo: &str, reads_actor: bool) -> (String, String, Option<String>, bool) {
+    (
+        action.into(),
+        repo.into(),
+        Some("project".into()),
+        reads_actor,
+    )
+}
+
+#[test]
+fn the_plan_is_the_reviewed_one() {
+    let reviewed: GithubWatchPlan = serde_json::from_str(include_str!(
+        "../../tests/fixtures/github-key-watch/plan.json"
+    ))
+    .unwrap();
+    assert_eq!(plan(), reviewed);
+}
+
+#[test]
+fn an_owned_repository_is_watched_on_the_key_alone_once_schemas_are_pinned() {
+    let db = Scratch::database("github-key-owned");
+    let store = open(&db);
+    let registry = owned("owner", "repo");
+
+    // Without a key or a bot nothing is watched, as before.
+    let report = pass(&store, &registry);
+    assert_eq!(report.unbound_owned_remotes, ["owner/repo"]);
+    apply(&store, &key("inc", 1));
+    pass(&store, &registry);
+    assert_eq!(
+        watches(&store),
+        [watch("list_workflow_runs", "repo", false)],
+        "an unpinned MCP action waits; the reviewed REST schemas don't need discovery"
+    );
+
+    pin(&store);
+    assert_eq!(pass(&store, &registry).created, 2);
+    let all = [
+        watch("list_issues", "repo", true),
+        watch("list_pull_requests", "repo", true),
+        watch("list_workflow_runs", "repo", false),
+    ];
+    assert_eq!(watches(&store), all);
+    let report = pass(&store, &registry);
+    assert_eq!((report.created, report.changed), (0, 0));
+    assert_eq!(watches(&store), all);
+}
+
+#[test]
+fn only_what_the_remaining_connections_cover_is_watched() {
+    let registry = owned("owner", "repo");
+    let ci = watch("list_workflow_runs", "repo", false);
+    let prs = watch("list_pull_requests", "repo", true);
+    for (removed, expected) in [
+        (ISSUES, vec![prs.clone(), ci.clone()]),
+        (CI, vec![watch("list_issues", "repo", true), prs.clone()]),
+        // Only the reads that say who changed an issue are gone.
+        (
+            COMMENTS,
+            vec![watch("list_issues", "repo", false), prs, ci.clone()],
+        ),
+    ] {
+        let db = Scratch::database("github-key-partial");
+        let store = set_up(&db);
+        assert!(store.revoke_connection(OWNER, removed).unwrap());
+        pass(&store, &registry);
+        assert_eq!(watches(&store), expected, "without {removed}");
+
+        // The computer still qualifies for the watching role.
+        let authority = store.github_watch_authority(now_ms()).unwrap();
+        assert!(!authority.missing_connection, "without {removed}");
+        assert!(authority.missing_grants.is_empty(), "without {removed}");
+    }
+
+    let db = Scratch::database("github-key-ci-only");
+    let store = set_up(&db);
+    for id in [ISSUES, PRS] {
+        store.revoke_connection(OWNER, id).unwrap();
+    }
+    pass(&store, &registry);
+    assert_eq!(watches(&store), [ci]);
+    // It also ends without an issue watch beside it.
+    pass(&store, &owned("owner", "renamed"));
+    assert_eq!(
+        watches(&store),
+        [watch("list_workflow_runs", "renamed", false)]
+    );
+}
+
+/// The consent is asked again in the transaction that inserts the watch.
+#[test]
+fn a_key_that_leaves_while_a_watch_is_prepared_makes_none() {
+    let db = Scratch::database("github-key-race");
+    let store = set_up(&db);
+    let consent = store
+        .automatic_watch_consent("owner", "repo", &[ISSUES, PRS])
+        .unwrap()
+        .unwrap();
+    assert_eq!(consent, WatchConsent::Key);
+    store.revoke_connection(OWNER, ISSUES).unwrap();
+    store
+        .create_repository_watches("owner", "repo", "project", consent, now_ms())
+        .unwrap();
+    assert_eq!(watches(&store), [watch("list_pull_requests", "repo", true)]);
+    store.remove_github_key().unwrap();
+    assert_eq!(
+        store
+            .create_key_ci_watch("owner", "repo", "project", now_ms())
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn a_watch_ends_when_the_folders_origin_changes_or_the_project_is_removed() {
+    for (after, expected) in [
+        (owned("owner", "renamed"), "renamed"),
+        (
+            Registry {
+                remote: None,
+                listed: true,
+            },
+            "",
+        ),
+        (Registry::default(), ""),
+    ] {
+        let db = Scratch::database("github-key-origin");
+        let store = set_up(&db);
+        pass(&store, &owned("owner", "repo"));
+        assert_eq!(watches(&store).len(), 3);
+        pass(&store, &after);
+        let left = watches(&store);
+        assert!(
+            left.iter()
+                .all(|(_, repo, project, _)| repo == expected
+                    && project.as_deref() == Some("project")),
+            "{left:?}"
+        );
+        assert_eq!(left.len(), if expected.is_empty() { 0 } else { 3 });
+        // The folder's repository can come back.
+        pass(&store, &owned("owner", "repo"));
+        assert_eq!(watches(&store).len(), 3);
+    }
+}
+
+/// A watch somebody asked for doesn't rest on the key, so it keeps the ordinary
+/// treatment: its automatic label goes and it stays.
+#[test]
+fn a_watch_not_made_for_the_key_survives_a_lost_owner() {
+    let db = Scratch::database("github-key-hand-watch");
+    let store = set_up(&db);
+    store
+        .subscribe_with_cursor_state(
+            OWNER,
+            ISSUES,
+            "list_issues",
+            300,
+            &json!({}),
+            &json!({"owner":"owner","repo":"repo"}),
+        )
+        .unwrap()
+        .unwrap();
+    pass(&store, &owned("owner", "repo"));
+    pass(
+        &store,
+        &Registry {
+            remote: None,
+            listed: true,
+        },
+    );
+    let left = watches(&store);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0], ("list_issues".into(), "repo".into(), None, false));
+}
+
+/// Watches are shared between the person's computers. One that doesn't hold the
+/// role must not end them for the one that does.
+#[test]
+fn a_standby_computer_leaves_shared_watches_to_the_one_that_polls() {
+    let db = Scratch::database("github-key-standby");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO fleet_watch_seen(key,revision,body)
+             SELECT key,'1',body FROM fleet_watch_subscription_records
+             WHERE body->>'action'='list_issues'",
+            [],
+        )
+    });
+    store.remove_github_key().unwrap();
+    store.end_github_key_watches(false).unwrap();
+    assert_eq!(watches(&store), [watch("list_issues", "repo", true)]);
+    store.end_github_key_watches(true).unwrap();
+    assert_eq!(watches(&store), []);
+}
+
+/// Somebody can make a connection with the same id after the person deleted
+/// ours. It is theirs: neither the key nor its removal touches it.
+#[test]
+fn a_connection_made_again_by_hand_is_no_longer_the_keys() {
+    let db = Scratch::database("github-key-remade");
+    let store = set_up(&db);
+    for grant in store.list_all_grants(OWNER).unwrap() {
+        if grant.connection_id == PRS {
+            store.revoke_grant(OWNER, &grant.grant_id).unwrap();
+        }
+    }
+    store.delete_connection(OWNER, PRS, true).unwrap();
+    assert_eq!(status(&store, PRS), None);
+    let by_hand = GithubWatchPlan {
+        connections: plan()
+            .connections
+            .into_iter()
+            .filter(|spec| spec.connection_id == PRS)
+            .collect(),
+        ..plan()
+    };
+    let checked = store.preview_github_watch_plan(&by_hand).unwrap().unwrap();
+    store
+        .apply_github_watch_plan(&by_hand, &checked)
+        .unwrap()
+        .unwrap();
+    pin(&store);
+    store
+        .subscribe_with_cursor_state(
+            OWNER,
+            PRS,
+            "list_pull_requests",
+            300,
+            &json!({}),
+            &json!({"owner":"owner","repo":"repo"}),
+        )
+        .unwrap()
+        .unwrap();
+
+    let revoked = store.remove_github_key().unwrap();
+    assert_eq!(revoked.len(), 5);
+    store.end_github_key_watches(true).unwrap();
+    assert_eq!(status(&store, PRS).as_deref(), Some("active"));
+    assert_eq!(watches(&store).len(), 1);
+    apply(&store, &key("second", 1));
+    assert_eq!(status(&store, PRS).as_deref(), Some("active"));
+    assert_eq!(status(&store, ISSUES).as_deref(), Some("active"));
+    // The operator's command still installs no labels.
+    assert!(store.connection_labels(OWNER, PRS).unwrap().is_empty());
+}
+
+/// Polls that an older key was refused are due at once with a new one, and a
+/// repository it couldn't read is tried again.
+#[test]
+fn a_replaced_key_is_tried_on_every_watch_at_once() {
+    let db = Scratch::database("github-key-replaced");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    let now = now_ms();
+    for watch in store.list_subscriptions(OWNER, None, None).unwrap() {
+        store
+            .record_poll_attempt(OWNER, &watch.subscription_id, now)
+            .unwrap();
+        store
+            .record_vendor_failure(OWNER, &watch.subscription_id)
+            .unwrap();
+        if watch.action == "list_issues" {
+            store
+                .suspend(
+                    OWNER,
+                    &watch.subscription_id,
+                    CIRCUIT_BREAKER_SUSPENSION_REASON,
+                )
+                .unwrap();
+        }
+    }
+    store
+        .record_repo_id_resolution("owner/repo", None, now)
+        .unwrap();
+    assert_eq!(store.unreadable_repositories().unwrap(), ["owner/repo"]);
+    assert_eq!(store.active_subscription_schedule().unwrap(), None);
+    store.github_key_needs_attention().unwrap();
+    assert_eq!(status(&store, ISSUES).as_deref(), Some("auth_required"));
+
+    // The same key again changes nothing about them.
+    assert_eq!(apply(&store, &key("inc", 1)).usable.len(), 6);
+    assert_eq!(store.due_subscriptions(OWNER, now).unwrap().len(), 0);
+
+    let applied = apply(&store, &key("inc", 2));
+    assert!(applied.renewed);
+    assert_eq!(store.due_subscriptions(OWNER, now).unwrap().len(), 3);
+    assert!(store.unreadable_repositories().unwrap().is_empty());
+    assert_eq!(
+        store.active_subscription_schedule().unwrap(),
+        Some((3, 300))
+    );
+}
+
+/// The person's removal is remembered by the operation itself, before anything
+/// else looks at the connections.
+#[test]
+fn a_removal_is_journaled_with_the_removal() {
+    let db = Scratch::database("github-key-journal");
+    let store = set_up(&db);
+    store.revoke_connection(OWNER, PRS).unwrap();
+    let journal =
+        std::fs::read_to_string(db.path().with_file_name(crate::label_journal::NAME)).unwrap();
+    assert!(journal.contains("lg_github-key:conn-github-prs"));
+    assert!(!journal.contains("lg_github-key:conn-github-comments"));
+}

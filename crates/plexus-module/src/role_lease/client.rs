@@ -61,9 +61,18 @@ impl Drop for Disconnect<'_> {
     }
 }
 
-fn github_keys_available(credentials: &dyn plexus_core::CredentialSource) -> Result<bool, Unread> {
+/// `relays` says whether the webhook relay keys count as well.
+fn github_keys_available(
+    credentials: &dyn plexus_core::CredentialSource,
+    relays: bool,
+) -> Result<bool, Unread> {
+    let relay_keys: &[&str] = if relays {
+        &["relay:github", "relay:github-apps"]
+    } else {
+        &[]
+    };
     let mut unread = false;
-    for id in [OPERATOR_GITHUB, "relay:github", "relay:github-apps"] {
+    for id in [OPERATOR_GITHUB].iter().chain(relay_keys) {
         match github_key_present(credentials, id) {
             Ok(true) => continue,
             Ok(false) => return Ok(false),
@@ -133,7 +142,15 @@ impl Eligibility {
         let credentials = self.credentials.clone();
         let store = store.clone();
         let authority = tokio::task::spawn_blocking(move || {
-            let keys_unread = match github_keys_available(credentials.as_ref()) {
+            // Where the person's own key brought the watching, polling alone is
+            // the normal way, and webhooks are an extra that not everybody
+            // sets up. Elsewhere a computer without the relay keys would take
+            // over work that it does worse than the one it takes it from.
+            let relays = match store.github_key_connections() {
+                Ok(connections) => connections.is_empty(),
+                Err(_) => return Err(Ineligible::unread("watch_state_unreadable")),
+            };
+            let keys_unread = match github_keys_available(credentials.as_ref(), relays) {
                 Ok(true) => None,
                 Ok(false) => return Err(Ineligible::definite("github_keys_unavailable")),
                 Err(Unread) => Some(Ineligible::unread("github_keys_unreadable")),

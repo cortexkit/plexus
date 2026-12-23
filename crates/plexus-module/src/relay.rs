@@ -1296,11 +1296,20 @@ async fn run_connections(
             Ok(Err(error)) => {
                 let state = credential_failure_state(&error);
                 if source == Source::Github {
-                    tracing::warn!(
-                        target: "relay",
-                        code = error.class(),
-                        "relay credential lookup failed"
-                    );
+                    if state != State::NoCredential {
+                        tracing::warn!(
+                            target: "relay",
+                            code = error.class(),
+                            "relay credential lookup failed"
+                        );
+                    } else if status.state(source) != State::NoCredential {
+                        // Webhooks are optional, so a computer without the key
+                        // is in order. The next lookups find the same.
+                        tracing::info!(
+                            target: "relay",
+                            "no relay key is stored; GitHub is watched by polling alone until there is one"
+                        );
+                    }
                     status.transition(source, state, None);
                 } else if state == State::NoCredential
                     || status.state(source) != State::NoCredential

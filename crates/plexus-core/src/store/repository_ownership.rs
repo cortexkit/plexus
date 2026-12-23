@@ -641,9 +641,15 @@ fn insert_ci_watch(
         rusqlite::params![plan.subscription_id, seed.to_string(), plan.fixed_args.to_string(),
             plan.schema_hash, now, project, source, GITHUB_ACTIONS_CONNECTION],
     )?;
-    ownership_audit(conn, "direct", &plan.subscription_id, "subscribe",
+    ownership_audit(
+        conn,
+        "direct",
+        &plan.subscription_id,
+        "subscribe",
         &serde_json::json!({"owner":owner,"repo":repo,"project":project,"source":source,
-            "connection":GITHUB_ACTIONS_CONNECTION,"action":"list_workflow_runs"}).to_string())?;
+            "connection":GITHUB_ACTIONS_CONNECTION,"action":"list_workflow_runs"})
+        .to_string(),
+    )?;
     Ok(Some(1))
 }
 

@@ -280,10 +280,7 @@ fn end_watches(conn: &Connection, id: &str, watches_github: bool) -> rusqlite::R
 fn retry_watches(conn: &Connection) -> rusqlite::Result<()> {
     const SERVED: &str = "principal='direct' AND connection_id IN
         (SELECT connection_id FROM github_key_connections WHERE state='live')";
-    conn.execute(
-        "DELETE FROM github_repo_id_cache WHERE repo_id IS NULL",
-        [],
-    )?;
+    conn.execute("DELETE FROM github_repo_id_cache WHERE repo_id IS NULL", [])?;
     conn.execute(
         &format!(
             "UPDATE trigger_subscriptions SET last_polled_at_ms=NULL, consecutive_vendor_failures=0
@@ -476,13 +473,7 @@ impl PlexusStore {
             let labels =
                 labels::binding_labels_on_conn(conn, OWNER, &spec.connection_id, &spec.app_key)?;
             provision::create(conn, &spec, now, attribute)?;
-            labels::seed_binding_labels(
-                conn,
-                OWNER,
-                &spec.connection_id,
-                &spec.app_key,
-                &labels,
-            )?;
+            labels::seed_binding_labels(conn, OWNER, &spec.connection_id, &spec.app_key, &labels)?;
             audit(conn, &spec.connection_id, "auto_connected")?;
             set_state(conn, &spec.connection_id, State::Live, now)?;
             usable.push(spec.connection_id);
@@ -617,11 +608,8 @@ impl PlexusStore {
                 }
                 let mut pinned = true;
                 for action in watching.invoke.iter().chain(watching.poll) {
-                    pinned &= built_in_connections::action_pinned(
-                        conn,
-                        watching.connection_id,
-                        action,
-                    )?;
+                    pinned &=
+                        built_in_connections::action_pinned(conn, watching.connection_id, action)?;
                 }
                 found.push((
                     watching.connection_id.to_owned(),
