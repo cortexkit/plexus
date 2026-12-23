@@ -10,6 +10,7 @@ use tokio::{
 use tokio_tungstenite::accept_async;
 
 include!("review_event_tests.rs");
+include!("security_report_event_tests.rs");
 
 use crate::test_logging as diagnostic_logging;
 

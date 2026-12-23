@@ -1,0 +1,25 @@
+{
+  "body": "{\"event_key\":\"26e71cce093206501e4c7a5e437239c940f416a3dc9a5f786db9f2da2f6399ea\",\"ghsa_id\":\"GHSA-2222-3333-4444\",\"kind\":\"security_report\",\"observed_at\":\"2026-12-23T10:00:05.000Z\",\"repo\":\"example-org/example\",\"reported_at\":\"2026-12-23T10:00:00Z\",\"severity\":\"high\",\"url\":\"https://github.com/example-org/example/security/advisories/GHSA-2222-3333-4444\"}",
+  "headers": {
+    "Ck-Content-Digest": [
+      "32c04b26486cd638dcc9bc93945c3876855221bcc9adbb708ea039982ed0ead1"
+    ],
+    "Nats-Msg-Id": [
+      "26e71cce093206501e4c7a5e437239c940f416a3dc9a5f786db9f2da2f6399ea"
+    ],
+    "agent": [
+      "agent-example"
+    ],
+    "kind": [
+      "github_security_report_submitted"
+    ],
+    "project": [
+      "p1"
+    ],
+    "repo": [
+      "example-org/example"
+    ]
+  },
+  "payload": [],
+  "subject": "ck.box_example.event.plexus.github_security_report_submitted.v1"
+}

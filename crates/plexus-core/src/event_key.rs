@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 pub const GITHUB_ISSUE_CHANGED: &str = "github_issue_changed";
 pub const GITHUB_PR_CHANGED: &str = "github_pr_changed";
 pub const GITHUB_PR_DEQUEUED: &str = "github_pr_dequeued";
+pub const GITHUB_SECURITY_REPORT_SUBMITTED: &str = "github_security_report_submitted";
 pub const GITHUB_PR_REVIEW_SUBMITTED: &str = "github_pr_review_submitted";
 pub const GITHUB_PR_REVIEW_COMMENT_CREATED: &str = "github_pr_review_comment_created";
 pub const GITHUB_RELEASE_PUBLISHED: &str = "github_release_published";
@@ -105,6 +106,11 @@ pub const PUBLISHED_EVENTS: &[PublishedEvent] = &[
         summary: "A pull request left the merge queue in a watched GitHub repository.",
     },
     PublishedEvent {
+        name: GITHUB_SECURITY_REPORT_SUBMITTED,
+        headers: &["repo", "project", "agent"],
+        summary: "A private security report was submitted in a watched GitHub repository.",
+    },
+    PublishedEvent {
         name: PLUGIN_ACCESS_CHANGED,
         headers: &["agent", "package"],
         summary: "A Fonso's access to an installed plugin changed.",
@@ -124,7 +130,7 @@ pub(crate) fn is_review_notice(kind: &str) -> bool {
 }
 
 pub(crate) fn is_normalized_notice(kind: &str) -> bool {
-    is_review_notice(kind) || kind == GITHUB_PR_DEQUEUED
+    is_review_notice(kind) || matches!(kind, GITHUB_PR_DEQUEUED | GITHUB_SECURITY_REPORT_SUBMITTED)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -188,6 +194,7 @@ pub fn derive_event_key(kind: &str, fields: &Value) -> Result<String, EventKeyEr
         GITHUB_PR_DEQUEUED => (&[], &["delivery_id"]),
         GITHUB_PR_REVIEW_SUBMITTED => (&["repo_id", "review_id"], &[]),
         GITHUB_PR_REVIEW_COMMENT_CREATED => (&["repo_id", "comment_id"], &[]),
+        GITHUB_SECURITY_REPORT_SUBMITTED => (&["repo_id"], &["ghsa_id"]),
         _ => match GithubEventKind::parse(kind)? {
             GithubEventKind::Issue | GithubEventKind::PullRequest => {
                 (&["repo_id", "number"], &["updated_at"])
@@ -267,6 +274,51 @@ mod tests {
             derive_event_key("unknown", &input),
             Err(EventKeyError::UnknownKind)
         );
+    }
+
+    #[test]
+    fn security_report_key_uses_repository_and_ghsa_id_only() {
+        let fields = serde_json::json!({
+            "repo_id": 2002,
+            "ghsa_id": "GHSA-2222-3333-4444",
+            "delivery_id": "first-delivery",
+            "summary": "ignored title",
+            "sender": {"login": "ignored-reporter"},
+        });
+        let key = derive_event_key(GITHUB_SECURITY_REPORT_SUBMITTED, &fields).unwrap();
+        let mut redelivery = fields.clone();
+        redelivery["delivery_id"] = serde_json::json!("second-delivery");
+        redelivery["summary"] = serde_json::json!("another title");
+        assert_eq!(
+            derive_event_key(GITHUB_SECURITY_REPORT_SUBMITTED, &redelivery).unwrap(),
+            key
+        );
+        let mut other_report = fields.clone();
+        other_report["ghsa_id"] = serde_json::json!("GHSA-5555-6666-7777");
+        assert_ne!(
+            derive_event_key(GITHUB_SECURITY_REPORT_SUBMITTED, &other_report).unwrap(),
+            key
+        );
+        let mut other_repo = fields.clone();
+        other_repo["repo_id"] = serde_json::json!(2003);
+        assert_ne!(
+            derive_event_key(GITHUB_SECURITY_REPORT_SUBMITTED, &other_repo).unwrap(),
+            key
+        );
+        assert_eq!(
+            derive_event_key(
+                GITHUB_SECURITY_REPORT_SUBMITTED,
+                &serde_json::json!({"repo_id": 2002})
+            ),
+            Err(EventKeyError::InvalidField("ghsa_id"))
+        );
+        let declaration = PUBLISHED_EVENTS
+            .iter()
+            .find(|event| event.name == GITHUB_SECURITY_REPORT_SUBMITTED)
+            .unwrap();
+        assert_eq!(declaration.versions(), &[1]);
+        assert_eq!(declaration.headers, &["repo", "project", "agent"]);
+        assert!(is_normalized_notice(GITHUB_SECURITY_REPORT_SUBMITTED));
     }
 
     /// Two notices that differ only in an id past 2^53 are different notices.

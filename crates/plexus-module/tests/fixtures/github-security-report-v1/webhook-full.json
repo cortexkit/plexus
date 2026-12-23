@@ -1,0 +1,64 @@
+{
+  "action": "reported",
+  "installation": {
+    "id": 7
+  },
+  "organization": {
+    "id": 3003,
+    "login": "example-org"
+  },
+  "repository": {
+    "full_name": "example-org/example",
+    "id": 2002,
+    "name": "example",
+    "private": false
+  },
+  "repository_advisory": {
+    "author": {
+      "id": 1001,
+      "login": "example-reporter"
+    },
+    "created_at": "2026-12-23T10:00:00Z",
+    "credits": [],
+    "cve_id": null,
+    "cvss": {
+      "score": null,
+      "vector_string": null
+    },
+    "cwes": [],
+    "description": "### Steps\nEverything here stays out of the relay's storage.",
+    "ghsa_id": "GHSA-2222-3333-4444",
+    "html_url": "https://github.com/example-org/example/security/advisories/GHSA-2222-3333-4444",
+    "identifiers": [
+      {
+        "type": "GHSA",
+        "value": "GHSA-2222-3333-4444"
+      }
+    ],
+    "published_at": null,
+    "publisher": null,
+    "severity": "high",
+    "state": "triage",
+    "submission": {
+      "accepted": false
+    },
+    "summary": "Example: a crafted file name leaves the project folder",
+    "updated_at": "2026-12-23T10:00:00Z",
+    "url": "https://api.github.com/repos/example-org/example/security-advisories/GHSA-2222-3333-4444",
+    "vulnerabilities": [
+      {
+        "package": {
+          "ecosystem": "npm",
+          "name": "example"
+        },
+        "patched_versions": null,
+        "vulnerable_functions": [],
+        "vulnerable_version_range": "< 1.2.3"
+      }
+    ]
+  },
+  "sender": {
+    "id": 1001,
+    "login": "example-reporter"
+  }
+}

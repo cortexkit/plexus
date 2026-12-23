@@ -75,6 +75,7 @@ pub mod rest_api;
 mod review_body;
 pub mod scheduler;
 pub mod scope;
+mod security_body;
 pub mod storage;
 mod subc_catalog;
 pub mod targets;

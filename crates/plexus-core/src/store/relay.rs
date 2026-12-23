@@ -392,9 +392,25 @@ fn app_admission<I>(
     // A Fonso's App is known only on the computer where that Fonso lives, and
     // another one may be watching GitHub. The relay delivers only this
     // account's Apps, and watches are shared, so the watch vouches for the
-    // repository. A bot bound here still has the last word on its own.
+    // repository. A bot bound here still has the last word on its own, except
+    // for private security reports below.
     if reason == DropReason::UnknownAppId {
         if let Some(repository) = &repository {
+            if event.event == "repository_advisory" {
+                // The advisory App belongs to the organization and to no Fonso,
+                // so it has no handle row even on the computer where a bot is
+                // bound to the repository. A report carries no authority, only
+                // a notice, and admit() still checks watch pairing and payload.
+                let watched: bool = conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions WHERE status='active'
+                        AND lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1))",
+                    [repository],
+                    |row| row.get(0),
+                )?;
+                if watched {
+                    return Ok(Ok(Vec::new()));
+                }
+            }
             let watched_for_another_computer = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions WHERE status='active'
                     AND lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1))
@@ -1150,6 +1166,12 @@ fn admit<I>(
         event_outbox::record_repo_id_resolution_on_conn(conn, &repo, Some(repo_id), received)?;
         return Ok(Err(DropReason::RepositoryIdentityChanged));
     }
+    if event.event == "repository_advisory" {
+        // Never fall through to the generic item path: it stores the source
+        // object's payload, and a repository_advisory object can carry the
+        // report's title, description and author.
+        return admit_security_report(conn, event, &repo, repo_id, received);
+    }
     if event.event == "issue_comment" && event.body["issue"].get("pull_request").is_some() {
         // A PR conversation comment contains an issue timestamp, not the PR's
         // canonical timestamp. Let the PR poll publish and enrich the change
@@ -1321,6 +1343,97 @@ fn admit<I>(
     } else {
         Ok(())
     })
+}
+
+fn admit_security_report<I>(
+    conn: &Connection,
+    event: &Event<I>,
+    repo: &str,
+    repo_id: i64,
+    received: i64,
+) -> rusqlite::Result<Result<(), DropReason>> {
+    use crate::event_key::{derive_event_key, GITHUB_SECURITY_REPORT_SUBMITTED};
+
+    // GitHub puts action in the webhook body and the relay copies it onto the
+    // frame. Accept only reported; published and unknown actions stay unsupported.
+    if event.body.get("action").and_then(Value::as_str) != Some("reported")
+        || event
+            .action
+            .as_deref()
+            .is_some_and(|action| action != "reported")
+    {
+        return Ok(Err(DropReason::UnsupportedEvent));
+    }
+    let advisory = event
+        .body
+        .get("repository_advisory")
+        .filter(|value| value.is_object());
+    let ghsa_id = advisory
+        .and_then(|item| item.get("ghsa_id"))
+        .and_then(Value::as_str)
+        .filter(|id| crate::security_body::valid_ghsa_id(id));
+    let Some((advisory, ghsa_id)) = advisory.zip(ghsa_id) else {
+        return Ok(Err(DropReason::InvalidPayload));
+    };
+    let fields = json!({"repo_id": repo_id, "ghsa_id": ghsa_id});
+    let Ok(key) = derive_event_key(GITHUB_SECURITY_REPORT_SUBMITTED, &fields) else {
+        return Ok(Err(DropReason::InvalidPayload));
+    };
+    let (payload, activity) = crate::security_body::notice(&key, repo, ghsa_id, advisory);
+
+    // Deliver to the same watches as an issue change: paired active list_issues
+    // watches within one principal and project, never outside-repository watches.
+    let targets = paired_watches(conn, repo, "list_issues")?;
+    if targets.is_empty() {
+        return Ok(Err(DropReason::UnwatchedRepository));
+    }
+    let mut inserted_any = false;
+    for target in &targets {
+        let headers = EventHeaders {
+            repo: repo.to_owned(),
+            project: target.project.clone(),
+            pr: None,
+            branch: None,
+            conclusion: None,
+        };
+        // The notice is standalone, so there is no item-change row to own the
+        // delivery id. Store only the semantic key in vendor_event_id, never
+        // source fields, and deduplicate by (subscription, event_key).
+        let outcome = insert_keyed_event_row(
+            conn,
+            &target.principal,
+            &target.connection,
+            &target.subscription,
+            &KeyedPollEventInput {
+                event: PollEventInput {
+                    vendor_event_id: &key,
+                    payload: &payload,
+                    observed_at_ms: received,
+                    item_kind: Some("security_report"),
+                    activity_at_ms: activity,
+                    actor: &ActorAttribution::NotEnriched,
+                },
+                identity: Some(KeyedEventIdentity {
+                    event_key: &key,
+                    event_name: GITHUB_SECURITY_REPORT_SUBMITTED,
+                    repo_id,
+                    change: None,
+                    headers: &headers,
+                }),
+                delivery_id: None,
+                envelope_context: Default::default(),
+            },
+        )?;
+        inserted_any |= !matches!(outcome, TriggerEventInsertOutcome::Duplicate { .. });
+    }
+    if !inserted_any {
+        return Ok(Err(DropReason::AlreadyDelivered));
+    }
+    conn.execute("INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms) VALUES (lower(?1),?2,?3,?3)
+        ON CONFLICT(repo) DO UPDATE SET repo_id=excluded.repo_id,
+            last_attempt_at_ms=excluded.last_attempt_at_ms,resolved_at_ms=excluded.resolved_at_ms
+        WHERE github_repo_id_cache.repo_id IS NULL", (repo, repo_id, received))?;
+    Ok(Ok(()))
 }
 
 fn insert_review_notice<I>(

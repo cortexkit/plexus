@@ -2,7 +2,8 @@
 
 use crate::event_key::{
     GithubEventKind, GITHUB_PR_DEQUEUED, GITHUB_PR_REVIEW_COMMENT_CREATED,
-    GITHUB_PR_REVIEW_SUBMITTED, PLUGIN_ACCESS_CHANGED, PLUGIN_SKILLS_CHANGED,
+    GITHUB_PR_REVIEW_SUBMITTED, GITHUB_SECURITY_REPORT_SUBMITTED, PLUGIN_ACCESS_CHANGED,
+    PLUGIN_SKILLS_CHANGED,
 };
 use serde_json::{json, Map, Value};
 
@@ -12,6 +13,7 @@ pub fn for_event(name: &str, version: u8) -> Option<Value> {
         (GITHUB_PR_DEQUEUED, 1) => dequeued(),
         (GITHUB_PR_REVIEW_SUBMITTED, 1) => review(false),
         (GITHUB_PR_REVIEW_COMMENT_CREATED, 1) => review(true),
+        (GITHUB_SECURITY_REPORT_SUBMITTED, 1) => security_report(),
         (PLUGIN_ACCESS_CHANGED, 1) => Object::default()
             .require([
                 ("agent_id", field("string", "The Fonso's id.")),
@@ -615,6 +617,43 @@ fn review(comment: bool) -> Object {
     }
 }
 
+fn security_report() -> Object {
+    let mut severity = nullable(
+        "string",
+        "Severity reported by GitHub (`critical`, `high`, `medium` or `low`), or null for any other value.",
+    );
+    severity["enum"] = json!(["critical", "high", "medium", "low", null]);
+    Object::default()
+        .require([
+            ("event_key", event_key()),
+            ("kind", kind("security_report")),
+            ("repo", repo()),
+            (
+                "ghsa_id",
+                field(
+                    "string",
+                    "GitHub security advisory id in `GHSA-xxxx-xxxx-xxxx` form; the only identifier of the report.",
+                ),
+            ),
+            (
+                "url",
+                field(
+                    "string",
+                    "Advisory URL built by Plexus from the repository and GHSA id, never copied from the webhook.",
+                ),
+            ),
+            ("severity", severity),
+            (
+                "reported_at",
+                nullable(
+                    "string",
+                    "GitHub advisory `created_at` timestamp when readable, or null when missing or unreadable.",
+                ),
+            ),
+        ])
+        .allow([("observed_at", observed_at())])
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -751,6 +790,43 @@ pub(crate) mod tests {
             body["author_is_agent_bot"] = json!("true");
             assert!(validator.validate(&body).is_err());
         }
+    }
+
+    #[test]
+    fn security_report_schema_accepts_notices_and_checks_severity() {
+        let advisory = json!({
+            "ghsa_id": "GHSA-2222-3333-4444",
+            "severity": "high",
+            "created_at": "2026-12-23T10:00:00Z",
+            "summary": "never stored"
+        });
+        let (projection, _) = crate::security_body::notice(
+            "a".repeat(64).as_str(),
+            "org/repo",
+            "GHSA-2222-3333-4444",
+            &advisory,
+        );
+        assert_valid(
+            GITHUB_SECURITY_REPORT_SUBMITTED,
+            1,
+            "projection",
+            &projection,
+        );
+        let body = observed_notice(&projection, 1_000_000_000_123);
+        assert_eq!(body["observed_at"], "2001-09-09T01:46:40.123Z");
+        assert_valid(GITHUB_SECURITY_REPORT_SUBMITTED, 1, "stored body", &body);
+        assert!(for_event(GITHUB_SECURITY_REPORT_SUBMITTED, 2).is_none());
+
+        let mut invalid = body.clone();
+        invalid["severity"] = json!("urgent");
+        assert!(validator(GITHUB_SECURITY_REPORT_SUBMITTED, 1)
+            .validate(&invalid)
+            .is_err());
+        let mut missing_id = body;
+        missing_id.as_object_mut().unwrap().remove("ghsa_id");
+        assert!(validator(GITHUB_SECURITY_REPORT_SUBMITTED, 1)
+            .validate(&missing_id)
+            .is_err());
     }
 
     #[test]
