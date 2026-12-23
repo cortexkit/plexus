@@ -125,7 +125,12 @@ impl PlexusStore {
             missing,
         } in warnings
         {
-            crate::diag!(warn storage: "GitHub default for {connection} omitted actions outside the connection ceiling: {}", missing.join(", "));
+            tracing::warn!(
+                target: "storage",
+                %connection,
+                missing_actions = %missing.join(", "),
+                "GitHub default omitted actions outside the connection ceiling"
+            );
         }
         Ok(())
     }

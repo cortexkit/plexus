@@ -2015,7 +2015,7 @@ where
                 }
             }
             Err(error) => {
-                diag!(warn consent: "could not read upgrade card withdrawals: {error}")
+                tracing::warn!(target: "consent", %error, "could not read upgrade card withdrawals")
             }
         }
         self
@@ -2492,9 +2492,11 @@ where
                     // The claim's transaction did not commit, so neither the
                     // reservation nor an approval behind it was consumed.
                     // Reporting this as stale or expired would misname it.
-                    eprintln!(error governance:
-                        "claim of reservation {} failed: {error}",
-                        reservation.reservation_id
+                    tracing::error!(
+                        target: "governance",
+                        reservation_id = %reservation.reservation_id,
+                        %error,
+                        "reservation claim failed"
                     );
                     return self
                         .refuse_store_failure(reservation, "the reservation could not be claimed");
@@ -2959,7 +2961,11 @@ where
         let waiting = match self.store.waiting_scoped_approvals(limit) {
             Ok(waiting) => waiting,
             Err(error) => {
-                eprintln!(error governance: "could not list approvals waiting on a scope: {error}");
+                tracing::error!(
+                    target: "governance",
+                    %error,
+                    "could not list approvals waiting on a scope"
+                );
                 return 0;
             }
         };
@@ -2972,9 +2978,11 @@ where
                     .map(|request| (request.principal, request.request_id))
                     .collect();
                 if let Err(error) = self.store.release_untried_scoped_approvals(&untried) {
-                    eprintln!(error governance:
-                        "could not return {} untried waiting approval(s) to the front of the retry order: {error}",
-                        untried.len()
+                    tracing::error!(
+                        target: "governance",
+                        approval_count = untried.len(),
+                        %error,
+                        "could not return untried waiting approvals to the front of the retry order"
                     );
                 }
                 break;
@@ -2988,12 +2996,17 @@ where
                     self.store
                         .refuse_scoped_approval(&principal, &request_id, SCOPE_UNVERIFIABLE)
                 {
-                    eprintln!(error governance:
-                        "could not retire lapsed approval {request_id}: {error}"
+                    tracing::error!(
+                        target: "governance",
+                        %request_id,
+                        %error,
+                        "could not retire lapsed approval"
                     );
                 }
-                eprintln!(warn governance:
-                    "approval {request_id} not run (scope_unverifiable): its scope was not confirmed before it expired"
+                tracing::warn!(
+                    target: "governance",
+                    %request_id,
+                    "approval not run (scope_unverifiable): its scope was not confirmed before it expired"
                 );
                 continue;
             }
@@ -3030,25 +3043,32 @@ where
                     // A passing condition (store, vault, residence, ...)
                     // refused it, not its authority: keep it waiting so a
                     // later pass sends it, until its own expiry above.
-                    eprintln!(warn governance:
-                        "held approval {request_id} still waiting: re-authorization hit a passing failure ({})",
-                        denial.reason_code()
+                    tracing::warn!(
+                        target: "governance",
+                        %request_id,
+                        reason = %denial.reason_code(),
+                        "held approval still waiting: re-authorization hit a passing failure"
                     );
                     continue;
                 }
                 // Full re-authorization refused the call (a grant revoked, the
                 // schema re-pinned, ...). That will not clear by waiting, so
                 // the approval is retired with the refusal's name.
-                eprintln!(warn governance:
-                    "held approval {request_id} not run: re-authorization refused it ({})",
-                    denial.reason_code()
+                tracing::warn!(
+                    target: "governance",
+                    %request_id,
+                    reason = %denial.reason_code(),
+                    "held approval not run: re-authorization refused it"
                 );
                 if let Err(error) =
                     self.store
                         .refuse_scoped_approval(&principal, &request_id, denial.reason_code())
                 {
-                    eprintln!(error governance:
-                        "could not retire refused approval {request_id}: {error}"
+                    tracing::error!(
+                        target: "governance",
+                        %request_id,
+                        %error,
+                        "could not retire refused approval"
                     );
                 }
             }
@@ -3117,9 +3137,11 @@ where
                 Ok(Some(request)) => self.withdraw_consent_card(&request),
                 Ok(None) => {}
                 Err(error) => {
-                    eprintln!(warn consent:
-                        "could not read withdrawn call {} to retract its consent card: {error}",
-                        call.call_key
+                    tracing::warn!(
+                        target: "consent",
+                        call_key = %call.call_key,
+                        %error,
+                        "could not read a withdrawn call to retract its consent card"
                     );
                 }
             }

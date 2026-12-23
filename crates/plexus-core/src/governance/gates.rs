@@ -776,7 +776,12 @@ where
                     // A failed read is not a missing approval: reporting it as
                     // `approval_missing` would tell the caller its approval is
                     // gone when the store merely could not be read.
-                    eprintln!(error governance: "approval {id} unreadable: {error}");
+                    tracing::error!(
+                        target: "governance",
+                        approval_id = %id,
+                        %error,
+                        "approval unreadable"
+                    );
                     Denial::StoreFailure
                 })?,
             _ => None,
@@ -1541,17 +1546,33 @@ where
                     );
                     return Err(denial);
                 }
-                let recorded = self.store.record_decision_plane_verdict(
-                    &connection.principal,
-                    &intent_id,
-                    crate::storage::PlaneVerdict::Approved,
-                    "decision-plane",
-                    Some(&decision_id),
-                ).map_err(|error| {
-                    eprintln!(error governance: "could not record decision {decision_id} on request {intent_id}: {error}");
-                    self.report_unsent_plane_allow(request, connection, action, args_snapshot_hash, &decision_id, &Denial::StoreFailure);
-                    Denial::StoreFailure
-                })?;
+                let recorded = self
+                    .store
+                    .record_decision_plane_verdict(
+                        &connection.principal,
+                        &intent_id,
+                        crate::storage::PlaneVerdict::Approved,
+                        "decision-plane",
+                        Some(&decision_id),
+                    )
+                    .map_err(|error| {
+                        tracing::error!(
+                            target: "governance",
+                            %decision_id,
+                            request_id = %intent_id,
+                            %error,
+                            "could not record an approving decision on a request"
+                        );
+                        self.report_unsent_plane_allow(
+                            request,
+                            connection,
+                            action,
+                            args_snapshot_hash,
+                            &decision_id,
+                            &Denial::StoreFailure,
+                        );
+                        Denial::StoreFailure
+                    })?;
                 if !recorded {
                     let denial = Denial::Policy(PolicyDenial::ApprovalAlreadyDecided);
                     self.report_unsent_plane_allow(
@@ -1585,18 +1606,25 @@ where
                 })))
             }
             Verdict::NeedsQuorum { decision_id } => {
-                let recorded = self.store.record_decision_plane_verdict(
-                    &connection.principal,
-                    &intent_id,
-                    crate::storage::PlaneVerdict::Pending,
-                    "decision-plane",
-                    Some(&decision_id),
-                ).map_err(|error| {
-                    eprintln!(error governance:
-                        "could not record decision {decision_id} on request {intent_id}: {error}"
-                    );
-                    Denial::StoreFailure
-                })?;
+                let recorded = self
+                    .store
+                    .record_decision_plane_verdict(
+                        &connection.principal,
+                        &intent_id,
+                        crate::storage::PlaneVerdict::Pending,
+                        "decision-plane",
+                        Some(&decision_id),
+                    )
+                    .map_err(|error| {
+                        tracing::error!(
+                            target: "governance",
+                            %decision_id,
+                            request_id = %intent_id,
+                            %error,
+                            "could not record a pending decision on a request"
+                        );
+                        Denial::StoreFailure
+                    })?;
                 if !recorded {
                     return Err(Denial::Policy(PolicyDenial::ApprovalAlreadyDecided));
                 }

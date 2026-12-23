@@ -28,8 +28,15 @@ impl HandleReadRefusalLog {
                 .vault_refusal
                 .as_ref()
                 .and_then(|r| r.class.as_deref());
-            crate::diag!(warn transport:
-                "GitHub handle read credential refused: handle={handle} action={action} reason={reason} vault_code={code:?} vault_class={class:?}");
+            tracing::warn!(
+                target: "transport",
+                app_handle_id = %handle,
+                %action,
+                reason,
+                vault_refusal = code,
+                vault_class = class,
+                "GitHub handle read credential refused"
+            );
         }
     }
 
@@ -97,8 +104,19 @@ impl VaultRefusalLog {
         if let Some(count) = count {
             // The kind names a fixed catalog policy kind, never a request path.
             let policy_kind = policy_kind.unwrap_or("-");
-            crate::diag!(warn governance:
-                "GitHub bot credential refused: handle={handle} action={action} policy_kind={policy_kind} repository={repository} key_path=narrowed operation=credential.policy_token vault_code={code:?} vault_class={class:?} count={count}");
+            tracing::warn!(
+                target: "governance",
+                app_handle_id = %handle,
+                %action,
+                policy_kind,
+                %repository,
+                key_path_mode = "narrowed",
+                operation = "credential.policy_token",
+                vault_refusal = code,
+                vault_class = class,
+                refusal_count = count,
+                "GitHub bot credential refused"
+            );
         }
     }
 

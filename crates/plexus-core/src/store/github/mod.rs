@@ -742,7 +742,11 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
         ) {
             Ok(marked) => marked,
             Err(_) => {
-                crate::diag!(warn governance: "dispatch marker mark failed: request_id={:?}; contact refused",reservation.request_id);
+                tracing::warn!(
+                    target: "governance",
+                    request_id = %reservation.request_id,
+                    "dispatch marker mark failed; contact refused"
+                );
                 false
             }
         }
@@ -762,7 +766,11 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
                 )
                 .is_err()
             {
-                crate::diag!(warn governance: "dispatch marker clear failed: request_id={:?}; marker stays set and retries may remain in flight until expiry",reservation.request_id);
+                tracing::warn!(
+                    target: "governance",
+                    request_id = %reservation.request_id,
+                    "dispatch marker clear failed; marker stays set and retries may remain in flight until expiry"
+                );
             }
         }
     }
@@ -871,7 +879,10 @@ fn expire_attempted_receipt(
         "SELECT connection_principal,connection_id FROM github_app_handle WHERE app_handle_id=?1",
         [handle], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?.unwrap_or_else(|| {
-        eprintln!(error governance: "attempted GitHub effect has no surviving handle row");
+        tracing::error!(
+            target: "governance",
+            "attempted GitHub effect has no surviving handle row"
+        );
         (crate::github::AFT_PRINCIPAL.into(), String::new())
     });
     for (index, effect) in
@@ -884,7 +895,7 @@ fn expire_attempted_receipt(
             row.agent_id, row.request_nonce
         );
         let request_id = effect.request_id.as_deref().unwrap_or_else(|| {
-            eprintln!(error governance: "attempted GitHub effect has no request_id");
+            tracing::error!(target: "governance", "attempted GitHub effect has no request_id");
             &fallback
         });
         let has_class: Option<Option<String>> = tx.query_row(
@@ -1589,7 +1600,7 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
             lease_seconds,
         )
         .map_err(|error| {
-            eprintln!(warn storage: "GitHub receipt claim failed: {error}");
+            tracing::warn!(target: "storage", %error, "GitHub receipt claim failed");
             "store_failure".to_string()
         })
     }
@@ -1922,7 +1933,14 @@ impl PlexusStore {
                     if attested.is_some() {
                         return refuse("handle_import_conflict".into());
                     }
-                    eprintln!(warn storage: "GitHub import conflicts with an existing handle, agent, credential, connection or grant: handle {}, agent {}, connection {}/{}; inspect the existing rows and rerun the preview", row.handle.app_handle_id, row.handle.agent_id, row.handle.connection_principal, row.handle.connection_id);
+                    tracing::warn!(
+                        target: "storage",
+                        app_handle_id = %row.handle.app_handle_id,
+                        agent_id = %row.handle.agent_id,
+                        principal = %row.handle.connection_principal,
+                        connection_id = %row.handle.connection_id,
+                        "GitHub import conflicts with an existing handle, agent, credential, connection or grant; inspect the existing rows and rerun the preview"
+                    );
                     return refuse("inventory_handle_invalid".into());
                 }
                 for repository in &row.repositories {

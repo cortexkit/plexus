@@ -52,7 +52,11 @@ fn protect_with(protect: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
 /// process instead, and whoever supervises plexus sees it crash.
 pub fn protect_runtime_thread() {
     if let Err(error) = protect_current_thread() {
-        crate::diag!(error health: "{error}; stopping the process rather than run unprotected");
+        tracing::error!(
+            target: "health",
+            %error,
+            "stopping the process rather than run unprotected"
+        );
         // Runtime threads start before the log is set up (the daemon builds its
         // runtime first) and in the admin CLI, which has no log; stderr is the
         // only place the reason is sure to reach before the abort.

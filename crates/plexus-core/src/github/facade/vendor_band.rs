@@ -40,7 +40,14 @@ fn receipt_update(
     nonce: &str,
 ) {
     if let Err(error) = result {
-        eprintln!(warn storage: "GitHub receipt {agent}/{nonce} {operation} failed: {error}");
+        tracing::warn!(
+            target: "storage",
+            agent_id = %agent,
+            %nonce,
+            operation,
+            %error,
+            "GitHub receipt update failed"
+        );
     }
 }
 
@@ -396,10 +403,12 @@ fn stop_for_scope(
     scope_role: &str,
     sent: &[(&str, Value)],
 ) -> Value {
-    eprintln!(warn governance:
-        "bot_request {} stopped before a write ({code}); writes already sent: {}",
-        reply.request_id,
-        sent.len()
+    tracing::warn!(
+        target: "governance",
+        request_id = %reply.request_id,
+        %code,
+        writes_sent_count = sent.len(),
+        "bot_request stopped before a write"
     );
     reply.gate = "G10";
     reply.refusal_code = Some(code.to_string());
@@ -484,8 +493,8 @@ const GRAPHQL_LOGGED_ERRORS: usize = 5;
 /// line keeps only a sentence-sized prefix.
 const GRAPHQL_MESSAGE_CHARS: usize = 300;
 
-/// The operator-log projection of a GraphQL `errors` reply, or `None` when the
-/// reply carries no `errors` value to project.
+/// Logs a GraphQL `errors` reply for the operator. A reply without an `errors`
+/// value logs nothing.
 ///
 /// The agent-facing refusal keeps the closed REST validation vocabulary (free
 /// vendor text never crosses that boundary), so this line is the only place
@@ -495,23 +504,24 @@ const GRAPHQL_MESSAGE_CHARS: usize = 300;
 /// Only this projection is logged, never the reply itself. Like the REST and
 /// MCP vendor-error lines, it is emitted for refusals only: success bodies
 /// are vendor payload and may legitimately carry secret material.
-fn graphql_errors_log_line(
-    kind: &str,
-    action: &str,
-    login: &str,
-    repository: &str,
-    value: &Value,
-) -> Option<String> {
-    let errors = value.get("errors")?;
+fn log_graphql_errors(kind: &str, action: &str, login: &str, repository: &str, value: &Value) {
+    let Some(errors) = value.get("errors") else {
+        return;
+    };
     let entries: &[Value] = errors.as_array().map(Vec::as_slice).unwrap_or(&[]);
     let mut rendered = Vec::new();
     for error in entries.iter().take(GRAPHQL_LOGGED_ERRORS) {
         rendered.push(logged_graphql_error(error));
     }
-    Some(format!(
-        "github GraphQL errors refused kind={kind} action={action} bot={login} repository={repository} errors={}",
-        rendered.join("; ")
-    ))
+    tracing::warn!(
+        target: "governance",
+        kind,
+        action = %action,
+        bot = %login,
+        repository = %repository,
+        errors = %rendered.join("; "),
+        "github GraphQL errors refused"
+    );
 }
 
 /// One GraphQL error entry for the operator log: its vendor type, its path
@@ -609,9 +619,7 @@ fn graphql_errors(
     if value.get("errors").is_some() {
         // The refusal below drops the vendor's reason by design; this line is
         // the only place it survives, for the operator only.
-        if let Some(line) = graphql_errors_log_line(kind, action, login, repository, value) {
-            eprintln!(warn governance: "{line}");
-        }
+        log_graphql_errors(kind, action, login, repository, value);
         let errors = super::validation::errors(&value.to_string());
         return Err(if errors.is_empty() {
             "vendor_rejected{status: 422}".into()
@@ -780,9 +788,7 @@ fn pr_state_response(
     if value.get("errors").is_some() && value.get("data").is_none_or(Value::is_null) {
         // The refusal below drops the vendor's reason by design; this line is
         // the only place it survives, for the operator only.
-        if let Some(line) = graphql_errors_log_line(kind, action, login, repository, &value) {
-            eprintln!(warn governance: "{line}");
-        }
+        log_graphql_errors(kind, action, login, repository, &value);
         let errors = super::validation::errors(&value.to_string());
         return Err(if errors.is_empty() {
             "vendor_rejected{status: 422}".into()
@@ -1413,9 +1419,11 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 let answer = engine.describe_scope(&scope.owner, &scope.scope_ref);
                 if let Err(code) = crate::scope::recheck_call_scope(&scope, answer.as_ref()) {
                     if let Err(error) = &answer {
-                        eprintln!(warn governance:
-                            "scope read for bot_request {} failed: {}",
-                            reply.request_id, error.0
+                        tracing::warn!(
+                            target: "governance",
+                            request_id = %reply.request_id,
+                            error = %error.0,
+                            "scope read for bot_request failed"
                         );
                     }
                     return stop_for_scope(
@@ -1608,7 +1616,13 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             .ok()
             != Some(true)
         {
-            eprintln!(error storage: "GitHub effect persistence failed for receipt {agent}/{nonce}, effect {index}");
+            tracing::error!(
+                target: "storage",
+                agent_id = %agent,
+                %nonce,
+                effect = index,
+                "GitHub effect persistence failed"
+            );
             reply.gate = "G10";
             return mark_unknown();
         }
@@ -1638,7 +1652,12 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     {
         // GitHub responses for every write leg are stored on the receipt's effects.
         // Replay rebuilds the completed result from those responses, skipping dispatch.
-        eprintln!(error storage: "GitHub completion persistence failed for receipt {agent}/{nonce}; all effects are durable");
+        tracing::error!(
+            target: "storage",
+            agent_id = %agent,
+            %nonce,
+            "GitHub completion persistence failed; all effects are durable"
+        );
     }
     reply.gate = "G10";
     result
@@ -1723,8 +1742,8 @@ mod tests {
         let line = lines[0];
         for expected in [
             "kind=resolve_thread",
-            "action=graphql resolvereviewthread",
-            "bot=app-fixture[bot]",
+            "action=\"graphql resolvereviewthread\"",
+            "bot=\"app-fixture[bot]\"",
             "repository=org/repo",
             "type=FORBIDDEN",
             "path=mutation",
@@ -1751,19 +1770,8 @@ mod tests {
             line.contains(&"m".repeat(300)),
             "the overlong message is cut, not dropped: {line}"
         );
-        let expected = graphql_errors_log_line(
-            "resolve_thread",
-            "graphql resolvereviewthread",
-            "app-fixture[bot]",
-            "org/repo",
-            &erroneous(),
-        )
-        .expect("the fixture carries an errors value");
-        crate::test_logging::assert_diagnostic(
-            line,
-            cortexkit_log::ParsedLevel::Warn,
-            "plexus.governance",
-            &expected,
-        );
+        let parsed = cortexkit_log::parse_line(line).expect("fleet log line");
+        assert_eq!(parsed.level, cortexkit_log::ParsedLevel::Warn);
+        assert_eq!(parsed.logger, "plexus.governance");
     }
 }

@@ -8,7 +8,6 @@
 //! the module mid-request.
 
 use std::collections::HashMap;
-use std::fmt;
 use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -224,7 +223,7 @@ pub(crate) enum ConnectTarget<'a> {
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
-enum ConnectKey {
+pub(crate) enum ConnectKey {
     Host(String),
     Connection(String),
 }
@@ -241,11 +240,107 @@ impl ConnectTarget<'_> {
     }
 }
 
-impl fmt::Display for ConnectKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Host(host) => write!(f, "host {host}"),
-            Self::Connection(id) => write!(f, "connection {id}"),
+/// The request a transport failure ended, as the operator log names it.
+#[derive(Clone, Copy)]
+pub(crate) enum FailedRequest<'a> {
+    Rest {
+        method: &'a reqwest::Method,
+        /// The request path without its query, which can carry credentials.
+        endpoint: &'a str,
+        cause: &'a str,
+    },
+    /// A private endpoint's path and failure text can name what the user keeps
+    /// there, so neither is logged.
+    RestPrivate,
+    Mcp {
+        cause: &'a str,
+    },
+}
+
+impl FailedRequest<'_> {
+    /// Logs one failed attempt. `outage` names where the connect failed and
+    /// whether this is the first failure of that outage; later ones log at
+    /// `debug`. It is `None` when the request failed for another reason.
+    pub(crate) fn log(self, failure: HttpAttemptFailure, outage: Option<(&ConnectKey, bool)>) {
+        let (host, connection_id) = match outage {
+            Some((ConnectKey::Host(host), _)) => (Some(host.as_str()), None),
+            Some((ConnectKey::Connection(id), _)) => (None, Some(id.as_str())),
+            None => (None, None),
+        };
+        let is_connect_timeout =
+            outage.and((failure == HttpAttemptFailure::Timeout).then_some(true));
+        let repeated = outage.is_some_and(|(_, first)| !first);
+        match (self, repeated) {
+            (
+                Self::Rest {
+                    method,
+                    endpoint,
+                    cause,
+                },
+                false,
+            ) => tracing::warn!(
+                target: "transport",
+                method = %method,
+                endpoint = %endpoint,
+                failure = ?failure,
+                error = %cause,
+                host,
+                connection_id,
+                is_connect_timeout,
+                "REST transport failed"
+            ),
+            (
+                Self::Rest {
+                    method,
+                    endpoint,
+                    cause,
+                },
+                true,
+            ) => tracing::debug!(
+                target: "transport",
+                method = %method,
+                endpoint = %endpoint,
+                failure = ?failure,
+                error = %cause,
+                host,
+                connection_id,
+                is_connect_timeout,
+                "REST transport failed"
+            ),
+            (Self::RestPrivate, false) => tracing::warn!(
+                target: "transport",
+                failure = ?failure,
+                host,
+                connection_id,
+                is_connect_timeout,
+                "REST private endpoint request failed"
+            ),
+            (Self::RestPrivate, true) => tracing::debug!(
+                target: "transport",
+                failure = ?failure,
+                host,
+                connection_id,
+                is_connect_timeout,
+                "REST private endpoint request failed"
+            ),
+            (Self::Mcp { cause }, false) => tracing::warn!(
+                target: "transport",
+                failure = ?failure,
+                error = %cause,
+                host,
+                connection_id,
+                is_connect_timeout,
+                "MCP HTTP transport failed"
+            ),
+            (Self::Mcp { cause }, true) => tracing::debug!(
+                target: "transport",
+                failure = ?failure,
+                error = %cause,
+                host,
+                connection_id,
+                is_connect_timeout,
+                "MCP HTTP transport failed"
+            ),
         }
     }
 }
@@ -269,12 +364,12 @@ impl VendorConnectDiagnostics {
         is_connect: bool,
         failure: HttpAttemptFailure,
         now: Instant,
-        message: fmt::Arguments<'_>,
+        request: FailedRequest<'_>,
     ) {
         // Use the HTTP stack's connect flag for logging only. A connect timeout
         // also sets the timeout flag; its transmission classification stays Timeout.
         let Some(key) = is_connect.then(|| target.key()).flatten() else {
-            crate::diag!(warn transport: "{message}");
+            request.log(failure, None);
             return;
         };
         let mut state = self.0.lock().unwrap_or_else(|p| p.into_inner());
@@ -288,16 +383,7 @@ impl VendorConnectDiagnostics {
             });
         let first = outage.failed == 0;
         outage.failed = outage.failed.saturating_add(1);
-        let class = if failure == HttpAttemptFailure::Timeout {
-            ", connect timeout"
-        } else {
-            ""
-        };
-        if first {
-            crate::diag!(warn transport: "{message} ({key}{class})");
-        } else {
-            crate::diag!(debug transport: "{message} ({key}{class})");
-        }
+        request.log(failure, Some((&key, first)));
         let last = state.last_summary.get_or_insert(now);
         if now.saturating_duration_since(*last) >= Duration::from_secs(10 * 60) {
             *last = now;
@@ -313,7 +399,20 @@ impl VendorConnectDiagnostics {
         if let Some(key) = target.key() {
             if let Some(outage) = state.active.remove(&key) {
                 let failed = outage.failed;
-                crate::diag!(info transport: "{key} reachable again after {failed} failed connects");
+                match key {
+                    ConnectKey::Host(host) => tracing::info!(
+                        target: "transport",
+                        host = %host,
+                        failed_connect_count = failed,
+                        "host reachable again"
+                    ),
+                    ConnectKey::Connection(connection_id) => tracing::info!(
+                        target: "transport",
+                        connection_id = %connection_id,
+                        failed_connect_count = failed,
+                        "connection reachable again"
+                    ),
+                }
             }
         }
         if state.active.is_empty() {
@@ -340,11 +439,14 @@ impl ConnectOutages {
         let private = self.active.len() - hosts;
         let minutes = oldest.started_ms.div_euclid(60_000).rem_euclid(24 * 60);
         let (hh, mm) = (minutes / 60, minutes % 60);
-        if private == 0 {
-            crate::diag!(warn transport: "still unreachable: {failed} failed connects across {hosts} hosts since {hh:02}:{mm:02}Z");
-        } else {
-            crate::diag!(warn transport: "still unreachable: {failed} failed connects across {hosts} hosts and {private} private connections since {hh:02}:{mm:02}Z");
-        }
+        tracing::warn!(
+            target: "transport",
+            failed_connect_count = failed,
+            host_count = hosts,
+            private_connection_count = (private > 0).then_some(private),
+            since = %format_args!("{hh:02}:{mm:02}Z"),
+            "still unreachable"
+        );
     }
 }
 

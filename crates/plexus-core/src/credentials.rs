@@ -851,19 +851,33 @@ impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
                     // so queued reports are logged as dropped and the next
                     // report tries a new thread.
                     if let Err(error) = crate::thread_protection::protect_current_thread() {
-                        eprintln!(error transport: "credential auth-failure reporting thread stopped: {error}");
+                        tracing::error!(
+                            target: "transport",
+                            %error,
+                            "credential auth-failure reporting thread stopped"
+                        );
                         return;
                     }
                     for mut params in receiver {
-                        if let Err(error) = peer.call("credential.report_auth_failure", params.0.take()) {
-                            eprintln!(warn transport: "credential auth-failure report failed: {error:?}");
+                        if let Err(error) =
+                            peer.call("credential.report_auth_failure", params.0.take())
+                        {
+                            tracing::warn!(
+                                target: "transport",
+                                ?error,
+                                "credential auth-failure report failed"
+                            );
                         }
                     }
                 });
             match spawned {
                 Ok(_) => *reports = Some(sender),
                 Err(error) => {
-                    eprintln!(warn transport: "credential auth-failure report dropped: reporting thread could not start: {error}");
+                    tracing::warn!(
+                        target: "transport",
+                        %error,
+                        "credential auth-failure report dropped: reporting thread could not start"
+                    );
                     return;
                 }
             }
@@ -874,12 +888,18 @@ impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
         match sender.try_send(params) {
             Ok(()) => {}
             Err(std::sync::mpsc::TrySendError::Full(_)) => {
-                eprintln!(warn transport: "credential auth-failure report dropped: queue full");
+                tracing::warn!(
+                    target: "transport",
+                    "credential auth-failure report dropped: queue full"
+                );
             }
             Err(std::sync::mpsc::TrySendError::Disconnected(_)) => {
                 // The reporting thread died; the next report starts another.
                 *reports = None;
-                eprintln!(warn transport: "credential auth-failure report dropped: reporting thread gone");
+                tracing::warn!(
+                    target: "transport",
+                    "credential auth-failure report dropped: reporting thread gone"
+                );
             }
         }
     }
@@ -1826,7 +1846,7 @@ mod report_diagnostic_tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         assert!(
-            stderr.contains("credential auth-failure report failed: Transport"),
+            stderr.contains("credential auth-failure report failed error=Transport"),
             "vault report failure must be observable: {stderr}"
         );
         assert!(

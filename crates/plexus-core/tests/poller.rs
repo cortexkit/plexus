@@ -3373,7 +3373,7 @@ fn a_credential_needing_repair_is_logged_once_per_state_change() {
         cortexkit_log::ParsedLevel::Error,
         "plexus.poller",
         &format!(
-            "credential_needs_repair connection=\"{PRINCIPAL}/{CONNECTION}\" code=credential_auth_required: watches on this connection are retried at most hourly until the credential is repaired"
+            "credential_needs_repair: watches on this connection are retried at most hourly until the credential is repaired connection={PRINCIPAL}/{CONNECTION} code=credential_auth_required"
         ),
     );
     let repaired = stderr
@@ -3854,8 +3854,8 @@ fn probe_execution_logs_a_bounded_single_line() {
     let stderr = actor_diagnostic_output("probe_execution_diagnostic_fixture");
     let log: Vec<_> = stderr
         .lines()
-        .filter_map(|line| line.split_once(" execution failed: "))
-        .map(|(_, message)| message)
+        .filter(|line| line.contains("probe execution failed"))
+        .filter_map(|line| line.split_once(" error=\"")?.1.strip_suffix('"'))
         .collect();
     assert_eq!(log, [format!("diagnostic next  {}…", "x".repeat(494))]);
     assert!(
@@ -4965,7 +4965,7 @@ fn actor_diagnostic_output(test: &str) -> String {
 #[ignore = "child-process diagnostic fixture"]
 fn diagnostic_helper_fixture() {
     logging::init_child();
-    plexus_core::diag!(warn poller: "diagnostic_helper_probe");
+    tracing::warn!(target: "poller", "diagnostic_helper_probe");
 }
 
 #[test]
@@ -5042,7 +5042,7 @@ fn quarantined_enrichment_is_fail_open() {
             .count(),
         0
     );
-    eprintln!("fixture_subscription={id:?}");
+    eprintln!("fixture_subscription={id}");
 }
 
 #[test]
@@ -5058,9 +5058,9 @@ fn governed_refusal_diagnostic_names_code_and_operator_remedy() {
         .lines()
         .find_map(|line| line.strip_prefix("fixture_subscription="))
         .expect("fixture id");
-    assert!(line.contains(&format!("subscription={id}")), "{line}");
+    assert!(line.contains(&format!("subscription_id={id}")), "{line}");
     for expected in [
-        "item=\"issue-17\"",
+        "item=issue-17",
         "governed_read_refusal",
         "code=catalog_action_quarantined",
         "operator action required",
@@ -5147,11 +5147,11 @@ fn unknown_actor_arms_emit_named_diagnostics() {
             .collect();
         assert_eq!(lines.len(), 1, "{test}: {stderr}");
         assert!(
-            lines[0].contains(&format!("reason={arm}")),
+            lines[0].contains(&format!("detail=\"{arm}")),
             "{test}: {stderr}"
         );
         assert!(
-            lines[0].contains("subscription=\"") && lines[0].contains("item=\""),
+            lines[0].contains("subscription_id=") && lines[0].contains("item="),
             "{test}: {stderr}"
         );
     }

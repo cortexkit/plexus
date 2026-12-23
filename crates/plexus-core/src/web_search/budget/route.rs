@@ -404,7 +404,12 @@ impl CatalogRoute {
         // daemon's own catalog can drop the Tracker before this route has
         // read that change and stopped using the Tracker's closed route.
         #[cfg(feature = "test-support")]
-        diag!(info web_search: "budget route read catalog generation {}: Spending Tracker installed={}", catalog.generation, catalog.tracker_installed);
+        tracing::info!(
+            target: "web_search",
+            catalog_generation = catalog.generation,
+            is_tracker_installed = catalog.tracker_installed,
+            "budget route read the daemon catalog"
+        );
         Some((catalog.generation, owner))
     }
 

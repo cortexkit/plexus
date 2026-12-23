@@ -75,8 +75,10 @@ impl WebSearchBackend for ZaiMcpBackend {
                 .unwrap_or_else(|p| p.into_inner())
                 .insert(connection_id.to_string())
             {
-                eprintln!(warn web_search:
-                    "Z.AI connection {connection_id} skipped: reviewed web_search_prime schema declares neither query nor search_query"
+                tracing::warn!(
+                    target: "web_search",
+                    %connection_id,
+                    "Z.AI connection skipped: reviewed web_search_prime schema declares neither query nor search_query"
                 );
             }
             return Err(CapabilitySkip {

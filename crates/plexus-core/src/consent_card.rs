@@ -647,7 +647,10 @@ impl ConsentCards {
         } else {
             static WARN_ONCE: std::sync::Once = std::sync::Once::new();
             WARN_ONCE.call_once(|| {
-                crate::diag!(warn governance: "Cingulate did not advertise consent-card-picks/v1; filing approval cards without a presence check");
+                tracing::warn!(
+                    target: "governance",
+                    "Cingulate did not advertise consent-card-picks/v1; filing approval cards without a presence check"
+                );
             });
         }
     }
@@ -721,7 +724,12 @@ impl ConsentCards {
             json!({"elicitation_id": id}),
             CONTROL_RPC_TIMEOUT,
         ) {
-            eprintln!(warn consent: "could not withdraw consent card {id} ({})", error.code());
+            tracing::warn!(
+                target: "consent",
+                card_id = %id,
+                error = %error.code(),
+                "could not withdraw consent card"
+            );
         }
     }
 

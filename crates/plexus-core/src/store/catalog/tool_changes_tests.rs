@@ -382,7 +382,7 @@ fn a_replaced_tool_list_is_usable_at_once_on_a_catalog_plugin() {
     let log = crate::test_log_capture::capture_logs(|| service.lists(&new));
     assert!(
         log.contains(
-            "plugin-cortexkit__linear changed its tools: 135 added, 0 changed, 81 removed"
+            "connection changed its tools connection_id=plugin-cortexkit__linear added_count=135 changed_count=0 removed_count=81"
         ),
         "{log}"
     );

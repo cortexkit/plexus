@@ -502,10 +502,11 @@ impl PlexusStore {
             // rollback path, so this serves — loudly, because an operator
             // reading the log during an incident needs to know the store is
             // from the future before trusting any other symptom.
-            eprintln!(warn storage:
-                "store schema is ahead of this binary (store v{}, binary chain v{}); \
-                 serving under the rehearsed rollback posture",
-                outcome.recorded, outcome.chain_max
+            tracing::warn!(
+                target: "storage",
+                store_version = outcome.recorded,
+                binary_chain_version = outcome.chain_max,
+                "store schema is ahead of this binary; serving under the rehearsed rollback posture"
             );
         }
         // A store restore replaces store.db but not the revocation journal beside

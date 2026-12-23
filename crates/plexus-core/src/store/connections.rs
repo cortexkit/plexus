@@ -399,7 +399,12 @@ impl PlexusStore {
             Ok([connection]) => Ok(Some(connection)),
             Err(candidates) => {
                 if !candidates.is_empty() {
-                    crate::diag!(warn storage: "connection {connection_id:?} is shared with {caller:?} by more than one owner; refusing to pick one");
+                    tracing::warn!(
+                        target: "storage",
+                        %connection_id,
+                        %caller,
+                        "connection is shared with the caller by more than one owner; refusing to pick one"
+                    );
                 }
                 Ok(None)
             }

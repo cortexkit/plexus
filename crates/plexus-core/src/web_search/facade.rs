@@ -36,23 +36,6 @@ impl SearchTool {
             Self::Code => "code_search",
         }
     }
-
-    fn served_name(self) -> &'static str {
-        match self {
-            Self::Web => "web_search",
-            Self::Code => crate::code_search::TOOL_NAME,
-        }
-    }
-}
-
-/// Log one line under the component each tool has always logged under.
-macro_rules! search_log {
-    ($tool:expr, $level:ident, $($arg:tt)*) => {
-        match $tool {
-            $crate::web_search::facade::SearchTool::Web => eprintln!($level web_search: $($arg)*),
-            $crate::web_search::facade::SearchTool::Code => eprintln!($level governance: $($arg)*),
-        }
-    };
 }
 
 /// The catalog app and action a search rides on.
@@ -157,12 +140,18 @@ fn resolve_connection_inner(
 ) -> Result<(ConnectionRecord, CatalogAction), SearchDenial> {
     let tool = target.tool;
     let store_failure = |error: cortexkit_store::StoreError| {
-        search_log!(
-            tool,
-            error,
-            "{} connection lookup failed: {error}",
-            tool.served_name()
-        );
+        match tool {
+            SearchTool::Web => tracing::error!(
+                target: "web_search",
+                error = %error,
+                "web_search connection lookup failed"
+            ),
+            SearchTool::Code => tracing::error!(
+                target: "governance",
+                error = %error,
+                "github_code_search connection lookup failed"
+            ),
+        }
         SearchDenial::Unavailable
     };
     let mut eligible = Vec::new();
@@ -231,16 +220,24 @@ fn resolve_connection_inner(
         0 => Err(SearchDenial::NotGranted),
         1 => Ok(eligible.remove(0)),
         _ => {
-            search_log!(
-                tool,
-                warn,
-                "{} for {caller} is ambiguous across connections {:?}",
-                tool.served_name(),
-                eligible
-                    .iter()
-                    .map(|(connection, _)| connection.connection_id.as_str())
-                    .collect::<Vec<_>>()
-            );
+            let eligible_connections = eligible
+                .iter()
+                .map(|(connection, _)| connection.connection_id.as_str())
+                .collect::<Vec<_>>();
+            match tool {
+                SearchTool::Web => tracing::warn!(
+                    target: "web_search",
+                    caller = %caller,
+                    connections = ?eligible_connections,
+                    "web_search caller is ambiguous across connections"
+                ),
+                SearchTool::Code => tracing::warn!(
+                    target: "governance",
+                    caller = %caller,
+                    connections = ?eligible_connections,
+                    "github_code_search caller is ambiguous across connections"
+                ),
+            }
             Err(SearchDenial::Ambiguous)
         }
     }
@@ -273,12 +270,18 @@ pub(crate) fn policy_effect(
             now_ms,
         )
         .map_err(|error| {
-            search_log!(
-                tool,
-                error,
-                "{} policy lookup failed: {error}",
-                tool.served_name()
-            );
+            match tool {
+                SearchTool::Web => tracing::error!(
+                    target: "web_search",
+                    error = %error,
+                    "web_search policy lookup failed"
+                ),
+                SearchTool::Code => tracing::error!(
+                    target: "governance",
+                    error = %error,
+                    "github_code_search policy lookup failed"
+                ),
+            }
             SearchDenial::Unavailable
         })?;
     Ok(crate::governance::catalog_policy_effect(
@@ -301,25 +304,37 @@ pub(crate) fn standing_checks(
     now_ms: i64,
 ) -> Result<(), SearchDenial> {
     if let Some(reason) = connection_denial(connection) {
-        search_log!(
-            tool,
-            warn,
-            "{} connection {} cannot serve: {reason:?}",
-            tool.served_name(),
-            connection.connection_id
-        );
+        match tool {
+            SearchTool::Web => tracing::warn!(
+                target: "web_search",
+                connection_id = %connection.connection_id,
+                denial = ?reason,
+                "web_search connection cannot serve"
+            ),
+            SearchTool::Code => tracing::warn!(
+                target: "governance",
+                connection_id = %connection.connection_id,
+                denial = ?reason,
+                "github_code_search connection cannot serve"
+            ),
+        }
         return Err(SearchDenial::ConnectionUnusable);
     }
     match action.status.as_str() {
         "active" => {}
         "quarantined" => {
-            search_log!(
-                tool,
-                warn,
-                "{} action quarantined on {}",
-                tool.served_name(),
-                connection.connection_id
-            );
+            match tool {
+                SearchTool::Web => tracing::warn!(
+                    target: "web_search",
+                    connection_id = %connection.connection_id,
+                    "web_search action quarantined"
+                ),
+                SearchTool::Code => tracing::warn!(
+                    target: "governance",
+                    connection_id = %connection.connection_id,
+                    "github_code_search action quarantined"
+                ),
+            }
             return Err(SearchDenial::Quarantined);
         }
         _ => return Err(SearchDenial::Unavailable),
@@ -380,12 +395,22 @@ pub(crate) fn vendor_body(
         other => {
             // The transport has already logged the vendor's own body; this
             // line ties that failure to the search call.
-            search_log!(
-                tool,
-                warn,
-                "{} backend {backend} failed on {connection_id}: {other:?}",
-                tool.served_name()
-            );
+            match tool {
+                SearchTool::Web => tracing::warn!(
+                    target: "web_search",
+                    backend = %backend,
+                    connection_id = %connection_id,
+                    dispatch_result = ?other,
+                    "web_search backend failed"
+                ),
+                SearchTool::Code => tracing::warn!(
+                    target: "governance",
+                    backend = %backend,
+                    connection_id = %connection_id,
+                    dispatch_result = ?other,
+                    "github_code_search backend failed"
+                ),
+            }
             Err(SearchDenial::Unavailable)
         }
     }
@@ -592,9 +617,15 @@ impl SearchAudit {
                 self.relay_origin.as_ref(),
             )
             .inspect_err(|error| {
-                eprintln!(error governance:
-                    "audit append failed: {} reason={:?} principal={:?} actor={:?} connection_id={:?}: {error}",
-                    self.tool.name(), record.reason_code, record.principal, record.actor, record.connection_id
+                tracing::error!(
+                    target: "governance",
+                    tool = self.tool.name(),
+                    reason = %record.reason_code,
+                    principal = %record.principal,
+                    actor = %record.actor,
+                    connection_id = record.connection_id,
+                    error = %error,
+                    "audit append failed: search"
                 );
             })
     }

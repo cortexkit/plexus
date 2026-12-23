@@ -341,7 +341,7 @@ fn policy_lookup_errors_keep_operator_diagnostics() {
     assert!(output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("web_search policy lookup failed:") && stderr.contains("policies"),
+        stderr.contains("web_search policy lookup failed error=") && stderr.contains("policies"),
         "policy error cause must reach operator logs: {stderr}"
     );
 }

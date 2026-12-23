@@ -412,16 +412,34 @@ pub fn run_and_report(
     match reconcile_from(store, registry, now_ms, resume_after.as_ref()) {
         Ok(report) => {
             *resume_after = report.stopped_at.clone();
-            eprintln!(info scheduler: "repository ownership: {} changed, {} created; unconfirmed hand-set watches: {:?}; unanswered or deferred hand-set watches: {:?}; owned remotes without bot bindings: {:?}", report.changed, report.created, report.unconfirmed_hand, report.deferred_hand, report.unbound_owned_remotes);
+            tracing::info!(
+                target: "scheduler",
+                changed_count = report.changed,
+                created_count = report.created,
+                unconfirmed_hand_set_watches = ?report.unconfirmed_hand,
+                deferred_hand_set_watches = ?report.deferred_hand,
+                owned_remotes_without_bot = ?report.unbound_owned_remotes,
+                "repository ownership reconciled"
+            );
             if report.unanswered {
-                eprintln!(warn scheduler: "repository ownership stopped at unanswered entorhinal call; remainder deferred to next hour");
+                tracing::warn!(
+                    target: "scheduler",
+                    "repository ownership stopped at unanswered entorhinal call; remainder deferred to next hour"
+                );
             }
             if report.ci_connection_absent {
-                eprintln!(warn scheduler: "ci_connection_absent: CI watches skipped; conn-github-actions or its direct poll authority is unavailable");
+                tracing::warn!(
+                    target: "scheduler",
+                    "ci_connection_absent: CI watches skipped; conn-github-actions or its direct poll authority is unavailable"
+                );
             }
         }
         Err(error) => {
-            eprintln!(warn scheduler: "repository ownership reconciliation failed: {error}")
+            tracing::warn!(
+                target: "scheduler",
+                %error,
+                "repository ownership reconciliation failed"
+            )
         }
     }
 }

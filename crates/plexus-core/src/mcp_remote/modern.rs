@@ -122,10 +122,12 @@ impl McpRemoteTransport {
         let action = body["params"]["name"].as_str().unwrap_or_default();
         let refuse =
             |reason: Unanswerable, key: Option<&str>| -> Result<RpcResponse, McpCallError> {
-                diag!(warn transport:
-                    "vendor approval request on {action} refused: {} (input request {})",
-                    reason.code(),
-                    key.map_or_else(|| "-".to_string(), approval::key_for_log)
+                tracing::warn!(
+                    target: "transport",
+                    %action,
+                    reason = reason.code(),
+                    input_request = %key.map_or_else(|| "-".to_string(), approval::key_for_log),
+                    "vendor approval request refused"
                 );
                 approval.record.record(VendorApprovalEvent::Refused);
                 Err(McpCallError::ServerInputRequired(Box::new(Value::Null)))
@@ -147,10 +149,12 @@ impl McpRemoteTransport {
             challenge,
             result,
         );
-        diag!(info transport:
-            "vendor approval request on {action} answered allow-once ({}) (input request {})",
-            approval.consent.as_str(),
-            approval::key_for_log(key)
+        tracing::info!(
+            target: "transport",
+            %action,
+            consent = approval.consent.as_str(),
+            input_request = %approval::key_for_log(key),
+            "vendor approval request answered allow-once"
         );
         approval.record.record(VendorApprovalEvent::Answered);
         // The answer is a new outgoing leg: `modern_rpc` sends it through the

@@ -27,8 +27,8 @@ use crate::http_support::{
     build_headers, classify_reqwest_error, credentialed_redirect_policy, duration_ms,
     read_body_bounded, redacted_endpoint, redirect_location_for_log, reqwest_error_cause,
     response_throttle, throttle_deadline, throttle_gate, throttle_refusal, with_request_deadline,
-    BodyReadFailure, ConnectTarget, HttpAttemptFailure, ThrottleGate, TransportClock,
-    VendorConnectDiagnostics, DEFAULT_CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
+    BodyReadFailure, ConnectTarget, FailedRequest, HttpAttemptFailure, ThrottleGate,
+    TransportClock, VendorConnectDiagnostics, DEFAULT_CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
     DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BODY_BYTES, POOLED_CONNECTION_IDLE_LIMIT,
 };
 use crate::manifest::{
@@ -449,8 +449,10 @@ impl RestTransport {
         let mut removed = 0;
         entries.retain(|connection_id, entry| {
             if entry.is_poisoned() {
-                eprintln!(error transport:
-                    "REST connection {connection_id} evicted: a panic poisoned its pooled entry"
+                tracing::error!(
+                    target: "transport",
+                    %connection_id,
+                    "REST connection evicted: a panic poisoned its pooled entry"
                 );
                 self.panic_recoveries.fetch_add(1, Ordering::Relaxed);
                 removed += 1;
@@ -565,7 +567,7 @@ impl RestTransport {
         // validation rejects such manifests, so this is defence in depth: fail
         // closed locally rather than improvising a URL at invoke time.
         let Some(operation) = config.actions.get(&request.action) else {
-            eprintln!(warn transport: "REST request has no reviewed HTTP operation");
+            tracing::warn!(target: "transport", "REST request has no reviewed HTTP operation");
             return local_not_sent();
         };
         let entry = match self.entry_for(&request.connection_id, &config) {
@@ -600,9 +602,10 @@ impl RestTransport {
         match sent {
             Ok(response) => response,
             Err(_) => {
-                eprintln!(error transport:
-                    "REST request on connection {} panicked mid-request; reported as outcome unknown and the pooled entry rebuilt",
-                    request.connection_id
+                tracing::error!(
+                    target: "transport",
+                    connection_id = %request.connection_id,
+                    "REST request panicked mid-request; reported as outcome unknown and the pooled entry rebuilt"
                 );
                 self.panic_recoveries.fetch_add(1, Ordering::Relaxed);
                 if let Ok(fresh) = RestConnectionEntry::build(&config, self.clock.clone()) {
@@ -708,7 +711,7 @@ impl RestTransport {
         let mut headers = match build_headers(&config.credential_bindings, credential) {
             Ok(headers) => headers,
             Err(_) => {
-                eprintln!(warn transport: "REST credential header binding is invalid");
+                tracing::warn!(target: "transport", "REST credential header binding is invalid");
                 return local_not_sent();
             }
         };
@@ -724,7 +727,10 @@ impl RestTransport {
         // replace either.
         for (name, value) in &prepared.headers {
             if headers.contains_key(name) {
-                eprintln!(warn transport: "REST header parameter would replace a reviewed header");
+                tracing::warn!(
+                    target: "transport",
+                    "REST header parameter would replace a reviewed header"
+                );
                 return local_not_sent();
             }
             headers.insert(name.clone(), value.clone());
@@ -821,7 +827,7 @@ fn private_request_failure(
         diagnostic,
         error.is_connect(),
         failure,
-        format_args!("REST private endpoint request failed: {failure:?}"),
+        FailedRequest::RestPrivate,
     );
     match failure {
         HttpAttemptFailure::Timeout => timeout_response(),
@@ -853,10 +859,11 @@ fn request_failure_with_diagnostic(
         diagnostic,
         is_connect,
         failure,
-        format_args!(
-            "REST transport failed on {method} {}: {failure:?}: {cause}",
-            path.split('?').next().unwrap_or(path)
-        ),
+        FailedRequest::Rest {
+            method,
+            endpoint: path.split('?').next().unwrap_or(path),
+            cause: &cause,
+        },
     );
     match failure {
         HttpAttemptFailure::Timeout => timeout_response(),
@@ -871,12 +878,12 @@ fn log_request_failure(
     diagnostic: Option<ConnectDiagnostic<'_>>,
     is_connect: bool,
     failure: HttpAttemptFailure,
-    message: fmt::Arguments<'_>,
+    request: FailedRequest<'_>,
 ) {
     if let Some((diagnostics, target, now)) = diagnostic {
-        diagnostics.request_failed(target, is_connect, failure, now, message);
+        diagnostics.request_failed(target, is_connect, failure, now, request);
     } else {
-        crate::diag!(warn transport: "{message}");
+        request.log(failure, None);
     }
 }
 
@@ -1210,7 +1217,7 @@ fn append_query(url: &mut String, args: &Map<String, Value>, operation: &HttpOpe
     url.push_str(&pairs.join("&"));
 }
 
-/// Format the diagnostic written for a non-successful vendor HTTP response.
+/// Logs a non-successful vendor HTTP response for the operator.
 ///
 /// The path is kept separate from the rendered URL so query parameters never enter
 /// this projection. Error bodies are useful explanations, but they are bounded so
@@ -1238,34 +1245,51 @@ fn append_query(url: &mut String, args: &Map<String, Value>, operation: &HttpOpe
 ///
 /// If either fact above changes — a non-header placement, or any exchange
 /// performed here — this projection needs a redactor before it is safe.
-fn vendor_error_log_line(
-    transport: &str,
+/// Success replies are never logged.
+pub(crate) fn log_vendor_error(
+    transport: VendorTransport,
     method: &reqwest::Method,
     path: &str,
     status: u16,
     body: &str,
     permissions: Option<&str>,
-) -> Option<String> {
+) {
     if (200..300).contains(&status) {
-        return None;
+        return;
     }
-
-    let path = path.split('?').next().unwrap_or(path);
+    let endpoint = path.split('?').next().unwrap_or(path);
     let clipped = crate::text::prefix_within_bytes(body, REST_ERROR_BODY_CAP);
-    let body_was_truncated = clipped.len() < body.len();
-    let body = clipped;
-    let truncation =
-        body_was_truncated.then(|| format!(" [body truncated to {REST_ERROR_BODY_CAP} bytes]"));
-    let permissions = permissions
-        .map(|value| format!(" X-Accepted-GitHub-Permissions={value:?}"))
-        .unwrap_or_default();
+    let body_truncated_to_bytes = (clipped.len() < body.len()).then_some(REST_ERROR_BODY_CAP);
+    match transport {
+        VendorTransport::Rest => tracing::warn!(
+            target: "transport",
+            method = %method,
+            endpoint = %endpoint,
+            status,
+            body = %clipped,
+            body_truncated_to_bytes,
+            accepted_github_permissions = permissions,
+            "REST vendor error"
+        ),
+        VendorTransport::Mcp => tracing::warn!(
+            target: "transport",
+            method = %method,
+            endpoint = %endpoint,
+            status,
+            body = %clipped,
+            body_truncated_to_bytes,
+            accepted_github_permissions = permissions,
+            "MCP vendor error"
+        ),
+    }
+}
 
-    Some(format!(
-        "{transport} vendor error on {} {}: status={status} body={body:?}{}{permissions}",
-        method.as_str(),
-        path,
-        truncation.as_deref().unwrap_or_default(),
-    ))
+/// Which transport received a vendor's HTTP error, so each keeps its own log
+/// sentence.
+#[derive(Clone, Copy)]
+pub(crate) enum VendorTransport {
+    Rest,
+    Mcp,
 }
 
 fn accepted_github_permissions(headers: &reqwest::header::HeaderMap) -> Option<String> {
@@ -1277,9 +1301,13 @@ fn accepted_github_permissions(headers: &reqwest::header::HeaderMap) -> Option<S
 
 /// HTTP 200 can still refuse a GraphQL operation. Keep permission evidence in
 /// the operator log at the transport boundary, never in a vendor body or receipt.
-fn graphql_permission_log_line(body: &Value, permissions: Option<&str>) -> Option<String> {
-    let permissions = permissions?;
-    let errors = body.get("errors")?.as_array()?;
+fn log_graphql_permission_refusal(body: &Value, permissions: Option<&str>) {
+    let Some(permissions) = permissions else {
+        return;
+    };
+    let Some(errors) = body.get("errors").and_then(Value::as_array) else {
+        return;
+    };
     let permission_refused = errors.iter().any(|error| {
         error["type"].as_str() == Some("FORBIDDEN")
             || error["extensions"]["code"].as_str() == Some("FORBIDDEN")
@@ -1289,27 +1317,14 @@ fn graphql_permission_log_line(body: &Value, permissions: Option<&str>) -> Optio
                     .contains("resource not accessible by integration")
             })
     });
-    permission_refused.then(|| {
-        format!(
-            "github GraphQL permission refusal X-Accepted-GitHub-Permissions={:?}",
-            crate::text::prefix_within_bytes(permissions, REST_ERROR_BODY_CAP)
-        )
-    })
-}
-
-pub(crate) fn log_vendor_error(
-    transport: &str,
-    method: &reqwest::Method,
-    path: &str,
-    status: u16,
-    body: &str,
-    permissions: Option<&str>,
-) -> Option<String> {
-    let line = vendor_error_log_line(transport, method, path, status, body, permissions);
-    if let Some(line) = &line {
-        eprintln!(warn transport: "{line}");
+    if permission_refused {
+        tracing::warn!(
+            target: "transport",
+            accepted_github_permissions =
+                crate::text::prefix_within_bytes(permissions, REST_ERROR_BODY_CAP),
+            "github GraphQL permission refusal"
+        );
     }
-    line
 }
 
 fn log_rest_error(
@@ -1318,8 +1333,15 @@ fn log_rest_error(
     status: u16,
     body: &str,
     permissions: Option<&str>,
-) -> Option<String> {
-    log_vendor_error("REST", method, path, status, body, permissions)
+) {
+    log_vendor_error(
+        VendorTransport::Rest,
+        method,
+        path,
+        status,
+        body,
+        permissions,
+    );
 }
 
 /// Map a received HTTP response onto the transmission model with the same care
@@ -1370,7 +1392,12 @@ fn classify_response_with_privacy(
     };
     if let Some(delay) = retry_after.filter(|_| signals.is_empty() || write_unavailable) {
         *throttle_until = throttle_deadline(clock.now(), delay);
-        eprintln!(warn transport: "REST vendor throttle: status={status} retry_after_ms={}", duration_ms(delay));
+        tracing::warn!(
+            target: "transport",
+            status,
+            retry_after_ms = duration_ms(delay),
+            "REST vendor throttle"
+        );
         if signals.is_empty() {
             return with_backoff(delay);
         }
@@ -1391,9 +1418,20 @@ fn classify_response_with_privacy(
         // a reset or decode failure keeps its own code.
         Err(BodyReadFailure { failure, cause }) => {
             if private_endpoint {
-                eprintln!(warn transport: "REST private endpoint response body failed: {failure:?}");
+                tracing::warn!(
+                    target: "transport",
+                    ?failure,
+                    "REST private endpoint response body failed"
+                );
             } else {
-                eprintln!(warn transport: "REST response body failed on {} {}: {:?}: {cause}", method, path.split('?').next().unwrap_or(path), failure);
+                tracing::warn!(
+                    target: "transport",
+                    %method,
+                    endpoint = %path.split('?').next().unwrap_or(path),
+                    ?failure,
+                    error = %cause,
+                    "REST response body failed"
+                );
             }
             if let Some(delay) = retry_after {
                 // A failed body does not undo a throttle established by the
@@ -1415,7 +1453,14 @@ fn classify_response_with_privacy(
         // The vendor answered, but with more than this transport will hold in
         // memory, so what it said cannot be delivered: for a write it may well
         // have succeeded.
-        eprintln!(warn transport: "REST response on {} {} exceeded {MAX_RESPONSE_BODY_BYTES} bytes: status={status}", method, path.split('?').next().unwrap_or(path));
+        tracing::warn!(
+            target: "transport",
+            %method,
+            endpoint = %path.split('?').next().unwrap_or(path),
+            limit_bytes = MAX_RESPONSE_BODY_BYTES,
+            status,
+            "REST response exceeded its size limit"
+        );
         return TransportResponse::unknown_with_error("response_too_large");
     }
     let text = body.text;
@@ -1430,7 +1475,12 @@ fn classify_response_with_privacy(
     if let Some(delay) = retry_after {
         if !write_unavailable {
             *throttle_until = throttle_deadline(clock.now(), delay);
-            eprintln!(warn transport: "REST vendor throttle: status={status} retry_after_ms={}", duration_ms(delay));
+            tracing::warn!(
+                target: "transport",
+                status,
+                retry_after_ms = duration_ms(delay),
+                "REST vendor throttle"
+            );
         }
         return with_backoff(delay).with_error_signal(signal);
     }
@@ -1441,7 +1491,14 @@ fn classify_response_with_privacy(
         // A redirect the policy declined (another origin, a method-changing
         // status on a non-GET, or too many hops). The agent sees only the
         // status; where it pointed is for the operator.
-        eprintln!(warn transport: "REST redirect not followed on {} {}: status={status} location={location}", method, path.split('?').next().unwrap_or(path));
+        tracing::warn!(
+            target: "transport",
+            %method,
+            endpoint = %path.split('?').next().unwrap_or(path),
+            status,
+            %location,
+            "REST redirect not followed"
+        );
     }
     if status == 401 {
         // `http_401` is what `provider_auth_status` recognizes, allowing the
@@ -1512,9 +1569,7 @@ fn classify_response_with_privacy(
         serde_json::from_str(&text).unwrap_or(Value::String(text))
     };
     if github_facade && path == "/graphql" {
-        if let Some(line) = graphql_permission_log_line(&body, permissions.as_deref()) {
-            eprintln!(warn transport: "{line}");
-        }
+        log_graphql_permission_refusal(&body, permissions.as_deref());
     }
     // Vendor payloads stay verbatim. Guessing secrets from vendor field names
     // destroys ordinary result data; credentials travel separately in headers.
@@ -1536,7 +1591,7 @@ fn github_stack_status(method: &reqwest::Method, path: &str) -> Option<u16> {
 }
 
 fn local_not_sent() -> TransportResponse {
-    eprintln!(warn transport: "REST request refused during local preparation");
+    tracing::warn!(target: "transport", "REST request refused during local preparation");
     TransportResponse {
         transmission: TransmissionState::NotSent,
         retryability: Retryability::Terminal,
@@ -1553,7 +1608,7 @@ fn local_not_sent() -> TransportResponse {
 }
 
 fn preparation_failure(error: RestError) -> TransportResponse {
-    eprintln!(warn transport: "REST request preparation failed: {error:?}");
+    tracing::warn!(target: "transport", ?error, "REST request preparation failed");
     let mut response = local_not_sent();
     match error {
         RestError::ConstantArgument(key) => {
@@ -1586,6 +1641,7 @@ fn rest_poisoned_lock_response() -> TransportResponse {
 mod tests {
     use super::*;
     use crate::fingerprint;
+    use crate::test_log_capture::capture_logs;
     pub(super) use crate::test_logging as logging;
     use serde_json::json;
     use std::net::TcpListener;
@@ -2667,16 +2723,19 @@ mod tests {
         assert!(output.status.success(), "{stderr}");
         let line = stderr
             .lines()
-            .find(|line| line.contains("vendor error on"))
+            .find(|line| line.contains("vendor error"))
             .expect("operator diagnostic on stderr");
-        assert!(line.contains("REST vendor error on"), "{stderr}");
-        assert!(!line.contains("MCP vendor error on"), "{stderr}");
+        assert!(line.contains("REST vendor error method="), "{stderr}");
+        assert!(!line.contains("MCP vendor error"), "{stderr}");
         let parsed = cortexkit_log::parse_line(line).expect("fleet log line");
         assert_eq!(parsed.level, cortexkit_log::ParsedLevel::Warn);
         assert_eq!(parsed.logger, "plexus.transport");
         assert!(line.contains("status=503"), "{stderr}");
         assert!(line.contains("[REDACTED]"), "{stderr}");
-        assert!(stderr.contains("GET /v1/issues/1"), "{stderr}");
+        assert!(
+            stderr.contains("method=GET endpoint=/v1/issues/1"),
+            "{stderr}"
+        );
     }
 
     #[test]
@@ -2712,19 +2771,20 @@ mod tests {
 
     #[test]
     fn forbidden_response_body_reaches_the_rest_error_log_path() {
-        let line = log_rest_error(
-            &reqwest::Method::POST,
-            "/v1/issues/42?token=CANARY",
-            403,
-            r#"{"message":"Resource not accessible by integration"}"#,
-            Some("issues=read,contents=write"),
-        )
-        .expect("non-success responses produce a diagnostic");
+        let line = capture_logs(|| {
+            log_rest_error(
+                &reqwest::Method::POST,
+                "/v1/issues/42?token=CANARY",
+                403,
+                r#"{"message":"Resource not accessible by integration"}"#,
+                Some("issues=read,contents=write"),
+            );
+        });
 
-        assert!(line.contains("POST /v1/issues/42"));
+        assert!(line.contains("REST vendor error method=POST endpoint=/v1/issues/42 "));
         assert!(line.contains("status=403"));
         assert!(line.contains("Resource not accessible by integration"));
-        assert!(line.contains("X-Accepted-GitHub-Permissions=\"issues=read,contents=write\""));
+        assert!(line.contains("accepted_github_permissions=\"issues=read,contents=write\""));
         assert!(
             !line.contains("token=CANARY"),
             "query parameters must not enter the daemon log: {line}"
@@ -2734,14 +2794,16 @@ mod tests {
     #[test]
     fn successful_response_body_is_not_selected_for_error_logging() {
         assert_eq!(
-            log_rest_error(
-                &reqwest::Method::GET,
-                "/v1/issues?token=CANARY",
-                200,
-                "successful vendor payload",
-                Some("issues=read"),
-            ),
-            None,
+            capture_logs(|| {
+                log_rest_error(
+                    &reqwest::Method::GET,
+                    "/v1/issues?token=CANARY",
+                    200,
+                    "successful vendor payload",
+                    Some("issues=read"),
+                );
+            }),
+            "",
             "successful bodies must never reach the error logger"
         );
     }
@@ -2764,23 +2826,17 @@ mod tests {
     #[test]
     fn rest_error_log_truncates_and_marks_a_large_body() {
         let body = "x".repeat(REST_ERROR_BODY_CAP + 1);
-        let line = vendor_error_log_line(
-            "REST",
-            &reqwest::Method::GET,
-            "/v1/issues",
-            500,
-            &body,
-            None,
-        )
-        .expect("non-success responses produce a diagnostic");
+        let line = capture_logs(|| {
+            log_rest_error(&reqwest::Method::GET, "/v1/issues", 500, &body, None);
+        });
 
-        assert!(line.contains(&format!("[body truncated to {REST_ERROR_BODY_CAP} bytes]")));
+        assert!(line.contains(&format!("body_truncated_to_bytes={REST_ERROR_BODY_CAP}")));
         assert!(
             !line.contains(&body),
             "the complete body must not be logged"
         );
         assert!(
-            !line.contains("X-Accepted-GitHub-Permissions"),
+            !line.contains("accepted_github_permissions"),
             "an absent permissions header must not create a fabricated field"
         );
     }
@@ -3000,7 +3056,7 @@ mod tests {
         assert!(output.status.success(), "{stderr}");
         let line = stderr
             .lines()
-            .find(|line| line.contains("REST transport failed on"))
+            .find(|line| line.contains("REST transport failed method="))
             .expect("operator diagnostic on stderr");
         assert!(
             line.contains("connection closed before message completed"),
@@ -3555,7 +3611,7 @@ mod local_diagnostic_tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         assert!(
-            stderr.contains("REST request preparation failed: Configuration"),
+            stderr.contains("REST request preparation failed error=Configuration"),
             "local refusal must name the safe cause: {stderr}"
         );
         assert!(
@@ -3572,6 +3628,7 @@ mod signal_tests;
 #[cfg(test)]
 mod graphql_permission_tests {
     use super::*;
+    use crate::test_log_capture::capture_logs;
     use serde_json::json;
 
     #[test]
@@ -3582,35 +3639,44 @@ mod graphql_permission_tests {
             json!({"message":"Resource not accessible by integration"}),
         ] {
             let body = json!({"errors":[error]});
-            let line = graphql_permission_log_line(&body, Some("merge_queues=write")).unwrap();
+            let line = capture_logs(|| {
+                log_graphql_permission_refusal(&body, Some("merge_queues=write"));
+            });
             assert!(
-                line.contains("X-Accepted-GitHub-Permissions=\"merge_queues=write\""),
+                line.contains(
+                    "github GraphQL permission refusal \
+                     accepted_github_permissions=\"merge_queues=write\""
+                ),
                 "{line}"
             );
             assert!(!line.contains("PRIVATE_MARKER"));
-            assert!(graphql_permission_log_line(&body, None).is_none());
+            assert_eq!(
+                capture_logs(|| log_graphql_permission_refusal(&body, None)),
+                ""
+            );
         }
-        assert!(graphql_permission_log_line(
-            &json!({"data":{"ok":true}}),
-            Some("merge_queues=write")
-        )
-        .is_none());
-        assert!(graphql_permission_log_line(
-            &json!({"errors":[{"type":"NOT_FOUND"}]}),
-            Some("merge_queues=write")
-        )
-        .is_none());
+        for body in [
+            json!({"data":{"ok":true}}),
+            json!({"errors":[{"type":"NOT_FOUND"}]}),
+        ] {
+            assert_eq!(
+                capture_logs(|| {
+                    log_graphql_permission_refusal(&body, Some("merge_queues=write"));
+                }),
+                ""
+            );
+        }
         for status in [401, 403] {
-            let line = vendor_error_log_line(
-                "REST",
-                &reqwest::Method::POST,
-                "/graphql",
-                status,
-                "{}",
-                Some("merge_queues=write"),
-            )
-            .unwrap();
-            assert!(line.contains("X-Accepted-GitHub-Permissions=\"merge_queues=write\""));
+            let line = capture_logs(|| {
+                log_rest_error(
+                    &reqwest::Method::POST,
+                    "/graphql",
+                    status,
+                    "{}",
+                    Some("merge_queues=write"),
+                );
+            });
+            assert!(line.contains("accepted_github_permissions=\"merge_queues=write\""));
         }
     }
 }

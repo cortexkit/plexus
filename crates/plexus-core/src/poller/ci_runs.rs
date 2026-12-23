@@ -1022,12 +1022,13 @@ fn ci_event(
         timestamp(&body, if is_run { "updated_at" } else { "completed_at" }).ok_or(())?;
     let kind = if is_run { "run" } else { "job" };
     if activity_at_ms < floor {
-        diag!(warn poller:
-            "ci_age_floor_refused run_id={} run_attempt={} item_kind={} item_id={}",
-            meta.run_id,
-            meta.run_attempt,
-            if is_run { "ci_run" } else { "ci_job" },
-            body["id"]
+        tracing::warn!(
+            target: "poller",
+            run = %meta.run_id,
+            run_attempt = %meta.run_attempt,
+            kind = if is_run { "ci_run" } else { "ci_job" },
+            item = %body["id"],
+            "ci_age_floor_refused"
         );
         return Ok(CiItem::BelowAgeFloor(format!(
             "{kind}:{}:{}",

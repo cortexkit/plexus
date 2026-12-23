@@ -92,7 +92,15 @@ impl PlexusStore {
                         expires_at_ms,
                     }),
                     Err(error) => {
-                        crate::diag!(warn storage: "write reconciliation record does not decode; settling it as ambiguous: principal={principal:?} request_id={request_id:?}: class={:?} line={} column={}",error.classify(),error.line(),error.column());
+                        tracing::warn!(
+                            target: "storage",
+                            %principal,
+                            %request_id,
+                            class = ?error.classify(),
+                            line = error.line(),
+                            column = error.column(),
+                            "write reconciliation record does not decode; settling it as ambiguous"
+                        );
                         undecodable.push((principal, request_id));
                     }
                 }

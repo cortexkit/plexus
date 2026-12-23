@@ -161,14 +161,16 @@ macro_rules! diag_component {
     };
 }
 
-// Shadow the standard macro throughout this crate so a new daemon diagnostic is
-// attributed even when its author does not know about the shared-log contract.
-// There is no bare arm: a site that names no level and no component does not
-// compile, which is the only form of that contract a stderr write cannot slip
-// past. See `diag!` for what the two choices mean.
+/// Refuse a bare `eprintln!` in this crate. A daemon diagnostic goes to the
+/// shared log through `tracing`, as `plexus_core::logging` describes; standard
+/// error meant for a person at a terminal is written `std::eprintln!`.
+#[allow(unused_macros)]
 macro_rules! eprintln {
-    ($level:ident $component:ident: $($arg:tt)*) => {
-        $crate::diag!($level $component: $($arg)*)
+    ($($arg:tt)*) => {
+        compile_error!(
+            "log through tracing with a literal target (see plexus_core::logging), \
+             or write std::eprintln! for text a person reads on a terminal"
+        )
     };
 }
 
@@ -207,6 +209,7 @@ pub use cortexkit_lease::sync_dir as sync_directory;
 pub mod import_store;
 pub mod instance_url;
 pub mod jcs;
+pub mod logging;
 pub mod manifest;
 mod mcp_payload;
 /// Test seam: what the MCP transports hand Plexus for a vendor's
@@ -242,7 +245,7 @@ pub mod test_scratch;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub fn log_ownership_test_info() {
-    diag!(info storage: "plexus-core-ownership-positive-control");
+    tracing::info!(target: "storage", "plexus-core-ownership-positive-control");
 }
 pub mod text;
 pub mod thread_protection;

@@ -90,9 +90,10 @@ fn drop_torn_tail(path: &Path) -> std::io::Result<()> {
         file.write_all(b"\n")?;
         return file.sync_all();
     }
-    crate::diag!(warn governance:
-        "{}: removing an unterminated final line left by an interrupted append",
-        path.display()
+    tracing::warn!(
+        target: "governance",
+        journal_path = %path.display(),
+        "removing an unterminated final journal line left by an interrupted append"
     );
     file.set_len(keep)?;
     file.sync_all()

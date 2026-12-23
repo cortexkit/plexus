@@ -217,17 +217,29 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
         drop(cache);
         // Vault I/O must not hold the cache lock: unrelated handles can prepare
         // their credentials while this handle waits for its token.
-        let scoped = self.source.get_scoped_with_refusal(reference).map_err(|failure| {
-            failure.map_error(|error| {
-                crate::diag!(warn transport:
-                    "scoped credential read failed for handle {app_handle_id} ({reference}): {error}");
-                BotCredentialDenial::from(error)
-            })
-        })?;
+        let scoped = self
+            .source
+            .get_scoped_with_refusal(reference)
+            .map_err(|failure| {
+                failure.map_error(|error| {
+                    tracing::warn!(
+                        target: "transport",
+                        %app_handle_id,
+                        credential_reference = %reference,
+                        %error,
+                        "scoped credential read failed"
+                    );
+                    BotCredentialDenial::from(error)
+                })
+            })?;
         if scoped.credential_id != reference {
-            crate::diag!(warn transport:
-                "scoped credential read for handle {app_handle_id} asked for {reference} but the vault resolved {}",
-                scoped.credential_id);
+            tracing::warn!(
+                target: "transport",
+                %app_handle_id,
+                credential_reference = %reference,
+                resolved_credential = %scoped.credential_id,
+                "scoped credential read answered for a different credential"
+            );
             return Err(BotCredentialFailure::from(Permanent).after_vault_read());
         }
         if !scoped
@@ -235,8 +247,12 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
             .expires_at_ms
             .is_some_and(|expiry| expiry.saturating_sub(EXPIRY_MARGIN_MS) > (self.now_ms)())
         {
-            crate::diag!(warn transport:
-                "scoped credential for handle {app_handle_id} ({reference}) has no expiry or expires within the refresh margin");
+            tracing::warn!(
+                target: "transport",
+                %app_handle_id,
+                credential_reference = %reference,
+                "scoped credential has no expiry or expires within the refresh margin"
+            );
             let denial = if scoped.credential.expires_at_ms.is_some() {
                 Transient
             } else {

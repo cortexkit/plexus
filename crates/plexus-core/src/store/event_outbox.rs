@@ -976,7 +976,14 @@ pub(super) fn record_repo_id_resolution_on_conn(
                         WHERE lower(json_extract(fixed_args, '$.owner') || '/' || json_extract(fixed_args, '$.repo')) = lower(?1)
                             AND status = 'active'", [repo])?;
             increment(conn, "repository_identity_changed", 1)?;
-            crate::diag!(warn storage: "repository {repo} identity changed from {old_repo_id} to {new_repo_id}; suspended {suspended} watches");
+            tracing::warn!(
+                target: "storage",
+                repository = %repo,
+                old_repository_number = %old_repo_id,
+                new_repository_number = %new_repo_id,
+                suspended_count = suspended,
+                "repository identity changed; its watches are suspended"
+            );
             return Ok(RepoIdUpdate::IdentityChanged {
                 old_repo_id,
                 new_repo_id,

@@ -3370,7 +3370,7 @@ mod test_logging;
 fn authorization_audit_failure_is_loud_and_preserves_reservation() {
     if audit_test::captured_by_parent(
         "authorization_audit_failure_is_loud_and_preserves_reservation",
-        "authorization decision=\"allow\"",
+        "authorization decision=allow",
     ) {
         return;
     }
@@ -3464,7 +3464,7 @@ fn dispatch_result_audit_failure_is_loud_and_preserves_completion() {
 fn reconciliation_audit_failure_is_loud_and_preserves_result() {
     if audit_test::captured_by_parent(
         "reconciliation_audit_failure_is_loud_and_preserves_result",
-        "reconciliation status=\"ambiguous\"",
+        "reconciliation state=ambiguous",
     ) {
         return;
     }

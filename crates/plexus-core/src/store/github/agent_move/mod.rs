@@ -39,7 +39,7 @@ pub fn unavailable() -> ErrorBody {
 }
 
 fn store_failure(error: cortexkit_store::StoreError) -> ErrorBody {
-    crate::diag!(warn storage: "GitHub bot move store operation failed: {error}");
+    tracing::warn!(target: "storage", %error, "GitHub bot move store operation failed");
     unavailable()
 }
 

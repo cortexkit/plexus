@@ -527,7 +527,7 @@ impl CodeSearchService {
                 }
             };
             reply::parse_reply_within(&body, query.match_limit()).map_err(|error| {
-                eprintln!(warn governance: "{TOOL_NAME} reply unreadable: {error}");
+                tracing::warn!(target: "governance", %error, "github_code_search reply unreadable");
                 unavailable()
             })
         })();
@@ -584,7 +584,7 @@ fn unavailable() -> CodeSearchRefusal {
 }
 
 fn store_failure(error: cortexkit_store::StoreError) -> CodeSearchRefusal {
-    eprintln!(error governance: "{TOOL_NAME} store lookup failed: {error}");
+    tracing::error!(target: "governance", %error, "github_code_search store lookup failed");
     unavailable()
 }
 

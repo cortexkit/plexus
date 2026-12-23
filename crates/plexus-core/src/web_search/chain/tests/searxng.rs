@@ -647,7 +647,7 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
             assert!(dispatch().error_code.is_some());
         }
         server.join().unwrap();
-        crate::diag!(warn transport: "private diagnostic fixture finished");
+        tracing::warn!(target: "transport", "private diagnostic fixture finished");
         return;
     }
     let output = crate::test_http::bounded::child_test_output(
@@ -682,6 +682,6 @@ fn private_endpoint_diagnostics_never_print_instance_or_reflected_vendor_text() 
         .filter(|line| line.contains("REST private endpoint request failed"))
         .collect();
     assert_eq!(connect_lines.len(), 1, "{stderr}");
-    assert!(connect_lines[0].contains(" WARN  plexus.transport: REST private endpoint request failed: Connect (connection searxng-rest)"), "{stderr}");
-    assert_eq!(stderr.lines().filter(|line| line.contains(" INFO  plexus.transport: connection searxng-rest reachable again after 2 failed connects")).count(), 1, "{stderr}");
+    assert!(connect_lines[0].contains(" WARN  plexus.transport: REST private endpoint request failed failure=Connect connection_id=searxng-rest"), "{stderr}");
+    assert_eq!(stderr.lines().filter(|line| line.contains(" INFO  plexus.transport: connection reachable again connection_id=searxng-rest failed_connect_count=2")).count(), 1, "{stderr}");
 }

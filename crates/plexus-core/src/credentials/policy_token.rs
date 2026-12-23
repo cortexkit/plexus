@@ -305,7 +305,10 @@ fn request_unless_unsupported<R: Copy + Eq>(
         // probe's answer until the vault reconnects with a new route.
         let mut previous = unsupported_route.lock().map_err(|_| unavailable)?;
         if *previous != Some(route) {
-            crate::diag!(warn transport: "vault does not serve credential.policy_token; refusing policy token requests until the vault route reconnects");
+            tracing::warn!(
+                target: "transport",
+                "vault does not serve credential.policy_token; refusing policy token requests until the vault route reconnects"
+            );
             *previous = Some(route);
         }
     }
@@ -538,7 +541,10 @@ mod tests {
             assert!(output.status.success());
             let stderr = String::from_utf8_lossy(&output.stderr);
             let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(stderr.contains("policy token diagnostic control: InvalidReply"));
+            assert!(
+                stderr.contains("policy token diagnostic control failure=")
+                    && stderr.contains("InvalidReply")
+            );
             assert!(!stderr.contains(CANARY) && !stdout.contains(CANARY));
             return;
         }
@@ -547,6 +553,6 @@ mod tests {
             WipingValue(json!({"result":{"token":"canary-never-print-me", "expires_at_ms":"bad"}}));
         let failure = decode(reply).unwrap_err();
         assert_eq!(failure.error.failure, PolicyTokenFailure::InvalidReply);
-        crate::diag!(warn transport: "policy token diagnostic control: {failure:?}");
+        tracing::warn!(target: "transport", ?failure, "policy token diagnostic control");
     }
 }

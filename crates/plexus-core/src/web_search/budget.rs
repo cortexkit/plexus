@@ -129,14 +129,20 @@ impl CatalogBudgetPeer {
         match credits {
             Some(mut credits) => {
                 if self.allowance_outage.swap(false, Ordering::Relaxed) {
-                    diag!(info web_search: "Spending Tracker recovered; web searches are receiving allowance balances again");
+                    tracing::info!(
+                        target: "web_search",
+                        "Spending Tracker recovered; web searches are receiving allowance balances again"
+                    );
                 }
                 credits.retain(|id| credentials.binary_search(&id.as_str()).is_ok());
                 credits
             }
             None => {
                 if !self.allowance_outage.swap(true, Ordering::Relaxed) {
-                    diag!(warn web_search: "Spending Tracker allowance balances unavailable; web searches are routing without them");
+                    tracing::warn!(
+                        target: "web_search",
+                        "Spending Tracker allowance balances unavailable; web searches are routing without them"
+                    );
                 }
                 HashSet::new()
             }
@@ -172,13 +178,20 @@ impl CatalogBudgetPeer {
                 let expected =
                     matches!(why, VerdictFailure::OwnerAbsent) && self.tracker_last_read_absent();
                 if !expected && !self.outage.swap(true, Ordering::Relaxed) {
-                    diag!(warn web_search: "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict ({why})");
+                    tracing::warn!(
+                        target: "web_search",
+                        error = %why,
+                        "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict"
+                    );
                 }
                 return Ok(Check::Allow(None));
             }
         };
         if self.outage.swap(false, Ordering::Relaxed) {
-            diag!(info web_search: "Spending Tracker recovered; paid web searches are receiving spend verdicts again");
+            tracing::info!(
+                target: "web_search",
+                "Spending Tracker recovered; paid web searches are receiving spend verdicts again"
+            );
         }
         match decision {
             Decision::Allow(hold_id) => Ok(Check::Allow(self.hold(
@@ -292,16 +305,26 @@ impl CatalogBudgetPeer {
             matches!(request, SearchVerdictRequest::Unpriced(_)),
         )?;
         let verdict = contract::decode_verdict_reply(&reply).map_err(|_| VerdictFailure::Decode)?;
-        let decision = decision_from_verdict(verdict, owner.card_wait && read_pending, card_owner.is_some(), |field, value| {
-            let first = self
-                .unknown_limits
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert((field, value.to_owned()));
-            if first {
-                diag!(warn web_search: "Spending Tracker returned unrecognized limit {field} {value:?}; paid web search refused");
-            }
-        })
+        let decision = decision_from_verdict(
+            verdict,
+            owner.card_wait && read_pending,
+            card_owner.is_some(),
+            |field, value| {
+                let first = self
+                    .unknown_limits
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .insert((field, value.to_owned()));
+                if first {
+                    tracing::warn!(
+                        target: "web_search",
+                        limit = field,
+                        %value,
+                        "Spending Tracker returned an unrecognized limit; paid web search refused"
+                    );
+                }
+            },
+        )
         .ok_or(VerdictFailure::Decode)?;
         Ok((owner, decision))
     }
