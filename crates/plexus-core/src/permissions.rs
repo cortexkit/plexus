@@ -981,17 +981,6 @@ impl RuleRow {
     }
 
     pub fn to_wire(&self, fleet_label: Option<&str>, peer_name: Option<&str>) -> Value {
-        // Keep stopped_by out of permissions/v1 until the approvals page can read it.
-        const INCLUDE_STOPPED_BY: bool = false;
-        self.to_wire_with_stopped_by(fleet_label, peer_name, INCLUDE_STOPPED_BY)
-    }
-
-    fn to_wire_with_stopped_by(
-        &self,
-        fleet_label: Option<&str>,
-        peer_name: Option<&str>,
-        include_stopped_by: bool,
-    ) -> Value {
         let rule = &self.rule.rule;
         let name = self.holder_label(fleet_label, peer_name);
         let holder = match &rule.holder {
@@ -1030,7 +1019,7 @@ impl RuleRow {
         if let Some(card_ref) = card_ref {
             row["card_ref"] = json!(card_ref);
         }
-        if let Some(id) = self.stopped_by().filter(|_| include_stopped_by) {
+        if let Some(id) = self.stopped_by() {
             row["stopped_by"] = json!(id);
         }
         row
@@ -1547,7 +1536,7 @@ mod tests {
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 
     #[test]
-    fn permissions_wire_only_includes_stopped_by_when_enabled() {
+    fn a_permission_names_the_dont_allow_that_stops_it() {
         use crate::storage::target_rules::NewTargetRule;
         let mut row = RuleRow {
             rule: TargetRule {
@@ -1569,16 +1558,9 @@ mod tests {
             words: None,
             answer_date: None,
         };
-        assert!(row.to_wire(None, None).get("stopped_by").is_none());
-        assert_eq!(
-            row.to_wire_with_stopped_by(None, None, true)["stopped_by"],
-            "plxr_deny"
-        );
+        assert_eq!(row.to_wire(None, None)["stopped_by"], "plxr_deny");
         row.stopped_by = None;
-        assert!(row
-            .to_wire_with_stopped_by(None, None, true)
-            .get("stopped_by")
-            .is_none());
+        assert!(row.to_wire(None, None).get("stopped_by").is_none());
     }
 
     #[test]

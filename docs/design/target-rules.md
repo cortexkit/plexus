@@ -94,8 +94,8 @@ and `allow` or `deny` effect. With a target, it supplies the kind, `exact` or
 `domain` scope, and value; without one, the rule covers the action itself.
 `policies.list` and `policies.set` read and change connection policy; `audit.list`
 pages through invoke decisions without returning message text. If one live deny
-covers an allow's entire target, action and holder scope, `policies.list` names
-that deny's ID as `stopped_by` on the allow. A partially covered allow does not
+covers an allow's entire target, action and holder scope, `policies.list` and
+`permissions.list` name that deny's ID as `stopped_by` on the allow. A partially covered allow does not
 have that field. `rules.add` refuses a completely covered allow with
 `stopped_by_deny` and the deny's ID before asking the person to verify.
 Adding another allow or changing a policy to `allow` requires Verify it's you

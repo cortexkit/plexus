@@ -101,7 +101,8 @@ the holder and target details.
 is no `origin` field; a rule made by a card includes `card_ref` and wording that
 names the answer date.
 An allow rule omits `effect`, as a grant does; a deny rule carries `effect: "deny"`.
-Unlike `policies.list`, Permissions does not send `stopped_by` yet.
+An allow that a deny covers completely has `stopped_by` with that deny's row `id`, as in
+`policies.list`. None of these five rows is covered.
 
 Regenerate on Linux with:
 
