@@ -767,11 +767,9 @@ fn held_records_come_back_as_they_were_delivered() {
 fn time_machine_leaves_the_mark_file_out() {
     let rig = Rig::new();
     let path = rig.mark_path();
-    let output = std::process::Command::new("/usr/bin/tmutil")
-        .arg("isexcluded")
-        .arg(&path)
-        .output()
-        .unwrap();
+    let mut command = std::process::Command::new("/usr/bin/tmutil");
+    command.arg("isexcluded").arg(&path);
+    let output = crate::bounded::child_output(&mut command, "tmutil").unwrap();
     let said = String::from_utf8_lossy(&output.stdout);
     assert!(said.starts_with("[Excluded]"), "{said}");
 }
