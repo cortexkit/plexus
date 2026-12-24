@@ -214,7 +214,7 @@ impl ElicitationRoute for ToApprovals {
 }
 
 /// A computer that is caught up in a group with one other, where the person signs with a check.
-/// Whether permissions for several computers are offered is as it ships.
+/// Permissions for several computers are offered only after [`Self::writing`] turned that on.
 pub(crate) struct SharingRig {
     pub(crate) state: Arc<ModuleState>,
     pub(crate) approvals: Arc<ToApprovals>,
@@ -502,12 +502,14 @@ fn a_computer_without_a_name_stays_without_one() {
             .collect::<Vec<_>>()
     };
     let named = |n: usize, name: &str| (ids[n].clone(), name.to_owned());
+    // This computer is in the reply, but nobody has named it.
+    assert_eq!(case["reply"]["self"]["machine_id"], ids[0].as_str());
     assert_eq!(
         names(&case["reply"], &ids),
-        [named(0, "Home Desk"), named(1, "Work Desk")]
+        [named(1, "computer 02"), named(2, "computer 03")]
     );
     // Only the computers of the permission are named.
-    assert_eq!(names(&case["reply"], &ids[1..]), [named(1, "Work Desk")]);
+    assert_eq!(names(&case["reply"], &ids[..2]), [named(1, "computer 02")]);
     let refused = json!({"code": "fed_not_authorized", "message": "not for you"});
     assert!(names(&refused, &ids).is_empty());
 }

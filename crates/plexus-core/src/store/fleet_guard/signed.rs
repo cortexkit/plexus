@@ -106,7 +106,8 @@ impl PlexusStore {
                         refusal_code = refusal.code(),
                         "a signed permission of an install card was refused; it doesn't count"
                     );
-                    // Its signer isn't known yet either, only another record was there first.
+                    // Nobody could check this record's signer either. The guard keeps only the
+                    // first of two such records with one id, and that was another one.
                     if refusal == Refusal::RecordUnsettled {
                         covered.extend(grant.pairs);
                     }
