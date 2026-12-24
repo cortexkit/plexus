@@ -1,0 +1,119 @@
+{
+  "bots": [
+    {
+      "agent_id": "agent-bot-off",
+      "app": "bot-off",
+      "credential": "github_app:bot-off",
+      "enabled": false,
+      "proved_at_ms": null,
+      "repositories": []
+    },
+    {
+      "agent_id": "agent-bot-on",
+      "app": "bot-on",
+      "credential": "github_app:bot-on",
+      "enabled": true,
+      "proved_at_ms": 1767484800000,
+      "repositories": [
+        "example/alpha",
+        "example/zeta"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "account": "work",
+      "app_key": "brave_rest",
+      "connection_id": "brave",
+      "credential": "apikey:brave:work",
+      "name": "brave_rest",
+      "owner": "direct",
+      "state": "active"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "disabled-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "disabled"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "needs-key",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "auth_required"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "old-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "revoked"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "pending-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "pending"
+    },
+    {
+      "app_key": "ck__linear",
+      "connection_id": "plugin-ck__linear",
+      "credential": null,
+      "enabled_for": 0,
+      "name": "Linear",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-linear",
+      "state": "active"
+    },
+    {
+      "app_key": "exa_rest",
+      "connection_id": "exa",
+      "credential": null,
+      "name": "exa_rest",
+      "owner": "reserved:prefrontal",
+      "state": "degraded"
+    }
+  ],
+  "digest": "sha256:31ad470467ac58bfc78161490b0c1979c537d2e4f4c6f8d5a4daa0892cf01941",
+  "github_app": {
+    "repositories": 2,
+    "status": "connected",
+    "watched": 1
+  },
+  "search": [
+    {
+      "connected": true,
+      "connection_id": "exa",
+      "credential": "apikey:exa",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": null,
+      "provider": "exa",
+      "used_this_month": 1
+    },
+    {
+      "connected": true,
+      "connection_id": "brave",
+      "credential": "apikey:brave:work",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": 100,
+      "provider": "brave",
+      "used_this_month": 1
+    },
+    {
+      "connected": false,
+      "connection_id": null,
+      "credential": "apikey:kagi",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": 10,
+      "provider": "kagi",
+      "used_this_month": 0
+    }
+  ]
+}

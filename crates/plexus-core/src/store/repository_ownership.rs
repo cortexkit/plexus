@@ -130,13 +130,30 @@ impl PlexusStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = repositories;
     }
 
+    /// The same for the repositories CortexKit's GitHub app may see.
+    pub(crate) fn note_contested_app_repositories(&self, repositories: Vec<String>) {
+        *self
+            .inner
+            .contested_app_repositories
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = repositories;
+    }
+
     /// Repositories that could be watched, but that more than one project claims.
     pub fn contested_repositories(&self) -> Vec<String> {
-        self.inner
-            .contested_repositories
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        let mut contested = BTreeSet::new();
+        for list in [
+            &self.inner.contested_repositories,
+            &self.inner.contested_app_repositories,
+        ] {
+            contested.extend(
+                list.lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .iter()
+                    .cloned(),
+            );
+        }
+        contested.into_iter().collect()
     }
 
     /// Why `owner/repo` may be watched on any of `connections` without anyone
@@ -183,14 +200,10 @@ impl PlexusStore {
                 rusqlite::params![watch.principal, watch.id, watch.project_id, watch.source],
             )?;
             if ended != 0 {
-                conn.execute(
-                    "DELETE FROM watched_repository_places
-                     WHERE repository=lower(?1) AND project_id=?2
-                       AND NOT EXISTS (SELECT 1 FROM trigger_subscriptions s
-                           WHERE s.made_for_key=1 AND s.status<>'retired' AND s.project_id=?2
-                             AND lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))=lower(?1))",
-                    rusqlite::params![format!("{}/{}", watch.owner, watch.repo), watch.project_id],
-                )?;
+                if let Some(project) = &watch.project_id {
+                    let repository = format!("{}/{}", watch.owner, watch.repo);
+                    github_app::forget_unused_place(conn, &repository, project)?;
+                }
                 ownership_audit(
                     conn,
                     &watch.principal,
@@ -898,7 +911,7 @@ fn atomic<T>(
     f()
 }
 
-fn ownership_audit(
+pub(super) fn ownership_audit(
     conn: &rusqlite::Connection,
     principal: &str,
     id: &str,

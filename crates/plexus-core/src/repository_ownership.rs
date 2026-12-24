@@ -258,48 +258,19 @@ fn reconcile_with_budget(
             {
                 report.unconfirmed_hand.push(watch.id.clone());
             }
-            // Watches are shared between computers. A label naming a project
-            // without a folder here was set on another computer, which may
-            // know a repository of it that this one doesn't, so it stays.
-            let moved = watch.source.as_deref() == Some("entorhinal")
-                && !matches!(&resolution, RemoteResolution::Found(project)
-                    if Some(project.as_str()) == watch.project_id.as_deref());
-            let folder = if moved {
-                projects
-                    .listed()
-                    .zip(watch.project_id.as_deref())
-                    .map(|(reply, project)| project_folder(reply, project))
-            } else {
-                None
-            };
-            // A folder on a disk that is off looks like one with another
-            // `origin`. It says nothing about the watches of its project.
-            if folder == Some(ProjectFolder::Unread) {
+            let Some(Standing { folder, gone }) = standing(
+                store,
+                &mut projects,
+                &repository,
+                watch
+                    .project_id
+                    .as_deref()
+                    .filter(|_| watch.source.as_deref() == Some("entorhinal")),
+                &resolution,
+                now_ms,
+            )?
+            else {
                 continue;
-            }
-            let unowned = matches!(
-                resolution,
-                RemoteResolution::None | RemoteResolution::Ambiguous
-            );
-            // Without a project, nothing is left that a watch made for the
-            // person's key rests on. A folder that was here decides that at
-            // once. What another computer had, or a project that this one
-            // never saw, is only gone when nobody has reported it for days.
-            let gone = match (unowned, folder, watch.project_id.as_deref()) {
-                (true, Some(folder), Some(project))
-                    if folder
-                        != (ProjectFolder::Elsewhere {
-                            shares_listed: false,
-                        }) =>
-                {
-                    store.repository_is_gone(
-                        &repository,
-                        project,
-                        folder == ProjectFolder::Here,
-                        now_ms,
-                    )?
-                }
-                _ => false,
             };
             if gone && store.end_key_made_watch(watch)? {
                 report.changed += 1;
@@ -340,19 +311,13 @@ fn reconcile_with_budget(
                         report.unbound_owned_remotes.push(format!("{owner}/{repo}"));
                         continue;
                     };
-                    // Two projects claiming the same remote must not mint competing
-                    // watches. Confirm sole ownership with resolve_remote before
-                    // creating anything from the enumeration snapshot.
-                    if claimants.len() != 1 {
-                        report.contested.push(format!("{owner}/{repo}"));
-                        continue;
-                    }
-                    let (resolution, elsewhere) = resolved
-                        .get(&(owner.clone(), repo.clone()))
-                        .cloned()
-                        .unwrap_or_else(|| projects.resolve(&owner, &repo));
-                    match resolution {
-                        RemoteResolution::Found(project) if claimants.contains(&project) => {
+                    let known = resolved.get(&(owner.clone(), repo.clone())).cloned();
+                    match sole_owner(&mut projects, &owner, &repo, &claimants, known) {
+                        Ownership::Contested => {
+                            report.contested.push(format!("{owner}/{repo}"));
+                            continue;
+                        }
+                        Ownership::Sole { project, elsewhere } => {
                             store.note_repository_place(
                                 &format!("{owner}/{repo}"),
                                 &project,
@@ -368,12 +333,12 @@ fn reconcile_with_budget(
                                     store.create_key_ci_watch(&owner, &repo, &project, now_ms)?;
                             }
                         }
-                        RemoteResolution::Unavailable => {
+                        Ownership::Unanswered => {
                             report.unanswered = true;
                             report.stopped_at = Some((owner, repo));
                             break;
                         }
-                        _ => {}
+                        Ownership::Unconfirmed => {}
                     }
                     if elapsed() >= std::time::Duration::from_secs(2) {
                         report.unanswered = true;
@@ -428,6 +393,105 @@ fn reconcile_with_budget(
     report.changed += store.reconcile_ci_cadence()?;
     report.changed += store.retire_replaced_repository_watches()?;
     Ok(report)
+}
+
+/// What the registry says about the project of an existing watch.
+struct Standing {
+    /// Where the project's folder is. Only asked when the repository isn't its
+    /// any more.
+    folder: Option<ProjectFolder>,
+    /// The project lost the repository for good, so nothing is left that a
+    /// watch made without anyone asking for it rests on.
+    gone: bool,
+}
+
+/// Whether the watch of `repository` for `project` still has its ground.
+/// `resolution` says whose repository it is now, and `project` is empty for a
+/// watch whose label the registry didn't set. `None` means that a folder of the
+/// project couldn't be read, so nothing about its watches may change.
+fn standing(
+    store: &PlexusStore,
+    projects: &mut Projects,
+    repository: &str,
+    project: Option<&str>,
+    resolution: &RemoteResolution,
+    now_ms: i64,
+) -> Result<Option<Standing>, StoreError> {
+    let Some(project) = project.filter(
+        |project| !matches!(resolution, RemoteResolution::Found(found) if found == project),
+    ) else {
+        return Ok(Some(Standing {
+            folder: None,
+            gone: false,
+        }));
+    };
+    // Watches are shared between computers. A label naming a project without a
+    // folder here was set on another computer, which may know a repository of
+    // it that this one doesn't, so it stays.
+    let folder = projects
+        .listed()
+        .map(|reply| project_folder(reply, project));
+    // A folder on a disk that is off looks like one with another `origin`. It
+    // says nothing about the watches of its project.
+    if folder == Some(ProjectFolder::Unread) {
+        return Ok(None);
+    }
+    let unowned = matches!(
+        resolution,
+        RemoteResolution::None | RemoteResolution::Ambiguous
+    );
+    // Without a project, nothing is left that a watch made for the person's key
+    // or for CortexKit's GitHub app rests on. A folder that was here decides
+    // that at once. What another computer had, or a project that this one never
+    // saw, is only gone when nobody has reported it for days.
+    let gone = match (unowned, folder) {
+        (true, Some(folder))
+            if folder
+                != (ProjectFolder::Elsewhere {
+                    shares_listed: false,
+                }) =>
+        {
+            store.repository_is_gone(repository, project, folder == ProjectFolder::Here, now_ms)?
+        }
+        _ => false,
+    };
+    Ok(Some(Standing { folder, gone }))
+}
+
+/// Who a repository without a watch belongs to.
+enum Ownership {
+    Sole {
+        project: String,
+        elsewhere: bool,
+    },
+    Contested,
+    /// The registry gave no answer.
+    Unanswered,
+    /// The registry names nobody, or somebody else than its own project list.
+    Unconfirmed,
+}
+
+/// Two projects claiming the same remote must not get competing watches, so
+/// there has to be exactly one. Its ownership is confirmed with
+/// `resolve_remote` before anything is made from the project list. `known` is
+/// that answer when this pass asked before.
+fn sole_owner(
+    projects: &mut Projects,
+    owner: &str,
+    repo: &str,
+    claimants: &BTreeSet<String>,
+    known: Option<(RemoteResolution, bool)>,
+) -> Ownership {
+    if claimants.len() != 1 {
+        return Ownership::Contested;
+    }
+    match known.unwrap_or_else(|| projects.resolve(owner, repo)) {
+        (RemoteResolution::Found(project), elsewhere) if claimants.contains(&project) => {
+            Ownership::Sole { project, elsewhere }
+        }
+        (RemoteResolution::Unavailable, _) => Ownership::Unanswered,
+        _ => Ownership::Unconfirmed,
+    }
 }
 
 /// The registry's answers during one pass. Its project list is read at most
@@ -724,6 +788,10 @@ pub fn run_and_report(
         }
     }
 }
+
+#[path = "app_repository_ownership.rs"]
+mod app;
+pub use app::run_app_and_report;
 
 #[cfg(test)]
 #[path = "repository_ownership_tests.rs"]

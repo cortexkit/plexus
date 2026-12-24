@@ -61,28 +61,76 @@ impl Drop for Disconnect<'_> {
     }
 }
 
+/// What the vault has for watching GitHub.
+#[derive(Debug, PartialEq, Eq)]
+enum GithubKeys {
+    Complete,
+    /// The person's own key isn't there.
+    NoOperatorKey,
+    /// It is there, but the person has to sign in again. GitHub's keys end
+    /// after a year.
+    OperatorKeyRefused,
+    /// The key is there, but a relay sign-in that this computer needs beside
+    /// it isn't.
+    NoRelay,
+}
+
 /// `relays` says whether the webhook relay keys count as well.
-fn github_keys_available(
+fn github_keys(
     credentials: &dyn plexus_core::CredentialSource,
     relays: bool,
-) -> Result<bool, Unread> {
+) -> Result<GithubKeys, Unread> {
+    let mut unread = match github_key(credentials, OPERATOR_GITHUB) {
+        Ok(KeyState::Usable) => false,
+        Ok(KeyState::Refused) => return Ok(GithubKeys::OperatorKeyRefused),
+        Ok(KeyState::Missing) => return Ok(GithubKeys::NoOperatorKey),
+        Err(Unread) => true,
+    };
     let relay_keys: &[&str] = if relays {
-        &["relay:github", "relay:github-apps"]
+        &[RELAY_GITHUB, "relay:github-apps"]
     } else {
         &[]
     };
-    let mut unread = false;
-    for id in [OPERATOR_GITHUB].iter().chain(relay_keys) {
-        match github_key_present(credentials, id) {
-            Ok(true) => continue,
-            Ok(false) => return Ok(false),
+    for id in relay_keys {
+        match github_key(credentials, id) {
+            Ok(KeyState::Usable) => {}
+            Ok(_) => return Ok(GithubKeys::NoRelay),
             Err(Unread) => unread = true,
         }
     }
     if unread {
         Err(Unread)
     } else {
-        Ok(true)
+        Ok(GithubKeys::Complete)
+    }
+}
+
+/// Whether a computer without a key that works may take the role for
+/// CortexKit's GitHub app alone. The relay's sign-in is enough for that.
+///
+/// Where the key is missing, that doesn't count while one of the person's
+/// computers polls something: this one couldn't go on with it, and would take
+/// the watching away from the computer that has the key. Where the key is there
+/// but refused, no computer can poll with it, because the vault gives all of
+/// them the same record, and the app's notices must not end with it. Known
+/// limit: if two computers hold different keys under this name, the one with
+/// the refused key can take the role from the one whose key works.
+fn app_alone(
+    credentials: &dyn plexus_core::CredentialSource,
+    store: &PlexusStore,
+    key_refused: bool,
+) -> Result<(), Ineligible> {
+    if !key_refused {
+        match store.github_watches_need_key(plexus_core::now_ms()) {
+            Ok(false) => {}
+            Ok(true) => return Err(Ineligible::definite("github_keys_unavailable")),
+            Err(_) => return Err(Ineligible::unread("watch_state_unreadable")),
+        }
+    }
+    match github_key(credentials, RELAY_GITHUB) {
+        Ok(KeyState::Usable) => Ok(()),
+        Ok(_) => Err(Ineligible::definite("github_keys_unavailable")),
+        Err(Unread) => Err(Ineligible::unread("github_keys_unreadable")),
     }
 }
 
@@ -141,6 +189,7 @@ impl Eligibility {
         }
         let credentials = self.credentials.clone();
         let store = store.clone();
+        let settling = self.settling();
         let authority = tokio::task::spawn_blocking(move || {
             // Where the person's own key brought the watching, polling alone is
             // the normal way, and webhooks are an extra that not everybody
@@ -150,9 +199,21 @@ impl Eligibility {
                 Ok(connections) => connections.is_empty(),
                 Err(_) => return Err(Ineligible::unread("watch_state_unreadable")),
             };
-            let keys_unread = match github_keys_available(credentials.as_ref(), relays) {
-                Ok(true) => None,
-                Ok(false) => return Err(Ineligible::definite("github_keys_unavailable")),
+            let keys_unread = match github_keys(credentials.as_ref(), relays) {
+                Ok(GithubKeys::Complete) => None,
+                // Nothing can be polled, so the connections and grants that
+                // polling needs don't matter.
+                Ok(GithubKeys::NoOperatorKey) if !settling => {
+                    return app_alone(credentials.as_ref(), &store, false)
+                        .map(|()| (Default::default(), None))
+                }
+                Ok(GithubKeys::OperatorKeyRefused) => {
+                    return app_alone(credentials.as_ref(), &store, true)
+                        .map(|()| (Default::default(), None))
+                }
+                Ok(GithubKeys::NoOperatorKey | GithubKeys::NoRelay) => {
+                    return Err(Ineligible::definite("github_keys_unavailable"))
+                }
                 Err(Unread) => Some(Ineligible::unread("github_keys_unreadable")),
             };
             // Even when the vault gives no answer, a missing connection or
@@ -191,11 +252,14 @@ impl Eligibility {
         }
     }
 
+    /// Right after a start a missing key can also mean that the vault doesn't
+    /// know this module yet.
+    fn settling(&self) -> bool {
+        vault_start::next_check(self.started.elapsed()).is_some()
+    }
+
     async fn next_check(&mut self) {
-        // Right after a start a missing key can also mean that the vault doesn't
-        // know this module yet.
-        let settling = vault_start::next_check(self.started.elapsed()).is_some();
-        let wait = if self.unread || settling {
+        let wait = if self.unread || self.settling() {
             RETRY
         } else {
             CHECK_CANDIDATE
@@ -238,23 +302,31 @@ impl Eligibility {
 
 /// The operator's documented GitHub credential.
 const OPERATOR_GITHUB: &str = "apikey:github";
+/// The sign-in for the events of CortexKit's public GitHub app.
+const RELAY_GITHUB: &str = "relay:github";
 
 /// The store or the vault gave no usable answer.
 #[derive(Debug, PartialEq, Eq)]
 struct Unread;
 
-fn github_key_present(
+/// What the vault answers about one record.
+enum KeyState {
+    Usable,
+    /// The person has to sign in again.
+    Refused,
+    Missing,
+}
+
+fn github_key(
     credentials: &dyn plexus_core::CredentialSource,
     id: &str,
-) -> Result<bool, Unread> {
+) -> Result<KeyState, Unread> {
     match credentials.get_by_id(id) {
-        Ok(_) => Ok(true),
-        Err(
-            CredentialError::AuthRequired
-            | CredentialError::Permanent(
-                PermanentCredentialError::NotFound | PermanentCredentialError::RefreshUnsupported,
-            ),
-        ) => Ok(false),
+        Ok(_) => Ok(KeyState::Usable),
+        Err(CredentialError::AuthRequired) => Ok(KeyState::Refused),
+        Err(CredentialError::Permanent(
+            PermanentCredentialError::NotFound | PermanentCredentialError::RefreshUnsupported,
+        )) => Ok(KeyState::Missing),
         Err(_) => Err(Unread),
     }
 }

@@ -3891,3 +3891,45 @@ fn relay_backoff_sequences_are_pinned_for_their_first_ten_steps() {
 
 #[path = "relay_apps_tests.rs"]
 mod apps;
+
+/// The events that change what the app may see make the list due. Everything
+/// else leaves it to its hour.
+#[tokio::test]
+async fn an_event_about_the_apps_repositories_asks_for_the_list() {
+    for (name, expected) in [("installation_repositories", true), ("issues", false)] {
+        let (_scratch, store, _) = fixture("relay-app-list");
+        let status = Status::default();
+        let mut event: Value = serde_json::from_str(&full_event()).unwrap();
+        event["event"] = json!(name);
+        let failure =
+            replay_using_status(store, vec![hello(), event.to_string()], true, None, &status).await;
+        assert_eq!(failure, Failure::Reconnecting);
+        assert_eq!(status.app().wants_the_list(), expected, "{name}");
+    }
+}
+
+/// A connection that uses a replaced or removed sign-in ends, and the next
+/// one reads the vault again.
+#[tokio::test]
+async fn a_replaced_sign_in_ends_the_open_connection() {
+    let list = |version: u64| {
+        json!({"result": {"credentials": [{"id": "relay:github", "state": "active",
+            "incarnation": "one", "record_version": version}], "grant_tuples": []}})
+    };
+    let (_scratch, store, _) = fixture("relay-sign-in-replaced");
+    let (client, mut server) = memory_sockets().await;
+    let status = Arc::new(Status::default());
+    // Hearing for the first time what the connection already uses is no news.
+    status.app().observe_vault_list(&list(1));
+    let task = tokio::spawn({
+        let status = status.clone();
+        async move { consume(client, store, &status, &RoleLease::test_admitted()).await }
+    });
+    server.send(Message::Text(hello().into())).await.unwrap();
+    wait_state(&status, State::Connected).await;
+    status.app().observe_vault_list(&list(1));
+    tokio::task::yield_now().await;
+    assert!(!task.is_finished());
+    status.app().observe_vault_list(&list(2));
+    assert_eq!(bounded(task).await.unwrap(), Failure::Reconnecting);
+}

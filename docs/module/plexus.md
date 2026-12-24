@@ -6,7 +6,7 @@ Service Connections lets your Fonsos, the AI agents in CortexKit, work with the 
 
 - **Search the web and public code.** Fonsos search the web through the search providers you have connected, for example Exa, Brave, Tavily or Kagi. Searching public code on GitHub works from the start, without a key.
 - **Use your services.** Install a plugin from the Catalog, for example for Linear, Notion, Sentry or Google Calendar, and choose which Fonsos can use it.
-- **Hear about GitHub.** With a read-only GitHub key of yours, your Fonsos and their automations hear about new issues, comments, pull requests, reviews, releases and failed builds in the repositories of your projects.
+- **Hear about GitHub.** With CortexKit's GitHub app or a read-only GitHub key of yours, your Fonsos and their automations hear about new issues, comments, pull requests, reviews, releases and failed builds in the repositories of your projects.
 - **Write on GitHub under their own names.** Each Fonso can have its own GitHub bot. It comments, opens and updates pull requests, closes issues, adds reactions, reads build results and, if you allow it, cancels, repeats and starts workflow runs, only in the repositories you allow and only as far as you allow.
 - **Ask you first.** Before an action that changes something, you get an approval card in the Alfonso app, unless you chose otherwise.
 - **Work across your computers.** With your permission, Fonsos on another of your computers can use the services connected to this one.
@@ -19,7 +19,7 @@ Service Connections comes with CortexKit, and search works without any setup onc
 - **Add a web search provider:** in the Alfonso app, open "Sign-ins & keys", press "Add a sign-in or a key…" and store the provider's API key. In a terminal, `ck auth login` does the same. Your Fonsos can search with it right away.
   - This works for Exa, Tavily, Brave, DeepSeek, Kimi, Ollama, Kagi, Perplexity, Parallel, TinyFish, Firecrawl, Jina, Synthetic or Z.AI.
   - SearXNG runs on a server of your own and needs its address instead: `ck plexus-admin add-web-search-provider searxng --instance-url <address>`. That shows what it would do; add `--apply` to do it.
-- **Hear about your GitHub repositories:** add a GitHub key once, see [Notices from GitHub](#notices-from-github). No bot is needed for that.
+- **Hear about your GitHub repositories:** connect CortexKit's GitHub app or add a GitHub key once, see [Notices from GitHub](#notices-from-github). No bot is needed for that.
 - **Give a Fonso a GitHub bot:** run `ck auth github-app create` in a terminal on the computer where that Fonso lives, and follow the steps. The bot starts without any permission. One card then asks you for all the repositories that you gave its GitHub App, and your approval works at once. If the App may see all your repositories, the card names only those of the Fonso's own projects. Archived repositories are left out.
 - **Give a service more access when a Fonso needs it:** you can sign in with few permissions. If a Fonso then needs one that is missing, you get one card for that service.
   - "Add access…" opens the service's own page, where you tick the permission. Tick again what you allowed before, because that page may not remember it. The card closes by itself, and the Fonso is told.
@@ -30,24 +30,42 @@ Service Connections comes with CortexKit, and search works without any setup onc
 
 ### Notices from GitHub
 
+There are two ways, and you can use both together.
+
+**Without a key.** Run `ck account relay connect github` in a terminal and open the link it shows. On GitHub's page you install the CortexKit app and choose the repositories. Then tell your Fonso: "Watch our GitHub repository."
+
+**Before you choose this way:** the text of issues, comments and pull requests then passes through CortexKit's server. While your computer is off, it waits there for at most 7 days.
+
+| | Without a key | With your own key |
+| --- | --- | --- |
+| A notice takes | seconds | up to five minutes |
+| The text goes | from GitHub through CortexKit's server to your computer | from GitHub to your computer |
+| Your computer was off | up to 7 days are delivered later | everything is caught up |
+| A Fonso reads the log of a failed build | no | yes |
+| Runs out | no | after a year at the latest |
+
+If more than 7 days were missed, the next notice from that repository says that earlier changes may be missing. The app only brings notices: a Fonso can't write on GitHub with it. To stop it, run `ck account relay disconnect github`.
+
+**With your own key:**
+
 1. Open [GitHub's form for a new key](https://github.com/settings/personal-access-tokens/new?name=CortexKit&description=Read-only+access+for+CortexKit&issues=read&pull_requests=read&contents=read&actions=read&expires_in=365). The name and the read-only permissions are already filled in. Under "Repository access", choose the repositories that your Fonsos may hear about. For the repositories of an organization, choose it as "Resource owner" first. Then generate the key and copy it.
 2. In the Alfonso app, open "Sign-ins & keys", press "Add a sign-in or a key…", choose GitHub and paste the key. In a terminal, `ck auth login --provider github` does the same.
 3. Tell your Fonso: "Watch our GitHub repository." From then on it hears what happens there.
 
 Good to know:
 
-- **Which repositories:** the ones that your projects' folders were cloned from. To see which one that is, run `git remote get-url origin` in the folder. A Fonso hears only about its own projects, and only if your key can read the repository. If two projects have a folder of the same repository, neither hears about it.
-- **How fast:** Service Connections asks GitHub every few minutes, and for new releases every half hour.
+- **Which repositories:** the ones that your projects' folders were cloned from. To see which one that is, run `git remote get-url origin` in the folder. A Fonso hears only about its own projects, and only if your key can read the repository or you chose it for the app. If two projects have a folder of the same repository, neither hears about it.
+- **How fast:** with a key, Service Connections asks GitHub every few minutes, and for new releases every half hour. The app brings each of them within seconds.
 - **One key** covers one person or one organization.
 - **Builds:** you hear about GitHub Actions. Such a key can't see other build services.
-- **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself.
+- **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself. Until then, notices still come through the app if you connected it.
 - **Several computers:** one of them watches GitHub for all of them, also for projects whose folder is only on another one.
-- **To stop it,** remove the key. If you removed only one of the GitHub connections and want it back, remove the key and add it again.
+- **To stop polling with the key,** remove it. If you removed only one of the GitHub connections and want it back, remove the key and add it again.
 
 If a repository is missing, run `ck health plexus` in a terminal. It names the cause:
 
 - **Your key can't read it:** open the key on GitHub, add the repository under "Repository access" and save. Service Connections notices it within the hour, without a new key. The same goes for a permission that the key lacks, for example "Pull requests".
-- **It isn't named there at all:** the folder's address may be in a form that isn't recognized yet, such as `https://name@github.com/owner/repo.git` or a name from your `~/.ssh/config`. Change it with `git remote set-url origin https://github.com/owner/repo.git`.
+- **It isn't named there at all:** with the app, it may not be chosen on GitHub yet; `ck account relay connect github --add-repositories` opens that page. Otherwise the folder's address may be in a form that isn't recognized yet, such as `https://name@github.com/owner/repo.git` or a name from your `~/.ssh/config`. Change it with `git remote set-url origin https://github.com/owner/repo.git`.
 
 ## Security
 
@@ -60,6 +78,7 @@ If a repository is missing, run `ck health plexus` in a terminal. It names the c
 - **Programs on your computer can tighten your rules, not loosen them.** A program that runs as you, including a script that a Fonso starts in a shell, can deny a held call, block an action or lower a limit without asking. It needs you to verify it's you before it can approve a held call, remove an "ask first" or "block" policy, turn a "block" into "ask first", give such a policy an earlier end date, loosen a connection's resource filters, raise or remove a provider's monthly search limit, let another project's Fonsos read the events of a repository you watch, or stop applying the signed rules that also take permissions away from your Fonsos' GitHub bots. If what you confirm changes while you answer, nothing is changed. No other part of CortexKit can approve a held call for you.
 - **Reviewed actions only.** What CortexKit may ask a service to do is reviewed first. Each service's actions come from a reviewed catalog file. If a service changes what one of its tools accepts, that action is held until someone reviews it again. What Service Connections set up on its own (watching GitHub with your key, code search, web search) goes on by itself as long as the changed tool still takes what Service Connections sends; otherwise `ck health plexus` says what is missing. Some plugins from the catalog take their tool list from the service itself. When such a service adds or changes tools, your Fonsos can use them right away under the usual rules: tools that only read run, and tools that change data ask you first. If you had chosen "Always allow" for a tool that has since changed, it asks again. For a server you added yourself, new and changed tools wait for your approval.
 - **GitHub bots are fenced.** A bot posts only on its own Fonso's repositories, edits only its own comments, issues and pull requests (workflow runs belong to the repository, so there it isn't limited to its own, but it never repeats a run whose code comes from a fork), never follows redirects, and never sends a write twice when the first outcome is unknown. Its permissions are the ones you approved, and each request uses a key narrowed to that request.
+- **What comes through the GitHub app passes CortexKit's server.** Texts are deleted there once your computer has them, and after 7 days at the latest. With a key alone, nothing goes through it.
 - **The GitHub key only reads.** Service Connections uses it to watch your repositories. It writes on GitHub only as a Fonso's own bot.
 - **One computer watches GitHub.** If you have several computers, only the one holding the GitHub watching role polls GitHub and receives its events, so nothing is announced twice. Every computer uses its own connections. A Fonso's GitHub bot works, and is set up, on the computer where that Fonso lives.
 - **Audit history.** Every call records what was asked, what was decided and what was sent. Search queries that look like they contain a secret are recorded with that word replaced by `[redacted]`.

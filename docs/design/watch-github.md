@@ -71,7 +71,18 @@ Where the watching connections were made from the person's own GitHub key in the
 vault, and at least one of them is in use, only that key is required. Polling
 alone is the normal way there; relay keys are used as soon as they exist. Such a
 computer also stays eligible without a connection that the person removed.
-[Provisioning](../rollout/github-watch-provisioning.md) sets those up on another
+
+A computer without the key can ask as well when it has the sign-in for the events
+of CortexKit's GitHub app (`relay:github`), and then needs no connections or poll
+grants. It asks only while no active watch, in the shared list or its own, needs a
+key, because it couldn't go on with that watch. A watch made for a key that this
+computer saw leave the vault doesn't count: it ends when somebody holds the role.
+When the key is there but needs a new sign-in, no computer can poll with it, so the
+app is enough even though the key's watches are still active. The known limit is two
+computers with different keys under `apikey:github`: the one with the refused key
+can then take the role from the other one.
+
+[Provisioning](../rollout/github-watch-provisioning.md) sets the connections up on another
 computer. A computer that doesn't qualify never opens the lease route; health
 then reports `candidate: false` with a `candidateReason`.
 

@@ -1,10 +1,14 @@
 //! GitHub's hosted webhook stream. Polling remains the reconciliation mechanism.
-use crate::{role_lease::RoleLease, ModuleState};
+use crate::{
+    github_app::{GithubApp, SignIn, SignInUse},
+    role_lease::RoleLease,
+    ModuleState,
+};
 use futures_util::{SinkExt, StreamExt};
 use plexus_core::{
     storage::relay::{
-        canonical_app_id, AppRelayMetadata, CommitOutcome, CoverageReset, Event, Hello, Stub,
-        GITHUB_APPS_SOURCE,
+        canonical_app_id, changes_app_repositories, AppRelayMetadata, CommitOutcome, CoverageReset,
+        Event, Hello, Stub, GITHUB_APPS_SOURCE,
     },
     CredentialSource, PlexusStore,
 };
@@ -123,6 +127,13 @@ impl Source {
             Self::Apps => APPS_CREDENTIAL,
         }
     }
+
+    fn sign_in(self) -> SignIn {
+        match self {
+            Self::Github => SignIn::PublicApp,
+            Self::Apps => SignIn::Bots,
+        }
+    }
 }
 
 struct SourceSnapshot {
@@ -210,7 +221,12 @@ struct Activity {
     stored: u64,
     dropped: BTreeMap<(String, String), u64>,
 }
-pub struct Status(Mutex<Snapshot>, tokio::sync::Notify, Arc<AppRelayMetadata>);
+pub struct Status(
+    Mutex<Snapshot>,
+    tokio::sync::Notify,
+    Arc<AppRelayMetadata>,
+    GithubApp,
+);
 impl Default for Status {
     fn default() -> Self {
         Self(
@@ -229,6 +245,7 @@ impl Default for Status {
             }),
             tokio::sync::Notify::new(),
             Arc::default(),
+            GithubApp::default(),
         )
     }
 }
@@ -548,6 +565,9 @@ impl Status {
         let state = s.source(source);
         json!({"source":source.name(),"state":state.state.name(),"last_event_at":state.last_event_at,"message":Self::message(s, source)})
     }
+    pub(crate) fn app(&self) -> &GithubApp {
+        &self.3
+    }
     pub(crate) fn apps_state(&self) -> &'static str {
         match self.state(Source::Apps) {
             State::NoCredential => "disabled",
@@ -749,6 +769,10 @@ impl Delivery {
         }
     }
 
+    fn changes_app_repositories(&self) -> bool {
+        matches!(self, Self::Github(event) if changes_app_repositories(event))
+    }
+
     fn commit(
         self,
         db: &PlexusStore,
@@ -935,7 +959,17 @@ async fn consume<S: AsyncRead + AsyncWrite + Unpin>(
     status: &Status,
     watcher: &RoleLease,
 ) -> Failure {
-    consume_source(Source::Github, socket, store, status, watcher, false).await
+    let sign_in = status.app().sign_in_use(SignIn::PublicApp);
+    consume_source(
+        Source::Github,
+        socket,
+        store,
+        status,
+        watcher,
+        false,
+        sign_in,
+    )
+    .await
 }
 
 async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
@@ -945,6 +979,7 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
     status: &Status,
     watcher: &RoleLease,
     fleet: bool,
+    mut sign_in: SignInUse,
 ) -> Failure {
     let mut stream = None;
     let mut next = 0;
@@ -956,6 +991,8 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
         let message = tokio::select! {
             _ = tokio::time::sleep_until(received_at + RECEIVE_DEADLINE) => return Failure::Reconnecting,
             _ = async { let _ = claim.wait_for(|held| !*held).await; } => return Failure::NotHome,
+            // The next connection reads the sign-in again, or finds that it is gone.
+            _ = sign_in.replaced() => return Failure::Reconnecting,
             _ = ping.tick() => { if !matches!(tokio::time::timeout_at(received_at + RECEIVE_DEADLINE, socket.send(Message::Ping(Vec::new().into()))).await, Ok(Ok(()))) { return Failure::Reconnecting; } continue; }
             message = socket.next() => message,
         };
@@ -999,6 +1036,7 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
                     }
                     WireFrame::Event(event) if stream.is_some() => {
                         let (seq, overflow, received, event_type) = event.fields();
+                        let list_changed = event.changes_app_repositories();
                         if seq != next {
                             return protocol_error(&mut socket).await;
                         }
@@ -1022,6 +1060,9 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
                         status.source_committed(source, outcome, event_type);
                         if committed_marker {
                             status.reset_source_clock(source, "overflow");
+                        }
+                        if list_changed {
+                            status.app().read_list();
                         }
                         #[cfg(test)]
                         if let Some(after_commit) =
@@ -1288,15 +1329,30 @@ async fn run_connections(
     let mut delay = Duration::ZERO;
     let mut credential_recheck = INITIAL_CREDENTIAL_RECHECK;
     let mut claim = watcher.decisions();
+    let mut sign_in = status.app().sign_in_news(source.sign_in());
+    let mut standing_by = false;
     loop {
-        tokio::select! { _ = claim.changed() => {}, _ = tokio::time::sleep(delay) => {} }
+        tokio::select! {
+            _ = claim.changed() => {},
+            // The status owns the sender, so this can't end.
+            _ = sign_in.changed() => { credential_recheck = INITIAL_CREDENTIAL_RECHECK; },
+            _ = tokio::time::sleep(delay) => {},
+        }
         if !watcher.held() {
+            standing_by = true;
             if status.state(source) != State::NotHome {
                 status.transition(source, State::NotHome, None);
             }
             delay = NOT_HOME_RECHECK;
             continue;
         }
+        if std::mem::take(&mut standing_by) && source == Source::Github {
+            // The app's list of repositories can be an hour old on a computer
+            // that stood by.
+            status.app().read_list();
+        }
+        sign_in.borrow_and_update();
+        let sign_in_use = status.app().sign_in_use(source.sign_in());
         let provider = credentials.clone();
         let credential =
             tokio::task::spawn_blocking(move || provider.get_by_id(source.credential())).await;
@@ -1366,7 +1422,16 @@ async fn run_connections(
                     .await
                     .map_err(|_| Failure::Reconnecting)??;
             Ok::<_, Failure>(
-                consume_source(source, socket, store.clone(), status, &watcher, fleet).await,
+                consume_source(
+                    source,
+                    socket,
+                    store.clone(),
+                    status,
+                    &watcher,
+                    fleet,
+                    sign_in_use,
+                )
+                .await,
             )
         }
         .await
@@ -1379,6 +1444,9 @@ async fn run_connections(
             Failure::Rejected(cause) => {
                 // Relay revocation is not a vendor token failure; never report it to the vault.
                 rejected = Some((Zeroizing::new(credential.payload().to_vec()), cause));
+                if source == Source::Github {
+                    status.app().sign_in_refused(credential.payload());
+                }
                 status.transition(source, State::CredentialRejected, Some(cause));
                 delay = credential_recheck_delay(&mut credential_recheck);
             }

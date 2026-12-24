@@ -167,6 +167,9 @@ pub(super) fn spawn_background_tasks(
     let (relay_shutdown, relay_stop) = mpsc::channel::<()>(1);
     let relay_task = relay::spawn(Arc::clone(&state), relay_stop);
 
+    let (github_app_shutdown, github_app_stop) = mpsc::channel::<()>(1);
+    let github_app_task = crate::github_app::spawn(Arc::clone(&state), github_app_stop);
+
     let (search_shutdown, search_stop) = mpsc::channel::<()>(1);
     let search_task = web_search_auto::spawn(Arc::clone(&state), search_stop);
 
@@ -204,6 +207,7 @@ pub(super) fn spawn_background_tasks(
             outbox_shutdown,
             hub_shutdown,
             relay_shutdown,
+            github_app_shutdown,
             search_shutdown,
             built_in_shutdown,
             plugin_shutdown,
@@ -222,6 +226,11 @@ pub(super) fn spawn_background_tasks(
             ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
             ("GitHub hub events", hub_task, BUS_SHUTDOWN_GRACE),
             ("relay", relay_task, BUS_SHUTDOWN_GRACE),
+            (
+                "GitHub app repositories",
+                github_app_task,
+                BUS_SHUTDOWN_GRACE,
+            ),
             ("search key watch", search_task, TASK_SHUTDOWN_GRACE),
             ("built-in connections", built_in_task, TASK_SHUTDOWN_GRACE),
             ("plugin activation", plugin_task, TASK_SHUTDOWN_GRACE),
@@ -686,6 +695,16 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
         }
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);
+            watch_github["app"] = state
+                .health
+                .github_app
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .metrics
+                .clone();
+            if watcher.held() && summary.is_none() {
+                *summary = crate::watching_health::app_summary(&watch_github["app"]);
+            }
             metrics["watchGithub"] = watch_github;
             metrics["githubBotPackage"] = state.runtime.github_bot_package.health();
             let cached = state
@@ -731,6 +750,18 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
 pub(super) fn refresh_store_health(state: &ModuleState, principals: &[String]) {
     let mut metrics = json!({});
     crate::watching_health::read(state.store(), &mut metrics);
+    match crate::watching_health::read_app(state.store()) {
+        Ok(app) => {
+            *state
+                .health
+                .github_app
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()) = app;
+        }
+        Err(error) => {
+            tracing::warn!(target: "health", %error, "GitHub app health read failed");
+        }
+    }
     {
         let mut cached = state
             .health

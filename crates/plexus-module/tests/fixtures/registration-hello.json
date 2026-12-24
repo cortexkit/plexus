@@ -231,6 +231,11 @@
                 "null"
               ]
             },
+            "earlier_changes_may_be_missing": {
+              "const": true,
+              "description": "Changes in this repository before this one may never have been reported, because CortexKit's server no longer had them. Read the repository if they matter. Absent otherwise.",
+              "type": "boolean"
+            },
             "event_key": {
               "description": "Stable key for fetching this change.",
               "type": "string"
@@ -584,6 +589,11 @@
                 "null"
               ]
             },
+            "earlier_changes_may_be_missing": {
+              "const": true,
+              "description": "Changes in this repository before this one may never have been reported, because CortexKit's server no longer had them. Read the repository if they matter. Absent otherwise.",
+              "type": "boolean"
+            },
             "event_key": {
               "description": "Stable key for fetching this change.",
               "type": "string"
@@ -754,6 +764,11 @@
             "actor_unknown": {
               "description": "Always null; issue and pull request actor attribution does not apply.",
               "type": "null"
+            },
+            "earlier_changes_may_be_missing": {
+              "const": true,
+              "description": "Changes in this repository before this one may never have been reported, because CortexKit's server no longer had them. Read the repository if they matter. Absent otherwise.",
+              "type": "boolean"
             },
             "event_key": {
               "description": "Stable key for fetching this change.",
@@ -1016,6 +1031,11 @@
                 "string",
                 "null"
               ]
+            },
+            "earlier_changes_may_be_missing": {
+              "const": true,
+              "description": "Changes in this repository before this one may never have been reported, because CortexKit's server no longer had them. Read the repository if they matter. Absent otherwise.",
+              "type": "boolean"
             },
             "event": {
               "description": "GitHub event that triggered the run, such as push or pull_request. Always written since the 2026-10-17 change; absent on some older stored events.",
@@ -1360,6 +1380,11 @@
                 "string",
                 "null"
               ]
+            },
+            "earlier_changes_may_be_missing": {
+              "const": true,
+              "description": "Changes in this repository before this one may never have been reported, because CortexKit's server no longer had them. Read the repository if they matter. Absent otherwise.",
+              "type": "boolean"
             },
             "event": {
               "description": "GitHub event that triggered the run, such as push or pull_request. Always written since the 2026-10-17 change; absent on some older stored events.",
@@ -1673,6 +1698,11 @@
                 "string",
                 "null"
               ]
+            },
+            "earlier_changes_may_be_missing": {
+              "const": true,
+              "description": "Changes in this repository before this one may never have been reported, because CortexKit's server no longer had them. Read the repository if they matter. Absent otherwise.",
+              "type": "boolean"
             },
             "event": {
               "description": "GitHub event that triggered the run, such as push or pull_request. Always written since the 2026-10-17 change; absent on some older stored events.",
@@ -2475,6 +2505,14 @@
           },
           {
             "category": "web-search",
+            "operation": "read"
+          },
+          {
+            "exact": "relay:github",
+            "operation": "read"
+          },
+          {
+            "exact": "relay:github-apps",
             "operation": "read"
           }
         ],

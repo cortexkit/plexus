@@ -1,0 +1,24 @@
+{
+  "action": "edited",
+  "actor_logins": [
+    "octocat"
+  ],
+  "actor_unknown": null,
+  "author": "octocat",
+  "author_is_agent_bot": null,
+  "comment_author": null,
+  "comment_created_at": null,
+  "comment_excerpt": null,
+  "comment_updated_at": null,
+  "comment_url": null,
+  "earlier_changes_may_be_missing": true,
+  "event_key": "d69e35fdd46d700e7632fa353150cd185d94531586787f0aaf1efb762bc287d5",
+  "kind": "issue",
+  "number": 2,
+  "observed_at": "2030-10-08T09:00:00.000Z",
+  "repo": "org/repo",
+  "state": "open",
+  "title": "An issue",
+  "updated_at": "2030-10-08T08:59:00Z",
+  "url": "https://github.com/org/repo/issues/1"
+}

@@ -19,6 +19,10 @@ pub(super) struct SqliteStore {
     pub(super) contested_repositories: Mutex<Vec<String>>,
     /// See [`super::granted_scopes`].
     pub(super) granted_scopes: Mutex<BTreeMap<String, super::granted_scopes::Scopes>>,
+    /// The same for the repositories of CortexKit's GitHub app, which every
+    /// computer looks at by itself.
+    pub(super) contested_app_repositories: Mutex<Vec<String>>,
+    pub(super) github_app_sign_in: Mutex<Option<super::github_app::AppSignIn>>,
 }
 
 pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore, StoreError> {
@@ -32,6 +36,8 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
         local_only_watches: Default::default(),
         contested_repositories: Default::default(),
         granted_scopes: Default::default(),
+        contested_app_repositories: Default::default(),
+        github_app_sign_in: Default::default(),
     })
 }
 

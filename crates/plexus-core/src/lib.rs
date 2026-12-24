@@ -43,6 +43,7 @@ pub mod federated;
 mod federated_journal;
 pub mod fingerprint;
 pub mod github;
+pub mod github_app_list;
 pub mod github_identity;
 pub mod github_watch;
 pub mod governance;

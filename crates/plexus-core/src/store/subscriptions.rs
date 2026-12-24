@@ -1245,9 +1245,10 @@ impl PlexusStore {
                             MAX(s.cadence_s))
                        FROM trigger_subscriptions s
                       WHERE s.status = 'active' AND NOT {UNREADABLE_REPOSITORY}
-                        AND NOT {} AND NOT {}",
+                        AND NOT {} AND NOT {} AND NOT {}",
                     github_key_auto::FAILING_WATCH,
-                    github_key_auto::NUMBERLESS_WATCH
+                    github_key_auto::NUMBERLESS_WATCH,
+                    github_app::WAITS_BESIDE_THE_APP
                 ),
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),

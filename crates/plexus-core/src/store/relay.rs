@@ -188,6 +188,8 @@ pub struct Event<I = i64> {
     pub body: Value,
 }
 
+/// The relay's stream of CortexKit's public GitHub app.
+const GITHUB_SOURCE: &str = "github";
 pub const GITHUB_APPS_SOURCE: &str = "github-apps";
 
 pub fn canonical_app_id(value: &str) -> Option<i64> {
@@ -566,6 +568,7 @@ impl PlexusStore {
             return Err(StoreError::Backend("invalid relay hello".into()));
         }
         let mut watches = 0;
+        let now = now_ms();
         let reset = self.inner.with_conn_fenced(|conn| {
             fleet_watches::begin_relay_leg(conn, source, fleet)?;
             let mut reset = None;
@@ -610,6 +613,11 @@ impl PlexusStore {
                 );
                 watches += reconcile(conn, None, ReconcileReason::CoverageReset)?;
                 committed = floor.max(hello.last_acked_seq);
+            }
+            // Before the first connection nothing was promised, so nothing
+            // is missing.
+            if reset.is_some() && old.is_some() && source == GITHUB_SOURCE {
+                github_app::mark_gap(conn, None, now)?;
             }
             let committed = i64::try_from(committed)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -762,6 +770,10 @@ impl PlexusStore {
                     // Relay installations are not agent bot Apps; without an authoritative mapping, reconcile all watches.
                     marker_reason = "overflow";
                     due_watches += reconcile(conn, None, ReconcileReason::WebhookMarker)?;
+                    if source == GITHUB_SOURCE {
+                        let named = repository(&event.body).map(|(_, id)| id);
+                        github_app::mark_gap(conn, named, received)?;
+                    }
                 }
                 None if event.event == "cortexkit_installation_bound" => {
                     marker_reason = "installation_bound";
@@ -787,6 +799,7 @@ impl PlexusStore {
                     if let Err(reason) = admit(
                         conn,
                         event,
+                        source == GITHUB_SOURCE,
                         received,
                         &self.ci_runs,
                         &mut due_watches,
@@ -1068,7 +1081,9 @@ fn relay_project(
     target: &Watch,
     action: &str,
 ) -> rusqlite::Result<Option<String>> {
-    if matches!(action, "list_issues" | "list_pull_requests") {
+    if target.connection == github_app::CONNECTION
+        || matches!(action, "list_issues" | "list_pull_requests")
+    {
         return Ok(target.project.clone());
     }
     // CI and release watches inherit the repository's issue-watch annotation,
@@ -1080,6 +1095,57 @@ fn relay_project(
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
         ORDER BY s.subscription_id LIMIT 1", (repo, &target.principal), |row| row.get::<_,Option<String>>(0)).optional()?;
     Ok(issue_project.unwrap_or_else(|| target.project.clone()))
+}
+
+/// Whether text from the network is an `owner/name` and nothing else, such as
+/// an address or several lines. Only then is it safe to log.
+pub(crate) fn is_repository_name(text: &str) -> bool {
+    text.split_once('/').is_some_and(|(owner, name)| {
+        [owner, name].iter().all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        })
+    })
+}
+
+/// Whether an event of CortexKit's public GitHub app says that its list of
+/// repositories, or a name in it, is different now. GitHub doesn't promise one
+/// for every change, so the list is also read again from time to time.
+pub fn changes_app_repositories<I>(event: &Event<I>) -> bool {
+    match event.event.as_str() {
+        "installation" | "installation_repositories" | "cortexkit_installation_bound" => true,
+        "repository" => matches!(
+            event.action.as_deref(),
+            Some("created" | "renamed" | "transferred" | "deleted")
+        ),
+        _ => false,
+    }
+}
+
+/// The pull request that a comment was written on, in the form of the pull
+/// request events. A comment's event describes it as an issue and leaves out
+/// its branches.
+fn commented_pull_request(issue: &Value) -> Value {
+    let mut item = json!({
+        "html_url": issue["pull_request"]["html_url"],
+        "merged_at": issue["pull_request"]["merged_at"],
+    });
+    for field in [
+        "number",
+        "title",
+        "state",
+        "user",
+        "labels",
+        "draft",
+        "created_at",
+        "updated_at",
+        "closed_at",
+    ] {
+        item[field] = issue[field].clone();
+    }
+    item
 }
 
 struct LateCiDelivery {
@@ -1103,15 +1169,7 @@ fn late_ci_delivery(
         "ci_run" => "run",
         _ => return None,
     };
-    // A subscription match does not make webhook text safe to log. Allow only
-    // repository owner/name characters, not URLs or line breaks.
-    let (owner, name) = repo.split_once('/')?;
-    if ![owner, name].iter().all(|part| {
-        !part.is_empty()
-            && part
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-    }) {
+    if !is_repository_name(&repo) {
         return None;
     }
     let id = payload["id"].as_u64()?;
@@ -1138,20 +1196,36 @@ fn late_ci_delivery(
 fn admit<I>(
     conn: &rusqlite::Connection,
     event: &Event<I>,
+    through_the_app: bool,
     received: i64,
     ci_runs: &CiRunCache,
     due_watches: &mut usize,
     late_ci: &mut Option<LateCiDelivery>,
 ) -> rusqlite::Result<Result<(), DropReason>> {
+    if matches!(
+        event.event.as_str(),
+        "installation" | "installation_repositories"
+    ) {
+        // These name what the app may see now. They aren't about one repository.
+        return Ok(Err(DropReason::UnsupportedEvent));
+    }
     let Some((repo, repo_id)) = repository(&event.body) else {
         return Ok(Err(DropReason::InvalidPayload));
+    };
+    // The app's own watch takes what no polled watch takes, but only from the
+    // app itself: the bot of an agent can be installed where the person never
+    // connected the app.
+    let app_watch = if through_the_app {
+        github_app::watch_of(conn, repo_id)?
+    } else {
+        None
     };
     let watched: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM trigger_subscriptions s
         JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
         WHERE s.status <> 'retired' AND c.status='active' AND c.app_key IN ('github','github_actions')
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1))",
         [&repo], |row| row.get(0))?;
-    if !watched {
+    if !watched && app_watch.is_none() {
         return Ok(Err(DropReason::UnwatchedRepository));
     }
     let recorded: Option<i64> = conn
@@ -1163,8 +1237,12 @@ fn admit<I>(
         .optional()?
         .flatten();
     if recorded.is_some_and(|old| old != repo_id) {
+        // This suspends the polled watches of the old repository. The app's
+        // watch goes by the number, so it is about the new one.
         event_outbox::record_repo_id_resolution_on_conn(conn, &repo, Some(repo_id), received)?;
-        return Ok(Err(DropReason::RepositoryIdentityChanged));
+        if app_watch.is_none() {
+            return Ok(Err(DropReason::RepositoryIdentityChanged));
+        }
     }
     if event.event == "repository_advisory" {
         // Never fall through to the generic item path: it stores the source
@@ -1172,7 +1250,9 @@ fn admit<I>(
         // report's title, description and author.
         return admit_security_report(conn, event, &repo, repo_id, received);
     }
-    if event.event == "issue_comment" && event.body["issue"].get("pull_request").is_some() {
+    let on_pull_request =
+        event.event == "issue_comment" && event.body["issue"].get("pull_request").is_some();
+    if on_pull_request {
         // A PR conversation comment contains an issue timestamp, not the PR's
         // canonical timestamp. Let the PR poll publish and enrich the change
         // instead of emitting a second event under an issue key.
@@ -1183,17 +1263,34 @@ fn admit<I>(
                 AND c.connection_id=trigger_subscriptions.connection_id AND c.status='active'
                 AND c.app_key IN ('github','github_actions'))", [&repo])?;
         *due_watches += queued;
-        return Ok(Err(if queued > 0 {
-            DropReason::PrCommentReread
-        } else {
-            DropReason::UnwatchedRepository
-        }));
+        if queued > 0 {
+            return Ok(Err(DropReason::PrCommentReread));
+        }
+        if app_watch.is_none() {
+            return Ok(Err(DropReason::UnwatchedRepository));
+        }
+        // Nobody polls the pull request, so the event itself has to do.
     }
-    let (kind, item_kind, item_field, action, timestamp_field) = match event_shape(event) {
+    let commented = on_pull_request.then(|| commented_pull_request(&event.body["issue"]));
+    let shape = match &commented {
+        Some(_) => Ok((
+            crate::event_key::GITHUB_PR_CHANGED,
+            "pull_request",
+            "pull_request",
+            "list_pull_requests",
+            "updated_at",
+        )),
+        None => event_shape(event),
+    };
+    let (kind, item_kind, item_field, action, timestamp_field) = match shape {
         Ok(shape) => shape,
         Err(reason) => return Ok(Err(reason)),
     };
-    let Some(payload) = event.body.get(item_field).filter(|v| v.is_object()) else {
+    let Some(payload) = commented
+        .as_ref()
+        .or_else(|| event.body.get(item_field))
+        .filter(|v| v.is_object())
+    else {
         return Ok(Err(DropReason::InvalidPayload));
     };
     let dequeued = kind == crate::event_key::GITHUB_PR_DEQUEUED;
@@ -1234,11 +1331,19 @@ fn admit<I>(
     };
     // Pair within one principal and project; independent first-row lookups can
     // combine unrelated owners. Fanout creates visibility rows, not extra notices.
-    let targets = if matches!(action, "list_issues" | "list_pull_requests") {
+    let mut targets: Vec<Watch> = if matches!(action, "list_issues" | "list_pull_requests") {
         paired_watches(conn, &repo, action)?
     } else {
         watch(conn, &repo, action)?.into_iter().collect()
     };
+    if targets.is_empty() {
+        targets.extend(app_watch.as_ref().map(|watch| Watch {
+            principal: crate::github_watch::OWNER.into(),
+            connection: github_app::CONNECTION.into(),
+            subscription: watch.subscription_id.clone(),
+            project: Some(watch.project_id.clone()),
+        }));
+    }
     if targets.is_empty() {
         return Ok(Err(DropReason::UnwatchedRepository));
     }
@@ -1288,6 +1393,9 @@ fn admit<I>(
     let mut inserted_any = false;
     let mut duplicate_event_id = None;
     let mut delivery_id = Some(event.delivery_id.as_str());
+    let mut gap = app_watch
+        .as_ref()
+        .is_some_and(|watch| watch.gap_since_ms.is_some());
     for target in &targets {
         let headers = EventHeaders {
             project: relay_project(conn, &repo, target, action)?,
@@ -1326,7 +1434,10 @@ fn admit<I>(
             TriggerEventInsertOutcome::Duplicate { event_id, .. } => {
                 duplicate_event_id = Some(event_id);
             }
-            _ => inserted_any = true,
+            TriggerEventInsertOutcome::Inserted { event_id } => {
+                inserted_any = true;
+                gap = gap && !github_app::tell_gap(conn, repo_id, &event_id)?;
+            }
         }
     }
     inserted_any |= insert_review_notice(conn, event, &repo, repo_id, received, &targets)?;

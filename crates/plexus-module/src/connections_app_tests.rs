@@ -991,6 +991,61 @@ async fn connections_that_share_a_name_and_key_say_what_each_is_for() {
     );
 }
 
+/// CortexKit's GitHub app beside [`seed`]'s services: it may see two
+/// repositories, and one of them belongs to a project. Each change of what it
+/// says is a new digest.
+async fn capture_github_app() -> Value {
+    use plexus_core::storage::github_app::{AppRepository, AppSignIn};
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    seed(&store);
+    rig.bind(Some("alfonso-desktop")).await;
+    let mut digests = std::collections::BTreeSet::new();
+    let mut member = Value::Null;
+    let mut overview = Value::Null;
+    for step in 0..5 {
+        match step {
+            0 => {}
+            1 => store.set_github_app_sign_in(Some(AppSignIn::Connected)),
+            2 => {
+                let listed = [
+                    (812345678, "example-org/site"),
+                    (812345681, "example-org/api"),
+                ]
+                .map(|(id, name)| AppRepository {
+                    id,
+                    full_name: name.into(),
+                    installation_id: 73150,
+                });
+                store.replace_github_app_repositories(&listed, 1).unwrap();
+            }
+            3 => {
+                let registry = crate::github_app::tests::registry(&[("example-org", "site")]);
+                assert!(plexus_core::repository_ownership::run_app_and_report(
+                    &store,
+                    registry.as_ref(),
+                    2,
+                    &Default::default(),
+                ));
+                overview = body(&rig.call(OVERVIEW, json!({})).await);
+                assert_eq!(
+                    overview["github_app"],
+                    json!({"status":"connected","repositories":2,"watched":1})
+                );
+            }
+            _ => store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn)),
+        }
+        let reply = body(&rig.call(OVERVIEW, json!({})).await);
+        assert!(
+            digests.insert(reply["digest"].as_str().unwrap().to_owned()),
+            "step {step}"
+        );
+        member = reply["github_app"].clone();
+    }
+    assert_eq!(member["status"], "needs_sign_in");
+    overview
+}
+
 async fn capture_enabled_for() -> Value {
     let mut rig = Rig::new();
     let store = rig.state.store().clone();
@@ -1257,6 +1312,7 @@ async fn connections_app_samples() {
         ),
         ("overview-two-addresses.json", capture_two_addresses().await),
         ("overview-enabled-for.json", capture_enabled_for().await),
+        ("overview-github-app.json", capture_github_app().await),
         (
             "overview-github-purposes.json",
             capture_github_purposes().await,

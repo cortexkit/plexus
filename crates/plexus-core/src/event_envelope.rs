@@ -364,6 +364,16 @@ pub(crate) fn rebind_author(
     canonical_text(&body).map(Some)
 }
 
+/// The envelope with the note that changes before this one may never have been
+/// reported. `None` for text that isn't an envelope.
+pub(crate) fn with_missing_changes(body_v2: &str) -> Result<Option<String>, EventKeyError> {
+    let Ok(mut body @ Value::Object(_)) = serde_json::from_str::<Value>(body_v2) else {
+        return Ok(None);
+    };
+    body["earlier_changes_may_be_missing"] = json!(true);
+    canonical_text(&body).map(Some)
+}
+
 fn canonical_text(body: &Value) -> Result<String, EventKeyError> {
     crate::jcs::canonicalize_exact_integers(body)
         .map(|bytes| String::from_utf8(bytes).expect("JCS is UTF-8"))

@@ -161,7 +161,13 @@ fn envelope(event: GithubEventKind) -> Object {
             ("actor_logins", actor_logins),
             ("actor_unknown", actor_unknown),
         ])
-        .allow([("observed_at", observed_at())]);
+        .allow([
+            ("observed_at", observed_at()),
+            (
+                "earlier_changes_may_be_missing",
+                json!({"type": "boolean", "const": true, "description": "Changes in this repository before this one may never have been reported, because CortexKit's server no longer had them. Read the repository if they matter. Absent otherwise."}),
+            ),
+        ]);
     match event {
         Issue => conversation(body, "Issue"),
         PullRequest => conversation(body, "Pull request").require([

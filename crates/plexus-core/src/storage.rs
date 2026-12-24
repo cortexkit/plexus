@@ -333,6 +333,9 @@ pub mod own_tools;
 #[path = "store/github_key_auto.rs"]
 pub mod github_key_auto;
 
+#[path = "store/github_app.rs"]
+pub mod github_app;
+
 #[path = "store/github/mod.rs"]
 pub mod github_store;
 

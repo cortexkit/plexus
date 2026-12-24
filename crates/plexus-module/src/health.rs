@@ -82,6 +82,8 @@ pub struct HealthState {
     pub(crate) agent_policy_wake: tokio::sync::Notify,
     pub(crate) agent_policy_wakes: Arc<crate::agent_policy::Wakes>,
     pub(crate) store_metrics: std::sync::Mutex<serde_json::Value>,
+    /// What CortexKit's GitHub app does here, read with `store_metrics`.
+    pub(crate) github_app: std::sync::Mutex<crate::watching_health::AppHealth>,
     pub(crate) outbox_health: std::sync::Mutex<CachedOutboxHealth>,
     /// The store facts behind the `webSearch` metric, read with
     /// `store_metrics`; `None` until read, or after a failed read.
@@ -339,6 +341,7 @@ impl HealthState {
             agent_policy_wake: tokio::sync::Notify::new(),
             agent_policy_wakes: Arc::default(),
             store_metrics: std::sync::Mutex::new(serde_json::json!({})),
+            github_app: Default::default(),
             outbox_health: std::sync::Mutex::new(CachedOutboxHealth::default()),
             web_search: std::sync::Mutex::new(None),
             publish_error: std::sync::Mutex::new(None),
@@ -805,7 +808,7 @@ impl HealthState {
         let outbox_drain_stopped = self.outbox_drain_stopped.load(Ordering::Relaxed);
         let outbox_unpublishable = self.outbox_unpublishable.load(Ordering::Relaxed);
         let poll_accounting = plexus_core::poller::poll_accounting_metrics();
-        let credential_repair = if self.poller_credential_repair {
+        let mut credential_repair = if self.poller_credential_repair {
             credential_repair_from_poll_accounting(&poll_accounting)
         } else {
             self.credential_repair_source
@@ -854,6 +857,18 @@ impl HealthState {
                      the bus log names each one"
             ));
         }
+        // While CortexKit's GitHub app brings notices, a GitHub key that ran out
+        // is said without degrading: Agents and Projects doesn't give the
+        // watching role to a degraded computer, and the app would go silent.
+        let app = self
+            .github_app
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let key_note = app.refused_key_note(&credential_repair);
+        if key_note.is_some() {
+            credential_repair.retain(|connection, _| !app.key.connections.contains(connection));
+        }
         if !credential_repair.is_empty() {
             // A watch on a connection whose credential needs repair delivers
             // nothing and is retried at most hourly until a person signs in
@@ -894,11 +909,13 @@ impl HealthState {
                 "GitHub hub event consumer has been unreachable for {seconds} s"
             ));
         }
-        let (status, detail) = if failures.is_empty() {
-            (HealthStatus::Ok, None)
+        let status = if failures.is_empty() {
+            HealthStatus::Ok
         } else {
-            (HealthStatus::Degraded, Some(failures.join("; ")))
+            HealthStatus::Degraded
         };
+        failures.extend(key_note);
+        let detail = (!failures.is_empty()).then(|| failures.join("; "));
         // Null only when no pass has polled anything. A pass whose polls all
         // fail fast finishes in under a millisecond and legitimately measures
         // zero, so keying the null on the VALUE would report a scheduler that is
