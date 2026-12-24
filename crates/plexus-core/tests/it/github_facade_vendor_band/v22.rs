@@ -125,18 +125,6 @@ impl Run {
         }
     }
 
-    /// Take every action but `create_issue` from the bot and its carrier, as
-    /// on a bot that was set up before the others existed.
-    pub(super) fn keep_only_issue_creation(&self) {
-        Connection::open(self._scratch.path())
-            .unwrap()
-            .execute(
-                "UPDATE grants SET action_selectors='[\"create_issue\"]'",
-                [],
-            )
-            .unwrap();
-    }
-
     pub(super) fn call(&self, request: &Value) -> Value {
         self.call_at(request, plexus_core::storage::now_ms())
     }

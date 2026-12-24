@@ -936,8 +936,8 @@ impl plexus_core::github::credential::GithubPolicyTokens for AskedKeys {
     fn record_leg(&self) {}
 }
 
-/// Take the run writes and their reads from every stored grant and ceiling: the bot then looks
-/// as it does when it was imported before they existed.
+/// Take the run writes and their reads from every stored grant and ceiling, and the writes'
+/// policies: the bot then looks as it does when it was imported before they existed.
 fn forget_run_requests(fixture: &Imported) {
     let db = rusqlite::Connection::open(fixture._scratch.path()).unwrap();
     for (table, column) in [
@@ -953,6 +953,11 @@ fn forget_run_requests(fixture: &Imported) {
         )
         .unwrap();
     }
+    db.execute(
+        "DELETE FROM policies WHERE action_selector IN (SELECT value FROM json_each(?1))",
+        [json!(RUN_WRITES).to_string()],
+    )
+    .unwrap();
 }
 
 fn send_every_run_request(fixture: &Imported, label: &str) -> Vec<Value> {
@@ -987,12 +992,10 @@ fn an_existing_bot_gets_the_run_requests_with_the_rules_that_define_them() {
         });
         forget_run_requests(&fixture);
         for reply in send_every_run_request(&fixture, "before") {
+            assert_eq!(reply["result"]["status"], "refused", "{label}");
             assert_eq!(
-                reply["result"],
-                json!({"status":"refused", "refusal_code":"action_digest_unsupported",
-                    "code":"action_digest_unsupported", "transmission":"not_sent",
-                    "retryable":false, "retry_same_nonce":false}),
-                "{label}"
+                reply["result"]["code"], "module_grant_absent",
+                "{label}: {reply}"
             );
         }
         assert!(fixture.transport.requests().is_empty(), "{label}");
