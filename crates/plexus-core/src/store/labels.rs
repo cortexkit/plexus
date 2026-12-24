@@ -102,6 +102,11 @@ const LABEL_GRANT_SELECT: &str = "SELECT g.grant_id,g.principal,g.grantee_princi
        AND c.connection_id NOT GLOB 'github-handle-*'
        AND NOT EXISTS (SELECT 1 FROM github_app_handle h
                        WHERE h.connection_principal=c.principal AND h.connection_id=c.connection_id))
+    + (SELECT count(*) FROM grants d JOIN connections c
+         ON c.principal=d.principal AND c.connection_id=d.connection_id
+        WHERE g.is_default_search=1 AND d.principal=g.principal
+          AND d.grantee_principal=g.grantee_principal
+          AND d.grant_id GLOB 'default-search:*' AND c.status='active')
     FROM label_grants g";
 
 fn map_label_grant(row: &rusqlite::Row<'_>) -> rusqlite::Result<LabelGrant> {

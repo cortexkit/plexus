@@ -1929,6 +1929,23 @@ BEGIN
 END;
 ",
     },
+    Migration {
+        version: 103,
+        statements: "
+-- The built-in search permission can't cover a provider whose search action has
+-- a name of its own, so its holders get a grant on that one connection. Those
+-- grants end with the permission, whatever deletes it: a person, the replay
+-- after a restored backup, or an older version of this program. A migration
+-- that rebuilds label_grants has to create this trigger again.
+CREATE TRIGGER default_search_permission_ended AFTER DELETE ON label_grants
+WHEN OLD.is_default_search = 1
+BEGIN
+    DELETE FROM grants
+    WHERE principal = OLD.principal AND grantee_principal = OLD.grantee_principal
+      AND grant_id GLOB 'default-search:*';
+END;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

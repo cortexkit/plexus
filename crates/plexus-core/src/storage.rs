@@ -216,6 +216,7 @@ mod default_grants;
 #[path = "store/default_search.rs"]
 mod default_search;
 pub(crate) use default_github::{BASAL, BOT_ACTIONS as DEFAULT_GITHUB_BOT_ACTIONS};
+pub(crate) use default_search::extends_default as extends_default_search;
 #[path = "store/grants.rs"]
 mod grants_store;
 #[path = "store/labels.rs"]
