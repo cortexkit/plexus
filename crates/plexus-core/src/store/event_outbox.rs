@@ -271,11 +271,14 @@ pub(super) fn insert_marker(
     let h = identity.headers;
     let envelope =
         (!crate::event_key::is_normalized_notice(identity.event_name)).then_some(envelope);
-    // Keep an eager v1 snapshot: retention can move visibility to an overlapping
-    // watch with different payload bytes, but published digests must stay valid.
+    // The text itself stays in the event's own row, which readers fall back to. A
+    // marker keeps its own copy only when it differs, or once that row goes (see
+    // `preserve_overlapping_markers`), because published digests must stay valid.
     conn.execute("INSERT INTO event_outbox
         (event_key, event_id, event_name, repo_id, change, repo, project, pr, branch, conclusion, created_at_ms, envelope_v2, digest_v2, body_v1, digest_v1, agent)
-         VALUES (?1, ?2, ?3, ?4, ?5, lower(?6), ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+         VALUES (?1, ?2, ?3, ?4, ?5, lower(?6), ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+            CASE WHEN EXISTS (SELECT 1 FROM trigger_events WHERE event_id=?2 AND payload=?14)
+                THEN NULL ELSE ?14 END, ?15, ?16)
         ON CONFLICT(event_key) DO NOTHING", rusqlite::params![identity.event_key, event_id,
         identity.event_name, identity.repo_id, identity.change, h.repo, h.project, h.pr, h.branch, h.conclusion, now,
         envelope, envelope.map(|body| crate::jcs::sha256_hex(body.as_bytes())),body_v1,crate::jcs::sha256_hex(body_v1.as_bytes()), agent])?;
@@ -341,7 +344,8 @@ pub(super) fn preserve_overlapping_markers(
 ) -> rusqlite::Result<()> {
     let mut statement = conn.prepare(&format!(
         "SELECT o.event_key,survivor.event_id,o.body_v1,o.digest_v1,
-        CASE WHEN typeof(original.payload)='text' THEN original.payload ELSE NULL END
+        CASE WHEN typeof(original.payload)='text' THEN original.payload ELSE NULL END,
+        (o.hub_omitted_bodies&1)!=0
         FROM event_outbox o LEFT JOIN trigger_events original ON original.event_id=o.event_id
         JOIN trigger_events survivor ON survivor.event_id=(
             SELECT e.event_id FROM trigger_events e
@@ -360,6 +364,7 @@ pub(super) fn preserve_overlapping_markers(
         Option<String>,
         Option<String>,
         Option<String>,
+        bool,
     );
     let rows: Vec<TransferRow> = statement
         .query_map(params, |row| {
@@ -369,18 +374,24 @@ pub(super) fn preserve_overlapping_markers(
                 row.get(2)?,
                 row.get(3)?,
                 row.get(4)?,
+                row.get(5)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     drop(statement);
-    for (key, event_id, body, digest, original) in rows {
-        let (body, digest) = if body.is_none() && digest.is_none() {
-            match original.filter(|body| !body.is_empty()) {
-                Some(body) => {
-                    let digest = crate::jcs::sha256_hex(body.as_bytes());
-                    (Some(body), Some(digest))
+    for (key, event_id, body, digest, original, omitted) in rows {
+        // A marker without a text of its own uses the original row's. The hub
+        // leaves out texts that are too long: their digest alone stays.
+        let (body, digest) = if body.is_none() && !omitted {
+            let original = original.filter(|body| !body.is_empty()).map(|body| {
+                let digest = crate::jcs::sha256_hex(body.as_bytes());
+                (body, digest)
+            });
+            match original {
+                Some((body, found)) if digest.as_ref().is_none_or(|kept| *kept == found) => {
+                    (Some(body), Some(found))
                 }
-                None => (None, Some(String::new())),
+                _ => (None, Some(String::new())),
             }
         } else {
             (body, digest)
@@ -2118,6 +2129,43 @@ mod tests {
         };
         assert_eq!(v2.envelope_v2, original.envelope_v2);
         assert_eq!(v2.digest_v2, original.digest_v2);
+    }
+
+    /// The text of an event stands once in the store. The marker takes it over
+    /// when its row goes, so the published digest stays that of the text.
+    #[test]
+    fn an_events_text_is_kept_once_and_survives_the_watch_that_brought_it() {
+        let store = store();
+        for id in ["a", "b"] {
+            subscription(&store, id, "ordered_timestamp");
+            commit(
+                &store,
+                id,
+                &[input(&json!({"number":7,"title":id}), KEY, &headers("p"))],
+            );
+        }
+        let own_copy = || -> Option<String> {
+            store
+                .inner
+                .with_read(|conn| {
+                    conn.query_row(
+                        "SELECT body_v1 FROM event_outbox WHERE event_key=?1",
+                        [KEY],
+                        |row| row.get(0),
+                    )
+                })
+                .unwrap()
+        };
+        let stored = store.canonical_event_by_key(KEY).unwrap().unwrap();
+        let text = stored.body.clone();
+        assert!(text.contains(r#""title":"a""#), "{text}");
+        assert_eq!(own_copy(), None);
+
+        store.unsubscribe("direct", "a").unwrap();
+        assert_eq!(own_copy(), Some(text));
+        let kept = store.canonical_event_by_key(KEY).unwrap().unwrap();
+        assert_eq!((kept.body, kept.digest), (stored.body, stored.digest));
+        assert_ne!(kept.event_id, stored.event_id, "the other watch's row now");
     }
 
     // File-backed like production, including for the ignored measurement.
