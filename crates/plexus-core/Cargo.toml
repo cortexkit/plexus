@@ -21,7 +21,6 @@ test = true
 [dependencies]
 cortexkit-role-agent-data = "0.5.1"
 cortexkit-role-llm-runner = "=0.7.0"
-cortexkit-log = { workspace = true }
 cortexkit-role-budget = { workspace = true }
 cortexkit-project-identity = "=0.1.7"
 cortexkit-agent-identity = "=0.1.3"
@@ -62,6 +61,7 @@ plexus-probe = { path = "../plexus-probe" }
 cortexkit-lease = "=0.1.14"
 
 [dev-dependencies]
+cortexkit-log = { workspace = true }
 subc-jsonc = { workspace = true }
 jsonschema = { version = "0.60.0", default-features = false }
 plexus-core = { path = ".", features = ["test-support"] }
