@@ -17,7 +17,9 @@ mod store;
 const MANIFEST: &str = include_str!("../doctor-manifest.json");
 const CATALOG_UNREADABLE: &str = "Service Connections won't start because it can't read some catalog files. Run ck-plexus --check-catalog on the folder shown, or restore Service Connections from Backup & Restore in Alfonso Desktop.";
 const JOURNAL_UNREADABLE: &str = "A record of removed permissions is damaged, so Service Connections won't start. Restore Service Connections from Backup & Restore in Alfonso Desktop.";
-const STORE_IN_USE: &str = "Service Connections' store is in use, so this check skipped it.";
+// A running program and a crash both leave SQLite's extra files behind, and
+// nothing here can tell which it was. Say both, with the way out.
+const STORE_IN_USE: &str = "Service Connections' store is in use, or a crash or power cut left it open, so this check skipped it. If Service Connections won't start, restore it from Backup & Restore in Alfonso Desktop.";
 const STORE_NEWER_THAN_PROGRAM: &str = "Service Connections' store was upgraded by a newer build. This build still runs on it but may ignore what the newer build added. Run `ck upgrade` to install the newest release.";
 const STORE_CORRUPT: &str = "Service Connections' store failed its integrity check. Restore Service Connections from Backup & Restore in Alfonso Desktop.";
 
