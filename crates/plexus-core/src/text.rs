@@ -101,20 +101,32 @@ pub fn bounded_label(text: &str, max_chars: usize) -> Option<String> {
 /// direction, can make a person approve something else than they read. Line
 /// breaks and tabs stay. So does one variation selector after a visible
 /// character, as in many emoji: it only picks how that character is drawn.
+/// A joiner stays where writing needs it: between the parts of one emoji, and
+/// between two letters of Arabic script (Persian, Urdu) or an Indic script,
+/// whose shapes it changes.
 pub(crate) fn show_unseen(text: &str) -> String {
     use std::fmt::Write;
     let mut shown = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     let mut can_be_varied = false;
+    // The last character that is drawn, for a joiner after it.
+    let mut before = None;
     while let Some(ch) = chars.next() {
         let selector = is_variation_selector(ch);
+        let joiner = matches!(ch, '\u{200c}' | '\u{200d}');
         let seen = match ch {
             '\n' | '\t' => true,
             '\r' => chars.peek() == Some(&'\n'),
             _ if selector => can_be_varied,
+            _ if joiner => before
+                .zip(chars.peek())
+                .is_some_and(|(before, after)| joins(ch, before, *after)),
             _ => !is_hidden(ch) && subc_protocol::manifest::is_display_safe_char(ch),
         };
-        can_be_varied = seen && !selector && !ch.is_whitespace();
+        can_be_varied = seen && !selector && !joiner && !ch.is_whitespace();
+        if !(seen && selector) {
+            before = (seen && !joiner).then_some(ch);
+        }
         if seen {
             shown.push(ch);
         } else if u32::from(ch) > 0xffff {
@@ -124,6 +136,24 @@ pub(crate) fn show_unseen(text: &str) -> String {
         }
     }
     shown
+}
+
+/// Whether writing puts `joiner` between these two characters, so that it
+/// changes what a reader sees.
+fn joins(joiner: char, before: char, after: char) -> bool {
+    let emoji = |ch| {
+        matches!(ch, '\u{2190}'..='\u{21ff}' | '\u{2600}'..='\u{27bf}'
+            | '\u{2b00}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
+    };
+    let arabic = |ch| {
+        matches!(ch, '\u{0620}'..='\u{064a}' | '\u{0671}'..='\u{06d3}'
+            | '\u{0750}'..='\u{077f}' | '\u{08a0}'..='\u{08c7}')
+    };
+    // From Devanagari to Sinhala. A joiner there follows a vowel killer.
+    let indic = |ch| matches!(ch, '\u{0900}'..='\u{0dff}');
+    (joiner == '\u{200d}' && emoji(before) && emoji(after))
+        || (joiner == '\u{200c}' && arabic(before) && arabic(after))
+        || (indic(before) && indic(after))
 }
 
 pub(crate) fn shorten_label(text: &str, max_chars: usize) -> String {
@@ -162,10 +192,25 @@ mod tests {
             // A run of selectors can carry data. One after a visible character
             // can't.
             ("❤\u{fe0f}\u{fe0f} \u{fe0f}", "❤\u{fe0f}\\ufe0f \\ufe0f"),
+            // A joiner where nothing joins, or a second one, can carry data too.
+            ("a\u{200d}b", "a\\u200db"),
+            ("👩\u{200d}\u{200d}💻\u{200d}", "👩\\u200d\\u200d💻\\u200d"),
+            ("👩\u{200c}💻", "👩\\u200c💻"),
+            (
+                "می\u{200c}\u{200c}روم \u{200c}",
+                "می\\u200c\\u200cروم \\u200c",
+            ),
         ] {
             assert_eq!(show_unseen(text), shown);
         }
-        for text in ["", "Zoë ❤\u{fe0f} 日本 שלום", "one\ntwo\r\n\tthree"] {
+        for text in [
+            "",
+            "Zoë ❤\u{fe0f} 日本 שלום",
+            "one\ntwo\r\n\tthree",
+            "👩\u{200d}💻 🏳\u{fe0f}\u{200d}🌈 👩🏽\u{200d}❤\u{fe0f}\u{200d}👨 🏃\u{200d}♀\u{fe0f}",
+            "می\u{200c}روم",
+            "क्\u{200d}ष क्\u{200c}ष",
+        ] {
             assert_eq!(show_unseen(text), text);
         }
     }

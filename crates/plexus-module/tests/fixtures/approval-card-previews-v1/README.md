@@ -28,9 +28,15 @@ What a reader can rely on:
   codes, such as \u202e.` and a blank line; in a cut text that comes after the cut
   line. The arguments that are sent stay as they are, and `args_digest` covers
   those.
+- These invisible characters stay as they are, because writing needs them: one
+  variation selector after a visible character (`❤️`), `U+200D` between two parts
+  of one emoji (`👩‍💻`), `U+200C` between two letters of Arabic script (Persian
+  `می‌روم`), and both between two letters of an Indic script.
 - `complete: true` means that the text holds everything the call sends. It is
   missing from `cut.json` and `withheld-word.json`.
 - The prompt says "with the arguments shown" unless the text is cut.
+- When a part is `[withheld]`, the prompt adds "Something that looks like a
+  password or key is hidden here, but will be sent."
 - No option carries `once`.
 
 Regenerate the files and `SHA256SUMS` with:

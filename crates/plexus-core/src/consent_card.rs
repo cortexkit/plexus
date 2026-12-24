@@ -184,10 +184,15 @@ fn local_request_body(
     } else {
         " with the arguments shown?"
     };
+    let hidden = if parked.preview.withheld {
+        " Something that looks like a password or key is hidden here, but will be sent."
+    } else {
+        ""
+    };
     let mut body = request_body(
         parked,
         &format!(
-            "Allow {} to run once on {}{arguments} {consequence}",
+            "Allow {} to run once on {}{arguments}{hidden} {consequence}",
             parked.action_label, parked.service_label
         ),
         options,
@@ -1102,6 +1107,15 @@ mod tests {
         let temporary = consent_request_body(&card);
         assert!(temporary.get("preview").is_none());
         assert_eq!(temporary["transient_preview"], ordinary["preview"]);
+    }
+
+    #[test]
+    fn a_card_that_hides_a_credential_says_that_it_will_be_sent() {
+        let args = json!({"body": "rotate ckh_0123456789abcdef"});
+        assert_eq!(
+            body(&args, "write")["prompt"],
+            "Allow Send message to run once on Slack with the arguments shown? Something that looks like a password or key is hidden here, but will be sent. It changes data in Slack."
+        );
     }
 
     #[test]

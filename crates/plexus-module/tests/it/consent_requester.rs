@@ -1296,7 +1296,7 @@ async fn approval_card_previews_are_recorded_for_the_apps() {
         ("withheld-word.json", withheld.as_str(), false),
         (
             "unseen-characters.json",
-            "Pay \u{202e}001\u{202c} to\u{200b} Ada ❤\u{fe0f}",
+            "Pay \u{202e}001\u{202c} to\u{200b} Ada ❤\u{fe0f} 👩\u{200d}💻 می\u{200c}روم",
             true,
         ),
     ]
