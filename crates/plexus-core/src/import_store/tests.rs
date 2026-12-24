@@ -764,6 +764,40 @@ fn github_key_records_survive_store_cutover() {
     );
 }
 
+/// The events of CortexKit's GitHub app have neither a connection nor a
+/// subscription row, and must not stop the import.
+#[test]
+fn github_app_watches_and_their_events_survive_store_cutover() {
+    let f = Fixture::new();
+    let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
+    source.migrate("plexus", MIGRATIONS).unwrap();
+    source
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(
+                "INSERT INTO github_app_repositories VALUES (7,'org/repo',42);
+                 INSERT INTO github_app_state VALUES (1,5,NULL,NULL);
+                 INSERT INTO github_app_watches VALUES (7,'org/repo','project','github-app:7',6,8);
+                 INSERT INTO trigger_events (event_id,principal,connection_id,subscription_id,
+                    vendor_event_id,payload_hash,payload,kind,observed_at_ms,created_at_ms)
+                 VALUES ('app-event','direct','github-app','github-app:7','delivery','hash','{}',
+                    'event',1,1);",
+            )
+        })
+        .unwrap();
+    drop(source);
+    f.import();
+    let new = f.destination();
+    assert_eq!(
+        scalar::<String>(
+            &new,
+            "SELECT r.full_name || s.read_at_ms || w.project_id || w.gap_since_ms || e.connection_id
+             FROM github_app_repositories r, github_app_state s, github_app_watches w
+             JOIN trigger_events e ON e.subscription_id=w.subscription_id"
+        ),
+        "org/repo5project8github-app"
+    );
+}
+
 #[test]
 fn github_bot_package_decision_survives_store_cutover() {
     let f = Fixture::new();
