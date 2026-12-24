@@ -377,9 +377,14 @@ fn observe(
         "UPDATE catalog_actions SET tool_label=?4, tool_label_source=?5, tool_tags_json=?6,
             tool_annotations_json=?7, tool_annotations_hash=?8, tool_description=?9,
             tool_pinned_schema_hash=?10, tool_pinned_annotations_hash=?11, tool_read_ask_first=?12,
-            tool_output_schema_json=?13,
+            tool_output_schema_json=?13, last_seen_at_ms=?14,
             generation=generation + (tool_label IS NOT ?4 OR tool_annotations_hash IS NOT ?8)
-         WHERE principal=?1 AND connection_id=?2 AND name=?3",
+         WHERE principal=?1 AND connection_id=?2 AND name=?3
+           AND (tool_label IS NOT ?4 OR tool_label_source IS NOT ?5 OR tool_tags_json IS NOT ?6
+             OR tool_annotations_json IS NOT ?7 OR tool_annotations_hash IS NOT ?8
+             OR tool_description IS NOT ?9 OR tool_pinned_schema_hash IS NOT ?10
+             OR tool_pinned_annotations_hash IS NOT ?11 OR tool_read_ask_first IS NOT ?12
+             OR tool_output_schema_json IS NOT ?13)",
         rusqlite::params![
             action.principal,
             action.connection_id,
@@ -397,9 +402,12 @@ fn observe(
             pins.0,
             pins.1,
             observation.read_ask_first,
-            observation.output_schema.as_ref().map(encode).transpose()?
+            observation.output_schema.as_ref().map(encode).transpose()?,
+            now
         ],
     )?;
+    // From here on also for a tool whose row didn't change: a call can have been
+    // reserved, or a watch resumed, since the tool was held or switched off.
     let off = choice.is_some_and(|(off, _)| off);
     if off || replaced || action.status == "quarantined" {
         invalidate(conn, &action.principal, &action.connection_id, &action.name)?;
@@ -542,7 +550,8 @@ impl PlexusStore {
                 conn.execute(
                     "UPDATE connections SET status='degraded', health_state=?3,
                         generation=generation+1, updated_at_ms=?4
-                     WHERE principal=?1 AND connection_id=?2",
+                     WHERE principal=?1 AND connection_id=?2
+                       AND (status IS NOT 'degraded' OR health_state IS NOT ?3)",
                     (
                         principal,
                         connection,
@@ -560,6 +569,7 @@ impl PlexusStore {
             } else {
                 None
             };
+            let listing = complete_listing_on_conn(conn, principal, connection, now)?;
             // Withdraw standing permissions last: each one is journaled
             // outside the database, so nothing after it should be able to
             // fail and leave the journal ahead of the store.
@@ -570,13 +580,14 @@ impl PlexusStore {
                 )?;
                 self.withdraw_allows_for_changed_tool(conn, principal, connection, name)?;
             }
-            Ok(Some(change))
+            Ok(Some((change, listing)))
         })?;
-        let Some(change) = accepted else {
+        let Some((change, listing)) = accepted else {
             return Err(StoreError::Backend(
                 "server tool observation refused: address changed or observation was empty".into(),
             ));
         };
+        self.remember_listing(principal, connection, listing);
         if let Some(change) = change {
             tracing::info!(
                 target: "catalog",
