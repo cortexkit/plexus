@@ -3,6 +3,6 @@
   "name": "sanity",
   "displayName": "Sanity",
   "description": "Find and update content in Sanity.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "license": "MIT"
 }

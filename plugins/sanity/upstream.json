@@ -3,7 +3,7 @@
   "repository": "https://github.com/sanity-io/agent-toolkit.git",
   "subdirectory": ".",
   "manifest": "agent-plugins",
-  "commit": "28fe93318e5017f51b8e867afd8236745be93db5",
+  "commit": "b27e02525af3b5cefaf7e1ab951b51950e485a33",
   "ref": "main",
   "license": "MIT",
   "skills": [
