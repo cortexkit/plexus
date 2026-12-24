@@ -57,6 +57,13 @@ pub(crate) fn safe_log_layer(
     // one-line WARN still reports each real outage.
     let crates = cortexkit_log::Crates::new()
         .own(OWN_CRATE_NAMES.iter().copied())
+        // cortexkit-tls reports the first accepted computer-list certificate at
+        // INFO and a failed list read at WARN. As a dependency its INFO line would
+        // be capped at WARN, so let it use the module's own level. Its target is
+        // `cortexkit_tls::computer_list` (contains `::`), which maps to the bare
+        // `plexus` logger. Kept out of `OWN_CRATE_NAMES`, which bus tests pin to
+        // this workspace's shipped crate targets.
+        .own(["cortexkit_tls"])
         .ceiling("tungstenite", cortexkit_log::LevelFilter::OFF)
         .ceiling("tokio_tungstenite", cortexkit_log::LevelFilter::OFF)
         .ceiling("async_nats", cortexkit_log::LevelFilter::WARN)
