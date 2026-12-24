@@ -249,7 +249,7 @@
       },
       "type": "Error"
     },
-    "stage": "watch"
+    "stage": "limit"
   },
   "fed_sim": {
     "bind": {

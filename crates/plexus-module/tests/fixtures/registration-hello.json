@@ -2365,6 +2365,15 @@
             "audience": [
               "phone"
             ],
+            "description": "Says only that something on that page has changed, not what.",
+            "name": "connections.watch",
+            "surface": "management",
+            "title": "Keep the page of connected services up to date"
+          },
+          {
+            "audience": [
+              "phone"
+            ],
             "description": "The email account behind each connected mail service.",
             "name": "connections.email_senders",
             "surface": "management",

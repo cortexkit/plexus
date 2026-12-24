@@ -591,7 +591,8 @@ pub fn build_with_launch_nonce_source(
     .role_declarations(role_declarations(&plexus_core::web_search::routing::table_routes()))
     // Connected Devices uses the audience to forward calls, and shows title and
     // description on the page where a person chooses what a phone may do.
-    // Phones can list plugins and read the overview, policies and audit. When
+    // Phones can list plugins, read and watch the overview, and read policies
+    // and audit. When
     // the daemon verifies a production phone build, they can also grant plugin
     // access, change rules and policies, and review or change tools waiting for
     // approval. Paired desktops can list, grant and revoke plugin access on
@@ -662,6 +663,12 @@ fn phone_operations() -> Vec<serde_json::Value> {
             &["phone"],
             "See connected services",
             "Services, web search and bots, and whether they work. Keys and passwords are never shown.",
+        ),
+        (
+            connections_app::WATCH,
+            &["phone"],
+            "Keep the page of connected services up to date",
+            "Says only that something on that page has changed, not what.",
         ),
         (
             connections_app::EMAIL_SENDERS,
