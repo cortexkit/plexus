@@ -283,12 +283,9 @@ fn recorded_replies_about_new_permission_groups_are_read_as_the_vault_means_them
             "refused-grant-revocations-pending",
             "transient grant_revocations_pending",
         ),
-        ("refused-another-caller", "not answered: not_found"),
+        ("refused-another-caller", "permanent not_found"),
         ("refused-invalid-params", "not answered: invalid_params"),
-        (
-            "refused-not-found-in-policy-mode",
-            "not answered: not_found",
-        ),
+        ("refused-not-found-in-policy-mode", "permanent not_found"),
     ];
     assert_eq!(
         found
