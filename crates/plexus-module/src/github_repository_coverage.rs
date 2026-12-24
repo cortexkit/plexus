@@ -89,7 +89,8 @@ fn coverage(
         Some(agent_projects(runtime, agent)?)
     };
     let watching = store.github_watching().map_err(failed)?;
-    let shown = shown_to(watching.projects(&repository), own_bot, projects.as_ref());
+    let shown_to_them = |watches: &[Option<String>]| shown_to(watches, own_bot, projects.as_ref());
+    let shown = shown_to_them(&watching.projects(&repository));
     let mut several_projects = false;
     if let Some(projects) = &projects {
         match claim(runtime, projects, &repository) {
@@ -104,7 +105,13 @@ fn coverage(
         }
     }
     let elsewhere = runtime.watch_github.held_elsewhere();
-    let verdict = watched(&watching, &repository, several_projects, shown, elsewhere);
+    let verdict = watched(
+        &watching,
+        &repository,
+        several_projects,
+        shown_to_them,
+        elsewhere,
+    );
     Ok(match verdict {
         Ok(()) => json!({"result": {"covered": true}}),
         Err(reason) => not_covered(reason.code()),
@@ -115,18 +122,20 @@ fn not_covered(reason: &str) -> Value {
     json!({"result": {"covered": false, "reason": reason}})
 }
 
-/// Whether notices for the repository reach the Fonsos in question. `shown`
-/// says that `events_get` shows them the events of one of its active watches.
+/// Whether notices for the repository reach the Fonsos in question. `shown_to_them`
+/// says whether `events_get` shows them the events of one of these watches.
 fn watched(
     watching: &GithubWatching,
     repository: &str,
     several_projects: bool,
-    shown: bool,
+    shown_to_them: impl Fn(&[Option<String>]) -> bool,
     watched_elsewhere: bool,
 ) -> Result<(), Unwatched> {
-    watching.check(repository, several_projects, watched_elsewhere)?;
+    let working = watching.check(repository, several_projects, watched_elsewhere)?;
     // A watch that isn't shown to them still has another project's label.
-    shown.then_some(()).ok_or(Unwatched::NotYet)
+    shown_to_them(&working)
+        .then_some(())
+        .ok_or(Unwatched::NotYet)
 }
 
 /// The most repositories in one `github.coverage` call.
@@ -203,21 +212,20 @@ fn app_verdict(
 ) -> Result<(), Reason> {
     let watches = watching.projects(repository);
     let several = claimants.is_some_and(|projects| projects.len() > 1);
-    let shown = match claimants {
-        Some(projects) if !projects.is_empty() => shown_to(watches, false, Some(projects)),
+    let projects = match claimants {
+        Some(projects) if !projects.is_empty() => projects.clone(),
         // `events_get` goes by the watch's project, which follows the registry
         // an hour later. So the Fonsos of that project still hear of it.
-        _ => {
-            let labels = watches.iter().flatten().cloned().collect();
-            shown_to(watches, false, Some(&labels))
-        }
+        _ => watches.iter().flatten().cloned().collect(),
     };
+    let shown_to_them = |watches: &[Option<String>]| shown_to(watches, false, Some(&projects));
+    let shown = shown_to_them(&watches);
     match claimants {
         None if !shown => return Err(Reason::Unknown),
         Some(projects) if projects.is_empty() && !shown => return Err(Reason::NoProject),
         _ => {}
     }
-    watched(watching, repository, several, shown, elsewhere).map_err(Reason::Unwatched)
+    watched(watching, repository, several, shown_to_them, elsewhere).map_err(Reason::Unwatched)
 }
 
 /// Whose the repository is, as the registry lists it now, or `None` when it

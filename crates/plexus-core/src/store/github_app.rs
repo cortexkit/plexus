@@ -12,6 +12,7 @@
 use super::repository_ownership_store::ownership_audit;
 use super::*;
 use crate::github_watch::OWNER;
+use std::collections::BTreeMap;
 
 /// Stands where an event names its connection.
 pub const CONNECTION: &str = "github-app";
@@ -174,21 +175,71 @@ fn list_state(conn: &Connection) -> rusqlite::Result<AppListState> {
     })
 }
 
-/// The overview's member, or `None` without a sign-in for the relay. After a
-/// start the vault needs some seconds to answer. A list that is still here
-/// says that there was a sign-in, because it goes together with it.
+/// The sign-in for the relay, as far as it is known. After a start the vault
+/// needs some seconds to answer. A list that is still here says that there was
+/// a sign-in, because it goes together with it.
+fn known_sign_in(sign_in: Option<AppSignIn>, state: &AppListState) -> Option<AppSignIn> {
+    sign_in.or(state.read_at_ms.map(|_| AppSignIn::Connected))
+}
+
+/// The overview's member, or `None` without a sign-in for the relay.
 pub(super) fn overview(
     conn: &Connection,
     sign_in: Option<AppSignIn>,
 ) -> rusqlite::Result<Option<AppOverview>> {
     let state = list_state(conn)?;
-    let sign_in = sign_in.or(state.read_at_ms.map(|_| AppSignIn::Connected));
-    Ok(sign_in.map(|sign_in| AppOverview {
+    Ok(known_sign_in(sign_in, &state).map(|sign_in| AppOverview {
         status: sign_in.as_str(),
         counts: state.read_at_ms.map(|_| AppCounts {
             repositories: state.repositories,
             watched: state.watched,
         }),
+    }))
+}
+
+/// Which repositories the app brings notices from on this computer.
+#[derive(Debug, Default)]
+pub(super) struct AppReach {
+    /// The list was read, so a repository that isn't in it wasn't chosen.
+    list_read: bool,
+    /// Every repository of the list as a lowercase `owner/name`, with the
+    /// project of the watch that rests on it.
+    listed: BTreeMap<String, Option<String>>,
+}
+
+impl AppReach {
+    /// Whether the person chose the repository for the app. Until the list was
+    /// read for the first time it counts as chosen: it is a matter of seconds.
+    pub(super) fn chosen(&self, repository: &str) -> bool {
+        !self.list_read || self.listed.contains_key(repository)
+    }
+
+    /// The project of the repository's watch.
+    pub(super) fn project(&self, repository: &str) -> Option<&str> {
+        self.listed.get(repository)?.as_deref()
+    }
+}
+
+/// What the app reaches, or `None` while it brings nothing: the person never
+/// connected it, or has to connect it again.
+pub(super) fn reach(
+    conn: &Connection,
+    sign_in: Option<AppSignIn>,
+) -> rusqlite::Result<Option<AppReach>> {
+    let state = list_state(conn)?;
+    if known_sign_in(sign_in, &state) != Some(AppSignIn::Connected) {
+        return Ok(None);
+    }
+    let listed = conn
+        .prepare(
+            "SELECT lower(r.full_name),w.project_id FROM github_app_repositories r
+             LEFT JOIN github_app_watches w USING(repo_id)",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(AppReach {
+        list_read: state.read_at_ms.is_some(),
+        listed,
     }))
 }
 

@@ -153,6 +153,26 @@ impl Fixture {
         );
     }
 
+    /// CortexKit's GitHub app is connected and may see these repositories. Those
+    /// with a project have a watch.
+    fn connect_app(&self, repositories: &[(&str, Option<&str>)]) {
+        self.run(
+            "DELETE FROM github_app_repositories; DELETE FROM github_app_watches;
+             INSERT OR REPLACE INTO github_app_state(id,read_at_ms) VALUES (1,1)",
+        );
+        for (id, (name, project)) in repositories.iter().enumerate() {
+            self.run(&format!(
+                "INSERT INTO github_app_repositories VALUES ({id},'{name}',1)"
+            ));
+            if let Some(project) = project {
+                self.run(&format!(
+                    "INSERT INTO github_app_watches
+                         VALUES ({id},'{name}','{project}','github-app:{id}',1,NULL)"
+                ));
+            }
+        }
+    }
+
     /// Another computer holds `watch.github`; this one has no GitHub key.
     fn watch_elsewhere(&mut self) {
         struct Elsewhere;
@@ -340,6 +360,89 @@ async fn each_reason_is_named_before_the_later_ones() {
     assert_eq!(f.ask("ada", ALPHA).await, not_covered("not_watched_yet"));
     f.run("UPDATE trigger_subscriptions SET status='retired'");
     assert_eq!(f.ask("ada", ALPHA).await, not_covered("not_watched_yet"));
+}
+
+/// The app needs no key, and it can bring what the key can't read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_github_app_brings_is_covered() {
+    use plexus_core::storage::github_app::AppSignIn;
+    let (beta, gamma) = ("example-org/beta", "example-org/gamma");
+    let f = Fixture::new();
+    f.claim("project-1", "example-org", "beta");
+    f.claim("project-1", "example-org", "gamma");
+    // The spelling of the app's list doesn't matter.
+    f.connect_app(&[("Example-Org/Alpha", Some("project-1")), (gamma, None)]);
+    let both = async |repository: &str| {
+        let told = f.ask("ada", repository).await;
+        assert_eq!(
+            verdict(&told["result"]),
+            verdict(&f.row(repository).await),
+            "{told}"
+        );
+        told
+    };
+
+    // Without a key, or with one that needs a new sign-in, the app is all there is.
+    for change in [
+        "UPDATE connections SET status='auth_required'",
+        "DELETE FROM connections",
+    ] {
+        f.run(change);
+        assert_eq!(both(ALPHA).await, covered());
+        assert_eq!(both(beta).await, not_covered("repository_not_chosen"));
+        assert_eq!(both(gamma).await, not_covered("not_watched_yet"));
+    }
+    // The key's watch still has the project from before. Nobody polls it, so
+    // it promises nothing to that project.
+    f.watch_under(Some("project-2"));
+    f.folders(|folders| folders.remotes.retain(|(_, _, name)| name != "Alpha"));
+    f.claim("project-2", "example-org", "alpha");
+    assert_eq!(f.ask("lin", ALPHA).await, not_covered("not_watched_yet"));
+
+    f.state
+        .store()
+        .set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
+    for repository in [ALPHA, beta, gamma] {
+        assert_eq!(
+            verdict(&f.row(repository).await),
+            (Some(false), Some("no_github_sign_in".into()))
+        );
+    }
+
+    // With a key that works, the key could read what wasn't chosen for the app.
+    let f = Fixture::new();
+    f.claim("project-1", "example-org", "beta");
+    f.connect_app(&[]);
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+    assert_eq!(f.ask("ada", beta).await, not_covered("not_watched_yet"));
+    f.refuse();
+    assert_eq!(
+        f.ask("ada", ALPHA).await,
+        not_covered("repository_not_readable")
+    );
+    f.connect_app(&[(ALPHA, None)]);
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("not_watched_yet"));
+    f.connect_app(&[(ALPHA, Some("project-1"))]);
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+}
+
+/// Every computer reads the app's list by itself. So one that leaves watching
+/// GitHub to another computer still knows what wasn't chosen, as long as nobody
+/// polls with a key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_that_does_not_watch_knows_what_the_app_brings() {
+    let beta = "example-org/beta";
+    let mut f = Fixture::new();
+    f.claim("project-1", "example-org", "beta");
+    f.connect_app(&[(ALPHA, Some("project-1"))]);
+    f.watch_elsewhere();
+    assert_eq!(f.ask("ada", beta).await, not_covered("not_watched_yet"));
+    f.run("UPDATE trigger_subscriptions SET status='retired'");
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+    assert_eq!(
+        f.ask("ada", beta).await,
+        not_covered("repository_not_chosen")
+    );
 }
 
 /// Another flow's watch of one item tells this Fonso nothing about the rest.
@@ -717,6 +820,10 @@ async fn app_samples_match_the_handlers_replies() {
     signed_out.run("UPDATE connections SET status='auth_required'");
     let refused = Fixture::new();
     refused.refuse();
+    let app_alone = Fixture::new();
+    app_alone.run("DELETE FROM connections");
+    app_alone.claim("project-1", "example-org", "beta");
+    app_alone.connect_app(&[(ALPHA, Some("project-1"))]);
     let unanswered = Fixture::new();
     unanswered.folders(|folders| folders.down = true);
     let many = [
@@ -753,6 +860,12 @@ async fn app_samples_match_the_handlers_replies() {
             &refused,
             &[ALPHA],
             &["repository_not_readable"],
+        ),
+        (
+            "repository-not-chosen.json",
+            &app_alone,
+            &[ALPHA, "example-org/beta"],
+            &["covered", "repository_not_chosen"],
         ),
         (
             "unknown.json",
@@ -795,6 +908,9 @@ async fn samples_match_the_handlers_replies() {
     signed_out.run("UPDATE connections SET status='auth_required'");
     let refused = Fixture::new();
     refused.refuse();
+    let app_alone = Fixture::new();
+    app_alone.run("DELETE FROM connections");
+    app_alone.connect_app(&[]);
     let contested = Fixture::new();
     contested.claim("project-2", "example-org", "alpha");
     let unanswered = Fixture::new();
@@ -837,6 +953,13 @@ async fn samples_match_the_handlers_replies() {
             Some("ada"),
             ALPHA,
             "agent_projects_unavailable",
+        ),
+        (
+            "repository-not-chosen",
+            &app_alone,
+            Some("ada"),
+            ALPHA,
+            "repository_not_chosen",
         ),
         (
             "repository-not-readable",
