@@ -502,8 +502,9 @@ fn what_is_still_to_be_said_names_the_present_grants() {
     assert_eq!(notice.grant_instance, instance("ada"));
 }
 
-/// Restoring an older database brings the request back, and the journal takes
-/// the grants away again.
+/// Restoring an older database brings the request and the grants back. The
+/// journal file beside the database, which lists every revoked grant, isn't
+/// restored with it, so opening the store takes these grants away again.
 #[test]
 fn a_restored_request_loses_the_fonsos_whose_grants_were_revoked_since() {
     let (scratch, store) = store("access-restored");

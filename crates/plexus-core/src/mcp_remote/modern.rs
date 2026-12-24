@@ -41,13 +41,18 @@ enum Era {
     Incompatible,
 }
 
+#[derive(Clone, Copy)]
+struct Learned {
+    era: Era,
+    at: Instant,
+}
+
 /// Keep the era separate from the idle-swept client and session. The connection
 /// ID matches the pool key, and the endpoint prevents a replaced config from
 /// reusing an era learned at a different server.
 #[derive(Default)]
 pub(super) struct EraCache {
-    /// Each era with the time it was learned.
-    entries: Mutex<HashMap<String, HashMap<String, (Era, Instant)>>>,
+    entries: Mutex<HashMap<String, HashMap<String, Learned>>>,
     next_probe_id: AtomicU64,
 }
 
@@ -87,11 +92,11 @@ impl McpRemoteTransport {
             .map_err(|_| before_call(poisoned_lock_error()))?
             .get(connection)
             .and_then(|endpoints| endpoints.get(&config.endpoint))
-            .filter(|(era, learned)| {
-                !matches!(era, Era::Incompatible)
-                    || state.clock.now().saturating_duration_since(*learned) < INCOMPATIBLE_FOR
+            .filter(|known| {
+                !matches!(known.era, Era::Incompatible)
+                    || state.clock.now().saturating_duration_since(known.at) < INCOMPATIBLE_FOR
             })
-            .map(|(era, _)| *era);
+            .map(|known| known.era);
         let era = match cached {
             Some(era) => era,
             None => self.probe_era(connection, state, config, credential)?,
@@ -261,7 +266,13 @@ impl McpRemoteTransport {
                 .map_err(|_| before_call(poisoned_lock_error()))?
                 .entry(connection.to_string())
                 .or_default()
-                .insert(config.endpoint.clone(), (era, state.clock.now()));
+                .insert(
+                    config.endpoint.clone(),
+                    Learned {
+                        era,
+                        at: state.clock.now(),
+                    },
+                );
             return error.map_or(Ok(era), |error| Err(before_call(error)));
         }
     }
