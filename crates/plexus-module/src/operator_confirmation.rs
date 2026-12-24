@@ -93,6 +93,7 @@ pub fn is_finished_sentence(message: &str) -> bool {
     [
         operator_prompt::SETUP_REQUIRED_REFUSAL,
         operator_prompt::ROOT_USER_REFUSAL,
+        operator_prompt::ACCOUNT_WITHOUT_PASSWORD_REFUSAL,
         operator_prompt::NO_PRESENCE_REFUSAL,
         operator_prompt::NOWHERE_TO_ASK_REFUSAL,
     ]

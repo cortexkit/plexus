@@ -639,7 +639,23 @@ async fn all_widening_ceremonies_refuse_without_confirmation() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_known_refusal_reason_becomes_the_sentence_of_the_core() {
-    use subc_control::operator_prompt::SETUP_REQUIRED_REFUSAL;
+    use subc_control::operator_prompt::{
+        refusal_sentence, ACCOUNT_WITHOUT_PASSWORD, ROOT_USER, SETUP_REQUIRED_REFUSAL,
+    };
+    for reason in [
+        "operator_prompt_setup_required",
+        ROOT_USER,
+        ACCOUNT_WITHOUT_PASSWORD,
+        "no_presence",
+    ] {
+        // Otherwise the terminal shows the refusal's code before the sentence.
+        assert!(
+            crate::operator_confirmation::is_finished_sentence(
+                refusal_sentence(reason).unwrap()
+            ),
+            "{reason}"
+        );
+    }
     let unavailable = "operator_confirmation_unavailable";
     for (daemon_code, detail, code, message) in [
         (
