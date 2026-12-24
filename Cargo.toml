@@ -5,7 +5,6 @@ members = [
     "crates/plexus-probe",
     "crates/plexus-module",
     "crates/plexus-conformance",
-    "third_party/cingulate-grant",
 ]
 
 # ck-plexus — the CortexKit connectors plane: a catalog-driven substrate for
@@ -49,9 +48,8 @@ cortexkit-store-types = "=0.2.4"
 # Decides what signed permissions for several computers allow here.
 cortexkit-fleet-guard = "=0.1.0"
 # Draws up what a person signs. The guard above reads it back with a version of its own; the
-# two exchange only bytes. The copy in third_party/ stands in until this version is published;
-# don't edit its sources.
-cingulate-grant = { path = "third_party/cingulate-grant", version = "=0.6.0" }
+# two exchange only bytes.
+cingulate-grant = "0.6"
 
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
