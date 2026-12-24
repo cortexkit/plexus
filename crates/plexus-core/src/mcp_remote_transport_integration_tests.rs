@@ -2128,3 +2128,58 @@ fn a_panic_mid_request_reports_outcome_unknown_and_keeps_the_connection() {
     );
     task.join().expect("server exits");
 }
+
+/// A server whose pages each come in time, or whose last page never comes, must
+/// not hold its reader past the limit for the whole list.
+#[test]
+fn a_tool_list_ends_at_its_own_limit() {
+    for silent_after in [usize::MAX, 4] {
+        let asked = Arc::new(AtomicU64::new(0));
+        let counted = Arc::clone(&asked);
+        let vendor =
+            crate::test_http::KeepAliveServer::start(Duration::from_secs(2), move |wire| {
+                let rpc: Value =
+                    serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+                let keep = |answer: String| answer.replace("Connection: close\r\n", "");
+                match rpc["method"].as_str().unwrap() {
+                    "server/discover" => keep(response(400, "", "")),
+                    "notifications/initialized" => keep(notification_response()),
+                    "initialize" => keep(response(
+                        200,
+                        &json!({"jsonrpc":"2.0","id":rpc["id"],"result":{}}).to_string(),
+                        "",
+                    )),
+                    _ => {
+                        let page = counted.fetch_add(1, Ordering::Relaxed) as usize;
+                        let silent = page >= silent_after;
+                        thread::sleep(Duration::from_millis(if silent { 1_500 } else { 50 }));
+                        let result = json!({"tools":[],"nextCursor":format!("page{page}")});
+                        keep(response(
+                            200,
+                            &json!({"jsonrpc":"2.0","id":rpc["id"],"result":result}).to_string(),
+                            "",
+                        ))
+                    }
+                }
+            });
+        let mut slow = config(format!("http://{}/mcp", vendor.address()));
+        slow.request_timeout = Duration::from_secs(30);
+        let transport =
+            McpRemoteTransport::new(slow.clone()).with_tool_list_limit(Duration::from_millis(600));
+        let started = Instant::now();
+        let listed = transport.discover(
+            &McpConnection {
+                connection_id: "slow".into(),
+                config: slow,
+            },
+            &ResolvedCredential::anonymous(),
+        );
+        assert_eq!(listed.unwrap_err(), McpRemoteError::Timeout);
+        assert!(
+            started.elapsed() < Duration::from_millis(1_400),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(asked.load(Ordering::Relaxed) >= 2, "pages were read");
+    }
+}

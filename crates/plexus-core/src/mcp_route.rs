@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use crate::mcp_payload::{
     collect_tool_pages, decode_tool_result, tools_call_params, ToolPage, ToolPagesError,
+    TOOL_LIST_LIMIT,
 };
 use crate::mcp_remote::{classify_json_rpc_error, json_rpc_error_response, DiscoveredAction};
 use crate::transport::{
@@ -333,7 +334,8 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
         let expect = self
             .expect_digest(connection_id)
             .map_err(|_| RouteDiscoveryError::Route(McpRouteError::NotSent))?;
-        collect_tool_pages(|params| {
+        let deadline = std::time::Instant::now() + TOOL_LIST_LIMIT;
+        collect_tool_pages(deadline, |params| {
             let mut request = adapter_request(server.clone(), "tools/list", params);
             if let Some(digest) = &expect {
                 request["expect_digest"] = json!(digest);
@@ -364,9 +366,10 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
             ToolPagesError::Fetch(error) => error,
             // The route plane reports every malformed or oversized catalog as
             // one transport failure; the remote transport distinguishes them.
-            ToolPagesError::TooLarge | ToolPagesError::Protocol | ToolPagesError::Action(_) => {
-                RouteDiscoveryError::Route(McpRouteError::Transport)
-            }
+            ToolPagesError::TooLarge
+            | ToolPagesError::Protocol
+            | ToolPagesError::Action(_)
+            | ToolPagesError::TimedOut => RouteDiscoveryError::Route(McpRouteError::Transport),
         })
     }
 
