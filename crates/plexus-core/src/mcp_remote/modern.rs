@@ -17,8 +17,12 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
     Mutex,
 };
+use std::time::{Duration, Instant};
 
 const VERSION: &str = "2026-07-28";
+/// How long a server counts as speaking no protocol we know. It may have
+/// answered so only while it was being updated, and nothing else asks again.
+const INCOMPATIBLE_FOR: Duration = Duration::from_secs(5 * 60);
 const HEADER_MISMATCH: i64 = -32020;
 const MISSING_CLIENT_CAPABILITY: i64 = -32021;
 const UNSUPPORTED_VERSION: i64 = -32022;
@@ -37,13 +41,36 @@ enum Era {
     Incompatible,
 }
 
+#[derive(Clone, Copy)]
+struct Learned {
+    era: Era,
+    at: Instant,
+}
+
 /// Keep the era separate from the idle-swept client and session. The connection
 /// ID matches the pool key, and the endpoint prevents a replaced config from
 /// reusing an era learned at a different server.
 #[derive(Default)]
 pub(super) struct EraCache {
-    entries: Mutex<HashMap<String, HashMap<String, Era>>>,
+    entries: Mutex<HashMap<String, HashMap<String, Learned>>>,
     next_probe_id: AtomicU64,
+}
+
+impl EraCache {
+    /// Ask this server again before the next request.
+    pub(super) fn forget(&self, connection: &str, endpoint: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            if let Some(endpoints) = entries.get_mut(connection) {
+                endpoints.remove(endpoint);
+            }
+        }
+    }
+
+    pub(super) fn forget_connection(&self, connection: &str) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.remove(connection);
+        }
+    }
 }
 
 impl McpRemoteTransport {
@@ -65,7 +92,11 @@ impl McpRemoteTransport {
             .map_err(|_| before_call(poisoned_lock_error()))?
             .get(connection)
             .and_then(|endpoints| endpoints.get(&config.endpoint))
-            .copied();
+            .filter(|known| {
+                !matches!(known.era, Era::Incompatible)
+                    || state.clock.now().saturating_duration_since(known.at) < INCOMPATIBLE_FOR
+            })
+            .map(|known| known.era);
         let era = match cached {
             Some(era) => era,
             None => self.probe_era(connection, state, config, credential)?,
@@ -215,7 +246,7 @@ impl McpRemoteTransport {
                 _ if discover_result(&reply) => {
                     (select_era(&reply.body["result"]["supportedVersions"]), None)
                 }
-                _ if legacy_http_status(&reply) || (200..300).contains(&reply.status) => {
+                _ if looks_legacy(&reply) => {
                     if retry {
                         (Era::Legacy(MCP_PROTOCOL_VERSION), None)
                     } else {
@@ -235,7 +266,13 @@ impl McpRemoteTransport {
                 .map_err(|_| before_call(poisoned_lock_error()))?
                 .entry(connection.to_string())
                 .or_default()
-                .insert(config.endpoint.clone(), era);
+                .insert(
+                    config.endpoint.clone(),
+                    Learned {
+                        era,
+                        at: state.clock.now(),
+                    },
+                );
             return error.map_or(Ok(era), |error| Err(before_call(error)));
         }
     }
@@ -293,11 +330,7 @@ impl McpRemoteTransport {
             // Versioning / Backward Compatibility: recheck a stale era with
             // only a discovery probe. The previous tool call may have acted;
             // never send it again based on the probe outcome.
-            if let Ok(mut entries) = self.eras.entries.lock() {
-                if let Some(endpoints) = entries.get_mut(connection) {
-                    endpoints.remove(&config.endpoint);
-                }
-            }
+            self.eras.forget(connection, &config.endpoint);
             reset_session(state);
             let _ = self.probe_era(connection, state, config, credential);
         }
@@ -395,6 +428,13 @@ fn error_code(reply: &HttpReply, id: &Value) -> Option<i64> {
 
 pub(super) fn reports_header_mismatch(body: &Value) -> bool {
     body.pointer("/error/code").and_then(Value::as_i64) == Some(HEADER_MISMATCH)
+}
+
+/// Whether a server that knows only the old protocol may answer a request of
+/// the new one like this. A server that is being restarted, or a proxy in
+/// front of it, may as well, so a refused `initialize` puts it in doubt again.
+pub(super) fn looks_legacy(reply: &HttpReply) -> bool {
+    legacy_http_status(reply) || (200..300).contains(&reply.status)
 }
 
 fn legacy_http_status(reply: &HttpReply) -> bool {

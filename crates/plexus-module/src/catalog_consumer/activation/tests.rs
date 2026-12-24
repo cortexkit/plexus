@@ -1014,6 +1014,46 @@ async fn api_key_never_binds_personal_server_keys_to_plugins() {
     );
 }
 
+/// The vault marks a record it can't decrypt as damaged, and a later version of
+/// the vault may have more states. The plugins can't use such a record now, but
+/// it says nothing about the others in the list.
+#[tokio::test]
+async fn an_unusable_record_doesnt_stop_the_binding_of_the_others() {
+    let id = "oauth:linear";
+    let others = || {
+        vec![
+            oauth("oauth:linear:broken", "corrupt"),
+            row("apikey", "apikey:other", "other", "paused_by_a_later_vault"),
+        ]
+    };
+    let (_scratch, state) = credential_fixture(AuthMode::Oauth).await;
+    let mut reconcile = vault::Reconcile::default();
+    let mut rows = others();
+    rows.push(oauth(id, "active"));
+    reconcile.reconcile(&state, Some(&vault(rows))).unwrap();
+    assert_binding(&state, "active", Some(id), Some(id));
+
+    // The bound record itself is damaged: signed out, but remembered.
+    let mut rows = others();
+    rows.push(oauth(id, "corrupt"));
+    rows.push(oauth("oauth:linear:work", "active"));
+    reconcile.reconcile(&state, Some(&vault(rows))).unwrap();
+    assert_binding(&state, "auth_required", None, Some(id));
+
+    // Without a state the list is incomplete, and nothing changes.
+    let complete = vault(vec![oauth(id, "active")]);
+    reconcile.reconcile(&state, Some(&complete)).unwrap();
+    for missing in [Value::Null, json!(1)] {
+        let mut row = oauth(id, "active");
+        row["state"] = missing;
+        let error = reconcile
+            .reconcile(&state, Some(&vault(vec![row])))
+            .unwrap_err();
+        assert!(error.contains("incomplete"), "{error}");
+        assert_binding(&state, "active", Some(id), Some(id));
+    }
+}
+
 #[tokio::test]
 async fn connector_list_without_category_read_authority_never_binds() {
     let (_scratch, state) = credential_fixture(AuthMode::Oauth).await;

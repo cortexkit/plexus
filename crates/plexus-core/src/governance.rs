@@ -853,6 +853,11 @@ pub enum Denial {
     EmailArgumentUnsupported {
         field: String,
     },
+    /// A recipient or subject that reads differently on the card than it is.
+    EmailArgumentMisleading {
+        field: &'static str,
+        problem: crate::email::MisleadingText,
+    },
     ActionUnavailable {
         code: String,
     },
@@ -958,7 +963,9 @@ impl Denial {
             Self::AccessPending { .. } => "access_pending",
             Self::ConsentRefused { code, .. } => code,
             Self::RecipientArgumentInvalid { .. } => "recipient_argument_invalid",
-            Self::EmailArgumentUnsupported { .. } => "email_argument_unsupported",
+            Self::EmailArgumentUnsupported { .. } | Self::EmailArgumentMisleading { .. } => {
+                "email_argument_unsupported"
+            }
             Self::ActionUnavailable { .. } => "action_unavailable",
             Self::EmailSenderUnverified => "email_sender_unverified",
             Self::ApprovalPreviewTooLong { .. } => "approval_preview_too_long",
@@ -1537,6 +1544,14 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         Denial::FederatedPairingEnded => "federated_pairing_ended",
         Denial::FederatedLivenessUnavailable => "federated_liveness_unavailable",
         Denial::RecipientArgumentInvalid { .. } => "recipient_argument_invalid",
+        Denial::EmailArgumentMisleading { field, .. } => {
+            return pipeline_denial(
+                &Denial::EmailArgumentUnsupported {
+                    field: (*field).into(),
+                },
+                gate,
+            )
+        }
         Denial::EmailArgumentUnsupported { field } => {
             return format!(
             "pipeline_denied{{gate: {gate}, denial: email_argument_unsupported, field: {field}}}"
@@ -3867,6 +3882,7 @@ fn gate_for_denial(denial: &Denial) -> &'static str {
         Denial::Catalog(_)
         | Denial::ArgumentUndeclared { .. }
         | Denial::EmailArgumentUnsupported { .. }
+        | Denial::EmailArgumentMisleading { .. }
         | Denial::ActionUnavailable { .. } => "catalog",
         Denial::EmailSenderUnverified => "credential",
         Denial::EmailSendCardRequired => "policy",

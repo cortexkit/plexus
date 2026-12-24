@@ -1172,6 +1172,45 @@ fn missing_or_malformed_recipients_are_refused_and_audited_before_a_card() {
     assert_eq!(f.count("reservations"), 0);
 }
 
+/// A Fonso can only correct what the refusal names. The person never sees a
+/// card for such a mail.
+#[test]
+fn a_recipient_that_reads_as_another_one_is_refused_with_what_to_change() {
+    let f = Fixture::new(true, "approve");
+    for (field, value, advice) in [
+        (
+            "to",
+            json!(["Alice \u{202e}<moc.elpmaxe@ecila.com>"]),
+            "U+202E",
+        ),
+        (
+            "cc",
+            json!([format!("{} <a@example.com>", "a".repeat(81))]),
+            "80 characters",
+        ),
+        (
+            "subject",
+            json!("Hello\u{2028}To: b@example.com"),
+            "single line",
+        ),
+    ] {
+        let mut supplied = args();
+        supplied[field] = value;
+        let refusal = f.authorize(supplied).unwrap_err();
+        let error = crate::replies::denial_response(&refusal)["error"].clone();
+        assert_eq!(error["code"], "email_argument_unsupported");
+        assert_eq!(error["field"], field);
+        assert_eq!(error["transmission"], "not_sent");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains(&format!("`{field}`")), "{message}");
+        assert!(message.contains(advice), "{message}");
+        assert!(!message.contains("ecila"), "{message}");
+    }
+    assert!(f.cards.filed.lock().unwrap().is_empty());
+    assert_eq!(f.count("action_requests"), 0);
+    assert_eq!(f.count("reservations"), 0);
+}
+
 #[test]
 fn incomplete_previews_are_not_sent() {
     let f = Fixture::new(true, "approve");

@@ -1,7 +1,7 @@
 use super::*;
 use crate::storage::catalog_plugins::{AddedMcpManifest, InstallPicks, McpAuth};
-use crate::storage::plexus_store_descriptor;
 use crate::storage::service_tool_lists::PersonSignIn;
+use crate::storage::{plexus_store_descriptor, AuditRecord, GrantSummary};
 use crate::test_scratch::{open_store, Scratch};
 
 const ID: &str = "plugin-added__cloudflare";
@@ -22,7 +22,7 @@ fn store(name: &str) -> (Scratch, PlexusStore) {
             None,
             InstallPicks {
                 review_id: "access-test".into(),
-                agent_ids: ["ada", "bob"].map(String::from).into(),
+                agent_ids: ["ada", "bob", "eve"].map(String::from).into(),
             },
             |_| Some("plugin:local.cloudflare/v1".into()),
         )
@@ -390,6 +390,143 @@ fn a_fonso_whose_part_is_there_leaves_the_open_request() {
     );
     let ids: BTreeSet<_> = told.iter().map(|notice| &notice.request_id).collect();
     assert_eq!(ids.len(), 4);
+}
+
+/// The card names who wants what, so a Fonso without the plugin isn't on it,
+/// whichever way it lost the plugin.
+#[test]
+fn a_fonso_that_loses_the_plugin_leaves_the_open_request() {
+    const PACKAGE: &str = "@local/plugin-cloudflare";
+    let grant_of = |store: &PlexusStore, agent: &str| {
+        let grants = store.grants_held_by_agent(agent).unwrap();
+        grants[0].grant_id.clone()
+    };
+    type Lose = fn(&PlexusStore, &str, String);
+    let ways: [(&str, Lose); 4] = [
+        ("the plugin's page", |store, agent, _| {
+            store
+                .revoke_catalog_plugin_access(agent, PACKAGE, "test")
+                .unwrap();
+        }),
+        ("the Permissions list", |store, agent, _| {
+            store
+                .write_permission_rows(|conn| {
+                    store.revoke_catalog_plugin_access_on(conn, agent, PACKAGE, None, "test")
+                })
+                .unwrap();
+        }),
+        ("a deleted Fonso", |store, _, grant| {
+            assert!(store.revoke_grant_as(OWNER, &grant, "plexus").unwrap());
+        }),
+        ("one grant", |store, _, grant| {
+            let audit = |grant: &GrantSummary| {
+                AuditRecord::ceremony(
+                    OWNER,
+                    None,
+                    Some(&grant.connection_id),
+                    "revoke_grant",
+                    "read",
+                    None,
+                )
+            };
+            store
+                .revoke_catalog_plugin_grant_audited(OWNER, &grant, "test", &audit)
+                .unwrap()
+                .unwrap();
+        }),
+    ];
+    for (way, lose) in ways {
+        let (_scratch, store) = store("access-lost");
+        ask(&store, "ada", &["p", "q"], 1);
+        want(&store, "ada", "a", 1);
+        ask(&store, "bob", &["q"], 1);
+        want(&store, "bob", "b", 1);
+        file(&store, "el_1");
+        let generation = || store.subscribe_connections_overview().borrow().structure;
+        let before = generation();
+
+        lose(&store, "ada", grant_of(&store, "ada"));
+        let request = open(&store).expect(way);
+        let askers: Vec<_> = request.askers.iter().map(|asker| &asker.agent_id).collect();
+        assert_eq!(askers, ["bob"], "{way}");
+        // Nor does the card ask for what only she needed.
+        assert_eq!(request.lacking(), set(&["Choice b", "q"]), "{way}");
+        assert_eq!(
+            request.challenged,
+            set(&["account:read", "b:use", "q"]),
+            "{way}"
+        );
+        assert_ne!(request.revision, request.sent_revision, "{way}");
+        assert_ne!(generation(), before, "{way}: the card is changed at once");
+        assert_eq!(closings(&store), [], "{way}");
+
+        lose(&store, "bob", grant_of(&store, "bob"));
+        assert_eq!(open(&store), None, "{way}");
+        assert_eq!(closings(&store), [("el_1".into(), None)], "{way}");
+        // They hear about the removal itself.
+        assert_eq!(notices(&store), [], "{way}");
+        assert_eq!(
+            ask(&store, "ada", &["p"], 2),
+            AccessAnswer::Unavailable,
+            "{way}"
+        );
+        assert_eq!(open(&store), None, "{way}");
+    }
+}
+
+/// An update that keeps the access replaces the grants. A notice with the old
+/// ones would be taken for one about access that is gone.
+#[test]
+fn what_is_still_to_be_said_names_the_present_grants() {
+    let (_scratch, store) = store("access-instance");
+    ask(&store, "ada", &["p"], 1);
+    ask(&store, "bob", &["p", "q"], 1);
+    let request = file(&store, "el_1");
+    store
+        .access_signed_in(&request.request_id, 11, Some(&set(&["p"])), 2)
+        .unwrap();
+    assert_eq!(store.access_notices(1).unwrap().len(), 1, "to Ada");
+
+    let revision = open(&store).unwrap().revision;
+    store.write_permission_rows(|_| Ok(())).unwrap();
+    let instance = |agent| {
+        store
+            .catalog_plugin_grant_instance(agent, "@local/plugin-cloudflare")
+            .unwrap()
+            .unwrap()
+    };
+    let request = open(&store).unwrap();
+    assert_eq!(request.askers[0].grant_instance, instance("bob"));
+    assert_eq!(request.revision, revision, "the card says the same");
+    let notice = store.access_notices(1).unwrap().remove(0);
+    assert_eq!(notice.grant_instance, instance("ada"));
+}
+
+/// Restoring an older database brings the request and the grants back. The
+/// journal file beside the database, which lists every revoked grant, isn't
+/// restored with it, so opening the store takes these grants away again.
+#[test]
+fn a_restored_request_loses_the_fonsos_whose_grants_were_revoked_since() {
+    let (scratch, store) = store("access-restored");
+    ask(&store, "ada", &["p"], 1);
+    file(&store, "el_1");
+    let backup = scratch.path().with_extension("backup");
+    let source = rusqlite::Connection::open(scratch.path()).unwrap();
+    source
+        .execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
+        .unwrap();
+    drop(source);
+    store
+        .revoke_catalog_plugin_access("ada", "@local/plugin-cloudflare", "test")
+        .unwrap();
+    drop(store);
+    for suffix in ["-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{}{suffix}", scratch.path().display()));
+    }
+    std::fs::rename(backup, scratch.path()).unwrap();
+    let store = open_store(&plexus_store_descriptor(scratch.to_str().unwrap())).unwrap();
+    assert_eq!(open(&store), None);
+    assert_eq!(closings(&store), [("el_1".into(), None)]);
 }
 
 /// Another account's list says nothing about the request.

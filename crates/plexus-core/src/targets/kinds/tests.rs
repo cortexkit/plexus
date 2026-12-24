@@ -36,6 +36,11 @@ fn email_refuses_malformed_and_multiple_mailboxes() {
         "a@b.com, c@d.com",
         "Name <a@b.com>, Other <c@d.com>",
         "a@b.com\r\nBcc: other@d.com",
+        // A card shows this text, and nobody can see these characters in it.
+        "Alice \u{202e}<moc.b@a.com>",
+        "a\u{200b}@b.com",
+        "a@b\u{ad}.com",
+        "a\u{fe0f}@b.com",
     ] {
         assert_eq!(EMAIL.normalize(raw), None, "{raw:?}");
     }

@@ -1,6 +1,7 @@
 //! Normalization, rule scopes, and wording for reviewed target kinds.
 
 use crate::manifest::TargetKind;
+use crate::text::{is_hidden, is_variation_selector};
 use email_address::{EmailAddress, Options};
 use reqwest::Url;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -102,10 +103,15 @@ impl TargetKind {
 }
 
 fn normalize_email(value: &str) -> Option<String> {
-    if value.chars().any(char::is_control) {
+    // The person reads this text on a card, so it must not read as another
+    // address than the one the rules compare.
+    if value.chars().any(|ch| ch.is_control() || is_hidden(ch)) {
         return None;
     }
-    let address = mailbox_address(value.trim())?;
+    let (_, address) = email_mailbox(value.trim())?;
+    if address.contains(is_variation_selector) {
+        return None;
+    }
     let (local, domain) = address.rsplit_once('@')?;
     let domain = if let Some(literal) = domain.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
         // The mailbox parser checks literal syntax, but not the IP inside it.
@@ -125,9 +131,11 @@ fn normalize_email(value: &str) -> Option<String> {
     Some(normalized)
 }
 
-fn mailbox_address(value: &str) -> Option<&str> {
+/// The display name and the address of one trimmed mailbox. The name is empty
+/// when the text is the address alone. Neither part is checked here.
+pub(crate) fn email_mailbox(value: &str) -> Option<(&str, &str)> {
     let Some(bracketed) = value.strip_suffix('>') else {
-        return Some(value);
+        return Some(("", value));
     };
     // Find the opening bracket outside quoted display text. A mailbox list or
     // group is not a display name; discarding one would leave targets unchecked.
@@ -142,7 +150,7 @@ fn mailbox_address(value: &str) -> Option<&str> {
             quoted = !quoted;
         } else if !quoted {
             match ch {
-                '<' => return Some(bracketed[i + 1..].trim()),
+                '<' => return Some((bracketed[..i].trim(), bracketed[i + 1..].trim())),
                 '>' | '@' | ',' | ':' | ';' | '(' | ')' | '[' | ']' | '\\' => return None,
                 _ => {}
             }

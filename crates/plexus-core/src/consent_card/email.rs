@@ -1,12 +1,12 @@
 //! Gmail's complete send preview and the Approvals Send-once wire members.
 
 use super::{TransientPreview, OPTION_APPROVE, OPTION_DENY};
-use crate::email::Account;
+use crate::email::{Account, MisleadingText, NAME_CHARS};
 use crate::governance::Denial;
 use crate::manifest::TargetKind;
 use crate::storage::target_rules::ALWAYS_EXACT;
-use crate::targets::{Target, TargetScope};
-use crate::text::bounded_label;
+use crate::targets::{email_mailbox, Target, TargetScope};
+use crate::text::{bounded_label, is_hidden, prefix_within_chars};
 use serde_json::{json, Value};
 
 pub(crate) const CAPABILITY: &str = "transient-preview-once/v1";
@@ -29,6 +29,9 @@ pub(crate) struct EmailScope<'a> {
 /// `Subject` in that order. `From`, `To` and `Subject` are always present; `Cc` and
 /// `Bcc` are left out when nobody is in them. Recipient lists are joined with `, `,
 /// and an empty line separates the subject from the body.
+///
+/// A recipient or subject that would read as something else than it is gets no
+/// card: the person decides by reading these lines.
 pub(crate) fn build(
     args: &Value,
     account: &Account,
@@ -48,15 +51,19 @@ pub(crate) fn build(
         let addresses = values
             .iter()
             .map(|value| {
-                let address = value.as_str().ok_or_else(|| invalid(field))?;
+                let mailbox = value.as_str().ok_or_else(|| invalid(field))?;
+                if let Some(problem) = misleading(mailbox) {
+                    return Err(Denial::EmailArgumentMisleading { field, problem });
+                }
                 let normalized = TargetKind::Email
-                    .normalize(address)
+                    .normalize(mailbox)
                     .ok_or_else(|| invalid(field))?;
+                let shown = shown_mailbox(mailbox, &normalized);
                 recipients.push(Target {
                     kind: TargetKind::Email,
                     value: normalized,
                 });
-                Ok(address)
+                Ok(shown)
             })
             .collect::<Result<Vec<_>, Denial>>()?;
         if addresses.is_empty() {
@@ -74,9 +81,11 @@ pub(crate) fn build(
         }),
     };
     let subject = scalar("subject")?;
-    if subject.contains(['\n', '\r']) {
-        return Err(Denial::EmailArgumentUnsupported {
-            field: "subject".into(),
+    // Direction characters stay allowed here: Hebrew and Arabic need them.
+    if subject.contains(['\n', '\r', '\u{2028}', '\u{2029}']) {
+        return Err(Denial::EmailArgumentMisleading {
+            field: "subject",
+            problem: MisleadingText::LineBreak,
         });
     }
     text.push_str("Subject: ");
@@ -94,6 +103,38 @@ pub(crate) fn build(
     recipients.sort();
     recipients.dedup();
     Ok((TransientPreview { label: LABEL, text }, recipients))
+}
+
+fn misleading(mailbox: &str) -> Option<MisleadingText> {
+    if let Some(ch) = mailbox.chars().find(|ch| is_hidden(*ch)) {
+        return Some(MisleadingText::Hidden(ch));
+    }
+    let (name, _) = email_mailbox(mailbox.trim())?;
+    prefix_within_chars(name, NAME_CHARS)
+        .1
+        .then_some(MisleadingText::LongName)
+}
+
+/// The recipient as the card shows it: as given, but with the domain that the
+/// rules compare when it was given in letters outside ASCII. Those can look
+/// like a well-known domain.
+fn shown_mailbox(mailbox: &str, normalized: &str) -> String {
+    let as_given = || mailbox.to_owned();
+    let Some((name, address)) = email_mailbox(mailbox.trim()) else {
+        return as_given();
+    };
+    let (Some((local, domain)), Some((_, compared))) =
+        (address.rsplit_once('@'), normalized.rsplit_once('@'))
+    else {
+        return as_given();
+    };
+    if domain.is_ascii() {
+        as_given()
+    } else if name.is_empty() {
+        format!("{local}@{compared}")
+    } else {
+        format!("{name} <{local}@{compared}>")
+    }
 }
 
 pub(super) fn choices(transient: bool) -> Value {
@@ -199,6 +240,100 @@ mod tests {
             preview.text,
             "From: sender@example.com\nTo: one@example.com\nCc: two@example.com\nSubject: \n\n"
         );
+    }
+
+    fn built(args: Value) -> Result<String, (String, String)> {
+        let account = Account {
+            credential_id: "credential".into(),
+            account_id: "account".into(),
+            address: "sender@example.com".into(),
+        };
+        build(&args, &account, "send_message")
+            .map(|(preview, _)| preview.text)
+            .map_err(|denial| (denial.reason_code().to_owned(), format!("{denial:?}")))
+    }
+
+    /// The person decides by reading the recipient, so nothing in it may be
+    /// invisible or turn the reading order around.
+    #[test]
+    fn a_recipient_with_hidden_or_reordering_characters_gets_no_card() {
+        for hidden in [
+            "\u{202e}",
+            "\u{2067}",
+            "\u{200f}",
+            "\u{061c}",
+            "\u{2028}",
+            "\u{2029}",
+            "\u{200b}",
+            "\u{200d}",
+            "\u{ad}",
+            "\u{2060}",
+            "\u{feff}",
+            "\u{3164}",
+            "\u{e0041}",
+        ] {
+            for field in ["to", "cc", "bcc"] {
+                for recipient in [
+                    format!("Alice {hidden}<moc.elpmaxe@ecila.com>"),
+                    format!("ali{hidden}ce@example.com"),
+                    format!("\"Alice{hidden}\" <alice@example.com>"),
+                ] {
+                    let mut args = json!({"to": ["bob@example.com"]});
+                    args[field] = json!([recipient]);
+                    let (code, denial) = built(args).unwrap_err();
+                    assert_eq!(code, "email_argument_unsupported", "{recipient:?}");
+                    assert!(denial.contains(field), "{denial}");
+                }
+            }
+        }
+        // An ordinary name keeps its letters and its emoji.
+        let text = built(json!({"to": ["Zoë ❤\u{fe0f} שרה <zoe@example.com>"]})).unwrap();
+        assert!(
+            text.contains("\nTo: Zoë ❤\u{fe0f} שרה <zoe@example.com>\n"),
+            "{text}"
+        );
+        // In the address itself such a character can't be told from none.
+        let (code, _) = built(json!({"to": ["zoe\u{fe0f}@example.com"]})).unwrap_err();
+        assert_eq!(code, "recipient_argument_invalid");
+    }
+
+    #[test]
+    fn a_name_can_not_push_the_address_out_of_sight() {
+        let to = |name: String| built(json!({"to": [format!("{name} <zoe@example.com>")]}));
+        assert!(to("é".repeat(80)).is_ok());
+        assert_eq!(
+            to("é".repeat(81)).unwrap_err().0,
+            "email_argument_unsupported"
+        );
+        // The name counts, not the address behind it.
+        assert!(built(json!({"to": [format!("{}@example.com", "a".repeat(64))]})).is_ok());
+    }
+
+    #[test]
+    fn the_card_shows_the_domain_that_the_rules_compare() {
+        // The first letter is a Cyrillic one.
+        for (given, shown) in [
+            ("Zoe@аpple.com", "Zoe@xn--pple-43d.com"),
+            (
+                "\"Apple, Zoe\" <Zoe@аpple.com>",
+                "\"Apple, Zoe\" <Zoe@xn--pple-43d.com>",
+            ),
+            (" Zoe <Zoe@Example.com> ", " Zoe <Zoe@Example.com> "),
+        ] {
+            let text = built(json!({"to": [given]})).unwrap();
+            assert!(text.contains(&format!("\nTo: {shown}\n")), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_subject_is_one_line_and_may_change_its_direction() {
+        let with = |subject: &str| built(json!({"to": ["zoe@example.com"], "subject": subject}));
+        for subject in ["a\u{2028}To: b", "a\u{2029}b", "a\nb", "a\rb"] {
+            let (code, denial) = with(subject).unwrap_err();
+            assert_eq!(code, "email_argument_unsupported", "{subject:?}");
+            assert!(denial.contains("subject"), "{denial}");
+        }
+        assert!(with("שלום \u{200f}(3)").is_ok());
     }
 
     #[test]
