@@ -144,6 +144,7 @@ fn shutdown_during_a_health_probe_names_the_probe_at_info() {
         let mut vendor = SilentVendor::start("conn-probe", entered_tx);
         let state = probed_state(&[("conn-probe", &vendor.url)]);
         let (shutdown, stop) = mpsc::channel::<()>(1);
+        state.runtime.probe_waits.polls_done();
         let (task, legs) = health_probes::spawn(state, stop);
         first_probe(entered).await;
         drop(shutdown);
@@ -167,6 +168,7 @@ async fn a_stopping_task_starts_no_new_health_probe() {
     let mut second = SilentVendor::start("conn-second", entered_tx);
     let state = probed_state(&[("conn-first", &first.url), ("conn-second", &second.url)]);
     let (shutdown, stop) = mpsc::channel::<()>(1);
+    state.runtime.probe_waits.polls_done();
     let (task, _legs) = health_probes::spawn(Arc::clone(&state), stop);
     let probed = first_probe(entered).await;
     drop(shutdown);
@@ -207,6 +209,7 @@ async fn polling_goes_on_while_a_probe_waits() {
     let mut vendor = SilentVendor::start("conn-probe", entered_tx);
     let state = probed_state(&[("conn-probe", &vendor.url)]);
     let (probe_shutdown, probe_stop) = mpsc::channel::<()>(1);
+    state.runtime.probe_waits.polls_done();
     let (probes, legs) = health_probes::spawn(Arc::clone(&state), probe_stop);
     first_probe(entered).await;
 

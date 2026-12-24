@@ -115,6 +115,19 @@ async fn the_spawned_probes_reach_degraded_connections() {
     });
     let (shutdown, stop) = mpsc::channel::<()>(1);
     let (task, _legs) = crate::health_probes::spawn(Arc::clone(&state), stop);
+    // After an update a probe can change the stored tools, which refuses a poll
+    // that is just being sent. So the first polls go first.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(
+        store
+            .connection("direct", "conn-rest")
+            .expect("read")
+            .expect("row")
+            .status,
+        "degraded",
+        "no probe before the first polls are through"
+    );
+    state.runtime.probe_waits.polls_done();
     let status = || {
         store
             .connection("direct", "conn-rest")
@@ -122,7 +135,7 @@ async fn the_spawned_probes_reach_degraded_connections() {
             .expect("row")
             .status
     };
-    // The first probe is due immediately.
+    // Then the first probe is due immediately.
     assert!(
         crate::test_support::eventually(crate::bounded::HANG_GUARD, || status() == "active").await,
         "the health probe must reach a degraded connection and recover it"

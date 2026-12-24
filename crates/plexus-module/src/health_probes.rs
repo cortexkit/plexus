@@ -37,6 +37,7 @@ type Key = (String, String);
 pub(crate) struct ProbeWaits {
     state: Mutex<Waits>,
     asked: tokio::sync::Notify,
+    polled: tokio::sync::Notify,
 }
 
 #[derive(Default)]
@@ -61,6 +62,13 @@ fn wait_after(failures: u32) -> Duration {
 impl ProbeWaits {
     fn lock(&self) -> MutexGuard<'_, Waits> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The scheduler finished a pass of polls. The first probes wait for this:
+    /// after an update they can change the stored tools, and a poll that was
+    /// authorized just before is then refused and waits for its next turn.
+    pub(crate) fn polls_done(&self) {
+        self.polled.notify_one();
     }
 
     /// Probe this connection now instead of at the next pass.
@@ -275,6 +283,13 @@ pub(crate) fn spawn(
             stop.recv().await;
             stop_flag.store(true, Ordering::Relaxed);
         });
+        // A poll that hangs must not keep the probes away for good.
+        let waits = &state.runtime.probe_waits;
+        tokio::select! {
+            biased;
+            _ = stop_listener.join_next() => return,
+            _ = tokio::time::timeout(HEALTH_PROBE_INTERVAL, waits.polled.notified()) => {}
+        }
         let mut tick = tokio::time::interval(HEALTH_PROBE_INTERVAL);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {

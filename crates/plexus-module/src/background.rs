@@ -533,6 +533,7 @@ pub(super) fn spawn_watched_trigger_scheduler(
                         state
                             .health
                             .stamp_scheduler_pass_duration(attempted, elapsed_ms);
+                        state.runtime.probe_waits.polls_done();
                         if store_health_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
                               health_probes::count_connections(&state, &principals);
                               refresh_store_health(&state, &principals);

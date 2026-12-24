@@ -55,7 +55,7 @@ Fonso identity is read from the daemon route's session stamp (`scope.rs`). There
 | Circuit breaker | 5 consecutive vendor failures suspend the watch (resumable) | `CIRCUIT_BREAKER_FAILURES`, `crates/plexus-core/src/scheduler.rs` |
 | Actor enrichment | 32 governed reads per poll cycle | `ACTOR_ENRICHMENT_MAX_CALLS_PER_CYCLE`, `crates/plexus-core/src/poller.rs` |
 | Ordered-timestamp pages | 5 per poll, then a coverage gap row | `ORDERED_TIMESTAMP_MAX_PAGES_PER_POLL`, `crates/plexus-core/src/poller.rs` |
-| Health probes | every 60 s, one after the other in a task of their own; a connection that keeps failing waits 2, 4, 8, then 15 min, until a call to it succeeds | `HEALTH_PROBE_INTERVAL`, `LONGEST_WAIT`, `crates/plexus-module/src/health_probes.rs` |
+| Health probes | every 60 s, one after the other in a task of their own; after a start they begin once the first poll pass is through, or after 60 s; a connection that keeps failing waits 2, 4, 8, then 15 min, until a call to it succeeds | `HEALTH_PROBE_INTERVAL`, `LONGEST_WAIT`, `crates/plexus-module/src/health_probes.rs` |
 | Tool list of one server | 60 s for all its pages, at most 100 pages | `TOOL_LIST_LIMIT`, `crates/plexus-core/src/mcp_payload.rs` |
 | Retired Fonso sweep | Entorhinal `agents` changes (coalesced to at most one per 60 s), plus hourly backstop; one Entorhinal lookup per Fonso holding grants or a GitHub handle, stopping at the first unanswered lookup | `AGENT_RETIREMENT_SWEEP_INTERVAL_MS`, `crates/plexus-core/src/agent_retirement.rs` |
 | Reconciliation sweep | At most 8 queued records per pass; retryable reads and completion-store failures back off | `GovernanceEngine::sweep_write_reconciliations`, `crates/plexus-core/src/reconciliation.rs` |
