@@ -2086,9 +2086,13 @@ impl PlexusStore {
         grant: &GithubHandleGrant,
     ) -> Result<Result<Value, String>, StoreError> {
         let refusal = std::sync::Mutex::new(None::<String>);
-        let result = self
-            .inner
-            .with_conn_fenced(|tx| Self::grant_github_handle_on_conn(tx, grant, &refusal));
+        let journal = self.restriction_journal();
+        let result = self.inner.with_conn_fenced(|tx| {
+            let mut entries = Vec::new();
+            let plan = Self::grant_github_handle_on_conn(tx, grant, &refusal, &mut entries)?;
+            super::restrictions::record(journal.as_deref(), &entries)?;
+            Ok(plan)
+        });
         match result {
             Ok(plan) => Ok(Ok(plan)),
             Err(error) => match refusal
@@ -2105,6 +2109,7 @@ impl PlexusStore {
         tx: &rusqlite::Connection,
         grant: &GithubHandleGrant,
         refusal: &std::sync::Mutex<Option<String>>,
+        restrictions: &mut Vec<crate::restriction_journal::Entry>,
     ) -> rusqlite::Result<Value> {
         use serde_json::json;
         let to_json = |value: &Vec<String>| {
@@ -2369,6 +2374,17 @@ impl PlexusStore {
                 )?,
                 _ => {}
             }
+        }
+        // Also for unchanged rows: the operator asked for this effect, so it is
+        // their last word even where the store already had it.
+        for (owner, _, action, _, _) in &policy_rows {
+            restrictions.push(super::restrictions::policy_entry(
+                tx,
+                owner,
+                &connection_id,
+                action,
+                Some((&grant.effect, None)),
+            )?);
         }
         Ok(plan)
     }

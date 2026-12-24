@@ -221,6 +221,8 @@ struct Observed {
     /// The tool became active in a form nobody approved, so permissions given
     /// for its earlier form must be withdrawn.
     replaced: bool,
+    /// The person's label was dropped because the service's is now stricter.
+    label_dropped: bool,
 }
 
 fn observe(
@@ -319,10 +321,11 @@ fn observe(
     };
     let mut label = observation.label.to_owned();
     let mut source = observation.label_source;
+    let mut label_dropped = false;
     if replaced {
         // The person marked the tool as less risky than its server now does.
         // That judgement was about the tool as it was.
-        conn.execute(
+        label_dropped = conn.execute(
             "UPDATE connection_tool_choices SET label_override=NULL
              WHERE principal=?1 AND connection_id=?2 AND action=?3
                AND CASE label_override WHEN 'read' THEN 0 WHEN 'write' THEN 1 ELSE 2 END
@@ -333,7 +336,7 @@ fn observe(
                 &action.name,
                 observation.label,
             ),
-        )?;
+        )? != 0;
     }
     let choice: Option<(bool, Option<String>)> = conn
         .query_row(
@@ -417,6 +420,7 @@ fn observe(
         added: !was_offered,
         changed: was_offered && (replaced || !same_as_last_seen),
         replaced,
+        label_dropped,
     })
 }
 
@@ -501,6 +505,7 @@ impl PlexusStore {
             let follows_service = follows_service_changes(conn, principal, connection);
             let mut names = ToolNames::default();
             let mut replaced = Vec::new();
+            let mut dropped_labels = Vec::new();
             for observation in observations {
                 let name = observation.action.name.as_str();
                 let observed = observe(conn, observation, first, follows_service, now)?;
@@ -511,6 +516,11 @@ impl PlexusStore {
                 }
                 if observed.replaced {
                     replaced.push(name);
+                }
+                if observed.label_dropped {
+                    dropped_labels.push(restrictions::dropped_label_entry(
+                        conn, principal, connection, name,
+                    )?);
                 }
             }
             let present = observations
@@ -553,6 +563,7 @@ impl PlexusStore {
             // Withdraw standing permissions last: each one is journaled
             // outside the database, so nothing after it should be able to
             // fail and leave the journal ahead of the store.
+            restrictions::record(self.restriction_journal().as_deref(), &dropped_labels)?;
             for name in replaced {
                 crate::storage::requests_store::withdraw_requests_for_changed_tool(
                     conn, principal, connection, name,
@@ -853,7 +864,8 @@ impl PlexusStore {
                 Ok(url) => url,
                 Err(refusal) => return Ok(Err(refusal)),
             };
-            let Some(current) = current_tool(conn, principal, connection, choice.name, &url)? else {
+            let Some(current) = current_tool(conn, principal, connection, choice.name, &url)?
+            else {
                 return Ok(Err(ToolRefusal::UnknownTool(choice.name.into())));
             };
             if (choice.label == Some(ToolChoiceLabel::Read) || choice.off == Some(false))
@@ -861,43 +873,59 @@ impl PlexusStore {
             {
                 return Ok(Err(ToolRefusal::RevisionChanged(choice.name.into())));
             }
-            let now = now_ms();
+            let tool = (principal, connection, choice.name);
             let label = choice.label.map(ToolChoiceLabel::as_str);
-            conn.execute(
-                "INSERT INTO connection_tool_choices(principal,connection_id,action,off,label_override,set_at_ms,set_by)
-                 VALUES (?1,?2,?3,COALESCE(?4,0),?5,?6,?7)
-                 ON CONFLICT(principal,connection_id,action) DO UPDATE SET
-                    off=COALESCE(?4,off), label_override=COALESCE(?5,label_override),
-                    set_at_ms=excluded.set_at_ms, set_by=excluded.set_by",
-                rusqlite::params![principal, connection, choice.name, choice.off, label, now, actor],
-            )?;
-            if let Some(label) = label {
-                let risk = risk_for_choice(label);
-                conn.execute(
-                    "UPDATE catalog_actions SET tool_label=?4, tool_label_source='you', risk=?5,
-                       ask_first=(?5<>'read' OR tool_read_ask_first), generation=generation+1
-                     WHERE principal=?1 AND connection_id=?2 AND name=?3",
-                    (principal, connection, choice.name, label, risk),
-                )?;
-            } else {
-                conn.execute(
-                    "UPDATE catalog_actions SET generation=generation+1
-                     WHERE principal=?1 AND connection_id=?2 AND name=?3",
-                    (principal, connection, choice.name),
-                )?;
-            }
-            invalidate(conn, principal, connection, choice.name)?;
-            let reason = if choice.off == Some(true) {
-                Some("disabled")
-            } else if label.is_some_and(|label| risk_for_choice(label) != "read") {
-                Some("risk_drift")
-            } else {
-                None
-            };
-            suspend_subscriptions_for_action(conn, principal, connection, choice.name, reason, now)?;
+            // Read before the write below replaces the service's own label.
+            let entries = restrictions::tool_choice_entries(conn, tool, choice.off, label, actor)?;
+            write_tool_choice(conn, tool, choice.off, label, actor, now_ms())?;
+            restrictions::record(self.restriction_journal().as_deref(), &entries)?;
             Ok(Ok(()))
         })
     }
+}
+
+/// Store the person's choices for one tool and make them govern its next call.
+/// A field that is `None` keeps its stored choice.
+pub(in crate::storage) fn write_tool_choice(
+    conn: &rusqlite::Connection,
+    (principal, connection, name): (&str, &str, &str),
+    off: Option<bool>,
+    label: Option<&str>,
+    actor: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO connection_tool_choices(principal,connection_id,action,off,label_override,set_at_ms,set_by)
+         VALUES (?1,?2,?3,COALESCE(?4,0),?5,?6,?7)
+         ON CONFLICT(principal,connection_id,action) DO UPDATE SET
+            off=COALESCE(?4,off), label_override=COALESCE(?5,label_override),
+            set_at_ms=excluded.set_at_ms, set_by=excluded.set_by",
+        rusqlite::params![principal, connection, name, off, label, now, actor],
+    )?;
+    if let Some(label) = label {
+        let risk = risk_for_choice(label);
+        conn.execute(
+            "UPDATE catalog_actions SET tool_label=?4, tool_label_source='you', risk=?5,
+               ask_first=(?5<>'read' OR tool_read_ask_first), generation=generation+1
+             WHERE principal=?1 AND connection_id=?2 AND name=?3",
+            (principal, connection, name, label, risk),
+        )?;
+    } else {
+        conn.execute(
+            "UPDATE catalog_actions SET generation=generation+1
+             WHERE principal=?1 AND connection_id=?2 AND name=?3",
+            (principal, connection, name),
+        )?;
+    }
+    invalidate(conn, principal, connection, name)?;
+    let reason = if off == Some(true) {
+        Some("disabled")
+    } else if label.is_some_and(|label| risk_for_choice(label) != "read") {
+        Some("risk_drift")
+    } else {
+        None
+    };
+    suspend_subscriptions_for_action(conn, principal, connection, name, reason, now)
 }
 
 struct CurrentTool {

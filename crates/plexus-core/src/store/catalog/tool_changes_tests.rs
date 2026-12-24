@@ -994,3 +994,30 @@ fn a_reconcile_that_fails_halfway_changes_nothing() {
     assert_ne!(state(), before);
     service.asks(EDIT);
 }
+
+#[test]
+fn a_label_dropped_with_the_tools_earlier_form_is_recorded_as_lifted() {
+    let service = Service::catalog_plugin(json!([]));
+    service.lists(&[read("other"), read(EDIT)]);
+    service.choose(EDIT, None, Some(ToolChoiceLabel::Write));
+    service.lists(&[read("other"), reshaped(destructive(EDIT))]);
+    let row = service.row(EDIT);
+    assert_eq!(
+        (row.label.as_str(), row.label_source.as_str()),
+        ("destructive", "server")
+    );
+    let journal = std::fs::read_to_string(
+        service
+            .scratch
+            .with_file_name(crate::restriction_journal::NAME),
+    )
+    .unwrap();
+    let restrictions: Vec<Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["restriction"].take())
+        .collect();
+    assert_eq!(
+        restrictions,
+        [json!({"label": "write", "set_by": "desktop"}), Value::Null]
+    );
+}

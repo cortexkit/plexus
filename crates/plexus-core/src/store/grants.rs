@@ -152,7 +152,7 @@ fn policy_on_conn(
 }
 
 /// The policy row that [`PlexusStore::set_policy`] would replace.
-fn policy_for_selector_on_conn(
+pub(super) fn policy_for_selector_on_conn(
     conn: &Connection,
     principal: &str,
     connection_id: &str,
@@ -633,6 +633,7 @@ impl PlexusStore {
                 "'{effect}' is not a restriction"
             )));
         }
+        let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|conn| {
             let row = |selector: &str| {
                 policy_for_selector_on_conn(conn, principal, connection_id, selector)
@@ -651,6 +652,7 @@ impl PlexusStore {
             }
             Self::set_policy_on_conn(
                 conn,
+                journal.as_deref(),
                 principal,
                 connection_id,
                 action_selector,
@@ -672,6 +674,7 @@ impl PlexusStore {
         effect: &str,
         audit: &dyn Fn(&PolicyRecord) -> AuditRecord,
     ) -> Result<OwnedPolicyOutcome, StoreError> {
+        let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|conn| {
             let exists = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2)",
@@ -692,9 +695,18 @@ impl PlexusStore {
                 (principal, connection_id, action_selector, effect), |row| row.get::<_, bool>(0),
             )?;
             if unchanged {
+                // A restored store can still hold a restriction the person
+                // lifted. Setting it again makes it their last word.
+                if effect != "allow" {
+                    restrictions::record(
+                        journal.as_deref(),
+                        &[restrictions::policy_entry(conn, principal, connection_id,
+                            action_selector, Some((effect, None)))?],
+                    )?;
+                }
                 return Ok(OwnedPolicyOutcome::Unchanged);
             }
-            Self::set_policy_on_conn(conn, principal, connection_id, action_selector, effect, None, Some(audit))?;
+            Self::set_policy_on_conn(conn, journal.as_deref(), principal, connection_id, action_selector, effect, None, Some(audit))?;
             Ok(OwnedPolicyOutcome::Set)
         })
     }
@@ -708,9 +720,11 @@ impl PlexusStore {
         expires_at: Option<i64>,
         audit: AuditFor<'_, PolicyRecord>,
     ) -> Result<PolicyRecord, StoreError> {
+        let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|conn| {
             Self::set_policy_on_conn(
                 conn,
+                journal.as_deref(),
                 principal,
                 connection_id,
                 action_selector,
@@ -721,8 +735,10 @@ impl PlexusStore {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn set_policy_on_conn(
         conn: &rusqlite::Connection,
+        journal: Option<&Path>,
         principal: &str,
         connection_id: &str,
         action_selector: &str,
@@ -762,14 +778,26 @@ impl PlexusStore {
         let policy = policy_on_conn(conn, principal, &policy_id)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         append_audit_for(conn, audit, &policy)?;
+        restrictions::record(
+            journal,
+            &[restrictions::policy_entry(
+                conn,
+                principal,
+                connection_id,
+                action_selector,
+                Some((effect, expires_at)),
+            )?],
+        )?;
         Ok(policy)
     }
 
     /// Remove a policy. Returning false for an absent id makes retried operator
     /// removals safe.
     pub fn remove_policy(&self, principal: &str, policy_id: &str) -> Result<bool, StoreError> {
-        self.inner
-            .with_conn_fenced(|conn| Self::remove_policy_on_conn(conn, principal, policy_id, None))
+        let journal = self.restriction_journal();
+        self.inner.with_conn_fenced(|conn| {
+            Self::remove_policy_on_conn(conn, journal.as_deref(), principal, policy_id, None)
+        })
     }
 
     /// [`Self::remove_policy`] with its audit row, built from the policy as it
@@ -785,6 +813,7 @@ impl PlexusStore {
         confirmed: Option<&PolicyRecord>,
         audit: &dyn Fn(&PolicySummary) -> AuditRecord,
     ) -> Result<LooseningWrite<bool, PolicyRecord>, StoreError> {
+        let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|conn| {
             let Some(stored) = policy_on_conn(conn, principal, policy_id)? else {
                 return Ok(LooseningWrite::Written(false));
@@ -793,29 +822,43 @@ impl PlexusStore {
             if let Some(refusal) = LooseningWrite::refusal(Some(stored), confirmed, loosens) {
                 return Ok(refusal);
             }
-            Self::remove_policy_on_conn(conn, principal, policy_id, Some(audit))
+            Self::remove_policy_on_conn(conn, journal.as_deref(), principal, policy_id, Some(audit))
                 .map(LooseningWrite::Written)
         })
     }
 
     fn remove_policy_on_conn(
         conn: &rusqlite::Connection,
+        journal: Option<&Path>,
         principal: &str,
         policy_id: &str,
         audit: AuditFor<'_, PolicySummary>,
     ) -> rusqlite::Result<bool> {
+        let Some(stored) = policy_on_conn(conn, principal, policy_id)? else {
+            return Ok(false);
+        };
         let removed = match audit {
             Some(_) => policy_summary_on_conn(conn, principal, policy_id, now_ms())?,
             None => None,
         };
-        let changed = conn.execute(
+        conn.execute(
             "DELETE FROM policies WHERE principal = ?1 AND policy_id = ?2",
             (principal, policy_id),
         )?;
-        if let (true, Some(removed)) = (changed != 0, removed) {
+        if let Some(removed) = removed {
             append_audit_for(conn, audit, &removed)?;
         }
-        Ok(changed != 0)
+        restrictions::record(
+            journal,
+            &[restrictions::policy_entry(
+                conn,
+                principal,
+                &stored.connection_id,
+                &stored.action_selector,
+                None,
+            )?],
+        )?;
+        Ok(true)
     }
 
     #[cfg(any(test, feature = "test-support"))]
