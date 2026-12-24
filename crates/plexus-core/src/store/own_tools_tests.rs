@@ -209,6 +209,34 @@ fn a_hold_from_before_is_lifted_without_another_change() {
     assert_eq!(watch(&store, &id).status, "active");
 }
 
+/// A watch can come to a stop after the tool was last written, for example on
+/// another computer.
+#[test]
+fn a_stopped_watch_goes_on_at_the_next_look_at_an_unchanged_tool() {
+    let db = Scratch::database("own-tool-unchanged");
+    let (store, id) = with_key(&db);
+    let before = tool(&store, ISSUES);
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE trigger_subscriptions SET status='suspended',
+                suspended_reason='schema_changed', schema_hash='earlier'",
+            [],
+        )
+    });
+    let changes = || store.sql_for_test(|conn| Ok(conn.total_changes()));
+    discover(&store, ISSUES, &github_schema("list_issues"));
+    let watch = watch(&store, &id);
+    assert_eq!(
+        (watch.status.as_str(), &watch.schema_hash),
+        ("active", &before.schema_hash)
+    );
+    assert_eq!(tool(&store, ISSUES).generation, before.generation);
+
+    let settled = changes();
+    discover(&store, ISSUES, &github_schema("list_issues"));
+    assert_eq!(changes(), settled, "nothing is left to do");
+}
+
 /// An operator reviews what they connected.
 #[test]
 fn a_connection_somebody_made_keeps_the_hold() {
