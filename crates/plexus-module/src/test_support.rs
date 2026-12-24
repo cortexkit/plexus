@@ -292,7 +292,11 @@ pub(crate) fn facade_tool_reply(
 
 /// One health-probe pass over every principal the scheduler would probe.
 pub(crate) fn run_health_probes(state: &crate::ModuleState) {
-    crate::run_health_probes_for(state, &crate::health_probe_principals(state), || false);
+    let principals = crate::health_probe_principals(state);
+    // Each call stands for the pass that follows the one before it.
+    state.runtime.probe_waits.pass_interval_for_test();
+    crate::health_probes::count_connections(state, &principals);
+    crate::health_probes::run_health_probes_for(state, &principals, false, || false);
 }
 
 /// `with_call_tool_result_with_repo` for a reply that names no repository.

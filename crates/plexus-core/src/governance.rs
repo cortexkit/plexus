@@ -1776,6 +1776,7 @@ where
     /// Asked with the connection an act would use; answers the denial when the
     /// act must not start or be sent now.
     dispatch_guard: Option<DispatchGuard>,
+    call_observer: Option<CallObserver>,
     github_agent_registry: Option<Arc<dyn crate::agent_registry::AgentRegistry>>,
     grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
@@ -1809,6 +1810,21 @@ pub type FreshnessCheck = Arc<dyn Fn(&Reservation) -> Result<(), (String, String
 /// a GitHub watch call on a computer that doesn't hold the `watch.github` role,
 /// and any call whose caller has already run out of time.
 pub type DispatchGuard = Arc<dyn Fn(&str) -> Option<Denial> + Send + Sync>;
+
+/// How a dispatched call ended, as far as it says whether the server is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallEnd {
+    /// The server answered the call.
+    Answered,
+    /// Nothing was sent.
+    NotSent,
+    /// Anything else: a refusal, a timeout or an unknown outcome.
+    Other,
+}
+
+/// Told the owner, the connection and the end of every dispatched call. It runs
+/// on the caller's thread, so it must not block.
+pub type CallObserver = Arc<dyn Fn(&str, &str, CallEnd) + Send + Sync>;
 
 /// The code for a poll or relay call stopped because this computer doesn't
 /// hold the `watch.github` role.
@@ -1853,6 +1869,7 @@ where
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             dispatch_guard: self.dispatch_guard.clone(),
+            call_observer: self.call_observer.clone(),
             github_agent_registry: self.github_agent_registry.clone(),
             grant_revoke_gate: self.grant_revoke_gate.clone(),
             connector_usage_owner: self.connector_usage_owner.clone(),
@@ -1883,6 +1900,7 @@ where
             safety_settings: Default::default(),
             consent_wait_hook: None,
             dispatch_guard: None,
+            call_observer: None,
             github_agent_registry: None,
             grant_revoke_gate: None,
             connector_usage_owner: None,
@@ -1955,6 +1973,12 @@ where
     /// is lost, or the caller's time runs out, after it was authorized.
     pub fn with_dispatch_guard(mut self, guard: DispatchGuard) -> Self {
         self.dispatch_guard = Some(guard);
+        self
+    }
+
+    /// Tell `observer` how each dispatched call ended.
+    pub fn with_call_observer(mut self, observer: CallObserver) -> Self {
+        self.call_observer = Some(observer);
         self
     }
 
@@ -2745,6 +2769,14 @@ where
             }
             response
         };
+        if let Some(observer) = &self.call_observer {
+            let end = match response.transmission {
+                TransmissionState::Sent if response.error_code.is_none() => CallEnd::Answered,
+                TransmissionState::NotSent => CallEnd::NotSent,
+                _ => CallEnd::Other,
+            };
+            observer(&reservation.principal, &reservation.connection_id, end);
+        }
         if github_leg.is_some() {
             if let Some(tokens) = &self.github_policy_tokens {
                 tokens.record_leg();

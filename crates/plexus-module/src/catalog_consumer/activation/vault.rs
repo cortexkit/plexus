@@ -1,7 +1,7 @@
-use super::{discover_added, refresh_connection, ModuleState};
+use super::{refresh_connection, ModuleState};
 use plexus_core::credentials::{valid_credential_id, vault_start, CkcredRoutePeer};
 use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
-use plexus_core::storage::catalog_plugins::{is_local_plugin, Install};
+use plexus_core::storage::catalog_plugins::{is_local_plugin, Install, OWNER};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::time::Instant;
@@ -212,7 +212,9 @@ impl Reconcile {
             {
                 refresh_connection(state, &install.connection_id);
                 if added && id.is_some() {
-                    discover_added(state, &install.connection_id);
+                    // The probe reads the tool list. This loop also installs and
+                    // removes plugins, so it doesn't wait for a server.
+                    state.runtime.probe_waits.ask(OWNER, &install.connection_id);
                 }
             }
         }

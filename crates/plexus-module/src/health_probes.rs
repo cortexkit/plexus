@@ -1,0 +1,309 @@
+//! Health probes of the stored connections, in a task of their own.
+//!
+//! A probe reads a server's tool list, and a server that accepts and never
+//! answers holds it for up to a minute. Nothing else waits for that: polling
+//! runs in the trigger scheduler, and the counts in the health report are read
+//! from the store there.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use plexus_core::poller::VendorLegWatch;
+use plexus_core::storage::ConnectionSummary;
+use plexus_core::{CallEnd, CatalogError};
+use tokio::sync::mpsc;
+
+use crate::{blocking_section, health_probe_principals, ModuleState};
+
+/// How often the connections are probed.
+///
+/// Sixty seconds bounds how long a recovered server stays marked as degraded;
+/// no caller depends on a shorter time.
+pub(crate) const HEALTH_PROBE_INTERVAL: Duration = Duration::from_secs(60);
+/// The longest wait between two probes of a connection that keeps failing.
+const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
+/// A pass begins a little earlier or later than the one before it.
+const PASS_JITTER: Duration = Duration::from_secs(5);
+
+/// Owner and connection id.
+type Key = (String, String);
+
+/// Which connections wait longer than one pass because their probes failed,
+/// and which are to be probed at once.
+#[derive(Default)]
+pub(crate) struct ProbeWaits {
+    state: Mutex<Waits>,
+    asked: tokio::sync::Notify,
+}
+
+#[derive(Default)]
+struct Waits {
+    failing: BTreeMap<Key, Failing>,
+    asked: BTreeSet<Key>,
+}
+
+struct Failing {
+    failures: u32,
+    probed_at: Instant,
+}
+
+/// The wait from one failed probe to the next: every pass at first, then
+/// doubling.
+fn wait_after(failures: u32) -> Duration {
+    HEALTH_PROBE_INTERVAL
+        .saturating_mul(1 << failures.saturating_sub(1).min(10))
+        .min(LONGEST_WAIT)
+}
+
+impl ProbeWaits {
+    fn lock(&self) -> MutexGuard<'_, Waits> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Probe this connection now instead of at the next pass.
+    pub(crate) fn ask(&self, principal: &str, connection_id: &str) {
+        if self
+            .lock()
+            .asked
+            .insert((principal.into(), connection_id.into()))
+        {
+            self.asked.notify_one();
+        }
+    }
+
+    /// Something about this connection changed, such as its sign-in, so its
+    /// earlier failures say nothing about the next probe.
+    pub(crate) fn forget(&self, principal: &str, connection_id: &str) {
+        self.lock()
+            .failing
+            .remove(&(principal.into(), connection_id.into()));
+    }
+
+    /// What an ordinary call says about a connection whose probes fail.
+    ///
+    /// An answer means that the server is back, so it is probed at once. A call
+    /// that couldn't be sent goes back to a probe in every pass, because a
+    /// probe is also what registers a connection's address again. Both count at
+    /// most once a minute: a server may answer calls and still fail its probes.
+    pub(crate) fn call_ended(&self, principal: &str, connection_id: &str, end: CallEnd) {
+        self.call_ended_at(principal, connection_id, end, Instant::now());
+    }
+
+    fn call_ended_at(&self, principal: &str, connection_id: &str, end: CallEnd, now: Instant) {
+        if end == CallEnd::Other {
+            return;
+        }
+        let mut waits = self.lock();
+        // Nearly every call ends here: no connection is failing.
+        if waits.failing.is_empty() {
+            return;
+        }
+        let key = (principal.to_owned(), connection_id.to_owned());
+        let Some(failing) = waits.failing.get_mut(&key) else {
+            return;
+        };
+        failing.failures = 1;
+        let probed_lately =
+            now.saturating_duration_since(failing.probed_at) < HEALTH_PROBE_INTERVAL;
+        if end == CallEnd::Answered && !probed_lately && waits.asked.insert(key) {
+            drop(waits);
+            self.asked.notify_one();
+        }
+    }
+
+    fn due(&self, key: &Key, asked: Option<&BTreeSet<Key>>, now: Instant) -> bool {
+        match asked {
+            Some(asked) => asked.contains(key),
+            None => self.lock().failing.get(key).is_none_or(|failing| {
+                now.saturating_duration_since(failing.probed_at) + PASS_JITTER
+                    >= wait_after(failing.failures)
+            }),
+        }
+    }
+
+    /// Let one pass interval go by for the connections that wait.
+    #[cfg(test)]
+    pub(crate) fn pass_interval_for_test(&self) {
+        for failing in self.lock().failing.values_mut() {
+            if let Some(earlier) = failing.probed_at.checked_sub(HEALTH_PROBE_INTERVAL) {
+                failing.probed_at = earlier;
+            }
+        }
+    }
+
+    fn take_asked(&self) -> BTreeSet<Key> {
+        std::mem::take(&mut self.lock().asked)
+    }
+
+    fn finished(&self, key: &Key, started: Instant, failed: bool) {
+        let mut waits = self.lock();
+        if failed {
+            let failures = waits.failing.get(key).map_or(0, |failing| failing.failures);
+            waits.failing.insert(
+                key.clone(),
+                Failing {
+                    failures: failures.saturating_add(1),
+                    probed_at: started,
+                },
+            );
+        } else {
+            waits.failing.remove(key);
+        }
+    }
+}
+
+/// The connections a probe looks at, with their owners.
+///
+/// `degraded` is probed alongside `active`, and that is the whole point of the
+/// probe rather than an edge case.
+///
+/// A refresh failure sets `degraded`, and only a successful refresh clears it.
+/// Skipping non-active connections would make that recovery unreachable:
+/// nothing else re-runs discovery either, because reads return early from the
+/// freshness check (only writes reach it) and `connect` consumes a single-use
+/// ticket that no longer exists.
+///
+/// Without this, a connection can stay degraded indefinitely, across restarts,
+/// while its vendor is reachable the whole time. Every other status is
+/// deliberately skipped: `revoked` and `pending` describe authority, not
+/// health, and probing them would resurrect a connection an operator
+/// deliberately stopped, so a revoked one is neither probed nor logged. No
+/// production path writes any further status, so none is probed for recovery.
+fn probed_connections(state: &ModuleState, principal: &str) -> Vec<ConnectionSummary> {
+    match state.store().list_connections(principal) {
+        Ok(connections) => connections
+            .into_iter()
+            .filter(|summary| summary.status == "active" || summary.status == "degraded")
+            .collect(),
+        Err(error) => {
+            tracing::warn!(
+                target: "health",
+                %principal,
+                %error,
+                "health probe connection listing failed"
+            );
+            Vec::new()
+        }
+    }
+}
+
+/// Publish how many connections there are and how many are degraded. This reads
+/// the store only, so the figures stay current while a probe waits for a
+/// server.
+pub(crate) fn count_connections(state: &ModuleState, principals: &[String]) {
+    let (mut total, mut degraded) = (0, 0);
+    for principal in principals {
+        for summary in probed_connections(state, principal) {
+            total += 1;
+            degraded += u64::from(summary.status == "degraded");
+        }
+    }
+    state.health.stamp_connections(total, degraded);
+}
+
+/// Probe every connection that is due, or only the ones that were asked for.
+pub(crate) fn run_health_probes_for(
+    state: &ModuleState,
+    principals: &[String],
+    asked_only: bool,
+    stop_requested: impl Fn() -> bool,
+) {
+    let waits = &state.runtime.probe_waits;
+    // A whole pass covers what was asked for as well.
+    let asked = waits.take_asked();
+    for principal in principals {
+        for summary in probed_connections(state, principal) {
+            let key = (principal.clone(), summary.connection_id);
+            let due = asked.contains(&key)
+                || waits.due(&key, asked_only.then_some(&asked), Instant::now());
+            if !due {
+                continue;
+            }
+            if stop_requested() {
+                return;
+            }
+            let started = Instant::now();
+            let result = state.runtime.reconciler.health_probe_connection(
+                principal,
+                &key.1,
+                state.runtime.credential_source().as_ref(),
+            );
+            // Without a credential, a manifest or a readable store the server
+            // was never asked, so there is no reason to leave it alone.
+            let failed = !matches!(
+                &result,
+                Ok(_)
+                    | Err(CatalogError::Credential
+                        | CatalogError::Manifest
+                        | CatalogError::Store(_))
+            );
+            waits.finished(&key, started, failed);
+            state
+                .health
+                .log_connection_probe(principal, &key.1, result.map(|_| ()));
+        }
+    }
+}
+
+/// Probe the connections every minute, and single ones when asked. Also returns
+/// the vendor call the task is waiting on, for shutdown to report.
+pub(crate) fn spawn(
+    state: Arc<ModuleState>,
+    mut stop: mpsc::Receiver<()>,
+) -> (tokio::task::JoinHandle<()>, VendorLegWatch) {
+    let legs = VendorLegWatch::default();
+    let probe_legs = legs.clone();
+    let task = tokio::spawn(async move {
+        // A task of its own can see the shutdown while a probe blocks this one.
+        // The JoinSet ends it with this task.
+        let stopping = Arc::new(AtomicBool::new(false));
+        let mut stop_listener = tokio::task::JoinSet::new();
+        let stop_flag = Arc::clone(&stopping);
+        stop_listener.spawn(async move {
+            stop.recv().await;
+            stop_flag.store(true, Ordering::Relaxed);
+        });
+        let mut tick = tokio::time::interval(HEALTH_PROBE_INTERVAL);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let asked_only = tokio::select! {
+                biased;
+                _ = stop_listener.join_next() => return,
+                _ = tick.tick() => false,
+                () = state.runtime.probe_waits.asked.notified() => true,
+            };
+            // A probe makes blocking vendor calls, and replacing a session
+            // drops a `reqwest::blocking` client with its own runtime, which
+            // panics on an async worker.
+            blocking_section(|| {
+                let pass = catch_unwind(AssertUnwindSafe(|| {
+                    let principals = health_probe_principals(&state);
+                    plexus_core::poller::watch_vendor_calls(&probe_legs, "health probe", || {
+                        run_health_probes_for(&state, &principals, asked_only, || {
+                            stopping.load(Ordering::Relaxed)
+                        });
+                    });
+                }));
+                if pass.is_err() {
+                    tracing::error!(
+                        target: "health",
+                        "a health probe pass panicked; the next pass starts over"
+                    );
+                }
+                if !asked_only {
+                    // Start-up and the probes read whole tool lists, far more
+                    // than the module needs in between.
+                    subc_os::release_free_memory();
+                }
+            });
+        }
+    });
+    (task, legs)
+}
+
+#[cfg(test)]
+#[path = "health_probes_tests.rs"]
+mod tests;

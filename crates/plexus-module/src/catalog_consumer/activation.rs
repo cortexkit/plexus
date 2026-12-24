@@ -631,6 +631,9 @@ pub(crate) fn spawn(
         loop {
             let vault_check = vault.next_check();
             let install = tokio::select! {
+                // An installed or removed plugin goes first: reading tool lists
+                // after sign-ins can take a minute for each server.
+                biased;
                 _ = stop.recv() => return,
                 _ = tick.tick() => true,
                 _ = state.runtime.catalog_plugin_wakes.install.notified() => true,
@@ -686,6 +689,7 @@ fn unregister(state: &ModuleState, connection_id: &str) {
 
 fn refresh_connection(state: &ModuleState, connection_id: &str) {
     unregister(state, connection_id);
+    state.runtime.probe_waits.forget(OWNER, connection_id);
     // Installs, upgrades, and sign-ins register the transport before the
     // first governed call. Registration reads the reviewed manifest; it
     // neither resolves credentials nor calls a vendor.

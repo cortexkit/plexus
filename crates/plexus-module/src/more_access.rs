@@ -347,10 +347,14 @@ pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
 /// Read a plugin's tool list again when the person signed in anew: only the
 /// list says which tools the service shows now. The first sign-in seen at a
 /// connection needs it only where our list names tools that may be hidden.
+///
+/// One call reads one server's list and asks for another pass if more are due,
+/// because the calling loop also installs and removes plugins.
 fn read_lists_after_sign_ins(
     state: &ModuleState,
     listing: &Value,
 ) -> Result<(), cortexkit_store::StoreError> {
+    let mut read_one = false;
     for plugin in state.store().listed_plugins()? {
         let Some(row) = sign_in_row(listing, &plugin.credential_id)
             .filter(|row| row.general_mcp && !row.retired)
@@ -365,9 +369,14 @@ fn read_lists_after_sign_ins(
             continue;
         }
         let read = plugin.known.is_some() || !unlisted_tools(&plugin.address).is_empty();
+        if read && std::mem::replace(&mut read_one, true) {
+            state.runtime.catalog_plugin_wakes.vault.notify_one();
+            return Ok(());
+        }
         // The sign-in is kept only after the list was tried, so that a restart
         // in between tries it again. After a failure the next ordinary reading
-        // of the list, within a minute, says what the card waits for.
+        // of the list says what the card waits for. The health probe tries it
+        // within a minute, and less often while the server keeps failing.
         if !read || !activation::discover_after_sign_in(state, &plugin.connection_id, &sign_in) {
             state
                 .store()

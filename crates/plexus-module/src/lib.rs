@@ -97,6 +97,7 @@ mod github_bot_admin;
 mod github_read_tool;
 mod github_watch_admin;
 pub mod health;
+mod health_probes;
 mod hub_events;
 pub mod manifest;
 pub mod operator_confirmation;

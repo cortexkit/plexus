@@ -28,7 +28,7 @@ fn stop_between_probes_leaves_later_connections_unprobed() {
     };
     let checks = std::cell::Cell::new(0);
 
-    run_health_probes_for(&state, &["direct".into()], || {
+    crate::health_probes::run_health_probes_for(&state, &["direct".into()], false, || {
         let checked = checks.get();
         checks.set(checked + 1);
         checked > 0
@@ -46,7 +46,7 @@ fn stop_between_probes_leaves_later_connections_unprobed() {
     );
 }
 
-/// The spawned scheduler must probe DEGRADED connections, not only active ones.
+/// The spawned probe task must probe DEGRADED connections, not only active ones.
 ///
 /// This is the call-site half of the recovery fix. `clear_connection_degraded`
 /// and its use inside `refresh` are proven in plexus-core, and both were
@@ -59,13 +59,10 @@ fn stop_between_probes_leaves_later_connections_unprobed() {
 ///
 /// Uses a REST connector because its discovery is synthesized from the
 /// manifest, so a real probe runs end to end with no vendor and no network.
-/// The probe is observed through a spawned scheduler, because a correct
-/// probe function with no reachable scheduler caller cannot recover anyone.
-///
-/// Mutation-proved: removing the scheduler tick's `run_health_probes` call
-/// leaves this row degraded and fails this test.
+/// The probe is observed through the spawned task, because a correct probe
+/// function that no task calls cannot recover anyone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_spawned_scheduler_probes_degraded_connections() {
+async fn the_spawned_probes_reach_degraded_connections() {
     let store = Arc::new(crate::test_support::open_memory_store(format!(
         "probe-scope-{}",
         std::process::id()
@@ -117,25 +114,21 @@ async fn the_spawned_scheduler_probes_degraded_connections() {
         runtime: runtime_for_test(Arc::clone(&store)),
     });
     let (shutdown, stop) = mpsc::channel::<()>(1);
-    let task = crate::test_support::spawn_test_scheduler(Arc::clone(&state), stop);
-    // The first probe is due immediately; wait for a whole pass so the
-    // spawned task, rather than this test, performs the recovery.
+    let (task, _legs) = crate::health_probes::spawn(Arc::clone(&state), stop);
+    let status = || {
+        store
+            .connection("direct", "conn-rest")
+            .expect("read")
+            .expect("row")
+            .status
+    };
+    // The first probe is due immediately.
     assert!(
-        crate::test_support::scheduler_passes(&state.health, 2).await,
-        "the scheduler must run a pass"
+        crate::test_support::eventually(crate::bounded::HANG_GUARD, || status() == "active").await,
+        "the health probe must reach a degraded connection and recover it"
     );
-    let status = store
-        .connection("direct", "conn-rest")
-        .expect("read")
-        .expect("row")
-        .status;
     drop(shutdown);
-    task.await.expect("scheduler task joins");
-
-    assert_eq!(
-        status, "active",
-        "the scheduler's health probe must reach a degraded connection and recover it"
-    );
+    task.await.expect("probe task joins");
 }
 
 /// The probe must PUBLISH what it counted, not merely count it.
@@ -364,17 +357,13 @@ fn one_probe_clears_both_the_degraded_status_and_the_ask_first_default() {
     );
 }
 
-/// The scheduler must not run a health probe on every one-second tick.
+/// The scheduler must not count the connections on every one-second tick.
 ///
-/// First observe the start-due probe over an empty store, then add a pending
-/// connection. Pending connections are counted but never contacted, so a
-/// second probe would change only the published count and makes the interval
-/// gate observable without waiting sixty seconds or using a vendor.
-///
-/// Mutation-proved: removing the `health_probe_due` gate updates the count
-/// to one on the next tick and fails this test.
+/// First observe the start-due count over an empty store, then add an active
+/// connection. A second count would change the published number, which makes
+/// the interval gate observable without waiting sixty seconds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_spawned_scheduler_gates_health_probes_to_their_interval() {
+async fn the_spawned_scheduler_gates_the_counts_to_their_interval() {
     use subc_protocol::session::ModuleControlResponse;
 
     let store = Arc::new(crate::test_support::open_memory_store(format!(
@@ -389,7 +378,7 @@ async fn the_spawned_scheduler_gates_health_probes_to_their_interval() {
     let (shutdown, stop) = mpsc::channel::<()>(1);
     let task = crate::test_support::spawn_test_scheduler(state, stop);
 
-    // The start-due probe must run before the ordinary 60-second probe interval.
+    // The start-due count must run before the ordinary 60-second interval.
     let initial_metrics = tokio::time::timeout(std::time::Duration::from_secs(40), async {
         loop {
             health.stamp_heartbeat();
@@ -404,24 +393,24 @@ async fn the_spawned_scheduler_gates_health_probes_to_their_interval() {
         }
     })
     .await
-    .expect("the start-due scheduler probe runs");
+    .expect("the start-due count runs");
     assert_eq!(
         initial_metrics["connections"],
         json!(0),
-        "the initial probe must observe the empty store before the gate is tested"
+        "the initial count must observe the empty store before the gate is tested"
     );
 
     store
         .insert_connection(
             "direct",
-            "conn-pending",
+            "conn-new",
             "unused-app",
-            "pending",
+            "active",
             &json!({"required": [], "optional": [], "write_enabling": []}),
         )
-        .expect("seed pending connection");
-    // Wait for a whole later pass. An ungated probe would now publish the
-    // pending row; a correctly gated probe keeps the initial observation.
+        .expect("seed connection");
+    // Wait for a whole later pass. An ungated count would now publish the new
+    // row; a correctly gated one keeps the initial observation.
     assert!(
         crate::test_support::scheduler_passes(&health, 2).await,
         "the scheduler must keep running passes"
@@ -437,7 +426,7 @@ async fn the_spawned_scheduler_gates_health_probes_to_their_interval() {
     assert_eq!(
         metrics["connections"],
         json!(0),
-        "the next scheduler pass must not run another health probe"
+        "the next scheduler pass must not count again"
     );
 }
 

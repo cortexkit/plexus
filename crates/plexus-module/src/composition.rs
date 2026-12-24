@@ -221,6 +221,7 @@ pub struct ModuleRuntime {
     pub(crate) federated_admission: crate::federated::Admission,
     pub(crate) catalog_consumer_connection_file: Option<std::path::PathBuf>,
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
+    pub(crate) probe_waits: Arc<crate::health_probes::ProbeWaits>,
     #[cfg(test)]
     pub(crate) plugin_access_fleet: Option<crate::plugin_access::tests::FixtureFleet>,
     #[cfg(test)]
@@ -360,6 +361,8 @@ impl ModuleRuntime {
         .with_github_agent_registry(agent_registry.clone());
         let engine =
             with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
+        let probe_waits = Arc::new(crate::health_probes::ProbeWaits::default());
+        let engine = with_call_observer(engine, &probe_waits);
         let engine = match consent_cards {
             Some(cards) => engine.with_consent_cards(cards),
             None => engine,
@@ -394,6 +397,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer,
             machine_id: None,
+            probe_waits,
             watch_github,
             bot_skips: Default::default(),
             fleet_watch_ready: Some(tokio::sync::watch::channel(false).0),
@@ -460,6 +464,8 @@ impl ModuleRuntime {
         );
         let engine =
             with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
+        let probe_waits = Arc::new(crate::health_probes::ProbeWaits::default());
+        let engine = with_call_observer(engine, &probe_waits);
         let reconciler = CatalogReconciler::new(
             Arc::clone(&store),
             Arc::clone(&mcp_transport),
@@ -481,6 +487,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer: None,
             machine_id: None,
+            probe_waits,
             watch_github: Arc::new(crate::role_lease::RoleLease::test_admitted()),
             bot_skips: Default::default(),
             fleet_watch_ready: None,
@@ -546,6 +553,8 @@ impl ModuleRuntime {
         );
         let engine =
             with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
+        let probe_waits = Arc::new(crate::health_probes::ProbeWaits::default());
+        let engine = with_call_observer(engine, &probe_waits);
         let reconciler = CatalogReconciler::new(
             Arc::clone(&store),
             Arc::clone(&mcp_transport),
@@ -567,6 +576,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer: None,
             machine_id: None,
+            probe_waits,
             watch_github: Arc::new(crate::role_lease::RoleLease::test_admitted()),
             bot_skips: Default::default(),
             fleet_watch_ready: None,
@@ -668,6 +678,18 @@ fn production_web_search(
             (WebSearchService::production(), None)
         }
     }
+}
+
+/// Tell the health probes how each call ended, so that a server that is back is
+/// noticed by the first call it answers.
+fn with_call_observer(
+    engine: FacadeEngine,
+    waits: &Arc<crate::health_probes::ProbeWaits>,
+) -> FacadeEngine {
+    let waits = Arc::clone(waits);
+    engine.with_call_observer(Arc::new(move |principal, connection_id, end| {
+        waits.call_ended(principal, connection_id, end);
+    }))
 }
 
 /// Add the pre-write catalog check to the engine. Before a write or

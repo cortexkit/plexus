@@ -23,14 +23,8 @@ const SCHEDULER_TICK: std::time::Duration = std::time::Duration::from_secs(1);
 /// timeout, so sweeping at 1Hz would take the pool lock 300 times per eviction
 /// it could possibly make.
 const POOL_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
-/// How often the scheduler refreshes connection health from vendor catalogs.
-///
-/// A health probe may make one blocking vendor call per connection, so it must
-/// not run on the one-second scheduler tick. Sixty seconds bounds recovery
-/// latency while keeping that work away from the daemon's health checks, which
-/// plexus must answer within five seconds;
-/// no caller depends on sub-minute connection recovery.
-const HEALTH_PROBE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long shutdown waits for a probe. Nothing it does has to finish.
+const PROBE_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
 pub(super) struct BackgroundTasks {
     shutdown: Vec<mpsc::Sender<()>>,
@@ -39,20 +33,21 @@ pub(super) struct BackgroundTasks {
         tokio::task::JoinHandle<()>,
         std::time::Duration,
     )>,
-    /// The vendor leg the trigger scheduler is waiting on, if any, consulted
-    /// when that task overruns its shutdown grace.
-    scheduler_legs: plexus_core::poller::VendorLegWatch,
+    /// The vendor leg that a task is waiting on, if any, consulted when that
+    /// task overruns its shutdown grace.
+    legs: [(&'static str, plexus_core::poller::VendorLegWatch); 2],
 }
 
 /// The trigger scheduler's task name in shutdown logs.
 const SCHEDULER_TASK: &str = "trigger scheduler";
+const PROBE_TASK: &str = "health probes";
 
 impl BackgroundTasks {
     pub(super) async fn stop(self) {
         drop(self.shutdown);
         for (name, task, grace) in self.tasks {
-            let legs = (name == SCHEDULER_TASK).then_some(&self.scheduler_legs);
-            stop_task_watching(name, task, grace, legs).await;
+            let legs = self.legs.iter().find(|(watched, _)| *watched == name);
+            stop_task_watching(name, task, grace, legs.map(|(_, legs)| legs)).await;
         }
     }
 }
@@ -155,6 +150,9 @@ pub(super) fn spawn_background_tasks(
         audit_retention,
     );
 
+    let (probe_shutdown, probe_stop) = mpsc::channel::<()>(1);
+    let (probe_task, probe_legs) = health_probes::spawn(Arc::clone(&state), probe_stop);
+
     let (outbox_shutdown, outbox_stop) = mpsc::channel::<()>(1);
     let outbox_task = crate::bus::spawn_outbox_drain(
         Arc::clone(&state),
@@ -202,6 +200,7 @@ pub(super) fn spawn_background_tasks(
             watch_lease_shutdown,
             claim_shutdown,
             scheduler_shutdown,
+            probe_shutdown,
             outbox_shutdown,
             hub_shutdown,
             relay_shutdown,
@@ -219,6 +218,7 @@ pub(super) fn spawn_background_tasks(
             ("watch.github lease", watch_lease_task, TASK_SHUTDOWN_GRACE),
             ("role refresh", claim_task, TASK_SHUTDOWN_GRACE),
             (SCHEDULER_TASK, scheduler_task, TASK_SHUTDOWN_GRACE),
+            (PROBE_TASK, probe_task, PROBE_SHUTDOWN_GRACE),
             ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
             ("GitHub hub events", hub_task, BUS_SHUTDOWN_GRACE),
             ("relay", relay_task, BUS_SHUTDOWN_GRACE),
@@ -236,7 +236,7 @@ pub(super) fn spawn_background_tasks(
             ("agent policy watch", policy_task, TASK_SHUTDOWN_GRACE),
             ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),
         ],
-        scheduler_legs,
+        legs: [(SCHEDULER_TASK, scheduler_legs), (PROBE_TASK, probe_legs)],
     }
 }
 
@@ -414,7 +414,6 @@ pub(super) fn spawn_watched_trigger_scheduler(
         None => scheduler,
     };
     let legs = scheduler.vendor_leg_watch();
-    let probe_legs = legs.clone();
     let task = tokio::spawn(async move {
         // A separate task can receive shutdown while the pass is inside
         // block_in_place. The JoinSet aborts the listener if the scheduler
@@ -442,7 +441,7 @@ pub(super) fn spawn_watched_trigger_scheduler(
         // `Instant::now() - interval`: that panics when the monotonic clock
         // reads less than the interval, as it can shortly after boot.
         let mut last_sweep: Option<std::time::Instant> = None;
-        let mut last_health_probe: Option<std::time::Instant> = None;
+        let mut last_store_health: Option<std::time::Instant> = None;
         let mut poll_diagnostics = PollPassDiagnostics::default();
         let mut usage = state.runtime.usage_peer.as_ref().map(|peer| {
             plexus_core::usage::UsageDrain::new(Arc::clone(&state.runtime.store), Arc::clone(peer))
@@ -465,12 +464,11 @@ pub(super) fn spawn_watched_trigger_scheduler(
                         log_watch_gate(&gate);
                         last_gate_state = Some(transition);
                     }
-                    // Every computer runs the pass and probes its own
-                    // connections. The scheduler itself skips the
-                    // GitHub-watching tasks without the watch.github lease.
+                    // Every computer runs the pass. The scheduler itself skips
+                    // the GitHub-watching tasks without the watch.github lease.
                     state.health.note_host_suspension();
                     state.health.stamp_scheduler_pass();
-                    // Poll for the same principals the health probes refresh:
+                    // Poll for the same principals whose connections are probed:
                     // the operator principal plus every principal that owns a
                     // subscription or connection. Due-selection is
                     // principal-scoped, so each is scanned through its own query.
@@ -481,14 +479,14 @@ pub(super) fn spawn_watched_trigger_scheduler(
                     if sweep_due {
                         last_sweep = Some(std::time::Instant::now());
                     }
-                    let health_probe_due = last_health_probe
-                        .is_none_or(|last| last.elapsed() >= HEALTH_PROBE_INTERVAL);
-                    if health_probe_due {
-                        last_health_probe = Some(std::time::Instant::now());
+                    let store_health_due = last_store_health
+                        .is_none_or(|last| last.elapsed() >= health_probes::HEALTH_PROBE_INTERVAL);
+                    if store_health_due {
+                        last_store_health = Some(std::time::Instant::now());
                     }
-                    // The poll pass, health probe, and pool sweep run inside one
-                    // blocking section. The probe makes blocking vendor calls, and
-                    // the sweep is not merely tidy work that happens to sit here:
+                    // The poll pass and pool sweep run inside one blocking
+                    // section. A poll makes blocking vendor calls, and the sweep
+                    // is not merely tidy work that happens to sit here:
                     // evicting a pooled entry drops a reqwest::blocking client,
                     // which owns an internal tokio runtime, and dropping that on
                     // an async worker panics. This is the same hazard as every
@@ -535,14 +533,8 @@ pub(super) fn spawn_watched_trigger_scheduler(
                         state
                             .health
                             .stamp_scheduler_pass_duration(attempted, elapsed_ms);
-                        if health_probe_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
-                              // Each probe's discovery is a vendor call; record it so
-                              // shutdown names it rather than reporting a stuck task.
-                              plexus_core::poller::watch_vendor_calls(&probe_legs, "health probe", || {
-                                  run_health_probes_for(&state, &principals, || stopping.load(std::sync::atomic::Ordering::Relaxed));
-                              });
-                        }
-                        if health_probe_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                        if store_health_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                              health_probes::count_connections(&state, &principals);
                               refresh_store_health(&state, &principals);
                         }
                         // Rebuilding the declaration reads every owner's connections.
@@ -557,11 +549,6 @@ pub(super) fn spawn_watched_trigger_scheduler(
                         }
                         if sweep_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
                             state.runtime.rest_transport.sweep_idle();
-                        }
-                        // Start-up and the probes read whole tool lists, far more
-                        // than the module needs in between.
-                        if health_probe_due {
-                            subc_os::release_free_memory();
                         }
                     });
                 }
@@ -876,72 +863,6 @@ fn effective_ci_cadence_from_store(
         }
     }
     stored_cadence
-}
-
-pub(super) fn run_health_probes_for(
-    state: &ModuleState,
-    principals: &[String],
-    stop_requested: impl Fn() -> bool,
-) {
-    let mut total = 0_u64;
-    let mut degraded = 0_u64;
-    for principal in principals {
-        let connections = match state.store().list_connections(principal) {
-            Ok(connections) => connections,
-            Err(error) => {
-                tracing::warn!(
-                    target: "health",
-                    %principal,
-                    %error,
-                    "health probe connection listing failed"
-                );
-                continue;
-            }
-        };
-        for summary in connections {
-            // `degraded` is probed alongside `active`, and that is the whole
-            // point of the probe rather than an edge case.
-            //
-            // A refresh failure sets `degraded`, and only a successful refresh
-            // clears it. Skipping non-active connections would make that
-            // recovery unreachable: nothing else re-runs discovery either,
-            // because reads return early from the freshness check (only writes
-            // reach it) and `connect` consumes a single-use ticket that no
-            // longer exists.
-            //
-            // Without this, a connection can stay degraded indefinitely, across
-            // restarts, while its vendor is reachable the whole time. Every
-            // other status is deliberately skipped: `revoked` and `pending`
-            // describe authority, not health, and probing them would resurrect
-            // a connection an operator deliberately stopped, so a revoked one
-            // is neither probed nor logged here. No production path writes any
-            // further status, so none is probed for recovery.
-            if summary.status != "active" && summary.status != "degraded" {
-                continue;
-            }
-            if stop_requested() {
-                return;
-            }
-            total += 1;
-            if summary.status == "degraded" {
-                degraded += 1;
-            }
-            let result = state.runtime.reconciler.health_probe_connection(
-                principal,
-                &summary.connection_id,
-                state.runtime.credential_source().as_ref(),
-            );
-            state.health.log_connection_probe(
-                principal,
-                &summary.connection_id,
-                result.map(|_| ()),
-            );
-        }
-    }
-    // Counted BEFORE probing, from the rows as they stood, so the numbers
-    // describe what this pass set out to check. Counting after would report
-    // recoveries this pass performed and hide the condition that prompted them.
-    state.health.stamp_connections(total, degraded);
 }
 
 /// The principals worth scanning: the operator principal plus owners of a

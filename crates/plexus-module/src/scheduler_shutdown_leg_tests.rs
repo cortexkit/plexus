@@ -1,6 +1,6 @@
-//! What the trigger scheduler does when shutdown arrives while one of its
-//! health probes is waiting on a vendor: shutdown names the probe instead of
-//! reporting a stuck task, and no further probe starts.
+//! What happens while a health probe waits on a vendor that never answers:
+//! polling goes on, and a shutdown names the probe instead of reporting a stuck
+//! task and starts no further one.
 
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -86,10 +86,10 @@ async fn first_probe(entered: std::sync::mpsc::Receiver<&'static str>) -> &'stat
     tokio::task::spawn_blocking(move || entered.recv_timeout(crate::bounded::HANG_GUARD))
         .await
         .expect("wait for a probe")
-        .expect("the scheduler's health probe must reach a vendor")
+        .expect("the health probe must reach a vendor")
 }
 
-/// A scheduler stopped while its health probe waits on a vendor overruns
+/// A task stopped while its health probe waits on a vendor overruns
 /// its grace doing what a blocking vendor call must do, so shutdown names
 /// the probe and its connection at info instead of warning about a task
 /// that failed to stop.
@@ -110,13 +110,9 @@ fn shutdown_during_a_health_probe_names_the_probe_at_info() {
         crate::test_support::assert_exactly_one_test_passed(TEST, &output);
         let lines: Vec<_> = stderr
             .lines()
-            .filter(|line| line.contains("task=\"trigger scheduler\""))
+            .filter(|line| line.contains("task=\"health probes\""))
             .collect();
-        assert_eq!(
-            lines.len(),
-            1,
-            "one shutdown line for the scheduler: {stderr}"
-        );
+        assert_eq!(lines.len(), 1, "one shutdown line for the probes: {stderr}");
         let parsed = cortexkit_log::parse_line(lines[0]).expect("fleet-formatted diagnostic");
         assert_eq!(parsed.logger, "plexus.wire", "{}", lines[0]);
         assert_eq!(
@@ -128,7 +124,7 @@ fn shutdown_during_a_health_probe_names_the_probe_at_info() {
         // The probe's age varies, so check the text on either side of it.
         assert!(
             lines[0].contains(
-                "background task is waiting on a vendor leg at the end of its shutdown grace; aborting the task without waiting for the vendor task=\"trigger scheduler\" purpose=\"health probe\" connection_id=conn-probe action=\"catalog discovery\" running_ms="
+                "background task is waiting on a vendor leg at the end of its shutdown grace; aborting the task without waiting for the vendor task=\"health probes\" purpose=\"health probe\" connection_id=conn-probe action=\"catalog discovery\" running_ms="
             ) && lines[0].ends_with(
                 " grace_ms=50"
             ),
@@ -148,16 +144,11 @@ fn shutdown_during_a_health_probe_names_the_probe_at_info() {
         let mut vendor = SilentVendor::start("conn-probe", entered_tx);
         let state = probed_state(&[("conn-probe", &vendor.url)]);
         let (shutdown, stop) = mpsc::channel::<()>(1);
-        let (task, legs) = spawn_watched_trigger_scheduler(
-            crate::test_support::TEST_SCHEDULER_TICK,
-            state,
-            stop,
-            DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY,
-        );
+        let (task, legs) = health_probes::spawn(state, stop);
         first_probe(entered).await;
         drop(shutdown);
         stop_task_watching(
-            "trigger scheduler",
+            "health probes",
             task,
             std::time::Duration::from_millis(50),
             Some(&legs),
@@ -168,29 +159,29 @@ fn shutdown_during_a_health_probe_names_the_probe_at_info() {
 }
 
 /// Stop arriving while one health probe waits on its vendor lets that probe
-/// finish, but the scheduler starts no probe of the next connection.
+/// finish, but no probe of the next connection starts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_stopping_scheduler_starts_no_new_health_probe() {
+async fn a_stopping_task_starts_no_new_health_probe() {
     let (entered_tx, entered) = std::sync::mpsc::channel();
     let mut first = SilentVendor::start("conn-first", entered_tx.clone());
     let mut second = SilentVendor::start("conn-second", entered_tx);
     let state = probed_state(&[("conn-first", &first.url), ("conn-second", &second.url)]);
     let (shutdown, stop) = mpsc::channel::<()>(1);
-    let task = crate::test_support::spawn_test_scheduler(Arc::clone(&state), stop);
+    let (task, _legs) = health_probes::spawn(Arc::clone(&state), stop);
     let probed = first_probe(entered).await;
     drop(shutdown);
-    // The scheduler's blocking section cannot see the closed channel; a
+    // The task's blocking section cannot see the closed channel; a
     // listener task on another worker raises its stop flag. Give that task
     // ample time to run before the held probe returns.
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    // Release both, so a scheduler that ignores the stop probes the other
+    // Release both, so a task that ignores the stop probes the other
     // connection at once instead of hanging on it.
     first.release();
     second.release();
     tokio::time::timeout(crate::bounded::HANG_GUARD, task)
         .await
-        .expect("the scheduler stops once the held probe returns")
-        .expect("the scheduler task ends cleanly");
+        .expect("the task stops once the held probe returns")
+        .expect("the task ends cleanly");
     let (probed_vendor, other_vendor) = if probed == "conn-first" {
         (&first, &second)
     } else {
@@ -205,4 +196,44 @@ async fn a_stopping_scheduler_starts_no_new_health_probe() {
         0,
         "no probe of another connection starts after the stop"
     );
+}
+
+/// A server that accepts and never answers must not hold up polling: the
+/// scheduler goes on with its passes, and the health report stays current,
+/// while the probe still waits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn polling_goes_on_while_a_probe_waits() {
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let mut vendor = SilentVendor::start("conn-probe", entered_tx);
+    let state = probed_state(&[("conn-probe", &vendor.url)]);
+    let (probe_shutdown, probe_stop) = mpsc::channel::<()>(1);
+    let (probes, legs) = health_probes::spawn(Arc::clone(&state), probe_stop);
+    first_probe(entered).await;
+
+    let (shutdown, stop) = mpsc::channel::<()>(1);
+    let scheduler = crate::test_support::spawn_test_scheduler(Arc::clone(&state), stop);
+    assert!(
+        crate::test_support::scheduler_passes(&state.health, 5).await,
+        "the scheduler must run its passes"
+    );
+    assert_eq!(
+        legs.current().expect("the probe still waits").connection_id,
+        "conn-probe"
+    );
+    let subc_protocol::session::ModuleControlResponse::HealthCheck { metrics, .. } =
+        state.health.report()
+    else {
+        panic!("expected a health check response");
+    };
+    assert_eq!(metrics.expect("metrics")["connections"], json!(1));
+
+    drop(shutdown);
+    drop(probe_shutdown);
+    vendor.release();
+    for task in [scheduler, probes] {
+        tokio::time::timeout(crate::bounded::HANG_GUARD, task)
+            .await
+            .expect("the task stops")
+            .expect("the task ends cleanly");
+    }
 }
