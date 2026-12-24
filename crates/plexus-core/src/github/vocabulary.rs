@@ -273,8 +273,11 @@ fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
     }
     // A repo.get suffix routes through a named, repository-relative GET kind.
     // A new release must not silently drop one carried by an older release.
+    // A denied kind names paths that nobody reads, so no action has it.
     for kind in versions.iter().flat_map(|release| &release.kinds) {
-        if kind.requests.iter().any(super::agent_policy::is_suffix_get) {
+        if kind.class != super::agent_policy::Class::Denied
+            && kind.requests.iter().any(super::agent_policy::is_suffix_get)
+        {
             check(&kind.kind, &kind.kind);
         }
     }
@@ -564,7 +567,10 @@ mod tests {
                 kinds.iter().copied().collect::<Vec<_>>().join(", ")
             );
         }
-        assert_eq!(complete_coverage(), gaps.is_empty());
+        // With a gap Plexus takes back CAPABILITY, and callers stop sending the
+        // digests that a vault with its own bot grants asks for.
+        assert!(gaps.is_empty(), "{gaps:?}");
+        assert!(complete_coverage());
         let v1: Vocabulary = serde_json::from_str(RELEASES[0]).unwrap();
         assert_eq!(
             coverage_gaps(std::slice::from_ref(&v1))["comment_edit"],

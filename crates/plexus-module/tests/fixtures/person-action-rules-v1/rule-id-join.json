@@ -14,7 +14,7 @@
               "id": "plxr_fixture_join_any_local",
               "module": "plexus",
               "scope": "target_rule",
-              "scope_label": "No Fonso may send mail to join-any@aab.com",
+              "scope_label": "No Fonso may send mail to join-any@example.com",
               "subject_label": "Test Mail (work): Send mail"
             }
           ]
@@ -44,7 +44,7 @@
               "id": "plxr_fixture_join_agent",
               "module": "plexus",
               "scope": "target_rule",
-              "scope_label": "A Fonso (agent-a) may not send mail to join-agent@aab.com",
+              "scope_label": "A Fonso (agent-a) may not send mail to join-agent@example.com",
               "subject_label": "Test Mail (work): Send mail"
             },
             {
@@ -57,7 +57,7 @@
               "id": "plxr_fixture_join_any_local",
               "module": "plexus",
               "scope": "target_rule",
-              "scope_label": "No Fonso may send mail to join-any@aab.com",
+              "scope_label": "No Fonso may send mail to join-any@example.com",
               "subject_label": "Test Mail (work): Send mail"
             }
           ]
@@ -77,7 +77,7 @@
       "operation": "permissions.unblock",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-a) may not send mail to join-agent@aab.com\" for a Fonso (agent-a) in Service Connections"
+      "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-a) may not send mail to join-agent@example.com\" for a Fonso (agent-a) in Service Connections"
     },
     "reply": {
       "body": {
@@ -150,11 +150,11 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_join_any_local",
-            "scope_label": "No Fonso may send mail to join-any@aab.com",
+            "scope_label": "No Fonso may send mail to join-any@example.com",
             "target": {
               "kind": "email",
               "scope": "exact",
-              "value": "join-any@aab.com"
+              "value": "join-any@example.com"
             },
             "title": "Send mail",
             "words": {
@@ -230,11 +230,11 @@
               "kind": "agent"
             },
             "id": "plxr_fixture_join_agent",
-            "scope_label": "A Fonso (agent-a) may not send mail to join-agent@aab.com",
+            "scope_label": "A Fonso (agent-a) may not send mail to join-agent@example.com",
             "target": {
               "kind": "email",
               "scope": "exact",
-              "value": "join-agent@aab.com"
+              "value": "join-agent@example.com"
             },
             "title": "Send mail",
             "words": {
@@ -250,11 +250,11 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_join_any_local",
-            "scope_label": "No Fonso may send mail to join-any@aab.com",
+            "scope_label": "No Fonso may send mail to join-any@example.com",
             "target": {
               "kind": "email",
               "scope": "exact",
-              "value": "join-any@aab.com"
+              "value": "join-any@example.com"
             },
             "title": "Send mail",
             "words": {
@@ -294,7 +294,7 @@
         "target": {
           "kind": "email",
           "scope": "exact",
-          "value": "join-agent@aab.com"
+          "value": "join-agent@example.com"
         }
       }
     }
@@ -319,7 +319,7 @@
         "target": {
           "kind": "email",
           "scope": "exact",
-          "value": "join-any@aab.com"
+          "value": "join-any@example.com"
         }
       }
     }

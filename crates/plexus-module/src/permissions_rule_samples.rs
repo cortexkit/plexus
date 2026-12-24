@@ -34,7 +34,7 @@ async fn permissions_list_rule_samples() {
                 &store,
                 owner,
                 alf(),
-                email(TargetScope::Domain, "aab.com"),
+                email(TargetScope::Domain, "example.com"),
                 RuleEffect::Allow,
                 RuleOrigin::App,
             ),
@@ -56,7 +56,7 @@ async fn permissions_list_rule_samples() {
                 &store,
                 owner,
                 RuleHolder::AnyLocal,
-                email(TargetScope::Exact, "x@y.com"),
+                email(TargetScope::Exact, "x@example.com"),
                 RuleEffect::Deny,
                 RuleOrigin::App,
             ),
@@ -67,7 +67,7 @@ async fn permissions_list_rule_samples() {
                 &store,
                 owner,
                 RuleHolder::AnyLocal,
-                email(TargetScope::Domain, "aab.com"),
+                email(TargetScope::Domain, "example.com"),
                 RuleEffect::Allow,
                 RuleOrigin::App,
             ),
@@ -115,7 +115,7 @@ async fn permissions_list_rule_samples() {
         .unwrap();
     assert_eq!(
         exact["scope_label"],
-        "ALF may send mail to abc@aab.com, from your answer on 10 Dec 2025"
+        "ALF may send mail to abc@example.com, from your answer on 10 Dec 2025"
     );
     let stable = rows
         .into_iter()

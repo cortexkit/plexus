@@ -400,7 +400,7 @@ fn audit_keeps_two_target_winners_but_pins_only_the_first_winning_rule() {
     use crate::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 
     let engine = fixture(true, "allow");
-    let addresses = ["a@aab.com", "z@aab.com"];
+    let addresses = ["a@example.org", "z@example.org"];
     let allow = addresses.map(|address| {
         add(
             &engine,
@@ -493,7 +493,7 @@ fn audit_does_not_collect_targets_after_an_earlier_gate_refuses() {
     use crate::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 
     let engine = fixture(true, "allow");
-    let request = call(&["a@aab.com"]).with_schema_hash("stale-schema");
+    let request = call(&["a@example.org"]).with_schema_hash("stale-schema");
     assert_eq!(
         engine.authorize(request).unwrap_err().reason_code(),
         "catalog_schema_mismatch"
@@ -513,13 +513,13 @@ fn audit_shows_a_distinct_claim_outcome_on_both_attempts_that_held_the_call() {
     use crate::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 
     let engine = fixture(true, "ask_first");
-    let mut first = call(&["a@aab.com"]);
+    let mut first = call(&["a@example.org"]);
     first.request_id = "first-attempt".into();
     let id = held(&engine, first.clone());
     first.request_id = "second-attempt".into();
     assert_eq!(held(&engine, first), id);
     approve(&engine, &id);
-    let mut claim = call(&["a@aab.com"]).approved_from(&id);
+    let mut claim = call(&["a@example.org"]).approved_from(&id);
     claim.request_id = "claim-attempt".into();
     let reservation = engine.authorize(claim).unwrap();
     assert_eq!(
@@ -565,21 +565,21 @@ fn exact_deny_beats_domain_allow_and_block_beats_both() {
             &engine,
             RuleHolder::Module,
             RuleEffect::Allow,
-            email(TargetScope::Domain, "aab.com"),
+            email(TargetScope::Domain, "example.org"),
         );
         let deny = add(
             &engine,
             RuleHolder::Module,
             RuleEffect::Deny,
-            email(TargetScope::Exact, "ceo@aab.com"),
+            email(TargetScope::Exact, "ceo@example.org"),
         );
         let refused = engine
-            .authorize(call(&["bob@aab.com", "ceo@aab.com"]))
+            .authorize(call(&["bob@example.org", "ceo@example.org"]))
             .unwrap_err();
         assert_eq!(refused.reason_code(), "target_denied");
         assert!(refused.terminal());
         assert!(engine.transport().requests().is_empty());
-        let reserved = engine.authorize(call(&["bob@aab.com"])).unwrap();
+        let reserved = engine.authorize(call(&["bob@example.org"])).unwrap();
         assert_eq!(
             engine.revalidate_and_dispatch(&reserved).transmission,
             TransmissionState::Sent
@@ -593,8 +593,8 @@ fn exact_deny_beats_domain_allow_and_block_beats_both() {
         assert!(rows[0].1.contains(&format!(
             "targets:{}",
             json!([
-                {"kind":"email","value":"bob@aab.com","rule_id":allow},
-                {"kind":"email","value":"ceo@aab.com","rule_id":deny}
+                {"kind":"email","value":"bob@example.org","rule_id":allow},
+                {"kind":"email","value":"ceo@example.org","rule_id":deny}
             ])
         )));
         assert_eq!(rows[1].0.as_deref(), Some(allow.as_str()));
@@ -603,9 +603,9 @@ fn exact_deny_beats_domain_allow_and_block_beats_both() {
             .list_action_requests("direct")
             .unwrap()
             .is_empty());
-        held(&engine, call(&["x@eng.aab.com"]));
+        held(&engine, call(&["x@eng.example.org"]));
         set_policy(&engine, "block");
-        for addr in ["ceo@aab.com", "bob@aab.com"] {
+        for addr in ["ceo@example.org", "bob@example.org"] {
             assert_eq!(
                 engine.authorize(call(&[addr])),
                 Err(Denial::Policy(PolicyDenial::Blocked))
@@ -617,34 +617,34 @@ fn exact_deny_beats_domain_allow_and_block_beats_both() {
 #[test]
 fn agents_use_daemon_stamps_but_rules_do_not_supply_grants() {
     let engine = fixture(true, "allow");
-    let a = call(&["bob@aab.com"]).with_scope_attribution_only(agent_scope("agent-a", true));
-    let b = call(&["bob@aab.com"]).with_scope_attribution_only(agent_scope("agent-b", true));
+    let a = call(&["bob@example.org"]).with_scope_attribution_only(agent_scope("agent-a", true));
+    let b = call(&["bob@example.org"]).with_scope_attribution_only(agent_scope("agent-b", true));
     add(
         &engine,
         RuleHolder::Agent("agent-a".into()),
         RuleEffect::Allow,
-        email(TargetScope::Exact, "bob@aab.com"),
+        email(TargetScope::Exact, "bob@example.org"),
     );
     assert!(engine.authorize(a.clone()).is_ok());
     held(&engine, b.clone());
     assert!(
-        matches!(engine.authorize(call(&["bob@aab.com"]).with_scope(agent_scope("agent-a", true))), Err(Denial::GrantRefusal(refusal)) if refusal.detail().layer == crate::grant_refusal::Layer::Agent)
+        matches!(engine.authorize(call(&["bob@example.org"]).with_scope(agent_scope("agent-a", true))), Err(Denial::GrantRefusal(refusal)) if refusal.detail().layer == crate::grant_refusal::Layer::Agent)
     );
     add(
         &engine,
         RuleHolder::AnyLocal,
         RuleEffect::Allow,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.org"),
     );
     assert!(engine.authorize(a).is_ok());
     assert!(engine.authorize(b).is_ok());
-    held(&engine, call(&["bob@aab.com"]));
+    held(&engine, call(&["bob@example.org"]));
     engine
         .store()
         .sql_for_test(|conn| conn.execute("DELETE FROM grants WHERE grant_id='grant'", []));
     assert_eq!(
         engine.authorize(
-            call(&["bob@aab.com"]).with_scope_attribution_only(agent_scope("agent-a", true))
+            call(&["bob@example.org"]).with_scope_attribution_only(agent_scope("agent-a", true))
         ),
         Err(Denial::Grant(GrantDenial::Missing))
     );
@@ -653,7 +653,7 @@ fn agents_use_daemon_stamps_but_rules_do_not_supply_grants() {
 #[test]
 fn delegating_and_facade_calls_keep_their_distinct_agent_grants() {
     let engine = fixture(true, "allow");
-    let request = call(&["bob@aab.com"])
+    let request = call(&["bob@example.org"])
         .with_scope(agent_scope("agent-b", true))
         .with_attributed_agent("agent-a");
     engine
@@ -676,7 +676,7 @@ fn delegating_and_facade_calls_keep_their_distinct_agent_grants() {
         &engine,
         RuleHolder::Agent("agent-b".into()),
         RuleEffect::Allow,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.org"),
     );
     let reserved = engine.authorize(request).unwrap();
     assert_eq!(reserved.agent_grant.unwrap().grant_id, "agent-grant");
@@ -685,7 +685,7 @@ fn delegating_and_facade_calls_keep_their_distinct_agent_grants() {
     let (engine, seams) = facade_test_engine();
     manifest(engine.store(), true);
     let request = facade_origin::request(
-        call(&["bob@aab.com"])
+        call(&["bob@example.org"])
             .with_scope(agent_scope("agent-b", true))
             .with_bound_agent("agent-a", "handle-a"),
         None,
@@ -694,13 +694,13 @@ fn delegating_and_facade_calls_keep_their_distinct_agent_grants() {
         &engine,
         RuleHolder::Agent("agent-b".into()),
         RuleEffect::Deny,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.org"),
     );
     add(
         &engine,
         RuleHolder::Agent("agent-a".into()),
         RuleEffect::Allow,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.org"),
     );
     assert_eq!(
         engine
@@ -765,7 +765,7 @@ fn ask_first_respects_targetless_rules_and_does_not_skip_uncovered_targets() {
         &engine,
         RuleHolder::Module,
         RuleEffect::Allow,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.org"),
     );
     for skip in [false, true] {
         engine
@@ -774,8 +774,8 @@ fn ask_first_respects_targetless_rules_and_does_not_skip_uncovered_targets() {
                 allow_ask_first_writes: skip,
                 ..Default::default()
             });
-        assert!(engine.authorize(call(&["bob@aab.com"])).is_ok());
-        held(&engine, call(&["bob@aab.com", "alice@other.com"]));
+        assert!(engine.authorize(call(&["bob@example.org"])).is_ok());
+        held(&engine, call(&["bob@example.org", "alice@other.com"]));
         assert_eq!(
             engine.authorize(call(&["alice@other.com"]).without_per_call_approval()),
             Err(Denial::Policy(PolicyDenial::AskFirst))
@@ -824,12 +824,12 @@ fn a_deny_added_to_a_pending_call_refuses_the_approval_permanently() {
             expires_at: None,
         })
         .unwrap();
-    let id = held(&engine, call(&["bob@aab.com"]));
+    let id = held(&engine, call(&["bob@example.org"]));
     let deny = add(
         &engine,
         RuleHolder::Module,
         RuleEffect::Deny,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.org"),
     );
     assert_eq!(
         engine
@@ -841,7 +841,7 @@ fn a_deny_added_to_a_pending_call_refuses_the_approval_permanently() {
     engine.store().revoke_target_rule("direct", &deny).unwrap();
     assert_retired(&engine, &id);
     assert_eq!(
-        engine.authorize(call(&["bob@aab.com"]).approved_from(&id)),
+        engine.authorize(call(&["bob@example.org"]).approved_from(&id)),
         Err(Denial::Policy(PolicyDenial::ApprovalConsumed))
     );
 }
@@ -868,7 +868,7 @@ fn answering_a_card_rechecks_the_filed_holder_not_the_decider() {
 
     let engine = fixture(true, "ask_first");
     let scope = agent_scope("agent-a", true);
-    let request = call(&["bob@aab.com"]).with_scope_attribution_only(scope.clone());
+    let request = call(&["bob@example.org"]).with_scope_attribution_only(scope.clone());
     let id = held(&engine, request.clone());
     assert_eq!(held(&engine, request), id);
     let held_audit: Vec<String> = engine.store().sql_for_test(|conn| conn.prepare(
@@ -889,7 +889,7 @@ fn answering_a_card_rechecks_the_filed_holder_not_the_decider() {
         &engine,
         RuleHolder::Agent("agent-a".into()),
         RuleEffect::Deny,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.org"),
     );
     let engine = engine.with_consent_cards(Arc::new(ConsentCards::new(Arc::new(ExecutionReport))));
     assert_eq!(
@@ -907,7 +907,7 @@ fn answering_a_card_rechecks_the_filed_holder_not_the_decider() {
 fn claim_refuses_a_late_deny_without_queueing_the_approval() {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let engine = fixture(true, "allow");
-    let id = held(&engine, call(&["bob@aab.com"]));
+    let id = held(&engine, call(&["bob@example.org"]));
     approve(&engine, &id);
     let request = engine
         .store()
@@ -926,7 +926,7 @@ fn claim_refuses_a_late_deny_without_queueing_the_approval() {
                 &mutation_engine,
                 RuleHolder::Module,
                 RuleEffect::Deny,
-                email(TargetScope::Exact, "bob@aab.com"),
+                email(TargetScope::Exact, "bob@example.org"),
             ));
         }
         None
@@ -951,15 +951,15 @@ fn revoked_allow_stops_reserved_dispatch_and_the_next_call_asks() {
         &engine,
         RuleHolder::Module,
         RuleEffect::Allow,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.org"),
     );
-    let reservation = engine.authorize(call(&["bob@aab.com"])).unwrap();
+    let reservation = engine.authorize(call(&["bob@example.org"])).unwrap();
     engine.store().revoke_target_rule("direct", &rule).unwrap();
     assert_eq!(
         engine.revalidate_and_dispatch(&reservation).transmission,
         TransmissionState::NotSent
     );
-    held(&engine, call(&["bob@aab.com"]));
+    held(&engine, call(&["bob@example.org"]));
     assert!(engine.transport().requests().is_empty());
 }
 
@@ -978,9 +978,9 @@ fn rule_journal_restore_fences_a_reserved_allow_before_claim() {
         &engine,
         RuleHolder::Module,
         RuleEffect::Allow,
-        email(TargetScope::Exact, "bob@aab.com"),
+        email(TargetScope::Exact, "bob@example.org"),
     );
-    let reservation = engine.authorize(call(&["bob@aab.com"])).unwrap();
+    let reservation = engine.authorize(call(&["bob@example.org"])).unwrap();
     let store = engine.store();
     store
         .insert_connection("other-owner", "connection", "mock", "disabled", &json!({}))
@@ -1033,7 +1033,7 @@ fn rule_journal_restore_fences_a_reserved_allow_before_claim() {
         TransmissionState::NotSent
     );
     assert!(engine.transport().requests().is_empty());
-    held(&engine, call(&["bob@aab.com"]));
+    held(&engine, call(&["bob@example.org"]));
     drop(engine);
 
     let reopened = PlexusStore::open(&descriptor).unwrap();
@@ -1050,9 +1050,9 @@ fn rule_journal_restore_fences_a_reserved_allow_before_claim() {
 fn invalidation_preserves_once_approval_and_another_owners_reservation() {
     let engine = fixture(true, "allow");
     let store = engine.store();
-    let id = held(&engine, call(&["bob@aab.com"]));
+    let id = held(&engine, call(&["bob@example.org"]));
     approve(&engine, &id);
-    let approved = call(&["bob@aab.com"]).approved_from(&id);
+    let approved = call(&["bob@example.org"]).approved_from(&id);
     let before = engine.authorize(approved.clone()).unwrap();
     store
         .insert_connection("other-owner", "connection", "mock", "disabled", &json!({}))
@@ -1066,7 +1066,7 @@ fn invalidation_preserves_once_approval_and_another_owners_reservation() {
         &engine,
         RuleHolder::Module,
         RuleEffect::Allow,
-        email(TargetScope::Exact, "other@aab.com"),
+        email(TargetScope::Exact, "other@example.org"),
     );
     assert_eq!(
         store
@@ -1113,10 +1113,10 @@ fn approval_rejects_a_different_holder_in_the_same_scope() {
     let engine = fixture(true, "allow");
     let id = held(
         &engine,
-        call(&["bob@aab.com"]).with_scope_attribution_only(agent_scope("agent-a", false)),
+        call(&["bob@example.org"]).with_scope_attribution_only(agent_scope("agent-a", false)),
     );
     approve(&engine, &id);
-    let other = call(&["bob@aab.com"])
+    let other = call(&["bob@example.org"])
         .with_scope_attribution_only(agent_scope("agent-b", false))
         .approved_from(&id);
     assert_eq!(

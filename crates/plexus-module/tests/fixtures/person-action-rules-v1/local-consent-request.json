@@ -26,12 +26,12 @@
     {
       "effect": "grant",
       "id": "always_exact",
-      "label": "Always allow this Fonso to send mail to abc@aab.com"
+      "label": "Always allow this Fonso to send mail to abc@example.com"
     },
     {
       "effect": "grant",
       "id": "always_scope",
-      "label": "Always allow this Fonso to send mail to anyone at aab.com"
+      "label": "Always allow this Fonso to send mail to anyone at example.com"
     },
     {
       "effect": "decline",
@@ -41,7 +41,7 @@
   ],
   "preview": {
     "label": "Will send",
-    "text": "to: abc@aab.com\ntext: hello"
+    "text": "to: abc@example.com\ntext: hello"
   },
   "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",
   "requester_ref": "req_fixture",

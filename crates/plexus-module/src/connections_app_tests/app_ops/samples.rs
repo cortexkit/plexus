@@ -5,7 +5,7 @@ use std::{fs, path::Path};
 async fn app_operation_samples() {
     let mut rig = Rig::new();
     let mut samples = serde_json::Map::new();
-    let valid = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "allow");
+    let valid = add_params(SEND, "email", "exact", "Bob <BOB@example.com>", "allow");
     rig.bind(None).await;
     let unadmitted = rig.call(ADD, valid.clone()).await;
     refused(&unadmitted, "caller_not_allowed");
@@ -62,14 +62,14 @@ async fn app_operation_samples() {
             "invalid_kind",
             "unknown",
             "exact",
-            "bob@aab.com",
+            "bob@example.com",
             "invalid_request",
         ),
         (
             "invalid_scope",
             "email",
             "unknown",
-            "bob@aab.com",
+            "bob@example.com",
             "invalid_request",
         ),
         (
@@ -90,7 +90,7 @@ async fn app_operation_samples() {
             "target_kind_not_declared",
             "web.host",
             "exact",
-            "aab.com",
+            "example.com",
             "target_kind_not_declared",
         ),
     ] {
@@ -135,7 +135,7 @@ async fn app_operation_samples() {
             json!({"request":{"method":ADD,"params":valid},"check":prompt,"reply":captured}),
         );
     }
-    let params = add_params(SEND, "email", "domain", "aab.com", "deny");
+    let params = add_params(SEND, "email", "domain", "example.com", "deny");
     let mut deny = sample_frame(&rig.call(ADD, params.clone()).await);
     assert_eq!(deny["body"]["outcome"], "added");
     let deny_id = deny["body"]["rule_id"].as_str().unwrap().to_owned();
@@ -197,7 +197,7 @@ async fn app_operation_samples() {
         "direct",
         SHARED,
         "agent-a",
-        "bob@aab.com",
+        "bob@example.com",
     );
     let mut audit = sample_frame(&rig.call(AUDIT, params.clone()).await);
     assert!(audit["body"]["entries"][0]["ts"].is_number());
@@ -377,13 +377,13 @@ async fn rule_id_join_samples() {
     let agent_params = json!({
         "connection_id": SHARED, "action": SEND,
         "holder": {"kind": "agent", "agent_id": "agent-a"},
-        "target": {"kind": "email", "scope": "exact", "value": "join-agent@aab.com"},
+        "target": {"kind": "email", "scope": "exact", "value": "join-agent@example.com"},
         "effect": "deny",
     });
     let any_params = json!({
         "connection_id": SHARED, "action": SEND,
         "holder": {"kind": "any_local"},
-        "target": {"kind": "email", "scope": "exact", "value": "join-any@aab.com"},
+        "target": {"kind": "email", "scope": "exact", "value": "join-any@example.com"},
         "effect": "deny",
     });
 

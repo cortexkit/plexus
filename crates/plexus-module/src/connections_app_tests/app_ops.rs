@@ -164,10 +164,13 @@ async fn route_admission_uses_only_the_daemon_app_stamp_and_phone_production_pro
         } else {
             refused(&reply, "caller_not_allowed");
         }
-        let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "allow");
+        let params = add_params(SEND, "email", "exact", "Bob <BOB@example.com>", "allow");
         if writes {
             let (id, check, request) = begin_check(&mut rig, ADD, params).await;
-            assert!(request["summary"].as_str().unwrap().contains("bob@aab.com"));
+            assert!(request["summary"]
+                .as_str()
+                .unwrap()
+                .contains("bob@example.com"));
             assert_eq!(
                 body(
                     &answer_check(
@@ -227,7 +230,7 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
     bind_owner(&mut rig, phone_bind(Some("production"))).await;
     let owner = "direct";
     seed_app(rig.state.store(), owner, SHARED);
-    let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "allow");
+    let params = add_params(SEND, "email", "exact", "Bob <BOB@example.com>", "allow");
     for code in [
         subc_protocol::error_codes::OPERATOR_DECLINED,
         "OPERATOR_UNAVAILABLE",
@@ -235,7 +238,7 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
         let (id, check, request) = begin_check(&mut rig, ADD, params.clone()).await;
         assert_eq!(
             request["summary"],
-            "Let any Fonso send mail to bob@aab.com with Test Mail without asking"
+            "Let any Fonso send mail to bob@example.com with Test Mail without asking"
         );
         let reply = answer_check(&mut rig, id, &check, Some(code)).await;
         if code == subc_protocol::error_codes::OPERATOR_DECLINED {
@@ -258,7 +261,7 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].rule.effect, RuleEffect::Allow);
     assert!(
-        matches!(&rules[0].rule.target, RuleTarget::Target { value, .. } if value == "bob@aab.com")
+        matches!(&rules[0].rule.target, RuleTarget::Target { value, .. } if value == "bob@example.com")
     );
     let (id, check, _) = begin_check(&mut rig, ADD, params.clone()).await;
     assert_eq!(
@@ -269,12 +272,12 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
     let (id, check, request) = begin_check(
         &mut rig,
         ADD,
-        add_params(SEND, "email", "domain", "aab.com", "allow"),
+        add_params(SEND, "email", "domain", "example.com", "allow"),
     )
     .await;
     assert_eq!(
         request["summary"],
-        "Let any Fonso send mail to anyone at aab.com with Test Mail without asking"
+        "Let any Fonso send mail to anyone at example.com with Test Mail without asking"
     );
     let goodbye =
         Frame::build(FrameType::Goodbye, wire::control_flags(), 17, 3, 0, vec![]).unwrap();
@@ -296,7 +299,7 @@ async fn deny_rule_saves_without_sending_operator_confirmation() {
     let mut rig = Rig::new();
     bind_owner(&mut rig, phone_bind(Some("production"))).await;
     seed_app(rig.state.store(), "direct", SHARED);
-    let params = add_params(SEND, "email", "exact", "Bob <BOB@aab.com>", "deny");
+    let params = add_params(SEND, "email", "exact", "Bob <BOB@example.com>", "deny");
     let id = rig
         .request(17, 3, json!({"method":ADD,"params":params}))
         .await;
@@ -334,7 +337,7 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
             SEND,
             "unknown",
             "exact",
-            "bob@aab.com",
+            "bob@example.com",
             "invalid_request",
             None,
         ),
@@ -342,7 +345,7 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
             SEND,
             "email",
             "unknown",
-            "bob@aab.com",
+            "bob@example.com",
             "invalid_request",
             None,
         ),
@@ -358,7 +361,7 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
             SEND,
             "web.host",
             "exact",
-            "aab.com",
+            "example.com",
             "target_kind_not_declared",
             Some("target.kind"),
         ),
@@ -385,8 +388,8 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
         ("navigate", "web.host", "domain", "github.io"),
         ("navigate", "web.host", "domain", "127.0.0.1"),
         ("navigate", "web.host", "domain", "localhost"),
-        ("navigate", "web.host", "domain", "www.aab.com"),
-        ("navigate", "web.host", "exact", "https://aab.com/"),
+        ("navigate", "web.host", "domain", "www.example.com"),
+        ("navigate", "web.host", "exact", "https://example.com/"),
     ] {
         let response = rig
             .call(ADD, add_params(action, kind, scope, value, "allow"))
@@ -394,7 +397,7 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
         refused(&response, "invalid_target_value");
         assert_eq!(body(&response)["detail"], json!({"field":"target.value"}));
     }
-    let valid = add_params(SEND, "email", "exact", "bob@aab.com", "allow");
+    let valid = add_params(SEND, "email", "exact", "bob@example.com", "allow");
     for (key, value, code) in [
         ("connection_id", json!("foreign"), "unknown_connection"),
         ("connection_id", json!("missing"), "unknown_connection"),
@@ -438,12 +441,12 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
     let (id, check, request) = begin_check(
         &mut rig,
         ADD,
-        add_params("*", "web.host", "domain", "AAB.COM", "allow"),
+        add_params("*", "web.host", "domain", "EXAMPLE.COM", "allow"),
     )
     .await;
     assert_eq!(
         request["summary"],
-        "Let any Fonso use Test Mail with aab.com and its subdomains without asking"
+        "Let any Fonso use Test Mail with example.com and its subdomains without asking"
     );
     assert_eq!(
         body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
@@ -486,8 +489,8 @@ async fn allow_check_summaries_use_the_reviewed_connection_label() {
     });
     for (params, summary) in [
         (whole_action, "Let the Fonso agent-a use Test Mail (work) for Send without asking"),
-        (add_params("navigate", "web.host", "domain", "AAB.COM", "allow"),
-         "Let any Fonso navigate to aab.com and its subdomains with Test Mail (work) without asking"),
+        (add_params("navigate", "web.host", "domain", "EXAMPLE.COM", "allow"),
+         "Let any Fonso navigate to example.com and its subdomains with Test Mail (work) without asking"),
     ] {
         let (id, check, request) = begin_check(&mut rig, ADD, params).await;
         assert_eq!(request["summary"], summary);
@@ -773,7 +776,7 @@ async fn apps_ignore_non_operator_data_even_when_connection_ids_collide() {
         ),
         json!({"entries":[],"next_cursor":null})
     );
-    let mut add = add_params(SEND, "email", "exact", "paired@aab.com", "allow");
+    let mut add = add_params(SEND, "email", "exact", "paired@example.com", "allow");
     add["holder"] = json!({"kind":"agent","agent_id":"agent-a"});
     let (id, check, _) = begin_check(&mut rig, ADD, add).await;
     assert_eq!(

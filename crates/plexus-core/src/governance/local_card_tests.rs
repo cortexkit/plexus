@@ -114,7 +114,7 @@ fn rules(engine: &Engine) -> Vec<crate::storage::target_rules::TargetRule> {
 fn target_schema_authorization_refuses_unreviewed_active_rows() {
     let (engine, cards) = setup(true);
     let store = engine.store();
-    let call = agent_call(&["bob@aab.com"]);
+    let call = agent_call(&["bob@example.com"]);
     let schemas = [
         (json!({"type":"object","additionalProperties":true}), false),
         (
@@ -199,7 +199,7 @@ fn card_option_ids_effects_labels_and_complete_preview() {
         agent_call(&[
             "x@mail.yahoo.com",
             "X@mail.yahoo.com",
-            "b@aab.com",
+            "b@example.com",
             "c@bbc.com",
         ]),
     );
@@ -271,11 +271,11 @@ fn a_tool_labelled_destructive_says_that_it_can_delete() {
 #[test]
 fn scope_answer_commits_one_agent_rule_before_dispatch() {
     let (engine, cards) = setup(true);
-    let id = held(&engine, agent_call(&["bob@aab.com"]));
+    let id = held(&engine, agent_call(&["bob@example.com"]));
     let row = request_row(&engine, &id);
     assert_eq!(
         last_card(&cards)["options"][2]["label"],
-        "Always allow this Fonso to send to anyone at aab.com"
+        "Always allow this Fonso to send to anyone at example.com"
     );
     let before = generation(&engine);
     assert_eq!(
@@ -291,7 +291,7 @@ fn scope_answer_commits_one_agent_rule_before_dispatch() {
     assert_eq!(recorded[0].rule.holder, RuleHolder::Agent("agent-a".into()));
     assert_eq!(
         recorded[0].rule.target,
-        email(TargetScope::Domain, "aab.com")
+        email(TargetScope::Domain, "example.com")
     );
     assert_eq!(
         recorded[0].rule.made_by,
@@ -301,7 +301,9 @@ fn scope_answer_commits_one_agent_rule_before_dispatch() {
     assert_eq!(rules(&engine).len(), 1);
     assert_eq!(generation(&engine), before + 1);
     assert_eq!(engine.transport().requests().len(), 1);
-    let reservation = engine.authorize(agent_call(&["alice@aab.com"])).unwrap();
+    let reservation = engine
+        .authorize(agent_call(&["alice@example.com"]))
+        .unwrap();
     engine.dispatch_checked(&reservation);
     assert_eq!(engine.transport().requests().len(), 2);
     assert_eq!(cards.0.lock().unwrap().len(), 1);
@@ -314,9 +316,9 @@ fn refresh_replays_only_the_exact_targets_offered_at_filing() {
         &engine,
         RuleHolder::Agent("agent-a".into()),
         RuleEffect::Allow,
-        email(TargetScope::Exact, "alice@aab.com"),
+        email(TargetScope::Exact, "alice@example.com"),
     );
-    let call = agent_call(&["alice@aab.com", "bob@aab.com", "carl@bbc.com"]);
+    let call = agent_call(&["alice@example.com", "bob@example.com", "carl@bbc.com"]);
     let id = held(&engine, call.clone());
     let filed = last_card(&cards)["options"].clone();
     assert!(filed[1]["label"]
@@ -340,7 +342,7 @@ fn refresh_replays_only_the_exact_targets_offered_at_filing() {
         .collect();
     assert_eq!(
         values,
-        ["bob@aab.com".to_owned(), "carl@bbc.com".to_owned()].into()
+        ["bob@example.com".to_owned(), "carl@bbc.com".to_owned()].into()
     );
     assert_eq!(engine.transport().requests().len(), 1);
 }
@@ -348,12 +350,12 @@ fn refresh_replays_only_the_exact_targets_offered_at_filing() {
 #[test]
 fn deny_fence_checks_live_rules_before_inserting_exact_allows() {
     let (engine, _) = setup(true);
-    let id = held(&engine, agent_call(&["bob@aab.com"]));
+    let id = held(&engine, agent_call(&["bob@example.com"]));
     let rule_id = add(
         &engine,
         RuleHolder::Agent("agent-a".into()),
         RuleEffect::Deny,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.com"),
     );
     let before = generation(&engine);
     let refusal = answer(&engine, request_row(&engine, &id), "always_exact").unwrap_err();
@@ -374,9 +376,9 @@ fn deny_fence_checks_live_rules_before_inserting_exact_allows() {
 #[test]
 fn stale_declaration_does_not_reuse_or_grant_but_can_be_declined() {
     let (engine, _) = setup(true);
-    let keyed = agent_call(&["bob@aab.com"]).with_call_key("original");
+    let keyed = agent_call(&["bob@example.com"]).with_call_key("original");
     let id = held(&engine, keyed.clone());
-    let unkeyed = agent_call(&["bob@aab.com"]);
+    let unkeyed = agent_call(&["bob@example.com"]);
     let other = held(&engine, unkeyed.clone());
     manifest(engine.store(), false);
     let before = generation(&engine);
@@ -417,8 +419,8 @@ fn mixed_kinds_have_no_scope_and_words_are_part_of_the_declaration() {
             .push(json!({"pointer":"/agent_id","kind":"web.host"}));
     };
     manifest_with(engine.store(), true, "Mail fixture", mixed);
-    let mut call = agent_call(&["bob@aab.com"]);
-    call.args["agent_id"] = json!("https://www.aab.com/path");
+    let mut call = agent_call(&["bob@example.com"]);
+    call.args["agent_id"] = json!("https://www.example.com/path");
     let id = held(&engine, call);
     let body = last_card(&cards);
     assert_eq!(option_ids(&body), ["approve", "always_exact", "deny"]);
@@ -442,11 +444,11 @@ fn mixed_kinds_have_no_scope_and_words_are_part_of_the_declaration() {
     assert_eq!(
         payload["choices"]["always_exact"][0],
         json!({"owner":"direct","connection":"connection","action":"write_item",
-        "holder":{"kind":"agent","agent_id":"agent-a"},"type":"target","kind":"email","scope":"exact","value":"bob@aab.com"})
+        "holder":{"kind":"agent","agent_id":"agent-a"},"type":"target","kind":"email","scope":"exact","value":"bob@example.com"})
     );
     assert_eq!(
         payload["choices"]["always_exact"][1]["value"],
-        "www.aab.com"
+        "www.example.com"
     );
     manifest_with(engine.store(), true, "Mail fixture", |baseline| {
         mixed(baseline);
@@ -487,7 +489,7 @@ fn browser_host_scope_names_the_registered_domain_and_its_subdomains() {
         baseline["targets"][0]["kind"] = json!("web.host");
         baseline["words"] = json!({"to":"navigate to", "does":"navigates"});
     });
-    held(&engine, agent_call(&["https://www.aab.com/x"]));
+    held(&engine, agent_call(&["https://www.example.com/x"]));
     let body = last_card(&cards);
     assert_eq!(
         option_ids(&body),
@@ -495,7 +497,7 @@ fn browser_host_scope_names_the_registered_domain_and_its_subdomains() {
     );
     assert_eq!(
         body["options"][2]["label"],
-        "Always allow this Fonso to navigate to aab.com and its subdomains"
+        "Always allow this Fonso to navigate to example.com and its subdomains"
     );
     held(&engine, agent_call(&["https://localhost/x"]));
     assert_eq!(
@@ -551,7 +553,7 @@ fn new_public_mail_policy_stales_an_offer_but_not_an_existing_rule() {
         &engine,
         RuleHolder::Agent("agent-b".into()),
         RuleEffect::Allow,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.com"),
     );
     // Simulate a public-mail list update by planting a gmail.com domain rule
     // and an offer that predates the domain's exclusion.
@@ -605,7 +607,7 @@ fn answers_do_not_write_rules_after_cancellation_expiry_or_shape_change() {
         "args_snapshot='{}'",
     ] {
         let (engine, _) = setup(true);
-        let id = held(&engine, agent_call(&["bob@aab.com"]));
+        let id = held(&engine, agent_call(&["bob@example.com"]));
         let filed = request_row(&engine, &id);
         engine.store().sql_for_test(|conn| {
             conn.execute(
@@ -632,7 +634,7 @@ fn answers_do_not_write_rules_after_cancellation_expiry_or_shape_change() {
 #[test]
 fn rule_audit_failure_rolls_back_the_grant_and_the_approval() {
     let (engine, _) = setup(true);
-    let id = held(&engine, agent_call(&["bob@aab.com"]));
+    let id = held(&engine, agent_call(&["bob@example.com"]));
     let filed = request_row(&engine, &id);
     engine.store().sql_for_test(|conn| conn.execute_batch(
         "CREATE TRIGGER refuse_rule_audit BEFORE INSERT ON audit_journal WHEN NEW.action='rule_add' AND NEW.gate='ceremony'
@@ -661,7 +663,7 @@ fn rule_audit_failure_rolls_back_the_grant_and_the_approval() {
 #[test]
 fn corrupt_offer_is_a_store_failure_on_refresh_and_answer() {
     let (engine, cards) = setup(true);
-    let call = agent_call(&["bob@aab.com"]);
+    let call = agent_call(&["bob@example.com"]);
     let id = held(&engine, call.clone());
     let filed = request_row(&engine, &id);
     engine.store().sql_for_test(|conn| {

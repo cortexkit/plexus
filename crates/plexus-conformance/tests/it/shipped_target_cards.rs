@@ -158,7 +158,7 @@ fn resend_card_covers_to_and_cc_when_bcc_is_omitted() {
         vec![(
             send,
             json!({
-                "to":["bob@aab.com"], "cc":["alice@aab.com"], "from":"sender@vendor.example",
+                "to":["bob@example.com"], "cc":["alice@example.com"], "from":"sender@vendor.example",
                 "subject":"Status", "text":"Everything is ready."
             }),
         )],
@@ -169,13 +169,13 @@ fn resend_card_covers_to_and_cc_when_bcc_is_omitted() {
         json!([
             {"id":"approve","effect":"grant","label":"Allow once"},
             {"id":"always_exact","effect":"grant","label":"Always allow ALF to send mail to these 2 addresses"},
-            {"id":"always_scope","effect":"grant","label":"Always allow ALF to send mail to anyone at aab.com"},
+            {"id":"always_scope","effect":"grant","label":"Always allow ALF to send mail to anyone at example.com"},
             {"id":"deny","effect":"decline","label":"Don't allow"}
         ])
     );
     let preview = card["preview"]["text"].as_str().unwrap();
     assert!(
-        preview.contains("bob@aab.com") && preview.contains("alice@aab.com"),
+        preview.contains("bob@example.com") && preview.contains("alice@example.com"),
         "{preview}"
     );
     println!(
@@ -196,7 +196,7 @@ fn browserbase_card_offers_the_registered_domain_and_its_subdomains() {
         .unwrap();
     let cards = cards_for(
         "browserbase",
-        vec![(navigate, json!({"url":"https://www.aab.com/x"}))],
+        vec![(navigate, json!({"url":"https://www.example.com/x"}))],
     );
     let options = cards[0]["options"].as_array().unwrap();
     let ids = options
@@ -206,7 +206,7 @@ fn browserbase_card_offers_the_registered_domain_and_its_subdomains() {
     assert_eq!(ids, ["approve", "always_exact", "always_scope", "deny"]);
     assert_eq!(
         options[2]["label"],
-        "Always allow ALF to navigate to aab.com and its subdomains"
+        "Always allow ALF to navigate to example.com and its subdomains"
     );
 }
 

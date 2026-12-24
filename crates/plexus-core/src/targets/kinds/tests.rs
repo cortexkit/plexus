@@ -7,9 +7,12 @@ const WEB: TargetKind = TargetKind::WebHost;
 fn email_normalizes_a_single_mailbox() {
     for (raw, expected) in [
         ("Name <a@b.com>", "a@b.com"),
-        (" ALICE+tag@AAB.COM ", "alice+tag@aab.com"),
+        (" ALICE+tag@EXAMPLE.COM ", "alice+tag@example.com"),
         ("\"Doe, Jane\" <Jane@BÜCHER.DE>", "jane@xn--bcher-kva.de"),
-        ("\"Ops <east>\"<\"Ab@Cd\"@AAB.COM>", "\"ab@cd\"@aab.com"),
+        (
+            "\"Ops <east>\"<\"Ab@Cd\"@EXAMPLE.COM>",
+            "\"ab@cd\"@example.com",
+        ),
         ("jane@xn--bcher-kva.de", "jane@xn--bcher-kva.de"),
         ("x@INTRANET", "x@intranet"),
         ("X@[IPv6:2001:DB8::1]", "x@[ipv6:2001:db8::1]"),
@@ -18,9 +21,9 @@ fn email_normalizes_a_single_mailbox() {
     }
     assert_eq!(
         EMAIL
-            .normalize_rule_value(Exact, "Bob <BOB@aab.com>")
+            .normalize_rule_value(Exact, "Bob <BOB@example.com>")
             .as_deref(),
-        Some("bob@aab.com")
+        Some("bob@example.com")
     );
 }
 
@@ -48,17 +51,20 @@ fn email_refuses_malformed_and_multiple_mailboxes() {
 
 #[test]
 fn email_domain_scope_is_the_full_domain_and_matches_only_that_domain() {
-    assert_eq!(EMAIL.domain_scope("abc@mail.aab.com"), Some("mail.aab.com"));
+    assert_eq!(
+        EMAIL.domain_scope("abc@mail.example.com"),
+        Some("mail.example.com")
+    );
     assert_eq!(
         EMAIL
-            .normalize_rule_value(Domain, "BÜCHER.AAB.COM")
+            .normalize_rule_value(Domain, "BÜCHER.EXAMPLE.COM")
             .as_deref(),
-        Some("xn--bcher-kva.aab.com")
+        Some("xn--bcher-kva.example.com")
     );
-    assert!(EMAIL.matches_rule_value(Domain, "aab.com", "x@aab.com"));
-    assert!(!EMAIL.matches_rule_value(Domain, "aab.com", "x@eng.aab.com"));
-    assert!(EMAIL.matches_rule_value(Exact, "x@aab.com", "x@aab.com"));
-    assert!(!EMAIL.matches_rule_value(Exact, "x@aab.com", "y@aab.com"));
+    assert!(EMAIL.matches_rule_value(Domain, "example.com", "x@example.com"));
+    assert!(!EMAIL.matches_rule_value(Domain, "example.com", "x@eng.example.com"));
+    assert!(EMAIL.matches_rule_value(Exact, "x@example.com", "x@example.com"));
+    assert!(!EMAIL.matches_rule_value(Exact, "x@example.com", "y@example.com"));
 }
 
 #[test]
@@ -83,7 +89,7 @@ fn email_domain_scope_is_never_offered_or_accepted_for_shared_domains() {
         assert_eq!(EMAIL.normalize_rule_value(Domain, domain), None, "{domain}");
     }
     assert_eq!(EMAIL.normalize_rule_value(Domain, "MAIL.YAHOO.COM"), None);
-    assert_eq!(EMAIL.normalize_rule_value(Domain, "x@aab.com"), None);
+    assert_eq!(EMAIL.normalize_rule_value(Domain, "x@example.com"), None);
     assert_eq!(EMAIL.domain_scope("x@notgmail.com"), Some("notgmail.com"));
 }
 
@@ -105,8 +111,11 @@ fn public_mail_data_has_only_distinct_concrete_domains() {
 #[test]
 fn web_normalizes_to_just_the_host() {
     for (raw, expected) in [
-        ("https://u:p@WWW.AAB.com:8443/x?q=1#frag", "www.aab.com"),
-        ("HTTP://WWW.AAB.com./x", "www.aab.com"),
+        (
+            "https://u:p@WWW.EXAMPLE.com:8443/x?q=1#frag",
+            "www.example.com",
+        ),
+        ("HTTP://WWW.EXAMPLE.com./x", "www.example.com"),
         ("https://BÜCHER.DE./x", "xn--bcher-kva.de"),
         ("https://xn--bcher-kva.de/", "xn--bcher-kva.de"),
         ("http://[2001:0DB8::1]:8080/", "[2001:db8::1]"),
@@ -130,10 +139,10 @@ fn web_refuses_non_http_urls_and_non_url_invocation_inputs() {
         assert_eq!(WEB.normalize(raw), None, "{raw}");
     }
     for non_host in [
-        "https://aab.com",
-        "aab.com/path",
-        "aab.com:8080",
-        "x@aab.com",
+        "https://example.com",
+        "example.com/path",
+        "example.com:8080",
+        "x@example.com",
     ] {
         assert_eq!(
             WEB.normalize_rule_value(Exact, non_host),
@@ -145,7 +154,7 @@ fn web_refuses_non_http_urls_and_non_url_invocation_inputs() {
 
 #[test]
 fn web_domain_scope_includes_private_suffixes_and_matches_on_labels() {
-    assert_eq!(WEB.domain_scope("www.aab.com"), Some("aab.com"));
+    assert_eq!(WEB.domain_scope("www.example.com"), Some("example.com"));
     assert_eq!(WEB.domain_scope("a.foo.github.io"), Some("foo.github.io"));
     assert_eq!(
         WEB.domain_scope("www.xn--bcher-kva.de"),
@@ -156,19 +165,19 @@ fn web_domain_scope_includes_private_suffixes_and_matches_on_labels() {
             .as_deref(),
         Some("foo.github.io")
     );
-    assert_eq!(WEB.normalize_rule_value(Domain, "www.aab.com"), None);
+    assert_eq!(WEB.normalize_rule_value(Domain, "www.example.com"), None);
 
     assert!(WEB.matches_rule_value(Domain, "foo.github.io", "a.foo.github.io"));
     assert!(!WEB.matches_rule_value(Domain, "foo.github.io", "bar.github.io"));
-    assert!(WEB.matches_rule_value(Domain, "aab.com", "aab.com"));
-    assert!(WEB.matches_rule_value(Domain, "aab.com", "a.aab.com"));
-    assert!(!WEB.matches_rule_value(Domain, "aab.com", "xaab.com"));
+    assert!(WEB.matches_rule_value(Domain, "example.com", "example.com"));
+    assert!(WEB.matches_rule_value(Domain, "example.com", "a.example.com"));
+    assert!(!WEB.matches_rule_value(Domain, "example.com", "xexample.com"));
     assert!(WEB.matches_rule_value(
         Exact,
         "xn--bcher-kva.de",
         &WEB.normalize("https://bücher.de").unwrap()
     ));
-    assert!(!WEB.matches_rule_value(Exact, "aab.com", "a.aab.com"));
+    assert!(!WEB.matches_rule_value(Exact, "example.com", "a.example.com"));
 }
 
 #[test]
@@ -199,23 +208,29 @@ fn stored_rule_matching_does_not_consult_the_live_domain_policy() {
     assert!(WEB.matches_rule_value(Domain, "github.io", "foo.github.io"));
 
     // Applying today's PSL to the stored scope would widen the old rule.
-    assert_eq!(WEB.domain_scope("www.aab.com"), Some("aab.com"));
-    assert!(WEB.matches_rule_value(Domain, "www.aab.com", "a.www.aab.com"));
-    assert!(!WEB.matches_rule_value(Domain, "www.aab.com", "aab.com"));
+    assert_eq!(WEB.domain_scope("www.example.com"), Some("example.com"));
+    assert!(WEB.matches_rule_value(Domain, "www.example.com", "a.www.example.com"));
+    assert!(!WEB.matches_rule_value(Domain, "www.example.com", "example.com"));
 }
 
 #[test]
 fn kind_words_describe_exact_and_domain_rules() {
     assert_eq!(EMAIL.nouns(), ("address", "addresses"));
-    assert_eq!(EMAIL.format_rule_value(Exact, "x@aab.com"), "x@aab.com");
     assert_eq!(
-        EMAIL.format_rule_value(Domain, "mail.aab.com"),
-        "anyone at mail.aab.com"
+        EMAIL.format_rule_value(Exact, "x@example.com"),
+        "x@example.com"
+    );
+    assert_eq!(
+        EMAIL.format_rule_value(Domain, "mail.example.com"),
+        "anyone at mail.example.com"
     );
     assert_eq!(WEB.nouns(), ("host", "hosts"));
-    assert_eq!(WEB.format_rule_value(Exact, "www.aab.com"), "www.aab.com");
     assert_eq!(
-        WEB.format_rule_value(Domain, "aab.com"),
-        "aab.com and its subdomains"
+        WEB.format_rule_value(Exact, "www.example.com"),
+        "www.example.com"
+    );
+    assert_eq!(
+        WEB.format_rule_value(Domain, "example.com"),
+        "example.com and its subdomains"
     );
 }

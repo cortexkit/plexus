@@ -21,7 +21,13 @@ async fn check_paired_route(bind: Value, actor: &str) {
     store
         .set_policy("direct", SHARED, SEND, "ask_first", None)
         .unwrap();
-    decision(&store, "direct", SHARED, "agent-a", "local-owner@aab.com");
+    decision(
+        &store,
+        "direct",
+        SHARED,
+        "agent-a",
+        "local-owner@example.com",
+    );
 
     let list = rig.call(LIST, json!({"connection_id":SHARED})).await;
     assert_eq!(list.header.ty, FrameType::Response, "{}", body(&list));
@@ -39,10 +45,10 @@ async fn check_paired_route(bind: Value, actor: &str) {
     );
     assert_eq!(
         audit["entries"][0]["targets"][0]["value"],
-        "local-owner@aab.com"
+        "local-owner@example.com"
     );
 
-    let addr = "friend@aab.com";
+    let addr = "friend@example.com";
     let (id, check, _) = begin_check(
         &mut rig,
         ADD,

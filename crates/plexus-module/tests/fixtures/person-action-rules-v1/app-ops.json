@@ -23,7 +23,7 @@
               {
                 "kind": "email",
                 "rule_id": null,
-                "value": "bob@aab.com"
+                "value": "bob@example.com"
               }
             ],
             "title": "Send mail",
@@ -54,7 +54,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Fonso send mail to bob@aab.com with Test Mail (work) without asking"
+      "summary": "Let any Fonso send mail to bob@example.com with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -74,7 +74,7 @@
         "target": {
           "kind": "email",
           "scope": "exact",
-          "value": "Bob <BOB@aab.com>"
+          "value": "Bob <BOB@example.com>"
         }
       }
     }
@@ -96,7 +96,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Fonso send mail to bob@aab.com with Test Mail (work) without asking"
+      "summary": "Let any Fonso send mail to bob@example.com with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -120,7 +120,7 @@
         "target": {
           "kind": "email",
           "scope": "exact",
-          "value": "Bob <BOB@aab.com>"
+          "value": "Bob <BOB@example.com>"
         }
       }
     }
@@ -152,7 +152,7 @@
         "target": {
           "kind": "unknown",
           "scope": "exact",
-          "value": "bob@aab.com"
+          "value": "bob@example.com"
         }
       }
     }
@@ -177,7 +177,7 @@
         "target": {
           "kind": "email",
           "scope": "unknown",
-          "value": "bob@aab.com"
+          "value": "bob@example.com"
         }
       }
     }
@@ -283,11 +283,11 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_deny",
-            "scope_label": "No Fonso may send mail to anyone at aab.com",
+            "scope_label": "No Fonso may send mail to anyone at example.com",
             "target": {
               "kind": "email",
               "scope": "domain",
-              "value": "aab.com"
+              "value": "example.com"
             },
             "title": "Send mail",
             "words": {
@@ -303,12 +303,12 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture",
-            "scope_label": "Any Fonso may send mail to bob@aab.com",
+            "scope_label": "Any Fonso may send mail to bob@example.com",
             "stopped_by": "plxr_fixture_deny",
             "target": {
               "kind": "email",
               "scope": "exact",
-              "value": "bob@aab.com"
+              "value": "bob@example.com"
             },
             "title": "Send mail",
             "words": {
@@ -454,7 +454,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Fonso send mail to bob@aab.com with Test Mail (work) without asking"
+      "summary": "Let any Fonso send mail to bob@example.com with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -475,7 +475,7 @@
         "target": {
           "kind": "email",
           "scope": "exact",
-          "value": "Bob <BOB@aab.com>"
+          "value": "Bob <BOB@example.com>"
         }
       }
     }
@@ -500,7 +500,7 @@
         "target": {
           "kind": "email",
           "scope": "domain",
-          "value": "aab.com"
+          "value": "example.com"
         }
       }
     }
@@ -512,7 +512,7 @@
         "detail": {
           "rule_id": "plxr_fixture_deny"
         },
-        "message": "A \"Don't allow\" for aab.com is in force. Remove it first."
+        "message": "A \"Don't allow\" for example.com is in force. Remove it first."
       },
       "type": "Error"
     },
@@ -528,7 +528,7 @@
         "target": {
           "kind": "email",
           "scope": "exact",
-          "value": "Bob <BOB@aab.com>"
+          "value": "Bob <BOB@example.com>"
         }
       }
     }
@@ -540,7 +540,7 @@
       "operation": "rules.add",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let any Fonso send mail to bob@aab.com with Test Mail (work) without asking"
+      "summary": "Let any Fonso send mail to bob@example.com with Test Mail (work) without asking"
     },
     "reply": {
       "body": {
@@ -561,7 +561,7 @@
         "target": {
           "kind": "email",
           "scope": "exact",
-          "value": "Bob <BOB@aab.com>"
+          "value": "Bob <BOB@example.com>"
         }
       }
     }
@@ -599,7 +599,7 @@
         "target": {
           "kind": "web.host",
           "scope": "exact",
-          "value": "aab.com"
+          "value": "example.com"
         }
       }
     }

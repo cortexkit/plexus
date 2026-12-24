@@ -755,7 +755,7 @@ async fn files_redacted_scoped_card_with_requester_ref_and_carrier_dedup_key() {
 async fn local_card_email_sample_matches_the_requester() {
     let f = Fixture::with_email_target(true).await;
     let mut request = f.request("sample", "hello");
-    request.args["to"] = json!("abc@aab.com");
+    request.args["to"] = json!("abc@example.com");
     assert!(matches!(
         f.engine.authorize(request),
         Err(Denial::ActionRequestCreated { .. })
@@ -816,7 +816,7 @@ async fn local_card_email_sample_matches_the_requester() {
 async fn scoped_email_answer_dispatches_and_covers_the_next_address() {
     let f = Fixture::with_email_target(true).await;
     f.daemon.behavior(json!({"answer":"always_scope"}));
-    for (key, address) in [("original", "abc@aab.com"), ("next", "def@aab.com")] {
+    for (key, address) in [("original", "abc@example.com"), ("next", "def@example.com")] {
         let mut request = f.request(key, "hello");
         request.args["to"] = json!(address);
         let result = f

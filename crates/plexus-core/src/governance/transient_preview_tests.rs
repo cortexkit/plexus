@@ -179,7 +179,7 @@ fn send(text: &str) -> AuthorizationRequest {
         "direct",
         "connection",
         "write_item",
-        json!({"repo": ["bob@aab.com"], "agent_id": "agent-a", "body": text}),
+        json!({"repo": ["bob@example.com"], "agent_id": "agent-a", "body": text}),
     )
     .with_scope_attribution_only(agent_scope("agent-a", true))
 }
@@ -263,7 +263,7 @@ fn every_server_listed_call_files_its_arguments_as_a_transient_preview() {
         assert_eq!(
             card["transient_preview"],
             json!({"label": "Write item in Plugin fixture",
-                "text": "repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: line one\nline two"})
+                "text": "repo: [\"bob@example.com\"]\nagent_id: agent-a\nbody: line one\nline two"})
         );
         assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(0));
         assert_eq!(
@@ -418,7 +418,7 @@ fn only_the_credential_is_withheld_and_the_digest_check_still_passes() {
     let card = &plugin.approvals.filed()[0];
     assert_eq!(
         card["transient_preview"]["text"],
-        "repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: publish [withheld] everywhere"
+        "repo: [\"bob@example.com\"]\nagent_id: agent-a\nbody: publish [withheld] everywhere"
     );
     assert!(!card.to_string().contains(&token));
     assert_eq!(

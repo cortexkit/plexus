@@ -47,11 +47,12 @@ pub(super) fn check_rule_set(rules: &RuleSet, catalog: &[ActionBaseline]) -> Che
     let mut checked = CheckedGitHub::default();
     let mut matching_kinds = BTreeSet::new();
     for kind in &rules.kinds {
-        match kind_reason(
-            kind,
-            catalog.get(kind.kind.as_str()).copied(),
-            catalog.get("github.repo.get").copied(),
-        ) {
+        let http = catalog.get(kind.kind.as_str()).copied();
+        // Nothing is missing when a denied kind isn't among Plexus's actions.
+        if kind.class == Class::Denied && http.is_none() {
+            continue;
+        }
+        match kind_reason(kind, http, catalog.get("github.repo.get").copied()) {
             Some(reason) => checked.unserved.push(Unserved {
                 name: kind.kind.clone(),
                 reason,

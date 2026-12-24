@@ -82,7 +82,7 @@ fn rule(
     id
 }
 
-const TO: &str = "bob@aab.com";
+const TO: &str = "bob@example.com";
 
 #[test]
 fn rules_cover_every_target_under_both_policies_with_or_without_a_row() {
@@ -95,11 +95,11 @@ fn rules_cover_every_target_under_both_policies_with_or_without_a_row() {
             rule(
                 &engine,
                 "a",
-                "aab.com",
+                "example.com",
                 TargetScope::Domain,
                 RuleEffect::Allow,
             );
-            sent(&engine, mail("a", &[TO, "joe@aab.com"]));
+            sent(&engine, mail("a", &[TO, "joe@example.com"]));
             assert!(requester.cards.lock().unwrap().is_empty());
             pending(&engine, mail("b", &[TO]));
             pending(&engine, mail("a", &[TO, "joe@else.example"]));
@@ -166,11 +166,11 @@ fn exact_offer_replays_only_uncovered_targets_and_once_part_covers_the_whole_cal
     let covered = rule(
         &engine,
         "a",
-        "joe@aab.com",
+        "joe@example.com",
         TargetScope::Exact,
         RuleEffect::Allow,
     );
-    let call = || mail("a", &[TO, "joe@aab.com"]);
+    let call = || mail("a", &[TO, "joe@example.com"]);
     pending(&engine, call());
     let options = requester.cards.lock().unwrap()[0]["options"].clone();
     assert_eq!(
@@ -179,8 +179,8 @@ fn exact_offer_replays_only_uncovered_targets_and_once_part_covers_the_whole_cal
             {"id":"allow_once","label":"Allow this time","effect":"grant"},
             {"id":"deny_once","label":"Don't allow","effect":"decline"},
             {"id":"deny_always","label":"Don't allow, and don't ask again","effect":"decline"},
-            {"id":"always_exact","label":"Always allow Peer to send to bob@aab.com","effect":"grant"},
-            {"id":"always_scope","label":"Always allow Peer to send to anyone at aab.com","effect":"grant"}
+            {"id":"always_exact","label":"Always allow Peer to send to bob@example.com","effect":"grant"},
+            {"id":"always_scope","label":"Always allow Peer to send to anyone at example.com","effect":"grant"}
         ])
     );
     let offer: String = db
@@ -247,7 +247,7 @@ fn exact_offer_replays_only_uncovered_targets_and_once_part_covers_the_whole_cal
     assert_eq!(engine.transport().requests().len(), 1);
     requester.answer(1, "answered", Some("always_scope"));
     sent(&engine, call());
-    sent(&engine, mail("a", &["jane@aab.com"]));
+    sent(&engine, mail("a", &["jane@example.com"]));
     assert_eq!(requester.cards.lock().unwrap().len(), 2);
     assert_eq!(engine.transport().requests().len(), 3);
 }
@@ -362,7 +362,7 @@ fn pending_answer_cannot_outrank_a_new_deny_or_send_when_it_is_removed() {
     let deny = rule(
         &engine,
         "a",
-        "aab.com",
+        "example.com",
         TargetScope::Domain,
         RuleEffect::Deny,
     );
@@ -386,7 +386,7 @@ fn broader_live_deny_at_claim_is_final_and_unsent() {
     let deny = rule(
         &engine,
         "a",
-        "aab.com",
+        "example.com",
         TargetScope::Domain,
         RuleEffect::Deny,
     );

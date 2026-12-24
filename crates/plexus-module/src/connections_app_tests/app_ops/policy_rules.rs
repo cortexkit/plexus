@@ -47,7 +47,7 @@ async fn policies_and_overview_follow_complete_coverage_when_a_deny_is_added_and
     let store = rig.state.store().clone();
     seed_app(&store, "direct", SHARED);
 
-    for (scope, value) in [("domain", "aab.com"), ("exact", "bob@aab.com")] {
+    for (scope, value) in [("domain", "example.com"), ("exact", "bob@example.com")] {
         let allow = add_params(SEND, "email", scope, value, "allow");
         let (id, check, _) = begin_check(&mut rig, ADD, allow).await;
         assert_eq!(
@@ -57,7 +57,7 @@ async fn policies_and_overview_follow_complete_coverage_when_a_deny_is_added_and
     }
     let mut changes = store.subscribe_connections_overview();
     let before = body(&rig.call(crate::connections_app::OVERVIEW, json!({})).await);
-    let deny = add_params(SEND, "email", "exact", "bob@aab.com", "deny");
+    let deny = add_params(SEND, "email", "exact", "bob@example.com", "deny");
     let reply = body(&rig.call(ADD, deny).await);
     let deny_id = reply["rule_id"].as_str().unwrap();
     assert!(changes.has_changed().unwrap());
@@ -91,7 +91,7 @@ async fn rules_add_rechecks_coverage_after_verification() {
     rig.bind(Some("alfonso-desktop")).await;
     let store = rig.state.store().clone();
     seed_app(&store, "direct", SHARED);
-    let allow = add_params(SEND, "email", "exact", "bob@aab.com", "allow");
+    let allow = add_params(SEND, "email", "exact", "bob@example.com", "allow");
     let (id, check, _) = begin_check(&mut rig, ADD, allow).await;
     let deny_id = add_rule(
         &store,

@@ -13,7 +13,7 @@
         "id": "plxr_fixture_exact",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "ALF may send mail to abc@aab.com, from your answer on 10 Dec",
+        "scope_label": "ALF may send mail to abc@example.com, from your answer on 10 Dec",
         "subject_label": "Test Mail (work): Send mail"
       },
       {
@@ -27,7 +27,7 @@
         "id": "plxr_fixture_domain",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "ALF may send mail to anyone at aab.com",
+        "scope_label": "ALF may send mail to anyone at example.com",
         "subject_label": "Test Mail (work): Send mail"
       },
       {
@@ -54,7 +54,7 @@
         "id": "plxr_fixture_deny",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "No Fonso may send mail to x@y.com",
+        "scope_label": "No Fonso may send mail to x@example.com",
         "subject_label": "Test Mail (work): Send mail"
       },
       {
@@ -66,7 +66,7 @@
         "id": "plxr_fixture_any_alfonso",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Fonso may send mail to anyone at aab.com",
+        "scope_label": "Any Fonso may send mail to anyone at example.com",
         "subject_label": "Test Mail (work): Send mail"
       }
     ]

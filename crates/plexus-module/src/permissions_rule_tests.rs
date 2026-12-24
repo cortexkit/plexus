@@ -10,7 +10,7 @@ use plexus_core::targets::TargetScope;
 pub(crate) const MAIL: &str = "test-mail";
 pub(crate) const SEND: &str = "send";
 pub(crate) const DRAFT: &str = "draft";
-pub(crate) const DESTINATION: &str = "abc@aab.com";
+pub(crate) const DESTINATION: &str = "abc@example.com";
 
 #[path = "permissions_rule_samples.rs"]
 mod samples;
@@ -127,7 +127,7 @@ async fn lists_each_live_operator_rule_and_omits_foreign_and_revoked_rules() {
         &f.store,
         "direct",
         RuleHolder::AnyLocal,
-        email(TargetScope::Exact, "deleted@aab.com"),
+        email(TargetScope::Exact, "deleted@example.com"),
         RuleEffect::Deny,
         RuleOrigin::App,
     );
@@ -136,7 +136,7 @@ async fn lists_each_live_operator_rule_and_omits_foreign_and_revoked_rules() {
         &f.store,
         "direct",
         RuleHolder::Module,
-        email(TargetScope::Exact, "module@aab.com"),
+        email(TargetScope::Exact, "module@example.com"),
         RuleEffect::Allow,
         RuleOrigin::Migration,
     );
@@ -144,7 +144,7 @@ async fn lists_each_live_operator_rule_and_omits_foreign_and_revoked_rules() {
         &f.store,
         "direct",
         paired_holder(),
-        email(TargetScope::Exact, "paired@aab.com"),
+        email(TargetScope::Exact, "paired@example.com"),
         RuleEffect::Allow,
         RuleOrigin::Card("card-paired".into()),
     );
@@ -152,7 +152,7 @@ async fn lists_each_live_operator_rule_and_omits_foreign_and_revoked_rules() {
         &f.store,
         "direct",
         RuleHolder::AnyLocal,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.com"),
         RuleEffect::Deny,
         RuleOrigin::App,
     );
@@ -233,7 +233,7 @@ async fn agent_filter_keeps_only_the_requested_agent_and_any_alfonso() {
         &f.store,
         "direct",
         RuleHolder::AnyLocal,
-        email(TargetScope::Domain, "aab.com"),
+        email(TargetScope::Domain, "example.com"),
         RuleEffect::Allow,
         RuleOrigin::App,
     );
@@ -249,7 +249,7 @@ async fn agent_filter_keeps_only_the_requested_agent_and_any_alfonso() {
         &f.store,
         "direct",
         paired_holder(),
-        email(TargetScope::Exact, "paired@aab.com"),
+        email(TargetScope::Exact, "paired@example.com"),
         RuleEffect::Allow,
         RuleOrigin::App,
     );

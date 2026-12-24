@@ -6,7 +6,7 @@ const OWNER: &str = "owner-a";
 const OTHER: &str = "owner-b";
 const CONNECTION: &str = "same-connection";
 const ACTION: &str = "gmail.send";
-const BOB: &str = "bob@aab.com";
+const BOB: &str = "bob@example.org";
 
 #[test]
 fn rule_schema_upgrades_once_and_leaves_existing_audit_append_only() {
@@ -220,7 +220,7 @@ fn mutations_are_idempotent_owner_scoped_and_fence_only_reserved_calls() {
         agent("alf"),
         ACTION,
         TargetScope::Exact,
-        "Bob <BOB@aab.com>",
+        "Bob <BOB@example.org>",
         RuleEffect::Allow,
     );
     let id = apply(&store, OWNER, &rule);
@@ -366,13 +366,13 @@ fn denies_win_before_comparing_scope_action_and_holder() {
     let (_scratch, store) = open();
     store.sql_for_test(|conn| conn.execute_batch(
         "INSERT INTO target_rules VALUES
-          ('plxr_1','owner-a','agent','alf','same-connection','*','email','exact','bob@aab.com','deny','app',1,NULL),
-          ('plxr_2','owner-a','any_local',NULL,'same-connection','gmail.send','email','exact','bob@aab.com','allow','app',1,NULL),
-          ('plxr_3','owner-a','any_local',NULL,'same-connection','*','email','domain','aab.com','deny','app',1,NULL),
+          ('plxr_1','owner-a','agent','alf','same-connection','*','email','exact','bob@example.org','deny','app',1,NULL),
+          ('plxr_2','owner-a','any_local',NULL,'same-connection','gmail.send','email','exact','bob@example.org','allow','app',1,NULL),
+          ('plxr_3','owner-a','any_local',NULL,'same-connection','*','email','domain','example.org','deny','app',1,NULL),
           ('plxr_4','owner-a','agent','alf','same-connection','gmail.send',NULL,NULL,NULL,'allow','app',1,NULL),
-          ('plxr_5','owner-a','agent','alf','same-connection','other.send','email','exact','bob@aab.com','deny','app',1,NULL),
-          ('plxr_6','owner-b','agent','alf','same-connection','gmail.send','email','exact','bob@aab.com','deny','app',1,NULL),
-          ('plxr_7','owner-a','agent','alf','same-connection','gmail.send','email','exact','bob@aab.com','deny','app',1,5);"
+          ('plxr_5','owner-a','agent','alf','same-connection','other.send','email','exact','bob@example.org','deny','app',1,NULL),
+          ('plxr_6','owner-b','agent','alf','same-connection','gmail.send','email','exact','bob@example.org','deny','app',1,NULL),
+          ('plxr_7','owner-a','agent','alf','same-connection','gmail.send','email','exact','bob@example.org','deny','app',1,5);"
     ));
     let match_bob = || {
         store
@@ -386,7 +386,7 @@ fn denies_win_before_comparing_scope_action_and_holder() {
     );
     store.sql_for_test(|conn| conn.execute_batch(
         "INSERT INTO target_rules VALUES
-          ('plxr_8','owner-a','agent','alf','same-connection','gmail.send','email','exact','bob@aab.com','deny','app',1,NULL);"
+          ('plxr_8','owner-a','agent','alf','same-connection','gmail.send','email','exact','bob@example.org','deny','app',1,NULL);"
     ));
     assert_eq!(
         match_bob(),
@@ -394,13 +394,13 @@ fn denies_win_before_comparing_scope_action_and_holder() {
     );
     store.sql_for_test(|conn| conn.execute_batch(
         "INSERT INTO target_rules VALUES
-          ('plxr_0','owner-a','agent','alf','same-connection','gmail.send','email','exact','bob@aab.com','allow','app',1,NULL);"
+          ('plxr_0','owner-a','agent','alf','same-connection','gmail.send','email','exact','bob@example.org','allow','app',1,NULL);"
     ));
     assert_eq!(
         match_bob(),
         TargetRuleMatches::Targets(vec![winner("plxr_8", RuleEffect::Deny)])
     );
-    let targets = ["other@aab.com", "other@eng.aab.com"].map(|value| Target {
+    let targets = ["other@example.org", "other@eng.example.org"].map(|value| Target {
         kind: TargetKind::Email,
         value: value.into(),
     });
@@ -445,7 +445,7 @@ fn deny_wins_on_overlap_but_only_complete_coverage_stops_an_allow() {
         agent("alf"),
         ACTION,
         TargetScope::Domain,
-        "aab.com",
+        "example.org",
         RuleEffect::Allow,
     );
     let whole = NewTargetRule {
@@ -523,13 +523,13 @@ fn deny_wins_on_overlap_but_only_complete_coverage_stops_an_allow() {
 fn equal_rank_and_effect_choose_smallest_id_without_revalidating_stored_domains() {
     let (_scratch, store) = open();
     // Both stored domains cover the first host, even though today's public
-    // suffix list would not offer inner.aab.com as a new domain rule.
+    // suffix list would not offer inner.example.org as a new domain rule.
     store.sql_for_test(|conn| conn.execute_batch(
         "INSERT INTO target_rules VALUES
-          ('plxr_z','owner-a','agent','alf','same-connection','*','web.host','domain','aab.com','allow','app',1,NULL),
-          ('plxr_a','owner-a','agent','alf','same-connection','*','web.host','domain','inner.aab.com','allow','app',1,NULL);"
+          ('plxr_z','owner-a','agent','alf','same-connection','*','web.host','domain','example.org','allow','app',1,NULL),
+          ('plxr_a','owner-a','agent','alf','same-connection','*','web.host','domain','inner.example.org','allow','app',1,NULL);"
     ));
-    let targets = ["x.inner.aab.com", "x.aab.com", "xaab.com"].map(|value| Target {
+    let targets = ["x.inner.example.org", "x.example.org", "xexample.org"].map(|value| Target {
         kind: TargetKind::WebHost,
         value: value.into(),
     });
@@ -564,13 +564,13 @@ fn holders_match_only_their_own_calls_and_paired_identity_uses_all_six_fields() 
     store.sql_for_test(|conn| {
         conn.execute_batch(
             "INSERT INTO target_rules VALUES
-              ('plxr_1','owner-a','agent','alf','same-connection','*','email','exact','bob@aab.com','allow','app',1,NULL),
-              ('plxr_2','owner-a','module',NULL,'same-connection','*','email','exact','bob@aab.com','allow','app',1,NULL),
-              ('plxr_3','owner-a','any_local',NULL,'same-connection','*','email','exact','bob@aab.com','allow','app',1,NULL),
+              ('plxr_1','owner-a','agent','alf','same-connection','*','email','exact','bob@example.org','allow','app',1,NULL),
+              ('plxr_2','owner-a','module',NULL,'same-connection','*','email','exact','bob@example.org','allow','app',1,NULL),
+              ('plxr_3','owner-a','any_local',NULL,'same-connection','*','email','exact','bob@example.org','allow','app',1,NULL),
               ('plxr_4','owner-a','any_local',NULL,'same-connection','gmail.send',NULL,NULL,NULL,'deny','app',1,NULL);"
         )?;
         conn.execute(
-            "INSERT INTO target_rules VALUES ('plxr_5','owner-a','paired',?1,'same-connection','*','email','exact','bob@aab.com','allow','app',1,NULL)",
+            "INSERT INTO target_rules VALUES ('plxr_5','owner-a','paired',?1,'same-connection','*','email','exact','bob@example.org','allow','app',1,NULL)",
             [r#"["fp","pair","computer","exact_claim","agent","{\"agent_id\":\"alf\"}"]"#],
         )?;
         Ok(())
