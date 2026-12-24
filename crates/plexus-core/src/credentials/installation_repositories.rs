@@ -5,9 +5,10 @@ use serde_json::Value;
 pub(super) const OPERATION: &str = "credential.installation_repositories";
 const MAX_REPOSITORIES: usize = 1_000;
 
-/// A complete, token-free installation snapshot returned by the vault.
+/// A complete, token-free installation snapshot returned by the vault. A newer
+/// vault may report more about a repository; what isn't read here is ignored,
+/// so that such a vault doesn't cut a bot off from its repositories.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct InstallationRepositories {
     pub repository_selection: String,
     pub total_count: u64,
@@ -15,7 +16,6 @@ pub struct InstallationRepositories {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct InstallationRepository {
     pub full_name: String,
     pub private: bool,
@@ -269,6 +269,17 @@ mod tests {
         let failure =
             listing(json!({"full_name":"org/repo","private":true,"archived":null})).unwrap_err();
         assert_eq!(failure.error, InvalidReply);
+    }
+
+    #[test]
+    fn a_newer_vault_may_report_more() {
+        let listing = decode(
+            json!({"result":{"repository_selection":"all","total_count":1,
+            "listed_at_ms":1, "repositories":[
+                {"full_name":"org/repo","private":true,"visibility":"internal"}]}}),
+        )
+        .unwrap();
+        assert_eq!(listing.repositories[0].full_name, "org/repo");
     }
 
     #[test]
