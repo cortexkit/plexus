@@ -61,11 +61,19 @@ async fn federated_control(stream: &mut TcpStream, correlation: u64, body: Value
     )
     .unwrap();
     write_frame(stream, &frame).await.unwrap();
-    let response = timeout(crate::bounded::HANG_GUARD, read_frame(stream))
-        .await
-        .expect("federated control deadline")
-        .unwrap()
-        .unwrap();
+    let response = loop {
+        let frame = timeout(crate::bounded::HANG_GUARD, read_frame(stream))
+            .await
+            .expect("federated control deadline")
+            .unwrap()
+            .unwrap();
+        // This stand-in for Connected Devices answers nobody. Plexus wants a
+        // route to it for the shared permissions, so the daemon's request to
+        // bind one can come in between.
+        if frame.header.ty != FrameType::Request {
+            break frame;
+        }
+    };
     assert_eq!(response.header.corr, correlation);
     assert_eq!(
         response.header.ty,
