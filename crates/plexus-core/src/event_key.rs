@@ -27,6 +27,9 @@ pub const PLUGIN_SKILLS_CHANGED: &str = "plugin_skills_changed";
 pub struct PublishedEvent {
     pub name: &'static str,
     pub headers: &'static [&'static str],
+    /// Automations puts "When" in front of it on approval cards and in install
+    /// reviews: "When a GitHub test job fails". So it's a short sentence in the
+    /// present tense, in words for people.
     pub summary: &'static str,
 }
 
@@ -63,62 +66,62 @@ pub const PUBLISHED_EVENTS: &[PublishedEvent] = &[
     PublishedEvent {
         name: GITHUB_ISSUE_CHANGED,
         headers: &["repo", "project", "agent"],
-        summary: "An issue changed in a watched GitHub repository.",
+        summary: "An issue changes in a GitHub repository.",
     },
     PublishedEvent {
         name: GITHUB_PR_CHANGED,
         headers: &["repo", "project", "pr", "agent"],
-        summary: "A pull request changed in a watched GitHub repository.",
+        summary: "A pull request changes in a GitHub repository.",
     },
     PublishedEvent {
         name: GITHUB_RELEASE_PUBLISHED,
         headers: &["repo", "project"],
-        summary: "A release was published in a watched GitHub repository.",
+        summary: "A new version is released on GitHub.",
     },
     PublishedEvent {
         name: GITHUB_CI_JOB_FAILED,
         headers: &["repo", "project", "pr", "branch", "conclusion"],
-        summary: "A GitHub Actions job failed in a watched repository.",
+        summary: "A GitHub test job fails.",
     },
     PublishedEvent {
         name: GITHUB_CI_JOB_COMPLETED,
         headers: &["repo", "project", "pr", "branch", "conclusion"],
-        summary: "A GitHub Actions job completed in a watched repository.",
+        summary: "A GitHub test job finishes.",
     },
     PublishedEvent {
         name: GITHUB_CI_RUN_COMPLETED,
         headers: &["repo", "project", "pr", "branch", "conclusion"],
-        summary: "A GitHub Actions workflow run completed in a watched repository.",
+        summary: "A GitHub test run finishes.",
     },
     PublishedEvent {
         name: GITHUB_PR_REVIEW_SUBMITTED,
         headers: &["repo", "project", "pr"],
-        summary: "A review was submitted on a watched GitHub pull request.",
+        summary: "Somebody reviews a pull request on GitHub.",
     },
     PublishedEvent {
         name: GITHUB_PR_REVIEW_COMMENT_CREATED,
         headers: &["repo", "project", "pr"],
-        summary: "A review comment was created on a watched GitHub pull request.",
+        summary: "Somebody comments on the code of a pull request on GitHub.",
     },
     PublishedEvent {
         name: GITHUB_PR_DEQUEUED,
         headers: &["repo", "project", "pr"],
-        summary: "A pull request left the merge queue in a watched GitHub repository.",
+        summary: "A pull request leaves the merge queue on GitHub.",
     },
     PublishedEvent {
         name: GITHUB_SECURITY_REPORT_SUBMITTED,
         headers: &["repo", "project", "agent"],
-        summary: "A private security report was submitted in a watched GitHub repository.",
+        summary: "Somebody privately reports a security problem on GitHub.",
     },
     PublishedEvent {
         name: PLUGIN_ACCESS_CHANGED,
         headers: &["agent", "package"],
-        summary: "A Fonso's access to an installed plugin changed.",
+        summary: "A Fonso's access to a plugin changes.",
     },
     PublishedEvent {
         name: PLUGIN_SKILLS_CHANGED,
         headers: &["agent"],
-        summary: "A Fonso's inventory of installed plugin skills changed.",
+        summary: "The skills that a Fonso gets from plugins change.",
     },
 ];
 
