@@ -64,12 +64,13 @@ Pre-dispatch calls to `read()` in `facade/vendor_band.rs` are:
 |---|---|---|
 | `comment_edit_last` pagination callback | `github.issue_comments.list` | No: the only write is `update_issue_comment`; completed effects recover without rerunning reads. |
 | `stack_create` / `stack_add` PR loop | `github.pull_request.get` for each member | No: each kind has only one write effect. |
-| Generic `mapped.reads` loop | `github.issue_comment.get` for comment edits; `github.issue.get` for issue edits; PR, queue-state, thread and stack reads for the other ownership checks | **Yes for multi-leg `issue_edit` retries**: an earlier edit/label/assignee effect can be complete while a later one is unfinished. All other mapped kinds using this loop have one write effect. |
+| Generic `mapped.reads` loop | `github.issue_comment.get` for comment edits; `github.issue.get` for issue edits; PR, queue-state, thread and stack reads for the other ownership checks; `github.actions.run.get`, for one job after `github.actions.job.get`, before a workflow run is repeated | **Yes for multi-leg `issue_edit` retries**: an earlier edit/label/assignee effect can be complete while a later one is unfinished. All other mapped kinds using this loop have one write effect. |
 
 The generic loop covers `comment_edit_last`, `comment_edit`, `issue_edit`,
 `pr_edit`, `pr_ready`, `pr_draft`, `pr_enqueue`, `pr_dequeue`, `resolve_thread`,
-`unresolve_thread` and `stack_unstack`. Close/reopen requests may have several
-write effects but have no pre-reads.
+`unresolve_thread`, `stack_unstack` and the three kinds that repeat a workflow
+run or job. Close/reopen requests may have several write effects but have no
+pre-reads. Cancelling and starting a workflow run have none either.
 
 All pre-reads check the receipt's claim deadline before authorization, again
 before dispatch, and after the response. The comment-list walk and `read()`
@@ -106,6 +107,7 @@ can be checked by reading back the target.
 |---|---|---|---|---|
 | `action_digest_unsupported` | The relay's action or digest is unknown, or the definition omits a kind the request needs. A request to cancel, repeat or start a workflow run gets it, with or without a digest, while no carried vocabulary defines those requests and the bot has no grant for them. The vault can also refuse the pair and kind at a mint. | The refusal reports `transmission: not_sent`; any earlier completed write steps are listed separately in `legs_sent`. | `retryable: false`. A local vocabulary refusal takes no claim; a vault refusal finishes the receipt. | Update the caller or the reader that does not carry the action definition. |
 | `pull_request_head_moved` | G8 merge-queue pre-read in `vendor_band.rs`; typed detail names `expected_head_sha` and `actual_head_sha`. | **Read only**, never a mutation. | Terminal refusal; same nonce replays it. | Caller reviews the new head and submits its SHA with a new nonce. |
+| `run_from_a_fork` | G8, before `run rerun` in every form (`vendor_band.rs`): GitHub's answer doesn't name the asked run and the bound repository as both the run's repository and its `head_repository`. A deleted fork, `head_repository: null`, counts as a fork. `detail.message` is the sentence for the Fonso. A read that fails isn't this code; see "Pre-read failures and write transmission". | **Read only**, never a mutation; `transmission: not_sent`. | Terminal refusal, `retryable: false`; same nonce replays it. | A person repeats the run on GitHub. |
 | `pull_request_not_open` | G8 merge-queue pre-read in `vendor_band.rs`; closed and merged PRs are ineligible, including no-ops. | **Read only**, never a mutation. | Terminal refusal; same nonce replays it. | Caller targets an open bot-owned PR with a new nonce. |
 | `agent_grant_absent` | G6, also governance authorization on G8/G10. [gates.rs:550-564](../../../crates/plexus-core/src/github/facade/gates.rs) [taxonomy.rs:59-64](../../../crates/plexus-core/src/github/facade/taxonomy.rs) | G6: **never**. G8/G10: **maybe**; earlier reads or write steps may have been sent. | G6: no claim; retry after repair. G8/G10: terminal refusal; use a new nonce after repair. | Grant owner/operator must grant the Fonso capability. |
 | `agent_grant_excludes_request{request_kind: K, repository: R}` | G6. [gates.rs:620-645](../../../crates/plexus-core/src/github/facade/gates.rs) | **Never** on the fresh attempt. | No claim; retry after the grant or request is corrected. | Grant owner/operator adjusts the grant, or caller changes the request. |

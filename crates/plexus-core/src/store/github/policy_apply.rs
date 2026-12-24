@@ -390,11 +390,15 @@ fn extend_carrier_grant(
     target: &plan::Target,
     now: i64,
 ) -> rusqlite::Result<()> {
-    let wanted: Vec<_> = target
-        .selectors
-        .iter()
-        .filter(|action| is_run_write(action))
-        .collect();
+    // With each write come the reads that must precede it, because AFT needs a
+    // grant for those too.
+    let wanted = crate::github::control::invoke_selectors(
+        target
+            .selectors
+            .iter()
+            .map(String::as_str)
+            .filter(|action| is_run_write(action)),
+    );
     if wanted.is_empty() {
         return Ok(());
     }
@@ -426,9 +430,9 @@ fn extend_carrier_grant(
             !grants
                 .iter()
                 .flat_map(|(_, selectors)| selectors)
-                .any(|held| held == *action || held == "*")
+                .any(|held| held == action || held == "*")
         })
-        .cloned()
+        .map(str::to_owned)
         .collect();
     let Some((id, mut selectors)) = grants.into_iter().next().filter(|_| !missing.is_empty())
     else {

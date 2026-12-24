@@ -538,6 +538,36 @@ mod tests {
     #[test]
     fn workflow_run_requests_are_optional_until_a_release_defines_them() {
         use super::super::facade::effects::WORKFLOW_RUN_KINDS;
+        // What a release has to say about each of them. A repeat reads the run
+        // first, and the repeat of one job reads the job before that.
+        const DEFINITIONS: [(&str, &[&str]); 6] = [
+            ("github.actions.run.cancel", &["github.actions.run.cancel"]),
+            (
+                "github.actions.run.force_cancel",
+                &["github.actions.run.force_cancel"],
+            ),
+            (
+                "github.actions.run.rerun",
+                &["github.actions.run.get", "github.actions.run.rerun"],
+            ),
+            (
+                "github.actions.run.rerun_failed",
+                &["github.actions.run.get", "github.actions.run.rerun_failed"],
+            ),
+            (
+                "github.actions.job.rerun",
+                &[
+                    "github.actions.job.get",
+                    "github.actions.run.get",
+                    "github.actions.job.rerun",
+                ],
+            ),
+            (
+                "github.actions.workflow.dispatch",
+                &["github.actions.workflow.dispatch"],
+            ),
+        ];
+        assert_eq!(DEFINITIONS.map(|(kind, _)| kind), WORKFLOW_RUN_KINDS);
         let carried = || -> Vec<Vocabulary> {
             RELEASES
                 .iter()
@@ -558,15 +588,15 @@ mod tests {
             .all(|kind| awaits_release_in(&versions, kind)));
         assert!(!awaits_release_in(&versions, "comment"));
 
-        let define = |versions: &mut Vec<Vocabulary>, kinds: &[&str]| {
-            let actions = kinds.iter().map(|kind| Definition {
-                id: (*kind).into(),
+        let define = |versions: &mut Vec<Vocabulary>, definitions: &[(&str, &[&str])]| {
+            let actions = definitions.iter().map(|(action, kinds)| Definition {
+                id: (*action).into(),
                 definition_digest: "f".repeat(64),
-                definition: BTreeSet::from([(*kind).into()]),
+                definition: kinds.iter().map(|kind| (*kind).into()).collect(),
             });
             versions.last_mut().unwrap().actions.extend(actions);
         };
-        define(&mut versions, &WORKFLOW_RUN_KINDS[..1]);
+        define(&mut versions, &DEFINITIONS[..1]);
         assert!(!awaits_release_in(&versions, WORKFLOW_RUN_KINDS[1]));
         assert_eq!(
             coverage_gaps(&versions)
@@ -574,7 +604,23 @@ mod tests {
                 .collect::<BTreeSet<_>>(),
             WORKFLOW_RUN_KINDS[1..].iter().copied().collect()
         );
-        define(&mut versions, &WORKFLOW_RUN_KINDS[1..]);
+        define(&mut versions, &DEFINITIONS[1..]);
         assert!(coverage_gaps(&versions).is_empty());
+
+        // A definition that leaves out the read of the run is a gap.
+        for entry in &mut versions.last_mut().unwrap().actions {
+            if is_workflow_run_kind(&entry.id) {
+                entry.definition.remove("github.actions.run.get");
+            }
+        }
+        let missing = BTreeSet::from(["github.actions.run.get"]);
+        assert_eq!(
+            coverage_gaps(&versions),
+            BTreeMap::from([
+                ("github.actions.run.rerun", missing.clone()),
+                ("github.actions.run.rerun_failed", missing.clone()),
+                ("github.actions.job.rerun", missing),
+            ])
+        );
     }
 }

@@ -474,6 +474,38 @@ fn stop_for_scope(
     value
 }
 
+/// A run whose code comes from a fork. Repeating it would run foreign code
+/// again, perhaps on one of the person's own computers, so a bot may not.
+const RUN_FROM_A_FORK: &str = "run_from_a_fork";
+
+/// Whether GitHub's answer is the run that was asked for and its code comes from
+/// the repository itself. GitHub sends `head_repository: null` once a fork is
+/// deleted, so anything but a clear answer counts as a fork.
+fn run_is_from_repository(run: &Value, args: &Value) -> bool {
+    let repository = format!(
+        "{}/{}",
+        args["owner"].as_str().unwrap_or(""),
+        args["repo"].as_str().unwrap_or("")
+    );
+    run["id"].as_u64().is_some_and(|id| args["run_id"] == id)
+        && ["/repository/full_name", "/head_repository/full_name"]
+            .into_iter()
+            .all(|name| {
+                run.pointer(name)
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| name.eq_ignore_ascii_case(&repository))
+            })
+}
+
+/// The run that GitHub's answer says the asked job belongs to. Job reads give
+/// the HTTP response's status and headers too, so the job is under `body`.
+fn run_of_job(answer: &Value, args: &Value) -> Option<u64> {
+    let job = &answer["body"];
+    (job["id"].as_u64()? == args["job_id"].as_u64()?)
+        .then(|| job["run_id"].as_u64().filter(|id| *id > 0))
+        .flatten()
+}
+
 fn owned(value: &Value, login: &str) -> bool {
     crate::github::is_bot_author(&value["user"], login)
 }
@@ -877,6 +909,10 @@ fn refuse(
     if code == "review_thread_not_own" {
         value["transmission"] = json!("not_sent");
     }
+    if code == RUN_FROM_A_FORK {
+        value["transmission"] = json!("not_sent");
+        value["retryable"] = json!(false);
+    }
     if code == crate::github::vocabulary::UNSUPPORTED {
         value["code"] = json!(code);
         value["transmission"] = json!("not_sent");
@@ -1253,6 +1289,25 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 json!({"code":"review_thread_not_own", "detail":{
                     "number":number, "author_login":author,
                     "message":format!("'resolveReviewThread' works only on pull requests this repository's bot opened ({login}); #{number} was opened by {author}. Reply to the finding as the bot, then resolve the thread as the operator.")
+                }}).to_string().into(),
+            );
+        }
+        if action == "github.actions.job.get" {
+            let Some(run_id) = run_of_job(&value, &args) else {
+                return fail_read(
+                    reply,
+                    "G8",
+                    "pre_dispatch_read_incomplete{reason: invalid_response}".into(),
+                );
+            };
+            args["run_id"] = json!(run_id);
+        }
+        if action == "github.actions.run.get" && !run_is_from_repository(&value, &args) {
+            return fail(
+                reply,
+                "G8",
+                json!({"code":RUN_FROM_A_FORK, "detail":{
+                    "message":"This run's code comes from a fork, so a bot can't repeat it. A person has to repeat it on GitHub."
                 }}).to_string().into(),
             );
         }

@@ -2725,11 +2725,17 @@ fn merge_queue_catalog_additions_preserve_existing_hashes_and_statuses() {
 fn workflow_run_catalog_additions_preserve_existing_hashes_and_statuses() {
     github_catalog_additions_preserve_existing_hashes_and_statuses(&[
         "cancel_workflow_run",
+        "force_cancel_workflow_run",
         "rerun_workflow_run",
         "rerun_failed_workflow_jobs",
         "rerun_workflow_job",
         "dispatch_workflow",
     ]);
+}
+
+#[test]
+fn workflow_run_read_addition_preserves_existing_hashes_and_statuses() {
+    github_catalog_additions_preserve_existing_hashes_and_statuses(&["github.actions.run.get"]);
 }
 
 /// Deploying a catalog with `added` leaves every other row of a connection as

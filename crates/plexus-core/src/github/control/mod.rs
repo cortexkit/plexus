@@ -43,6 +43,7 @@ const WRITES: &[&str] = &[
     "add_to_pull_request_stack",
     "unstack_pull_requests",
     "cancel_workflow_run",
+    "force_cancel_workflow_run",
     "rerun_workflow_run",
     "rerun_failed_workflow_jobs",
     "rerun_workflow_job",
@@ -1029,6 +1030,16 @@ mod tests {
         // that is its own grantable ability and is never implied.
         assert_eq!(implied("close_issue"), Vec::<&str>::new());
         assert_eq!(implied("reopen_issue"), Vec::<&str>::new());
+        for write in ["rerun_workflow_run", "rerun_failed_workflow_jobs"] {
+            assert_eq!(implied(write), ["github.actions.run.get"], "{write}");
+        }
+        assert_eq!(
+            implied("rerun_workflow_job"),
+            ["github.actions.job.get", "github.actions.run.get"]
+        );
+        assert_eq!(implied("cancel_workflow_run"), Vec::<&str>::new());
+        assert_eq!(implied("force_cancel_workflow_run"), Vec::<&str>::new());
+        assert_eq!(implied("dispatch_workflow"), Vec::<&str>::new());
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub const REQUEST_KINDS: &[&str] = &[
     "stack_add",
     "stack_unstack",
     "github.actions.run.cancel",
+    "github.actions.run.force_cancel",
     "github.actions.run.rerun",
     "github.actions.run.rerun_failed",
     "github.actions.job.rerun",
@@ -62,10 +63,13 @@ pub const REQUEST_KINDS: &[&str] = &[
 ];
 
 /// The request kinds that cancel, repeat or start a workflow run. Each writes
-/// once and reads nothing first: a run belongs to the repository, not to the
-/// bot that started it, so there is no ownership to check.
+/// once. A run belongs to the repository, not to the bot that started it, so no
+/// kind checks who started it. The kinds that repeat a run read it first,
+/// because its code may come from a fork. Cancelling runs nothing, and a start
+/// takes its code from the repository itself, so those two read nothing.
 pub const WORKFLOW_RUN_KINDS: &[&str] = &[
     "github.actions.run.cancel",
+    "github.actions.run.force_cancel",
     "github.actions.run.rerun",
     "github.actions.run.rerun_failed",
     "github.actions.job.rerun",
@@ -112,6 +116,7 @@ pub fn primary_action(kind: &str) -> Option<&'static str> {
         "stack_add" => "add_to_pull_request_stack",
         "stack_unstack" => "unstack_pull_requests",
         "github.actions.run.cancel" => "cancel_workflow_run",
+        "github.actions.run.force_cancel" => "force_cancel_workflow_run",
         "github.actions.run.rerun" => "rerun_workflow_run",
         "github.actions.run.rerun_failed" => "rerun_failed_workflow_jobs",
         "github.actions.job.rerun" => "rerun_workflow_job",
@@ -134,9 +139,16 @@ pub fn reads_for_kind(kind: &str) -> Option<&'static [&'static str]> {
         "resolve_thread" => &["github.review_thread.get", "github.pull_request.get"],
         "unresolve_thread" => &["github.review_thread.get"],
         "stack_unstack" => &["github.stack.get"],
+        "github.actions.run.rerun" | "github.actions.run.rerun_failed" => {
+            &["github.actions.run.get"]
+        }
+        // Only the job says which run it belongs to.
+        "github.actions.job.rerun" => &["github.actions.job.get", "github.actions.run.get"],
+        "github.actions.run.cancel"
+        | "github.actions.run.force_cancel"
+        | "github.actions.workflow.dispatch" => &[],
         "comment" | "pr_review" | "reaction" | "issue_create" | "pr_create" | "close"
         | "reopen" | "review_reply" => &[],
-        kind if is_workflow_run_kind(kind) => &[],
         _ => return None,
     })
 }
@@ -186,6 +198,7 @@ pub(crate) fn effects_for_kind(kind: &str) -> &'static [&'static str] {
         "stack_add" => &["add_to_pull_request_stack"],
         "stack_unstack" => &["unstack_pull_requests"],
         "github.actions.run.cancel" => &["cancel_workflow_run"],
+        "github.actions.run.force_cancel" => &["force_cancel_workflow_run"],
         "github.actions.run.rerun" => &["rerun_workflow_run"],
         "github.actions.run.rerun_failed" => &["rerun_failed_workflow_jobs"],
         "github.actions.job.rerun" => &["rerun_workflow_job"],

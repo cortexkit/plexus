@@ -154,6 +154,7 @@ fn attested_app_imports_only_the_reviewed_module_grants_and_registers_transport(
             &[
                 "github.actions.job.get",
                 "github.actions.job_log",
+                "github.actions.run.get",
                 "github.issue.get",
                 "github.issue.search",
                 "github.issue_comment.get",
@@ -192,6 +193,7 @@ fn attested_app_imports_only_the_reviewed_module_grants_and_registers_transport(
                 "dequeue_pull_request",
                 "enqueue_pull_request",
                 "cancel_workflow_run",
+                "force_cancel_workflow_run",
                 "rerun_workflow_run",
                 "rerun_failed_workflow_jobs",
                 "rerun_workflow_job",

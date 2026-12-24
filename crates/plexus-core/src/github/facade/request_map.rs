@@ -98,6 +98,17 @@ const MAX_WORKFLOW_INPUT_BYTES: usize = 65_535;
 /// The longest workflow file name and ref a request may carry, in bytes.
 const MAX_WORKFLOW_NAME_BYTES: usize = 255;
 
+/// Which cancel this is. The forced one is an action of its own, so a bot can
+/// be allowed the ordinary cancel alone.
+fn cancel_kind(object: &Map<String, Value>) -> &'static str {
+    let force = object.get("body").and_then(|body| body.get("force"));
+    if force == Some(&Value::Bool(true)) {
+        "github.actions.run.force_cancel"
+    } else {
+        "github.actions.run.cancel"
+    }
+}
+
 /// Which run request this is. `gh run rerun` is three GitHub calls behind one
 /// command, told apart by `target.job_id` and `body.failed`.
 fn rerun_kind(object: &Map<String, Value>) -> (&'static str, RequestKind) {
@@ -130,7 +141,7 @@ fn workflow_run_args(
         None => &empty,
     };
     let (id, allowed): (&str, &[&str]) = match kind {
-        "github.actions.run.cancel" => ("run_id", &[]),
+        "github.actions.run.cancel" | "github.actions.run.force_cancel" => ("run_id", &["force"]),
         "github.actions.run.rerun" | "github.actions.run.rerun_failed" => {
             ("run_id", &["failed", "debug"])
         }
@@ -378,7 +389,7 @@ pub fn map(
         (Some("api:POST:/repos/*/*/stacks/*/unstack"), _, _) => {
             ("stack_unstack", RequestKind::StackUnstack)
         }
-        (Some("run cancel"), _, _) => ("github.actions.run.cancel", RequestKind::RunCancel),
+        (Some("run cancel"), _, _) => (cancel_kind(object), RequestKind::RunCancel),
         (Some("run rerun"), _, _) => rerun_kind(object),
         (Some("workflow run"), _, _) => (
             "github.actions.workflow.dispatch",

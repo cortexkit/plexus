@@ -264,6 +264,7 @@ fn github_manifest_catalog_classifies_every_routed_action() {
         "add_to_pull_request_stack",
         "unstack_pull_requests",
         "cancel_workflow_run",
+        "force_cancel_workflow_run",
         "rerun_workflow_run",
         "rerun_failed_workflow_jobs",
         "rerun_workflow_job",
@@ -281,6 +282,8 @@ fn github_manifest_catalog_classifies_every_routed_action() {
         "github.issue.search",
         "github.pull_request.get",
         "github.stack.get",
+        "github.actions.job.get",
+        "github.actions.run.get",
     ];
     assert_eq!(ingested.manifest.resource_filters.write_enabling, ["repo"]);
     assert_eq!(
