@@ -589,6 +589,24 @@ impl PlexusStore {
             .map(|listing| listing.tools))
     }
 
+    /// Whether this connection can be used and its server's tools were never
+    /// listed completely at the present address.
+    pub fn waits_for_first_tool_list(
+        &self,
+        principal: &str,
+        connection_id: &str,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM connections
+                     WHERE principal=?1 AND connection_id=?2
+                       AND status IN ('active','degraded') AND tool_listing<>'listed')",
+                (principal, connection_id),
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub fn server_tools_listing(
         &self,
         principal: &str,

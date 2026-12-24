@@ -78,6 +78,7 @@ mod review_body;
 pub mod scheduler;
 pub mod scope;
 pub mod scope_challenge;
+pub mod scope_labels;
 mod security_body;
 pub mod storage;
 mod subc_catalog;

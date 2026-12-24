@@ -192,6 +192,9 @@ pub struct AuthorizationRequest {
     /// The service leaves this plugin tool out of its list. The call is judged
     /// up to the permissions and goes no further.
     unlisted_tool: bool,
+    /// The sign-in has none of the permissions that the plugin declares. The
+    /// call is judged up to the policy and goes no further.
+    no_permission: bool,
 }
 
 /// Authority claimed by an interactive call an agent or operator made.
@@ -352,6 +355,7 @@ impl AuthorizationRequest {
             federated_answer: None,
             service_asked: false,
             unlisted_tool: false,
+            no_permission: false,
         }
     }
 
@@ -2420,6 +2424,18 @@ where
     /// reserved or sent, and either outcome leaves its audit row.
     pub fn check_unlisted_tool(&self, mut request: AuthorizationRequest) -> Result<(), Denial> {
         request.unlisted_tool = true;
+        self.authorize_inner(request, true).map(|_| ())
+    }
+
+    /// Check a call to a listed tool of a plugin whose sign-in has none of the
+    /// permissions that the plugin declares, so that only a caller who may use
+    /// the tool learns why it can't work. No card is filed and nothing is
+    /// reserved or sent. Either outcome leaves its audit row.
+    pub fn check_tool_without_permission(
+        &self,
+        mut request: AuthorizationRequest,
+    ) -> Result<(), Denial> {
+        request.no_permission = true;
         self.authorize_inner(request, true).map(|_| ())
     }
 

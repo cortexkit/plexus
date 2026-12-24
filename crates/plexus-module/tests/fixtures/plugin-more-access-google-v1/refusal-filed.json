@@ -1,0 +1,24 @@
+{
+  "content": [
+    {
+      "text": "{\n  \"error\": {\n    \"code\": \"needs_more_access\",\n    \"detail\": {\n      \"card\": \"filed\",\n      \"connection_id\": \"plugin-cortexkit__google_gmail\",\n      \"scopes\": [\n        \"https://www.googleapis.com/auth/gmail.modify\",\n        \"https://www.googleapis.com/auth/gmail.settings.basic\"\n      ]\n    },\n    \"message\": \"Gmail needs permission at Google for this: “Read and change your email, and send email” and “See and change your email settings and filters”. The person was asked. You'll be told when it's there; don't repeat the call before that.\",\n    \"retryable\": false,\n    \"transmission\": \"not_sent\"\n  }\n}",
+      "type": "text"
+    }
+  ],
+  "errorCode": "needs_more_access",
+  "isError": true,
+  "structuredContent": {
+    "code": "needs_more_access",
+    "detail": {
+      "card": "filed",
+      "connection_id": "plugin-cortexkit__google_gmail",
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/gmail.settings.basic"
+      ]
+    },
+    "message": "Gmail needs permission at Google for this: “Read and change your email, and send email” and “See and change your email settings and filters”. The person was asked. You'll be told when it's there; don't repeat the call before that.",
+    "retryable": false,
+    "transmission": "not_sent"
+  }
+}

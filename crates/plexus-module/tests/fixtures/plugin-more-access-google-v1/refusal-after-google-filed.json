@@ -1,0 +1,23 @@
+{
+  "content": [
+    {
+      "text": "{\n  \"error\": {\n    \"code\": \"needs_more_access\",\n    \"detail\": {\n      \"card\": \"filed\",\n      \"connection_id\": \"plugin-cortexkit__google_gmail\",\n      \"scopes\": [\n        \"https://www.googleapis.com/auth/gmail.modify\"\n      ]\n    },\n    \"message\": \"Gmail needs permission at Google for this: Read and change your email, and send email. The person was asked. You'll be told when it's there; don't repeat the call before that.\",\n    \"retryable\": false,\n    \"transmission\": \"failed\"\n  }\n}",
+      "type": "text"
+    }
+  ],
+  "errorCode": "needs_more_access",
+  "isError": true,
+  "structuredContent": {
+    "code": "needs_more_access",
+    "detail": {
+      "card": "filed",
+      "connection_id": "plugin-cortexkit__google_gmail",
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ]
+    },
+    "message": "Gmail needs permission at Google for this: Read and change your email, and send email. The person was asked. You'll be told when it's there; don't repeat the call before that.",
+    "retryable": false,
+    "transmission": "failed"
+  }
+}

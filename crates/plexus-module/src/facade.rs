@@ -1294,6 +1294,15 @@ fn facade_tool_reply_inner(
                     Ok(false) => {}
                     Err(_) => return denial_response(&plexus_core::Denial::StoreFailure),
                 }
+                if let Some((tool, lacking)) = plugin_tool
+                    .and_then(|tool| Some((tool, more_access::no_permission(state, tool)?)))
+                {
+                    let agent = route_scope.as_ref().and_then(CallScope::plugin_run_agent);
+                    return match engine.check_tool_without_permission(request) {
+                        Ok(()) => lacking.refuse(state, tool, agent),
+                        Err(denial) => plugin_denial(state, tool, &denial),
+                    };
+                }
                 if flow_plugin_call {
                     return flow_plugin::dispatch(state, plugin_tool, engine, request, &budget);
                 }
@@ -1333,18 +1342,10 @@ fn facade_tool_reply_inner(
                     Err(plexus_core::Denial::PluginToolUnavailable) if plugin_tool.is_none() => {
                         plugin_mode_refusal()
                     }
-                    Err(denial) => {
-                        let removed = matches!(
-                            denial,
-                            plexus_core::Denial::Catalog(plexus_core::CatalogDenial::Disabled)
-                        );
-                        match plugin_tool.filter(|_| removed) {
-                            Some(tool) => {
-                                explain_removed_tool(state, tool, denial_response(&denial))
-                            }
-                            None => denial_response(&denial),
-                        }
-                    }
+                    Err(denial) => match plugin_tool {
+                        Some(tool) => plugin_denial(state, tool, &denial),
+                        None => denial_response(&denial),
+                    },
                 };
                 match saved_email_rule {
                     Some(address) => with_saved_email_rule(reply, &address),
@@ -1502,6 +1503,22 @@ fn facade_tool_reply_inner(
     };
     drop(search_start);
     Ok(response)
+}
+
+/// The reply for a call to a plugin's tool that governance refused.
+fn plugin_denial(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+    denial: &plexus_core::Denial,
+) -> Value {
+    let reply = denial_response(denial);
+    if matches!(
+        denial,
+        plexus_core::Denial::Catalog(plexus_core::CatalogDenial::Disabled)
+    ) {
+        return explain_removed_tool(state, tool, reply);
+    }
+    reply
 }
 
 /// The reply for a dispatched call. A plugin's service can refuse because the

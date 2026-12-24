@@ -1,0 +1,7 @@
+{
+  "method": "consent.withdraw",
+  "params": {
+    "elicitation_id": "el_1",
+    "reason": "access_added"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "content": [
+    {
+      "text": "{\n  \"error\": {\n    \"code\": \"needs_more_access\",\n    \"detail\": {\n      \"card\": \"unavailable\",\n      \"connection_id\": \"plugin-cortexkit__google_gmail\",\n      \"scopes\": [\n        \"https://www.googleapis.com/auth/gmail.modify\",\n        \"https://www.googleapis.com/auth/gmail.settings.basic\"\n      ]\n    },\n    \"message\": \"Gmail's sign-in doesn't have the permission for this yet. The person can add it in Alfonso: Catalog, Gmail, \\\"Add permission\\\".\",\n    \"retryable\": false,\n    \"transmission\": \"not_sent\"\n  }\n}",
+      "type": "text"
+    }
+  ],
+  "errorCode": "needs_more_access",
+  "isError": true,
+  "structuredContent": {
+    "code": "needs_more_access",
+    "detail": {
+      "card": "unavailable",
+      "connection_id": "plugin-cortexkit__google_gmail",
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/gmail.settings.basic"
+      ]
+    },
+    "message": "Gmail's sign-in doesn't have the permission for this yet. The person can add it in Alfonso: Catalog, Gmail, \"Add permission\".",
+    "retryable": false,
+    "transmission": "not_sent"
+  }
+}

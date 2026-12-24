@@ -159,7 +159,7 @@ fn map_install(row: &rusqlite::Row<'_>) -> rusqlite::Result<Install> {
     })
 }
 
-fn map_scopes(json: Option<String>) -> rusqlite::Result<BTreeSet<String>> {
+pub(super) fn map_scopes(json: Option<String>) -> rusqlite::Result<BTreeSet<String>> {
     json.as_deref()
         .map(parse_json_column)
         .transpose()
