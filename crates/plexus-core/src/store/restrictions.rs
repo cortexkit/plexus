@@ -19,11 +19,16 @@ use rusqlite::{params, Transaction};
 mod tests;
 
 /// When the connection that `?1`'s policies on `?2` govern was made. A GitHub
-/// bot's policies belong to its agent, not to the owner of the connection.
+/// bot's policies belong to its agent, not to the owner of the connection. A bot
+/// that another one replaced leaves a disabled connection without a handle. Its
+/// restrictions moved to the new bot, so nothing is put back for it.
 const POLICY_CONNECTION_CREATED: &str = "SELECT c.created_at_ms FROM connections c
      WHERE c.connection_id=?2 AND (c.principal=?1 OR EXISTS(
         SELECT 1 FROM github_app_handle h WHERE h.connection_principal=c.principal
           AND h.connection_id=c.connection_id AND h.agent_id=?1))
+       AND NOT (c.status='disabled' AND c.connection_id GLOB 'github-handle-*' AND NOT EXISTS(
+          SELECT 1 FROM github_app_handle h WHERE h.connection_principal=c.principal
+            AND h.connection_id=c.connection_id))
      ORDER BY c.principal=?1 DESC LIMIT 1";
 
 /// Persist the entries before the caller's transaction commits. A failed append

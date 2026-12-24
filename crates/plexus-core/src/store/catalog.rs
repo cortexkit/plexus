@@ -173,7 +173,7 @@ fn refresh_catalog_action_on_conn(
     Ok(())
 }
 
-fn disable_catalog_action_on_conn(
+pub(super) fn disable_catalog_action_on_conn(
     conn: &rusqlite::Connection,
     principal: &str,
     connection_id: &str,

@@ -31,7 +31,7 @@ const WRITES: &[&str] = &[
     "unstack_pull_requests",
 ];
 
-fn open(path: &Path) -> PlexusStore {
+pub(in crate::storage::github_store) fn open(path: &Path) -> PlexusStore {
     crate::test_scratch::open_store(&StorageDescriptor {
         module_id: "plexus".into(),
         storage_namespace: "policy-apply".into(),
@@ -57,7 +57,7 @@ fn catalog() -> crate::IngestedManifest {
     .unwrap()
 }
 
-fn store(label: &str) -> (Scratch, PlexusStore) {
+pub(in crate::storage::github_store) fn store(label: &str) -> (Scratch, PlexusStore) {
     let scratch = Scratch::directory(label);
     let store = open(&scratch.join("store.db"));
     store.upsert_manifest("system", &catalog()).unwrap();
@@ -119,11 +119,15 @@ fn hand_onboard(store: &PlexusStore, agent: &str, handle: &str, repo: &str, writ
     }
 }
 
-fn binding(agent: &str, handle: &str, repos: &[&str]) -> Value {
+pub(in crate::storage::github_store) fn binding(
+    agent: &str,
+    handle: &str,
+    repos: &[&str],
+) -> Value {
     json!({"service":"github","agent":agent,"identity":format!("github_app:{handle}"),"resources":repos})
 }
 
-fn policy(
+pub(in crate::storage::github_store) fn policy(
     version: i64,
     bindings: Vec<Value>,
     only_action: Option<&str>,
@@ -162,7 +166,10 @@ fn preview(store: &PlexusStore, policy: &(ActivePolicy, CheckedGitHub)) -> Apply
         .unwrap()
 }
 
-fn apply(store: &PlexusStore, policy: &(ActivePolicy, CheckedGitHub)) -> ApplyPlan {
+pub(in crate::storage::github_store) fn apply(
+    store: &PlexusStore,
+    policy: &(ActivePolicy, CheckedGitHub),
+) -> ApplyPlan {
     store.apply_github_policy((&policy.0, &policy.1)).unwrap()
 }
 
@@ -174,7 +181,7 @@ fn generations(store: &PlexusStore, handle: &str) -> (i64, i64) {
     )).unwrap()
 }
 
-fn ids(store: &PlexusStore, agent: &str) -> Vec<String> {
+pub(in crate::storage::github_store) fn ids(store: &PlexusStore, agent: &str) -> Vec<String> {
     store
         .grants_held_by_agent(agent)
         .unwrap()

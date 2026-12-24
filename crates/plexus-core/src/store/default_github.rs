@@ -54,14 +54,38 @@ pub(super) fn remember_handle_revocation(
     Ok(())
 }
 
-/// Both handle import paths create the same bot default grant in the import transaction.
+/// Whether the default of this bot is noted as revoked, here or on the
+/// computer it came from.
+pub(super) fn handle_default_revoked(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM label_grant_revocations WHERE principal=?1 AND grant_id=?2)",
+        (owner, handle_grant_id(connection)),
+        |row| row.get(0),
+    )
+}
+
+/// Both handle import paths create the same bot default grant in the import
+/// transaction. `replacement` is the unique id of an import that replaces a
+/// bot. A bot with the new one's slug may have been here before. Its default is
+/// in the revocation journal, which every start applies again, so the new
+/// default then needs an id of its own.
 pub(super) fn seed_imported_bot(
     conn: &Connection,
     handle: &github_store::GithubHandle,
+    replacement: Option<&str>,
 ) -> rusqlite::Result<()> {
     if handle.connection_principal == OWNER && !moved_default_decided(conn, &handle.app_handle_id)?
     {
-        if let Some(id) = handle_grant_id(&handle.connection_id) {
+        if let Some(mut id) = handle_grant_id(&handle.connection_id) {
+            if let Some(replacement) = replacement {
+                if bot_default(&id, &handle.connection_id, "write").has_history(conn)? {
+                    id = format!("{id}:{replacement}");
+                }
+            }
             bot_default(&id, &handle.connection_id, "write")
                 .seed(conn, &serde_json::json!(BOT_ACTIONS).to_string())?;
         }
@@ -161,7 +185,8 @@ impl PlexusStore {
                  WHERE g.principal=?1 AND g.grantee_principal=?2 AND g.authority_kind='invoke'
                    AND g.agent_id IS NULL AND g.expires_at IS NULL
                    AND g.connection_id GLOB 'github-handle-*'
-                   AND g.grant_id = ?3 || substr(g.connection_id, length('github-handle-')+1)
+                   AND (g.grant_id = ?3 || substr(g.connection_id, length('github-handle-')+1)
+                     OR instr(g.grant_id, ?3 || substr(g.connection_id, length('github-handle-')+1) || ':')=1)
                  ORDER BY g.connection_id",
             )?;
         let rows = query.query_map((OWNER, BASAL, HANDLE_GRANT_PREFIX), |row| {

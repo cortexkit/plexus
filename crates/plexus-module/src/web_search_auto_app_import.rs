@@ -5,6 +5,7 @@ use crate::ModuleState;
 use plexus_core::agent_registry::AgentLookup;
 use plexus_core::credentials::valid_credential_id;
 use plexus_core::github::control::{self, AttestedApp, AttestedImport, ExistingAttestedApp};
+use plexus_core::storage::github_store::GithubHandle;
 use plexus_core::storage::relay::canonical_app_id;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,7 +70,7 @@ impl Reconciler {
         let placements = Placements::new(state, "App import");
         for (slug, candidate) in candidates {
             let outcome = match candidate {
-                Ok(app) => reconcile_app(state, &app, &placements, clock),
+                Ok(app) => reconcile_app(state, rows, &app, &placements, clock),
                 Err(reason) => {
                     self.log_once(slug, reason);
                     continue;
@@ -86,11 +87,9 @@ impl Reconciler {
                 }
                 Outcome::Conflict(reason) => {
                     self.log_once(slug, reason);
-                    if reason == OCCUPIED {
-                        let agent = candidate_agent(rows, slug);
-                        push_bounded(&mut health.notes, || {
-                            second_bot_note(state, rows, slug, agent.unwrap_or_default())
-                        });
+                    let agent = candidate_agent(rows, slug).unwrap_or_default();
+                    if let Some(note) = second_bot_note(state, rows, slug, agent, reason) {
+                        push_bounded(&mut health.notes, || note);
                     }
                     push_bounded(&mut health.conflicts, || ImportIssue {
                         slug: slug.to_owned(),
@@ -138,37 +137,95 @@ fn candidate_agent<'a>(rows: &'a [Value], slug: &str) -> Option<&'a str> {
         .and_then(|row| row["github_app"]["agent"].as_str())
 }
 
-/// A Fonso keeps the bot it has, also when that bot's App is gone.
-fn second_bot_note(state: &ModuleState, rows: &[Value], slug: &str, agent: &str) -> String {
+/// Whether this list row is the record `id`. A damaged record is listed sealed:
+/// it has its `credential_id` and nothing else about the App.
+fn is_record(row: &Value, id: &str) -> bool {
+    row["id"] == id || row["credential_id"] == id
+}
+
+fn apps_of<'a>(rows: &'a [Value], agent: &'a str) -> impl Iterator<Item = &'a Value> {
+    rows.iter()
+        .filter(move |row| row["github_app"]["agent"] == agent)
+}
+
+/// The Fonso's present bot, whatever its state.
+fn present_bot(
+    state: &ModuleState,
+    agent: &str,
+) -> Result<Option<GithubHandle>, cortexkit_store::StoreError> {
     let store = state.store();
-    let held = store
-        .github_handles_for_agent(agent)
-        .ok()
-        .and_then(|handles| handles.into_iter().next())
-        .and_then(|handle| {
-            store
-                .github_handle_and_bindings(&handle.app_handle_id)
-                .ok()?
-        })
-        .map(|(handle, _)| handle.credential_reference);
-    let Some(held) = held else {
-        return format!(
-            "the GitHub bot \"{slug}\" can't be used: this computer already has a bot with the \
-             same identity"
-        );
+    let Some(bot) = store.github_handles_for_agent(agent)?.into_iter().next() else {
+        return Ok(None);
     };
-    let name = held.strip_prefix("github_app:").unwrap_or(&held);
-    if rows.iter().any(|row| row["id"] == *held) {
-        format!(
-            "the GitHub bot \"{slug}\" can't be used: its Fonso ({agent}) already has the bot \
-             \"{name}\", and a Fonso can have one"
-        )
+    let stored = store.github_handle_and_bindings(&bot.app_handle_id)?;
+    Ok(stored.map(|(handle, _)| handle))
+}
+
+/// Whether this one list proves that the GitHub App of the bot `held` is gone
+/// and that `app` is the only one its Fonso has now. The person decided that by
+/// deleting the one and making the other, so nobody has to be asked.
+///
+/// A record that is missing proves nothing by itself: a vault that has just
+/// started answers before Plexus has its permissions, and then lists nothing.
+/// Plexus reads all GitHub App records with one permission, though. So a list
+/// that has the new record would also have the old one if it still existed.
+/// An App that is being moved to another computer is listed as not active.
+fn app_took_over(rows: &[Value], held: &GithubHandle, app: &AttestedApp<'_>) -> bool {
+    let record = format!("github_app:{}", app.slug);
+    let mut apps = apps_of(rows, app.agent);
+    let only = match (apps.next(), apps.next()) {
+        (Some(row), None) => row["id"] == *record && row["state"] == "active",
+        _ => false,
+    };
+    // With the same slug the record is there, but holds another App.
+    let gone = if held.credential_reference == record {
+        held.app_id != app.app_id
     } else {
-        format!(
-            "the GitHub bot \"{slug}\" can't be used: its Fonso ({agent}) already has another \
-             bot, \"{name}\", whose GitHub App is gone, and this version can't replace a bot"
+        !rows
+            .iter()
+            .any(|row| is_record(row, &held.credential_reference))
+    };
+    only && gone && held.agent_id == app.agent
+}
+
+/// Why the App `slug` isn't the bot of its Fonso, and what the person can do.
+fn second_bot_note(
+    state: &ModuleState,
+    rows: &[Value],
+    slug: &str,
+    agent: &str,
+    reason: &str,
+) -> Option<String> {
+    let Some(held) = present_bot(state, agent).ok().flatten() else {
+        return (reason == OCCUPIED).then(|| {
+            format!(
+                "the GitHub bot \"{slug}\" can't be used: this computer already has a bot with \
+                 the same identity"
+            )
+        });
+    };
+    let record = &held.credential_reference;
+    let name = record.strip_prefix("github_app:").unwrap_or(record);
+    Some(
+        if name != slug && rows.iter().any(|row| is_record(row, record)) {
+            format!(
+                "the GitHub bot \"{slug}\" can't be used: its Fonso ({agent}) already has the bot \
+             \"{name}\", and a Fonso can have one. Delete the one that isn't wanted in \
+             \"Sign-ins & keys\""
+            )
+        } else if apps_of(rows, agent).nth(1).is_some() {
+            format!(
+                "the GitHub bot \"{slug}\" can't be used yet: its Fonso ({agent}) has several new \
+             GitHub Apps, and a Fonso can have one bot. Delete the ones that aren't wanted in \
+             \"Sign-ins & keys\""
+            )
+        } else {
+            format!(
+            "the GitHub bot \"{slug}\" can't be used yet: the vault doesn't list its GitHub App \
+             as active"
         )
-    }
+        },
+    )
 }
 
 fn push_bounded<T>(items: &mut Vec<T>, item: impl FnOnce() -> T) {
@@ -231,6 +288,7 @@ fn existing_outcome(existing: ExistingAttestedApp) -> Outcome {
 
 fn reconcile_app(
     state: &ModuleState,
+    rows: &[Value],
     app: &AttestedApp<'_>,
     placements: &Placements<'_>,
     clock: &dyn Fn() -> i64,
@@ -240,7 +298,12 @@ fn reconcile_app(
         Ok(Some(existing)) => existing_outcome(existing),
         _ => retry("import_store_failed"),
     };
+    let replaced = match present_bot(state, app.agent) {
+        Ok(held) => held.filter(|held| app_took_over(rows, held, app)),
+        Err(_) => return retry("import_store_failed"),
+    };
     let reprobe = match app.existing(state.store()) {
+        Ok(Some(ExistingAttestedApp::Conflict)) if replaced.is_some() => false,
         Ok(Some(ExistingAttestedApp::Disabled {
             next_probe_at_ms: Some(next),
         })) if clock() >= next => true,
@@ -292,13 +355,26 @@ fn reconcile_app(
             Err(_) => retry("import_store_failed"),
         };
     }
-    match app.import(state.store(), reader.as_ref(), clock(), &lives_here) {
+    let connection_id = control::handle_connection_id(app.slug);
+    let imported = match &replaced {
+        Some(old) => app.replace(state.store(), reader.as_ref(), clock(), &lives_here, old),
+        None => app.import(state.store(), reader.as_ref(), clock(), &lives_here),
+    };
+    match imported {
         Ok(AttestedImport::Imported { proven }) => {
-            crate::register_handle_connection_transports(
-                state,
-                OWNER,
-                &[control::handle_connection_id(app.slug)],
-            );
+            if let Some(old) = &replaced {
+                tracing::info!(
+                    target: "governance",
+                    agent_id = %app.agent,
+                    old_app_handle_id = %old.app_handle_id,
+                    old_app_id = old.app_id,
+                    new_app_handle_id = %app.slug,
+                    new_app_id = app.app_id,
+                    "a new GitHub App replaced the bot whose App was deleted"
+                );
+                drop_transport(state, &old.connection_id);
+            }
+            crate::register_handle_connection_transports(state, OWNER, &[connection_id]);
             if proven {
                 wake_binders(state);
                 Outcome::Imported
@@ -313,8 +389,27 @@ fn reconcile_app(
             "agent_moved" => not_local(Placement::Elsewhere),
             "handle_identity_conflict" => Outcome::Conflict("handle_identity_conflict"),
             OCCUPIED => Outcome::Conflict(OCCUPIED),
+            // A request of the old bot is still on its way to GitHub.
+            "write_in_flight" => retry("write_in_flight"),
             _ => retry("import_store_failed"),
         },
+    }
+}
+
+/// Take a replaced bot's endpoint out of the router. Its connection is disabled
+/// already, so a failure lets nothing through; a restart doesn't load it again.
+fn drop_transport(state: &ModuleState, connection_id: &str) {
+    if let Err(error) = state
+        .runtime
+        .reconciler
+        .unregister_connection_transport(connection_id)
+    {
+        tracing::warn!(
+            target: "catalog",
+            %connection_id,
+            %error,
+            "a replaced bot's transport could not be removed"
+        );
     }
 }
 

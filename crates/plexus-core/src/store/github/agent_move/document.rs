@@ -9,6 +9,8 @@ use serde_json::Value;
 
 pub(super) const MAGIC: &[u8] = b"ck-plexus-agent/1\n";
 pub const FORMAT: &str = "plexus-agent/1";
+/// Who revokes a bot's grants when its Fonso moves.
+pub(in crate::storage) const MOVE_ACTOR: &str = "reserved:entorhinal";
 
 macro_rules! move_row {
     ($name:ident, $table:literal, { $($column:ident: $ty:ty),+ $(,)? }) => {
@@ -502,8 +504,6 @@ impl Document {
         // person lifted on the other computer.
         let mut restrictions = Vec::new();
         if let Some(old) = Handle::select(conn, "WHERE agent_id=?1", [agent])?.pop() {
-            remove_bindings(conn, &old.app_handle_id)?;
-            revoke_connection_grants(store, conn, &old.connection_principal, &old.connection_id)?;
             for policy in Policy::select(
                 conn,
                 "WHERE connection_id=?1 AND principal IN (?2,?3) AND effect<>'allow'
@@ -518,20 +518,18 @@ impl Document {
                     None,
                 )?);
             }
-            conn.execute(
-                "DELETE FROM policies WHERE connection_id=?1 AND principal IN (?2,?3)",
-                params![old.connection_id, old.connection_principal, agent],
-            )?;
-            conn.execute(
-                "UPDATE agent_moves SET app_handle_id=NULL,app_id=NULL,holder=NULL,holder_box=NULL,
-                archive_id=NULL,released_at_ms=NULL WHERE step='released' AND app_handle_id=?1",
-                [&old.app_handle_id],
-            )?;
             // The handle identity and generation come from the cut. Inserting
             // rather than updating avoids the local generation update trigger.
-            conn.execute(
-                "DELETE FROM github_app_handle WHERE app_handle_id=?1",
-                [&old.app_handle_id],
+            remove_bot(
+                store,
+                conn,
+                &BotKey {
+                    handle: &old.app_handle_id,
+                    agent,
+                    owner: &old.connection_principal,
+                    connection: &old.connection_id,
+                },
+                MOVE_ACTOR,
             )?;
             if old.connection_id != connection || old.connection_principal != owner {
                 conn.execute("UPDATE connections SET status='disabled',generation=generation+1 WHERE principal=?1 AND connection_id=?2",
@@ -677,7 +675,7 @@ impl Document {
         let connection = &self.handle.connection_id;
         remove_bindings(conn, handle)?;
         super::super::rewrite_filters(conn, handle)?;
-        revoke_connection_grants(store, conn, owner, connection)?;
+        revoke_connection_grants(store, conn, owner, connection, MOVE_ACTOR)?;
         conn.execute(
             "UPDATE github_app_handle SET status='disabled' WHERE app_handle_id=?1",
             [handle],
@@ -737,19 +735,74 @@ fn remove_bindings(conn: &Connection, handle: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// The names under which one bot's rows are stored.
+pub(in crate::storage) struct BotKey<'a> {
+    pub handle: &'a str,
+    pub agent: &'a str,
+    pub owner: &'a str,
+    pub connection: &'a str,
+}
+
+/// Take a bot off this computer: its repositories, its grants, its rules and
+/// its handle row. The revocations are journaled before the grants go, so an
+/// older database can't bring them back. The connection row stays, because the
+/// audit trail, the requests and the receipts name it; the caller decides its
+/// status.
+pub(in crate::storage) fn remove_bot(
+    store: &PlexusStore,
+    conn: &Connection,
+    bot: &BotKey<'_>,
+    actor: &str,
+) -> rusqlite::Result<()> {
+    remove_bindings(conn, bot.handle)?;
+    revoke_connection_grants(store, conn, bot.owner, bot.connection, actor)?;
+    conn.execute(
+        "DELETE FROM policies WHERE connection_id=?1 AND principal IN (?2,?3)",
+        params![bot.connection, bot.owner, bot.agent],
+    )?;
+    conn.execute(
+        "UPDATE agent_moves SET app_handle_id=NULL,app_id=NULL,holder=NULL,holder_box=NULL,
+        archive_id=NULL,released_at_ms=NULL WHERE step='released' AND app_handle_id=?1",
+        [bot.handle],
+    )?;
+    conn.execute(
+        "DELETE FROM github_app_handle WHERE app_handle_id=?1",
+        [bot.handle],
+    )?;
+    Ok(())
+}
+
+/// Revoke every grant on a connection. All of them carry the same time. A start
+/// with an older database applies the journal, which doesn't know who revoked,
+/// and the common time still tells that no person took back a single one.
 fn revoke_connection_grants(
     store: &PlexusStore,
     conn: &Connection,
     owner: &str,
     connection: &str,
+    actor: &str,
 ) -> rusqlite::Result<()> {
-    let grants = Grant::select(
+    let revoked_at_ms = crate::storage::now_ms();
+    let entries: Vec<_> = Grant::select(
         conn,
         "WHERE principal=?1 AND connection_id=?2 ORDER BY grant_id",
         params![owner, connection],
-    )?;
-    for grant in grants {
-        store.revoke_grant_on_conn(conn, owner, &grant.grant_id, "reserved:entorhinal", None)?;
+    )?
+    .into_iter()
+    .map(|grant| crate::grant_journal::Revocation {
+        principal: owner.into(),
+        grant_id: grant.grant_id,
+        revoked_at_ms,
+    })
+    .collect();
+    if let Some(path) = &store.grant_journal {
+        crate::grant_journal::append_all(path, &entries)?;
+    }
+    for entry in &entries {
+        crate::grant_journal::apply_as(conn, entry, actor)?;
+    }
+    if !entries.is_empty() {
+        crate::storage::access_requests::follow_grants_on_conn(conn)?;
     }
     Ok(())
 }

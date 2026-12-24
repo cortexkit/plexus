@@ -392,6 +392,8 @@ fn read_connections(
          LEFT JOIN app_manifests m ON m.principal = ?1 AND m.key = c.app_key
          WHERE NOT EXISTS (SELECT 1 FROM github_app_handle h
              WHERE h.connection_principal = c.principal AND h.connection_id = c.connection_id)
+           -- What a removed bot leaves behind for the audit trail.
+           AND NOT (c.connection_id GLOB 'github-handle-*' AND c.status = 'disabled')
          ORDER BY c.principal, c.connection_id",
     )?;
     let rows = statement.query_map([CATALOG_PRINCIPAL], |row| {

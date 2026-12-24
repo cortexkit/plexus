@@ -400,8 +400,15 @@ fn plan_granted(
     handle: &GithubHandle,
     wanted: &Wanted<'_>,
 ) {
+    // Only a bot that replaced one with the same slug has another credential
+    // generation than the first. The old bot's grant is revoked under the plain
+    // id, and that says nothing about the new App.
+    let bot = match handle.credential_generation {
+        0 => String::new(),
+        generation => format!(":bot{generation}"),
+    };
     let id = format!(
-        "policy:github:{}:{}:grants",
+        "policy:github:{}:{}{bot}:grants",
         row.agent, handle.connection_id
     );
     let grants = || {
@@ -421,16 +428,22 @@ fn plan_granted(
         .filter(|action| !held.contains(action))
         .cloned()
         .collect();
+    let rule_for = |action: &str| {
+        store.policies.get(&(
+            row.agent.clone(),
+            handle.connection_id.clone(),
+            action.to_owned(),
+        ))
+    };
+    // An allow that names the action counts more than a rule for all actions,
+    // so it would lift one with which the person holds this Fonso back.
+    let held_back = rule_for("*").is_some_and(|rule| {
+        rule.effect != "allow" && rule.expires_at.is_none_or(|at| at > wanted.now)
+    });
     let allow: Vec<_> = wanted
         .writes
         .iter()
-        .filter(|action| {
-            !store.policies.contains_key(&(
-                row.agent.clone(),
-                handle.connection_id.clone(),
-                (**action).clone(),
-            ))
-        })
+        .filter(|action| !held_back && rule_for(action).is_none())
         .map(|action| (*action).clone())
         .collect();
     if missing.is_empty() && allow.is_empty() {

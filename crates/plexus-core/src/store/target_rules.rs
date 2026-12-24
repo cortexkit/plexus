@@ -549,7 +549,7 @@ pub(crate) fn add_target_rule_on_conn(
     add_target_rule_on_conn_as(tx, owner, connection, rule, now, owner_rule_actor(owner))
 }
 
-fn add_target_rule_on_conn_as(
+pub(super) fn add_target_rule_on_conn_as(
     tx: &Transaction<'_>,
     owner: &str,
     connection: &str,
@@ -659,7 +659,7 @@ fn add_target_rule_on_conn_as(
     })
 }
 
-fn revoke_target_rule_on_conn(
+pub(super) fn revoke_target_rule_on_conn(
     tx: &Transaction<'_>,
     owner: &str,
     rule_id: &str,
