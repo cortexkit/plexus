@@ -338,12 +338,8 @@ impl Rules for PluginRules {
         }
         // One row that can never count refuses the whole grant: the person signed all of
         // them together. One that counts here is enough for the others to wait.
-        let first = |wanted: fn(&Review) -> bool| {
-            reviews
-                .iter()
-                .map(|(_, review)| *review)
-                .find(|review| wanted(review))
-        };
+        let first =
+            |wanted: fn(&Review) -> bool| reviews.iter().map(|(_, review)| *review).find(wanted);
         first(|review| matches!(review, Review::Never(_)))
             .or_else(|| first(|review| *review == Review::Known))
             .or_else(|| first(|_| true))

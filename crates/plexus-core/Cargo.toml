@@ -62,7 +62,7 @@ subc-os = { workspace = true }
 tokio = { workspace = true }
 plexus-probe = { path = "../plexus-probe" }
 
-# Sets the attribute that keeps one file out of Time Machine.
+# Sets the attribute that keeps the mark file of shared permissions out of Time Machine.
 [target.'cfg(target_os = "macos")'.dependencies]
 rustix = { version = "1", features = ["fs"] }
 

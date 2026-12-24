@@ -589,6 +589,12 @@ pub fn list(
 ) -> Result<Vec<ListedRow>, StoreError> {
     store.read_permission_rows(|conn| {
         let mut rows = list_on_conn(store, conn, agent_id, now)?;
+        if !rows
+            .iter()
+            .any(|row| matches!(row, ListedRow::PluginAccess(_)))
+        {
+            return Ok(rows);
+        }
         let mut shared = store.fleet_rows_on_conn(conn, now)?;
         for row in &mut rows {
             if let ListedRow::PluginAccess(row) = row {
@@ -1350,8 +1356,9 @@ pub fn apply_durable_revoke(
     Ok(outcome)
 }
 
-/// Apply a removal on all computers that Cingulate accepted. It names one exact signed
-/// permission, which is never given twice, so it's not compared with the time of a row.
+/// Apply a removal on all computers that a person asked for on the Permissions page, which
+/// the Cingulate module serves. It names one exact signed permission, which is never given
+/// twice, so it's not compared with the time of a row.
 pub fn apply_durable_fleet_revoke(
     store: &PlexusStore,
     request: &FleetRevokeRequest<'_>,
@@ -1393,7 +1400,7 @@ pub fn apply_durable_fleet_revoke(
     Ok((applied.outcome, applied.record))
 }
 
-/// What Cingulate's request names.
+/// A removal on all computers, as it comes from the Permissions page.
 pub struct FleetRevokeRequest<'a> {
     pub revoke_id: &'a str,
     /// The row of the Permissions page.

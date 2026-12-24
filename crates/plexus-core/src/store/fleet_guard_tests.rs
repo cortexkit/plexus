@@ -732,6 +732,11 @@ fn a_document_that_cant_be_read_allows_nothing_and_stays() {
         conn.query_row("SELECT state_json FROM fleet_guard", [], |row| row.get(0))
     });
     assert_eq!(kept, later);
+    // A request from the page is answered, so that the next one gets its turn.
+    assert_eq!(
+        rig.revoke_everywhere("revoke-unreadable", 1, A),
+        (DurableRevokeOutcome::NotFound, None)
+    );
 }
 
 #[test]

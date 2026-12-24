@@ -195,6 +195,12 @@ fn backend(error: impl std::fmt::Display) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(error.to_string().into())
 }
 
+/// The document itself can't be read: written by a later version, or damaged. Trying again
+/// doesn't help, unlike after a failure of the database.
+fn is_unreadable(error: &rusqlite::Error) -> bool {
+    matches!(error, rusqlite::Error::ToSqlConversionFailure(_))
+}
+
 fn random(bytes: &mut [u8]) {
     // Someone who can guess an id could make a record under it first.
     getrandom::fill(bytes).expect("the system random source can't be read");
@@ -318,10 +324,14 @@ impl AllowedPair {
     }
 }
 
-/// The pairs of the rows that count here now. A record can hold rows of several plugins, and
-/// those of a plugin that isn't installed as they describe it are in effect all the same: the
-/// guard can't tell. They're left out here, and count once their plugin fits. A person can take away a single action on another
-/// computer, but a plugin has no smaller unit of access here, so all of them are needed.
+/// The pairs of the rows that count here now.
+///
+/// A record can hold rows of several plugins, and those of a plugin that isn't installed as
+/// they describe it are in effect all the same: the guard can't tell. They're left out here,
+/// and count once their plugin fits.
+///
+/// A person can take away a single action on another computer, but a plugin has no smaller
+/// unit of access here, so all of its actions are needed.
 fn allowed_pairs(in_effect: InEffect, rules: &PluginRules) -> Vec<AllowedPair> {
     let mut pairs = BTreeMap::<(String, String), (AllowedPair, BTreeSet<String>)>::new();
     for row in in_effect.rows {
@@ -434,9 +444,9 @@ impl PlexusStore {
         self.fleet_write_locked(&mut steps, |conn| {
             let mut document = match Document::read(conn) {
                 Ok(document) => document,
-                Err(error) if matches!(call, FleetCall::Opened { .. }) => {
-                    // Written by a later version, or damaged. What it allows can't be checked
-                    // any more, so it ends here. The document stays for whoever can read it.
+                Err(error) if matches!(call, FleetCall::Opened { .. }) && is_unreadable(&error) => {
+                    // What it allows can't be checked any more, so it ends here. The document
+                    // stays for whoever can read it.
                     tracing::error!(
                         target: "governance",
                         %error,
@@ -453,11 +463,9 @@ impl PlexusStore {
             };
             let known = (document.fleet_id.clone(), document.machine_id.clone());
             match &call {
-                FleetCall::Opened { machine_id } => {
-                    if let Some(id) = machine_id {
-                        document.machine_id = Some((*id).to_owned());
-                    }
-                }
+                FleetCall::Opened {
+                    machine_id: Some(id),
+                } => document.machine_id = Some((*id).to_owned()),
                 FleetCall::KeyBook { fleet, machine_id } => {
                     match fleet {
                         CurrentFleet::NotSaid => {}
@@ -588,6 +596,7 @@ impl PlexusStore {
         };
         let mut document = match Document::read(conn) {
             Ok(document) => document,
+            Err(error) if !is_unreadable(&error) => return Err(error),
             Err(error) => {
                 // A person's removal has to work on this computer at least.
                 tracing::error!(
@@ -683,7 +692,21 @@ impl PlexusStore {
                     ..FleetRevokeApplied::not_found()
                 });
             }
-            let mut document = Document::read(conn)?;
+            let mut document = match Document::read(conn) {
+                Ok(document) => document,
+                // Access from records is off already. Without a record to name, the page says
+                // that nobody knows about the other computers, and the person can ask again.
+                // Failing instead would hold up every other removal from the bus.
+                Err(error) if is_unreadable(&error) => {
+                    tracing::error!(
+                        target: "governance",
+                        %error,
+                        "shared permissions can't be read; a removal on all computers wasn't made"
+                    );
+                    return Ok(FleetRevokeApplied::not_found());
+                }
+                Err(error) => return Err(error),
+            };
             let rules =
                 || Ok::<_, rusqlite::Error>(PluginRules::new(described_plugins_on_conn(conn)?));
             // Another grant under the same row of the page isn't the one that was reviewed,
