@@ -283,6 +283,8 @@ pub use event_outbox::{
 #[path = "store/repository_ownership.rs"]
 mod repository_ownership_store;
 pub(crate) use repository_ownership_store::WatchConsent;
+#[path = "store/repository_coverage.rs"]
+pub mod repository_coverage;
 
 #[path = "store/allowlist_upgrade.rs"]
 pub(crate) mod allowlist_upgrade;

@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "error": {
+      "code": "events_get_carrier_refused",
+      "message": "github.repository.coverage is restricted to reserved:basal on a flow route that names a Fonso",
+      "retryable": false
+    }
+  },
+  "request": {
+    "arguments": {
+      "action": "github.repository.coverage",
+      "repository": "example-org/alpha"
+    },
+    "name": "github_read"
+  },
+  "route": {
+    "agent_id": null,
+    "carrier": "reserved:basal",
+    "flow_id": "flow-100"
+  }
+}

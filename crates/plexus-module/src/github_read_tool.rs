@@ -108,7 +108,12 @@ pub(super) fn guard(action: &str, reply: Value, _reads_tool_result_v1: bool) -> 
         .or_else(|| reply.pointer("/error/outcome/transmission"))
         .and_then(Value::as_str)
         .unwrap_or_else(|| {
-            if reply.get("error").is_some() || action == "github.bindings.list" {
+            if reply.get("error").is_some()
+                || matches!(
+                    action,
+                    "github.bindings.list" | super::github_repository_coverage::ACTION
+                )
+            {
                 "not_sent"
             } else {
                 "sent"

@@ -342,6 +342,10 @@ impl RoleLease {
             self.gate.held()
         }
     }
+    /// Whether another computer is confirmed to watch GitHub now.
+    pub(crate) fn held_elsewhere(&self) -> bool {
+        !self.held() && self.snapshot.lock().unwrap().held_elsewhere
+    }
     pub fn status(&self) -> Value {
         self.snapshot.lock().unwrap().status()
     }

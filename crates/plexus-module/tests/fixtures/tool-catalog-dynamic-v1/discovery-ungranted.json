@@ -3,8 +3,8 @@
     "capabilities": {
       "call_key": true
     },
-    "catalog_digest": "sha256:d364cd589db6cc5533d4a2ef1f79b5536042d7da7a8c57a2e911ee7c6562a9e2",
-    "generation": "sha256:628848f561c27b966d97b4e920a9e145d0a651cf5c2d61c3aee24316eb13f84f",
+    "catalog_digest": "sha256:5d8a063e1aef8bbd1d401c4fb95be9654a6a32e6013f12871eaf98728a7f7809",
+    "generation": "sha256:8b83324bf8f7f313e746458efe2a317877e056e50356503b4ebd4809caa9d98f",
     "presets": [
       "head",
       "worker",
