@@ -1,7 +1,7 @@
 //! Owner-bound rule, policy and audit operations for the operator apps.
 
 use super::*;
-use plexus_core::governance::catalog_policy_effect;
+use plexus_core::governance::{catalog_policy_effect, PolicySetting};
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 use plexus_core::manifest::{ActionWords, AppManifest, TargetKind};
 use plexus_core::permissions::{
@@ -614,6 +614,14 @@ impl Request {
                         if !action_available(&action) {
                             return Err(action_unavailable());
                         }
+                        // Such a tool asks each time whatever is set, so the
+                        // person must not verify a setting that does nothing.
+                        if store
+                            .destructive_tool_allow_forbidden(owner, &params.connection_id, &params.action)
+                            .map_err(|error| store_failure(&error))?
+                        {
+                            return Err(destructive_tool_allow_forbidden());
+                        }
                         action_title(&action).to_owned()
                     };
                     let unchanged = store
@@ -631,9 +639,13 @@ impl Request {
                         let display_name = store
                             .connection_name_with_account(&connection, Some(&manifest.name))
                             .map_err(|error| store_failure(&error))?;
-                        let words = action_words_to(&manifest, &params.action);
-                        let phrase = action_phrase(&display_name, &params.action, &label, words);
-                        let summary = format!("Let Fonsos {phrase} without asking");
+                        let summary = if params.action == "*" && manifest.tools.is_some() {
+                            allow_all_listed_tools_summary(&display_name)
+                        } else {
+                            let words = action_words_to(&manifest, &params.action);
+                            let phrase = action_phrase(&display_name, &params.action, &label, words);
+                            format!("Let Fonsos {phrase} without asking")
+                        };
                         (params, Some((manifest, summary)))
                     })
                 })
@@ -659,6 +671,16 @@ impl Request {
         self.write(state.store(), Method::SetPolicy, move |store, actor| {
             let connection = operator_connection(store, &params.connection_id)?;
             let owner = &connection.principal;
+            // The service can call the tool destructive while the person
+            // verifies.
+            if effect == "allow"
+                && params.action != "*"
+                && store
+                    .destructive_tool_allow_forbidden(owner, &params.connection_id, &params.action)
+                    .map_err(|error| store_failure(&error))?
+            {
+                return Err(destructive_tool_allow_forbidden());
+            }
             if let Some(expected) = expected_manifest {
                 if reviewed_manifest(store, &connection)? != expected {
                     return Err(check_unavailable(
@@ -851,10 +873,19 @@ impl AddRule {
     }
 }
 
+pub(super) const DESTRUCTIVE_ASKS_EACH_TIME: &str = "Destructive tools must be approved each time";
+
+/// What an `allow` for every tool of a server's own list does: such a tool that
+/// asks first still does, unless a setting names it.
+pub(super) fn allow_all_listed_tools_summary(service: &str) -> String {
+    let service = bounded_label(service, 90).unwrap_or_else(|| "the service".into());
+    format!("Let Fonsos read with {service} without asking. Changes still ask you first")
+}
+
 fn destructive_tool_allow_forbidden() -> ErrorBody {
     ErrorBody::new(
         "destructive_tool_allow_forbidden",
-        "Destructive tools must be approved each time",
+        DESTRUCTIVE_ASKS_EACH_TIME,
     )
 }
 
@@ -1032,7 +1063,8 @@ fn policy_row<'a>(
         .iter()
         .find(|row| row.name == action.name);
     let email_send = baseline.is_some_and(|row| row.email_send == Some(true));
-    let effect = catalog_policy_effect(action, effective.map(|row| row.effect.as_str()), None);
+    let setting = effective.map(|row| PolicySetting::new(&row.action_selector, &row.effect));
+    let effect = catalog_policy_effect(action, setting, None);
     let in_force = if email_send && effect != "block" {
         "ask_first"
     } else {

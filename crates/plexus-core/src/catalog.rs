@@ -1549,7 +1549,7 @@ mod tests {
 
     #[test]
     fn server_tools_write_exemption_respects_observed_risk_and_revision() {
-        use crate::governance::catalog_policy_effect;
+        use crate::governance::{catalog_policy_effect, PolicySetting};
         use crate::storage::ToolRevision;
 
         let (store, _scratch) = test_store();
@@ -1595,9 +1595,30 @@ mod tests {
         refresh(&tools);
         assert_eq!(effect("edit_draft"), "allow");
         assert_eq!(
-            catalog_policy_effect(&row("edit_draft"), Some("ask_first"), None),
+            catalog_policy_effect(
+                &row("edit_draft"),
+                Some(PolicySetting::new("*", "ask_first")),
+                None
+            ),
             "ask_first"
         );
+        // The person's allow counts for the tool it names, not for all of them.
+        for name in ["ordinary_write", "unknown_write", "reviewed_read"] {
+            let allowed_by = |selector| {
+                catalog_policy_effect(
+                    &row(name),
+                    Some(PolicySetting::new(selector, "allow")),
+                    None,
+                )
+            };
+            assert_eq!(allowed_by(name), "allow", "{name}");
+            assert_eq!(allowed_by("*"), "ask_first", "{name}");
+            let blocked = Some(PolicySetting::new(name, "allow"));
+            assert_eq!(
+                catalog_policy_effect(&row(name), blocked, Some("block")),
+                "block"
+            );
+        }
         assert_eq!(effect("ordinary_write"), "ask_first");
         assert_eq!(effect("unknown_write"), "ask_first");
         assert_eq!(effect("reviewed_read"), "ask_first");
@@ -1612,6 +1633,16 @@ mod tests {
             let held = row("edit_draft");
             assert_eq!(held.status, "quarantined");
             assert_eq!(held.tool_label.as_deref(), Some(label));
+            let named = Some(PolicySetting::new("edit_draft", "allow"));
+            assert_eq!(
+                catalog_policy_effect(&held, named, None),
+                if label == "destructive" {
+                    "ask_first"
+                } else {
+                    "allow"
+                },
+                "{label}"
+            );
             let observed = store.server_tools("direct", "connection").unwrap().unwrap();
             let draft = observed
                 .iter()

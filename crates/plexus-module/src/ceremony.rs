@@ -886,6 +886,34 @@ fn repin_refusal_response(refusal: &RepinActionRefusal) -> Value {
     json!({"error": {"code": refusal.code(), "message": refusal.to_string()}})
 }
 
+/// Why an `allow` for the named action can't be set: a tool that its service, or
+/// the person, calls destructive asks each time whatever is set.
+pub(crate) fn allow_refusal(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+) -> Option<Value> {
+    let connection_id = params["connection_id"].as_str()?;
+    let action = params["action_selector"]
+        .as_str()
+        .filter(|action| *action != "*")?;
+    match state
+        .store()
+        .destructive_tool_allow_forbidden(principal_key, connection_id, action)
+    {
+        Ok(false) => None,
+        Ok(true) => Some(crate::tool_error(
+            "destructive_tool_allow_forbidden",
+            crate::app_ops::DESTRUCTIVE_ASKS_EACH_TIME,
+        )),
+        Err(error) => Some(crate::wire::store_failure(
+            "policy set",
+            "policy could not be set",
+            &error,
+        )),
+    }
+}
+
 /// Create or update the policy scope an operator names, for a change that
 /// needs no further confirmation: an `allow` the caller already confirmed, or
 /// a restriction. A restriction that turns out to loosen the stored one is
@@ -965,6 +993,12 @@ fn write_policy(
         audit.args_redaction_summary = Some(format!("policy effect={effect}"));
         audit
     };
+    if effect == "allow" {
+        // The service can call the tool destructive while the person verifies.
+        if let Some(refusal) = allow_refusal(state, principal_key, params) {
+            return Ok(refusal);
+        }
+    }
     let store = state.store();
     let result = if effect == "allow" {
         store

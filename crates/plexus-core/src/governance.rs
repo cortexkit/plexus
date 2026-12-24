@@ -1370,22 +1370,49 @@ pub(crate) fn scoped_grant_refusal(
     }
 }
 
+/// A stored `allow`, `ask_first` or `block` setting, as it governs one action.
+#[derive(Debug, Clone, Copy)]
+pub struct PolicySetting<'a> {
+    effect: &'a str,
+    /// The setting names the action, instead of every action (`*`).
+    exact: bool,
+}
+
+impl<'a> PolicySetting<'a> {
+    pub fn new(selector: &str, effect: &'a str) -> Self {
+        Self {
+            effect,
+            exact: selector != "*",
+        }
+    }
+}
+
 /// Select the stricter effect; without a module policy the catalog default
 /// remains in force even if an agent policy explicitly allows the operation.
+///
+/// Nobody reviewed the tools of a server's own list, so an `allow` for every
+/// tool doesn't stop one from asking first: it would cover tools the service
+/// adds later. An `allow` that names the tool does, unless the tool is labelled
+/// destructive.
 pub fn catalog_policy_effect(
     action: &CatalogAction,
-    module: Option<&str>,
+    module: Option<PolicySetting<'_>>,
     agent: Option<&str>,
 ) -> &'static str {
     let effect = compose_policy_effect(
-        module.unwrap_or(if action.ask_first {
-            "ask_first"
-        } else {
-            "allow"
-        }),
+        module.map_or(
+            if action.ask_first {
+                "ask_first"
+            } else {
+                "allow"
+            },
+            |setting| setting.effect,
+        ),
         agent,
     );
-    if action.tool_label.is_some() && action.ask_first && effect == "allow" {
+    let named = module.is_some_and(|setting| setting.exact)
+        && action.tool_label.as_deref() != Some("destructive");
+    if effect == "allow" && action.tool_label.is_some() && action.ask_first && !named {
         "ask_first"
     } else {
         effect

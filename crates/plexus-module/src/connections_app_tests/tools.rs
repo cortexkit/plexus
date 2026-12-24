@@ -771,6 +771,56 @@ async fn server_tool_held_or_switched_off_is_unavailable_for_permissions() {
 }
 
 #[tokio::test]
+async fn an_allow_setting_for_a_listed_tool_does_what_the_person_verified() {
+    let mut rig = Rig::new();
+    let server = Server::pending(rig.state.store(), "Demo Service", json!([]));
+    let mut edit = tool(
+        "edit",
+        json!({"readOnlyHint":false,"destructiveHint":false}),
+    );
+    edit.title = Some("Edit an item".into());
+    server.refresh_with_extra(Some(false), Some(edit));
+    rig.bind(Some("alfonso-desktop")).await;
+    let set = "policies.set";
+    let allow = |action: &str| json!({"connection_id":ID,"action":action,"effect":"allow"});
+
+    refused(
+        &rig.call(set, allow("remove")).await,
+        "destructive_tool_allow_forbidden",
+    );
+    for (action, summary) in [
+        (
+            "edit",
+            "Let Fonsos use Demo Service for Edit an item without asking",
+        ),
+        (
+            "*",
+            "Let Fonsos read with Demo Service without asking. Changes still ask you first",
+        ),
+    ] {
+        let (id, check, request) = begin_check(&mut rig, set, allow(action)).await;
+        assert_eq!(request["summary"], summary);
+        assert_eq!(
+            body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
+            "set"
+        );
+    }
+    let listed = body(&rig.call("policies.list", json!({"connection_id":ID})).await);
+    let in_force = |action: &str| {
+        listed["policies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["action"] == action)
+            .unwrap()["in_force"]
+            .clone()
+    };
+    assert_eq!(in_force("edit"), "allow");
+    assert_eq!(in_force("search"), "allow");
+    assert_eq!(in_force("remove"), "ask_first");
+}
+
+#[tokio::test]
 async fn server_tools_app_refuses_destructive_allows_but_accepts_denies() {
     let mut rig = Rig::new();
     let _server = Server::new(rig.state.store());

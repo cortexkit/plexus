@@ -71,7 +71,7 @@ Each downloadable program ZIP includes `THIRD-PARTY-NOTICES.md`. The separate ca
 - **One computer watches GitHub.** If you have several computers, only the one holding the GitHub watching role polls GitHub and receives its events, so nothing is announced twice. Every computer uses its own connections. A Fonso's GitHub bot works, and is set up, on the computer where that Fonso lives.
 - **Audit history.** Every call records what was asked, what was decided and what was sent. Search queries that look like they contain a secret are recorded with that word replaced by `[redacted]`.
 - **What it stores:** its database, audit history and logs are in its data folder (`~/.local/share/cortexkit/plexus` on macOS and Linux, `%LOCALAPPDATA%\cortexkit\plexus` on Windows). On macOS and Linux these files are readable only by your user account. On Windows they rely on the protection of your user's data folder.
-- **Known limits:** an action set to "allow" runs without asking you. Grants have no expiry unless you set one. The probe sandbox has no network access, but it can read the services its probe declares.
+- **Known limits:** an action set to "allow" runs without asking you. For a plugin's tools that counts only for a tool you name; set for all of them, tools that change data still ask, and a tool marked as destructive always asks. Grants have no expiry unless you set one. The probe sandbox has no network access, but it can read the services its probe declares.
 
 ## Settings
 

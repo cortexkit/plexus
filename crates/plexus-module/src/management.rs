@@ -161,6 +161,14 @@ pub(super) async fn handle_management_request(
     if let Some(refusal) = bot_setup_refusal() {
         return send_tool_response(writer, version, channel, epoch, correlation, refusal).await;
     }
+    let sets_allow = method == manifest::ADMIN_SET_POLICY_OP && params["effect"] == "allow";
+    if sets_allow {
+        if let Some(refusal) =
+            blocking_section(|| ceremony::allow_refusal(state, &principal_key, params))
+        {
+            return send_tool_response(writer, version, channel, epoch, correlation, refusal).await;
+        }
+    }
     let bulk_invoke_grant = method == manifest::GITHUB_GRANT_OP
         && params["all_handles"] == true
         && params["kind"] != "read";
@@ -226,7 +234,10 @@ pub(super) async fn handle_management_request(
             plan["result"]["handles"].as_array().map_or(0, Vec::len)
         ))
     } else {
-        operator_confirmation::summary(method, params)
+        sets_allow
+            .then(|| blocking_section(|| loosening::allow_all_summary(state.store(), params)))
+            .flatten()
+            .or_else(|| operator_confirmation::summary(method, params))
     };
     if let Some(summary) = summary {
         if let Err(refusal) = operator_confirmation::confirm(

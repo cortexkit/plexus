@@ -531,6 +531,57 @@ async fn a_restriction_asks_only_when_it_lets_through_what_the_stored_one_held()
     }
 }
 
+/// "Verify it's you" must not ask for something that then does nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_allow_for_listed_tools_says_what_it_does_and_never_covers_a_destructive_one() {
+    let f = Fixture::new("loosening-listed-tools");
+    let mut listed = serde_json::to_value(
+        f.store
+            .cached_manifest("mail_fixture")
+            .unwrap()
+            .as_ref()
+            .clone(),
+    )
+    .unwrap();
+    listed["tools"] = json!("from_server");
+    listed["actions_baseline"] = json!([]);
+    listed["reuse_path"] = json!("mcp_direct");
+    listed["transport"] = json!({"kind":"mcp_remote","url":"https://example.invalid/mcp"});
+    listed["resource_filters"] = json!({"required":[],"optional":[],"write_enabling":[]});
+    f.store
+        .upsert_manifest("system", &plexus_core::ingest_value(listed).unwrap())
+        .unwrap();
+    sql(
+        &f.path,
+        "UPDATE catalog_actions SET ask_first=1,
+             tool_label=CASE name WHEN 'send' THEN 'destructive' ELSE 'write' END",
+    );
+    let allow = |action: &str| {
+        json!({"method":manifest::ADMIN_SET_POLICY_OP, "params":{
+            "connection_id":MAIL,"action_selector":action,"effect":"allow"}})
+    };
+    let refused = f.direct(allow(SEND), Ok(())).await;
+    assert_eq!(refused.code(), "destructive_tool_allow_forbidden");
+    assert!(!refused.asked(), "{}", refused.reply);
+    assert!(f
+        .store
+        .list_policies("direct", Some(MAIL))
+        .unwrap()
+        .is_empty());
+
+    let named = f.direct(allow(READ), Ok(())).await;
+    assert_eq!(named.checks[0].1, "allow read_mail on mail");
+    let all = f.direct(allow("*"), Ok(())).await;
+    assert_eq!(
+        all.checks[0].1,
+        "Let Fonsos read with Mailer without asking. Changes still ask you first"
+    );
+    assert_eq!(
+        f.store.list_policies("direct", Some(MAIL)).unwrap().len(),
+        2
+    );
+}
+
 fn send_call() -> AuthorizationRequest {
     AuthorizationRequest::new("direct", MAIL, SEND, json!({"team":"core"}))
 }

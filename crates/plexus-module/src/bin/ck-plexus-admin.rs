@@ -266,7 +266,9 @@ set-policy --connection <id> --action <selector> --effect allow|ask_first|block
            [--expires-ms <epoch_ms>]
     Set the matching policy. `allow` removes the approval requirement for
     matching actions; use it only when that is the intended posture. `*` matches
-    every action on the connection.
+    every action on the connection. For tools that come from the service's own
+    list, `allow` counts only for the tool it names: with `*` a tool that changes
+    data still asks. A tool labelled destructive always asks and can't be allowed.
     `allow` asks you to verify it's you. So does an ask_first or block that holds
     back less than what is set for the action or for `*`: ask_first where calls
     are blocked, or an --expires-ms that ends sooner. Any other ask_first or

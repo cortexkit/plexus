@@ -98,7 +98,9 @@ An explicit `readOnlyHint: true` labels a tool read. Otherwise an explicit
 `destructiveHint: true` labels it destructive; an annotations object without
 either hint labels it write, and no annotations object leaves it unclassified.
 Destructive, write and unclassified server labels use write risk and require
-consent. Only the destructive label rules out lasting allow, with one exception:
+consent. An `allow` policy that names such a tool lets it run without a card; one
+for every tool (`*`) doesn't, because it would cover tools the service adds
+later. Only the destructive label rules out lasting allow, with one exception:
 an email rule can cover an `email_send` tool with any label. Explicit
 `idempotentHint: true` and `openWorldHint: true` add the display tags
 `repeatable` and `external`.

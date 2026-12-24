@@ -374,6 +374,20 @@ fn connection_name(store: &PlexusStore, connection_id: &str) -> String {
         .unwrap_or_else(|| connection_id.to_owned())
 }
 
+/// The summary for an `allow` that covers every tool of a server's own list, which
+/// does less than its name says. `None` for any other `allow`.
+pub(super) fn allow_all_summary(store: &PlexusStore, params: &Value) -> Option<String> {
+    let connection_id = params["connection_id"].as_str()?;
+    if params["action_selector"] != "*" {
+        return None;
+    }
+    let connection = store.connection(OWNER, connection_id).ok().flatten()?;
+    let manifest = store.cached_manifest(&connection.app_key).ok()?;
+    manifest.tools.as_ref()?;
+    let name = connection_name(store, connection_id);
+    Some(app_ops::allow_all_listed_tools_summary(&name))
+}
+
 fn configure_summary(
     store: &PlexusStore,
     connection_id: &str,

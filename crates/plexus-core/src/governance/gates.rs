@@ -231,18 +231,20 @@ where
         } else {
             None
         };
-        let module_effect = policy_inputs
-            .as_ref()
-            .map(|inputs| inputs.module_effect.as_deref())
-            .unwrap_or_else(|| policy.as_ref().map(|p| p.effect.as_str()))
-            .unwrap_or(if action.ask_first {
-                "ask_first"
-            } else {
-                "allow"
-            });
+        let setting = match &policy_inputs {
+            // These inputs exist only for GitHub actions, which are reviewed: a
+            // setting for every action counts there like one that names it.
+            Some(inputs) => inputs
+                .module_effect
+                .as_deref()
+                .map(|effect| PolicySetting::new("*", effect)),
+            None => policy
+                .as_ref()
+                .map(|policy| PolicySetting::new(&policy.action_selector, &policy.effect)),
+        };
         let policy_effect = catalog_policy_effect(
             action,
-            Some(module_effect),
+            setting,
             policy_inputs
                 .as_ref()
                 .and_then(|p| p.agent_effect.as_deref()),
