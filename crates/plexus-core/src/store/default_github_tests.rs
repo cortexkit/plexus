@@ -55,10 +55,62 @@ fn fresh_store_has_three_github_label_defaults() {
             ),
             (
                 "events_consume",
-                vec!["list_issues", "list_pull_requests", "list_workflow_runs"]
+                vec![
+                    "list_issues",
+                    "list_pull_requests",
+                    "list_workflow_runs",
+                    "get_latest_release"
+                ]
             ),
         ])
     );
+}
+
+/// Automations without a Fonso read events with this permission. It once left
+/// out releases, so their notices went out and reading the event was refused.
+#[test]
+fn an_older_events_default_gets_releases_and_a_revoked_one_stays_revoked() {
+    let store =
+        PlexusStore::open(&plexus_store_descriptor(crate::test_scratch::store_path())).unwrap();
+    fleet_connection(&store, "conn-github-releases", &["get_latest_release"]);
+    store.ensure_default_grants().unwrap();
+    let id = "lg_default-github:basal:events_consume";
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE label_grants SET action_selectors=?2 WHERE grant_id=?1",
+            (
+                id,
+                r#"["list_issues","list_pull_requests","list_workflow_runs"]"#,
+            ),
+        )
+    });
+    let releases = || {
+        store.sql_for_test(|conn| {
+            conn.query_row(
+                "SELECT action_selectors, generation FROM call_grants
+                 WHERE grant_id=?1 AND connection_id='conn-github-releases'",
+                [id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()
+        })
+    };
+    let before = releases().unwrap();
+    assert_eq!(before.0, "[]");
+    store.ensure_default_grants().unwrap();
+    assert_eq!(
+        releases().unwrap(),
+        (r#"["get_latest_release"]"#.into(), before.1)
+    );
+
+    let row = permissions::list(&store, None, now_ms())
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id().contains("events_consume"))
+        .unwrap();
+    permissions::revoke(&store, "reserved:cingulate", row.id(), now_ms()).unwrap();
+    store.ensure_default_grants().unwrap();
+    assert_eq!(releases(), None);
 }
 
 fn fleet_connection(store: &PlexusStore, id: &str, actions: &[&str]) {
