@@ -375,6 +375,26 @@ async fn a_fonso_left_unticked_loses_a_shared_plugin_on_this_computer_only() {
     assert!(!rig.may_use(GRACE, ALPHA));
 }
 
+/// The other computer was updated first, and the person allowed the new version there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_update_that_ends_access_asks_about_a_shared_permission_for_it_too() {
+    let rig = rig("shared-update");
+    let [first, second] = [plugin(ALPHA, "1.0.0"), plugin(ALPHA, "2.0.0")];
+    let reply = check(&rig, &[&first]).await;
+    activate(&rig, "one", &[&first], &status(&reply, &[ADA], &[])).await;
+    sign_elsewhere(&rig, &second, &[GRACE]).await;
+    assert!(!rig.may_use(GRACE, ALPHA));
+
+    let reply = check(&rig, &[&second]).await;
+    assert_eq!(sections(&reply)[0]["preselected"], json!([ADA, GRACE]));
+    let containers = signed(grant_of(&reply), &[ADA]);
+    let status = status(&reply, &[ADA], &containers);
+    activate(&rig, "two", &[&second], &status).await;
+    assert!(rig.is_shared(ADA, ALPHA));
+    assert!(!rig.may_use(GRACE, ALPHA));
+    assert_eq!(rig.removals(), [json!([HERE])]);
+}
+
 /// The card was open for a while, and meanwhile the person said yes somewhere else.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_later_permission_outlives_an_older_question() {
