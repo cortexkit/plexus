@@ -2568,6 +2568,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "cingulate-grant 0.6.0",
  "cortexkit-bus-client",
  "cortexkit-bus-inmemory",
  "cortexkit-bus-naming",

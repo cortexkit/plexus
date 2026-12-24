@@ -5,7 +5,6 @@ use crate::fleet_guard::tests::{
     call_step, install as install_notes, install_version, plugin_at, samples::*, signed,
     SharingRig, PACKAGE as NOTES,
 };
-use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 const ADA: &str = A;
 const GRACE: &str = B;
@@ -118,7 +117,10 @@ async fn a_signed_permission_counts_without_a_second_question() {
     );
     // Connected Devices didn't name the computers. They are still all there.
     assert_eq!(result["computers"].as_object().unwrap().len(), 2);
-    assert_eq!(result["computers"][ELSEWHERE]["name_source"], "unknown");
+    assert_eq!(
+        result["computers"][ELSEWHERE],
+        json!({"name_source": "unknown"})
+    );
     assert_eq!(page.rig.records_held(), 0, "preparing stores nothing");
     assert!(!page.rig.may_use(ADA, NOTES));
 

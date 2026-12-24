@@ -134,9 +134,14 @@ pub(crate) async fn computer_names(
     computers: &BTreeSet<String>,
 ) -> BTreeMap<String, String> {
     let reply = tokio::time::timeout(NAMES_BOUND, computers_read(state, computers)).await;
-    let Ok(Some(reply)) = reply else {
-        return BTreeMap::new();
-    };
+    match reply {
+        Ok(Some(reply)) => names_in(&reply, computers),
+        _ => BTreeMap::new(),
+    }
+}
+
+/// A computer without a name isn't in the result. An id is never put in its place.
+pub(super) fn names_in(reply: &Value, computers: &BTreeSet<String>) -> BTreeMap<String, String> {
     std::iter::once(&reply["self"])
         .chain(reply["computers"].as_array().into_iter().flatten())
         .filter_map(|computer| {

@@ -177,11 +177,18 @@ pub(crate) struct Approvals {
     pub(crate) card_check: Option<Value>,
 }
 
-impl ElicitationRoute for Mutex<Approvals> {
+/// Plexus's route to them.
+pub(crate) struct ToApprovals(Mutex<Approvals>);
+
+impl ToApprovals {
+    pub(crate) fn now(&self) -> std::sync::MutexGuard<'_, Approvals> {
+        self.0.lock().unwrap()
+    }
+}
+
+impl ElicitationRoute for ToApprovals {
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
-        module_id == "cingulate"
-            && capability == "option-grant/v1"
-            && self.lock().unwrap().takes_grants
+        module_id == "cingulate" && capability == "option-grant/v1" && self.now().takes_grants
     }
 
     fn call_unscoped(
@@ -191,7 +198,7 @@ impl ElicitationRoute for Mutex<Approvals> {
         _: Duration,
     ) -> Result<Value, ElicitationCallError> {
         assert_eq!((operation, params), ("consent.card_check", json!({})));
-        let reply = self.lock().unwrap().card_check.clone();
+        let reply = self.now().card_check.clone();
         reply.ok_or(ElicitationCallError::OutcomeUnknown)
     }
 
@@ -210,17 +217,17 @@ impl ElicitationRoute for Mutex<Approvals> {
 /// Whether permissions for several computers are offered is as it ships.
 pub(crate) struct SharingRig {
     pub(crate) state: Arc<ModuleState>,
-    pub(crate) approvals: Arc<Mutex<Approvals>>,
+    pub(crate) approvals: Arc<ToApprovals>,
     _scratch: Scratch,
 }
 
 impl SharingRig {
     pub(crate) fn new(label: &str, fonsos: Value) -> Self {
         let (scratch, mut state) = module(label);
-        let approvals = Arc::new(Mutex::new(Approvals {
+        let approvals = Arc::new(ToApprovals(Mutex::new(Approvals {
             takes_grants: true,
             card_check: Some(json!({"card_check": "tap_and_check"})),
-        }));
+        })));
         let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
         runtime.engine = runtime
             .engine
@@ -475,6 +482,34 @@ fn recorded_key_books_are_read_as_they_are_meant() {
         fleet("in_a_group"),
         CurrentFleet::Is("fixture-fleet".into())
     );
+}
+
+/// What Connected Devices recorded from its own handler as the answer to Plexus.
+#[test]
+fn a_computer_without_a_name_stays_without_one() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/callosum-computers-read-v1.4/cases.json"
+    );
+    let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
+    let cases = recorded["cases"].as_array().unwrap();
+    let case = cases.iter().find(|case| case["name"] == "plexus").unwrap();
+    assert_eq!(case["request"]["method"], carrier::COMPUTERS_READ);
+    let ids = ["1", "2", "3", "4"].map(|digit| digit.repeat(32));
+    let names = |reply: &Value, asked: &[String]| {
+        writing::names_in(reply, &asked.iter().cloned().collect())
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let named = |n: usize, name: &str| (ids[n].clone(), name.to_owned());
+    assert_eq!(
+        names(&case["reply"], &ids),
+        [named(0, "Home Desk"), named(1, "Work Desk")]
+    );
+    // Only the computers of the permission are named.
+    assert_eq!(names(&case["reply"], &ids[1..]), [named(1, "Work Desk")]);
+    let refused = json!({"code": "fed_not_authorized", "message": "not for you"});
+    assert!(names(&refused, &ids).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

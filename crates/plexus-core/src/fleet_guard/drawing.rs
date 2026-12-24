@@ -168,7 +168,8 @@ pub struct PreparedSwitch {
     pub card: Value,
     /// One sentence for each row.
     pub lines: Vec<String>,
-    /// `{machine id: {name, name_source}}` for every computer that the permission names.
+    /// `{machine id: {name?, name_source}}` for every computer that the permission names. One
+    /// without a known name has none here, and the app says "another computer".
     pub computers: Value,
 }
 
@@ -213,8 +214,13 @@ pub fn prepare_switch(
         .computers
         .iter()
         .map(|computer| {
-            let name = json!({"name": computer.name, "name_source": computer.name_source});
-            (computer.machine_id.clone(), name)
+            let id = computer.machine_id.clone();
+            let mut name = json!({"name_source": computer.name_source});
+            // The library puts a short id in the place of an unknown name.
+            if computer_names.contains_key(&id) {
+                name["name"] = json!(computer.name);
+            }
+            (id, name)
         })
         .collect();
     Some(PreparedSwitch {

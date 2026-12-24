@@ -2376,6 +2376,16 @@
           },
           {
             "audience": [
+              "phone",
+              "app"
+            ],
+            "description": "The words, the plugin and the computers that you then confirm. Nothing changes yet.",
+            "name": "plugin_access.prepare",
+            "surface": "management",
+            "title": "Show what you allow before a Fonso may use a plugin"
+          },
+          {
+            "audience": [
               "app"
             ],
             "description": "The Fonso loses access at once.",
@@ -3352,6 +3362,11 @@
             "description": "Let a Fonso use an installed plugin after you verify it's you; available to the local operator, paired desktops and production phones",
             "kind": "mutate",
             "name": "plugin_access.grant"
+          },
+          {
+            "description": "Draw up the permission to use an installed plugin on all of your computers, for you to sign; available to the local operator, paired desktops and production phones",
+            "kind": "query",
+            "name": "plugin_access.prepare"
           },
           {
             "description": "Revoke a Fonso's access to an installed plugin; available to Prefrontal, the local operator and paired desktops",

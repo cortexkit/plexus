@@ -30,8 +30,10 @@ them, which are rare: `resync_pending`, while this computer hasn't heard of all 
 `state_full`. A permission that isn't exactly for this Fonso, this plugin, this computer and its
 group gets `invalid_request` with the field `container_b64url`.
 
-`computers` names a computer with `name_source: "paired"`. A computer that Connected Devices
-doesn't name gets "Unknown computer ‹short id›" and `name_source: "unknown"`.
+`computers` names a computer with `name_source: "paired"`. For one whose name Connected Devices
+doesn't know, `name` is missing and `name_source` is `"unknown"`; an app then says "another
+computer". Only `card`, which the library `cingulate-grant` makes, has "Unknown computer ‹short id›"
+there.
 
 The records are really signed, with the made-up keys of `fleet-guard-replies-v1`. All names, ids
 and addresses are invented, and the clock stood at `1800000000000`.

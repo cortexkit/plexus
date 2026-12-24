@@ -157,13 +157,13 @@ async fn a_question_offers_a_signature_only_where_one_can_count() {
         ("an empty reply", Some(json!({}))),
         ("no answer", None),
     ] {
-        rig.approvals.lock().unwrap().card_check = card_check;
+        rig.approvals.now().card_check = card_check;
         nothing_to_sign(case).await;
     }
-    rig.approvals.lock().unwrap().card_check = Some(json!({"card_check": "tap_and_check"}));
-    rig.approvals.lock().unwrap().takes_grants = false;
+    rig.approvals.now().card_check = Some(json!({"card_check": "tap_and_check"}));
+    rig.approvals.now().takes_grants = false;
     nothing_to_sign("Approvals doesn't know such cards").await;
-    rig.approvals.lock().unwrap().takes_grants = true;
+    rig.approvals.now().takes_grants = true;
     grant_of(&check(&rig, &[&alpha]).await);
     rig.key_book(|book| {
         book.as_object_mut().unwrap().remove("box_id");

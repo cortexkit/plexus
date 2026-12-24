@@ -264,7 +264,10 @@ fn a_permission_that_plexus_draws_up_counts_by_its_own_rules() {
             prepared.computers[HERE],
             json!({"name": "Studio", "name_source": "paired"})
         );
-        assert_eq!(prepared.computers[ELSEWHERE]["name_source"], "unknown");
+        assert_eq!(
+            prepared.computers[ELSEWHERE],
+            json!({"name_source": "unknown"})
+        );
         let records = [(prepared.record, prepared.payload)];
         assert_eq!(answers(installed(&manifest), &records), ["Applied -"]);
     }
@@ -292,8 +295,8 @@ fn a_long_question_is_cut_so_that_every_choice_fits() {
         .collect();
     let agents: Vec<_> = (0..45).map(|n| format!("agent_{n:02}")).collect();
     let agents: Vec<_> = agents.iter().map(String::as_str).collect();
-    let offer = |plugins: usize, sections: usize| {
-        let question = (plugins_of(&plugins, plugins), agents.clone());
+    let offer = |sections: usize| {
+        let question = (plugins.iter().collect(), agents.clone());
         offer_sections(
             &place(),
             &vec![question; sections],
@@ -301,7 +304,7 @@ fn a_long_question_is_cut_so_that_every_choice_fits() {
             &mut new_record_id,
         )
     };
-    let grant = offer(9, 1).unwrap().remove(0);
+    let grant = offer(1).unwrap().remove(0);
     let records = cingulate_grant::picked(&grant, &agents).unwrap();
     assert_eq!(records.len(), 7);
     let rules = PluginRules::new(
@@ -319,10 +322,6 @@ fn a_long_question_is_cut_so_that_every_choice_fits() {
         .collect();
     assert_eq!(answers(rules, &records), ["Applied -"; 7]);
     // An answer can sign 32 records. Five such questions would need 35.
-    assert!(offer(9, 4).is_some());
-    assert!(offer(9, 5).is_none());
-}
-
-fn plugins_of(plugins: &[PluginDescription], count: usize) -> Vec<&PluginDescription> {
-    plugins.iter().take(count).collect()
+    assert!(offer(4).is_some());
+    assert!(offer(5).is_none());
 }
