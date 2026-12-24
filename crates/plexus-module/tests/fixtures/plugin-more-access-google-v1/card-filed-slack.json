@@ -34,7 +34,7 @@
         "label": "Don't ask again"
       }
     ],
-    "prompt": "PLEX wants to use “Send message” in Slack. Your Slack sign-in doesn't allow that yet. You decide on Slack's own page, and only there a permission is added.",
+    "prompt": "Cedar wants to use “Send message” in Slack. Your Slack sign-in doesn't allow that yet. You decide on Slack's own page, and only there a permission is added.",
     "scope": {
       "connection_id": "plugin-cortexkit__slack"
     },

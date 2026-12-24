@@ -2,7 +2,7 @@
   "method": "consent.request",
   "params": {
     "asked_by": {
-      "agent_id": "agent_plex"
+      "agent_id": "agent-cedar"
     },
     "dedup_key": "access:plugin-cortexkit__sentry",
     "default": "not_now",
@@ -21,7 +21,7 @@
       },
       {
         "label": "Also waiting",
-        "value": "ALF"
+        "value": "Birch"
       }
     ],
     "kind": "consent",
@@ -41,7 +41,7 @@
         "label": "Don't ask again"
       }
     ],
-    "prompt": "PLEX wants to use “Update issue” in Sentry. The sign-in doesn't allow that yet. You decide on Sentry's own page, and only there a permission is added.",
+    "prompt": "Cedar wants to use “Update issue” in Sentry. The sign-in doesn't allow that yet. You decide on Sentry's own page, and only there a permission is added.",
     "scope": {
       "connection_id": "plugin-cortexkit__sentry"
     },

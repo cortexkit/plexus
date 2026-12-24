@@ -1,6 +1,6 @@
 {
   "body": {
-    "agent_id": "agent_plex",
+    "agent_id": "agent-cedar",
     "cause": "access_added",
     "grant_instance": "0000000000000000",
     "package": "@cortexkit/plugin-sentry",
@@ -14,7 +14,7 @@
   },
   "event": "plugin_access_changed",
   "headers": {
-    "agent": "agent_plex",
+    "agent": "agent-cedar",
     "package": "@cortexkit/plugin-sentry"
   },
   "version": 1
