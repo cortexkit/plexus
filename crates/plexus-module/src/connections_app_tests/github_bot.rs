@@ -47,6 +47,10 @@ struct Vault {
 
 impl CkcredRoutePeer for Vault {
     fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
+        if method == "manifest.propose_groups" {
+            // A vault from before there were groups of permissions.
+            return Ok(json!({"code":"unknown_method"}));
+        }
         assert_eq!(method, "manifest.propose_bindings");
         let decided = self.decided.lock().unwrap();
         let mut pending = false;

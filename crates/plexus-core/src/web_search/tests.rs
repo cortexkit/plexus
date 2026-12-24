@@ -211,8 +211,9 @@ pub(super) fn granted_exa_engine(
     GovernanceEngine<StubCredentialSource, MockTransport>,
     Arc<MockTransport>,
 ) {
-    let (engine, transport, _path) = granted_exa_engine_with_path(name);
-    (engine, transport)
+    // This directory stays. A test can set a policy, which writes to a file
+    // beside the database.
+    granted_exa_engine_at(name, crate::test_scratch::store_path())
 }
 
 pub(super) fn granted_exa_engine_with_path(
@@ -223,14 +224,23 @@ pub(super) fn granted_exa_engine_with_path(
     Scratch,
 ) {
     let path = Scratch::database(name);
+    let (engine, transport) = granted_exa_engine_at(name, path.to_string_lossy().into_owned());
+    (engine, transport, path)
+}
+
+fn granted_exa_engine_at(
+    name: &str,
+    path: String,
+) -> (
+    GovernanceEngine<StubCredentialSource, MockTransport>,
+    Arc<MockTransport>,
+) {
     let store = Arc::new(
         crate::test_scratch::open_store(&StorageDescriptor {
             module_id: "plexus".into(),
             storage_namespace: name.into(),
             isolation: Isolation::Module,
-            backend: StorageBackend::Sqlite {
-                path: path.to_string_lossy().into_owned(),
-            },
+            backend: StorageBackend::Sqlite { path },
         })
         .unwrap(),
     );
@@ -312,7 +322,7 @@ pub(super) fn granted_exa_engine_with_path(
         )),
         transport.clone(),
     );
-    (engine, transport, path)
+    (engine, transport)
 }
 
 #[test]
