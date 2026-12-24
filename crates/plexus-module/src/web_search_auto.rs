@@ -187,6 +187,7 @@ impl Reconciler {
             // A refusal can also arrive as an ordinary reply without a list.
             Ok(reply) if reply.pointer("/result/credentials").is_some() => {
                 self.relist = None;
+                state.health.relay.app().observe_vault_list(&reply);
                 if self
                     .reconcile_with_app_clock(
                         state,

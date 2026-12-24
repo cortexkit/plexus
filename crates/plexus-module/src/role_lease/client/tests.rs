@@ -1476,3 +1476,99 @@ async fn unsettled_yield_fences_an_earlier_renewal_in_both_reply_orders() {
         rig.finish().await;
     }
 }
+
+/// A computer that has been running for a minute.
+fn eligibility(credentials: &Arc<StubCredentialSource>, store: &Arc<PlexusStore>) -> Eligibility {
+    Eligibility {
+        credentials: credentials.clone(),
+        ready: tokio::sync::watch::channel(true).1,
+        refused: Default::default(),
+        overview: store.subscribe_connections_overview(),
+        checked_structure: 0,
+        unread: false,
+        started: Instant::now().checked_sub(Duration::from_secs(60)).unwrap(),
+    }
+}
+
+/// Why this computer may not watch, and whether that was only a missing answer.
+async fn refusal(
+    eligibility: &mut Eligibility,
+    store: &Arc<PlexusStore>,
+) -> Option<(&'static str, bool)> {
+    let found = eligibility.reason(store).await;
+    found.map(|found| (found.reason, found.unread))
+}
+
+/// One computer has the person's key and polls with it. The other one has only
+/// CortexKit's app. It may watch, but not take the watching away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_with_only_the_app_waits_while_another_one_needs_its_key() {
+    let missing = CredentialError::Permanent(PermanentCredentialError::NotFound);
+    let locked = CredentialError::Transient(TransientCredentialError::VaultLocked);
+    let with_key = Arc::new(StubCredentialSource::with_default_success(b"key".to_vec()));
+    let key_store = Arc::new(crate::test_support::open_memory_store("lease-with-key"));
+    for (connection, _) in GITHUB_POLL_CONNECTIONS {
+        key_store
+            .insert_connection("direct", connection, "github", "active", &json!({}))
+            .unwrap();
+    }
+    grant_github_polls(&key_store);
+    let only_app = Arc::new(StubCredentialSource::default());
+    only_app.set_success(RELAY_GITHUB.as_bytes(), b"relay".to_vec(), None, 1);
+    let app_store = Arc::new(crate::test_support::open_memory_store("lease-only-app"));
+    let mut key = eligibility(&with_key, &key_store);
+    let mut app = eligibility(&only_app, &app_store);
+
+    // Nobody polls anything yet, so either of them will do.
+    assert_eq!(refusal(&mut key, &key_store).await, None);
+    assert_eq!(refusal(&mut app, &app_store).await, None);
+
+    // The computer with the key watches something, and the shared list says so.
+    let watch = |status: &str| {
+        json!({"kind": "subscription", "subscription_id": "one", "status": status,
+            "principal": "direct", "connection_id": "conn-github", "action": "list_issues",
+            "cadence_s": 300, "cursor_kind": "ordered_timestamp", "cursor_state": {},
+            "schema_hash": "hash", "created_at_ms": 1, "outside": false,
+            "fixed_args": {"owner": "org", "repo": "repo"}})
+        .to_string()
+    };
+    for store in [&key_store, &app_store] {
+        store
+            .observe_fleet_watch("s.one", 1, &watch("active"))
+            .unwrap();
+    }
+    let no_keys = Some(("github_keys_unavailable", false));
+    assert_eq!(refusal(&mut key, &key_store).await, None);
+    assert_eq!(refusal(&mut app, &app_store).await, no_keys);
+    app_store
+        .observe_fleet_watch("s.one", 2, &watch("retired"))
+        .unwrap();
+    assert_eq!(refusal(&mut app, &app_store).await, None);
+
+    // No answer from the vault isn't the same as no sign-in.
+    only_app.set_error(RELAY_GITHUB.as_bytes(), locked);
+    let unread = Some(("github_keys_unreadable", true));
+    assert_eq!(refusal(&mut app, &app_store).await, unread);
+    only_app.set_error(RELAY_GITHUB.as_bytes(), missing);
+    assert_eq!(refusal(&mut app, &app_store).await, no_keys);
+
+    // Right after a start the key may only seem to be missing.
+    only_app.set_success(RELAY_GITHUB.as_bytes(), b"relay".to_vec(), None, 1);
+    app.started = Instant::now();
+    assert_eq!(refusal(&mut app, &app_store).await, no_keys);
+}
+
+/// The vault can sync a sign-in to a computer that is already running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_that_arrives_later_is_noticed_without_waiting() {
+    let store = Arc::new(crate::test_support::open_memory_store("lease-app-later"));
+    let credentials = Arc::new(StubCredentialSource::default());
+    let mut waiting = eligibility(&credentials, &store);
+    assert!(waiting.check(&store).await.is_some());
+    credentials.set_success(RELAY_GITHUB.as_bytes(), b"relay".to_vec(), None, 1);
+    store.set_github_app_sign_in(Some(plexus_core::storage::github_app::AppSignIn::Connected));
+    timeout(CHECK_CANDIDATE / 2, waiting.next_check())
+        .await
+        .expect("a new sign-in ends the wait");
+    assert!(waiting.check(&store).await.is_none());
+}

@@ -61,28 +61,63 @@ impl Drop for Disconnect<'_> {
     }
 }
 
+/// What the vault has for watching GitHub.
+#[derive(Debug, PartialEq, Eq)]
+enum GithubKeys {
+    Complete,
+    /// The person's own key isn't there.
+    NoOperatorKey,
+    /// The key is there, but a relay sign-in that this computer needs beside
+    /// it isn't.
+    NoRelay,
+}
+
 /// `relays` says whether the webhook relay keys count as well.
-fn github_keys_available(
+fn github_keys(
     credentials: &dyn plexus_core::CredentialSource,
     relays: bool,
-) -> Result<bool, Unread> {
+) -> Result<GithubKeys, Unread> {
+    let operator = github_key_present(credentials, OPERATOR_GITHUB);
+    if operator == Ok(false) {
+        return Ok(GithubKeys::NoOperatorKey);
+    }
+    let mut unread = operator.is_err();
     let relay_keys: &[&str] = if relays {
-        &["relay:github", "relay:github-apps"]
+        &[RELAY_GITHUB, "relay:github-apps"]
     } else {
         &[]
     };
-    let mut unread = false;
-    for id in [OPERATOR_GITHUB].iter().chain(relay_keys) {
+    for id in relay_keys {
         match github_key_present(credentials, id) {
-            Ok(true) => continue,
-            Ok(false) => return Ok(false),
+            Ok(true) => {}
+            Ok(false) => return Ok(GithubKeys::NoRelay),
             Err(Unread) => unread = true,
         }
     }
     if unread {
         Err(Unread)
     } else {
-        Ok(true)
+        Ok(GithubKeys::Complete)
+    }
+}
+
+/// Whether a computer without the person's key may take the role for CortexKit's
+/// GitHub app alone. The relay's sign-in is enough for that, but not while one
+/// of the person's computers polls something: this one couldn't go on with it,
+/// and would take the watching away from the computer that has the key.
+fn app_alone(
+    credentials: &dyn plexus_core::CredentialSource,
+    store: &PlexusStore,
+) -> Result<(), Ineligible> {
+    match store.github_watches_need_key(plexus_core::now_ms()) {
+        Ok(false) => {}
+        Ok(true) => return Err(Ineligible::definite("github_keys_unavailable")),
+        Err(_) => return Err(Ineligible::unread("watch_state_unreadable")),
+    }
+    match github_key_present(credentials, RELAY_GITHUB) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(Ineligible::definite("github_keys_unavailable")),
+        Err(Unread) => Err(Ineligible::unread("github_keys_unreadable")),
     }
 }
 
@@ -141,6 +176,7 @@ impl Eligibility {
         }
         let credentials = self.credentials.clone();
         let store = store.clone();
+        let settling = self.settling();
         let authority = tokio::task::spawn_blocking(move || {
             // Where the person's own key brought the watching, polling alone is
             // the normal way, and webhooks are an extra that not everybody
@@ -150,9 +186,17 @@ impl Eligibility {
                 Ok(connections) => connections.is_empty(),
                 Err(_) => return Err(Ineligible::unread("watch_state_unreadable")),
             };
-            let keys_unread = match github_keys_available(credentials.as_ref(), relays) {
-                Ok(true) => None,
-                Ok(false) => return Err(Ineligible::definite("github_keys_unavailable")),
+            let keys_unread = match github_keys(credentials.as_ref(), relays) {
+                Ok(GithubKeys::Complete) => None,
+                // Nothing is polled, so the connections and grants that
+                // polling needs don't matter.
+                Ok(GithubKeys::NoOperatorKey) if !settling => {
+                    return app_alone(credentials.as_ref(), &store)
+                        .map(|()| (Default::default(), None))
+                }
+                Ok(GithubKeys::NoOperatorKey | GithubKeys::NoRelay) => {
+                    return Err(Ineligible::definite("github_keys_unavailable"))
+                }
                 Err(Unread) => Some(Ineligible::unread("github_keys_unreadable")),
             };
             // Even when the vault gives no answer, a missing connection or
@@ -191,11 +235,14 @@ impl Eligibility {
         }
     }
 
+    /// Right after a start a missing key can also mean that the vault doesn't
+    /// know this module yet.
+    fn settling(&self) -> bool {
+        vault_start::next_check(self.started.elapsed()).is_some()
+    }
+
     async fn next_check(&mut self) {
-        // Right after a start a missing key can also mean that the vault doesn't
-        // know this module yet.
-        let settling = vault_start::next_check(self.started.elapsed()).is_some();
-        let wait = if self.unread || settling {
+        let wait = if self.unread || self.settling() {
             RETRY
         } else {
             CHECK_CANDIDATE
@@ -238,6 +285,8 @@ impl Eligibility {
 
 /// The operator's documented GitHub credential.
 const OPERATOR_GITHUB: &str = "apikey:github";
+/// The sign-in for the events of CortexKit's public GitHub app.
+const RELAY_GITHUB: &str = "relay:github";
 
 /// The store or the vault gave no usable answer.
 #[derive(Debug, PartialEq, Eq)]

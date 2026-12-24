@@ -135,13 +135,16 @@ impl Reconciler {
                 return Ok(true);
             }
             Listed::Absent => {
+                // Without the key this computer may lose the role at once, and
+                // then it couldn't end the shared watches any more.
+                let watched_github = state.runtime.watch_github.held();
                 for id in store.remove_github_key()? {
                     state.runtime.mcp_transport.unregister_connection(&id);
                     state.runtime.rest_transport.unregister_connection(&id);
                     plexus_core::poller::forget_credential_repair(OWNER, &id);
                 }
                 self.discovered.clear();
-                self.end_watches(state)?;
+                store.end_github_key_watches(watched_github)?;
                 return Ok(true);
             }
             Listed::Usable(key) => {

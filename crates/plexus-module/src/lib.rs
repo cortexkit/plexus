@@ -137,6 +137,7 @@ use test_support::{
 };
 mod agent_policy;
 mod built_in_connections;
+mod github_app;
 mod github_key_auto;
 mod label_admin;
 mod manifest_binding;

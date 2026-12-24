@@ -77,6 +77,7 @@ All kinds contain:
 | `kind` | string | `issue`, `pull_request`, `ci_job`, `ci_run`, or `release` |
 | `repo` | string | Lowercase `owner/name` |
 | `observed_at` | string | When the item first reached CortexKit: webhook relay receipt time, or Plexus poll time. RFC 3339 UTC with exactly three fractional digits, e.g. `2026-10-24T02:28:14.123Z`. |
+| `earlier_changes_may_be_missing` (optional) | `true` | Only after CortexKit's relay lost events of a repository that nobody polls: changes before this one may never have been reported. Absent otherwise. |
 | `action` | string or null | Source action, as described below |
 | `actor_logins` | array of strings or null | Issue/PR actor attribution; null for CI and release |
 | `actor_unknown` | object or null | Issue/PR unknown-actor reason; null for CI and release |

@@ -602,6 +602,11 @@ pub fn build_with_launch_nonce_source(
     // The claustrum entry names the vault groups Plexus needs: `connector`
     // holds the sign-ins of plugins and MCP servers, which it also lists to
     // find an installed plugin's key, and `web-search` holds the search keys.
+    // The two exact records are the sign-ins for CortexKit's webhook relay:
+    // `relay:github` brings the events of its public GitHub app, and
+    // `relay:github-apps` those of the Fonsos' own bots. Every computer needs
+    // them, because the vault syncs the records and any computer can take over
+    // the GitHub watching.
     // `github-app-native` must never be here: it holds the bots' private keys,
     // and Plexus uses only the short-lived tokens the vault makes from them.
     .provider_declarations(Some(
@@ -613,6 +618,8 @@ pub fn build_with_launch_nonce_source(
                     {"category": "connector", "operation": "read"},
                     {"category": "connector", "operation": "list"},
                     {"category": "web-search", "operation": "read"},
+                    {"exact": "relay:github", "operation": "read"},
+                    {"exact": "relay:github-apps", "operation": "read"},
                 ],
             })
             .as_object()

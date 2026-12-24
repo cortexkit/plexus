@@ -1,0 +1,460 @@
+//! Keep the repositories of CortexKit's public GitHub app current on this
+//! computer, and match them with the person's projects.
+//!
+//! Every computer with the relay's sign-in does this by itself. It costs
+//! nothing, a computer that takes over the watching knows at once what belongs
+//! to whom, and all of them can show it. The list comes from CortexKit's relay
+//! and not from GitHub, so it doesn't need the GitHub watching role.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use plexus_core::credentials::{vault_start, CredentialError, PermanentCredentialError};
+use plexus_core::github_app_list::{self, AppListError};
+use plexus_core::repository_ownership::{run_app_and_report, OwnershipResume};
+use plexus_core::storage::github_app::AppSignIn;
+use serde_json::Value;
+use tokio::sync::{mpsc, watch, Notify};
+use zeroize::Zeroizing;
+
+use crate::web_search_auto::retry_delay_ms;
+use crate::ModuleState;
+
+const URL: &str = "https://hooks.cortexkit.io/v1/relay/github/repositories";
+/// The sign-ins of the relay's two streams, in the order of [`SignIn`].
+const CREDENTIALS: [&str; 2] = ["relay:github", "relay:github-apps"];
+
+const HOUR_MS: i64 = 3_600_000;
+/// The person's computers were often started together. Up to this much more
+/// than an hour keeps them from all asking in the same second.
+const SPREAD_MS: u32 = 600_000;
+/// Several events can come at once, for example one per repository.
+const PAUSE_MS: i64 = 10_000;
+/// How often to look in the vault while nothing says that a sign-in came or
+/// changed. An older vault doesn't list these records.
+const RECHECK_MS: i64 = 300_000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignIn {
+    /// For the events of CortexKit's public app.
+    PublicApp,
+    /// For the events of the Fonsos' own bots.
+    Bots,
+}
+
+/// What the vault's list says about one of the sign-ins.
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+enum Listed {
+    /// The list can't answer, because it doesn't show the permission to read
+    /// this record. An older vault, and any vault shortly after a start.
+    #[default]
+    Unknown,
+    Absent,
+    Active {
+        incarnation: String,
+        record_version: u64,
+    },
+    /// The record is there, but the vault knows that it doesn't work.
+    Refused,
+}
+
+fn listed(reply: &Value, id: &str) -> Listed {
+    let rows = reply
+        .pointer("/result/credentials")
+        .and_then(Value::as_array);
+    let Some(rows) = rows else {
+        return Listed::Unknown;
+    };
+    let Some(row) = rows.iter().find(|row| row["id"] == id) else {
+        let may_read = reply
+            .pointer("/result/grant_tuples")
+            .and_then(Value::as_array)
+            .is_some_and(|grants| {
+                grants.iter().any(|grant| {
+                    grant["operation"] == "read"
+                        && grant["selector_kind"] == "exact"
+                        && grant["selector"] == id
+                })
+            });
+        return if may_read {
+            Listed::Absent
+        } else {
+            Listed::Unknown
+        };
+    };
+    match row["state"].as_str() {
+        Some("needs_reauth" | "retired" | "corrupt") => Listed::Refused,
+        Some("active") => row["incarnation"]
+            .as_str()
+            .zip(row["record_version"].as_u64())
+            .map_or(Listed::Unknown, |(incarnation, record_version)| {
+                Listed::Active {
+                    incarnation: incarnation.into(),
+                    record_version,
+                }
+            }),
+        _ => Listed::Unknown,
+    }
+}
+
+/// Counts what the vault's list told about a sign-in.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SignInNews {
+    /// Anything new, which ends a wait for a sign-in.
+    any: u64,
+    /// The sign-in that was known before is another one now, or gone. An open
+    /// connection still uses the old one.
+    replaced: u64,
+}
+
+/// Wait until the sign-in that an open connection uses is replaced or gone.
+pub(crate) async fn replaced(news: &mut watch::Receiver<SignInNews>) {
+    let before = news.borrow().replaced;
+    if news.wait_for(|news| news.replaced != before).await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}
+
+/// What the other tasks tell the one in this file.
+#[derive(Default)]
+struct Requests {
+    listed: [Listed; 2],
+    read_list: bool,
+    match_projects: bool,
+    /// The sign-in that the relay refused. It isn't used again.
+    refused: Option<Zeroizing<Vec<u8>>>,
+}
+
+#[derive(Default)]
+pub(crate) struct GithubApp {
+    requests: Mutex<Requests>,
+    wake: Notify,
+    news: [watch::Sender<SignInNews>; 2],
+}
+
+impl GithubApp {
+    fn requests(&self) -> MutexGuard<'_, Requests> {
+        self.requests.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn sign_in_news(&self, sign_in: SignIn) -> watch::Receiver<SignInNews> {
+        self.news[sign_in as usize].subscribe()
+    }
+
+    /// Follow the vault's list of what this module may use.
+    pub(crate) fn observe_vault_list(&self, reply: &Value) {
+        for (index, id) in CREDENTIALS.into_iter().enumerate() {
+            let now = listed(reply, id);
+            let before = {
+                let mut requests = self.requests();
+                if now == Listed::Unknown || now == requests.listed[index] {
+                    continue;
+                }
+                if index == SignIn::PublicApp as usize {
+                    requests.read_list = true;
+                }
+                std::mem::replace(&mut requests.listed[index], now)
+            };
+            self.news[index].send_modify(|news| {
+                news.any += 1;
+                if before != Listed::Unknown {
+                    news.replaced += 1;
+                }
+            });
+            self.wake.notify_one();
+        }
+    }
+
+    /// The app may see other repositories now, or this computer starts to
+    /// watch and should know the latest ones.
+    pub(crate) fn read_list(&self) {
+        self.requests().read_list = true;
+        self.wake.notify_one();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wants_the_list(&self) -> bool {
+        self.requests().read_list
+    }
+
+    /// The projects or their folders changed.
+    pub(crate) fn match_projects(&self) {
+        self.requests().match_projects = true;
+        self.wake.notify_one();
+    }
+
+    /// The relay refused this sign-in when it was used for the events.
+    pub(crate) fn sign_in_refused(&self, credential: &[u8]) {
+        {
+            let mut requests = self.requests();
+            requests.refused = Some(Zeroizing::new(credential.to_vec()));
+            requests.read_list = true;
+        }
+        self.wake.notify_one();
+    }
+}
+
+/// When to do what next. All times are wall-clock milliseconds.
+struct Schedule {
+    started: tokio::time::Instant,
+    spread_ms: i64,
+    next_read: i64,
+    /// Not even an event may cause a reading before this.
+    earliest_read: i64,
+    read_delay: Option<i64>,
+    next_match: i64,
+    match_delay: Option<i64>,
+    resume: OwnershipResume,
+}
+
+impl Schedule {
+    fn new() -> Self {
+        Self {
+            started: tokio::time::Instant::now(),
+            spread_ms: i64::from(getrandom::u32().unwrap_or_default() % SPREAD_MS),
+            next_read: 0,
+            earliest_read: 0,
+            read_delay: None,
+            next_match: 0,
+            match_delay: None,
+            resume: Default::default(),
+        }
+    }
+
+    fn wait(&self, now: i64) -> Duration {
+        let next = self.next_read.min(self.next_match);
+        Duration::from_millis(next.saturating_sub(now).clamp(0, HOUR_MS * 2) as u64)
+    }
+
+    /// It asks the vault, the relay and the project registry, so it blocks.
+    fn round(&mut self, state: &ModuleState, url: &str, now: i64) {
+        let app = state.health.relay.app();
+        let (read, matching) = {
+            let mut requests = app.requests();
+            (
+                std::mem::take(&mut requests.read_list),
+                std::mem::take(&mut requests.match_projects),
+            )
+        };
+        if read {
+            self.next_read = self.next_read.min(self.earliest_read.max(now));
+        }
+        let changed = self.next_read <= now && self.read(state, url, now);
+        if matching || changed || self.next_match <= now {
+            self.match_projects(state, now);
+        }
+    }
+
+    /// Read the list if there is a sign-in. Returns whether it changed.
+    fn read(&mut self, state: &ModuleState, url: &str, now: i64) -> bool {
+        let store = state.store();
+        let app = state.health.relay.app();
+        let listed = app.requests().listed[SignIn::PublicApp as usize].clone();
+        self.next_read = now.saturating_add(RECHECK_MS);
+        let credential = match &listed {
+            Listed::Absent => {
+                self.signed_out(state);
+                return false;
+            }
+            Listed::Refused => {
+                store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
+                return false;
+            }
+            Listed::Active { .. } | Listed::Unknown => state
+                .runtime
+                .credential_source()
+                .get_by_id(CREDENTIALS[SignIn::PublicApp as usize]),
+        };
+        let credential = match credential {
+            Ok(credential) => credential,
+            Err(CredentialError::AuthRequired) => {
+                store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
+                return false;
+            }
+            Err(CredentialError::Permanent(PermanentCredentialError::NotFound))
+                if listed == Listed::Unknown =>
+            {
+                let since_start = self.started.elapsed();
+                match vault_start::next_check(since_start) {
+                    // The vault may not know this module yet.
+                    Some(check) => {
+                        let wait = (check - since_start).as_millis() as i64;
+                        self.next_read = now.saturating_add(wait.max(1));
+                    }
+                    None => self.signed_out(state),
+                }
+                return false;
+            }
+            // The vault is locked or restarting, or it contradicts its list.
+            Err(_) => {
+                self.next_read = now.saturating_add(retry_delay_ms(None));
+                return false;
+            }
+        };
+        let refused = app
+            .requests()
+            .refused
+            .as_ref()
+            .is_some_and(|refused| refused.as_slice() == credential.payload());
+        if refused {
+            store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
+            return false;
+        }
+        store.set_github_app_sign_in(Some(AppSignIn::Connected));
+        self.earliest_read = now.saturating_add(PAUSE_MS);
+        match github_app_list::read(url, credential.payload()) {
+            Ok(listed) => {
+                self.read_delay = None;
+                self.next_read = now.saturating_add(HOUR_MS + self.spread_ms);
+                match store.replace_github_app_repositories(&listed, now) {
+                    Ok(changed) => {
+                        if changed {
+                            tracing::info!(
+                                target: "relay",
+                                repository_count = listed.len(),
+                                "the GitHub app may see other repositories now"
+                            );
+                        }
+                        changed
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            target: "relay",
+                            %error,
+                            "the GitHub app's repositories could not be stored"
+                        );
+                        self.next_read = now.saturating_add(retry_delay_ms(None));
+                        false
+                    }
+                }
+            }
+            Err(AppListError::Refused) => {
+                // As with the events: it is no failure of a vendor's token, so
+                // the vault isn't told, and another sign-in ends it.
+                app.requests().refused = Some(Zeroizing::new(credential.payload().to_vec()));
+                store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
+                self.failed(state, "unauthorized", RECHECK_MS, now);
+                false
+            }
+            Err(AppListError::RateLimited(after)) => {
+                let after = i64::try_from(after.as_millis())
+                    .unwrap_or(HOUR_MS)
+                    .clamp(1_000, HOUR_MS);
+                self.earliest_read = now.saturating_add(after);
+                self.failed(state, "rate_limited", after, now);
+                false
+            }
+            Err(AppListError::Failed(code)) => {
+                let delay = retry_delay_ms(self.read_delay);
+                self.read_delay = Some(delay);
+                self.failed(state, &code, delay, now);
+                false
+            }
+        }
+    }
+
+    fn failed(&mut self, state: &ModuleState, code: &str, delay: i64, now: i64) {
+        self.next_read = now.saturating_add(delay);
+        tracing::warn!(
+            target: "relay",
+            code,
+            retry_after_ms = delay,
+            "the GitHub app's repositories could not be read; the last list stays"
+        );
+        if let Err(error) = state.store().note_github_app_list_error(code, now) {
+            tracing::warn!(
+                target: "relay",
+                %error,
+                "the failed reading of the GitHub app's repositories could not be stored"
+            );
+        }
+    }
+
+    /// The person disconnected the app, or never connected it.
+    fn signed_out(&mut self, state: &ModuleState) {
+        let store = state.store();
+        if let Err(error) = store.clear_github_app() {
+            tracing::warn!(
+                target: "relay",
+                %error,
+                "the watches of the disconnected GitHub app could not be ended yet"
+            );
+            return;
+        }
+        state.health.relay.app().requests().refused = None;
+        store.set_github_app_sign_in(None);
+    }
+
+    fn match_projects(&mut self, state: &ModuleState, now: i64) {
+        let finished = state
+            .runtime
+            .repository_registry
+            .as_ref()
+            .is_none_or(|registry| {
+                run_app_and_report(state.store(), registry.as_ref(), now, &self.resume)
+            });
+        let delay = if finished {
+            self.match_delay = None;
+            HOUR_MS + self.spread_ms
+        } else {
+            // Right after a start the registry may not answer yet. Until it
+            // does, nobody hears of a repository that was just connected.
+            let delay = retry_delay_ms(self.match_delay);
+            self.match_delay = Some(delay);
+            delay
+        };
+        self.next_match = now.saturating_add(delay);
+    }
+}
+
+pub(crate) fn spawn(
+    state: Arc<ModuleState>,
+    stop: mpsc::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    spawn_with_url(state, stop, URL.into())
+}
+
+fn spawn_with_url(
+    state: Arc<ModuleState>,
+    mut stop: mpsc::Receiver<()>,
+    url: String,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut schedule = Schedule::new();
+        loop {
+            tokio::select! {
+                _ = stop.recv() => return,
+                _ = state.health.relay.app().wake.notified() => {}
+                _ = tokio::time::sleep(schedule.wait(plexus_core::now_ms())) => {}
+            }
+            let (state, url) = (state.clone(), url.clone());
+            let round = tokio::task::spawn_blocking(move || {
+                schedule.round(&state, &url, plexus_core::now_ms());
+                schedule
+            });
+            tokio::select! {
+                _ = stop.recv() => return,
+                finished = round => match finished {
+                    Ok(finished) => schedule = finished,
+                    Err(error) => {
+                        log_worker_failure(&error);
+                        return;
+                    }
+                },
+            }
+        }
+    })
+}
+
+// The generator that lists every log sentence can't see one inside `select!`.
+fn log_worker_failure(error: &tokio::task::JoinError) {
+    tracing::error!(
+        target: "relay",
+        %error,
+        "the task for the GitHub app's repositories ended; they stay as they are until a restart"
+    );
+}
+
+#[cfg(test)]
+#[path = "github_app_tests.rs"]
+pub(crate) mod tests;

@@ -5,7 +5,7 @@
 //! computer take the GitHub watching role, so one repository with a problem
 //! would end the watching of all the others.
 
-use plexus_core::storage::PlexusStore;
+use plexus_core::storage::{github_app::AppSignIn, PlexusStore};
 use serde_json::{json, Value};
 
 /// How many names a sentence lists before it only counts.
@@ -58,6 +58,49 @@ pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
             })
             .map_err(|error| error.to_string()),
     );
+}
+
+/// What CortexKit's GitHub app contributes on this computer, read together with
+/// the metrics above. Null without a sign-in for its relay.
+pub(crate) fn read_app(store: &PlexusStore) -> Result<Value, cortexkit_store::StoreError> {
+    let state = store.github_app_list_state()?;
+    let Some(status) = store
+        .github_app_sign_in()
+        .or(state.read_at_ms.map(|_| AppSignIn::Connected))
+    else {
+        return Ok(Value::Null);
+    };
+    Ok(json!({
+        "status": status.as_str(),
+        "repositories": state.repositories,
+        "watched": state.watched,
+        "lastReadAtMs": state.read_at_ms,
+        "lastError": state.error.map(|(code, at)| json!({"code": code, "atMs": at})),
+        // With the person's GitHub key as well, polling is the main thing and
+        // the app an extra.
+        "alone": !store.polls_github()?,
+    }))
+}
+
+/// One sentence for the computer that watches GitHub, when the app is all it
+/// has for that.
+pub(crate) fn app_summary(app: &Value) -> Option<String> {
+    if app["alone"] != true {
+        return None;
+    }
+    if app["status"] == AppSignIn::NeedsSignIn.as_str() {
+        return Some(
+            "Not watching GitHub: CortexKit's GitHub app has to be connected again.".into(),
+        );
+    }
+    Some(if app["lastReadAtMs"].is_null() {
+        "Watching GitHub through CortexKit's app, without a key.".into()
+    } else {
+        format!(
+            "Watching {} of {} repositories on GitHub through CortexKit's app, without a key.",
+            app["watched"], app["repositories"]
+        )
+    })
 }
 
 /// The sentences for what [`read`] found, and for the Fonsos' GitHub bots.
@@ -219,6 +262,25 @@ mod tests {
                 "a sentence about a bot",
             ]
         );
+    }
+
+    #[test]
+    fn a_computer_with_only_the_app_says_what_it_does() {
+        let app = |status: &str, read: Value, alone: bool| json!({"status":status,"repositories":12,"watched":3,"lastReadAtMs":read,"alone":alone});
+        assert_eq!(
+            app_summary(&app("connected", json!(5), true)).unwrap(),
+            "Watching 3 of 12 repositories on GitHub through CortexKit's app, without a key."
+        );
+        assert_eq!(
+            app_summary(&app("connected", Value::Null, true)).unwrap(),
+            "Watching GitHub through CortexKit's app, without a key."
+        );
+        assert_eq!(
+            app_summary(&app("needs_sign_in", json!(5), true)).unwrap(),
+            "Not watching GitHub: CortexKit's GitHub app has to be connected again."
+        );
+        assert_eq!(app_summary(&app("connected", json!(5), false)), None);
+        assert_eq!(app_summary(&Value::Null), None);
     }
 
     #[test]

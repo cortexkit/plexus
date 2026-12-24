@@ -82,6 +82,9 @@ pub struct HealthState {
     pub(crate) agent_policy_wake: tokio::sync::Notify,
     pub(crate) agent_policy_wakes: Arc<crate::agent_policy::Wakes>,
     pub(crate) store_metrics: std::sync::Mutex<serde_json::Value>,
+    /// The part of `metrics.watchGithub` about CortexKit's GitHub app, read
+    /// with `store_metrics`. Null without a sign-in for its relay.
+    pub(crate) github_app: std::sync::Mutex<serde_json::Value>,
     pub(crate) outbox_health: std::sync::Mutex<CachedOutboxHealth>,
     /// The store facts behind the `webSearch` metric, read with
     /// `store_metrics`; `None` until read, or after a failed read.
@@ -339,6 +342,7 @@ impl HealthState {
             agent_policy_wake: tokio::sync::Notify::new(),
             agent_policy_wakes: Arc::default(),
             store_metrics: std::sync::Mutex::new(serde_json::json!({})),
+            github_app: Default::default(),
             outbox_health: std::sync::Mutex::new(CachedOutboxHealth::default()),
             web_search: std::sync::Mutex::new(None),
             publish_error: std::sync::Mutex::new(None),

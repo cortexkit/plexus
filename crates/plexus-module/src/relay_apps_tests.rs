@@ -61,9 +61,10 @@ async fn exchange(store: Arc<PlexusStore>, status: &Status, frames: Vec<String>)
         }
         peer.close(None).await.unwrap();
     };
+    let news = status.app().sign_in_news(SignIn::Bots);
     let (failure, ()) = bounded(async {
         tokio::join!(
-            consume_source(Source::Apps, socket, store, status, &home, false),
+            consume_source(Source::Apps, socket, store, status, &home, false, news),
             send
         )
     })
