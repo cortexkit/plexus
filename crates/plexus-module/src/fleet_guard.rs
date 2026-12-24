@@ -464,4 +464,4 @@ pub(crate) fn health_notes(metrics: &Value) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

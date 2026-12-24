@@ -276,6 +276,7 @@ async fn observe(
                         &reply,
                         facts.server_tools_fingerprint.as_deref(),
                         facts.stopped_rules_fingerprint.as_deref(),
+                        facts.shared_access_fingerprint.as_deref(),
                         left_out,
                     )?,
                     Duration::from_millis(until_next_month.max(1) as u64),

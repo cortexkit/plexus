@@ -350,6 +350,7 @@ fn server_listed_pairs_cover_wildcard_and_revoke_only_the_chosen_pair() {
         [PluginAccessEntry {
             package: PACKAGE.into(),
             state,
+            shared: false,
             tag: Some("plugin:alpha".into()),
             title: None,
             permission_id,
@@ -669,7 +670,6 @@ fn a_partial_or_expiring_pair_does_not_count_and_mint_repairs_the_module_without
             .unwrap(),
         PluginGrantOutcome::Applied {
             state: PluginAccessState::Granted,
-            shared: false,
             ..
         }
     ));

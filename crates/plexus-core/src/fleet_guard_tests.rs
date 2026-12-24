@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest::ingest_value;
 use crate::storage::fleet_guard::samples::{
-    may_use, may_use_unasked, Book, GrantSpec, FLEET, HERE,
+    may_use, may_use_unasked, phone, sign_drawn, Book, GrantSpec, ELSEWHERE, FLEET, HERE,
 };
 use cortexkit_fleet_guard::cingulate_grant::{Resource, ResourceKind, RowInput};
 use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
@@ -205,4 +205,124 @@ fn the_digest_follows_what_a_plugin_can_do_and_not_its_words() {
     let mut listed = base;
     listed.tools = None;
     assert_eq!(reach_digest(&listed, None, &BTreeSet::new()), None);
+}
+
+fn place() -> PlaceForRecords {
+    PlaceForRecords {
+        fleet_id: FLEET.into(),
+        computers: BTreeSet::from([HERE.to_owned(), ELSEWHERE.to_owned()]),
+    }
+}
+
+/// The guard's answers about signed records that Plexus drew up itself.
+fn answers(rules: PluginRules, records: &[(Vec<u8>, Vec<u8>)]) -> Vec<String> {
+    let book = Book::new();
+    let env = Env::new(Some(FLEET), HERE, Some(&book as &dyn KeyBook), NOW);
+    let guard = Guard::new(rules);
+    let answer = |(record, payload): &(Vec<u8>, Vec<u8>)| {
+        let container = sign_drawn(record, payload, &phone());
+        let step = guard
+            .record_deliver(&State::default(), &container, &env)
+            .unwrap();
+        let answer = &step.answers[0];
+        format!(
+            "{:?} {}",
+            answer.state,
+            answer.reason.as_deref().unwrap_or("-")
+        )
+    };
+    records.iter().map(answer).collect()
+}
+
+/// What a person signs is written here and read by the rules above. The two have to agree for
+/// every plugin, also for one with tools that act without asking.
+#[test]
+fn a_permission_that_plexus_draws_up_counts_by_its_own_rules() {
+    for tools in [json!([]), unasked_tools()] {
+        let manifest = manifest(tools);
+        let plugin =
+            PluginDescription::new(PACKAGE, "Notes", &manifest, None, &BTreeSet::new()).unwrap();
+        let names = BTreeMap::from([(HERE.to_owned(), "Studio".to_owned())]);
+        let prepared = prepare_switch(
+            &place(),
+            &plugin,
+            "agent_a",
+            "Ada",
+            &names,
+            NOW as i64,
+            &mut new_record_id,
+        )
+        .unwrap();
+        assert_eq!(prepared.lines.len(), 1);
+        let line = &prepared.lines[0];
+        assert!(
+            line.starts_with("Ada may change things after asking you"),
+            "{line}"
+        );
+        assert!(line.ends_with("with Notes."), "{line}");
+        assert_eq!(
+            prepared.computers[HERE],
+            json!({"name": "Studio", "name_source": "paired"})
+        );
+        assert_eq!(prepared.computers[ELSEWHERE]["name_source"], "unknown");
+        let records = [(prepared.record, prepared.payload)];
+        assert_eq!(answers(installed(&manifest), &records), ["Applied -"]);
+    }
+}
+
+#[test]
+fn a_server_that_the_person_added_is_never_described() {
+    let manifest = manifest(json!([]));
+    let describe =
+        |package| PluginDescription::new(package, "Notes", &manifest, None, &BTreeSet::new());
+    assert!(describe(PACKAGE).is_some());
+    assert!(describe("@local/notes").is_none());
+}
+
+/// Nine plugins leave room for seven Fonsos in a record of 64 rows.
+#[test]
+fn a_long_question_is_cut_so_that_every_choice_fits() {
+    let manifest = manifest(unasked_tools());
+    let packages: Vec<_> = (0..9).map(|n| format!("@example/plugin-n{n}")).collect();
+    let plugins: Vec<_> = packages
+        .iter()
+        .map(|package| {
+            PluginDescription::new(package, "Notes", &manifest, None, &BTreeSet::new()).unwrap()
+        })
+        .collect();
+    let agents: Vec<_> = (0..45).map(|n| format!("agent_{n:02}")).collect();
+    let agents: Vec<_> = agents.iter().map(String::as_str).collect();
+    let offer = |plugins: usize, sections: usize| {
+        let question = (plugins_of(&plugins, plugins), agents.clone());
+        offer_sections(
+            &place(),
+            &vec![question; sections],
+            NOW as i64,
+            &mut new_record_id,
+        )
+    };
+    let grant = offer(9, 1).unwrap().remove(0);
+    let records = cingulate_grant::picked(&grant, &agents).unwrap();
+    assert_eq!(records.len(), 7);
+    let rules = PluginRules::new(
+        packages
+            .iter()
+            .map(|package| {
+                let plugin = InstalledPlugin::new(&manifest, BTreeSet::from([digest(&manifest)]));
+                (package.clone(), plugin)
+            })
+            .collect(),
+    );
+    let records: Vec<_> = records
+        .into_iter()
+        .map(|picked| (picked.record, picked.payload))
+        .collect();
+    assert_eq!(answers(rules, &records), ["Applied -"; 7]);
+    // An answer can sign 32 records. Five such questions would need 35.
+    assert!(offer(9, 4).is_some());
+    assert!(offer(9, 5).is_none());
+}
+
+fn plugins_of(plugins: &[PluginDescription], count: usize) -> Vec<&PluginDescription> {
+    plugins.iter().take(count).collect()
 }

@@ -101,6 +101,7 @@ fn parse(params: &Value) -> Result<(&str, &str), Value> {
     Ok((required("agent_id")?, required("package")?))
 }
 
+#[derive(Debug)]
 struct GrantParams<'a> {
     agent_id: &'a str,
     package: &'a str,
@@ -736,6 +737,7 @@ pub(crate) mod tests {
 
     mod phone_routes;
     mod revoke_confirmation;
+    mod shared;
     mod use_reports;
 
     use super::*;
@@ -1178,6 +1180,7 @@ pub(crate) mod tests {
             (GET, ManagementOperationKind::Query),
             (LIST, ManagementOperationKind::Query),
             (GRANT, ManagementOperationKind::Mutate),
+            (PREPARE, ManagementOperationKind::Query),
             (REVOKE, ManagementOperationKind::Mutate),
         ] {
             assert_eq!(
@@ -1203,7 +1206,7 @@ pub(crate) mod tests {
             invalid("grant_instance", "unknown_field")
         );
         assert_eq!(
-            parse_grant(&params).unwrap_err(),
+            parse_grant(&params, true).unwrap_err(),
             invalid("grant_instance", "unknown_field")
         );
     }

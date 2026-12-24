@@ -2,6 +2,8 @@
 
 use super::*;
 
+mod shared;
+
 const ADA: &str = A;
 const GRACE: &str = B;
 const ALPHA: &str = "@example/plugin-alpha";

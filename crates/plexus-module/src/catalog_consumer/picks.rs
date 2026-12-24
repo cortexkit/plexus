@@ -70,6 +70,10 @@ pub(super) struct ModuleFleet<'a>(pub(super) &'a ModuleState);
 
 impl Fleet for ModuleFleet<'_> {
     async fn identity(&self) -> Result<Value, Refusal> {
+        #[cfg(test)]
+        if let Some(fleet) = self.0.runtime.plugin_access_fleet.as_ref() {
+            return fleet.identity().await;
+        }
         let connection_file = self.0.runtime.catalog_consumer_connection_file.as_deref();
         EntorhinalFleet(connection_file).identity().await
     }
@@ -729,7 +733,7 @@ pub(super) async fn offer(
         store.save_catalog_plugin_pick_offer(&PluginPickOffer {
             picks_digest: digest.clone(),
             sections: stored,
-            created_at_ms: fleet.now_ms(),
+            created_at_ms: now_ms(),
         })
     })
     .map_err(super::claims::store_read_failure)?;

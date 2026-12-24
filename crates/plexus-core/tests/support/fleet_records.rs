@@ -210,8 +210,18 @@ fn by_device(record: &Record, key: &SigningKey, payload: Option<&[u8]>) -> Vec<u
     encode_container(record, &signer, signature.to_der().as_bytes(), payload).unwrap()
 }
 
+/// Signs a permission that Plexus drew up, as the person's device does.
+pub fn sign_drawn(record: &[u8], payload: &[u8], key: &SigningKey) -> Vec<u8> {
+    by_device(&Record::decode(record).unwrap(), key, Some(payload))
+}
+
 /// A removal of whole grants on all computers, made by the person's phone.
 pub fn removal(number: u64, grants: &[u64], issued_at_ms: u64) -> Vec<u8> {
+    let grants: Vec<_> = grants.iter().map(|&grant| id(grant)).collect();
+    removal_of(number, &grants, issued_at_ms)
+}
+
+pub fn removal_of(number: u64, grants: &[String], issued_at_ms: u64) -> Vec<u8> {
     let record = Record::Revoke(Revoke {
         id: id(number),
         fleet_id: FLEET.into(),
@@ -219,8 +229,8 @@ pub fn removal(number: u64, grants: &[u64], issued_at_ms: u64) -> Vec<u8> {
         computers: Computers::Fleet,
         cancels: grants
             .iter()
-            .map(|&grant| Cancel::Grant {
-                grant_id: id(grant),
+            .map(|grant| Cancel::Grant {
+                grant_id: grant.clone(),
                 row_key: None,
                 action_id: None,
             })
