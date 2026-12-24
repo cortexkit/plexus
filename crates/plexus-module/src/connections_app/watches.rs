@@ -270,8 +270,9 @@ async fn observe(
                 let mut reply =
                     serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
                 add_adapter_rows(&state, &facts.added_local_servers, &mut reply, fresh);
+                let left_out = subtract_left_out_tools(&state, &mut reply);
                 Ok::<_, ErrorBody>((
-                    digest(&reply, facts.server_tools_fingerprint.as_deref())?,
+                    digest(&reply, facts.server_tools_fingerprint.as_deref(), left_out)?,
                     Duration::from_millis(until_next_month.max(1) as u64),
                 ))
             })

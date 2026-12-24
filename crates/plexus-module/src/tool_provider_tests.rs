@@ -1901,3 +1901,28 @@ fn flow_access_line_stays_one_sentence() {
     assert_eq!(row.description.as_deref(), Some("Linear: List issues."));
     assert!(row.read_only);
 }
+
+/// The tool names of a server added by hand never depend on what else is
+/// installed, and a long server name leaves room for the tool's own name.
+#[test]
+fn servers_added_by_hand_have_their_own_short_tool_prefix() {
+    for (package, prefix) in [
+        ("@cortexkit/plugin-linear", "linear"),
+        ("@cortexkit/plugin-google-calendar", "google_calendar"),
+        ("@local/plugin-linear", "local_linear"),
+        ("@local/plugin-my-team-docs-abc", "local_my_team_docs_abc"),
+    ] {
+        assert_eq!(tool_prefix(package).as_deref(), Some(prefix), "{package}");
+    }
+    let long = "@local/plugin-customer-relationship-manager";
+    let prefix = tool_prefix(long).unwrap();
+    assert_eq!(tool_prefix(long).unwrap(), prefix);
+    assert!(prefix.starts_with("local_customer_r"), "{prefix}");
+    assert!(prefix.len() <= "local_".len() + 16, "{prefix}");
+    assert_ne!(
+        tool_prefix("@local/plugin-customer-relationship-reports").unwrap(),
+        prefix,
+        "two servers never share a shortened prefix"
+    );
+    assert_eq!(tool_prefix("@local/notes"), None);
+}

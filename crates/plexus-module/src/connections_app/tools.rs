@@ -166,7 +166,8 @@ impl Request {
         state: &ModuleState,
         params: ListTools,
     ) -> Result<Value, ErrorBody> {
-        let listing = self
+        let connection = params.connection_id.clone();
+        let mut listing = self
             .store_work(state.store(), move |store| {
                 store
                     .server_tools_listing(OPERATOR_OWNER, &params.connection_id)
@@ -174,6 +175,13 @@ impl Request {
                     .map_err(refuse)
             })
             .await?;
+        let plugins =
+            blocking_section(|| state.runtime.plugin_tools.current_for_apps(state.store()));
+        if let Some(left_out) = plugins.left_out().get(&connection) {
+            for row in &mut listing.tools {
+                row.not_offered = left_out.get(&row.name).map(|tool| tool.reason.code());
+            }
+        }
         Ok(json!(listing))
     }
 

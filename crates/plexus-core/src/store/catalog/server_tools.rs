@@ -65,6 +65,10 @@ pub struct ServerToolRow {
     pub held_reason: Option<String>,
     pub label_source: String,
     pub revision: String,
+    /// Why no Fonso gets this tool, whatever its status. The store can't know
+    /// it, so it is filled in where tools get the names that Fonsos see.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_offered: Option<&'static str>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -634,6 +638,7 @@ impl PlexusStore {
                             &row.get::<_, String>(9)?,
                             &url,
                         )?,
+                        not_offered: None,
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;

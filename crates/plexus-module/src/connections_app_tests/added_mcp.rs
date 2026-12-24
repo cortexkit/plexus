@@ -2,9 +2,14 @@ use super::{
     app_ops::{answer_check, begin_check},
     *,
 };
+use crate::facade::plugin_tests::{call, routes};
 use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
+use plexus_core::mcp_remote::{DiscoveredAction, McpConnection};
 use plexus_core::storage::catalog_plugins::PluginPairChange;
-use std::{collections::BTreeMap, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
 
 const ADD: &str = "connections.add_mcp";
 const REMOVE: &str = "connections.remove_mcp";
@@ -423,6 +428,7 @@ pub(super) async fn capture() -> Vec<(&'static str, Value)> {
         ),
         ("mcp-access.json", capture_access().await),
         ("mcp-add-two-picks.json", capture_two_picks().await),
+        ("tools-not-offered.json", capture_left_out().await),
     ]
 }
 
@@ -757,7 +763,6 @@ async fn answer_with_watch(rig: &mut Rig, id: u64, check: &Frame, watch: u64) ->
 
 #[tokio::test]
 async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
-    use crate::facade::plugin_tests::{call, routes};
     use plexus_core::{McpRemoteTransport, StubCredentialSource};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use subc_protocol::call_mode::CallMode;
@@ -858,12 +863,239 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
                 json!({"preset":"head","params":{"tools":[TAG]}}),
             );
             assert_eq!(
-                catalog["tools"][0]["name"], "teamdocs_read-docs",
+                catalog["tools"][0]["name"], "local_teamdocs_read-docs",
                 "{catalog}"
             );
             let unpicked = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
-            let reply = call(&state, &unpicked, "teamdocs_read-docs", json!({}));
+            let reply = call(&state, &unpicked, "local_teamdocs_read-docs", json!({}));
             assert_eq!(reply["error"]["code"], "agent_grant_absent", "{reply}");
+        })
+        .await
+        .unwrap();
+    }
+}
+
+/// A signed plugin whose tools come from its server, installed for `AGENT`.
+fn install_signed(rig: &Rig, slug: &str) -> (String, plexus_core::AppManifest) {
+    use plexus_core::storage::catalog_plugins::{
+        InstallPicks, PluginCapability, PluginPackageAccess, ReviewedPlugin,
+    };
+    let key = format!("cortexkit__{}", slug.replace('-', "_"));
+    let package = format!("@cortexkit/plugin-{slug}");
+    let manifest = plexus_core::ingest_value(json!({
+        "schema_version":1, "key":key, "name":slug, "description":"Left-out tools fixture",
+        "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
+        "transport":{"kind":"mcp_remote", "url":format!("https://{slug}.example.test/mcp")},
+        "auth":{"mode":"none"}, "credential_bindings":[],
+        "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
+        "tools":"from_server", "actions_baseline":[], "defaults":{"ask_first_risk":["write"]},
+        "availability":"ga",
+    }))
+    .unwrap();
+    let reviewed = manifest.manifest.clone();
+    let access = PluginPackageAccess {
+        capability: PluginCapability {
+            tag: format!("plugin:cortexkit.{slug}/v1"),
+            title: slug.into(),
+            summary: "Left-out tools fixture".into(),
+            guide: "Guide".into(),
+        },
+        tool_names: Default::default(),
+        picks: Some(InstallPicks {
+            review_id: format!("review-{slug}"),
+            agent_ids: [AGENT.to_owned()].into(),
+        }),
+    };
+    let store = rig.state.store();
+    let installs = store.catalog_plugin_installs().unwrap();
+    let applied = store
+        .apply_catalog_plugins_with_access(
+            slug,
+            &[ReviewedPlugin {
+                package: package.clone(),
+                version: "1.0.0".into(),
+                manifest_sha256: format!("{slug}-manifest"),
+                archive_sha256: format!("{slug}-archive"),
+                key_provider: None,
+                scopes: Default::default(),
+                manifest,
+            }],
+            &installs
+                .iter()
+                .map(|row| row.package.as_str())
+                .filter(|package| !package.starts_with("@local/"))
+                .collect(),
+            &[(package, access)].into(),
+        )
+        .unwrap();
+    (applied.changed_connections[0].clone(), reviewed)
+}
+
+fn list_tools(
+    rig: &Rig,
+    connection: &str,
+    manifest: &plexus_core::AppManifest,
+    tools: &[(&str, Value)],
+) {
+    let discovered: Vec<_> = tools
+        .iter()
+        .map(|(name, schema)| DiscoveredAction {
+            name: (*name).into(),
+            title: None,
+            description: None,
+            input_schema: schema.clone(),
+            annotations: json!({"readOnlyHint":true}).as_object().cloned(),
+            output_schema: None,
+        })
+        .collect();
+    rig.state
+        .runtime
+        .reconciler
+        .reconcile(
+            "direct",
+            &McpConnection::new(connection, &manifest.transport.url),
+            manifest,
+            &discovered,
+        )
+        .unwrap();
+}
+
+/// What the apps get for tools that a server lists and no Fonso gets.
+async fn capture_left_out() -> Value {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    let plain = || json!({"type":"object"});
+    let (linear, manifest) = install_signed(&rig, "linear");
+    list_tools(
+        &rig,
+        &linear,
+        &manifest,
+        &[
+            ("search", plain()),
+            ("docs_find", plain()),
+            ("docs/list", plain()),
+            (
+                "choose",
+                json!({"oneOf":[{"type":"object"},{"type":"string"}]}),
+            ),
+        ],
+    );
+    let before = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(
+        connection_row(&before, &json!(linear))["tools"],
+        json!({"usable":2,"held":0})
+    );
+
+    // The other plugin's tool would be called linear_docs_find, too.
+    let (docs, manifest) = install_signed(&rig, "linear-docs");
+    list_tools(&rig, &docs, &manifest, &[("find", plain())]);
+    let overview = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_ne!(overview["digest"], before["digest"]);
+    let row = connection_row(&overview, &json!(linear)).clone();
+    assert_eq!(row["tools"], json!({"usable":1,"held":0}), "{overview}");
+    let other = connection_row(&overview, &json!(docs));
+    assert_eq!(other["tools"], json!({"usable":0,"held":0}), "{overview}");
+
+    let params = json!({"connection_id":linear});
+    let listed = rig.call("connections.tools", params.clone()).await;
+    let reasons: BTreeMap<_, _> = body(&listed)["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            assert_eq!(row["status"], "active", "{row}");
+            let name = row["name"].as_str().unwrap().to_owned();
+            (name, row.get("not_offered").cloned())
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        BTreeMap::from([
+            ("choose".into(), Some(json!("invalid_schema"))),
+            ("docs/list".into(), Some(json!("invalid_name"))),
+            ("docs_find".into(), Some(json!("name_taken"))),
+            ("search".into(), None),
+        ])
+    );
+    json!({
+        "overview_row": row,
+        "tools": {"request":{"method":"connections.tools","params":params},"reply":sample_frame(&listed)},
+    })
+}
+
+#[tokio::test]
+async fn tools_that_no_fonso_gets_are_not_usable_and_say_why() {
+    capture_left_out().await;
+}
+
+/// Somebody who added a service by hand and later installs its plugin keeps
+/// the tools of both, in either order.
+#[tokio::test]
+async fn a_server_added_by_hand_never_takes_a_plugins_tool_names() {
+    use plexus_core::storage::catalog_plugins::{
+        AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth,
+    };
+
+    for signed_first in [false, true] {
+        let mut rig = Rig::new();
+        rig.bind(Some("alfonso-desktop")).await;
+        let add = |rig: &Rig| {
+            let url = "https://linear.example.test/mcp";
+            let added = rig.state.store().add_mcp(
+                AddedMcpManifest::new("Linear", url, McpAuth::None).unwrap(),
+                None,
+                InstallPicks {
+                    review_id: "review-added".into(),
+                    agent_ids: [AGENT.to_owned()].into(),
+                },
+                |_| Some("plugin:local.linear/v1".into()),
+            );
+            let AddMcpOutcome::Added(applied) = added.unwrap() else {
+                panic!("the server is new");
+            };
+            let id = applied.changed_connections[0].clone();
+            let manifest = rig.state.store().cached_manifest("added__linear").unwrap();
+            list_tools(rig, &id, &manifest, &[("search", json!({"type":"object"}))]);
+            id
+        };
+        let sign = |rig: &Rig| {
+            let (id, manifest) = install_signed(rig, "linear");
+            list_tools(rig, &id, &manifest, &[("search", json!({"type":"object"}))]);
+            id
+        };
+        let (added, signed) = if signed_first {
+            let signed = sign(&rig);
+            (add(&rig), signed)
+        } else {
+            (add(&rig), sign(&rig))
+        };
+        let overview = body(&rig.call(OVERVIEW, json!({})).await);
+        for id in [&added, &signed] {
+            assert_eq!(
+                connection_row(&overview, &json!(id))["tools"]["usable"],
+                1,
+                "{overview}"
+            );
+        }
+        let state = rig.state.clone();
+        tokio::task::spawn_blocking(move || {
+            let program = routes(CallMode::Codemode, "ephemeral", Some(AGENT), false, false);
+            let catalog = call(
+                &state,
+                &program,
+                cortexkit_role_tool_provider::ops::TOOL_CATALOG,
+                json!({}),
+            );
+            let names: BTreeSet<_> = catalog["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect();
+            assert!(
+                names.is_superset(&["linear_search", "local_linear_search"].into()),
+                "{names:?}"
+            );
         })
         .await
         .unwrap();

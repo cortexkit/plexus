@@ -292,6 +292,12 @@ impl PluginTools {
         }
     }
 
+    /// The snapshot that the apps' pages are compared with. Unlike a call, a
+    /// page must not show the state before the change that it is read for.
+    pub(super) fn current_for_apps(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
+        self.current_for_offer_watch(store)
+    }
+
     fn current_for_offer_watch(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
         let mut state = self.state.write().expect("plugin snapshot lock");
         let structure = store.subscribe_connections_overview().borrow().structure;
@@ -341,8 +347,41 @@ pub(super) struct PluginSnapshot {
     structure: u64,
     server_offers: BTreeMap<String, String>,
     server_titles: BTreeMap<String, String>,
+    left_out: LeftOutTools,
     issues: BTreeSet<OfferIssue>,
 }
+
+/// Why no Fonso gets a tool that its server lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NotOffered {
+    /// Another tool goes by the same name, and a call couldn't tell the two
+    /// apart.
+    NameTaken,
+    /// The name is too long, or has characters that a Fonso can't call.
+    InvalidName,
+    /// The tool describes its arguments in a form that a Fonso can't use.
+    InvalidSchema,
+}
+
+impl NotOffered {
+    /// The reason as `connections.tools` gives it to the apps.
+    pub(super) fn code(self) -> &'static str {
+        match self {
+            Self::NameTaken => "name_taken",
+            Self::InvalidName => "invalid_name",
+            Self::InvalidSchema => "invalid_schema",
+        }
+    }
+}
+
+pub(super) struct LeftOutTool {
+    pub(super) reason: NotOffered,
+    /// Neither held nor switched off, so the store counts it as usable.
+    pub(super) active: bool,
+}
+
+/// By connection id, then by the tool's name at its server.
+pub(super) type LeftOutTools = BTreeMap<String, BTreeMap<String, LeftOutTool>>;
 
 pub(super) struct PluginTool {
     definition: CatalogTool,
@@ -669,13 +708,7 @@ impl PluginSnapshot {
             ))
         };
         let manifest = store.cached_manifest(&install.key)?;
-        let prefix = install
-            .package
-            .split('/')
-            .next_back()
-            .and_then(|name| name.strip_prefix("plugin-"))
-            .ok_or_else(invalid)?
-            .replace('-', "_");
+        let prefix = tool_prefix(&install.package).ok_or_else(invalid)?;
         if manifest.tools.is_some() {
             let (mut hidden, shown) = hidden_tools(store, install, &manifest)?;
             let descriptions: BTreeMap<_, _> = store
@@ -699,16 +732,24 @@ impl PluginSnapshot {
                     continue;
                 };
                 let name = format!("{prefix}_{}", action.name);
-                let digest = (valid_server_tool_name(&name)
-                    && check_flat_schema(&action.schema).is_ok())
-                .then(|| schema_digest(&action.schema).ok())
-                .flatten();
-                let Some(digest) = digest else {
-                    self.issues.insert(OfferIssue::Invalid {
-                        name,
-                        connection: install.connection_id.clone(),
-                    });
-                    continue;
+                let active = action.status == "active";
+                let digest = if !valid_server_tool_name(&name) {
+                    Err(NotOffered::InvalidName)
+                } else if check_flat_schema(&action.schema).is_err() {
+                    Err(NotOffered::InvalidSchema)
+                } else {
+                    schema_digest(&action.schema).map_err(|_| NotOffered::InvalidSchema)
+                };
+                let digest = match digest {
+                    Ok(digest) => digest,
+                    Err(reason) => {
+                        self.leave_out(&install.connection_id, action.name, active, reason);
+                        self.issues.insert(OfferIssue::Invalid {
+                            name,
+                            connection: install.connection_id.clone(),
+                        });
+                        continue;
+                    }
                 };
                 let mut definition = CatalogTool::new(&name, digest, 1, action.schema)
                     .with_capabilities(vec![tag.to_owned()])
@@ -767,7 +808,7 @@ impl PluginSnapshot {
                     flow,
                     connection: install.connection_id.clone(),
                     action: action.name,
-                    advertised: action.status == "active",
+                    advertised: active,
                     learning,
                     hidden,
                 };
@@ -852,6 +893,18 @@ impl PluginSnapshot {
         Ok(false)
     }
 
+    fn leave_out(&mut self, connection: &str, tool: String, active: bool, reason: NotOffered) {
+        self.left_out
+            .entry(connection.to_owned())
+            .or_default()
+            .insert(tool, LeftOutTool { reason, active });
+    }
+
+    /// The tools that the servers list and no Fonso gets.
+    pub(super) fn left_out(&self) -> &LeftOutTools {
+        &self.left_out
+    }
+
     /// Who already uses this tool name.
     fn name_owner<'a>(
         &'a self,
@@ -909,6 +962,14 @@ impl PluginSnapshot {
                     .join(", ");
                 self.issues
                     .insert(OfferIssue::Collision { name, connections });
+                for (tool, _) in tools {
+                    self.leave_out(
+                        &tool.connection,
+                        tool.action,
+                        tool.advertised,
+                        NotOffered::NameTaken,
+                    );
+                }
                 continue;
             }
             let (tool, revoked) = tools.pop().expect("at least one server tool per name");
@@ -963,6 +1024,38 @@ impl PluginSnapshot {
     pub(super) fn revoked_connection(&self, connection: &str) -> bool {
         self.revoked_connections.contains(connection)
     }
+}
+
+/// The first part of the names of a plugin's tools.
+///
+/// A server that the person added by hand gets `local_` before its name,
+/// whatever else is installed. Otherwise its tools would be called like those
+/// of the signed plugin for the same service, and a tool's name must neither
+/// depend on what is installed beside it nor change with that. A long name is
+/// shortened, because a tool name may have 64 characters. The shortened form
+/// ends with a part of the whole name's hash: it stays the same for one server,
+/// and servers whose names only begin alike get different ones.
+fn tool_prefix(package: &str) -> Option<String> {
+    const LOCAL_NAME_BYTES: usize = 16;
+    const HASH_BYTES: usize = 5;
+    let slug = package
+        .split('/')
+        .next_back()?
+        .strip_prefix("plugin-")?
+        .replace('-', "_");
+    if !is_local_plugin(package) {
+        return Some(slug);
+    }
+    if slug.len() <= LOCAL_NAME_BYTES {
+        return Some(format!("local_{slug}"));
+    }
+    let kept = plexus_core::text::prefix_within_bytes(&slug, LOCAL_NAME_BYTES - HASH_BYTES - 1);
+    let hash = plexus_core::jcs::sha256_hex(slug.as_bytes());
+    Some(format!(
+        "local_{}_{}",
+        kept.trim_end_matches('_'),
+        &hash[..HASH_BYTES]
+    ))
 }
 
 fn valid_server_tool_name(name: &str) -> bool {

@@ -1,0 +1,76 @@
+{
+  "overview_row": {
+    "app_key": "cortexkit__linear",
+    "connection_id": "plugin-cortexkit__linear",
+    "credential": null,
+    "enabled_for": 1,
+    "name": "linear",
+    "owner": "direct",
+    "plugin": "@cortexkit/plugin-linear",
+    "state": "active",
+    "tools": {
+      "held": 0,
+      "usable": 1
+    },
+    "url": "https://linear.example.test/mcp"
+  },
+  "tools": {
+    "reply": {
+      "body": {
+        "listing": "listed",
+        "tools": [
+          {
+            "description": null,
+            "label": "read",
+            "label_source": "server",
+            "name": "choose",
+            "not_offered": "invalid_schema",
+            "revision": "sha256:e1868ef3d496fe128308b900c37368383a9abb2d6c2a27fb9b6a5af77ec44ad4",
+            "status": "active",
+            "tags": [],
+            "title": "choose"
+          },
+          {
+            "description": null,
+            "label": "read",
+            "label_source": "server",
+            "name": "docs/list",
+            "not_offered": "invalid_name",
+            "revision": "sha256:0532ad85242d6958045a98dc0a301e84951771b5c4c708b557eeef221d6bd5f2",
+            "status": "active",
+            "tags": [],
+            "title": "docs/list"
+          },
+          {
+            "description": null,
+            "label": "read",
+            "label_source": "server",
+            "name": "docs_find",
+            "not_offered": "name_taken",
+            "revision": "sha256:0532ad85242d6958045a98dc0a301e84951771b5c4c708b557eeef221d6bd5f2",
+            "status": "active",
+            "tags": [],
+            "title": "docs find"
+          },
+          {
+            "description": null,
+            "label": "read",
+            "label_source": "server",
+            "name": "search",
+            "revision": "sha256:0532ad85242d6958045a98dc0a301e84951771b5c4c708b557eeef221d6bd5f2",
+            "status": "active",
+            "tags": [],
+            "title": "search"
+          }
+        ]
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.tools",
+      "params": {
+        "connection_id": "plugin-cortexkit__linear"
+      }
+    }
+  }
+}

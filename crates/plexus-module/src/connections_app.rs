@@ -101,7 +101,12 @@ pub(super) fn execute(
                 .map_err(|error| store_failure(&error))?;
             let mut reply = serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
             add_adapter_rows(state, &facts.added_local_servers, &mut reply, false);
-            reply["digest"] = json!(digest(&reply, facts.server_tools_fingerprint.as_deref())?);
+            let left_out = subtract_left_out_tools(state, &mut reply);
+            reply["digest"] = json!(digest(
+                &reply,
+                facts.server_tools_fingerprint.as_deref(),
+                left_out
+            )?);
             Ok(reply)
         }
         EMAIL_SENDERS => {
@@ -213,7 +218,38 @@ fn add_adapter_rows(state: &ModuleState, added: &BTreeSet<String>, reply: &mut V
     }));
 }
 
-fn digest(reply: &Value, tools_fingerprint: Option<&str>) -> Result<String, ErrorBody> {
+/// The store counts every active tool as usable. Take off those that no Fonso
+/// gets, for example because of their names. Returns why each is left out, by
+/// connection and tool: the app reads the tool list again when the digest
+/// moves, and that list says the reason.
+fn subtract_left_out_tools(state: &ModuleState, reply: &mut Value) -> Option<Value> {
+    let plugins = state.runtime.plugin_tools.current_for_apps(state.store());
+    let left_out = plugins.left_out();
+    let rows = reply["connections"].as_array_mut().into_iter().flatten();
+    for row in rows {
+        let tools = row["connection_id"]
+            .as_str()
+            .and_then(|id| left_out.get(id));
+        let Some((tools, usable)) = tools.zip(row["tools"]["usable"].as_u64()) else {
+            continue;
+        };
+        let counted = tools.values().filter(|tool| tool.active).count();
+        row["tools"]["usable"] = json!(usable.saturating_sub(counted as u64));
+    }
+    let reasons = left_out.iter().map(|(connection, tools)| {
+        let tools = tools
+            .iter()
+            .map(|(name, tool)| (name.clone(), json!(tool.reason.code())));
+        (connection.clone(), Value::Object(tools.collect()))
+    });
+    (!left_out.is_empty()).then(|| Value::Object(reasons.collect()))
+}
+
+fn digest(
+    reply: &Value,
+    tools_fingerprint: Option<&str>,
+    left_out: Option<Value>,
+) -> Result<String, ErrorBody> {
     let mut structure = reply.clone();
     if let Some(fields) = structure.as_object_mut() {
         fields.remove("digest");
@@ -225,6 +261,9 @@ fn digest(reply: &Value, tools_fingerprint: Option<&str>) -> Result<String, Erro
     }
     if let Some(fingerprint) = tools_fingerprint {
         structure["server_tools_fingerprint"] = json!(fingerprint);
+    }
+    if let Some(left_out) = left_out {
+        structure["server_tools_left_out"] = left_out;
     }
     jcs_sha256(&structure).map_err(|error| store_failure(&error))
 }
@@ -285,10 +324,10 @@ mod tests {
         let expected = jcs_sha256(&structure).unwrap();
         reply["digest"] = json!(expected);
         reply["search"][0]["used_this_month"] = json!(2);
-        assert_eq!(digest(&reply, None).unwrap(), expected);
+        assert_eq!(digest(&reply, None, None).unwrap(), expected);
         reply["search"][0]["used_this_month"] = json!(3);
-        assert_eq!(digest(&reply, None).unwrap(), expected);
+        assert_eq!(digest(&reply, None, None).unwrap(), expected);
         reply["search"][0]["monthly_limit"] = json!(6);
-        assert_ne!(digest(&reply, None).unwrap(), expected);
+        assert_ne!(digest(&reply, None, None).unwrap(), expected);
     }
 }

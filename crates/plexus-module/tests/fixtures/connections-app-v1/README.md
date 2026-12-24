@@ -25,7 +25,8 @@ recorded frames, not additional fields on the wire.
   `granted`. Other rows have no `enabled_for`.
 - `overview-tools-held.json` and `overview-tools-none-held.json`: the same
   connection after discovery holds 135 tools, then after the person approves
-  them. `tools.usable` counts active tools not switched off. `tools.held`
+  them. `tools.usable` counts active tools that are neither switched off nor
+  left out (see `tools-not-offered.json`). `tools.held`
   counts tools that need approval and can be approved; it excludes tools
   switched off, tools the server removed, and holds that an approval cannot
   clear. Only a server-listed connection with a completed listing has `tools`.
@@ -89,6 +90,19 @@ recorded frames, not additional fields on the wire.
   tools is rejected; it does not clear the last completed list.
   The opaque revision covers the current schema and annotations hashes and the
   exact server URL, not the tool's title or description. Removed tools are not listed.
+- `tools-not-offered.json`: two plugins whose servers list tools that no Fonso
+  gets. In the `connections.tools` reply such a row has the member
+  `not_offered`, a string with the reason: `name_taken` (another tool
+  goes by the same name; when both come from servers, neither is offered),
+  `invalid_name` (the name is too long or has characters a Fonso can't call) or
+  `invalid_schema` (Fonsos can't use the form in which it describes its
+  arguments). Every other
+  row lacks the member. It says nothing about approval: `status` and
+  `held_reason` are as they would be without it, so a row can be `active` and
+  still not offered. Show a reason you don't know as "not offered".
+  `overview_row` is the same connection's row in `connections.overview`: its
+  `tools.usable` leaves these tools out. The digest moves when a reason comes,
+  goes or changes.
 - `tools-approve.json`: approval of a held tool at its displayed revision, after
   the operator completes Verify it's you. A batch checks every revision before approving any.
   An already active tool at the requested revision counts as approved without a change.
