@@ -331,20 +331,20 @@ fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static s
         if !valid_incarnation || !valid_version || !seen.insert(id) {
             return Err(INVALID_LIST);
         }
-        match row["state"].as_str() {
-            Some("active") => {
-                let resource = row["resource"].as_str();
-                let general = (kind, provider) == ("oauth", MCP_OAUTH_PROFILE);
-                keys.by_provider
-                    .entry((kind, provider, resource.filter(|_| general)))
-                    .or_default()
-                    .insert(id);
-                if let ("oauth", false, Some(resource)) = (kind, general, resource) {
-                    keys.by_resource.entry(resource).or_default().insert(id);
-                }
-            }
-            Some("needs_reauth" | "retired") => {}
-            _ => return Err(INVALID_LIST),
+        // Only an active record can be used now. The others are signed out or
+        // damaged, or in a state that a later vault adds, and say nothing
+        // about the rest of the list.
+        if row["state"].as_str().ok_or(INVALID_LIST)? != "active" {
+            continue;
+        }
+        let resource = row["resource"].as_str();
+        let general = (kind, provider) == ("oauth", MCP_OAUTH_PROFILE);
+        keys.by_provider
+            .entry((kind, provider, resource.filter(|_| general)))
+            .or_default()
+            .insert(id);
+        if let ("oauth", false, Some(resource)) = (kind, general, resource) {
+            keys.by_resource.entry(resource).or_default().insert(id);
         }
     }
     Ok(keys)
