@@ -170,6 +170,32 @@ impl From<JcsError> for BuildError {
     }
 }
 
+/// The lasting grants a paired computer's card may offer. Each is offered only
+/// where the stored answer spares the person the next card.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LastingGrants {
+    /// "Always allow". It is stored for every read, or every write, of the
+    /// connection. An action that asks first ignores it, and it never covers a
+    /// destination.
+    pub connection: bool,
+    /// A rule for the destinations this call names, or for their domain.
+    pub destinations: bool,
+}
+
+impl LastingGrants {
+    pub(crate) fn for_action(
+        action: &CatalogAction,
+        declaration: &Declaration,
+        asks_first: bool,
+    ) -> Self {
+        let destructive = action.tool_label.as_deref() == Some("destructive");
+        Self {
+            connection: !destructive && !asks_first && declaration.targets.is_none(),
+            destinations: !destructive,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PreparedCard {
     pub record: Record,
@@ -181,7 +207,7 @@ impl PreparedCard {
         mut self,
         declaration: &Declaration,
         uncovered: impl Iterator<Item = &'a Target>,
-        allow_standing: bool,
+        lasting: LastingGrants,
     ) -> Self {
         let binding = &self.record.binding;
         let mut offer = PairedRuleOffer::new(
@@ -198,14 +224,16 @@ impl PreparedCard {
         );
         if self.record.standing_choices_offered {
             offer.choices.insert("deny_always".into(), vec![]);
-            if allow_standing {
-                offer.choices.insert("allow_always".into(), vec![]);
+            if lasting.destinations {
                 offer.add_target_choices(
                     &binding.owner_principal,
                     &binding.subject,
                     &binding.action,
                     uncovered,
                 );
+            }
+            if lasting.connection {
+                offer.choices.insert("allow_always".into(), vec![]);
             } else if let Some(options) = self.body["options"].as_array_mut() {
                 options.retain(|option| option["id"] != "allow_always");
             }

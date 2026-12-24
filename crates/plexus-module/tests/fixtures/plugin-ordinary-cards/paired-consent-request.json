@@ -24,11 +24,6 @@
       "label": "Allow this time"
     },
     {
-      "effect": "grant",
-      "id": "allow_always",
-      "label": "Always allow"
-    },
-    {
       "effect": "decline",
       "id": "deny_once",
       "label": "Don't allow"

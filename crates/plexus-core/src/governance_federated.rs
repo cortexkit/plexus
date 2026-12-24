@@ -446,6 +446,7 @@ where
                         &connection,
                         &action,
                         declaration,
+                        policy_effect == "ask_first",
                         uncovered,
                         &mut held_request_id,
                         email,

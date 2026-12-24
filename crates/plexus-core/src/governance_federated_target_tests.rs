@@ -177,7 +177,6 @@ fn exact_offer_replays_only_uncovered_targets_and_once_part_covers_the_whole_cal
         options,
         json!([
             {"id":"allow_once","label":"Allow this time","effect":"grant"},
-            {"id":"allow_always","label":"Always allow","effect":"grant"},
             {"id":"deny_once","label":"Don't allow","effect":"decline"},
             {"id":"deny_always","label":"Don't allow, and don't ask again","effect":"decline"},
             {"id":"always_exact","label":"Always allow Peer to send to bob@aab.com","effect":"grant"},
@@ -306,7 +305,8 @@ fn changed_declaration_refuses_grants_but_not_declines() {
     for (choice, expected, rows) in [
         ("always_exact", "target_declaration_changed", 0),
         ("allow_once", "target_declaration_changed", 0),
-        ("allow_always", "target_declaration_changed", 0),
+        // A standing allow never covers a destination, so it isn't offered.
+        ("allow_always", "consent_unavailable", 0),
         ("deny_once", "consent_denied", 0),
         ("deny_always", "consent_denied", 1),
     ] {

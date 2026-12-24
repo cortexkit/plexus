@@ -146,7 +146,11 @@ fn destructive_tool_card_preserves_standing_deny_but_not_allow() {
     .with_invoke_offer(
         &crate::storage::target_rules::Declaration::default(),
         std::iter::empty(),
-        false,
+        LastingGrants::for_action(
+            &action,
+            &crate::storage::target_rules::Declaration::default(),
+            false,
+        ),
     );
     assert!(!prepared.record.offered_always_allow());
     assert!(prepared

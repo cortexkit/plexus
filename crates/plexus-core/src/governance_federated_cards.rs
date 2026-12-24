@@ -1,6 +1,6 @@
 use super::*;
 use crate::consent_card::TransientPreview;
-use crate::federated::card::{choice_options, Context, PreparedCard, Record};
+use crate::federated::card::{choice_options, Context, LastingGrants, PreparedCard, Record};
 use crate::storage::federated_store::commit::Answer;
 use crate::storage::target_rules::{Declaration, ALWAYS_EXACT, ALWAYS_SCOPE};
 use crate::targets::Target;
@@ -24,6 +24,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         connection: &ConnectionRecord,
         action: &CatalogAction,
         declaration: &Declaration,
+        asks_first: bool,
         uncovered: impl Iterator<Item = &'a Target>,
         held_request_id: &mut Option<String>,
         email: Option<&(crate::email::Account, TransientPreview)>,
@@ -75,7 +76,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         .with_invoke_offer(
             declaration,
             uncovered,
-            action.tool_label.as_deref() != Some("destructive"),
+            LastingGrants::for_action(action, declaration, asks_first),
         );
         let mut prepared = match &preview {
             Some(preview) => prepared.with_transient_preview(preview),
