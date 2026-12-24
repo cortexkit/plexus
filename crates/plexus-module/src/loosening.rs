@@ -6,7 +6,7 @@
 //! only the stored state can tell the two apart.
 
 use super::*;
-use plexus_core::storage::LooseningWrite;
+use plexus_core::storage::{LiftedRestriction, LooseningWrite};
 use plexus_core::PolicyRecord;
 
 /// The operation names the daemon's checks carry for the facade calls. None is
@@ -117,28 +117,53 @@ pub(super) fn remove_restriction_summary(store: &PlexusStore, policy: &PolicyRec
     fit(&format!("Remove the setting that {words} "), &phrase, "")
 }
 
-/// The summary for a restriction that will end before the stored one does.
-pub(super) fn ending_restriction_summary(
+/// The summary for a restriction of `action` that holds back less than the
+/// stored ones in `lifted`: it only asks first where they block, it ends
+/// sooner, or both.
+pub(super) fn weaker_restriction_summary(
     store: &PlexusStore,
-    stored: &PolicyRecord,
+    action: &str,
     effect: &str,
     ends_at: Option<i64>,
+    lifted: &[LiftedRestriction],
 ) -> String {
-    let phrase = call_phrase(
-        store,
-        &stored.principal,
-        &stored.connection_id,
-        &stored.action_selector,
+    // They all belong to the connection the new restriction is for.
+    let phrase = lifted.first().map_or_else(
+        || action.to_owned(),
+        |lifted| {
+            let stored = &lifted.stored;
+            call_phrase(store, &stored.principal, &stored.connection_id, action)
+        },
     );
-    let end = ends_at
-        .and_then(|at| store.local_minute(at).ok().flatten())
-        .unwrap_or_else(|| "a set date".into());
-    let words = restriction_words(effect);
-    fit(
-        &format!("Only until {end}, keep a setting that {words} "),
-        &phrase,
-        "",
-    )
+    let end = ends_at.map(|at| {
+        let shown = store.local_minute(at).ok().flatten();
+        shown.unwrap_or_else(|| "a set date".into())
+    });
+    let end = end.as_deref();
+    let unblocks = lifted.iter().any(|lifted| !lifted.after_end);
+    let ends_sooner = lifted.iter().any(|lifted| lifted.after_end);
+    const ASKS: &str = "; ask first unless you always allowed it";
+    match (unblocks, ends_sooner, end) {
+        (true, true, Some(end)) => fit(
+            "Stop blocking calls to ",
+            &phrase,
+            &format!("; ask first only until {end}"),
+        ),
+        (true, _, Some(end)) => fit(
+            &format!("Until {end}, stop blocking calls to "),
+            &phrase,
+            ASKS,
+        ),
+        (true, _, None) => fit("Stop blocking calls to ", &phrase, ASKS),
+        (false, _, end) => {
+            let (end, words) = (end.unwrap_or("a set date"), restriction_words(effect));
+            fit(
+                &format!("Only until {end}, keep a setting that {words} "),
+                &phrase,
+                "",
+            )
+        }
+    }
 }
 
 pub(super) fn allowance_summary(

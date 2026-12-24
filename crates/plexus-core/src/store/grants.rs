@@ -1,6 +1,7 @@
 //! Grant authority, bounded minting, and governing policies.
 
 use super::*;
+use crate::governance::PolicyEffect;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn matching_grant_on_conn(
@@ -169,23 +170,52 @@ fn policy_for_selector_on_conn(
     .optional()
 }
 
-/// Whether a new `ask_first` or `block` row lets calls through that `current`
-/// would still have held or refused. It does when it ends sooner: from that
-/// moment no row holds the calls back any more. Replacing `block` with an
-/// `ask_first` that stays doesn't count, because the person still answers
-/// every call. A current `allow`, or a row that already ended, holds nothing.
-fn restriction_ends_sooner(
-    current: Option<&PolicyRecord>,
+/// The stored restrictions that a new `ask_first` or `block` row for one
+/// selector weakens, in the order in which they are lifted.
+///
+/// `exact` is the stored row the new one replaces, and `all` the one for every
+/// action (`*`), which decides wherever no live row names the action. What
+/// decides can change only when one of the rows ends, so comparing now and at
+/// each end finds every moment at which the new row holds back less.
+///
+/// Asking first is weaker than blocking: a standing allow, or the setting that
+/// skips cards, answers a call that is only asked about, and the person never
+/// sees it. An `allow`, or a row that has ended, holds nothing back.
+fn lifted_restrictions(
+    exact: Option<&PolicyRecord>,
+    all: Option<&PolicyRecord>,
+    effect: &str,
     expires_at: Option<i64>,
     now: i64,
-) -> bool {
-    let Some((current, end)) = current.zip(expires_at) else {
-        return false;
+) -> Vec<LiftedRestriction> {
+    let live = |ends_at: Option<i64>, at: i64| ends_at.is_none_or(|end| end > at);
+    let deciding = |row: Option<&PolicyRecord>, at: i64| {
+        row.filter(|row| live(row.expires_at, at))
+            .map(|row| (row.clone(), PolicyEffect::of(&row.effect)))
     };
-    current.effect != "allow"
-        && current
-            .expires_at
-            .is_none_or(|current_end| current_end > now && end < current_end)
+    let ends = [exact, all]
+        .into_iter()
+        .flatten()
+        .map(|row| row.expires_at)
+        .chain([expires_at])
+        .flatten();
+    let mut moments: Vec<i64> = ends.filter(|end| *end > now).chain([now]).collect();
+    moments.sort_unstable();
+    let mut lifted: Vec<LiftedRestriction> = moments
+        .into_iter()
+        .filter_map(|at| {
+            let (stored, held) = deciding(exact, at).or_else(|| deciding(all, at))?;
+            let after_end = !live(expires_at, at);
+            let holds = if after_end {
+                deciding(all, at).map_or(PolicyEffect::Allow, |(_, effect)| effect)
+            } else {
+                PolicyEffect::of(effect)
+            };
+            (holds < held).then_some(LiftedRestriction { stored, after_end })
+        })
+        .collect();
+    lifted.dedup();
+    lifted
 }
 
 fn policy_summary_on_conn(
@@ -583,9 +613,10 @@ impl PlexusStore {
         )
     }
 
-    /// Set an `ask_first` or `block` policy, unless it ends before the
-    /// restriction it replaces: that loosens, so it needs the stored row the
-    /// person `confirmed`. An `allow` always loosens and is refused here.
+    /// Set an `ask_first` or `block` policy, unless it holds back less than what
+    /// is stored for this action or for every action: that loosens, so it needs
+    /// the restrictions the person `confirmed` lifting. An `allow` always
+    /// loosens and is refused here.
     #[allow(clippy::too_many_arguments)]
     pub fn set_restriction_audited(
         &self,
@@ -594,19 +625,28 @@ impl PlexusStore {
         action_selector: &str,
         effect: &str,
         expires_at: Option<i64>,
-        confirmed: Option<&PolicyRecord>,
+        confirmed: Option<&Vec<LiftedRestriction>>,
         audit: &dyn Fn(&PolicyRecord) -> AuditRecord,
-    ) -> Result<LooseningWrite<PolicyRecord, PolicyRecord>, StoreError> {
+    ) -> Result<LooseningWrite<PolicyRecord, Vec<LiftedRestriction>>, StoreError> {
         if !matches!(effect, "ask_first" | "block") {
             return Err(StoreError::Backend(format!(
                 "'{effect}' is not a restriction"
             )));
         }
         self.inner.with_conn_fenced(|conn| {
-            let stored =
-                policy_for_selector_on_conn(conn, principal, connection_id, action_selector)?;
-            let loosens = restriction_ends_sooner(stored.as_ref(), expires_at, now_ms());
-            if let Some(refusal) = LooseningWrite::refusal(stored, confirmed, loosens) {
+            let row = |selector: &str| {
+                policy_for_selector_on_conn(conn, principal, connection_id, selector)
+            };
+            let exact = row(action_selector)?;
+            let all = if action_selector == "*" {
+                None
+            } else {
+                row("*")?
+            };
+            let lifted =
+                lifted_restrictions(exact.as_ref(), all.as_ref(), effect, expires_at, now_ms());
+            let loosens = !lifted.is_empty();
+            if let Some(refusal) = LooseningWrite::refusal(Some(lifted), confirmed, loosens) {
                 return Ok(refusal);
             }
             Self::set_policy_on_conn(

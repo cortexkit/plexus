@@ -1144,6 +1144,15 @@ pub enum OwnedPolicyOutcome {
     ActionNotFound,
 }
 
+/// A stored `ask_first` or `block` that a new restriction would weaken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiftedRestriction {
+    pub stored: PolicyRecord,
+    /// The calls get through once the new restriction has ended. Otherwise they
+    /// do while it stands, because it only asks where `stored` blocks.
+    pub after_end: bool,
+}
+
 /// The outcome of a write that needs the person's confirmation when it loosens
 /// what is stored. The store decides that inside the write's own transaction,
 /// so a state read earlier can never let a loosening write through unasked.

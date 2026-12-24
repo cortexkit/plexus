@@ -224,14 +224,14 @@ impl RequestStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum PolicyEffect {
+pub(crate) enum PolicyEffect {
     Allow,
     AskFirst,
     Block,
 }
 
 impl PolicyEffect {
-    fn of(effect: &str) -> Self {
+    pub(crate) fn of(effect: &str) -> Self {
         match effect {
             "allow" => Self::Allow,
             "ask_first" => Self::AskFirst,

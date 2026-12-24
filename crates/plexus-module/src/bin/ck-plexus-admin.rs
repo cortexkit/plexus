@@ -267,9 +267,10 @@ set-policy --connection <id> --action <selector> --effect allow|ask_first|block
     Set the matching policy. `allow` removes the approval requirement for
     matching actions; use it only when that is the intended posture. `*` matches
     every action on the connection.
-    `allow` asks you to verify it's you, and so does an ask_first or block with
-    an --expires-ms that ends before the ask_first or block it replaces. Any
-    other ask_first or block applies at once.
+    `allow` asks you to verify it's you. So does an ask_first or block that holds
+    back less than what is set for the action or for `*`: ask_first where calls
+    are blocked, or an --expires-ms that ends sooner. Any other ask_first or
+    block applies at once.
 
 list-policies [--connection <id>] [--all]
     Every policy you hold, with the vendor named and state derived

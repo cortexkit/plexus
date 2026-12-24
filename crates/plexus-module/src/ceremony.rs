@@ -29,7 +29,7 @@
 use std::sync::Arc;
 
 use plexus_core::storage::web_search_store::{WebSearchLimits, MAX_WEB_SEARCH_ALLOWANCE};
-use plexus_core::storage::LooseningWrite;
+use plexus_core::storage::{LiftedRestriction, LooseningWrite};
 use plexus_core::web_search::providers::{provider_named, PROVIDER_NAMES};
 use plexus_core::{
     AuditRecord, Ceiling, CeremonyRefusal, DeleteConnectionOutcome, GrantMintRequest, PolicyRecord,
@@ -895,9 +895,9 @@ pub(crate) fn set_policy(state: &Arc<ModuleState>, principal_key: &str, params: 
         .unwrap_or_else(|_| crate::loosening::changed_while_asking())
 }
 
-/// Set an `ask_first` or `block` policy. One that ends before the stored
-/// restriction would have needs the person, because calls run unasked from
-/// that moment on.
+/// Set an `ask_first` or `block` policy. One that holds back less than the
+/// stored settings do needs the person: it ends sooner, or only asks first
+/// where they block, and then a standing allow lets calls run unasked.
 pub(crate) async fn set_restriction(
     state: &Arc<ModuleState>,
     principal_key: &str,
@@ -908,12 +908,13 @@ pub(crate) async fn set_restriction(
         state,
         route,
         manifest::ADMIN_SET_POLICY_OP,
-        |stored: &PolicyRecord| {
-            crate::loosening::ending_restriction_summary(
+        |lifted: &Vec<LiftedRestriction>| {
+            crate::loosening::weaker_restriction_summary(
                 state.store(),
-                stored,
+                params["action_selector"].as_str().unwrap_or_default(),
                 params["effect"].as_str().unwrap_or_default(),
                 params["expires_at"].as_i64(),
+                lifted,
             )
         },
         |confirmed| write_policy(state, principal_key, params, confirmed),
@@ -921,14 +922,14 @@ pub(crate) async fn set_restriction(
     .await
 }
 
-/// Write the policy, or answer with the stored row the person must confirm
-/// losing first.
+/// Write the policy, or answer with the restrictions the person must confirm
+/// lifting first.
 fn write_policy(
     state: &Arc<ModuleState>,
     principal_key: &str,
     params: &Value,
-    confirmed: Option<&PolicyRecord>,
-) -> Result<Value, Box<PolicyRecord>> {
+    confirmed: Option<&Vec<LiftedRestriction>>,
+) -> Result<Value, Box<Vec<LiftedRestriction>>> {
     let invalid =
         |message: &str| Ok(json!({"error": {"code": "invalid_request", "message": message}}));
     let Some(connection_id) = params.get("connection_id").and_then(Value::as_str) else {
