@@ -117,7 +117,7 @@ Service Connections commands run through `ck plexus-admin`. Run `ck plexus-admin
 
 ## Troubleshooting
 
-`ck doctor` has no checks of its own for Service Connections, but it still checks that its program is installed and that it runs healthy. `ck health plexus` shows its current health.
+`ck doctor` checks that the program is installed and runs healthy, and looks at its files: the store, the records of removed permissions, the settings and the catalog. If one of them is damaged, it says how to go on. `ck health plexus` shows the current health.
 
 - **Setting up a GitHub bot is refused:** a bot is set up on the computer where its Fonso lives. If the Fonso lives on another computer, run the command there. If the Fonso is moving, or the message says Agents and Projects can't say where the Fonso lives, nothing was changed and you can try again in a moment.
 - **Health says "Not watching GitHub yet":** no computer is confirmed to be watching GitHub. Run `ck roles take watch.github` on the computer that should. "Standing by" is normal: another computer watches GitHub.
