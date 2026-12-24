@@ -3,8 +3,8 @@
 The shared release action discovers the host Cargo dependencies, including
 bundled code such as SQLite and the license files for `ring`, `encoding_rs`,
 and `webpki-roots`. It also lists the host Rust standard library, Zig's linked
-libraries on Linux, and the static C runtime on Windows. `webpki-roots` 0.26.11
-re-exports the Mozilla root data from `webpki-roots` 1.0.9.
+libraries on Linux, and the static C runtime on Windows. `webpki-roots` and
+`webpki-root-certs` both hold Mozilla's root data, under the same license.
 
 `about-clarify.toml` pins upstream license texts for published crates that omit
 them. Its commit hashes come from the packages' `.cargo_vcs_info.json` files.
