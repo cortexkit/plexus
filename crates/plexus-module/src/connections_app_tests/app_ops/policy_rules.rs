@@ -41,6 +41,79 @@ fn email(value: &str) -> RuleTarget {
 }
 
 #[tokio::test]
+async fn policies_and_overview_follow_complete_coverage_when_a_deny_is_added_and_removed() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    let store = rig.state.store().clone();
+    seed_app(&store, "direct", SHARED);
+
+    for (scope, value) in [("domain", "aab.com"), ("exact", "bob@aab.com")] {
+        let allow = add_params(SEND, "email", scope, value, "allow");
+        let (id, check, _) = begin_check(&mut rig, ADD, allow).await;
+        assert_eq!(
+            body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
+            "added"
+        );
+    }
+    let mut changes = store.subscribe_connections_overview();
+    let before = body(&rig.call(crate::connections_app::OVERVIEW, json!({})).await);
+    let deny = add_params(SEND, "email", "exact", "bob@aab.com", "deny");
+    let reply = body(&rig.call(ADD, deny).await);
+    let deny_id = reply["rule_id"].as_str().unwrap();
+    assert!(changes.has_changed().unwrap());
+    changes.borrow_and_update();
+    let after = body(&rig.call(crate::connections_app::OVERVIEW, json!({})).await);
+    assert_ne!(before["digest"], after["digest"]);
+
+    let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
+    let rows = list["rules"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        if row["effect"] == "allow" && row["target"]["scope"] == "exact" {
+            assert_eq!(row["stopped_by"], deny_id);
+        } else {
+            assert!(row.get("stopped_by").is_none());
+        }
+    }
+    store.revoke_target_rule("direct", deny_id).unwrap();
+    assert!(changes.has_changed().unwrap());
+    let restored = body(&rig.call(crate::connections_app::OVERVIEW, json!({})).await);
+    assert_eq!(restored["digest"], before["digest"]);
+    let list = body(&rig.call(LIST, json!({"connection_id":SHARED})).await);
+    let rows = list["rules"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.get("stopped_by").is_none()));
+}
+
+#[tokio::test]
+async fn rules_add_rechecks_coverage_after_verification() {
+    let mut rig = Rig::new();
+    rig.bind(Some("alfonso-desktop")).await;
+    let store = rig.state.store().clone();
+    seed_app(&store, "direct", SHARED);
+    let allow = add_params(SEND, "email", "exact", "bob@aab.com", "allow");
+    let (id, check, _) = begin_check(&mut rig, ADD, allow).await;
+    let deny_id = add_rule(
+        &store,
+        "direct",
+        SHARED,
+        "*",
+        RuleHolder::AnyLocal,
+        RuleTarget::Action,
+    );
+    let reply = answer_check(&mut rig, id, &check, None).await;
+    refused(&reply, "stopped_by_deny");
+    assert_eq!(body(&reply)["detail"]["rule_id"], deny_id);
+    assert_eq!(
+        store
+            .list_target_rules("direct", Some(SHARED))
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn policies_include_only_the_connections_live_rules_in_order() {
     let mut rig = Rig::new();
     rig.bind(Some("alfonso-desktop")).await;

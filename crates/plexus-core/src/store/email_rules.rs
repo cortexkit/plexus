@@ -1,7 +1,8 @@
 //! Account-bound standing email rules, separate from generic target rules.
 
 use super::target_rules::{
-    self, RevokeReason, RevokeRuleOutcome, RuleChange, RuleEffect, RuleMatch, TargetRuleMatches,
+    self, RevokeReason, RevokeRuleOutcome, RuleChange, RuleEffect, RuleHolder, RuleMatch,
+    TargetRuleMatches,
 };
 use super::*;
 use crate::email::{Account, Recipients, SignIn};
@@ -87,8 +88,11 @@ impl PlexusStore {
         recipients: &[Target],
         approved: Option<&str>,
     ) -> Result<TargetRuleMatches, Denial> {
+        let holder = target_rules::LocalRuleHolder::new(agent).as_rule_holder();
         let matches = |conn: &Connection| {
-            match_rules_and_denies_on(conn, owner, connection, action, agent, account, recipients)
+            match_rules_and_denies_on(
+                conn, owner, connection, action, &holder, account, recipients,
+            )
         };
         if let Some(id) = approved {
             self.inner.with_conn_fenced(|tx| {
@@ -293,72 +297,67 @@ pub(super) fn save_offered_rule_on(
     Ok(Ok(()))
 }
 
-/// Everything that can stop or allow a send: a generic deny rule first, then
-/// the email rules. Generic allow rules never count for mail.
+/// A send can only be allowed by an account-bound rule. Denies can come from
+/// either rule set, so compare them together for each recipient.
 pub(super) fn match_rules_and_denies_on(
     conn: &Connection,
     owner: &str,
     connection: &str,
     action: &str,
-    agent: Option<&str>,
+    holder: &RuleHolder,
     account: &Account,
     recipients: &[Target],
 ) -> rusqlite::Result<TargetRuleMatches> {
-    let holder = target_rules::LocalRuleHolder::new(agent).as_rule_holder();
-    let denies = target_rules::match_generic_denies_on(
-        conn, owner, connection, action, &holder, recipients,
-    )?;
-    if denies.first_deny().is_some() {
-        return Ok(denies);
-    }
-    match_rules_on(conn, owner, connection, action, agent, account, recipients)
-}
-
-pub(super) fn match_rules_on(
-    conn: &Connection,
-    owner: &str,
-    connection: &str,
-    action: &str,
-    agent: Option<&str>,
-    account: &Account,
-    recipients: &[Target],
-) -> rusqlite::Result<TargetRuleMatches> {
-    let Some(agent) = agent else {
-        return Ok(TargetRuleMatches::Action(None));
-    };
     // Missing recipients must never let a standing rule authorize a send.
     if recipients.is_empty() {
-        return Ok(TargetRuleMatches::Action(None));
+        return target_rules::match_generic_denies_on(
+            conn, owner, connection, action, holder, recipients,
+        );
     }
+    let denies = target_rules::live_target_denies_for_call_on(conn, owner, connection, action)?;
     // An allow covers only the mail actions that existed when the person saved
     // it. A block covers every mail action, also one that is enabled later.
-    let rules = conn.prepare(&format!("SELECT {COLUMNS} FROM email_rules WHERE owner=?1
+    let rules = if let RuleHolder::Agent(agent) = holder {
+        conn.prepare(&format!("SELECT {COLUMNS} FROM email_rules WHERE owner=?1
         AND connection_id=?2 AND agent_id=?3 AND credential_id=?4 AND account_id=?5 AND revoked_at_ms IS NULL
         AND (effect='block' OR EXISTS(SELECT 1 FROM json_each(actions_json) WHERE value=?6)) ORDER BY rule_id"))?
         .query_map((owner, connection, agent, &account.credential_id, &account.account_id, action), read_rule)?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    // One broader allow cannot hide a more specific block on a single Cc or Bcc.
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
     let winners = recipients
         .iter()
         .map(|recipient| {
-            if recipient.kind != TargetKind::Email {
-                return None;
-            }
-            rules
+            let generic = denies
                 .iter()
+                .filter(|row| target_rules::rule_applies(&row.rule, holder, Some(recipient)))
+                .map(|row| {
+                    (
+                        RuleEffect::Deny,
+                        target_rules::rule_specificity(&row.rule),
+                        row.rule_id.as_str(),
+                    )
+                });
+            let account_bound = rules
+                .iter()
+                .filter(|_| recipient.kind == TargetKind::Email)
                 .filter_map(|row| {
-                    row.recipients
-                        .rank(&recipient.value)
-                        .map(|rank| (rank, row))
+                    let scope = row.recipients.rank(&recipient.value)?;
+                    Some((
+                        row.effect,
+                        (scope, row.effect == RuleEffect::Allow, true),
+                        row.rule_id.as_str(),
+                    ))
+                });
+            generic
+                .chain(account_bound)
+                .max_by_key(|&(effect, specificity, id)| {
+                    target_rules::rule_rank(effect, specificity, id)
                 })
-                .max_by(|(a_rank, a), (b_rank, b)| {
-                    (a_rank, a.effect == RuleEffect::Deny)
-                        .cmp(&(b_rank, b.effect == RuleEffect::Deny))
-                        .then_with(|| b.rule_id.cmp(&a.rule_id))
-                })
-                .map(|(_, row)| RuleMatch {
-                    rule_id: row.rule_id.clone(),
-                    effect: row.effect,
+                .map(|(effect, _, id)| RuleMatch {
+                    rule_id: id.into(),
+                    effect,
                 })
         })
         .collect();
@@ -658,8 +657,8 @@ mod tests {
                          VALUES ('direct','gmail','agent',?1,?2,?3,'[\"send_message\"]','anyone',NULL,?4,'rule',1)",
                         (&account.credential_id, &account.account_id, &account.address, effect),
                     )?;
-                    let matched = match_rules_on(
-                        conn, "direct", "gmail", action, Some("agent"), &account, &recipients,
+                    let matched = match_rules_and_denies_on(
+                        conn, "direct", "gmail", action, &RuleHolder::Agent("agent".into()), &account, &recipients,
                     )?;
                     let TargetRuleMatches::Targets(winners) = matched else {
                         panic!("mail rules match per recipient")

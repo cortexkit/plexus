@@ -47,10 +47,12 @@ or a specific paired caller. A rule for any local Fonso does not cover paired
 callers or calls that use only the carrying module's authority.
 
 1. A `block` policy refuses the call even if it already has an approval.
-2. Plexus selects the most specific applicable rule for each target: exact
+2. Any applicable deny refuses the call, even if a more specific allow
+   matches the same target. For each target, Plexus selects the most specific
+   applicable deny, or the most specific allow if no deny applies: exact
    address or host before domain before whole action, then a named action before
-   `*`, then a specific holder before any local Fonso. A deny wins a tie.
-   If any winning rule is a deny, the call is refused.
+   `*`, then a specific holder before any local Fonso. One denied target is
+   enough to refuse the entire call without asking for consent.
 3. If every target has a winning allow, the rules satisfy consent under either
    `allow` or `ask_first`. An email domain matches only that domain; a web domain
    covers the registered domain and its subdomains.
@@ -62,7 +64,9 @@ For a local action without declared targets, a matching action rule can satisfy
 consent. Paired callers keep their existing action-level approval choices, but
 an action-level approval does not cover a target on subsequent calls. Plexus
 rechecks the applicable authority before dispatch; an approval cannot override
-a new block or a winning deny.
+a new block or an applicable deny. The separate paired `permissions/v1`
+standing-permission selector still gives exact-claim and claimless rows
+precedence over rows for all claims, with deny breaking ties there.
 
 ## What the card offers
 
@@ -89,8 +93,13 @@ Fonso or any local Fonso. The app supplies the connection, action, holder
 and `allow` or `deny` effect. With a target, it supplies the kind, `exact` or
 `domain` scope, and value; without one, the rule covers the action itself.
 `policies.list` and `policies.set` read and change connection policy; `audit.list`
-pages through invoke decisions without returning message text. Adding a rule or
-changing a policy to `allow` requires the person to complete Verify it's you on the computer.
+pages through invoke decisions without returning message text. If one live deny
+covers an allow's entire target, action and holder scope, `policies.list` names
+that deny's ID as `stopped_by` on the allow. A partially covered allow does not
+have that field. `rules.add` refuses a completely covered allow with
+`stopped_by_deny` and the deny's ID before asking the person to verify.
+Adding another allow or changing a policy to `allow` requires Verify it's you
+on the computer. Adding a deny does not require that check.
 
 `permissions.list` shows each live rule as a separate Permissions row, with its
 own stable ID, holder, allow or deny effect, and a readable description of its

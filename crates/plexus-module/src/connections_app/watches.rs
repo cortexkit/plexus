@@ -272,7 +272,12 @@ async fn observe(
                 add_adapter_rows(&state, &facts.added_local_servers, &mut reply, fresh);
                 let left_out = subtract_left_out_tools(&state, &mut reply);
                 Ok::<_, ErrorBody>((
-                    digest(&reply, facts.server_tools_fingerprint.as_deref(), left_out)?,
+                    digest(
+                        &reply,
+                        facts.server_tools_fingerprint.as_deref(),
+                        facts.stopped_rules_fingerprint.as_deref(),
+                        left_out,
+                    )?,
                     Duration::from_millis(until_next_month.max(1) as u64),
                 ))
             })

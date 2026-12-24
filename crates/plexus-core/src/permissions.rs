@@ -723,6 +723,7 @@ pub fn list_with_scope_reader(
 /// A live rule and the reviewed words the permissions page can show for it.
 pub struct RuleRow {
     rule: TargetRule,
+    stopped_by: Option<String>,
     subject_label: String,
     connection: String,
     action: String,
@@ -853,7 +854,10 @@ fn display_rules(
         RuleDateZone::Local => "localtime",
         RuleDateZone::Utc => "+00:00",
     };
-    for (rule, date) in store.list_target_rules_for_display(RULE_OWNER, connection, now, zone)? {
+    let rules = store.list_target_rules_for_display(RULE_OWNER, connection, now, zone)?;
+    let stopped_by =
+        crate::storage::target_rules::stopped_rule_ids(rules.iter().map(|(rule, _)| rule));
+    for (rule, date) in &rules {
         if let Some(agent_id) = agent_id {
             let matches = match &rule.rule.holder {
                 RuleHolder::Agent(id) => id == agent_id,
@@ -923,7 +927,8 @@ fn display_rules(
             )
         };
         rows.push(RuleRow {
-            rule,
+            stopped_by: stopped_by.get(rule.rule_id.as_str()).map(|id| (*id).into()),
+            rule: rule.clone(),
             subject_label: format!("{display_name}: {subject_action}"),
             connection,
             action,
@@ -934,11 +939,11 @@ fn display_rules(
     Ok(rows)
 }
 
-fn format_rule_date(date: RuleDisplayDate) -> Option<String> {
+fn format_rule_date(date: &RuleDisplayDate) -> Option<String> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    let date_text = date.date?;
+    let date_text = date.date.as_deref()?;
     let (year, month_day) = date_text.split_once('-')?;
     let (month, day) = month_day.split_once('-')?;
     let month = MONTHS.get(month.parse::<usize>().ok()?.checked_sub(1)?)?;
@@ -953,6 +958,10 @@ fn format_rule_date(date: RuleDisplayDate) -> Option<String> {
 impl RuleRow {
     pub fn rule(&self) -> &TargetRule {
         &self.rule
+    }
+
+    pub fn stopped_by(&self) -> Option<&str> {
+        self.stopped_by.as_deref()
     }
 
     pub fn agent_id(&self) -> Option<&str> {
@@ -972,6 +981,17 @@ impl RuleRow {
     }
 
     pub fn to_wire(&self, fleet_label: Option<&str>, peer_name: Option<&str>) -> Value {
+        // Keep stopped_by out of permissions/v1 until the approvals page can read it.
+        const INCLUDE_STOPPED_BY: bool = false;
+        self.to_wire_with_stopped_by(fleet_label, peer_name, INCLUDE_STOPPED_BY)
+    }
+
+    fn to_wire_with_stopped_by(
+        &self,
+        fleet_label: Option<&str>,
+        peer_name: Option<&str>,
+        include_stopped_by: bool,
+    ) -> Value {
         let rule = &self.rule.rule;
         let name = self.holder_label(fleet_label, peer_name);
         let holder = match &rule.holder {
@@ -1009,6 +1029,9 @@ impl RuleRow {
         }
         if let Some(card_ref) = card_ref {
             row["card_ref"] = json!(card_ref);
+        }
+        if let Some(id) = self.stopped_by().filter(|_| include_stopped_by) {
+            row["stopped_by"] = json!(id);
         }
         row
     }
@@ -1522,6 +1545,41 @@ mod tests {
     use super::*;
     use crate::storage::GrantInput;
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
+
+    #[test]
+    fn permissions_wire_only_includes_stopped_by_when_enabled() {
+        use crate::storage::target_rules::NewTargetRule;
+        let mut row = RuleRow {
+            rule: TargetRule {
+                rule_id: "plxr_allow".into(),
+                connection_id: "connection".into(),
+                rule: NewTargetRule {
+                    holder: RuleHolder::AnyLocal,
+                    action: "send".into(),
+                    target: RuleTarget::Action,
+                    effect: RuleEffect::Allow,
+                    made_by: RuleOrigin::App,
+                },
+                created_at_ms: 0,
+            },
+            stopped_by: Some("plxr_deny".into()),
+            subject_label: "Send".into(),
+            connection: "Mail".into(),
+            action: "send".into(),
+            words: None,
+            answer_date: None,
+        };
+        assert!(row.to_wire(None, None).get("stopped_by").is_none());
+        assert_eq!(
+            row.to_wire_with_stopped_by(None, None, true)["stopped_by"],
+            "plxr_deny"
+        );
+        row.stopped_by = None;
+        assert!(row
+            .to_wire_with_stopped_by(None, None, true)
+            .get("stopped_by")
+            .is_none());
+    }
 
     #[test]
     fn action_verb_phrase_uses_reviewed_words_or_a_display_title() {

@@ -351,6 +351,7 @@ where
                         targets,
                     )?;
                     if denies.first_deny().is_some() {
+                        matches = Some(denies);
                         return Err(Denial::Policy(PolicyDenial::TargetDenied));
                     }
                     rule_check = Some(TargetRuleCheck {
@@ -494,6 +495,9 @@ where
                         )
                         .map_err(|failure| {
                             debug_assert_eq!(failure.transmission, TransmissionState::NotSent);
+                            if failure.denied_by.is_some() {
+                                matches = failure.denied_by;
+                            }
                             failure.denial
                         })? {
                         CommitOutcome::Committed {
@@ -564,13 +568,17 @@ where
             } else if let Some((record, answer)) = &card_use {
                 let (row, id) = self
                     .store
-                    .reserve_federated_card(&call, &input, record, *answer)
+                    .reserve_federated_card(&call, &input, record, *answer, &mut matches)
                     .map_err(|_| Denial::StoreFailure)??;
                 (row, Some(id))
             } else {
                 self.store
                     .reserve_federated_invoke(&call, &input)
-                    .map_err(|_| Denial::StoreFailure)??
+                    .map_err(|_| Denial::StoreFailure)?
+                    .map_err(|denied| {
+                        matches = Some(denied);
+                        Denial::Policy(PolicyDenial::TargetDenied)
+                    })?
             };
             request.federated_row_id = row.as_ref().map(|row| row.id.clone());
             if row.as_ref().is_some_and(|row| row.effect == Effect::Deny) {
@@ -693,6 +701,16 @@ where
         record: &AuditRecord,
         usage: Option<&crate::usage::Report<'_>>,
     ) -> Result<(), cortexkit_store::StoreError> {
+        self.append_reservation_audit_with_rules(reservation, record, Default::default(), usage)
+    }
+
+    pub(super) fn append_reservation_audit_with_rules(
+        &self,
+        reservation: &Reservation,
+        record: &AuditRecord,
+        rules: crate::storage::RuleAudit<'_>,
+        usage: Option<&crate::usage::Report<'_>>,
+    ) -> Result<(), cortexkit_store::StoreError> {
         if let Some(caller) = &reservation.federated_caller {
             self.store.append_audit_federated(
                 record,
@@ -701,7 +719,7 @@ where
                 caller,
                 reservation.federated_row_id.as_deref(),
                 reservation.federated_card_ref.as_deref(),
-                Default::default(),
+                rules,
                 usage,
             )
         } else {
@@ -710,7 +728,7 @@ where
                 reservation.scope.as_ref(),
                 reservation.relay_origin.as_ref(),
                 reservation.on_behalf_of_agent.as_deref(),
-                Default::default(),
+                rules,
                 usage,
             )
         }

@@ -283,12 +283,12 @@ pub(crate) enum ReservationClaim {
 }
 
 /// Why a reservation's authority no longer covers its call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AuthorityLoss {
     /// A row the reservation pinned changed, expired or is gone.
     Stale,
     /// A standing rule now forbids one of the call's targets.
-    TargetDenied,
+    TargetDenied(String),
     /// A standing denial now forbids this paired computer's call.
     FederatedDenied,
 }
@@ -1104,12 +1104,9 @@ impl PlexusStore {
                 } else { declaration.targets.as_ref().map(|targets| {
                     crate::targets::collect_targets(targets, &current.args_snapshot)
                 }).transpose().map_err(|_| rusqlite::Error::InvalidQuery)?.unwrap_or_default() };
-                let live = if let Some((sender, ..)) = email_rule {
+                let live = if let Some(sender) = &offer.email_sender {
                     super::email_rules::match_rules_and_denies_on(tx, &current.principal, &current.connection_id,
-                        &current.action, offer.holder.agent_id(), sender, &targets)?
-                } else if let Some(sender) = &offer.email_sender {
-                    super::email_rules::match_rules_on(tx, &current.principal, &current.connection_id,
-                        &current.action, offer.holder.agent_id(), sender, &targets)?
+                        &current.action, &offer.holder.as_rule_holder(), sender, &targets)?
                 } else {
                     match_target_rules_on_conn(tx, &current.principal, &current.connection_id,
                         &current.action, &offer.holder.as_rule_holder(), &targets)?
@@ -1651,8 +1648,8 @@ impl PlexusStore {
                 }
             }
             let matches = check.evaluate(conn, reservation)?;
-            if matches.first_deny().is_some() {
-                return judged(Some(AuthorityLoss::TargetDenied));
+            if let Some(deny) = matches.first_deny() {
+                return judged(Some(AuthorityLoss::TargetDenied(deny.rule_id.clone())));
             }
             covered = !check.requires_rule_allow || matches.covers_call();
         }
@@ -1726,8 +1723,8 @@ impl PlexusStore {
                 return Ok(ReservationClaim::Refused(AuthorityLoss::Stale));
             };
             if let Some(approval_request_id) = approval_request_id.as_deref() {
-                match loss {
-                    Some(AuthorityLoss::TargetDenied) => {
+                match &loss {
+                    Some(AuthorityLoss::TargetDenied(_)) => {
                         retire_target_denied_on_conn(
                             conn,
                             &reservation.principal,
