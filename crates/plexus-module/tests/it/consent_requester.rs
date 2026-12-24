@@ -718,7 +718,7 @@ async fn files_redacted_scoped_card_with_requester_ref_and_carrier_dedup_key() {
     assert_eq!(body["preview"]["text"], "note: [withheld]\ntext: hello");
     assert_eq!(
         body["options"][1],
-        json!({"id":"always_action", "label":"Always allow a Fonso (agent) to do this", "effect":"grant"})
+        json!({"id":"always_action", "label":"Always allow this Fonso to do this", "effect":"grant"})
     );
     assert_eq!(
         body["facts"][0]["value"],
@@ -1342,39 +1342,23 @@ async fn approval_card_previews_are_recorded_for_the_apps() {
     pin_filing(folder, "reviewed-connection.json", body);
 }
 
+/// The daemon's own catalog says that Approvals can't show a text for a while
+/// only, so the call ends here instead of handing over a text to store.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_plugin_write_files_an_ordinary_card_without_preview_capability() {
-    let f = Fixture::build(
-        false,
-        Some(Plugin {
-            declared_preview: true,
-            advertised_preview: false,
-        }),
-    )
-    .await;
-    assert!(matches!(
-        f.engine
-            .authorize(f.request("original", "hello\nsecond line")),
-        Err(Denial::ActionRequestCreated { .. })
-    ));
-    let mut body = f.ops(CONSENT_REQUEST)[0].clone();
-    assert!(body.get("transient_preview").is_none(), "{body}");
-    assert_eq!(body["requester_ref"], f.rows()[0].request_id);
-    assert!(body["expires_in_ms"].as_i64().is_some_and(|ttl| ttl > 0));
-    body["requester_ref"] = json!("req_fixture");
-    body["expires_in_ms"] = json!(60000);
-    assert_eq!(
-        format!("{}\n", serde_json::to_string_pretty(&body).unwrap()),
-        include_str!("../fixtures/plugin-ordinary-cards/local-consent-request.json")
-    );
-
+async fn a_plugin_write_is_refused_without_the_temporary_preview_capability() {
+    let f = Fixture::plugin(false).await;
     f.daemon.behavior(json!({"answer":"approve"}));
-    let sent = f.call("recall", "hello\nsecond line").unwrap();
-    assert_eq!(sent.transmission, TransmissionState::Sent);
-    assert_eq!(f.sent(), 1);
+    assert_eq!(
+        f.call("original", "hello\nsecond line").unwrap_err(),
+        Denial::ConsentUnavailable {
+            action: ACTION.into()
+        }
+    );
+    assert!(f.ops(CONSENT_REQUEST).is_empty());
+    assert_eq!(f.sent(), 0);
     let row = &f.rows()[0];
-    assert_eq!(row.status, "consumed");
-    assert_eq!(row.args_snapshot["text"], "hello\nsecond line");
+    assert_eq!(row.status, "cancelled");
+    assert!(row.args_snapshot.is_null(), "{row:?}");
 }
 
 /// Approvals' recorded requester replies, served byte for byte over the real

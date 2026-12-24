@@ -149,12 +149,11 @@ fn shown_mailbox(mailbox: &str, normalized: &str) -> String {
     }
 }
 
-pub(super) fn choices(transient: bool) -> Value {
-    let mut send = json!({"id":OPTION_APPROVE,"label":"Send","effect":"grant"});
-    if transient {
-        send["once"] = json!(true);
-    }
-    json!([send, {"id":OPTION_DENY,"label":"Don't send","effect":"decline"}])
+fn choices() -> Value {
+    json!([
+        {"id":OPTION_APPROVE,"label":"Send","effect":"grant","once":true},
+        {"id":OPTION_DENY,"label":"Don't send","effect":"decline"}
+    ])
 }
 
 /// The normalized address of a message that goes to exactly one recipient: one
@@ -183,12 +182,7 @@ pub(crate) fn always_option(address: &str) -> Option<Value> {
     )
 }
 
-pub(crate) fn apply(
-    body: &mut Value,
-    args: &Value,
-    transient: bool,
-    local: Option<(EmailScope<'_>, &str)>,
-) {
+pub(crate) fn apply(body: &mut Value, args: &Value, local: Option<(EmailScope<'_>, &str)>) {
     // Only a local card is worded here. A paired caller's card keeps its prompt,
     // which Approvals reads as an action phrase.
     if let Some((scope, service_label)) = local {
@@ -202,7 +196,7 @@ pub(crate) fn apply(
             "computer": scope.computer,
         });
     }
-    body["options"] = choices(transient);
+    body["options"] = choices();
     body["default"] = json!(OPTION_DENY);
     if args.get("includeSignature") == Some(&Value::Bool(false)) {
         body["facts"]

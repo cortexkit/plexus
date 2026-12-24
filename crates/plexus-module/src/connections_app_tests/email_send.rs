@@ -118,6 +118,10 @@ impl ElicitationRoute for Cards {
             .is_ok()
     }
 
+    fn supports_transient_preview(&self) -> bool {
+        self.transient
+    }
+
     fn supports_transient_preview_once(&self) -> bool {
         self.transient
     }
@@ -410,7 +414,7 @@ fn gmail_send_card_scope_requires_a_known_computer() {
         ));
         let filed = f.cards.filed.lock().unwrap();
         assert_eq!(filed.len(), 1);
-        assert_send_card(&filed[0], true);
+        assert_send_card(&filed[0]);
         if computer.is_some_and(|id| !id.trim().is_empty()) {
             assert_eq!(filed[0]["scope"], expected_send_scope());
         } else {
@@ -441,7 +445,7 @@ fn gmail_send_card_scope_survives_lost_preview_refiling() {
     }
 }
 
-fn assert_send_card(card: &Value, transient: bool) {
+fn assert_send_card(card: &Value) {
     let mut fixed = args();
     fixed["includeSignature"] = json!(false);
     assert_eq!(
@@ -449,21 +453,17 @@ fn assert_send_card(card: &Value, transient: bool) {
         plexus_core::jcs::jcs_sha256(&fixed).unwrap()
     );
     let text = "From: fixture@example.test\nTo: zoe@example.com\nCc: sam@example.com\nBcc: lee@example.com\nSubject: Status\n\nFirst line.\nSecond line.";
-    let mut approve = json!({"id":"approve","label":"Send","effect":"grant"});
-    if transient {
-        approve["once"] = json!(true);
-        assert_eq!(
-            card["transient_preview"],
-            json!({"label":"Email","text":text,"complete":true})
-        );
-        assert!(card.get("preview").is_none());
-    } else {
-        assert_eq!(card["preview"]["text"], text);
-        assert!(card.get("transient_preview").is_none());
-    }
+    assert_eq!(
+        card["transient_preview"],
+        json!({"label":"Email","text":text,"complete":true})
+    );
+    assert!(card.get("preview").is_none());
     assert_eq!(
         card["options"],
-        json!([approve, {"id":"deny","label":"Don't send","effect":"decline"}])
+        json!([
+            {"id":"approve","label":"Send","effect":"grant","once":true},
+            {"id":"deny","label":"Don't send","effect":"decline"}
+        ])
     );
     assert_eq!(card["default"], "deny");
     let signature = json!({"label":"Signature","value":"None added"});
@@ -507,6 +507,42 @@ fn assert_cingulate_contract(card: &Value, source: &str) {
                 .unwrap()
         );
     }
+}
+
+/// A mail must never be in what Approvals stores. Without the ability to show it
+/// for a while only, nobody can be asked, and nothing of the mail stays here.
+#[test]
+fn a_mail_is_refused_when_approvals_can_not_show_it_temporarily() {
+    let f = Fixture::new(false, "approve");
+    f.cards
+        .option_presence_reads
+        .store(usize::MAX, Ordering::Relaxed);
+    let deadline = || Instant::now() + Duration::from_secs(2);
+    // One recipient, so that the card could offer a lasting rule as well.
+    let mail = || json!({"to":[TO], "subject":"Status", "body":"Mail text to keep out."});
+    let refusal = f
+        .engine()
+        .invoke_held(request(ACTION, mail()), deadline())
+        .unwrap_err();
+    assert_eq!(refusal.reason_code(), "consent_unavailable");
+    let reply = crate::replies::denial_response(&refusal);
+    assert_eq!(reply["error"]["transmission"], "not_sent");
+    assert_eq!(f.count("action_requests"), 1);
+    assert_eq!(
+        f.count("action_requests WHERE status='cancelled' AND args_snapshot='null'"),
+        1
+    );
+
+    let refusal = f
+        .engine()
+        .invoke_held(always_allow::paired_request(mail()), deadline())
+        .unwrap_err();
+    assert_eq!(refusal.reason_code(), "consent_unavailable");
+
+    assert!(f.cards.filed.lock().unwrap().is_empty());
+    assert!(f.transport.requests().is_empty());
+    assert_eq!(f.count("reservations"), 0);
+    assert_eq!(f.count("email_rules"), 0);
 }
 
 #[test]
@@ -583,12 +619,12 @@ fn argument_guards_refuse_before_a_card_or_reservation_and_pin_signature_on_the_
     assert!(requests
         .iter()
         .all(|request| request.args["includeSignature"] == false));
-    assert_send_card(&f.cards.filed.lock().unwrap()[0], true);
+    assert_send_card(&f.cards.filed.lock().unwrap()[0]);
 }
 
 #[test]
-fn policy_allow_and_legacy_rules_do_not_skip_the_ordinary_send_card() {
-    let f = Fixture::new(false, "pending");
+fn policy_allow_and_legacy_rules_do_not_skip_the_send_card() {
+    let f = Fixture::new(true, "pending");
     f.allow_policy();
     for action in [ACTION, "*"] {
         f.store()
@@ -609,7 +645,7 @@ fn policy_allow_and_legacy_rules_do_not_skip_the_ordinary_send_card() {
         f.authorize(args()),
         Err(Denial::ActionRequestCreated { .. })
     ));
-    assert_send_card(&f.cards.filed.lock().unwrap()[0], false);
+    assert_send_card(&f.cards.filed.lock().unwrap()[0]);
     assert_eq!(f.count("reservations"), 0);
 }
 
@@ -621,7 +657,7 @@ fn email_policy_precedence_before_recording() {
         ("allow", Some("block"), false),
         ("block", Some("ask_first"), true),
     ] {
-        let f = Fixture::new(false, "pending");
+        let f = Fixture::new(true, "pending");
         for (selector, effect) in [("*", Some(wildcard)), (ACTION, named)] {
             if let Some(effect) = effect {
                 f.store()
@@ -642,7 +678,7 @@ fn email_policy_precedence_before_recording() {
                 matches!(denial, Denial::ActionRequestCreated { .. }),
                 "{denial:?}"
             );
-            assert_send_card(&f.cards.filed.lock().unwrap()[0], false);
+            assert_send_card(&f.cards.filed.lock().unwrap()[0]);
         } else {
             assert_eq!(denial.reason_code(), "policy_blocked", "{denial:?}");
             assert!(f.cards.filed.lock().unwrap().is_empty());
@@ -657,7 +693,7 @@ fn email_policy_precedence_before_recording() {
 fn a_changed_send_tool_loses_its_email_allow_rules() {
     use plexus_core::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
     use plexus_core::storage::catalog_plugins::{PluginGrantOutcome, PLUGIN_CARRIER};
-    let f = Fixture::new(false, "pending");
+    let f = Fixture::new(true, "pending");
     let db = rusqlite::Connection::open(f.scratch.path()).unwrap();
     db.execute_batch(
         "UPDATE app_manifests SET plugin_package='@cortexkit/plugin-gmail' WHERE key='gmail';
@@ -730,7 +766,7 @@ fn a_changed_send_tool_loses_its_email_allow_rules() {
         send(args()),
         Err(Denial::ActionRequestCreated { .. })
     ));
-    assert_send_card(&f.cards.filed.lock().unwrap()[0], false);
+    assert_send_card(&f.cards.filed.lock().unwrap()[0]);
     assert_eq!(
         f.store().email_rule_revoked(OWNER, &block.rule_id).unwrap(),
         Some(false)
@@ -779,7 +815,7 @@ fn generic_email_deny_and_allow_precedence() {
         (AGENT, RuleEffect::Allow, false, false),
         (AGENT, RuleEffect::Deny, true, true),
     ] {
-        let f = Fixture::new(false, "pending");
+        let f = Fixture::new(true, "pending");
         if email_allow {
             f.add(&Recipients::Anyone, RuleEffect::Allow);
         }
@@ -799,10 +835,10 @@ fn generic_email_deny_and_allow_precedence() {
                 matches!(denial, Denial::ActionRequestCreated { .. }),
                 "{denial:?}"
             );
-            assert_send_card(&f.cards.filed.lock().unwrap()[0], false);
+            assert_send_card(&f.cards.filed.lock().unwrap()[0]);
         }
     }
-    let f = Fixture::new(false, "pending");
+    let f = Fixture::new(true, "pending");
     f.add(&Recipients::Anyone, RuleEffect::Allow);
     generic_rule(
         &f,
@@ -1016,7 +1052,7 @@ async fn email_policy_allow_is_refused_before_confirmation() {
 
 #[test]
 fn legacy_request_approval_cannot_send_without_the_complete_card() {
-    let f = Fixture::new(false, "pending");
+    let f = Fixture::new(true, "pending");
     f.store()
         .insert_grant(&GrantInput {
             grant_id: "email-admin".into(),
@@ -1674,7 +1710,7 @@ async fn email_send_recordings() {
                 "{denial:?}"
             );
             let mut card = case.cards.filed.lock().unwrap()[0].clone();
-            assert_send_card(&card, true);
+            assert_send_card(&card);
             assert_eq!(card["scope"], expected_send_scope());
             card["expires_in_ms"] = json!(60_000);
             card["dedup_key"] = json!("req_mail_fixture");
@@ -1746,7 +1782,7 @@ async fn email_send_recordings() {
     let always_allow = always_allow::recording().await;
     let filed = f.cards.filed.lock().unwrap();
     for (name, card) in [("local", &filed[0]), ("paired", &filed[1])] {
-        assert_send_card(card, true);
+        assert_send_card(card);
         if name == "local" {
             assert_eq!(card["scope"], expected_send_scope());
         } else {

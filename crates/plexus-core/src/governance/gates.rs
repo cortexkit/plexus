@@ -1158,8 +1158,6 @@ where
                     risk: action.risk_shown(),
                     args: &request.args,
                     preview: &shown,
-                    // Bound for the larger filing, even if Approvals falls
-                    // back to a normal preview at filing time.
                     temporary_preview: email.is_some(),
                     reads_complete: true,
                     args_digest: &args_hash,
