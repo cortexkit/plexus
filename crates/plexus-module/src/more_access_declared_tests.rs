@@ -549,8 +549,12 @@ async fn slack_gets_the_same_card_with_its_own_name() {
     row["categories"] = json!(["connector", "slack-native"]);
     row["scopes"] = json!(["users:read"]);
     let mut rig = Rig::without_plugin(listing);
-    rig.approvals
-        .declare(&[HOSTED_CAPABILITY, NOTICES_CAPABILITY]);
+    rig.approvals.declare(&[
+        HOSTED_CAPABILITY,
+        ASKED_BY_CAPABILITY,
+        TARGET_ID,
+        NOTICES_CAPABILITY,
+    ]);
     rig.service.lock().unwrap().listed = set(&["send_message"]);
     let slack = Plugin {
         slug: "slack",

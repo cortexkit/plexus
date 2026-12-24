@@ -1,6 +1,9 @@
 {
   "method": "consent.request",
   "params": {
+    "asked_by": {
+      "agent_id": "agent-cedar"
+    },
     "dedup_key": "access:plugin-cortexkit__slack",
     "default": "not_now",
     "facts": [
@@ -47,6 +50,7 @@
       ]
     },
     "target": {
+      "id": "@cortexkit/plugin-slack",
       "kind": "service",
       "label": "Slack"
     },
