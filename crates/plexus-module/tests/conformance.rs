@@ -3202,12 +3202,19 @@ async fn registration_channel_admin_confirmation_reaches_daemon_and_fails_closed
     .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
+    // Which of the two the daemon finds depends on the account that runs the
+    // test: a build runner's account often has no password.
+    let reasons = [
+        "operator_prompt_setup_required",
+        subc_control::operator_prompt::ACCOUNT_WITHOUT_PASSWORD,
+    ];
     // The person reads what to do, without the codes of the refusal.
-    assert_eq!(
-        stderr.lines().last(),
-        Some(format!("{}.", subc_control::operator_prompt::SETUP_REQUIRED_REFUSAL).as_str()),
-        "{stderr}"
-    );
+    let last = stderr.lines().last().unwrap_or_default();
+    let reason = reasons.into_iter().find(|reason| {
+        let sentence = subc_control::operator_prompt::refusal_sentence(reason).unwrap();
+        last.eq_ignore_ascii_case(&format!("{sentence}."))
+    });
+    let reason = reason.unwrap_or_else(|| panic!("no finished sentence: {stderr}"));
     assert!(
         !stderr.contains("operator_confirmation_unavailable"),
         "{stderr}"
@@ -3221,7 +3228,7 @@ async fn registration_channel_admin_confirmation_reaches_daemon_and_fails_closed
             .lines()
             .any(|line| line.contains("operator_confirm_audit")
                 && line.contains("plexus")
-                && line.contains("operator_prompt_setup_required")),
+                && line.contains(reason)),
         "{trace}"
     );
     drop(trace);
