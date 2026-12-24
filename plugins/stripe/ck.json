@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-stripe",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "kind": "plugin",
   "title": "Stripe",
   "summary": "Look up and manage customers, payments, invoices and products in Stripe.",
@@ -29,7 +29,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "feb4cd2ac4ec66a77197f0e7f099d732ddc354286eb55d953bc7b571ed77fb63",
+      "sha256": "36f4359bf80c34a5d85a61410e792c1b2580672fd7e1ad442a2243f6f4d258e5",
       "bytes": 260
     },
     {
@@ -239,8 +239,8 @@
     },
     {
       "path": "skills/stripe-projects/SKILL.md",
-      "sha256": "f72d3b819614672f5cc68f75b56f64d8528989b84bb661bfe31ab0aa7a99d125",
-      "bytes": 6210
+      "sha256": "79ec8d4547f7ee20a5f47a5ba1a715632aa8fa29dfaae8591e84dd6660a2a457",
+      "bytes": 6176
     },
     {
       "path": "skills/stripe-projects/references/stripe-projects-cli.md",
@@ -249,7 +249,7 @@
     },
     {
       "path": "upstream.json",
-      "sha256": "1e96296867569bc32d7bacef17558c3314cb6b75a2ce1844c586272a94770844",
+      "sha256": "a8e5d27e3640fa0ea7ad1a65a689115f27cf42fdb5841e0e297723886ee96c73",
       "bytes": 630
     }
   ],

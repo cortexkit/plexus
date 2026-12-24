@@ -3,6 +3,6 @@
   "name": "stripe",
   "displayName": "Stripe",
   "description": "Look up and manage customers, payments, invoices and products in Stripe.",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "license": "MIT"
 }
