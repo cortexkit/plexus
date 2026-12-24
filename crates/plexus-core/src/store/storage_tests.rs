@@ -1957,7 +1957,7 @@ fn trigger_store(authority_kind: &str) -> PlexusStore {
             risk_ceiling: "write".to_string(),
             action_selectors: vec!["*".to_string()],
             authority_kind: authority_kind.to_string(),
-            expires_at: Some(now_ms() + 60_000),
+            expires_at: Some(now_ms() + 3_600_000),
         })
         .expect("grant");
     store
@@ -1982,7 +1982,7 @@ fn insert_grant_with_selectors_for_test(
                 .map(|selector| (*selector).to_string())
                 .collect(),
             authority_kind: authority_kind.to_string(),
-            expires_at: Some(now_ms() + 60_000),
+            expires_at: Some(now_ms() + 3_600_000),
         })
         .expect("insert grant directly");
 }
@@ -3079,7 +3079,7 @@ fn invoke_grant_does_not_authorize_subscription_but_poll_grant_does() {
             risk_ceiling: "read".to_string(),
             action_selectors: vec!["read_action".to_string()],
             authority_kind: crate::governance::AUTHORITY_POLL.to_string(),
-            expires_at: Some(now_ms() + 60_000),
+            expires_at: Some(now_ms() + 3_600_000),
         })
         .expect("poll grant");
     assert!(store
@@ -5064,7 +5064,7 @@ fn consume_grant(store: &PlexusStore, grant_id: &str, selectors: &[&str]) {
             risk_ceiling: "read".to_string(),
             action_selectors: selectors.iter().map(|s| s.to_string()).collect(),
             authority_kind: crate::governance::AUTHORITY_EVENTS_CONSUME.to_string(),
-            expires_at: Some(now_ms() + 60_000),
+            expires_at: Some(now_ms() + 3_600_000),
         })
         .expect("mint consume grant");
 }
@@ -6162,7 +6162,7 @@ fn prune_failure_after_commit_does_not_fail_the_poll_cycle() {
             risk_ceiling: "write".to_string(),
             action_selectors: vec!["*".to_string()],
             authority_kind: crate::governance::AUTHORITY_POLL.to_string(),
-            expires_at: Some(now_ms() + 60_000),
+            expires_at: Some(now_ms() + 3_600_000),
         })
         .expect("poll grant");
     let subscription = store
@@ -6451,7 +6451,7 @@ fn probe_registration_refuses_an_action_outside_the_grant() {
                 risk_ceiling: "read".to_string(),
                 action_selectors: vec!["read_action".to_string()],
                 authority_kind: crate::governance::AUTHORITY_POLL.to_string(),
-                expires_at: Some(now_ms() + 60_000),
+                expires_at: Some(now_ms() + 3_600_000),
             })
             .expect("narrow grant");
         store

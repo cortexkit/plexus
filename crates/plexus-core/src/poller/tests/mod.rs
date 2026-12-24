@@ -1023,7 +1023,7 @@ fn poll_store_with_shape(poll_shape: Value) -> (Arc<PlexusStore>, StubCredential
             risk_ceiling: "write".to_string(),
             action_selectors: vec!["*".to_string()],
             authority_kind: crate::governance::AUTHORITY_POLL.to_string(),
-            expires_at: Some(now_ms() + 60_000),
+            expires_at: Some(now_ms() + 3_600_000),
         })
         .expect("poll grant");
     let credentials = StubCredentialSource::default();
@@ -1578,7 +1578,7 @@ fn ordered_poll_engine(
             risk_ceiling: "write".to_string(),
             action_selectors: vec!["*".to_string()],
             authority_kind: crate::governance::AUTHORITY_POLL.to_string(),
-            expires_at: Some(now_ms() + 60_000),
+            expires_at: Some(now_ms() + 3_600_000),
         })
         .expect("poll grant");
     let credentials = StubCredentialSource::default();
