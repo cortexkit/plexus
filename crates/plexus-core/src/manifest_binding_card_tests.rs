@@ -156,6 +156,49 @@ fn get_and_await_decode_allowed_declined_and_expired_samples() {
     }
 }
 
+/// Someone who answers on this computer leaves no device and no signed answer in
+/// the record. Without a phone that is the only way to answer at all.
+#[test]
+fn an_answer_in_the_desktop_app_on_this_computer_counts() {
+    for (name, state) in [
+        ("allow", CardState::Approved),
+        ("decline", CardState::Declined),
+    ] {
+        let sample = vector(&format!(
+            "../desktop-answers-requester-v1/manifest-binding-{name}"
+        ));
+        let statement = sample["filing"]["request"]["params"]["manifest_binding"]
+            ["statement_b64url"]
+            .as_str()
+            .unwrap();
+        for read in ["requester_get", "requester_await"] {
+            let record = &sample[read]["reply"]["result"];
+            let reply = |record: Value| {
+                let route = Arc::new(Route::default());
+                route.replies.lock().unwrap().push_back(record);
+                ConsentCards::new(route).manifest_binding_card(CardRequest::Get {
+                    card_id: "el_1",
+                    statement_b64url: statement,
+                })
+            };
+            assert_eq!(reply(record.clone()), Ok(CardReply::State(state)));
+            // Any other device must bring the signed answer.
+            for (member, value) in [
+                ("answered_surface", Value::Null),
+                ("answered_device", json!("0123456789abcdef0123456789abcdef")),
+            ] {
+                let mut other = record.clone();
+                other[member] = value;
+                assert_eq!(
+                    reply(other),
+                    Err("manifest_binding_card_reply_invalid".into()),
+                    "{name}, {read}, {member}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn unscoped_withdraw_accepts_repeat_and_already_settled_cards() {
     let route = Arc::new(Route::default());

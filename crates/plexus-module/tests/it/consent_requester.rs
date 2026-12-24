@@ -1052,6 +1052,7 @@ fn all_vendored_cingulate_bytes_match_the_pinned_checksums() {
         "consent-requester-v2",
         "consent-late-answer-v1",
         "transient-preview-v1",
+        "desktop-answers-requester-v1",
     ] {
         let root = fixtures().join(directory);
         for row in fs::read_to_string(root.join("SHA256SUMS")).unwrap().lines() {

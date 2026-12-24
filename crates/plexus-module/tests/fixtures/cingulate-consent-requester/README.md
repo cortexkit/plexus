@@ -48,3 +48,9 @@ contract it samples is the "Temporary previews (next)" sections of that
 commit's `consent-requester-v2.md`, which is not copied here, so
 `contracts/consent-requester-v2.md` above still predates it.
 `all_vendored_cingulate_bytes_match_the_pinned_checksums` checks these files too.
+
+`vectors/desktop-answers-requester-v1/` is copied verbatim from Cingulate before
+its tag `desktop-answers-requester-v1`. Its `SHA256SUMS` hashes to
+`b2f6aefa318462631f0bc57275657748f82b8d3bbb4d122e46dccb30447e5345`.
+It shows what a requester reads after someone answers in the desktop app on the
+same computer; Plexus reads the two `manifest-binding` files.

@@ -512,6 +512,21 @@ fn manifest_binding_answer(
         {
             Ok(CardState::Withdrawn)
         }
+        // The desktop app on this computer brings its answer to the vault itself
+        // and tells Approvals only the choice, so there is no signed answer here.
+        // An approval grants nothing by itself: the vault says when the binding
+        // is active.
+        Some("answered")
+            if record["answered_surface"] == "operator_app"
+                && record.get("answered_device").is_none()
+                && record.get("manifest_binding_answer").is_none() =>
+        {
+            match record["answered_choice_id"].as_str() {
+                Some("allow") => Ok(CardState::Approved),
+                Some("decline") => Ok(CardState::Declined),
+                _ => Err(invalid()),
+            }
+        }
         Some("answered") => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]
