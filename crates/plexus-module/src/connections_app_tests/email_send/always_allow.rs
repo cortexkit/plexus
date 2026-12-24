@@ -118,6 +118,7 @@ fn a_card_with_one_recipient_offers_the_always_option_between_send_and_dont_send
         ])
     );
     assert!(card.get("require_presence").is_none());
+    assert_eq!(card["everyday"], true);
     // Nothing else on the card changes.
     let plain = filed_card(&Fixture::new(true, "pending"), args());
     card["options"] = plain["options"].clone();

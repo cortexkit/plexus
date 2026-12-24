@@ -24,6 +24,7 @@ struct Requester {
     reads: AtomicUsize,
     fail: Mutex<Option<String>>,
     supports_presence: std::sync::atomic::AtomicBool,
+    supports_everyday: std::sync::atomic::AtomicBool,
     supports_transient_preview: std::sync::atomic::AtomicBool,
     /// Every `consent.request` body exactly as it was sent.
     filed: Mutex<Vec<Value>>,
@@ -41,6 +42,12 @@ impl Requester {
 }
 
 impl ElicitationRoute for Requester {
+    fn module_provides(&self, module: &str, capability: &str) -> bool {
+        module == "cingulate"
+            && capability == "card-check-setting/v1"
+            && self.supports_everyday.load(Ordering::SeqCst)
+    }
+
     fn supports_card_presence(&self) -> bool {
         self.supports_presence.load(Ordering::SeqCst)
     }
@@ -264,31 +271,30 @@ fn safety_remote_read_claim_rechecks_denial_and_live_setting() {
 }
 
 #[test]
-fn safety_card_check_matches_presence_vector_only_for_capable_cingulate() {
+fn federated_card_uses_the_check_supported_by_approvals() {
     let vector: Value = serde_json::from_str(include_str!(
         "../tests/fixtures/cingulate-consent-card-picks-v1/cases.json"
     ))
     .unwrap();
     let params = &vector["request"]["params"];
     assert_eq!(params["require_presence"], true);
-    for (enabled, supported) in [(false, true), (true, false), (true, true)] {
+    for (everyday, supported, expected_everyday, expected_presence) in [
+        (false, true, None, Some(&params["require_presence"])),
+        (false, false, None, None),
+        (true, true, Some(&Value::Bool(true)), None),
+    ] {
         let (engine, _, requester, _) = setup();
+        requester
+            .supports_everyday
+            .store(everyday, Ordering::SeqCst);
         requester
             .supports_presence
             .store(supported, Ordering::SeqCst);
-        engine
-            .safety_settings()
-            .apply(crate::safety_settings::SafetyChoices {
-                require_card_presence: enabled,
-                ..Default::default()
-            });
         pending(&engine, req(None));
         let cards = requester.cards.lock().unwrap();
         assert_eq!(cards[0]["kind"], params["kind"]);
-        assert_eq!(
-            cards[0].get("require_presence"),
-            (enabled && supported).then(|| &params["require_presence"])
-        );
+        assert_eq!(cards[0].get("everyday"), expected_everyday);
+        assert_eq!(cards[0].get("require_presence"), expected_presence);
     }
 }
 

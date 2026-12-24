@@ -14,13 +14,12 @@ const CATALOG_DIR_ENV: &str = "PLEXUS_CATALOG_DIR";
 pub(super) const AUDIT_RETENTION_DAYS_ENV: &str = "PLEXUS_AUDIT_RETENTION_DAYS";
 const MIN_RETENTION_DAYS: i64 = AUDIT_DELETE_FLOOR_DAYS + 1;
 const MAX_RETENTION_DAYS: i64 = i64::MAX / AUDIT_MILLIS_PER_DAY;
-const FIELDS: [(&str, ApplyKind); 6] = [
+const FIELDS: [(&str, ApplyKind); 5] = [
     ("/audit_retention_days", ApplyKind::Live),
     ("/catalog_dir", ApplyKind::ModuleRestart),
     ("/confirm/repeat_choices", ApplyKind::Live),
     ("/approvals/ask_first_writes", ApplyKind::Live),
     ("/approvals/remote_reads", ApplyKind::Live),
-    ("/approvals/card_check", ApplyKind::Live),
 ];
 
 fn settings_schema() -> Value {
@@ -97,16 +96,16 @@ fn settings_schema() -> Value {
                         "x-ck-bound": "raise_only",
                         "x-ck-ordering": ["allow", "ask"]
                     },
+                    // The daemon validates saved files before Plexus can read them.
+                    // Keep the retired key valid without showing or using it.
                     "card_check": {
                         "type": "string",
-                        "title": "Verify it's you for approvals",
-                        "description": "Choose whether approval cards also ask you to verify it's you when supported.",
+                        "description": "Retired setting kept for older settings files.",
                         "enum": ["tap", "tap_and_id"],
                         "default": "tap",
                         "x-ck-apply": "live",
                         "x-ck-layers": ["user"],
-                        "x-ck-bound": "raise_only",
-                        "x-ck-ordering": ["tap", "tap_and_id"]
+                        "x-ck-hidden": true
                     }
                 }
             }
@@ -328,10 +327,6 @@ fn apply_effective(effective: &Value, data_dir: Option<&Path>) -> Result<BootSet
                 .pointer("/approvals/remote_reads")
                 .and_then(Value::as_str)
                 == Some("allow"),
-            require_card_presence: effective
-                .pointer("/approvals/card_check")
-                .and_then(Value::as_str)
-                == Some("tap_and_id"),
         },
     })
 }

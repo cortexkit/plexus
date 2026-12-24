@@ -28,6 +28,13 @@ Plexus never takes a command to run. A local program must already be in the sett
 
 **A card is for one call.** While a card is open, or approved and not yet used, the same call from the same session joins it. Afterwards a write is refused `approval_consumed`, so it can't run twice by accident. A tool labelled `read` starts a new call instead, because running it twice does no harm; only a declined card, or a repeat under the same `call_key`, still refuses it.
 
+**Approvals owns the device-check setting.** Plexus reads the running Approvals
+module's capabilities when it files a local or paired consent card. It sends
+`everyday: true` with `card-check-setting/v1`, or `require_presence: true` with
+only `consent-card-picks/v1`. Sign-in cards send neither. An everyday approval
+can be answered without a presence check; saving a standing email rule still
+requires verified presence on that option.
+
 A write whose outcome is unknown and whose action declares a read-back class is queued for reconciliation. It is resolved by a governed read under the acting caller's current grants and never re-sent.
 
 There is no production decision-plane implementation wired into the daemon. S3/S4 actions are refused, not silently downgraded to ordinary approvals. The read-back machinery exists, but no shipped manifest currently declares a reconciliation class: vendor-specific read arguments and response matching still need review.

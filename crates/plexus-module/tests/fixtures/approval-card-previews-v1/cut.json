@@ -2,6 +2,7 @@
   "args_digest": "sha256:231ded583457f0dcc57bf462bbc5fc567845de151e43c401e00f70e3ba488e3c",
   "dedup_key": "reserved:broca:cut.json",
   "default": "deny",
+  "everyday": true,
   "expires_in_ms": 60000,
   "facts": [
     {

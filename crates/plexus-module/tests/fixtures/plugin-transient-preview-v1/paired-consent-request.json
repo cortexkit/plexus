@@ -2,6 +2,7 @@
   "args_digest": "sha256:7c4b26e8a99785eaa51ee6af02c11cc91482f2eac02a3d03724d2d1312ad4f0d",
   "dedup_key": "sha256:f5c8a707fbd034e775da393be9f5cc12fa51d6b0dfe01fedce20b6a4abe4f94f",
   "default": "deny_once",
+  "everyday": true,
   "expires_in_ms": 300000,
   "facts": [
     {

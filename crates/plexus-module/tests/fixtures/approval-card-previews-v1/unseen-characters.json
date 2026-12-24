@@ -2,6 +2,7 @@
   "args_digest": "sha256:73f33ee8db791bc3b2f736ec6ebb5f73df86e969620e9d3612adf5d51ad5b302",
   "dedup_key": "reserved:broca:unseen-characters.json",
   "default": "deny",
+  "everyday": true,
   "expires_in_ms": 60000,
   "facts": [
     {

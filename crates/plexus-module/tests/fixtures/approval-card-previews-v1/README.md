@@ -3,7 +3,9 @@
 The `consent.request` params Service Connections (Plexus) sends to Approvals
 (Cingulate) for calls whose arguments are hard to show. Recorded by Plexus's own
 test over a real in-process daemon, with an Approvals stand-in that declares
-`transient-preview/v1` and `transient-preview-once/v1`. `requester_ref` and
+`card-check-setting/v1` for every card and `transient-preview/v1` and
+`transient-preview-once/v1` for the server-listed tool. The filings carry
+`everyday: true`. `requester_ref` and
 `expires_in_ms`, the only members that vary between runs, are replaced with
 `req_fixture` and `60000`.
 

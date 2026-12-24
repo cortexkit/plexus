@@ -89,6 +89,8 @@ If a repository is missing, run `ck health plexus` in a terminal. It names the c
 
 In the Alfonso app, open Settings and choose Service Connections.
 
+Whether you also verify it's you on an approval card is one setting for all of CortexKit: "Verify it's you for approvals" under Approvals. "Always allow emails to …" asks for it in any case.
+
 ### `/audit_retention_days`
 
 How many days of audit history Service Connections keeps. Default: 30.
@@ -112,10 +114,6 @@ Whether Fonsos on this computer ask you before an action that changes something 
 ### `/approvals/remote_reads`
 
 Whether Fonsos on your paired computers ask you before they read or search through this computer's services. Default: `ask`. With `allow` they do so without a card. What you removed or refused stays that way.
-
-### `/approvals/card_check`
-
-How you allow something on an approval card. With `tap` (the default) one press is enough. With `tap_and_id` you also verify it's you, if the app you answer in supports it.
 
 ## Troubleshooting
 

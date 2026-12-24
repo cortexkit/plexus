@@ -17,6 +17,7 @@ use crate::storage::{ActionRequestRecord, PlexusStore};
 pub const CONTROL_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub const CONSENT_REQUEST: &str = "consent.request";
+const EVERYDAY_CARD_CAPABILITY: &str = "card-check-setting/v1";
 pub const CONSENT_GET: &str = "consent.get";
 pub const CONSENT_AWAIT: &str = "consent.await";
 pub const CONSENT_DETACH: &str = "consent.detach";
@@ -542,7 +543,6 @@ impl ConsentCards {
         scope: &CallScope,
         parked: &ParkedApproval<'_>,
         offer: &crate::storage::target_rules::RuleOffer,
-        require_presence: bool,
     ) -> Result<String, ElicitationCallError> {
         let labels = self
             .fleet_labels
@@ -555,7 +555,7 @@ impl ConsentCards {
                 message: "the card body names a secret-looking field".into(),
             });
         }
-        self.add_card_presence(&mut body, require_presence);
+        self.add_card_check(&mut body);
         let reply = self
             .route
             .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
@@ -610,12 +610,11 @@ impl ConsentCards {
         &self,
         scope: &CallScope,
         mut body: Value,
-        require_presence: bool,
     ) -> Result<String, ElicitationCallError> {
         if contains_secret_input(&body) {
             return Err(ElicitationCallError::Transport);
         }
-        self.add_card_presence(&mut body, require_presence);
+        self.add_card_check(&mut body);
         let reply = self
             .route
             .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
@@ -626,11 +625,17 @@ impl ConsentCards {
             .ok_or(ElicitationCallError::Transport)
     }
 
-    fn add_card_presence(&self, body: &mut Value, require_presence: bool) {
-        if !require_presence || body["kind"] != "consent" {
+    fn add_card_check(&self, body: &mut Value) {
+        if body["kind"] != "consent" || body.get("sign_in").is_some() {
             return;
         }
-        if self.route.supports_card_presence() {
+        if self
+            .route
+            .module_provides("cingulate", EVERYDAY_CARD_CAPABILITY)
+        {
+            body["everyday"] = Value::Bool(true);
+        } else if self.route.supports_card_presence() {
+            // Older Approvals can't read the person's choice, so require a check.
             body["require_presence"] = Value::Bool(true);
         } else {
             static WARN_ONCE: std::sync::Once = std::sync::Once::new();
