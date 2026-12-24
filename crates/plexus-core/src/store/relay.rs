@@ -2339,7 +2339,9 @@ mod tests {
         let mut rerun_job = job.clone();
         rerun_job["id"] = json!(114349743681_i64);
         rerun_job["run_attempt"] = json!(2);
+        // GitHub skipped the captured one, and a skipped job is never announced.
         let mut fork_job = capture("poll_ci_job");
+        fork_job["conclusion"] = json!("failure");
         fork_job.as_object_mut().unwrap().remove("run");
         let mut uncached_job = job.clone();
         uncached_job["id"] = json!(114349743682_i64);
