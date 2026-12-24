@@ -755,3 +755,80 @@ fn a_key_stored_anew_sets_up_what_is_missing() {
     apply(&store, &key("second", 2));
     assert_eq!(status(&store, PRS).as_deref(), Some("revoked"));
 }
+
+/// One project whose folder is listed, as `root` describes it.
+struct Folder {
+    root: Value,
+}
+
+impl RepositoryRegistry for Folder {
+    fn resolve_remote(&self, _: &str, _: &str) -> RemoteResolution {
+        RemoteResolution::None
+    }
+    fn enumerate(&self) -> Option<EnumerateReply> {
+        let mut root = json!({"root":"/test","identity":"bound","remotes":[],
+            "approval":{"state":"unapproved"}});
+        for (name, value) in self.root.as_object().unwrap() {
+            root[name] = value.clone();
+        }
+        let reply = json!({"projects":[{"projectId":"project","name":"test","roots":["/test"],
+            "implicit":false,"refKind":"local","rootRecords":[root]}],
+            "workspaces":[],"generation":0,"incarnation":"t"});
+        Some(serde_json::from_value(reply).unwrap())
+    }
+}
+
+/// The folder is on a disk that is off when the hourly pass runs. Agents and
+/// Projects finds no repository in it, but still lists it.
+#[test]
+fn a_folder_that_cant_be_read_ends_and_relabels_nothing() {
+    let db = Scratch::database("github-key-disk-off");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    let watches = || store.list_subscriptions(OWNER, None, None).unwrap();
+    let before = watches();
+    for root in [
+        json!({"identity":"unverifiable"}),
+        json!({"remotesError":"timeout"}),
+    ] {
+        reconcile(&store, &Folder { root: root.clone() }, now_ms()).unwrap();
+        assert_eq!(watches(), before, "{root}");
+    }
+    // A folder that was read and has no such `origin` ends them.
+    let read = Folder { root: json!({}) };
+    reconcile(&store, &read, now_ms()).unwrap();
+    assert!(watches().iter().all(|watch| watch.status == "retired"));
+}
+
+/// Neither of two projects with a folder of the same repository gets its
+/// notices. The person has to hear about that.
+#[test]
+fn a_repository_of_two_projects_is_named() {
+    struct Both;
+    impl RepositoryRegistry for Both {
+        fn resolve_remote(&self, _: &str, _: &str) -> RemoteResolution {
+            RemoteResolution::Ambiguous
+        }
+        fn enumerate(&self) -> Option<EnumerateReply> {
+            let project = |id: &str| {
+                json!({"projectId":id,"name":id,"roots":[format!("/{id}")],"implicit":false,
+                    "refKind":"local","rootRecords":[{"root":format!("/{id}"),"identity":"bound",
+                    "approval":{"state":"unapproved"},
+                    "remotes":[{"name":"origin","owner":"Owner","repo":"repo","owned":true}]}]})
+            };
+            let reply = json!({"projects":[project("one"),project("two")],"workspaces":[],
+                "generation":0,"incarnation":"t"});
+            Some(serde_json::from_value(reply).unwrap())
+        }
+    }
+    let db = Scratch::database("github-key-contested");
+    let store = set_up(&db);
+    let resume = crate::repository_ownership::OwnershipResume::default();
+    let run = |registry: &dyn RepositoryRegistry| {
+        crate::repository_ownership::run_and_report(&store, registry, now_ms(), &resume);
+        store.contested_repositories()
+    };
+    assert_eq!(run(&Both), ["owner/repo"]);
+    assert!(watches(&store).is_empty());
+    assert!(run(&owned("owner", "repo")).is_empty());
+}

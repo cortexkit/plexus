@@ -709,14 +709,14 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
                 for (key, value) in cached {
                     metrics[key] = value.clone();
                 }
-                for note in crate::watching_health::notes(&Value::Object(cached.clone())) {
-                    match detail {
-                        Some(detail) => {
-                            detail.push_str("; ");
-                            detail.push_str(&note);
-                        }
-                        None => *detail = Some(note),
+            }
+            for note in crate::watching_health::notes(metrics) {
+                match detail {
+                    Some(detail) => {
+                        detail.push_str("; ");
+                        detail.push_str(&note);
                     }
+                    None => *detail = Some(note),
                 }
             }
             metrics["lastPublishError"] = json!(state.health.last_publish_error());

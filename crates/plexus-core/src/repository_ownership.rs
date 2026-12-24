@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use cortexkit_project_identity::{
-    EnumerateParams, EnumerateReply, Outcome, Request, ResolveRemoteParams, ResolveRemoteReply,
-    ResolveRemoteStatus,
+    EnumerateParams, EnumerateReply, Outcome, Project, Request, ResolveRemoteParams,
+    ResolveRemoteReply, ResolveRemoteStatus, RootIdentity,
 };
 use cortexkit_store::StoreError;
 #[cfg(test)]
@@ -122,6 +122,9 @@ pub struct OwnershipReport {
     pub deferred_hand: Vec<String>,
     pub unbound_owned_remotes: Vec<String>,
     pub ci_connection_absent: bool,
+    /// Repositories that more than one project claims. None of them gets the
+    /// notices.
+    pub contested: Vec<String>,
 }
 
 /// Records when the last reconciliation started, so the once-a-second scheduler
@@ -244,11 +247,10 @@ fn reconcile_with_budget(
             // only for the folders on this one. A label naming a project
             // without a folder here was set on another computer, so it
             // stays.
-            let unowned = matches!(
-                resolution,
-                RemoteResolution::None | RemoteResolution::Ambiguous
-            ) && watch.source.as_deref() == Some("entorhinal");
-            let folder = if unowned {
+            let moved = watch.source.as_deref() == Some("entorhinal")
+                && !matches!(&resolution, RemoteResolution::Found(project)
+                    if Some(project.as_str()) == watch.project_id.as_deref());
+            let folder = if moved {
                 enumerated
                     .get_or_insert_with(|| registry.enumerate())
                     .as_ref()
@@ -257,10 +259,20 @@ fn reconcile_with_budget(
             } else {
                 None
             };
+            // A folder on a disk that is off looks like one with another
+            // `origin`. It says nothing about the watches of its project.
+            if folder == Some(ProjectFolder::Unread) {
+                continue;
+            }
+            let unowned = matches!(
+                resolution,
+                RemoteResolution::None | RemoteResolution::Ambiguous
+            );
             // Without a project, nothing is left that a watch made for the
             // person's key rests on. Such a watch was made on this computer,
             // so a project that is gone from the list altogether counts too.
-            if matches!(folder, Some(ProjectFolder::Here | ProjectFolder::Unlisted))
+            if unowned
+                && matches!(folder, Some(ProjectFolder::Here | ProjectFolder::Unlisted))
                 && store.end_key_made_watch(watch)?
             {
                 report.changed += 1;
@@ -316,6 +328,7 @@ fn reconcile_with_budget(
                     // watches. Confirm sole ownership with resolve_remote before
                     // creating anything from the enumeration snapshot.
                     if projects.len() != 1 {
+                        report.contested.push(format!("{owner}/{repo}"));
                         continue;
                     }
                     let resolution = resolved
@@ -402,6 +415,8 @@ fn reconcile_with_budget(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProjectFolder {
     Here,
+    /// It is on this computer, but couldn't be read now.
+    Unread,
     Elsewhere,
     Unlisted,
 }
@@ -412,10 +427,22 @@ fn project_folder(reply: &EnumerateReply, project: &str) -> ProjectFolder {
         .iter()
         .find(|listed| listed.project_id == project)
     {
+        Some(listed) if unread(listed) => ProjectFolder::Unread,
         Some(listed) if !listed.roots.is_empty() => ProjectFolder::Here,
         Some(_) => ProjectFolder::Elsewhere,
         None => ProjectFolder::Unlisted,
     }
+}
+
+/// Whether the registry couldn't look into one of the project's folders here,
+/// for example because its disk is off. Such a folder is still listed. A missing
+/// one has no remotes and no error; only its identity says that it is missing.
+fn unread(project: &Project) -> bool {
+    project
+        .root_records
+        .iter()
+        .flatten()
+        .any(|root| root.remotes_error.is_some() || root.identity == RootIdentity::Unverifiable)
 }
 
 fn owned_repositories(
@@ -465,10 +492,7 @@ pub fn repositories_of(
         .projects
         .iter()
         .filter(|project| projects.contains(&project.project_id))
-        .any(|project| match &project.root_records {
-            Some(roots) => roots.iter().any(|root| root.remotes_error.is_some()),
-            None => true,
-        });
+        .any(|project| project.root_records.is_none() || unread(project));
     if unread {
         return None;
     }
@@ -496,6 +520,9 @@ pub fn run_and_report(
     match reconcile_from(store, registry, now_ms, resume_after.as_ref()) {
         Ok(report) => {
             *resume_after = report.stopped_at.clone();
+            if !report.unanswered {
+                store.note_contested_repositories(report.contested);
+            }
             tracing::info!(
                 target: "scheduler",
                 changed_count = report.changed,

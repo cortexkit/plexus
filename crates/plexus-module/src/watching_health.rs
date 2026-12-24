@@ -1,5 +1,5 @@
-//! What a person should know about watching GitHub although the service works:
-//! a sentence each, shown beside the health status without changing it.
+//! What a person should know about GitHub although the service works: a sentence
+//! each, shown beside the health status without changing it.
 //!
 //! None of these make the service degraded. The daemon doesn't let a degraded
 //! computer take the GitHub watching role, so one repository with a problem
@@ -13,6 +13,7 @@ const NAMED: usize = 5;
 
 /// Read what the sentences are made from into the cached health metrics.
 pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
+    metrics["contestedRepositories"] = json!(store.contested_repositories());
     let mut put = |name: &str, value: Result<Value, String>| match value {
         Ok(value) => metrics[name] = value,
         Err(error) => {
@@ -59,7 +60,7 @@ pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
     );
 }
 
-/// The sentences for what [`read`] found.
+/// The sentences for what [`read`] found, and for the Fonsos' GitHub bots.
 pub(crate) fn notes(metrics: &Value) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some(names) = names(&metrics["unreadableRepositories"]) {
@@ -74,8 +75,21 @@ pub(crate) fn notes(metrics: &Value) -> Vec<String> {
              it again"
         ));
     }
+    if let Some(names) = names(&metrics["contestedRepositories"]) {
+        notes.push(format!(
+            "more than one project has a folder of {names}, so no Fonso hears about it; keep the \
+             folder in one project"
+        ));
+    }
     notes.extend(failing_watches(&metrics["failingWatches"]));
     notes.extend(held_tools(&metrics["heldTools"]));
+    let bots = metrics["agentPolicy"]["notes"].as_array();
+    notes.extend(
+        bots.into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    );
     notes
 }
 
@@ -191,6 +205,19 @@ mod tests {
         assert_eq!(
             notes(&json!({"unreadableRepositories":["a/1","a/2","a/3","a/4","a/5","a/6","a/7"]})),
             ["the GitHub key can't read a/1, a/2, a/3, a/4, a/5 and 2 more, so nothing there is watched"]
+        );
+    }
+
+    #[test]
+    fn contested_repositories_and_the_bots_own_sentences_are_shown() {
+        assert_eq!(
+            notes(&json!({"contestedRepositories":["owner/repo"],
+                "agentPolicy":{"notes":["a sentence about a bot"]}})),
+            [
+                "more than one project has a folder of owner/repo, so no Fonso hears about it; \
+                 keep the folder in one project",
+                "a sentence about a bot",
+            ]
         );
     }
 

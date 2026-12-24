@@ -121,6 +121,24 @@ impl PlexusStore {
         })
     }
 
+    /// What the last complete ownership pass found, for health.
+    pub(crate) fn note_contested_repositories(&self, repositories: Vec<String>) {
+        *self
+            .inner
+            .contested_repositories
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = repositories;
+    }
+
+    /// Repositories that could be watched, but that more than one project claims.
+    pub fn contested_repositories(&self) -> Vec<String> {
+        self.inner
+            .contested_repositories
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
     /// Why `owner/repo` may be watched on any of `connections` without anyone
     /// asking for it, or `None` when it may not.
     pub(crate) fn automatic_watch_consent(

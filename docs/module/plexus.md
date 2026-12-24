@@ -36,7 +36,7 @@ Most of it works without any steps once it is installed.
 
 Good to know:
 
-- **Which repositories:** a project's repository is the one that `origin` in its folder points to. A Fonso hears only about the repositories of its own projects, and only if your key can read them.
+- **Which repositories:** a project's repository is the one that `origin` in its folder points to. A Fonso hears only about the repositories of its own projects, and only if your key can read them. If two projects have a folder of the same repository, neither hears about it; `ck health plexus` names it.
 - **How fast:** Service Connections asks GitHub every few minutes, and for new releases every half hour.
 - **Not recognized yet:** a repository whose `origin` contains a name, such as `https://name@github.com/owner/repo.git`, or uses an SSH name from your `~/.ssh/config`. Change it to `https://github.com/owner/repo.git` or `git@github.com:owner/repo.git` with `git remote set-url origin …`.
 - **One key** covers one person or one organization.
