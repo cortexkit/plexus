@@ -3757,8 +3757,7 @@ fn actor_governed_refusal(code: &str) -> EnrichmentFailure {
 /// from a malformed response; neither is an authoritative actor set.
 fn actor_response_failure(method: &str, response: &Value) -> EnrichmentFailure {
     let saturated = match method {
-        "get_comments" => response
-            .as_array()
+        "get_comments" => conversation_comments(response)
             .is_some_and(|comments| comments.len() >= ACTOR_COMMENT_PAGE_SIZE),
         "get_review_comments" => {
             response
@@ -3861,11 +3860,19 @@ fn actor_item_coordinates<'a>(
     Some((owner, repo, number))
 }
 
+/// The comments in a reply to `get_comments`. GitHub's server gives them as a bare array
+/// for a pull request, and as `{method, comments}` for an issue once a client speaks the
+/// protocol version with typed replies; before that, an issue's were a bare array, too.
+fn conversation_comments(response: &Value) -> Option<&Vec<Value>> {
+    response
+        .as_array()
+        .or_else(|| response.get("comments")?.as_array())
+}
+
 /// Reuse the already-read conversation comments, without another vendor call.
 /// Same-second ambiguity cannot identify a comment in the observation window.
 fn newest_window_comment(response: &Value, previous: Option<i64>) -> Option<Value> {
-    response
-        .as_array()?
+    conversation_comments(response)?
         .iter()
         .filter_map(|comment| {
             let created = comment
@@ -3891,8 +3898,8 @@ fn comment_actor_logins(
     response: &Value,
     previous_observed_at_ms: Option<i64>,
 ) -> Result<BTreeSet<String>, ExtractionMiss> {
-    let comments = response.as_array().ok_or(ExtractionMiss::Unrecognized)?;
-    // A full bare page carries no `hasNextPage` bit, so it cannot prove this is
+    let comments = conversation_comments(response).ok_or(ExtractionMiss::Unrecognized)?;
+    // A full page carries no `hasNextPage` bit, so it cannot prove this is
     // the complete actor set. Treat saturation as unknown rather than storing a
     // partial set that looks authoritative.
     if comments.len() >= ACTOR_COMMENT_PAGE_SIZE {

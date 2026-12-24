@@ -1694,18 +1694,25 @@ fn pull_request_actors_union_issue_and_review_comments() {
     }));
 }
 
-#[test]
-fn pr_v2_comment_metadata_reuses_actor_reads_without_extra_calls() {
-    let (path, poller, engine, _) = fixture("pr-v2-comment");
-    let id = actor_subscription(
-        &engine,
-        PR_FEED,
-        PULL_REQUEST_READ,
-        &["get_comments", "get_review_comments"],
-    );
+/// A watch of GitHub's own `listing` action whose events reach the second envelope version,
+/// with the repository's number already known.
+fn github_watch(
+    label: &str,
+    baseline: usize,
+    listing: &str,
+    (actor_action, methods): (&str, &[&str]),
+) -> (
+    Scratch,
+    Poller<StubCredentialSource, MockTransport>,
+    GovernanceEngine<StubCredentialSource, MockTransport>,
+    String,
+) {
+    let (path, poller, engine, _) = fixture(label);
+    let watched = [FEED, PR_FEED][baseline];
+    let id = actor_subscription(&engine, watched, actor_action, methods);
     let mut manifest = manifest_value();
     manifest["key"] = json!("github");
-    manifest["actions_baseline"][1]["name"] = json!("list_pull_requests");
+    manifest["actions_baseline"][baseline]["name"] = json!(listing);
     engine
         .store()
         .upsert_manifest(
@@ -1715,13 +1722,13 @@ fn pr_v2_comment_metadata_reuses_actor_reads_without_extra_calls() {
         .unwrap();
     upsert_action_with_schema(
         &engine,
-        "list_pull_requests",
+        listing,
         "read",
         &schema_hash(),
         "active",
         json!({"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"},"sync_token":{"type":"string"}},"required":["owner","repo"]}),
     );
-    insert_poll_grant(&engine, "list_pull_requests");
+    insert_poll_grant(&engine, listing);
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute(
         "UPDATE connections SET app_key='github' WHERE connection_id=?1",
@@ -1729,14 +1736,70 @@ fn pr_v2_comment_metadata_reuses_actor_reads_without_extra_calls() {
     )
     .unwrap();
     db.execute(
-        "UPDATE trigger_subscriptions SET action='list_pull_requests' WHERE subscription_id=?1",
-        [&id],
+        "UPDATE trigger_subscriptions SET action=?2 WHERE subscription_id=?1",
+        [id.as_str(), listing],
     )
     .unwrap();
     engine
         .store()
         .record_repo_id_resolution("cortexkit/plexus", Some(101), plexus_core::now_ms())
         .unwrap();
+    (path, poller, engine, id)
+}
+
+/// The body of the one event that waits to be announced, in the second envelope version.
+fn only_event_body(engine: &GovernanceEngine<StubCredentialSource, MockTransport>) -> Value {
+    let pending = engine.store().drain_event_outbox_version(10, 2).unwrap();
+    assert_eq!(pending.len(), 1);
+    serde_json::from_str(pending[0].envelope_v2.as_ref().unwrap()).unwrap()
+}
+
+/// An issue's comments, as GitHub's server answers since we speak the protocol version with
+/// typed replies. Without the author, a person's comment wakes nobody.
+#[test]
+fn an_issue_comment_in_githubs_typed_reply_names_its_author() {
+    let (_path, poller, engine, id) = github_watch(
+        "issue-typed-comments",
+        0,
+        "list_issues",
+        (ISSUE_READ, &["get_comments"]),
+    );
+    engine.transport().set_response(MockResponse::Success(json!({"items":[{
+        "id":"issue-7","number":7,"title":"changed","created_at":"2026-08-20T12:00:00Z","updated_at":"2026-08-20T12:02:00Z"
+    }],"next_cursor":"tok-1"})));
+    engine.transport().set_response_for_method(
+        ISSUE_READ,
+        "get_comments",
+        MockResponse::Success(json!({"method":"get_comments","comments":[{
+            "id":1,"body":"It works now.\nThank you!",
+            "html_url":"https://github.com/cortexkit/plexus/issues/7#issuecomment-1",
+            "user":{"login":"alice","id":7},"author_association":"NONE",
+            "created_at":"2026-08-20T12:02:00Z","updated_at":"2026-08-20T12:02:00Z"
+        }]})),
+    );
+    assert!(matches!(
+        poller.poll_once(PRINCIPAL, &id),
+        PollCycle::Completed { inserted: 1, .. }
+    ));
+    let body = only_event_body(&engine);
+    assert_eq!(body["comment_author"], "alice");
+    assert_eq!(body["comment_excerpt"], "It works now.");
+    assert_eq!(
+        body["comment_url"],
+        "https://github.com/cortexkit/plexus/issues/7#issuecomment-1"
+    );
+    assert_eq!(body["actor_logins"], json!(["alice"]));
+    assert!(body["actor_unknown"].is_null(), "{body}");
+}
+
+#[test]
+fn pr_v2_comment_metadata_reuses_actor_reads_without_extra_calls() {
+    let (_path, poller, engine, id) = github_watch(
+        "pr-v2-comment",
+        1,
+        "list_pull_requests",
+        (PULL_REQUEST_READ, &["get_comments", "get_review_comments"]),
+    );
     engine.transport().set_response(MockResponse::Success(json!({"items":[{
         "id":"pr-7","number":7,"title":"changed","created_at":"2026-08-20T12:00:00Z","updated_at":"2026-08-20T12:02:00Z"
     }],"next_cursor":"tok-1"})));
@@ -1755,9 +1818,7 @@ fn pr_v2_comment_metadata_reuses_actor_reads_without_extra_calls() {
         poller.poll_once(PRINCIPAL, &id),
         PollCycle::Completed { inserted: 1, .. }
     ));
-    let pending = engine.store().drain_event_outbox_version(10, 2).unwrap();
-    assert_eq!(pending.len(), 1);
-    let body: Value = serde_json::from_str(pending[0].envelope_v2.as_ref().unwrap()).unwrap();
+    let body = only_event_body(&engine);
     assert_eq!(body["kind"], "pull_request");
     assert_eq!(body["number"], 7);
     assert_eq!(
