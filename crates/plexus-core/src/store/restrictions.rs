@@ -658,61 +658,42 @@ impl Missing<'_> {
 /// but the person's last word is that it was lifted.
 fn unrecorded(conn: &Connection, last: &LastWords, now: i64) -> rusqlite::Result<Vec<Entry>> {
     let mut entries = Vec::new();
-    let policies: Vec<(String, i64, String, String, String, String, Option<i64>)> = conn
-        .prepare(
-            "SELECT policy_id,generation,principal,connection_id,action_selector,effect,expires_at
-             FROM policies WHERE effect<>'allow' AND (expires_at IS NULL OR expires_at>?1)
-             ORDER BY principal,connection_id,action_selector",
-        )?
-        .query_map([now], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    for (policy_id, generation, principal, connection, selector, effect, expires_at) in policies {
-        if !is_import_default(&policy_id, generation) {
+    let mut query = conn.prepare(
+        "SELECT policy_id,generation,principal,connection_id,action_selector,effect,expires_at
+         FROM policies WHERE effect<>'allow' AND (expires_at IS NULL OR expires_at>?1)
+         ORDER BY principal,connection_id,action_selector",
+    )?;
+    let mut rows = query.query([now])?;
+    while let Some(row) = rows.next()? {
+        if !is_import_default(&row.get::<_, String>(0)?, row.get(1)?) {
+            let effect: String = row.get(5)?;
             entries.push(policy_entry(
                 conn,
-                &principal,
-                &connection,
-                &selector,
-                Some((&effect, expires_at)),
+                &row.get::<_, String>(2)?,
+                &row.get::<_, String>(3)?,
+                &row.get::<_, String>(4)?,
+                Some((&effect, row.get(6)?)),
             )?);
         }
     }
     entries.extend(deny_rule_entries(conn, None, true)?);
     entries.extend(email_block_entries(conn, None, true)?);
-    let choices: Vec<(String, String, String, bool, Option<String>, String)> = conn
-        .prepare(
-            "SELECT principal,connection_id,action,off,label_override,set_by
-             FROM connection_tool_choices WHERE off=1 OR label_override IS NOT NULL
-             ORDER BY principal,connection_id,action",
-        )?
-        .query_map([], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    for (principal, connection, action, off, label, set_by) in choices {
+    let mut query = conn.prepare(
+        "SELECT principal,connection_id,action,off,label_override,set_by
+         FROM connection_tool_choices WHERE off=1 OR label_override IS NOT NULL
+         ORDER BY principal,connection_id,action",
+    )?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        let (principal, connection): (String, String) = (row.get(0)?, row.get(1)?);
+        let action: String = row.get(2)?;
+        let label: Option<String> = row.get(4)?;
         entries.extend(tool_choice_entries(
             conn,
             (&principal, &connection, &action),
-            off.then_some(true),
+            row.get::<_, bool>(3)?.then_some(true),
             label.as_deref(),
-            &set_by,
+            &row.get::<_, String>(5)?,
         )?);
     }
     entries.retain(|entry| {
