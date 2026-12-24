@@ -936,7 +936,7 @@ pub(crate) async fn set_restriction(
         state,
         route,
         manifest::ADMIN_SET_POLICY_OP,
-        |lifted: &Vec<LiftedRestriction>| {
+        |lifted: &LiftedRestrictions| {
             crate::loosening::weaker_restriction_summary(
                 state.store(),
                 params["action_selector"].as_str().unwrap_or_default(),
@@ -950,14 +950,17 @@ pub(crate) async fn set_restriction(
     .await
 }
 
+/// The stored restrictions that a new setting for the same calls would weaken.
+type LiftedRestrictions = Vec<LiftedRestriction>;
+
 /// Write the policy, or answer with the restrictions the person must confirm
 /// lifting first.
 fn write_policy(
     state: &Arc<ModuleState>,
     principal_key: &str,
     params: &Value,
-    confirmed: Option<&Vec<LiftedRestriction>>,
-) -> Result<Value, Box<Vec<LiftedRestriction>>> {
+    confirmed: Option<&LiftedRestrictions>,
+) -> Result<Value, Box<LiftedRestrictions>> {
     let invalid =
         |message: &str| Ok(json!({"error": {"code": "invalid_request", "message": message}}));
     let Some(connection_id) = params.get("connection_id").and_then(Value::as_str) else {
