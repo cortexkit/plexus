@@ -30,13 +30,13 @@ tracing = "0.1"
 # share the same frame and control message types. The bus crates accept a range
 # of client versions, so after a move cargo can leave an older copy in the lock:
 # check `cargo tree -d`, and move that copy with `cargo update --precise`.
-subc-protocol = "=0.40.9"
-subc-os = "=0.1.83"
+subc-protocol = "=0.40.11"
+subc-os = "=0.1.85"
 subc-transport = "=0.20.1"
-subc-control = "=0.52.12"
-subc-daemon = "=0.69.1"
+subc-control = "=0.52.15"
+subc-daemon = "=0.70.0"
 subc-jsonc = "=0.1.5"
-subc-client-rs = "=0.52.20"
+subc-client-rs = "=0.52.22"
 
 # Exact pins, moved together. cortexkit-log already depends on the registry
 # cortexkit-store-types; a second copy from anywhere else would be a distinct
