@@ -302,8 +302,8 @@ async fn missing_permissions_follow_the_plugin_and_the_vault() {
     assert_eq!(missing(&rig, GMAIL), None);
 }
 
-/// The person must not approve a call that the service can only refuse. The
-/// stand-in for Approvals panics when a call asks for its own approval.
+/// The person must not approve a call that the service can only refuse. A call
+/// that went on to its own approval would end here as `consent_unavailable`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_any_permission_no_call_leaves_and_none_asks_for_approval() {
     let mut rig = Rig::google_without_cards(&[CALENDARS, EVENTS]);
