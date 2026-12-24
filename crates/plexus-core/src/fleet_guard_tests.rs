@@ -3,7 +3,7 @@ use crate::manifest::ingest_value;
 use crate::storage::fleet_guard::samples::{
     may_use, may_use_unasked, phone, sign_drawn, Book, GrantSpec, ELSEWHERE, FLEET, HERE,
 };
-use cortexkit_fleet_guard::cingulate_grant::{Resource, ResourceKind, RowInput};
+use cortexkit_fleet_guard::cingulate_grant::{self, Resource, ResourceKind, RowInput};
 use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
 use cortexkit_fleet_guard::{Env, Guard, State};
 use serde_json::json;
@@ -274,10 +274,8 @@ fn a_permission_that_plexus_draws_up_counts_by_its_own_rules() {
         .unwrap();
         assert_eq!(prepared.lines.len(), 1);
         let line = &prepared.lines[0];
-        assert!(
-            line.starts_with("Ada may change things after asking you"),
-            "{line}"
-        );
+        assert!(line.starts_with("Ada may "), "{line}");
+        assert!(line.contains("change things after asking you"), "{line}");
         assert!(line.ends_with("with Notes."), "{line}");
         assert_eq!(
             prepared.computers[HERE],

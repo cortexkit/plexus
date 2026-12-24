@@ -6,6 +6,7 @@ use super::*;
 use crate::bounded::recv_within;
 use crate::plugin_access::tests::FixtureFleet;
 use crate::{handle_control_request, handle_frame, wire, RouteBindings, Scratch};
+use cortexkit_fleet_guard::cingulate_grant;
 use plexus_core::consent_card::{ElicitationCallError, ElicitationRoute};
 use plexus_core::storage::catalog_plugins::{
     PluginAccessState, PluginCapability, PluginPackageAccess, ReviewedPlugin,

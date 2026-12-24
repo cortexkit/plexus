@@ -6,7 +6,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cingulate_grant::{permission_lines, render, GrantPayload, Name, Names, PickedGrant};
+use cortexkit_fleet_guard::cingulate_grant::{
+    self, permission_lines, render, GrantPayload, Name, Names, PickedGrant,
+};
 use serde_json::{json, Value};
 
 use super::{plugin_actions, reach_digest, unasked_tools, InstalledPlugin, ISSUER};

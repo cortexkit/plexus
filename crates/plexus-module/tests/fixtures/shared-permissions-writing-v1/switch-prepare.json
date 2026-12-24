@@ -84,7 +84,7 @@
             "title": "Allow this access?"
           },
           "lines": [
-            "Ada may change things after asking you and read with Notes (@example)."
+            "Ada may read, and change things after asking you, with Notes (@example)."
           ],
           "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6InVzZSIsImV4cGlyZXNfYXRfbXMiOm51bGwsImdyYW50X2lkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZ3JhbnQtcGF5bG9hZC92MSIsInJlcGxhY2VzIjpbXSwicm93cyI6W3siYWN0aW9ucyI6W3siZGVmaW5pdGlvbl9kaWdlc3QiOiI5NjgzYzkxY2VmYTBjZGQ0N2M4YmI2MDNjOWFjNzgxYzQwYzhlNGRjZjhkYWIwZjljYzMwMjVmZmNiY2IzZGE4IiwiZWZmZWN0IjoiY2hhbmdlIiwiaWQiOiJwbHVnaW4uY2hhbmdlIiwibGFiZWwiOiJDaGFuZ2UgdGhpbmdzIGFmdGVyIGFza2luZyB5b3UifSx7ImRlZmluaXRpb25fZGlnZXN0IjoiOTY4M2M5MWNlZmEwY2RkNDdjOGJiNjAzYzlhYzc4MWM0MGM4ZTRkY2Y4ZGFiMGY5Y2MzMDI1ZmZjYmNiM2RhOCIsImVmZmVjdCI6InJlYWQiLCJpZCI6InBsdWdpbi5yZWFkIiwibGFiZWwiOiJSZWFkIn1dLCJob2xkZXIiOnsiYWdlbnRfaWQiOiJhZ2VudF8wMDAwMDAwMDAwMDAwMDAxIiwia2luZCI6ImFnZW50In0sInN1YmplY3QiOnsiaWQiOiJAZXhhbXBsZS9wbHVnaW4tbm90ZXMiLCJraW5kIjoicGFja2FnZSJ9fV19",
           "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODAwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDAwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6ImJiODAwMGMzODBiYjRiZTEwMzdhZDlkMDJmNGFmNTVmMjRiZGI5OTk1NzNjYWU3Zjc1YWQ0Y2QzYjAwNzc5MTUifQ",

@@ -107,7 +107,7 @@ async fn a_signed_permission_counts_without_a_second_question() {
     let page = Page::new("switch-signed").await;
     let prepared = page.prepare(ADA).await;
     let result = &prepared["result"];
-    let line = "Ada may change things after asking you and read with Notes (@example).";
+    let line = "Ada may read, and change things after asking you, with Notes (@example).";
     assert_eq!(result["records"][0]["lines"], json!([line]));
     assert_eq!(result["records"][0]["signing"], "check");
     assert_eq!(result["names"], json!({(ADA): "Ada"}));
