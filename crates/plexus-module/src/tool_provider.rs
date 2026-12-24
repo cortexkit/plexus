@@ -3,7 +3,7 @@
 pub(crate) mod offer_watch;
 
 use cortexkit_role_tool_provider::{
-    call::{ToolMajorPin, VersionedSchemaPin},
+    call::VersionedSchemaPin,
     catalog::{
         check_direct_param, check_flat_schema, check_modes, check_removed_param, schema_digest,
         select_direct, select_removed, select_tools_omitting, serves_call_mode,
@@ -216,9 +216,11 @@ fn catalog_tools(definitions: &[Tool]) -> Vec<CatalogTool> {
             .with_modes(modes_for(&definition.name));
             check_modes(&tool).expect("facade call modes are valid");
             if search_content {
-                tool = tool.with_result_format(
-                    cortexkit_role_tool_provider::result::ResultFormat::ToolResultV1,
-                );
+                tool = tool
+                    .with_result_format(
+                        cortexkit_role_tool_provider::result::ResultFormat::ToolResultV1,
+                    )
+                    .with_version(SEARCH_TOOL_VERSION);
             }
             if definition.name == WEB_SEARCH_TOOL {
                 use cortexkit_role_tool_provider::catalog::{check_reply, Reply};
@@ -1493,20 +1495,56 @@ fn facade_catalog() -> &'static (Vec<CatalogTool>, String) {
     })
 }
 
-/// The version the search tools will declare in the catalog. It isn't served
-/// yet. Once a catalog names a version, runners pin the tool's major version
-/// (`tp2:` pins) instead of its exact definition (`tp1:`), and a chat keeps
-/// that pin when the release is rolled back to this one.
+/// The version both search tools declare in the catalog. A running chat keeps
+/// the definition it started with, and its runner fetches a newer one only when
+/// this version is higher and has the same first number. So every change to
+/// what the catalog says about these tools raises it:
+/// - the last number, if neither a caller nor a model sees the change;
+/// - the middle number for changed text, a new optional argument, or a removed
+///   argument or value;
+/// - the first number if a remaining argument means or accepts something else,
+///   and whenever you can't tell. Every search from a running chat is then
+///   refused with `tool_major_changed`.
 pub(crate) const SEARCH_TOOL_VERSION: ToolVersion = ToolVersion::new(1, 0, 0);
+
+/// The digest of what the catalog says about both search tools at
+/// [`SEARCH_TOOL_VERSION`], without the version itself. It makes a test fail
+/// when a definition changes. Raise the version first, then update this line.
+#[cfg(test)]
+const SEARCH_TOOL_DEFINITIONS: &str =
+    "sha256:493ad4c89dcceda50f946ca831c357a7b3da0a7c7bdf2c6a7040137ef9560271";
+
+/// The unversioned (`tp1:`) pins that releases served before the search tools
+/// declared a version, each with the version its definition counts as. Chats
+/// that started back then still send them, and a paid search must keep waiting
+/// while a person is asked to approve its cost.
+///
+/// An entry may go only when no chat can hold its pin any more: each one that
+/// started before the first release with a version has ended or fetched its
+/// tools again. The display view of the pin has to stay even then, because
+/// recorded calls keep naming it.
+const SHIPPED_UNVERSIONED_PINS: [(&str, ToolVersion); 2] = [
+    (
+        crate::tool_display::WEB_SEARCH_PIN,
+        ToolVersion::new(1, 0, 0),
+    ),
+    (
+        crate::tool_display::CODE_SEARCH_PIN,
+        ToolVersion::new(1, 0, 0),
+    ),
+];
 
 /// What a call's `schema_pin` says about the definition its runner holds.
 #[derive(Debug, PartialEq)]
 pub(super) enum SearchPin {
-    /// The definition served today, or a version of its major.
+    /// A definition with the major version served today.
     Current,
-    /// Missing, malformed, for another tool, or an older unversioned definition.
+    /// Missing, malformed, for another tool, or an unversioned definition that
+    /// isn't in [`SHIPPED_UNVERSIONED_PINS`]. The tool-provider contract lets a
+    /// provider refuse such a call. We run it, because a refused search helps
+    /// nobody and the arguments are checked against the served schema anyway.
     Unknown,
-    /// Another major of the same tool, beside the pin this release would serve.
+    /// Another major of the same tool, beside the pin served today.
     OtherMajor { held: String, current: String },
 }
 
@@ -1517,21 +1555,24 @@ pub(super) fn search_pin(tool: &str, pin: Option<&str>) -> SearchPin {
     let (Some(pin), Some(served)) = (pin, served) else {
         return SearchPin::Unknown;
     };
-    match VersionedSchemaPin::parse(pin) {
-        Ok(VersionedSchemaPin::Tp2(held)) if held.tool == tool => {
-            if held.major == SEARCH_TOOL_VERSION.major {
-                return SearchPin::Current;
-            }
-            let digest = schema_digest(&served.input_schema).expect("search schemas have digests");
-            SearchPin::OtherMajor {
-                held: pin.to_owned(),
-                current: ToolMajorPin::new(tool, digest, SEARCH_TOOL_VERSION.major)
-                    .encode()
-                    .expect("search tools have a valid pin"),
-            }
-        }
-        Ok(held) if held == served.schema_pin() => SearchPin::Current,
-        _ => SearchPin::Unknown,
+    let major = match VersionedSchemaPin::parse(pin) {
+        Ok(VersionedSchemaPin::Tp2(held)) if held.tool == tool => Some(held.major),
+        Ok(VersionedSchemaPin::Tp1(held)) if held.tool == tool => SHIPPED_UNVERSIONED_PINS
+            .iter()
+            .find(|(shipped, _)| *shipped == pin)
+            .map(|(_, version)| version.major),
+        _ => None,
+    };
+    match major {
+        None => SearchPin::Unknown,
+        Some(major) if major == SEARCH_TOOL_VERSION.major => SearchPin::Current,
+        Some(_) => SearchPin::OtherMajor {
+            held: pin.to_owned(),
+            current: served
+                .schema_pin()
+                .encode()
+                .expect("search tools have a valid pin"),
+        },
     }
 }
 

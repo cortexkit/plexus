@@ -3,8 +3,8 @@
     "capabilities": {
       "call_key": true
     },
-    "catalog_digest": "sha256:52d1f4208f5c6e7af6986651c4e5b51971ca6167640d536469aacf58e507fb1f",
-    "generation": "sha256:125c2fa4794c766124a4e567a58c4984a8299436f2d2640409851e8ed6d76afd",
+    "catalog_digest": "sha256:b90a0c3acc279a39fda99c9e47632e4771d41e4b381862b2e8f0c935a0cb6a93",
+    "generation": "sha256:ff91c45ed7ff37c0726ee60175369eae3a742290f4a7549bbff5108a02305089",
     "tools": [
       {
         "capabilities": [
@@ -542,7 +542,8 @@
         },
         "result_format": "tool-result/v1",
         "schema_digest": "bb1cb93661317195944ef73b2ab7ac7a7821c50340ad1907e95ab9655e6729e1",
-        "semantics": 2
+        "semantics": 2,
+        "version": "1.0.0"
       },
       {
         "capabilities": [
@@ -626,7 +627,8 @@
         "name": "github_code_search",
         "result_format": "tool-result/v1",
         "schema_digest": "3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f",
-        "semantics": 2
+        "semantics": 2,
+        "version": "1.0.0"
       }
     ]
   },

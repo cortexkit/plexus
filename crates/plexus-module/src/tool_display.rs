@@ -19,6 +19,7 @@ use cortexkit_role_tool_display::{
     TOOL_DISPLAY_CAPABILITY,
 };
 use cortexkit_role_tool_provider::{
+    catalog::ToolVersion,
     errors,
     ops::ROLE_DESCRIBE,
     views::{
@@ -172,12 +173,21 @@ impl DisplayDiscovery {
         self.lock().entry = None;
     }
 }
-#[cfg(test)]
+
+/// The unversioned pins the catalog served until the search tools declared a
+/// version.
 pub(crate) const WEB_SEARCH_PIN: &str =
     "tp1:web_search:bb1cb93661317195944ef73b2ab7ac7a7821c50340ad1907e95ab9655e6729e1:2";
-#[cfg(test)]
 pub(crate) const CODE_SEARCH_PIN: &str =
     "tp1:github_code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2";
+
+/// The version of the search tools when the current `template_revision` of their
+/// views was first served. It is not simply today's version: a display server
+/// ignores a view that differs from the one it kept only by a newer version,
+/// even with a higher revision. Raise it together with the revision when the
+/// record schema grows or a text in the argument schema changes, and together
+/// with the first number of the tools' own version.
+const SEARCH_VIEW_VERSION: ToolVersion = ToolVersion::new(1, 0, 0);
 
 /// The unscoped catalog and tool-provider calls a display writer needs.
 pub(crate) trait DisplayPeer: Send + Sync {
@@ -253,12 +263,16 @@ fn search_views() -> &'static BTreeMap<String, ViewManifest> {
                 summary
                     .validate_for(&schema)
                     .expect("search summary fits record schema");
-                // Both forms of the pin stand for this definition: the one of
-                // today's catalog and the one a versioned catalog brings.
-                let version = crate::tool_provider::SEARCH_TOOL_VERSION;
+                // Both forms of the pin stand for this definition: chats from
+                // before the tools had a version, and records of their calls,
+                // name the unversioned one.
                 [
                     ViewTool::new(&definition.name, definition.schema.clone(), 2),
-                    ViewTool::new_versioned(&definition.name, definition.schema, version),
+                    ViewTool::new_versioned(
+                        &definition.name,
+                        definition.schema,
+                        SEARCH_VIEW_VERSION,
+                    ),
                 ]
                 .map(|tool| {
                     let pin = tool.schema_pin().expect("search schemas produce pins");
