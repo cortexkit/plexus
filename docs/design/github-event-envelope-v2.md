@@ -347,8 +347,11 @@ A later edit or label change with an earlier `closed_at` does not count as a
 close. Neither rule changes event keys or previously stored bodies.
 
 When neither rule applies, webhooks preserve GitHub's action, such as `edited`,
-`reopened`, `synchronize`, `created` for comments, or `completed`. Polling
-reports `updated` for other issue and pull request changes; polled releases
+`reopened`, `synchronize`, `created` for comments, or `completed`. GitHub's
+polled issue list carries no `closed_at`, so polling also compares the state with
+the version that the same watch stored last, and reports `closed` or `reopened`
+when it differs. Polling reports `updated` for other issue and pull request
+changes, and also for the first change it sees of an item; polled releases
 report `published`. Consumers must not use `action` as an exact record of every
 GitHub transition. Comment fields may also depend on which source saw the change
 first and which comments existing enrichment could identify.

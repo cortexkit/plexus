@@ -2256,6 +2256,43 @@ mod tests {
     }
 
     #[test]
+    fn a_polled_issue_says_that_it_was_closed_or_opened_again() {
+        let store = store();
+        subscription(&store, "a", "ordered_timestamp");
+        let h = headers("first");
+        // As GitHub's issue list answers: the state in capitals, no `closed_at`.
+        let seen: Vec<_> = [
+            ("OPEN", "10"),
+            ("CLOSED", "20"),
+            ("CLOSED", "30"),
+            ("OPEN", "40"),
+            ("OPEN", "50"),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(index, (state, second))| {
+            let key = format!("{index}").repeat(64);
+            let item = json!({"number": 7, "state": state,
+                "created_at": "2026-12-24T10:16:00Z",
+                "updated_at": format!("2026-12-24T10:16:{second}Z")});
+            commit(&store, "a", &[input(&item, &key, &h)]);
+            let row = store.canonical_event_by_key(&key).unwrap().unwrap();
+            let body: Value = serde_json::from_str(row.envelope_v2.as_deref().unwrap()).unwrap();
+            (body["action"].clone(), row.change.unwrap())
+        })
+        .collect();
+        let expected = [
+            ("updated", "updated"),
+            ("closed", "closed"),
+            ("updated", "updated"),
+            ("reopened", "updated"),
+            ("updated", "updated"),
+        ]
+        .map(|(action, change)| (json!(action), change.to_owned()));
+        assert_eq!(seen, expected);
+    }
+
+    #[test]
     fn colliding_batch_keeps_one_marker_and_advances_with_multiple_gaps() {
         let store = store();
         subscription(&store, "a", "ordered_timestamp");

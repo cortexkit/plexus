@@ -110,7 +110,7 @@ pub(crate) fn envelope(
     context: &EnvelopeContext,
     observed_at_ms: i64,
     bound_credential_reference: Option<&str>,
-    closed_in_update: bool,
+    state_change: Option<&'static str>,
 ) -> Result<String, EventKeyError> {
     // Review and dequeue notices start at v1 with a normalized body, unlike the legacy
     // events whose v1 body is the vendor object. Do not reshape that body.
@@ -126,7 +126,7 @@ pub(crate) fn envelope(
     let action = match &context.source {
         // The first same-second delivery owns the body, but its action may be
         // generic even when the item was closed in that second.
-        _ if closed_in_update => json!("closed"),
+        _ if state_change.is_some() => json!(state_change),
         // GitHub can send a default status change before the opening webhook.
         // Same-second deliveries share an event key and the first body wins, so
         // label the new item as opened just as polling does.
@@ -428,7 +428,7 @@ mod tests {
             context,
             observed_at_ms,
             None,
-            item_closed_in_update(event, item),
+            item_closed_in_update(event, item).then_some("closed"),
         )
     }
 
@@ -449,7 +449,7 @@ mod tests {
                 &EnvelopeContext::default(),
                 OBSERVED_AT_MS,
                 Some("github_app:example-app"),
-                false,
+                None,
             )
             .unwrap();
             let body: Value = serde_json::from_str(&body).unwrap();

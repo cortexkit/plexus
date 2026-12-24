@@ -96,6 +96,43 @@ fn insert_event_row(
     )
 }
 
+/// How a polled issue or pull request moved between open and closed since the
+/// version this watch stored last. GitHub's issue list doesn't say when an issue
+/// was closed, so the item alone can't show it. `None` when nothing was stored
+/// before, or when the state is the same.
+fn polled_state_change(
+    conn: &rusqlite::Connection,
+    connection_id: &str,
+    subscription_id: &str,
+    vendor_event_id: &str,
+    payload: &Value,
+) -> rusqlite::Result<Option<&'static str>> {
+    let Some(state) = payload["state"].as_str() else {
+        return Ok(None);
+    };
+    let before: Option<String> = conn
+        .query_row(
+            "SELECT json_extract(payload, '$.state') FROM trigger_events
+             WHERE connection_id = ?1 AND subscription_id = ?2
+               AND vendor_event_id = ?3 AND kind = 'event'
+             ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+            (connection_id, subscription_id, vendor_event_id),
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let is = |value: &str, wanted: &str| value.eq_ignore_ascii_case(wanted);
+    Ok(before.and_then(|before| {
+        if is(&before, "open") && is(state, "closed") {
+            Some("closed")
+        } else if is(&before, "closed") && is(state, "open") {
+            Some("reopened")
+        } else {
+            None
+        }
+    }))
+}
+
 pub(super) fn insert_keyed_event_row(
     conn: &rusqlite::Connection,
     principal: &str,
@@ -186,6 +223,32 @@ pub(super) fn insert_keyed_event_row(
             });
         }
     }
+    // Read before the insert, which makes this version the latest one.
+    let state_change = match &keyed.identity {
+        Some(identity)
+            if crate::event_envelope::item_closed_in_update(identity.event_name, payload) =>
+        {
+            Some("closed")
+        }
+        Some(identity)
+            if matches!(
+                identity.event_name,
+                crate::event_key::GITHUB_ISSUE_CHANGED | crate::event_key::GITHUB_PR_CHANGED
+            ) && matches!(
+                keyed.envelope_context.source,
+                crate::event_envelope::EnvelopeSource::Poll
+            ) =>
+        {
+            polled_state_change(
+                conn,
+                connection_id,
+                subscription_id,
+                vendor_event_id,
+                payload,
+            )?
+        }
+        _ => None,
+    };
     let incoming_event_id = new_id("event");
     conn.execute(
         "INSERT INTO trigger_events
@@ -212,10 +275,10 @@ pub(super) fn insert_keyed_event_row(
         ],
     )?;
     if let Some(identity) = &keyed.identity {
-        let closed_in_update =
-            crate::event_envelope::item_closed_in_update(identity.event_name, payload);
         let identity = KeyedEventIdentity {
-            change: closed_in_update.then_some("closed").or(identity.change),
+            change: state_change
+                .filter(|change| *change == "closed")
+                .or(identity.change),
             ..*identity
         };
         let binding = event_outbox::agent_binding(conn, &identity)?;
@@ -228,7 +291,7 @@ pub(super) fn insert_keyed_event_row(
             &keyed.envelope_context,
             observed_at_ms,
             binding.as_ref().map(|(_, reference)| reference.as_str()),
-            closed_in_update,
+            state_change,
         )
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
         event_outbox::insert_marker(
