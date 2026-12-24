@@ -202,8 +202,7 @@ fn hosted_parts(
 pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) -> Value {
     let service = bounded_label(&request.service, 80).unwrap_or_else(|| "The service".into());
     let wish = wish(request, &service, labels);
-    let hosted = CardSignIn::of(&request.credential_id)
-        .and_then(|kind| Some((kind, kind.host()?)));
+    let hosted = CardSignIn::of(&request.credential_id).and_then(|kind| Some((kind, kind.host()?)));
     let parts = match hosted {
         Some((kind, host)) => hosted_parts(request, kind, host, &service, &wish),
         None => mcp_parts(request, &service, &wish),

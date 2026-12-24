@@ -1,0 +1,14 @@
+{
+  "reply": {
+    "body": {
+      "state": "none"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.bot",
+    "params": {
+      "agent_id": "agent_0123456789abcdef"
+    }
+  }
+}

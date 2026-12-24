@@ -14,10 +14,11 @@ use crate::test_scratch::Scratch;
 /// [`CONNECTION_KEYED_TABLES`]: the connection row itself, the audit trail
 /// that `delete_connection` keeps, the handle table whose connections it
 /// refuses, the handle's repository bindings, `github_manifest_binding`
-/// proposals and `github_attested_probe` retry deadlines, and the stored
+/// proposals, `github_attested_probe` retry deadlines and
+/// `github_installation_look` notes, and the stored
 /// search-key, built-in and GitHub key connection records that must outlive a
 /// deleted connection, and the cards still to be closed after one is deleted.
-const KEPT_OR_REFUSED: [&str; 12] = [
+const KEPT_OR_REFUSED: [&str; 13] = [
     "connections",
     "audit_journal",
     "grant_revocations",
@@ -25,6 +26,7 @@ const KEPT_OR_REFUSED: [&str; 12] = [
     "github_attested_probe",
     "github_repo_binding",
     "github_manifest_binding",
+    "github_installation_look",
     "web_search_auto_connections",
     "built_in_connections",
     "github_key_connections",

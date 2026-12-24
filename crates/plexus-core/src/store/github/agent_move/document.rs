@@ -193,6 +193,10 @@ impl Document {
     pub fn agent_id(&self) -> &str {
         &self.handle.agent_id
     }
+    pub(in crate::storage) fn credential_reference(&self) -> &str {
+        &self.handle.credential_reference
+    }
+
     pub(super) fn connection_key(&self) -> (&str, &str) {
         (
             &self.handle.connection_principal,

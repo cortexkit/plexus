@@ -1,10 +1,15 @@
-//! `github.repository.coverage`: whether a Fonso will ever get GitHub notices
-//! for a repository. Automations asks when a Fonso starts an automation for one,
-//! because an automation for a mistyped name would otherwise wait forever.
+//! Whether anyone gets GitHub notices for a repository, and if not, why.
+//!
+//! `github.repository.coverage` answers for one Fonso. Automations asks when a
+//! Fonso starts an automation, because one for a mistyped name would otherwise
+//! wait forever. `github.coverage` answers for the Fonsos of a project, on the
+//! project's page in the Alfonso app. Both are in this file, and both take their
+//! verdict from [`watched`], so that they can't contradict each other.
 
 use super::*;
-use plexus_core::repository_ownership::{claim_on, Claim};
-use plexus_core::storage::repository_coverage::{shown_to, Unwatched};
+use cortexkit_store::StoreError;
+use plexus_core::repository_ownership::{claim_on, Claim, RepositoryClaims};
+use plexus_core::storage::repository_coverage::{shown_to, GithubWatching, Unwatched};
 use std::collections::BTreeSet;
 
 pub(super) const ACTION: &str = "github.repository.coverage";
@@ -98,21 +103,121 @@ fn coverage(
             None => return Err(agent_projects_unavailable()),
         }
     }
-    let watched = watching.check(
-        &repository,
-        several_projects,
-        runtime.watch_github.held_elsewhere(),
-    );
-    Ok(match watched {
+    let elsewhere = runtime.watch_github.held_elsewhere();
+    let verdict = watched(&watching, &repository, several_projects, shown, elsewhere);
+    Ok(match verdict {
+        Ok(()) => json!({"result": {"covered": true}}),
         Err(reason) => not_covered(reason.code()),
-        Ok(()) if shown => json!({"result": {"covered": true}}),
-        // The watches still have another project's label.
-        Ok(()) => not_covered(Unwatched::NotYet.code()),
     })
 }
 
 fn not_covered(reason: &str) -> Value {
     json!({"result": {"covered": false, "reason": reason}})
+}
+
+/// Whether notices for the repository reach the Fonsos in question. `shown`
+/// says that `events_get` shows them the events of one of its active watches.
+fn watched(
+    watching: &GithubWatching,
+    repository: &str,
+    several_projects: bool,
+    shown: bool,
+    watched_elsewhere: bool,
+) -> Result<(), Unwatched> {
+    watching.check(repository, several_projects, watched_elsewhere)?;
+    // A watch that isn't shown to them still has another project's label.
+    shown.then_some(()).ok_or(Unwatched::NotYet)
+}
+
+/// The most repositories in one `github.coverage` call.
+pub(super) const MAX_REPOSITORIES: usize = 100;
+
+/// Why the app hears that a repository isn't covered, or may not be.
+enum Reason {
+    /// Not of the form `owner/name`.
+    InvalidName,
+    NoProject,
+    /// Agents and Projects didn't say whose it is.
+    Unknown,
+    Unwatched(Unwatched),
+}
+
+impl Reason {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidName => "invalid_name",
+            Self::NoProject => "no_project",
+            Self::Unknown => "unknown",
+            Self::Unwatched(reason) => reason.code(),
+        }
+    }
+}
+
+/// The reply of `github.coverage`: one row for each name in `asked`, in the same
+/// order. It asks Agents and Projects once and reads the store once.
+pub(super) fn for_app(runtime: &ModuleRuntime, asked: &[String]) -> Result<Value, StoreError> {
+    let names: Vec<_> = asked
+        .iter()
+        .map(|name| (name, plexus_core::github::repository_name(name)))
+        .collect();
+    let registry = runtime.repository_registry.as_deref();
+    let claims = registry
+        .filter(|_| names.iter().any(|(_, name)| name.is_some()))
+        .and_then(RepositoryClaims::read);
+    let watching = runtime.store.github_watching()?;
+    let elsewhere = runtime.watch_github.held_elsewhere();
+    let row = |(asked, name): &(&String, Option<String>)| {
+        let Some(name) = name else {
+            return app_row(asked, Err(Reason::InvalidName));
+        };
+        let claimants = claims.as_ref().and_then(|claims| claims.of(name));
+        let verdict = app_verdict(&watching, name, claimants.as_ref(), elsewhere);
+        let several = matches!(verdict, Err(Reason::Unwatched(Unwatched::SeveralProjects)));
+        let mut row = app_row(asked, verdict);
+        if several {
+            row["projects"] = json!(claimants);
+        }
+        row
+    };
+    Ok(json!({"repositories": names.iter().map(row).collect::<Vec<_>>()}))
+}
+
+fn app_row(asked: &str, verdict: Result<(), Reason>) -> Value {
+    match verdict {
+        Ok(()) => json!({"repository": asked, "covered": true}),
+        Err(reason) => json!({
+            "repository": asked,
+            "covered": (!matches!(reason, Reason::Unknown)).then_some(false),
+            "reason": reason.code(),
+        }),
+    }
+}
+
+/// Whether the Fonsos of the project that has `repository` get its notices.
+/// `claimants` are the projects that claim it, or `None` when that isn't known.
+fn app_verdict(
+    watching: &GithubWatching,
+    repository: &str,
+    claimants: Option<&BTreeSet<String>>,
+    elsewhere: bool,
+) -> Result<(), Reason> {
+    let watches = watching.projects(repository);
+    let several = claimants.is_some_and(|projects| projects.len() > 1);
+    let shown = match claimants {
+        Some(projects) if !projects.is_empty() => shown_to(watches, false, Some(projects)),
+        // `events_get` goes by the watch's project, which follows the registry
+        // an hour later. So the Fonsos of that project still hear of it.
+        _ => {
+            let labels = watches.iter().flatten().cloned().collect();
+            shown_to(watches, false, Some(&labels))
+        }
+    };
+    match claimants {
+        None if !shown => return Err(Reason::Unknown),
+        Some(projects) if projects.is_empty() && !shown => return Err(Reason::NoProject),
+        _ => {}
+    }
+    watched(watching, repository, several, shown, elsewhere).map_err(Reason::Unwatched)
 }
 
 /// Whose the repository is, as the registry lists it now, or `None` when it

@@ -3355,6 +3355,16 @@
             "name": "search.set_monthly_limit"
           },
           {
+            "description": "Read whether Fonsos get GitHub notices for a project's repositories, and if not, why, for the operator app",
+            "kind": "query",
+            "name": "github.coverage"
+          },
+          {
+            "description": "Read how far a Fonso's own GitHub bot is set up for the operator app",
+            "kind": "query",
+            "name": "github.bot"
+          },
+          {
             "description": "List a connection's server-discovered tools for the operator app",
             "kind": "query",
             "name": "connections.tools"

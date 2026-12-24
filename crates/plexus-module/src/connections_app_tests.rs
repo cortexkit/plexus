@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 mod added_mcp;
 mod app_ops;
 mod email_send;
+mod github_bot;
 mod local_mcp;
 mod plugin_sign_in_watch;
 mod sign_in_scopes;

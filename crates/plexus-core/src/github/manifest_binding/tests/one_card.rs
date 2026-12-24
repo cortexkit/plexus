@@ -5,6 +5,7 @@ use super::bot_grants::{enter_grants_mode, grants_mode, grants_view, local};
 use super::*;
 use crate::github::agent_policy::{bot_grants::ActiveBotGrants, AgentPolicy};
 use crate::github_identity::{PrefrontalRouteError, PrefrontalRoutePeer};
+use crate::storage::github_bot_state::BotStage;
 
 /// The vault's side of `manifest.propose_bindings`: one open card per list,
 /// replaced when the asked-for repositories change.
@@ -893,4 +894,148 @@ fn a_return_to_policy_mode_forgets_a_refusal() {
         .unwrap();
     assert_eq!(f.store.github_bot_routing_mode(), RoutingMode::Policy);
     assert_eq!(f.state(REPO), ("observed".into(), None));
+}
+
+/// `(stage, card, waiting, refused as repository=code)`
+fn bot_state(f: &Fixture) -> (BotStage, Option<String>, Vec<String>, Vec<String>) {
+    let bot = f.store.github_bot_state(AGENT).unwrap();
+    assert_eq!(bot.slug.as_deref(), Some(SLUG));
+    let refused = bot
+        .refused
+        .iter()
+        .map(|refused| format!("{}={}", refused.repository, refused.code))
+        .collect();
+    match bot.waiting {
+        Some(waiting) => (bot.stage, waiting.card_id, waiting.repositories, refused),
+        None => (bot.stage, None, vec![], refused),
+    }
+}
+
+fn stage(f: &Fixture) -> BotStage {
+    bot_state(f).0
+}
+
+/// Without a repository to ask for there is no record of any, so the look
+/// itself has to leave the note that tells "nothing" from "not looked yet".
+#[test]
+fn a_complete_look_leaves_a_note_when_there_is_nothing_to_ask_for() {
+    let mut f = grants_mode();
+    assert_eq!(stage(&f), BotStage::SettingUp);
+    // Agents and Projects doesn't say which of these are in the Fonso's projects.
+    f.listed(InstallationRepositories::all([REPO]));
+    f.discover();
+    assert_eq!(stage(&f), BotStage::SettingUp);
+
+    f.registry.place(None);
+    f.discover();
+    assert_eq!(f.lists(), [Vec::<String>::new()]);
+    assert_eq!(stage(&f), BotStage::NoRepository);
+    // A look that can't tell now takes nothing back.
+    f.registry.place(Some("own"));
+    f.discover();
+    assert_eq!(stage(&f), BotStage::NoRepository);
+    // Without news a look doesn't write.
+    f.store.sql_for_test(|conn| {
+        conn.execute_batch(
+            "CREATE TRIGGER no_news BEFORE UPDATE ON github_installation_look
+             BEGIN SELECT RAISE(ABORT, 'written again'); END;",
+        )
+    });
+    f.registry.place(None);
+    f.discover();
+    f.store
+        .sql_for_test(|conn| conn.execute_batch("DROP TRIGGER no_news"));
+
+    f.registry.place(Some("own"));
+    f.registry.projects(&[("own", &[REPO])]);
+    f.discover();
+    assert_eq!(
+        bot_state(&f),
+        (
+            BotStage::WaitingForApproval,
+            Some("grant-card-1".into()),
+            vec![REPO.into()],
+            vec![]
+        )
+    );
+}
+
+#[test]
+fn switching_a_bot_off_or_going_back_to_policy_forgets_the_last_look() {
+    let looked = || {
+        let mut f = grants_mode();
+        f.selected(&[]);
+        f.discover();
+        assert_eq!(stage(&f), BotStage::NoRepository);
+        f
+    };
+    let f = looked();
+    f.store.retire_github_agent(AGENT).unwrap();
+    assert_eq!(stage(&f), BotStage::Disabled);
+    f.store.put_github_handle(&handle()).unwrap();
+    assert_eq!(stage(&f), BotStage::SettingUp);
+
+    let f = looked();
+    let policy = AgentPolicy::parse(
+        &json!({"schema":"ck-agent-policy/v1","version":1,"issued_at_unix_secs":1,
+            "root_key_id":"56fae12f77164627","rule_sets":{},"bindings":[]})
+        .to_string(),
+    )
+    .unwrap();
+    f.store
+        .observe_github_bot_grants(&ActiveBotGrants::Policy, Some(&policy), &local)
+        .unwrap()
+        .unwrap();
+    assert_eq!(stage(&f), BotStage::SettingUp);
+}
+
+/// Before permission cards decide, this computer files a card per repository
+/// itself. Such a card can also expire, be held by another program or end for
+/// good.
+#[test]
+fn the_records_of_policy_mode_have_a_state_too() {
+    for (state, card, stage, refused) in [
+        (
+            "pending",
+            Some("card-1"),
+            BotStage::WaitingForApproval,
+            None,
+        ),
+        ("card_conflict", None, BotStage::WaitingForApproval, None),
+        ("awaiting_active", Some("card-1"), BotStage::SettingUp, None),
+        (
+            "declined",
+            Some("card-1"),
+            BotStage::NoRepository,
+            Some("declined"),
+        ),
+        (
+            "expired",
+            Some("card-1"),
+            BotStage::NoRepository,
+            Some("expired"),
+        ),
+        ("terminal", None, BotStage::NoRepository, Some("terminal")),
+    ] {
+        let f = Fixture::new();
+        let mut record = BindingRecord::observed(&handle(), REPO);
+        record.state = state.into();
+        record.card_id = card.map(str::to_owned);
+        assert!(f.store.save_github_manifest_binding(&record, None).unwrap());
+        let (found, found_card, waiting, found_refused) = bot_state(&f);
+        assert_eq!(found, stage, "{state}");
+        let waits = stage == BotStage::WaitingForApproval;
+        assert_eq!(found_card.as_deref(), card.filter(|_| waits), "{state}");
+        assert_eq!(waiting.len(), usize::from(waits), "{state}");
+        let refused: Vec<_> = refused
+            .iter()
+            .map(|code| format!("{REPO}={code}"))
+            .collect();
+        assert_eq!(found_refused, refused, "{state}");
+        // A repository that the App no longer sees says nothing any more.
+        f.store
+            .observe_github_manifest_installation(&handle(), &[])
+            .unwrap();
+        assert_eq!(bot_state(&f), (BotStage::SettingUp, None, vec![], vec![]));
+    }
 }

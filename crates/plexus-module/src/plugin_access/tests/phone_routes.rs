@@ -304,6 +304,8 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::connections_app::SIGN_IN_SCOPES,
         crate::connections_app::WATCH,
         crate::connections_app::LIMIT,
+        crate::connections_app::GITHUB_COVERAGE,
+        crate::connections_app::GITHUB_BOT,
     ];
     let app_methods = [
         crate::app_ops::Method::AddRule,

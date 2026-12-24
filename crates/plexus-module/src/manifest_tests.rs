@@ -1057,6 +1057,8 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             "connections.sign_in_scopes",
             "connections.watch",
             "search.set_monthly_limit",
+            "github.coverage",
+            "github.bot",
             "connections.tools",
             "connections.tools.approve",
             "connections.tools.set",

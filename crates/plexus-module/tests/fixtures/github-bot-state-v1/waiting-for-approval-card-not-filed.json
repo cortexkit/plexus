@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "body": {
+      "card_id": null,
+      "repositories": [
+        "example-org/alpha",
+        "example-org/beta"
+      ],
+      "slug": "ada-bot",
+      "state": "waiting_for_approval"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.bot",
+    "params": {
+      "agent_id": "agent_0123456789abcdef"
+    }
+  }
+}

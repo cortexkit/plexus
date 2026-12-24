@@ -85,6 +85,7 @@ const TABLES: &[&str] = &[
     // card from a session that cannot claim the first, so the owner's answer would
     // be lost.
     "github_manifest_binding",
+    "github_installation_look",
     "github_bot_receipt",
     "action_requests",
     "consent_call_keys",
@@ -628,7 +629,9 @@ fn identity(table: &str, row: &Record) -> String {
         "event_outbox" => vec!["event_key"],
         "event_outbox_failures" => vec!["event_key", "version"],
         "relay_cursor" => vec!["source"],
-        "github_app_handle" | "github_attested_probe" => vec!["app_handle_id"],
+        "github_app_handle" | "github_attested_probe" | "github_installation_look" => {
+            vec!["app_handle_id"]
+        }
         "github_repo_binding" => vec!["repository"],
         "github_bot_package_decision" => vec!["agent_id"],
         "github_bot_grants_observation" => vec![],

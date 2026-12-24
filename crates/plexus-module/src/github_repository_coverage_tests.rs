@@ -495,6 +495,292 @@ async fn only_a_flow_that_runs_as_a_fonso_may_ask() {
     assert_eq!(f.fleet.asked(), Vec::<Value>::new());
 }
 
+/// `(covered, reason)` of one row or one reply of `github.repository.coverage`.
+fn verdict(answer: &Value) -> (Option<bool>, Option<String>) {
+    (
+        answer["covered"].as_bool(),
+        answer["reason"].as_str().map(str::to_owned),
+    )
+}
+
+impl Fixture {
+    /// The reply of `github.coverage` on the Alfonso app's own route.
+    async fn app(&self, repositories: Value) -> (FrameType, Value) {
+        crate::connections_app_tests::AppRoute::desktop(&self.state)
+            .await
+            .call(
+                connections_app::GITHUB_COVERAGE,
+                json!({"repositories": repositories}),
+            )
+            .await
+    }
+
+    async fn rows(&self, repositories: &[&str]) -> Vec<Value> {
+        let (kind, reply) = self.app(json!(repositories)).await;
+        assert_eq!(kind, FrameType::Response, "{reply}");
+        assert_eq!(reply.as_object().unwrap().len(), 1);
+        serde_json::from_value(reply["repositories"].clone()).unwrap()
+    }
+
+    async fn row(&self, repository: &str) -> Value {
+        self.rows(&[repository]).await.remove(0)
+    }
+
+    fn folders(&self, change: impl FnOnce(&mut FolderState)) {
+        change(&mut self.folders.0.lock().unwrap());
+    }
+}
+
+/// Ada is in `project-1` and Lin in `project-2`, neither has a bot. What the app
+/// shows for a repository is what the Fonsos of its project are told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_app_and_a_fonso_are_told_the_same() {
+    let mut seen = BTreeSet::new();
+    for sign_in in ["active", "auth_required"] {
+        for watches in ["active", "refused", "retired"] {
+            let f = Fixture::new();
+            match watches {
+                "refused" => f.refuse(),
+                "retired" => f.run("UPDATE trigger_subscriptions SET status='retired'"),
+                _ => {}
+            }
+            f.run(&format!("UPDATE connections SET status='{sign_in}'"));
+            for label in [None, Some(""), Some("project-1"), Some("project-2")] {
+                f.watch_under(label);
+                for claimants in [&[][..], &["project-1"], &["project-1", "project-2"]] {
+                    f.folders(|folders| folders.remotes.clear());
+                    for project in claimants {
+                        f.claim(project, "Example-Org", "alpha");
+                    }
+                    let ada = verdict(&f.ask("ada", ALPHA).await["result"]);
+                    let lin = verdict(&f.ask("lin", ALPHA).await["result"]);
+                    let row = f.row(ALPHA).await;
+                    let case = format!("{sign_in} {watches} {label:?} {claimants:?}: {row}");
+                    let app = verdict(&row);
+                    let stranger = (Some(false), Some("not_your_project".to_owned()));
+                    match claimants.len() {
+                        0 if app.1.as_deref() == Some("no_project") => {
+                            assert_eq!((&ada, &lin), (&stranger, &stranger), "{case}");
+                        }
+                        // Nobody claims it now, but the watch still has the
+                        // project from before.
+                        0 => {
+                            let told = [ada, lin];
+                            let told: Vec<_> =
+                                told.iter().filter(|told| **told != stranger).collect();
+                            assert_eq!(told, [&app], "{case}");
+                        }
+                        1 => assert_eq!(app, ada, "{case}"),
+                        _ => {
+                            assert_eq!((&app, &app), (&ada, &lin), "{case}");
+                            assert_eq!(row["projects"], json!(claimants), "{case}");
+                        }
+                    }
+                    assert_eq!(row.get("projects").is_some(), claimants.len() > 1);
+                    seen.insert(app.1);
+                }
+            }
+        }
+    }
+    let seen: Vec<_> = seen.iter().map(|reason| reason.as_deref()).collect();
+    assert_eq!(
+        seen,
+        [
+            None,
+            Some("no_github_sign_in"),
+            Some("no_project"),
+            Some("not_watched_yet"),
+            Some("repository_not_readable"),
+            Some("several_projects"),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_agents_and_projects_cannot_say_is_unknown_for_that_repository_only() {
+    let unknown = (None, Some("unknown".to_owned()));
+    let beta = "example-org/beta";
+    let f = Fixture::new();
+    f.folders(|folders| folders.down = true);
+    let rows = f.rows(&[ALPHA, beta]).await;
+    assert_eq!(verdict(&rows[0]), (Some(true), None));
+    assert_eq!(verdict(&rows[1]), unknown);
+    assert_eq!(rows[1]["covered"], Value::Null);
+    refusal(&f.ask("ada", beta).await);
+    // A watch that no Fonso hears of promises nothing.
+    f.watch_under(None);
+    assert_eq!(verdict(&f.row(ALPHA).await), unknown);
+    f.watch_under(Some("project-1"));
+
+    // Of a folder that can't be read, only the repositories are missing that
+    // no other folder has.
+    f.claim("project-2", "example-org", "gamma");
+    f.folders(|folders| {
+        folders.down = false;
+        folders.unreadable = Some("project-1".into());
+    });
+    let rows = f.rows(&[ALPHA, beta, "example-org/gamma"]).await;
+    assert_eq!(verdict(&rows[0]), (Some(true), None));
+    assert_eq!(verdict(&rows[1]), unknown);
+    assert_eq!(
+        verdict(&rows[2]),
+        (Some(false), Some("not_watched_yet".into()))
+    );
+    // Without anybody to ask it is the same.
+    let mut f = Fixture::new();
+    Arc::get_mut(&mut f.state)
+        .unwrap()
+        .runtime
+        .repository_registry = None;
+    assert_eq!(verdict(&f.row(beta).await), unknown);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_app_gets_one_row_per_name_in_its_order_from_one_look() {
+    let f = Fixture::new();
+    f.claim("project-2", "example-org", "twice");
+    f.claim("project-1", "Example-Org", "Twice");
+    let asked = [
+        "example-org/unknown",
+        "Example-Org/ALPHA",
+        "not a name",
+        "example-org/twice",
+        "",
+        ALPHA,
+        "example-org/unknown",
+    ];
+    let rows = f.rows(&asked).await;
+    let answered: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["repository"].as_str().unwrap(),
+                row["reason"].as_str().unwrap_or("covered"),
+            )
+        })
+        .collect();
+    let reasons = [
+        "no_project",
+        "covered",
+        "invalid_name",
+        "several_projects",
+        "invalid_name",
+        "covered",
+        "no_project",
+    ];
+    assert_eq!(answered, asked.into_iter().zip(reasons).collect::<Vec<_>>());
+    assert_eq!(rows[3]["projects"], json!(["project-1", "project-2"]));
+    assert_eq!(f.folders.0.lock().unwrap().asked, 1);
+    // Whose Fonsos work in the projects isn't the app's question, and a read
+    // leaves no trace.
+    assert_eq!(f.fleet.asked(), Vec::<Value>::new());
+    assert!(f.audited().is_empty());
+
+    f.rows(&["no name", "example-org/"]).await;
+    assert_eq!(f.folders.0.lock().unwrap().asked, 1, "nothing to ask for");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_app_asks_for_1_to_100_names() {
+    let f = Fixture::new();
+    for count in [1, 100] {
+        assert_eq!(f.rows(&vec![ALPHA; count]).await.len(), count);
+    }
+    f.folders(|folders| folders.asked = 0);
+    for repositories in [
+        json!([]),
+        json!(vec![ALPHA; 101]),
+        json!(ALPHA),
+        json!([1]),
+        json!([null]),
+        Value::Null,
+    ] {
+        let (kind, reply) = f.app(repositories).await;
+        assert_eq!(kind, FrameType::Error);
+        assert_eq!(reply["code"], "invalid_request", "{reply}");
+    }
+    assert_eq!(f.folders.0.lock().unwrap().asked, 0);
+}
+
+/// The replies that the Alfonso app is built against.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn app_samples_match_the_handlers_replies() {
+    let watched = Fixture::new();
+    for (project, repo) in [
+        ("project-1", "beta"),
+        ("project-1", "shared"),
+        ("project-2", "shared"),
+    ] {
+        watched.claim(project, "example-org", repo);
+    }
+    let signed_out = Fixture::new();
+    signed_out.run("UPDATE connections SET status='auth_required'");
+    let refused = Fixture::new();
+    refused.refuse();
+    let unanswered = Fixture::new();
+    unanswered.folders(|folders| folders.down = true);
+    let many = [
+        ALPHA,
+        "example-org/beta",
+        "Example-Org/Shared",
+        "example-org/nobodys",
+        "example-org",
+        ALPHA,
+    ];
+    let mut samples = Vec::new();
+    for (name, fixture, repositories, expected) in [
+        (
+            "several-repositories.json",
+            &watched,
+            &many[..],
+            &[
+                "covered",
+                "not_watched_yet",
+                "several_projects",
+                "no_project",
+                "invalid_name",
+                "covered",
+            ][..],
+        ),
+        (
+            "no-github-sign-in.json",
+            &signed_out,
+            &[ALPHA],
+            &["no_github_sign_in"],
+        ),
+        (
+            "repository-not-readable.json",
+            &refused,
+            &[ALPHA],
+            &["repository_not_readable"],
+        ),
+        (
+            "unknown.json",
+            &unanswered,
+            &[ALPHA, "example-org/beta"],
+            &["covered", "unknown"],
+        ),
+        ("refused-empty-list.json", &watched, &[], &[]),
+    ] {
+        let (kind, body) = fixture.app(json!(repositories)).await;
+        let rows = body["repositories"].as_array().cloned().unwrap_or_default();
+        let answers: Vec<_> = rows
+            .iter()
+            .map(|row| row["reason"].as_str().unwrap_or("covered"))
+            .collect();
+        assert_eq!(answers, expected, "{name}: {body}");
+        let request = json!({"method": connections_app::GITHUB_COVERAGE,
+            "params": {"repositories": repositories}});
+        let reply = json!({"type": format!("{kind:?}"), "body": body});
+        samples.push((name, json!({"request": request, "reply": reply})));
+    }
+    crate::test_fixtures::check_captured_samples(
+        "github-coverage-v1",
+        "PLEXUS_REGENERATE_GITHUB_COVERAGE_SAMPLES",
+        samples,
+    );
+}
+
 /// The replies that Automations replays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn samples_match_the_handlers_replies() {
