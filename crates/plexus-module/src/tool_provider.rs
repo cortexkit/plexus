@@ -3,11 +3,12 @@
 pub(crate) mod offer_watch;
 
 use cortexkit_role_tool_provider::{
+    call::{ToolMajorPin, VersionedSchemaPin},
     catalog::{
         check_direct_param, check_flat_schema, check_modes, check_removed_param, schema_digest,
         select_direct, select_removed, select_tools_omitting, serves_call_mode,
         session_capabilities, CapabilityGuide, CatalogAnswer, CatalogRequest, CatalogTool,
-        GuideSection, RemovedTool, MAX_GUIDE_BYTES, MAX_REMOVED_MESSAGE_BYTES,
+        GuideSection, RemovedTool, ToolVersion, MAX_GUIDE_BYTES, MAX_REMOVED_MESSAGE_BYTES,
     },
     describe::{Major, RoleDescribe},
     ops, CATALOG_DIRECT, CATALOG_REMOVED, CATALOG_TOOLS, CATALOG_TOOLS_OMIT, PROVIDES,
@@ -1332,18 +1333,46 @@ fn facade_catalog() -> &'static (Vec<CatalogTool>, String) {
     })
 }
 
-pub(super) fn web_search_schema_pin() -> &'static str {
-    static PIN: OnceLock<String> = OnceLock::new();
-    PIN.get_or_init(|| {
-        facade_catalog()
-            .0
-            .iter()
-            .find(|tool| tool.name == WEB_SEARCH_TOOL)
-            .expect("the catalog serves web_search")
-            .schema_pin()
-            .encode()
-            .expect("the served web_search definition has a valid pin")
-    })
+/// The version the search tools will declare in the catalog. It isn't served
+/// yet. Once a catalog names a version, runners pin the tool's major version
+/// (`tp2:` pins) instead of its exact definition (`tp1:`), and a chat keeps
+/// that pin when the release is rolled back to this one.
+pub(crate) const SEARCH_TOOL_VERSION: ToolVersion = ToolVersion::new(1, 0, 0);
+
+/// What a call's `schema_pin` says about the definition its runner holds.
+#[derive(Debug, PartialEq)]
+pub(super) enum SearchPin {
+    /// The definition served today, or a version of its major.
+    Current,
+    /// Missing, malformed, for another tool, or an older unversioned definition.
+    Unknown,
+    /// Another major of the same tool, beside the pin this release would serve.
+    OtherMajor { held: String, current: String },
+}
+
+pub(super) fn search_pin(tool: &str, pin: Option<&str>) -> SearchPin {
+    let served = matches!(tool, WEB_SEARCH_TOOL | CODE_SEARCH_TOOL)
+        .then(|| facade_catalog().0.iter().find(|served| served.name == tool))
+        .flatten();
+    let (Some(pin), Some(served)) = (pin, served) else {
+        return SearchPin::Unknown;
+    };
+    match VersionedSchemaPin::parse(pin) {
+        Ok(VersionedSchemaPin::Tp2(held)) if held.tool == tool => {
+            if held.major == SEARCH_TOOL_VERSION.major {
+                return SearchPin::Current;
+            }
+            let digest = schema_digest(&served.input_schema).expect("search schemas have digests");
+            SearchPin::OtherMajor {
+                held: pin.to_owned(),
+                current: ToolMajorPin::new(tool, digest, SEARCH_TOOL_VERSION.major)
+                    .encode()
+                    .expect("search tools have a valid pin"),
+            }
+        }
+        Ok(held) if held == served.schema_pin() => SearchPin::Current,
+        _ => SearchPin::Unknown,
+    }
 }
 
 fn catalog_answer(

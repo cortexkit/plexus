@@ -355,6 +355,16 @@ fn facade_tool_reply_inner(
             }}));
         }
     };
+    let search_pin = tool_provider::search_pin(
+        name,
+        object
+            .get(subc_protocol::tool_call::SCHEMA_PIN_FIELD)
+            .and_then(Value::as_str),
+    );
+    if let tool_provider::SearchPin::OtherMajor { held, current } = &search_pin {
+        return Ok(json!({"error":
+            cortexkit_role_tool_provider::errors::tool_major_changed(name, held, current)}));
+    }
     let plugins = state.runtime.plugin_tools.current_for_store(state.store());
     if plugins.revoked_tool(name) {
         return Ok(revoked_plugin_reply());
@@ -1340,11 +1350,8 @@ fn facade_tool_reply_inner(
         (manifest::WEB_SEARCH_TOOL, _) => {
             // A missing or malformed pin does not invalidate a search. It
             // only means we cannot assume the runner's deadline covers a card
-            // wait. Exact equality with the encoded pin also checks its bounds.
-            let current_pin = object
-                .get(subc_protocol::tool_call::SCHEMA_PIN_FIELD)
-                .and_then(Value::as_str)
-                .is_some_and(|pin| pin == tool_provider::web_search_schema_pin());
+            // wait.
+            let current_pin = search_pin == tool_provider::SearchPin::Current;
             // Automations cancels flow calls after 30 s even with the current
             // pin. Cancelling a waiting call would withdraw the person's card.
             let wait_for_spending_card = current_pin

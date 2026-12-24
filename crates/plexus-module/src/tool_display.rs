@@ -230,7 +230,7 @@ fn search_views() -> &'static BTreeMap<String, ViewManifest> {
     VIEWS.get_or_init(|| {
         search_definitions()
             .into_iter()
-            .map(|definition| {
+            .flat_map(|definition| {
                 let (count, verb, now) = if definition.name == WEB_SEARCH_TOOL {
                     ("results", "Searched the web", "Searching the web")
                 } else {
@@ -253,17 +253,21 @@ fn search_views() -> &'static BTreeMap<String, ViewManifest> {
                 summary
                     .validate_for(&schema)
                     .expect("search summary fits record schema");
-                let view = ViewManifest::new(schema, Vec::new(), json!({}))
-                    .with_template_revision(2)
-                    .with_summary(summary)
-                    .with_tool(ViewTool::new(&definition.name, definition.schema, 2));
-                let pin = view
-                    .tool
-                    .as_ref()
-                    .expect("search views carry their tool")
-                    .schema_pin()
-                    .expect("search schemas produce pins");
-                (pin, view)
+                // Both forms of the pin stand for this definition: the one of
+                // today's catalog and the one a versioned catalog brings.
+                let version = crate::tool_provider::SEARCH_TOOL_VERSION;
+                [
+                    ViewTool::new(&definition.name, definition.schema.clone(), 2),
+                    ViewTool::new_versioned(&definition.name, definition.schema, version),
+                ]
+                .map(|tool| {
+                    let pin = tool.schema_pin().expect("search schemas produce pins");
+                    let view = ViewManifest::new(schema.clone(), Vec::new(), json!({}))
+                        .with_template_revision(2)
+                        .with_summary(summary.clone())
+                        .with_tool(tool);
+                    (pin, view)
+                })
             })
             .collect()
     })

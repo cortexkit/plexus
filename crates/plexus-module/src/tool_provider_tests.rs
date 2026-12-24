@@ -333,11 +333,18 @@ async fn role_describe_route_retains_tool_tags_and_advertises_selection() {
 async fn tool_display_views_serve_every_search_schema_pin() {
     use cortexkit_role_tool_provider::views::{ViewEntry, ViewsReply, ViewsRequest};
 
-    let pins = vec![
-        crate::tool_display::WEB_SEARCH_PIN.to_owned(),
-        "tp1:github_code_search:3679ba1a9176b57ac0b1d211c5c63a63f49cc87eec690a690d8777328c244a7f:2"
-            .to_owned(),
+    let unversioned = [
+        crate::tool_display::WEB_SEARCH_PIN,
+        crate::tool_display::CODE_SEARCH_PIN,
     ];
+    // A runner names the same two definitions by major once a catalog has a
+    // version, so both forms must find their view.
+    let versioned = unversioned.map(|pin| pin.replace("tp1:", "tp2:").replace(":2", ":1"));
+    let pins: Vec<String> = unversioned
+        .map(str::to_owned)
+        .into_iter()
+        .chain(versioned)
+        .collect();
     let request = ViewsRequest::new(pins.clone());
     let frame = send_metadata(
         subc_protocol::Principal::Direct,
@@ -355,7 +362,8 @@ async fn tool_display_views_serve_every_search_schema_pin() {
     let wire: Value = serde_json::from_slice(&frame.body).unwrap();
     answer.validate_writer_for(&request).unwrap();
     assert_eq!(answer.views.len(), pins.len());
-    for (tool, pin) in [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL].into_iter().zip(pins) {
+    let tools = [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL].into_iter().cycle();
+    for (tool, pin) in tools.zip(pins) {
         let ViewEntry::Manifest(view) = &answer.views[&pin] else {
             panic!("{tool} must have a view");
         };

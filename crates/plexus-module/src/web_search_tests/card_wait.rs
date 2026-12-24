@@ -747,6 +747,36 @@ async fn pin_gate_old_pin_refuses_immediately() {
     assert_legacy_pending_refusal(&h, reply);
 }
 
+/// A running chat keeps the pin of a newer release when that release is taken
+/// back, so this one must understand it before any catalog names a version.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_versioned_pin_of_the_same_major_waits() {
+    let h = Harness::new(true, [Answer::Reply(PENDING), Answer::Reply(ALLOW)]);
+    let newer_arguments = format!("tp2:web_search:{}:1", "a".repeat(64));
+    let reply = h
+        .search_with_pin(json!({"query":QUERY}), Some(json!(newer_arguments)))
+        .await;
+    assert_eq!(reply["result"]["backend"], "exa", "{reply}");
+    assert_eq!(h.tracker.verdicts().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pin_gate_other_major_is_refused_before_anything_is_sent() {
+    let h = Harness::new(true, []);
+    let held = format!("tp2:web_search:{}:2", "a".repeat(64));
+    let reply = h
+        .search_with_pin(json!({"query":QUERY}), Some(json!(held)))
+        .await;
+    assert_eq!(reply["error"]["code"], "tool_major_changed", "{reply}");
+    assert_eq!(
+        reply["error"]["detail"],
+        json!({"tool":"web_search","expected":held,
+            "current":WEB_SEARCH_PIN.replace("tp1:", "tp2:").replace(":2", ":1")})
+    );
+    assert_eq!(h.fixture.requests(), 0);
+    assert!(h.tracker.verdicts().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pin_gate_missing_pin_refuses_immediately() {
     let h = Harness::new(true, []);
