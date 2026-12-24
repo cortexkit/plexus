@@ -4,8 +4,9 @@
 //! Storing the key in the vault is the consent, so nobody is asked again. In
 //! return, each key is handled once, and only connections recorded here are
 //! ever touched: a computer whose operator made these connections by hand
-//! keeps them exactly as they are, and a connection the person removed stays
-//! removed.
+//! keeps them exactly as they are. A connection the person removed stays
+//! removed for the key they have. A key that is removed and stored again is a
+//! new consent and sets up everything that is missing.
 
 use super::github_watch_provision::{
     self as provision, Checked, GithubWatchPlan, ProvisionStatus, WatchConnection, WatchGrant,
@@ -147,7 +148,7 @@ enum State {
     Live,
     /// Revoked here because the key left the vault. It comes back with it.
     KeyGone,
-    /// The person revoked, disabled or deleted it. Final for every later key.
+    /// The person revoked, disabled or deleted it. Final for the key they had.
     PersonRemoved,
 }
 
@@ -163,9 +164,10 @@ impl State {
 
 /// Both decisions are kept the way a built-in connection keeps its own: as the
 /// revocation of a grant that never existed. The journal beside the database
-/// then replays them into a restored older store.
-fn removal_id(connection_id: &str) -> String {
-    format!("lg_github-key:{connection_id}")
+/// then replays them into a restored older store. Each names the key it was
+/// made under, so that it doesn't bind one that is stored anew.
+fn removal_id(connection_id: &str, incarnation: &str) -> String {
+    format!("lg_github-key:{incarnation}:{connection_id}")
 }
 
 fn left_alone_id(key: &GithubKey) -> String {
@@ -184,6 +186,32 @@ fn records(conn: &Connection, state: State) -> rusqlite::Result<Vec<String>> {
     conn.prepare("SELECT connection_id FROM github_key_connections WHERE state=?1 ORDER BY 1")?
         .query_map([state.as_str()], |row| row.get(0))?
         .collect()
+}
+
+fn recorded_state(conn: &Connection, id: &str) -> rusqlite::Result<Option<State>> {
+    for state in [State::Live, State::KeyGone, State::PersonRemoved] {
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM github_key_connections
+             WHERE connection_id=?1 AND state=?2)",
+            (id, state.as_str()),
+            |row| row.get(0),
+        )? {
+            return Ok(Some(state));
+        }
+    }
+    Ok(None)
+}
+
+/// The incarnation of the key that was handled last, also after it left.
+fn last_key(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT incarnation FROM github_key_setups
+         WHERE credential_id=?1 AND outcome='connected'
+         ORDER BY handled_at_ms DESC, rowid DESC LIMIT 1",
+        [CREDENTIAL_ID],
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 fn set_state(conn: &Connection, id: &str, state: State, now: i64) -> rusqlite::Result<()> {
@@ -219,6 +247,39 @@ fn activate(conn: &Connection, id: &str, from: &str, now: i64) -> rusqlite::Resu
         (OWNER, id, from, now),
     )?;
     Ok(changed != 0)
+}
+
+/// Make a connection of the plan with its permissions and labels.
+fn make(conn: &Connection, spec: &WatchConnection, now: i64) -> rusqlite::Result<()> {
+    let labels = labels::binding_labels_on_conn(conn, OWNER, &spec.connection_id, &spec.app_key)?;
+    provision::create(conn, spec, now, attribute)?;
+    labels::seed_binding_labels(conn, OWNER, &spec.connection_id, &spec.app_key, &labels)?;
+    audit(conn, &spec.connection_id, "auto_connected")?;
+    set_state(conn, &spec.connection_id, State::Live, now)
+}
+
+/// Permissions the person took away together with the connection. One that is
+/// still there stays as it is.
+fn restore_grants(conn: &Connection, spec: &WatchConnection, now: i64) -> rusqlite::Result<()> {
+    for grant in &spec.grants {
+        let held: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM grants WHERE principal=?1 AND connection_id=?2
+                AND grantee_principal=?3 AND authority_kind=?4 AND agent_id IS NULL
+                AND (expires_at IS NULL OR expires_at>?5))",
+            (
+                OWNER,
+                &spec.connection_id,
+                &grant.grantee,
+                &grant.authority_kind,
+                now,
+            ),
+            |row| row.get(0),
+        )?;
+        if !held {
+            provision::install_grant(conn, spec, grant, attribute)?;
+        }
+    }
+    Ok(())
 }
 
 fn attribute(audit: &mut AuditRecord) {
@@ -337,6 +398,19 @@ pub(super) const FAILING_WATCH: &str = concat!(
 );
 const _: () = assert!(crate::scheduler::CIRCUIT_BREAKER_FAILURES == 5);
 
+/// A watch `s` of a repository whose number can't be read, because the person
+/// removed the only connection of the plan that reads it. It waits.
+pub(super) const NUMBERLESS_WATCH: &str = concat!(
+    "(",
+    served_watch!(),
+    " AND s.status='active' AND s.outside_github_watch=0 AND json_valid(s.fixed_args)
+      AND s.connection_id<>'conn-github-actions'
+      AND NOT EXISTS (SELECT 1 FROM connections c WHERE c.principal=s.principal
+          AND c.connection_id='conn-github-actions' AND c.status NOT IN ('revoked','disabled'))
+      AND NOT EXISTS (SELECT 1 FROM github_repo_id_cache r WHERE r.repo_id IS NOT NULL
+          AND r.repo=lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))))"
+);
+
 /// Poll the watch once. One more failure suspends it again.
 fn look_again(conn: &Connection, watch: &str) -> rusqlite::Result<()> {
     conn.execute(
@@ -388,13 +462,15 @@ impl PlexusStore {
     /// the repository itself can be read, each watch gets its own. Only the
     /// computer that watches GitHub may call this.
     pub fn retry_stopped_watches(&self, now: i64) -> Result<(), StoreError> {
-        // A workflow-run poll reserves the most requests, so an issue or
-        // pull-request watch asks when the repository has one.
+        // A workflow-run poll reserves the most requests, and a repository
+        // without a release gives the same answer as one that isn't shown. So an
+        // issue or pull-request watch asks when the repository has one.
         let due = format!(
             "SELECT r.repo, s.subscription_id FROM github_repo_id_cache r
              JOIN trigger_subscriptions s ON {WATCHED_REPOSITORY}=r.repo
              WHERE {REFUSED_WATCH} AND r.refused_at_ms<=?2
-             ORDER BY s.action='list_workflow_runs' DESC, s.subscription_id DESC"
+             ORDER BY s.action IN ('list_workflow_runs','get_latest_release') DESC,
+                 s.subscription_id DESC"
         );
         let failed = format!(
             "SELECT s.subscription_id FROM trigger_subscriptions s
@@ -442,6 +518,24 @@ impl PlexusStore {
         })
     }
 
+    /// Whether this connection was made for the person's key and is in use.
+    pub(crate) fn github_key_serves(&self, connection_id: &str) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| serves(conn, connection_id))
+    }
+
+    /// Repositories that can't be watched because the person removed the
+    /// connection that reads a repository's number.
+    pub fn repositories_without_number(&self) -> Result<Vec<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(&format!(
+                "SELECT DISTINCT {WATCHED_REPOSITORY} FROM trigger_subscriptions s
+                 WHERE {NUMBERLESS_WATCH} ORDER BY 1"
+            ))?
+            .query_map([], |row| row.get(0))?
+            .collect()
+        })
+    }
+
     /// What is read only once an hour because it failed too often, as the
     /// action and the repository. Repositories that the key can't read at all
     /// are in [`Self::unreadable_repositories`] instead.
@@ -476,7 +570,9 @@ impl PlexusStore {
     }
 
     fn remove_for_person(&self, conn: &Connection, id: &str, now: i64) -> rusqlite::Result<()> {
-        self.record_github_key_decision(conn, removal_id(id), now)?;
+        if let Some(key) = last_key(conn)? {
+            self.record_github_key_decision(conn, removal_id(id, &key), now)?;
+        }
         set_state(conn, id, State::PersonRemoved, now)
     }
 
@@ -552,13 +648,13 @@ impl PlexusStore {
         )?;
         let mut outcome = "connected";
         if set_up_before {
-            self.bring_back(conn, now, &mut applied)?;
+            self.bring_back(conn, key, setup.is_none(), now, &mut applied)?;
         } else if self.leaves_alone(conn, key)? {
             self.record_github_key_decision(conn, left_alone_id(key), now)?;
             outcome = "left_alone";
             applied.renewed = false;
         } else {
-            match self.set_up(conn, now)? {
+            match self.set_up(conn, key, now)? {
                 Ok(usable) => applied.usable = usable,
                 Err(refusal) => return Ok(Err(refusal)),
             }
@@ -599,7 +695,7 @@ impl PlexusStore {
         Ok(false)
     }
 
-    fn set_up(&self, conn: &Connection, now: i64) -> Checked<Vec<String>> {
+    fn set_up(&self, conn: &Connection, key: &GithubKey, now: i64) -> Checked<Vec<String>> {
         let mut plan = plan();
         let mut removed = Vec::new();
         // In a store restored from before the setup, only the journal still
@@ -607,7 +703,10 @@ impl PlexusStore {
         plan.connections = plan
             .connections
             .into_iter()
-            .map(|spec| Ok((decided(conn, &removal_id(&spec.connection_id))?, spec)))
+            .map(|spec| {
+                let removal = removal_id(&spec.connection_id, &key.incarnation);
+                Ok((decided(conn, &removal)?, spec))
+            })
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
             .filter_map(|(gone, spec)| {
@@ -628,12 +727,7 @@ impl PlexusStore {
             .all(|status| *status == ProvisionStatus::Create));
         let mut usable = Vec::new();
         for spec in plan.connections {
-            let labels =
-                labels::binding_labels_on_conn(conn, OWNER, &spec.connection_id, &spec.app_key)?;
-            provision::create(conn, &spec, now, attribute)?;
-            labels::seed_binding_labels(conn, OWNER, &spec.connection_id, &spec.app_key, &labels)?;
-            audit(conn, &spec.connection_id, "auto_connected")?;
-            set_state(conn, &spec.connection_id, State::Live, now)?;
+            make(conn, &spec, now)?;
             usable.push(spec.connection_id);
         }
         for id in removed {
@@ -642,29 +736,62 @@ impl PlexusStore {
         Ok(Ok(usable))
     }
 
+    /// Give `key` the connections an earlier one had. `anew` says that this key
+    /// was never handled here: it also gets back what the person had removed
+    /// under another key.
     fn bring_back(
         &self,
         conn: &Connection,
+        key: &GithubKey,
+        anew: bool,
         now: i64,
         applied: &mut KeyApplied,
     ) -> rusqlite::Result<()> {
         self.note_removals(conn, now)?;
-        for id in records(conn, State::KeyGone)? {
-            match stored(conn, &id)? {
-                Some((status, true)) if status == "revoked" => {
-                    activate(conn, &id, "revoked", now)?;
-                    set_state(conn, &id, State::Live, now)?;
-                    audit(conn, &id, "auto_connected")?;
-                    applied.usable.push(id);
+        for spec in plan().connections {
+            let id = &spec.connection_id;
+            let Some(state) = recorded_state(conn, id)? else {
+                continue;
+            };
+            // In a restored store, only the journal knows that the person
+            // removed it under this key.
+            if decided(conn, &removal_id(id, &key.incarnation))? {
+                if state != State::PersonRemoved {
+                    connections_store::revoke_connection_on_conn(conn, OWNER, id, now)?;
+                    set_state(conn, id, State::PersonRemoved, now)?;
                 }
-                // Deleted, or made anew by someone else, since the key left.
-                _ => self.remove_for_person(conn, &id, now)?,
+                continue;
             }
-        }
-        for id in records(conn, State::Live)? {
-            if activate(conn, &id, "auth_required", now)? {
-                applied.usable.push(id);
+            if state == State::Live {
+                if activate(conn, id, "auth_required", now)? {
+                    applied.usable.push(id.clone());
+                }
+                continue;
             }
+            if state == State::PersonRemoved && !anew {
+                continue;
+            }
+            match stored(conn, id)? {
+                Some((status, true)) if matches!(&*status, "revoked" | "disabled") => {
+                    if state == State::PersonRemoved {
+                        // What happened since the removal isn't news.
+                        end_watches(conn, id, false)?;
+                        restore_grants(conn, &spec, now)?;
+                    }
+                    activate(conn, id, &status, now)?;
+                    set_state(conn, id, State::Live, now)?;
+                    audit(conn, id, "auto_connected")?;
+                }
+                None if anew => make(conn, &spec, now)?,
+                // Somebody else made it anew, or the person deleted it while
+                // this very key was away.
+                _ if state == State::KeyGone => {
+                    self.remove_for_person(conn, id, now)?;
+                    continue;
+                }
+                _ => continue,
+            }
+            applied.usable.push(id.clone());
         }
         Ok(())
     }
@@ -673,12 +800,15 @@ impl PlexusStore {
     /// operations that record it, and remove the ones a restored store brought
     /// back although the person had removed them.
     fn note_removals(&self, conn: &Connection, now: i64) -> rusqlite::Result<()> {
+        let Some(key) = last_key(conn)? else {
+            return Ok(());
+        };
         for id in records(conn, State::Live)? {
             let status = stored(conn, &id)?.map(|(status, _)| status);
             let in_use = status
                 .as_deref()
                 .is_some_and(|status| !matches!(status, "revoked" | "disabled"));
-            if in_use && !decided(conn, &removal_id(&id))? {
+            if in_use && !decided(conn, &removal_id(&id, &key))? {
                 continue;
             }
             connections_store::revoke_connection_on_conn(conn, OWNER, &id, now)?;

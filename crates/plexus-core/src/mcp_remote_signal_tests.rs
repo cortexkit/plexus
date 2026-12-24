@@ -306,3 +306,26 @@ fn a_refusal_that_names_permissions_never_ends_the_sign_in() {
     assert_eq!(named.provider_auth_status(), None);
     assert!(named.scope_challenge.is_some());
 }
+
+/// The texts are GitHub's own, from its open-source MCP server.
+#[test]
+fn a_repository_without_a_release_is_told_apart_from_a_failure() {
+    let latest = "get_latest_release";
+    let none = "failed to get latest release: GET \
+                https://api.github.com/repos/o/r/releases/latest: 404 Not Found []";
+    assert!(github_has_no_release(Some("github"), latest, none));
+    for (app, action, text) in [
+        (None, latest, none),
+        (Some("another"), latest, none),
+        (Some("github"), "get_release_by_tag", none),
+        (
+            Some("github"),
+            latest,
+            "failed to get latest release: GET \
+             https://api.github.com/repos/o/404/releases/latest: 403 Resource not accessible []",
+        ),
+        (Some("github"), latest, "failed to get GitHub client: 404 "),
+    ] {
+        assert!(!github_has_no_release(app, action, text), "{text}");
+    }
+}

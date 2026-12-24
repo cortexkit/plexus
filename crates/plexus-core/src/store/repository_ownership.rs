@@ -80,8 +80,9 @@ impl PlexusStore {
     }
 
     /// Retain the history of obsolete automatic watches without leaving them
-    /// resumable. Wait for a complete active replacement trio, including CI;
-    /// operational pauses and manually managed release watches are not replaced.
+    /// resumable. Wait for a complete active replacement trio, including CI. A
+    /// release watch only waits for its own replacement, because not every
+    /// repository has one. Operational pauses are not replaced.
     pub(crate) fn retire_replaced_repository_watches(&self) -> Result<usize, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             atomic(conn, || {
@@ -93,14 +94,19 @@ impl PlexusStore {
                         WHERE s.principal='direct' AND c.status='active' AND (
                             (s.connection_id='conn-github' AND c.app_key='github' AND s.action='list_issues') OR
                             (s.connection_id='conn-github-prs' AND c.app_key='github' AND s.action='list_pull_requests') OR
+                            (s.connection_id='conn-github-releases' AND c.app_key='github' AND s.action='get_latest_release'
+                                AND s.outside_github_watch=0) OR
                             (s.connection_id=?1 AND c.app_key='github_actions' AND s.action='list_workflow_runs'))
                     ), replaced AS (
-                        SELECT repo_name FROM eligible WHERE status='active'
+                        SELECT repo_name FROM eligible WHERE status='active' AND action<>'get_latest_release'
                         GROUP BY repo_name HAVING count(DISTINCT action)=3
+                    ), released AS (
+                        SELECT repo_name FROM eligible WHERE status='active' AND action='get_latest_release'
                     )
                     SELECT subscription_id FROM eligible WHERE status='suspended'
                     AND suspended_reason IN ('repository_identity_changed','catalog_schema_mismatch')
-                    AND repo_name IN (SELECT repo_name FROM replaced)",
+                    AND iif(action='get_latest_release', repo_name IN (SELECT repo_name FROM released),
+                        repo_name IN (SELECT repo_name FROM replaced))",
                 )?;
                 let ids = statement.query_map([GITHUB_ACTIONS_CONNECTION], |row| row.get::<_, String>(0))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -508,60 +514,133 @@ impl PlexusStore {
                     else {
                         continue;
                     };
-                    // Recheck in the insertion transaction so a concurrent pass cannot
-                    // duplicate an active or operationally suspended watch.
-                    let exists: bool = conn.query_row(
-                        &format!(
-                            "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions s JOIN connections c
-                     ON c.principal=s.principal AND c.connection_id=s.connection_id
-                     WHERE {WATCH_EXISTS_SQL} AND c.app_key='github' AND s.action=?1
-                      AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?2 || '/' || ?3))"
-                        ),
-                        rusqlite::params![plan.action, owner, repo],
-                        |r| r.get(0),
-                    )?;
-                    if exists {
-                        continue;
-                    }
-                    conn.execute(
-                        "INSERT INTO trigger_subscriptions
-                     (subscription_id, principal, connection_id, action, cadence_s, cursor_kind,
-                      cursor_state, fixed_args, schema_hash, status, generation, created_at_ms,
-                      project_id, project_source, actor_source_json)
-                     VALUES (?1,'direct',?2,?3,300,?4,?5,?6,?7,'active',0,?8,?9,'entorhinal',?10)",
-                        rusqlite::params![
-                            plan.subscription_id,
-                            plan.connection_id,
-                            plan.action,
-                            plan.cursor_kind,
-                            plan.cursor_state.to_string(),
-                            plan.fixed_args.to_string(),
-                            plan.schema_hash,
-                            now,
-                            project,
-                            plan.actor_source
-                                .as_ref()
-                                .map(|source| serde_json::to_string(source).unwrap())
-                        ],
-                    )?;
-                    if consent == WatchConsent::Key {
-                        remember_key_watch(conn, &plan.subscription_id)?;
-                    }
-                    ownership_audit(
-                        conn,
-                        "direct",
-                        &plan.subscription_id,
-                        "subscribe",
-                        &serde_json::json!({"owner":owner,"repo":repo,"project":project,
-                        "connection":plan.connection_id,"action":plan.action})
-                        .to_string(),
-                    )?;
-                    created += 1;
+                    created +=
+                        insert_repository_watch(conn, plan, (owner, repo), project, consent, now)?;
                 }
                 Ok(created)
             })
         })
     }
+
+    /// Watch the releases of a repository that `project` owns. The number of
+    /// watches made; zero while releases can't be watched. A setup without the
+    /// connection for releases still watches everything else.
+    pub(crate) fn create_release_watch(
+        &self,
+        owner: &str,
+        repo: &str,
+        project: &str,
+        now: i64,
+    ) -> Result<usize, StoreError> {
+        let (connection, action) = crate::github_watch::WatchKind::Release.poll();
+        let args = serde_json::json!({"owner":owner,"repo":repo});
+        // A watch made on the schema a new connection starts with would be
+        // suspended when the real one arrives.
+        let ready = self.inner.with_read(|conn| {
+            Ok(!repository_watch_exists(conn, action, (owner, repo))?
+                && built_in_connections::action_pinned(conn, connection, action)?)
+        })?;
+        if !ready {
+            return Ok(0);
+        }
+        let plan = self.prepare_subscription(
+            "direct",
+            connection,
+            action,
+            RELEASE_CADENCE_S,
+            &serde_json::json!({}),
+            &args,
+            true,
+        )?;
+        let Ok(plan) = plan else { return Ok(0) };
+        if plan.cursor_kind != "scalar_diff"
+            || self
+                .connection("direct", connection)?
+                .is_none_or(|connection| connection.app_key != "github")
+        {
+            return Ok(0);
+        }
+        self.inner.with_conn_fenced(|conn| {
+            atomic(conn, || {
+                match watch_consent_on_conn(conn, owner, repo, &[connection])? {
+                    Some(consent) => {
+                        insert_repository_watch(conn, &plan, (owner, repo), project, consent, now)
+                    }
+                    None => Ok(0),
+                }
+            })
+        })
+    }
+}
+
+/// Few releases happen, and none needs an answer within minutes.
+const RELEASE_CADENCE_S: i64 = 1800;
+
+fn repository_watch_exists(
+    conn: &rusqlite::Connection,
+    action: &str,
+    (owner, repo): (&str, &str),
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions s JOIN connections c
+             ON c.principal=s.principal AND c.connection_id=s.connection_id
+             WHERE {WATCH_EXISTS_SQL} AND c.app_key='github' AND s.action=?1
+              AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?2 || '/' || ?3))"
+        ),
+        [action, owner, repo],
+        |row| row.get(0),
+    )
+}
+
+/// Existence is read again in the insertion transaction, so a concurrent pass
+/// cannot duplicate an active or operationally suspended watch.
+fn insert_repository_watch(
+    conn: &rusqlite::Connection,
+    plan: &TriggerSubscription,
+    (owner, repo): (&str, &str),
+    project: &str,
+    consent: WatchConsent,
+    now: i64,
+) -> rusqlite::Result<usize> {
+    if repository_watch_exists(conn, &plan.action, (owner, repo))? {
+        return Ok(0);
+    }
+    conn.execute(
+        "INSERT INTO trigger_subscriptions
+         (subscription_id, principal, connection_id, action, cadence_s, cursor_kind,
+          cursor_state, fixed_args, schema_hash, status, generation, created_at_ms,
+          project_id, project_source, actor_source_json)
+         VALUES (?1,'direct',?2,?3,?11,?4,?5,?6,?7,'active',0,?8,?9,'entorhinal',?10)",
+        rusqlite::params![
+            plan.subscription_id,
+            plan.connection_id,
+            plan.action,
+            plan.cursor_kind,
+            plan.cursor_state.to_string(),
+            plan.fixed_args.to_string(),
+            plan.schema_hash,
+            now,
+            project,
+            plan.actor_source
+                .as_ref()
+                .map(|source| serde_json::to_string(source).unwrap()),
+            plan.cadence_s
+        ],
+    )?;
+    if consent == WatchConsent::Key {
+        remember_key_watch(conn, &plan.subscription_id)?;
+    }
+    ownership_audit(
+        conn,
+        "direct",
+        &plan.subscription_id,
+        "subscribe",
+        &serde_json::json!({"owner":owner,"repo":repo,"project":project,
+            "connection":plan.connection_id,"action":plan.action})
+        .to_string(),
+    )?;
+    Ok(1)
 }
 
 fn insert_ci_repository_watch(

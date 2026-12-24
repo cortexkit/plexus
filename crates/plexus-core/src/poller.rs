@@ -799,6 +799,19 @@ pub struct ScalarDiffStrategy {
 }
 
 impl ScalarDiffStrategy {
+    /// The vendor has no value yet. The next one is then a change, unlike the
+    /// first value a watch ever sees.
+    fn nothing_yet(cursor_state: &Value) -> Result<CursorAdvance, CursorError> {
+        let ordinal = read_i64(cursor_state, SCALAR_ORDINAL_KEY)?.unwrap_or(0);
+        Ok(CursorAdvance {
+            cursor_state: json!({SCALAR_KEY: Value::Null, SCALAR_ORDINAL_KEY: ordinal}),
+            dropped: Vec::new(),
+            items_examined: 0,
+            events: Vec::new(),
+            coverage_gap: None,
+        })
+    }
+
     /// Build from the manifest's declared shape. Returns `None` without a
     /// non-empty `scalar_field`: there is no honest default, and a wrong field
     /// name reads as "unchanged" forever rather than failing, so the caller
@@ -1553,6 +1566,10 @@ pub fn repo_identity_metrics() -> Value {
     REPO_IDENTITY_COUNTERS.snapshot()
 }
 
+/// The poll ended before anything was stored, because GitHub hasn't told us the
+/// repository's number yet. Every announced event carries it.
+const REPOSITORY_NUMBER_UNKNOWN: &str = "repository_number_unknown";
+
 struct PollRepository {
     name: String,
     event_name: &'static str,
@@ -2003,6 +2020,25 @@ where
                 }
             }
         }
+        // Without the repository's number an event could be stored but never
+        // announced, and it wouldn't be new any more once the number is known. A
+        // refused repository is still read, so that the refusals are counted.
+        match self.waits_for_number(subscription, repository.as_ref()) {
+            Ok(false) => {}
+            Ok(true) => {
+                return self.inconclusive_poll(
+                    principal,
+                    subscription,
+                    observed_at_ms,
+                    REPOSITORY_NUMBER_UNKNOWN,
+                )
+            }
+            Err(error) => {
+                return PollCycle::StoreFailed {
+                    reason: error.to_string(),
+                }
+            }
+        }
         let mut combined_response: Option<Value> = None;
         let mut sorted_head_scan = poll_shape
             .as_ref()
@@ -2033,28 +2069,32 @@ where
                 &subscription.schema_hash,
             ) {
                 Ok(response) => response,
+                Err(GovernedReadFailure::NothingThere)
+                    if subscription.cursor_kind == "scalar_diff"
+                        && self.shows_repository(repository.as_ref()) =>
+                {
+                    return self.complete(
+                        principal,
+                        subscription,
+                        ScalarDiffStrategy::nothing_yet(&subscription.cursor_state),
+                        observed_at_ms,
+                        poll_shape.as_ref().map(|shape| shape.item_kind.as_str()),
+                        None,
+                        repository.as_ref(),
+                    );
+                }
                 Err(failure) => {
                     let cycle = self.read_failure_cycle(principal, subscription_id, failure);
                     if matches!(&cycle, PollCycle::Inconclusive { code }
                         if !LOCAL_WATCH_REFUSALS.contains(&code.as_str()))
                         && !needs_credential_repair(&cycle)
-                        && matches!(
-                            subscription.action.as_str(),
-                            "list_issues" | "list_pull_requests"
-                        )
                     {
-                        match store.record_relay_poll_inconclusive(
-                            principal,
-                            subscription_id,
-                            observed_at_ms,
-                        ) {
-                            Ok(Some(retry_s)) => self.log_first_relay_retry(subscription, retry_s),
-                            Ok(None) => {}
-                            Err(error) => {
-                                return PollCycle::StoreFailed {
-                                    reason: error.to_string(),
-                                }
-                            }
+                        if let Err(error) =
+                            self.retry_relay_poll_soon(principal, subscription, observed_at_ms)
+                        {
+                            return PollCycle::StoreFailed {
+                                reason: error.to_string(),
+                            };
                         }
                     }
                     return cycle;
@@ -2180,6 +2220,75 @@ where
         }
     }
 
+    /// A watch that the webhook relay covers is polled rarely. After a poll that
+    /// settled nothing it is polled again sooner.
+    fn retry_relay_poll_soon(
+        &self,
+        principal: &str,
+        subscription: &TriggerSubscription,
+        observed_at_ms: i64,
+    ) -> Result<(), cortexkit_store::StoreError> {
+        if matches!(
+            subscription.action.as_str(),
+            "list_issues" | "list_pull_requests"
+        ) {
+            if let Some(retry_s) = self.engine.store().record_relay_poll_inconclusive(
+                principal,
+                &subscription.subscription_id,
+                observed_at_ms,
+            )? {
+                self.log_first_relay_retry(subscription, retry_s);
+            }
+        }
+        Ok(())
+    }
+
+    /// End a poll without a result: its position stays, and it counts neither
+    /// as a success nor as a failure of the vendor.
+    fn inconclusive_poll(
+        &self,
+        principal: &str,
+        subscription: &TriggerSubscription,
+        observed_at_ms: i64,
+        code: &str,
+    ) -> PollCycle {
+        match self.retry_relay_poll_soon(principal, subscription, observed_at_ms) {
+            Ok(()) => PollCycle::Inconclusive { code: code.into() },
+            Err(error) => PollCycle::StoreFailed {
+                reason: error.to_string(),
+            },
+        }
+    }
+
+    /// Whether the number of a repository watched with the person's key isn't
+    /// known yet, although GitHub hasn't refused the repository.
+    fn waits_for_number(
+        &self,
+        subscription: &TriggerSubscription,
+        repository: Option<&PollRepository>,
+    ) -> Result<bool, cortexkit_store::StoreError> {
+        let Some(repository) = repository.filter(|repository| repository.repo_id.is_none()) else {
+            return Ok(false);
+        };
+        let store = self.engine.store();
+        Ok(store.github_key_serves(&subscription.connection_id)?
+            && !store
+                .repo_id_cache(&repository.name)?
+                .is_some_and(|entry| entry.refused_at_ms.is_some()))
+    }
+
+    /// Whether GitHub names this repository to us.
+    fn shows_repository(&self, repository: Option<&PollRepository>) -> bool {
+        repository
+            .filter(|repository| repository.repo_id.is_some())
+            .is_some_and(|repository| {
+                self.engine
+                    .store()
+                    .repo_id_cache(&repository.name)
+                    .is_ok_and(|entry| entry.is_none_or(|entry| entry.refused_at_ms.is_none()))
+            })
+    }
+
     fn log_first_relay_retry(&self, subscription: &TriggerSubscription, retry_s: i64) {
         let relay_slow = self
             .relay_health
@@ -2260,7 +2369,8 @@ where
     }
 
     /// Failure to learn an id is degraded publication, not failure of the
-    /// watched list read. The committed name claim also throttles absent
+    /// watched list read; only a watch on the person's key waits for the id (see
+    /// [`Self::waits_for_number`]). The committed name claim also throttles absent
     /// connections and denied grants across all watches sharing that name.
     fn resolve_poll_repository(
         &self,
@@ -2775,7 +2885,7 @@ where
             GovernedReadFailure::Refused(_) => {
                 self.suspend(principal, subscription_id, &failure.code())
             }
-            GovernedReadFailure::VendorFailed { .. } => {
+            GovernedReadFailure::VendorFailed { .. } | GovernedReadFailure::NothingThere => {
                 self.vendor_failure_cycle(principal, subscription_id, failure.code())
             }
             GovernedReadFailure::Denied(Denial::Credential(CredentialDenial::Transient(_))) => {
@@ -2882,6 +2992,24 @@ where
         repository: Option<&PollRepository>,
     ) -> PollCycle {
         let store = self.engine.store();
+        if repository.is_some_and(|repository| repository.repo_id.is_none()) {
+            match store.github_key_serves(&subscription.connection_id) {
+                Ok(false) => {}
+                Ok(true) => {
+                    return self.inconclusive_poll(
+                        principal,
+                        subscription,
+                        observed_at_ms,
+                        REPOSITORY_NUMBER_UNKNOWN,
+                    )
+                }
+                Err(error) => {
+                    return PollCycle::StoreFailed {
+                        reason: error.to_string(),
+                    }
+                }
+            }
+        }
         let mut advance = match advance {
             Ok(advance) => advance,
             Err(error) => {
@@ -3390,6 +3518,10 @@ where
             GovernedReadFailure::OutcomeUnknown => EnrichmentFailure::new(
                 ActorUnknownCode::TransportFailure,
                 "transport_failure: outcome_unknown".to_string(),
+            ),
+            GovernedReadFailure::NothingThere => EnrichmentFailure::new(
+                ActorUnknownCode::TransportFailure,
+                "transport_failure: nothing_there".to_string(),
             ),
             GovernedReadFailure::NotSent { code, message } => {
                 if matches!(
@@ -4317,6 +4449,9 @@ enum GovernedReadFailure {
     Denied(Denial),
     /// The vendor answered with a definitive failure.
     VendorFailed { code: String, message: String },
+    /// The vendor answered that what was asked for doesn't exist. A failure,
+    /// unless the caller knows that it can be missing.
+    NothingThere,
     /// The request may or may not have reached the vendor.
     OutcomeUnknown,
     /// The request was refused locally and never reached the vendor.
@@ -4348,6 +4483,7 @@ impl GovernedReadFailure {
             }
             Self::Denied(denial) => denial.reason_code().to_string(),
             Self::VendorFailed { code, .. } | Self::NotSent { code, .. } => code.clone(),
+            Self::NothingThere => "nothing_there".to_string(),
             Self::OutcomeUnknown => "outcome_unknown".to_string(),
         }
     }
@@ -4416,8 +4552,14 @@ where
         denial => GovernedReadFailure::Denied(denial),
     })?;
     let _in_flight = budget::enter_leg(&reservation.connection_id, &reservation.action);
-    match engine.revalidate_and_dispatch(&reservation).outcome {
+    let dispatched = engine.revalidate_and_dispatch(&reservation);
+    match dispatched.outcome {
         TransportOutcome::Completed { response } => Ok(response),
+        TransportOutcome::VendorFailed { .. }
+            if dispatched.error_signal == Some(crate::manifest::ErrorSignal::NoResults) =>
+        {
+            Err(GovernedReadFailure::NothingThere)
+        }
         TransportOutcome::VendorFailed { code, message } => {
             Err(GovernedReadFailure::VendorFailed { code, message })
         }

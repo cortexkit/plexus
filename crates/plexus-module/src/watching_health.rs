@@ -39,6 +39,13 @@ pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
             .map_err(|error| error.to_string()),
     );
     put(
+        "repositoriesWithoutNumber",
+        store
+            .repositories_without_number()
+            .map(|repositories| json!(repositories))
+            .map_err(|error| error.to_string()),
+    );
+    put(
         "heldTools",
         store
             .held_own_tools()
@@ -58,6 +65,13 @@ pub(crate) fn notes(metrics: &Value) -> Vec<String> {
     if let Some(names) = names(&metrics["unreadableRepositories"]) {
         notes.push(format!(
             "the GitHub key can't read {names}, so nothing there is watched"
+        ));
+    }
+    if let Some(names) = names(&metrics["repositoriesWithoutNumber"]) {
+        notes.push(format!(
+            "new repositories can't be watched ({names}) because the \"GitHub Actions\" connection \
+             was removed; to get it back, remove the GitHub key under \"Sign-ins & keys\" and add \
+             it again"
         ));
     }
     notes.extend(failing_watches(&metrics["failingWatches"]));
@@ -177,6 +191,18 @@ mod tests {
         assert_eq!(
             notes(&json!({"unreadableRepositories":["a/1","a/2","a/3","a/4","a/5","a/6","a/7"]})),
             ["the GitHub key can't read a/1, a/2, a/3, a/4, a/5 and 2 more, so nothing there is watched"]
+        );
+    }
+
+    #[test]
+    fn a_removed_connection_that_new_repositories_need_has_a_way_back() {
+        assert_eq!(
+            notes(&json!({"repositoriesWithoutNumber":["owner/new"]})),
+            [
+                "new repositories can't be watched (owner/new) because the \"GitHub Actions\" \
+              connection was removed; to get it back, remove the GitHub key under \"Sign-ins & \
+              keys\" and add it again"
+            ]
         );
     }
 

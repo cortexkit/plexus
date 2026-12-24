@@ -1232,16 +1232,22 @@ impl PlexusStore {
     /// can't read are no such work either: their polls fail until the person
     /// chooses the repository for the key, which says nothing about the scheduler.
     /// The same holds for a watch that failed so often that it is read only once
-    /// an hour. Health names both in a sentence of their own.
+    /// an hour, and for one that waits for its repository's number. Health names
+    /// each in a sentence of its own. Release watches are far slower than all
+    /// others, so their cadence only counts where nothing else is watched:
+    /// otherwise a stopped scheduler would be noticed much later.
     pub fn active_subscription_schedule(&self) -> Result<Option<(u64, u64)>, StoreError> {
         let (count, max_cadence_s): (i64, Option<i64>) = self.inner.with_read(|conn| {
             conn.query_row(
                 &format!(
-                    "SELECT COUNT(*), MAX(s.cadence_s)
+                    "SELECT COUNT(*), COALESCE(
+                            MAX(s.cadence_s) FILTER (WHERE s.action <> 'get_latest_release'),
+                            MAX(s.cadence_s))
                        FROM trigger_subscriptions s
                       WHERE s.status = 'active' AND NOT {UNREADABLE_REPOSITORY}
-                        AND NOT {}",
-                    github_key_auto::FAILING_WATCH
+                        AND NOT {} AND NOT {}",
+                    github_key_auto::FAILING_WATCH,
+                    github_key_auto::NUMBERLESS_WATCH
                 ),
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),

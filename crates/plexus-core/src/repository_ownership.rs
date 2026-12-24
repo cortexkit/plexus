@@ -304,6 +304,7 @@ fn reconcile_with_budget(
                         &[
                             "conn-github",
                             "conn-github-prs",
+                            "conn-github-releases",
                             crate::poller::GITHUB_ACTIONS_CONNECTION,
                         ],
                     )?
@@ -326,6 +327,8 @@ fn reconcile_with_budget(
                             report.created += store.create_repository_watches(
                                 &owner, &repo, &project, consent, now_ms,
                             )?;
+                            report.created +=
+                                store.create_release_watch(&owner, &repo, &project, now_ms)?;
                             if consent == WatchConsent::Key {
                                 report.created +=
                                     store.create_key_ci_watch(&owner, &repo, &project, now_ms)?;

@@ -45,7 +45,10 @@ struct Seen {
     down: bool,
     /// Whether the key may read the repository.
     unreadable: bool,
+    /// Whether GitHub fails to answer which repository it is.
+    nameless: bool,
     issues: Vec<Value>,
+    release: Option<Value>,
     /// How often each tool or path was asked for with the accepted key.
     calls: BTreeMap<String, usize>,
     refused: usize,
@@ -163,6 +166,16 @@ fn mcp_answer(seen: &mut Seen, message: &Value) -> Option<(u16, Value)> {
         "tools/call" => {
             let name = message["params"]["name"].as_str().unwrap().to_owned();
             *seen.calls.entry(name.clone()).or_default() += 1;
+            if name == "get_latest_release" && !seen.unreadable && seen.release.is_none() {
+                let text = "failed to get latest release: GET \
+                            https://api.github.com/repos/owner/repo/releases/latest: \
+                            404 Not Found []";
+                return Some((
+                    200,
+                    json!({"jsonrpc":"2.0","id":message["id"],
+                        "result":{"content":[{"type":"text","text":text}],"isError":true}}),
+                ));
+            }
             let answer = match name.as_str() {
                 "list_issues" => {
                     // GitHub itself leaves out what is older than `since`. Its
@@ -178,6 +191,7 @@ fn mcp_answer(seen: &mut Seen, message: &Value) -> Option<(u16, Value)> {
                     json!({"issues":issues,"pageInfo":{"hasNextPage":false}})
                 }
                 "list_pull_requests" => json!(seen.issues),
+                "get_latest_release" => json!(seen.release),
                 _ => json!([]),
             };
             json!({"content":[{"type":"text","text":if seen.unreadable {
@@ -213,6 +227,9 @@ fn rest_answer(seen: &mut Seen, path: &str) -> (u16, Value) {
     }
     if seen.unreadable {
         return (404, json!({"message":"Not Found"}));
+    }
+    if seen.nameless && !path.ends_with("/actions/runs") {
+        return (502, json!({"message":"Bad Gateway"}));
     }
     if path.ends_with("/actions/runs") {
         // A run that failed long before the watch began.
@@ -459,7 +476,7 @@ async fn a_stored_key_brings_github_watching_without_an_operator() {
     let notices = module.vault.watches.lock().unwrap()[0].clone();
     notices.send(json!({"kind":"changed"})).await.unwrap();
 
-    assert!(eventually(WAIT, || module.watches("active") == 3).await);
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
     assert!(module.all("active"));
     let store = module.store();
     for spec in plan().connections {
@@ -497,7 +514,12 @@ async fn a_stored_key_brings_github_watching_without_an_operator() {
     actions.sort_unstable();
     assert_eq!(
         actions,
-        ["list_issues", "list_pull_requests", "list_workflow_runs"]
+        [
+            "get_latest_release",
+            "list_issues",
+            "list_pull_requests",
+            "list_workflow_runs"
+        ]
     );
     for watch in &watches {
         assert_eq!(watch.project_id.as_deref(), Some("project"));
@@ -658,7 +680,7 @@ async fn a_new_customers_key_alone_leads_to_a_stored_event() {
     assert_eq!(watching().1["candidate"], true);
     role.hold().await;
 
-    assert!(eventually(WAIT, || module.watches("active") == 3).await);
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
     let polled = || {
         let watches = store.list_subscriptions(OWNER, None, None).unwrap();
         watches
@@ -746,34 +768,35 @@ async fn a_connection_the_person_removed_stays_removed() {
             look(&module, &mut Reconciler::default(), &key("one", 1));
             assert_eq!(module.statuses(), expected);
         }
-        // After a restart, for a replaced key and for one stored anew.
-        for reply in [key("one", 1), key("one", 2), list(vec![]), key("two", 1)] {
+        // After a restart, and for a replaced key.
+        for reply in [key("one", 1), key("one", 2)] {
             let module = start(db.path(), &github);
             look(&module, &mut Reconciler::default(), &reply);
-            if !reply["result"]["credentials"]
-                .as_array()
-                .unwrap()
-                .is_empty()
-            {
-                assert_eq!(module.statuses(), expected, "{removal}: {reply}");
-            }
+            assert_eq!(module.statuses(), expected, "{removal}: {reply}");
         }
         // In a restored store. One from before the setup never gets the
-        // connection; one that still has it loses it again.
-        for (backup, left) in [
-            ("before-key.db", None),
-            ("before-removal.db", Some("revoked")),
+        // connection; one that still has it loses it again. A key that was
+        // removed and stored again since then sets up everything.
+        for (backup, stored, left) in [
+            ("before-key.db", key("one", 1), None),
+            ("before-removal.db", key("one", 1), Some("revoked")),
+            ("before-key.db", key("two", 1), Some("active")),
+            ("before-removal.db", key("two", 1), Some("active")),
         ] {
             for sidecar in ["-wal", "-shm"] {
                 let _ = std::fs::remove_file(format!("{}{sidecar}", db.path().display()));
             }
             std::fs::copy(older(backup), db.path()).unwrap();
             let module = start(db.path(), &github);
-            look(&module, &mut Reconciler::default(), &key("one", 1));
+            look(&module, &mut Reconciler::default(), &stored);
             let statuses = module.statuses();
             for (id, status) in IDS.iter().zip(statuses) {
                 let expected = if *id == PRS { left } else { Some("active") };
-                assert_eq!(status.as_deref(), expected, "{removal}, {backup}: {id}");
+                assert_eq!(
+                    status.as_deref(),
+                    expected,
+                    "{removal}, {backup}, {stored}: {id}"
+                );
             }
         }
     }
@@ -801,7 +824,7 @@ async fn the_key_gone_ends_its_connections_and_a_new_one_brings_them_back() {
         assert!(rows(db.path(), "github_key_setups").is_empty());
     }
     look(&module, &mut reconciler, &key("one", 1));
-    assert!(eventually(WAIT, || module.watches("active") == 3).await);
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
     for reply in &unknown {
         for mut reconciler in [Reconciler::default(), std::mem::take(&mut reconciler)] {
             look(&module, &mut reconciler, reply);
@@ -813,24 +836,131 @@ async fn the_key_gone_ends_its_connections_and_a_new_one_brings_them_back() {
     assert!(module.all("revoked"));
     assert_eq!(
         (module.watches("active"), module.watches("retired")),
-        (0, 3)
+        (0, 4)
     );
     let ids = |table: &str| rows(db.path(), table).len();
     let (grants, labels) = (ids("grants"), ids("connection_labels"));
 
-    // Removed on purpose while the key is away.
+    // Also what the person deletes while the key is away: storing a key again is
+    // how they get everything back.
     remove(module.store(), PRS, "deleted");
+    assert_eq!(ids("grants"), grants - 1);
     look(&module, &mut reconciler, &key("two", 1));
-    for (id, status) in IDS.iter().zip(module.statuses()) {
-        let expected = (*id != PRS).then_some("active");
-        assert_eq!(status.as_deref(), expected, "{id}");
+    assert!(module.all("active"));
+    assert_eq!((ids("grants"), ids("connection_labels")), (grants, labels));
+    // New watches for all of them.
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
+    // The deleted connection took its own ended watch with it.
+    assert_eq!(module.watches("retired"), 3);
+    scheduler.abort();
+}
+
+/// Most repositories have no release. GitHub answers that with an error, which
+/// is no failure, and the first release after it is news.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repository_without_a_release_is_fine_and_its_first_one_is_reported_once() {
+    let db = Scratch::database("github-key-first-release");
+    let github = GitHub::start();
+    let module = start(db.path(), &github);
+    let (_stop, stop) = mpsc::channel(1);
+    let scheduler = spawn_test_scheduler(Arc::clone(&module.state), stop);
+    look(&module, &mut Reconciler::default(), &key("one", 1));
+    let watch = || {
+        let watches = module.store().list_subscriptions(OWNER, None, None);
+        watches
+            .unwrap()
+            .into_iter()
+            .find(|watch| watch.action == "get_latest_release")
+    };
+    let polled = async || {
+        let asked = github.calls("get_latest_release");
+        module.polled();
+        let done = || {
+            github.calls("get_latest_release") > asked
+                && watch().is_some_and(|watch| watch.last_success_at_ms.is_some())
+        };
+        assert!(eventually(WAIT, done).await);
+        assert!(scheduler_passes(&module.state.health, 2).await);
+    };
+    assert!(eventually(WAIT, || watch().is_some()).await);
+    let releases = || {
+        let events = module.store().list_events(OWNER, None, None).unwrap();
+        events
+            .iter()
+            .filter(|event| event.item_kind.as_deref() == Some("release"))
+            .count()
+    };
+    // More often than a watch may fail.
+    for _ in 0..6 {
+        polled().await;
+        let watch = watch().unwrap();
+        assert_eq!(watch.status, "active");
+        assert_eq!(watch.consecutive_vendor_failures, 0);
     }
-    assert_eq!(
-        (ids("grants"), ids("connection_labels")),
-        (grants - 1, labels - 1)
+    assert_eq!(releases(), 0);
+
+    github.seen().release = Some(json!({"id":9,"tag_name":"v1","name":"First",
+        "created_at":LONG_AGO,"published_at":LONG_AGO,"author":{"login":"author"}}));
+    for _ in 0..2 {
+        polled().await;
+        assert_eq!(releases(), 1);
+    }
+    let conn = rusqlite::Connection::open(db.path()).unwrap();
+    let notices: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM event_outbox WHERE event_name='github_release_published'
+             AND repo='owner/repo' AND project='project'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(notices, 1);
+    scheduler.abort();
+}
+
+/// Without its repository's number an event could be stored but never
+/// announced, and later it wouldn't be new any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_is_stored_before_the_repositorys_number_is_known() {
+    let db = Scratch::database("github-key-number");
+    let github = GitHub::start();
+    github.seen().nameless = true;
+    let module = start(db.path(), &github);
+    let (_stop, stop) = mpsc::channel(1);
+    let scheduler = spawn_test_scheduler(Arc::clone(&module.state), stop);
+    look(&module, &mut Reconciler::default(), &key("one", 1));
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
+    github.seen().issues.push(item(2, "2099-01-02T03:04:05Z"));
+    let asked = || github.calls("/repos/owner/repo");
+    assert!(eventually(WAIT, || asked() > 0).await);
+    module.polled();
+    assert!(scheduler_passes(&module.state.health, 3).await);
+    let store = module.store();
+    assert!(store.list_events(OWNER, None, None).unwrap().is_empty());
+    assert_eq!(github.calls("list_issues"), 0);
+    for watch in store.list_subscriptions(OWNER, None, None).unwrap() {
+        assert_eq!(watch.status, "active", "{}", watch.action);
+        assert_eq!(watch.consecutive_vendor_failures, 0, "{}", watch.action);
+    }
+
+    // A minute later GitHub answers, and the issue is announced once.
+    github.seen().nameless = false;
+    rusqlite::Connection::open(db.path())
+        .unwrap()
+        .execute(
+            "UPDATE github_repo_id_cache SET last_attempt_at_ms=last_attempt_at_ms-60000",
+            [],
+        )
+        .unwrap();
+    module.polled();
+    let announced = || rows(db.path(), "event_outbox").len();
+    assert!(
+        eventually(WAIT, || announced() == 2).await,
+        "the issue and the pull request"
     );
-    // New watches, for what is left.
-    assert!(eventually(WAIT, || module.watches("active") == 2).await);
+    module.polled();
+    assert!(scheduler_passes(&module.state.health, 3).await);
+    assert_eq!(announced(), 2);
     scheduler.abort();
 }
 
@@ -843,7 +973,7 @@ async fn a_refused_key_asks_for_a_new_one_and_a_replaced_key_is_used_at_once() {
     let scheduler = spawn_test_scheduler(Arc::clone(&module.state), stop);
     let mut reconciler = Reconciler::default();
     look(&module, &mut reconciler, &key("one", 1));
-    assert!(eventually(WAIT, || module.watches("active") == 3).await);
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
     let purposes: Vec<_> = module
         .overview()
         .iter()
@@ -896,7 +1026,7 @@ async fn a_refused_key_asks_for_a_new_one_and_a_replaced_key_is_used_at_once() {
     let refused = github.seen().refused;
     assert!(scheduler_passes(&module.state.health, 3).await);
     assert_eq!(github.seen().refused, refused);
-    assert_eq!(module.watches("active"), 3);
+    assert_eq!(module.watches("active"), 4);
     assert_eq!(module.watches("suspended"), 0);
 
     // `ck auth login --replace`: the same record, one version higher.
@@ -960,7 +1090,7 @@ async fn a_restart_finishes_a_setup_that_stopped_before_discovery() {
     reconciler.reconcile(&module.state, &key("one", 1), now + 61_000, false);
     assert_eq!(module.pinned(), 6);
     assert!(!reconciler.due(i64::MAX));
-    assert!(eventually(WAIT, || module.watches("active") == 3).await);
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
     assert!(module.all("active"), "a failed discovery leaves no trace");
     assert_eq!(
         module
@@ -1038,7 +1168,7 @@ async fn a_computer_without_the_role_sets_up_and_stands_by() {
 
     holds.store(true, std::sync::atomic::Ordering::SeqCst);
     assert!(module.state.runtime.watch_github.held());
-    assert!(eventually(WAIT, || module.watches("active") == 3).await);
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
     scheduler.abort();
 }
 
@@ -1053,7 +1183,7 @@ async fn an_unreadable_repository_is_named_without_a_degraded_service() {
     let (_stop, stop) = mpsc::channel(1);
     let scheduler = spawn_test_scheduler(Arc::clone(&module.state), stop);
     look(&module, &mut Reconciler::default(), &key("one", 1));
-    assert!(eventually(WAIT, || module.watches("active") == 3).await);
+    assert!(eventually(WAIT, || module.watches("active") == 4).await);
     // The only repository there is fails for longer than a working scheduler
     // may go without a finished poll.
     let failed = || {
@@ -1071,7 +1201,7 @@ async fn an_unreadable_repository_is_named_without_a_degraded_service() {
     assert!(
         eventually(WAIT, || {
             module.polled();
-            module.watches("suspended") == 3
+            module.watches("suspended") == 4
         })
         .await
     );
@@ -1104,7 +1234,7 @@ async fn an_unreadable_repository_is_named_without_a_degraded_service() {
             None,
         );
         reconciler.follow_up(&standby.state, now_ms());
-        assert_eq!(module.watches("suspended"), 3);
+        assert_eq!(module.watches("suspended"), 4);
 
         reconciler.follow_up(&module.state, now_ms());
         assert_service_is_fine(&module);
@@ -1113,7 +1243,7 @@ async fn an_unreadable_repository_is_named_without_a_degraded_service() {
         // The next time it is due, the breaker suspends it without a question.
         let suspended = || {
             module.polled();
-            module.watches("suspended") == 3
+            module.watches("suspended") == 4
         };
         assert!(eventually(WAIT, suspended).await);
         // A second look within the hour asks nothing.
@@ -1130,7 +1260,7 @@ async fn an_unreadable_repository_is_named_without_a_degraded_service() {
     };
     assert_eq!(
         gaps(),
-        4,
+        5,
         "one per watch, and the latest of the one retried"
     );
 
@@ -1141,7 +1271,7 @@ async fn an_unreadable_repository_is_named_without_a_degraded_service() {
     an_hour_passes(db.path());
     reconciler.follow_up(&module.state, now_ms());
     assert!(
-        eventually(WAIT, || module.watches("active") == 3
+        eventually(WAIT, || module.watches("active") == 4
             && module
                 .store()
                 .list_subscriptions(OWNER, None, None)

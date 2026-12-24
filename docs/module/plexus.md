@@ -37,13 +37,14 @@ Most of it works without any steps once it is installed.
 Good to know:
 
 - **Which repositories:** a project's repository is the one that `origin` in its folder points to. A Fonso hears only about the repositories of its own projects, and only if your key can read them.
-- **How fast:** Service Connections asks GitHub every few minutes.
+- **How fast:** Service Connections asks GitHub every few minutes, and for new releases every half hour.
+- **Not recognized yet:** a repository whose `origin` contains a name, such as `https://name@github.com/owner/repo.git`, or uses an SSH name from your `~/.ssh/config`. Change it to `https://github.com/owner/repo.git` or `git@github.com:owner/repo.git` with `git remote set-url origin …`.
 - **One key** covers one person or one organization.
 - **Builds:** you hear about GitHub Actions. Such a key can't see the checks of other build services.
 - **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself.
 - **A repository is missing?** `ck health plexus` names the repositories that your key can't read. Open the key on GitHub, add them under "Repository access" and save; Service Connections notices it within the hour, without a new key. The same goes for a permission that the key lacks, for example "Pull requests".
 - **Several computers:** one of them watches GitHub, and only for projects whose folder it has itself.
-- **To stop it,** remove the key.
+- **To stop it,** remove the key. If you removed only one of the GitHub connections and want it back, remove the key and add it again.
 
 ## Features
 

@@ -5,6 +5,9 @@ use super::*;
 
 const REPO_RETRY_MS: i64 = 3_600_000;
 const REPO_REFRESH_MS: i64 = 24 * REPO_RETRY_MS;
+/// Until the number is known, nothing that happens in the repository can be
+/// announced, so it is asked for again sooner.
+const REPO_UNKNOWN_RETRY_MS: i64 = 60_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoIdCacheEntry {
@@ -12,13 +15,20 @@ pub struct RepoIdCacheEntry {
     pub repo_id: Option<i64>,
     pub last_attempt_at_ms: i64,
     pub resolved_at_ms: Option<i64>,
+    /// When GitHub answered that the key may not see the repository.
+    pub refused_at_ms: Option<i64>,
 }
 
 impl RepoIdCacheEntry {
     pub fn resolution_due(&self, now: i64) -> bool {
+        let retry = if self.repo_id.is_none() && self.refused_at_ms.is_none() {
+            REPO_UNKNOWN_RETRY_MS
+        } else {
+            REPO_RETRY_MS
+        };
         self.resolved_at_ms
             .is_none_or(|at| now.saturating_sub(at) >= REPO_REFRESH_MS)
-            && now.saturating_sub(self.last_attempt_at_ms) >= REPO_RETRY_MS
+            && now.saturating_sub(self.last_attempt_at_ms) >= retry
     }
 }
 
@@ -64,8 +74,8 @@ impl PlexusStore {
 
     /// Commit the last-attempt time for this case-insensitive owner/name and
     /// its GitHub request quota reservation together. Watches sharing the name
-    /// cannot both resolve it within an hour; successful resolutions are refreshed
-    /// after a day. Quota deferral leaves the attempt time unchanged for retry.
+    /// cannot both resolve it within an hour, or within a minute while no id is
+    /// known; successful resolutions are refreshed after a day. Quota deferral leaves the attempt time unchanged for retry.
     pub fn reserve_repo_id_resolution(
         &self,
         principal: &str,
@@ -196,7 +206,7 @@ pub(in crate::storage) fn record_repo_id_resolution_on_conn(
 
 fn cache_entry(conn: &Connection, repo: &str) -> rusqlite::Result<Option<RepoIdCacheEntry>> {
     conn.query_row(
-        "SELECT repo, repo_id, last_attempt_at_ms, resolved_at_ms
+        "SELECT repo, repo_id, last_attempt_at_ms, resolved_at_ms, refused_at_ms
         FROM github_repo_id_cache WHERE repo = lower(?1)",
         [repo],
         |r| {
@@ -205,6 +215,7 @@ fn cache_entry(conn: &Connection, repo: &str) -> rusqlite::Result<Option<RepoIdC
                 repo_id: r.get(1)?,
                 last_attempt_at_ms: r.get(2)?,
                 resolved_at_ms: r.get(3)?,
+                refused_at_ms: r.get(4)?,
             })
         },
     )
