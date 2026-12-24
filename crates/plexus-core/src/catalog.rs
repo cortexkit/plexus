@@ -1347,6 +1347,36 @@ impl CatalogReconciler {
     }
 }
 
+/// The label a server-listed tool has before the person chooses one: from the
+/// reviewed manifest entry when that decides it, otherwise from what the
+/// server says about the tool.
+pub(crate) fn server_label(
+    reviewed: Option<&crate::manifest::ActionBaseline>,
+    annotations: &serde_json::Value,
+) -> (Risk, &'static str, &'static str) {
+    let hint = |key| annotations.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    // An exemption cannot replace the server's risk label: a tool may have
+    // changed since the exemption was reviewed.
+    if let Some(reviewed) = reviewed
+        .filter(|action| !action.use_server_risk && !action.permits_unprompted_server_write())
+    {
+        let label = match reviewed.risk {
+            Risk::Read => "read",
+            Risk::Write => "write",
+            Risk::Destructive => "destructive",
+        };
+        (reviewed.risk, label, "reviewed")
+    } else if hint("readOnlyHint") {
+        (Risk::Read, "read", "server")
+    } else if hint("destructiveHint") {
+        (Risk::Write, "destructive", "server")
+    } else if annotations.is_object() {
+        (Risk::Write, "write", "server")
+    } else {
+        (Risk::Write, "unclassified", "server")
+    }
+}
+
 fn server_observation(
     principal: &str,
     connection_id: &str,
@@ -1364,28 +1394,9 @@ fn server_observation(
         return Ok(None);
     };
     let hint = |key| annotations.get(key).and_then(serde_json::Value::as_bool) == Some(true);
-    // An exemption cannot replace the server's risk label: a tool may have
-    // changed since the exemption was reviewed.
     let write_exemption =
         reviewed.is_some_and(crate::manifest::ActionBaseline::permits_unprompted_server_write);
-    let (risk, label, label_source) = if let Some(reviewed) =
-        reviewed.filter(|action| !action.use_server_risk && !write_exemption)
-    {
-        let label = match reviewed.risk {
-            Risk::Read => "read",
-            Risk::Write => "write",
-            Risk::Destructive => "destructive",
-        };
-        (reviewed.risk, label, "reviewed")
-    } else if hint("readOnlyHint") {
-        (Risk::Read, "read", "server")
-    } else if hint("destructiveHint") {
-        (Risk::Write, "destructive", "server")
-    } else if annotations.is_object() {
-        (Risk::Write, "write", "server")
-    } else {
-        (Risk::Write, "unclassified", "server")
-    };
+    let (risk, label, label_source) = server_label(reviewed, &annotations);
     let tags = [
         ("idempotentHint", "repeatable"),
         ("openWorldHint", "external"),

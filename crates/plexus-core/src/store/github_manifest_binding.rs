@@ -148,6 +148,39 @@ impl PlexusStore {
         })
     }
 
+    /// Remember whether a complete look at the bot's installation found anything
+    /// to ask the person about. A look without news writes nothing.
+    pub(crate) fn note_github_installation_look(
+        &self,
+        app_handle_id: &str,
+        nothing_to_ask: bool,
+    ) -> Result<(), StoreError> {
+        let row = params![app_handle_id, nothing_to_ask];
+        let known = self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM github_installation_look
+                  WHERE app_handle_id=?1 AND nothing_to_ask=?2)",
+                row,
+                |row| row.get(0),
+            )
+        })?;
+        if known {
+            return Ok(());
+        }
+        self.inner.with_conn_fenced(|conn| {
+            if super::github_bot_grants::last_seen_grants(conn)? {
+                conn.execute(
+                    "INSERT INTO github_installation_look(app_handle_id,nothing_to_ask)
+                     SELECT app_handle_id,?2 FROM github_app_handle
+                      WHERE app_handle_id=?1 AND status='enabled'
+                     ON CONFLICT(app_handle_id) DO UPDATE SET nothing_to_ask=excluded.nothing_to_ask",
+                    row,
+                )?;
+            }
+            Ok(())
+        })
+    }
+
     /// Compare-and-set progress and its audit event in one transaction. The
     /// revision also fences answers or readiness read before a remove/re-add.
     pub fn save_github_manifest_binding(
@@ -252,6 +285,8 @@ pub(super) fn reset_grants_proposals(conn: &Connection) -> rusqlite::Result<()> 
     // Vault card IDs must never be treated as our own card IDs after rollback.
     conn.execute("UPDATE github_manifest_binding SET state='observed',proposal_id=NULL,card_id=NULL,refusal_code=NULL,revision=revision+1
                   WHERE manifest_version IS NULL AND (state IN ('pending','awaiting_active','bound') OR refusal_code IS NOT NULL)", [])?;
+    // Policy mode asks about repositories in another way and leaves no note.
+    conn.execute("DELETE FROM github_installation_look", [])?;
     Ok(())
 }
 

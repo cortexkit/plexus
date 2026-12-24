@@ -136,6 +136,7 @@ const RULE_COLUMNS: &str =
 #[derive(Debug, PartialEq, Eq)]
 pub enum AddRuleOutcome {
     DestructiveToolAllowForbidden,
+    StoppedByDeny(Box<TargetRule>),
     Applied(String),
     Unchanged(String),
     ConnectionNotFound,
@@ -278,8 +279,7 @@ impl PlexusStore {
         connection: &str,
         rule: &NewTargetRule,
     ) -> Result<AddRuleOutcome, StoreError> {
-        self.inner
-            .with_conn_fenced(|tx| add_target_rule_on_conn(tx, owner, connection, rule, now_ms()))
+        self.add_target_rule_audited(owner, connection, rule, owner_rule_actor(owner))
     }
 
     /// Store the rule under the connection's owner and record the app that
@@ -291,9 +291,32 @@ impl PlexusStore {
         rule: &NewTargetRule,
         actor: AuditActor<'_>,
     ) -> Result<AddRuleOutcome, StoreError> {
+        let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|tx| {
-            add_target_rule_on_conn_as(tx, owner, connection, rule, now_ms(), actor)
+            // A deny may have been added while the person was verifying.
+            if let Some(deny) = covering_target_deny_on(tx, owner, connection, rule)? {
+                return Ok(AddRuleOutcome::StoppedByDeny(Box::new(deny)));
+            }
+            let outcome = add_target_rule_on_conn_as(tx, owner, connection, rule, now_ms(), actor)?;
+            // Also when the rule was there already: a restored store can still
+            // hold one the person revoked, and adding it again makes it their
+            // last word.
+            if let AddRuleOutcome::Applied(id) | AddRuleOutcome::Unchanged(id) = &outcome {
+                restrictions::record_deny_rule(tx, journal.as_deref(), id, true)?;
+            }
+            Ok(outcome)
         })
+    }
+
+    /// Find a live deny that would make a proposed allow ineffective.
+    pub fn covering_target_deny(
+        &self,
+        owner: &str,
+        connection: &str,
+        rule: &NewTargetRule,
+    ) -> Result<Option<TargetRule>, StoreError> {
+        self.inner
+            .with_read(|conn| covering_target_deny_on(conn, owner, connection, rule))
     }
 
     pub fn revoke_target_rule(
@@ -328,7 +351,7 @@ impl PlexusStore {
             .grant_journal
             .as_ref()
             .map(|path| path.with_file_name(rule_journal::NAME));
-        revoke_target_rule_on_conn(
+        let outcome = revoke_target_rule_on_conn(
             tx,
             owner,
             rule_id,
@@ -336,7 +359,12 @@ impl PlexusStore {
             journal.as_deref(),
             actor,
             reason,
-        )
+        )?;
+        if outcome == RevokeRuleOutcome::Applied {
+            let journal = self.restriction_journal();
+            restrictions::record_deny_rule(tx, journal.as_deref(), rule_id, false)?;
+        }
+        Ok(outcome)
     }
 
     /// Withdraw every standing permission that names exactly this tool, after
@@ -486,27 +514,12 @@ impl TargetRuleCheck {
         reservation: &ReservationRecord,
     ) -> rusqlite::Result<TargetRuleMatches> {
         if let Some(account) = &self.email_sender {
-            let denies = match_generic_denies_on(
+            return super::email_rules::match_rules_and_denies_on(
                 conn,
                 &reservation.principal,
                 &reservation.connection_id,
                 &reservation.action,
                 &self.holder,
-                &self.targets,
-            )?;
-            if denies.first_deny().is_some() {
-                return Ok(denies);
-            }
-            let agent = match &self.holder {
-                RuleHolder::Agent(id) => Some(id.as_str()),
-                _ => None,
-            };
-            return super::email_rules::match_rules_on(
-                conn,
-                &reservation.principal,
-                &reservation.connection_id,
-                &reservation.action,
-                agent,
                 account,
                 &self.targets,
             );
@@ -523,7 +536,9 @@ impl TargetRuleCheck {
     }
 }
 
-/// An approval can add its rules in the same transaction that settles the card.
+/// An approval can add its allow rules in the same transaction that settles the
+/// card. A deny rule must go through `PlexusStore::add_target_rule_audited`,
+/// which records it so that it survives the restore of an older database.
 pub(crate) fn add_target_rule_on_conn(
     tx: &Transaction<'_>,
     owner: &str,
@@ -644,7 +659,7 @@ pub(super) fn add_target_rule_on_conn_as(
     })
 }
 
-fn revoke_target_rule_on_conn(
+pub(super) fn revoke_target_rule_on_conn(
     tx: &Transaction<'_>,
     owner: &str,
     rule_id: &str,
@@ -943,6 +958,100 @@ pub(super) fn live_rules_on_conn(
     .collect()
 }
 
+fn covering_target_deny_on(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    allow: &NewTargetRule,
+) -> rusqlite::Result<Option<TargetRule>> {
+    if allow.effect != RuleEffect::Allow {
+        return Ok(None);
+    }
+    let rules = live_rules_on_conn(conn, owner, Some(connection), Some(&allow.action))?;
+    Ok(covering_target_deny(&rules, connection, allow).cloned())
+}
+
+fn covering_target_deny<'a>(
+    rules: impl IntoIterator<Item = &'a TargetRule>,
+    connection: &str,
+    allow: &NewTargetRule,
+) -> Option<&'a TargetRule> {
+    if allow.effect != RuleEffect::Allow {
+        return None;
+    }
+    rules
+        .into_iter()
+        .filter(|row| {
+            let deny = &row.rule;
+            row.connection_id == connection
+                && deny.effect == RuleEffect::Deny
+                && (deny.action == "*" || deny.action == allow.action)
+                && (deny.holder == allow.holder
+                    || (deny.holder == RuleHolder::AnyLocal
+                        && matches!(allow.holder, RuleHolder::Agent(_))))
+                && deny.target.contains(&allow.target)
+        })
+        .max_by_key(|&row| (rule_specificity(&row.rule), std::cmp::Reverse(&row.rule_id)))
+}
+
+pub(crate) fn stopped_rule_ids<'a>(
+    rules: impl Iterator<Item = &'a TargetRule> + Clone,
+) -> std::collections::BTreeMap<&'a str, &'a str> {
+    let mut denies = std::collections::BTreeMap::<&str, Vec<_>>::new();
+    for row in rules
+        .clone()
+        .filter(|row| row.rule.effect == RuleEffect::Deny)
+    {
+        denies.entry(&row.connection_id).or_default().push(row);
+    }
+    rules
+        .filter_map(|row| {
+            let covering = covering_target_deny(
+                denies.get(row.connection_id.as_str())?.iter().copied(),
+                &row.connection_id,
+                &row.rule,
+            )?;
+            Some((row.rule_id.as_str(), covering.rule_id.as_str()))
+        })
+        .collect()
+}
+
+impl RuleTarget {
+    fn contains(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Action, _) => true,
+            (
+                Self::Target { kind, scope, value },
+                Self::Target {
+                    kind: other_kind,
+                    scope: other_scope,
+                    value: other_value,
+                },
+            ) => {
+                kind == other_kind
+                    && ((*scope == *other_scope && value == other_value)
+                        || (*scope == TargetScope::Domain
+                            && kind.matches_rule_value(*scope, value, other_value)))
+            }
+            _ => false,
+        }
+    }
+
+    fn specificity(&self) -> u8 {
+        match self {
+            Self::Action => 0,
+            Self::Target {
+                scope: TargetScope::Domain,
+                ..
+            } => 1,
+            Self::Target {
+                scope: TargetScope::Exact,
+                ..
+            } => 2,
+        }
+    }
+}
+
 pub(in crate::storage) fn destructive_tool_allow_forbidden_on(
     conn: &Connection,
     owner: &str,
@@ -1002,6 +1111,17 @@ pub(super) fn match_generic_denies_on(
     )
 }
 
+pub(super) fn live_target_denies_for_call_on(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    action: &str,
+) -> rusqlite::Result<Vec<TargetRule>> {
+    let mut rules = live_rules_on_conn(conn, owner, Some(connection), Some(action))?;
+    rules.retain(|row| row.rule.effect == RuleEffect::Deny);
+    Ok(rules)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn match_rules_filtered_on(
     conn: &Connection,
@@ -1025,13 +1145,18 @@ fn match_rules_filtered_on(
                     || row.rule.effect != RuleEffect::Allow
                     || !matches!(row.rule.made_by, RuleOrigin::Card(_))
             })
-            .filter_map(|row| rule_rank(&row.rule, holder, target).map(|rank| (rank, row)))
-            .max_by(|(rank_a, a), (rank_b, b)| {
-                rank_a.cmp(rank_b).then_with(|| b.rule_id.cmp(&a.rule_id))
+            .filter(|row| rule_applies(&row.rule, holder, target))
+            .map(|row| {
+                (
+                    row.rule.effect,
+                    rule_specificity(&row.rule),
+                    row.rule_id.as_str(),
+                )
             })
-            .map(|(_, row)| RuleMatch {
-                rule_id: row.rule_id.clone(),
-                effect: row.rule.effect,
+            .max_by_key(|&(effect, specificity, id)| rule_rank(effect, specificity, id))
+            .map(|(effect, _, id)| RuleMatch {
+                rule_id: id.into(),
+                effect,
             })
     };
     Ok(if targets.is_empty() {
@@ -1041,45 +1166,46 @@ fn match_rules_filtered_on(
     })
 }
 
-fn rule_rank(
+pub(super) fn rule_rank(
+    effect: RuleEffect,
+    specificity: (u8, bool, bool),
+    id: &str,
+) -> (bool, (u8, bool, bool), std::cmp::Reverse<&str>) {
+    // Permission to act on a narrower scope must not override a prohibition.
+    (
+        effect == RuleEffect::Deny,
+        specificity,
+        std::cmp::Reverse(id),
+    )
+}
+
+pub(super) fn rule_specificity(rule: &NewTargetRule) -> (u8, bool, bool) {
+    (
+        rule.target.specificity(),
+        rule.action != "*",
+        rule.holder != RuleHolder::AnyLocal,
+    )
+}
+
+pub(super) fn rule_applies(
     rule: &NewTargetRule,
     holder: &RuleHolder,
     target: Option<&Target>,
-) -> Option<(u8, bool, bool, bool)> {
-    let specific_holder = match (&rule.holder, holder) {
-        (RuleHolder::AnyLocal, RuleHolder::Agent(_)) => false,
-        (RuleHolder::Agent(_), RuleHolder::Agent(_)) | (RuleHolder::Module, RuleHolder::Module)
-            if &rule.holder == holder =>
-        {
-            true
-        }
-        (RuleHolder::Paired { .. }, RuleHolder::Paired { .. })
-            if &rule.holder == holder && !matches!(&rule.target, RuleTarget::Action) =>
-        {
-            true
-        }
-        _ => return None,
+) -> bool {
+    let holder_matches = match (&rule.holder, holder) {
+        (RuleHolder::AnyLocal, RuleHolder::Agent(_)) => true,
+        (RuleHolder::AnyLocal, _) => false,
+        (RuleHolder::Paired { .. }, _) if rule.target == RuleTarget::Action => false,
+        _ => &rule.holder == holder,
     };
-    let scope_rank = match (&rule.target, target) {
-        (RuleTarget::Action, _) => 0,
-        (RuleTarget::Target { kind, scope, value }, Some(target))
-            if *kind == target.kind && kind.matches_rule_value(*scope, value, &target.value) =>
-        {
-            match scope {
-                TargetScope::Exact => 2,
-                TargetScope::Domain => 1,
+    holder_matches
+        && match (&rule.target, target) {
+            (RuleTarget::Action, _) => true,
+            (RuleTarget::Target { kind, scope, value }, Some(target)) => {
+                *kind == target.kind && kind.matches_rule_value(*scope, value, &target.value)
             }
+            _ => false,
         }
-        _ => return None,
-    };
-    // Comparing specificity before the effect keeps a broader deny from
-    // overriding a narrower allow.
-    Some((
-        scope_rank,
-        rule.action != "*",
-        specific_holder,
-        rule.effect == RuleEffect::Deny,
-    ))
 }
 
 #[cfg(test)]

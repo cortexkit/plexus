@@ -21,7 +21,8 @@ pub(crate) const BOT_ACTIONS: &[&str] = &[
 const HANDLE_GRANT_PREFIX: &str = "github-default:basal:github-handle-";
 const POLL: &str = r#"["list_issues","list_pull_requests","get_latest_release","issue_read","pull_request_read","get_repository"]"#;
 const INVOKE: &str = r#"["get_job","github.actions.job_log","list_workflow_run_artifacts","github.actions.artifact_file","get_workflow_run_metadata","list_workflow_runs_for_workflow"]"#;
-const EVENTS: &str = r#"["list_issues","list_pull_requests","list_workflow_runs"]"#;
+const EVENTS: &str =
+    r#"["list_issues","list_pull_requests","list_workflow_runs","get_latest_release"]"#;
 const LABEL_GRANTS: &[(&str, &str, &str)] = &[
     ("lg_default-github:basal:poll", "poll", POLL),
     ("lg_default-github:basal:invoke", "invoke", INVOKE),
@@ -141,6 +142,16 @@ impl PlexusStore {
                 if grant.seed(conn, actions)? {
                     self.retire_github_fleet_grants(conn, kind, id)?;
                 }
+                // A store seeded by an earlier version keeps that version's list.
+                // Nobody can edit it, only revoke it, so a difference always means
+                // that this version's list is newer. The generation stays, because
+                // calls in flight read a changed one as a revocation.
+                conn.execute(
+                    "UPDATE label_grants SET action_selectors=?3
+                     WHERE principal=?1 AND grant_id=?2 AND is_default_github=1
+                       AND action_selectors<>?3",
+                    (OWNER, id, actions),
+                )?;
             }
             self.seed_existing_github_bots(conn)
         })?;

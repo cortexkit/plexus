@@ -6,8 +6,8 @@ use crate::governance::{Denial, PolicyDenial};
 use crate::scope::{ScopeReader, ScopeStatus};
 use crate::storage::target_rules::{
     add_target_rule_on_conn, match_target_rules_on_conn, AddRuleOutcome, NewTargetRule,
-    PairedRuleHolder, PairedRuleOffer, RuleEffect, RuleOrigin, RuleTarget, ALWAYS_EXACT,
-    ALWAYS_SCOPE,
+    PairedRuleHolder, PairedRuleOffer, RuleEffect, RuleOrigin, RuleTarget, TargetRuleMatches,
+    ALWAYS_EXACT, ALWAYS_SCOPE,
 };
 use crate::storage::{PlexusStore, SnapshotGenerations};
 use crate::transport::TransmissionState;
@@ -106,6 +106,7 @@ pub(crate) enum CommitOutcome {
 pub(crate) struct CommitFailure {
     pub denial: Denial,
     pub transmission: TransmissionState,
+    pub denied_by: Option<TargetRuleMatches>,
 }
 
 impl From<Denial> for CommitFailure {
@@ -113,6 +114,7 @@ impl From<Denial> for CommitFailure {
         Self {
             denial,
             transmission: TransmissionState::NotSent,
+            denied_by: None,
         }
     }
 }
@@ -145,6 +147,7 @@ pub(super) fn validate_invoke_grant_on_conn(
     record: &Record,
     grant: &InvokeGrant<'_>,
     now: i64,
+    denied_by: &mut Option<TargetRuleMatches>,
 ) -> rusqlite::Result<Result<(), Denial>> {
     use crate::storage::{
         grants_store::governing_policy, recipients_store::live_declaration_on_conn,
@@ -220,6 +223,7 @@ pub(super) fn validate_invoke_grant_on_conn(
         )?
     };
     if matches.first_deny().is_some() {
+        *denied_by = Some(matches);
         return Ok(Err(Denial::Policy(PolicyDenial::TargetDenied)));
     }
     let (connection_generation, catalog_generation): (i64, i64) = tx.query_row(
@@ -270,7 +274,7 @@ impl PlexusStore {
         &self,
         reader: Option<&dyn ScopeReader>,
         input: &CommitInput<'_>,
-    ) -> Result<CommitOutcome, CommitFailure> {
+    ) -> Result<CommitOutcome, Box<CommitFailure>> {
         let effect = input.answer.standing_effect();
         let target_choice = input.answer.target_choice();
         if effect.is_none() && target_choice.is_none() {
@@ -304,11 +308,12 @@ impl PlexusStore {
             || input.record.selector != selector
             || input.record.card_ref.as_deref().is_none_or(str::is_empty)
         {
-            return Err(unavailable().into());
+            return Err(Box::new(unavailable().into()));
         }
 
-        check_liveness(reader, input.caller)?;
+        check_liveness(reader, input.caller).map_err(CommitFailure::from)?;
 
+        let mut denied_by = None;
         self.inner
             .with_conn_fenced(|tx| {
                 let Some(record) = cards::read_on_conn(tx, &input.record.id)? else {
@@ -382,9 +387,13 @@ impl PlexusStore {
                     {
                         return Ok(Err(Denial::FederatedConsentDenied));
                     }
-                    if let Err(denial) =
-                        validate_invoke_grant_on_conn(tx, &record, grant, input.now_ms)?
-                    {
+                    if let Err(denial) = validate_invoke_grant_on_conn(
+                        tx,
+                        &record,
+                        grant,
+                        input.now_ms,
+                        &mut denied_by,
+                    )? {
                         retire_refused_grant(tx, &record, &denial)?;
                         return Ok(Err(denial));
                     }
@@ -473,8 +482,13 @@ impl PlexusStore {
                 mark_committed(tx, &record, card_ref)?;
                 Ok(Ok(CommitOutcome::Committed { row_id, effect }))
             })
-            .map_err(|_| Denial::StoreFailure)?
-            .map_err(CommitFailure::from)
+            .map_err(|_| CommitFailure::from(Denial::StoreFailure))?
+            .map_err(|denial| {
+                Box::new(CommitFailure {
+                    denied_by,
+                    ..CommitFailure::from(denial)
+                })
+            })
     }
 }
 

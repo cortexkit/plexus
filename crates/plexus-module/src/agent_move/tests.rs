@@ -14,6 +14,7 @@ use std::{
 };
 
 mod arrival;
+mod restrictions;
 mod review_tests;
 
 const AGENT: &str = "agent-x";

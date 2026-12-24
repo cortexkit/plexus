@@ -192,11 +192,16 @@ pub struct AuthorizationRequest {
     /// The service leaves this plugin tool out of its list. The call is judged
     /// up to the permissions and goes no further.
     unlisted_tool: bool,
+    /// The sign-in has none of the permissions that the plugin declares. The
+    /// call is judged up to the policy and goes no further.
+    no_permission: bool,
 }
 
 /// Authority claimed by an interactive call an agent or operator made.
 pub const AUTHORITY_INVOKE: &str = "invoke";
 const TARGET_DENIED_CODE: &str = "target_denied";
+pub const TARGET_DENIED_MESSAGE: &str =
+    "The person has forbidden this call. Do not try another way or ask again.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestStatus {
@@ -238,7 +243,7 @@ impl PolicyEffect {
             _ => Self::Block,
         }
     }
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Allow => "allow",
             Self::AskFirst => "ask_first",
@@ -352,6 +357,7 @@ impl AuthorizationRequest {
             federated_answer: None,
             service_asked: false,
             unlisted_tool: false,
+            no_permission: false,
         }
     }
 
@@ -2316,7 +2322,7 @@ where
     /// Inspect grant and policy authority for a proposed flow, without authorizing
     /// or reserving a call. The proposed scope is never persisted as a daemon stamp.
     /// This is only a grant- and policy-level projection: it does not check
-    /// arguments, recipients, resource filters, credentials or severity. An
+    /// arguments, standing rules, resource filters, credentials or severity. An
     /// `allow` here is not permission to dispatch; execution runs every gate.
     pub fn would_ask(
         &self,
@@ -2420,6 +2426,18 @@ where
     /// reserved or sent, and either outcome leaves its audit row.
     pub fn check_unlisted_tool(&self, mut request: AuthorizationRequest) -> Result<(), Denial> {
         request.unlisted_tool = true;
+        self.authorize_inner(request, true).map(|_| ())
+    }
+
+    /// Check a call to a listed tool of a plugin whose sign-in has none of the
+    /// permissions that the plugin declares, so that only a caller who may use
+    /// the tool learns why it can't work. No card is filed and nothing is
+    /// reserved or sent. Either outcome leaves its audit row.
+    pub fn check_tool_without_permission(
+        &self,
+        mut request: AuthorizationRequest,
+    ) -> Result<(), Denial> {
+        request.no_permission = true;
         self.authorize_inner(request, true).map(|_| ())
     }
 

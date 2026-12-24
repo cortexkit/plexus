@@ -54,7 +54,38 @@ pub const REQUEST_KINDS: &[&str] = &[
     "stack_create",
     "stack_add",
     "stack_unstack",
+    "github.actions.run.cancel",
+    "github.actions.run.rerun",
+    "github.actions.run.rerun_failed",
+    "github.actions.job.rerun",
+    "github.actions.workflow.dispatch",
 ];
+
+/// The request kinds that cancel, repeat or start a workflow run. Each writes
+/// once and reads nothing first: a run belongs to the repository, not to the
+/// bot that started it, so there is no ownership to check.
+pub const WORKFLOW_RUN_KINDS: &[&str] = &[
+    "github.actions.run.cancel",
+    "github.actions.run.rerun",
+    "github.actions.run.rerun_failed",
+    "github.actions.job.rerun",
+    "github.actions.workflow.dispatch",
+];
+
+pub(crate) fn is_workflow_run_kind(kind: &str) -> bool {
+    WORKFLOW_RUN_KINDS.contains(&kind)
+}
+
+/// The vault's name for a catalog action. The two are the same except for the
+/// writes of [`WORKFLOW_RUN_KINDS`]: the vault names those like its reads, with
+/// `github.` in front, and in this catalog that prefix means a read.
+pub(crate) fn vocabulary_kind(action: &str) -> &str {
+    WORKFLOW_RUN_KINDS
+        .iter()
+        .find(|kind| primary_action(kind) == Some(action))
+        .copied()
+        .unwrap_or(action)
+}
 
 /// The catalog action that names a request kind: the write an agent must be
 /// granted to make that request at all.
@@ -80,6 +111,11 @@ pub fn primary_action(kind: &str) -> Option<&'static str> {
         "stack_create" => "create_pull_request_stack",
         "stack_add" => "add_to_pull_request_stack",
         "stack_unstack" => "unstack_pull_requests",
+        "github.actions.run.cancel" => "cancel_workflow_run",
+        "github.actions.run.rerun" => "rerun_workflow_run",
+        "github.actions.run.rerun_failed" => "rerun_failed_workflow_jobs",
+        "github.actions.job.rerun" => "rerun_workflow_job",
+        "github.actions.workflow.dispatch" => "dispatch_workflow",
         _ => return None,
     })
 }
@@ -100,6 +136,7 @@ pub fn reads_for_kind(kind: &str) -> Option<&'static [&'static str]> {
         "stack_unstack" => &["github.stack.get"],
         "comment" | "pr_review" | "reaction" | "issue_create" | "pr_create" | "close"
         | "reopen" | "review_reply" => &[],
+        kind if is_workflow_run_kind(kind) => &[],
         _ => return None,
     })
 }
@@ -148,6 +185,11 @@ pub(crate) fn effects_for_kind(kind: &str) -> &'static [&'static str] {
         "stack_create" => &["create_pull_request_stack"],
         "stack_add" => &["add_to_pull_request_stack"],
         "stack_unstack" => &["unstack_pull_requests"],
+        "github.actions.run.cancel" => &["cancel_workflow_run"],
+        "github.actions.run.rerun" => &["rerun_workflow_run"],
+        "github.actions.run.rerun_failed" => &["rerun_failed_workflow_jobs"],
+        "github.actions.job.rerun" => &["rerun_workflow_job"],
+        "github.actions.workflow.dispatch" => &["dispatch_workflow"],
         "issue_edit" => &[
             "edit_issue",
             "add_issue_labels",

@@ -378,22 +378,30 @@ fn pending_answer_cannot_outrank_a_new_deny_or_send_when_it_is_removed() {
 }
 
 #[test]
-fn live_deny_at_claim_is_final_and_unsent() {
+fn broader_live_deny_at_claim_is_final_and_unsent() {
     let (engine, _, requester, _) = targeted("allow");
-    rule(
+    rule(&engine, "a", TO, TargetScope::Exact, RuleEffect::Allow);
+    let reservation = engine.authorize(mail("a", &[TO])).unwrap();
+    // A broader prohibition added after authorization must still stop the send.
+    let deny = rule(
         &engine,
         "a",
         "aab.com",
         TargetScope::Domain,
-        RuleEffect::Allow,
+        RuleEffect::Deny,
     );
-    let reservation = engine.authorize(mail("a", &[TO])).unwrap();
-    let deny = rule(&engine, "a", TO, TargetScope::Exact, RuleEffect::Deny);
     let outcome = engine.revalidate_and_dispatch(&reservation);
     assert_eq!(outcome.transmission, TransmissionState::NotSent);
     assert!(
-        matches!(outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "target_denied")
+        matches!(outcome.outcome, TransportOutcome::NotSent { code, message } if code == "target_denied" && message == crate::governance::TARGET_DENIED_MESSAGE)
     );
+    let audited: String = engine.store().sql_for_test(|conn| {
+        conn.query_row(
+        "SELECT rule_id FROM audit_journal WHERE reason_code='target_denied' AND gate='dispatch'",
+        [], |row| row.get(0),
+    )
+    });
+    assert_eq!(audited, deny);
     assert!(requester.cards.lock().unwrap().is_empty());
     assert!(engine.transport().requests().is_empty());
     engine.store().revoke_target_rule("direct", &deny).unwrap();

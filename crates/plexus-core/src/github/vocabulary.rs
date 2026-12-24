@@ -1,6 +1,9 @@
 //! The vault's released GitHub action definitions, independent of local grants.
 use super::agent_policy::AgentPolicy;
-use super::facade::effects::{effects_for_kind, optional_effect, reads_for_kind, REQUEST_KINDS};
+use super::facade::effects::{
+    effects_for_kind, is_workflow_run_kind, optional_effect, reads_for_kind, vocabulary_kind,
+    REQUEST_KINDS,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -92,13 +95,14 @@ pub fn rules() -> super::agent_policy::ActivePolicy {
         .filter(|action| {
             let kinds = effects_for_kind(action)
                 .iter()
-                .chain(reads_for_kind(action).unwrap_or_default());
-            check_versions([newest], action, None, kinds.copied()).is_ok()
+                .chain(reads_for_kind(action).unwrap_or_default())
+                .map(|kind| vocabulary_kind(kind));
+            check_versions([newest], action, None, kinds).is_ok()
         })
         .map(|action| {
             let legs = effects_for_kind(action)
                 .iter()
-                .map(|kind| json!({"kind":kind, "optional":optional_effect(action, kind)}));
+                .map(|kind| json!({"kind":vocabulary_kind(kind), "optional":optional_effect(action, kind)}));
             json!({"action":action, "legs":legs.collect::<Vec<_>>()})
         })
         .collect();
@@ -210,6 +214,20 @@ pub fn refusal() -> Value {
     json!({"error":{"code":UNSUPPORTED,"transmission":"not_sent","retryable":false}})
 }
 
+/// Whether `action` is a workflow run request and no carried release defines
+/// it yet. The first release that defines any of them ends this for all.
+pub fn awaits_release(action: &str) -> bool {
+    awaits_release_in(&VERSIONS, action)
+}
+
+fn awaits_release_in(versions: &[Vocabulary], action: &str) -> bool {
+    is_workflow_run_kind(action)
+        && !versions
+            .iter()
+            .flat_map(|version| &version.actions)
+            .any(|entry| is_workflow_run_kind(&entry.id))
+}
+
 /// Only reads using an agent's policy token contribute to rollout coverage.
 /// Public read wrappers on operator connections don't mint a narrowed bot key.
 fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
@@ -227,12 +245,18 @@ fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
         }
     };
     use super::{facade::effects, reads::bot};
-    for action in effects::REQUEST_KINDS {
+    // The workflow run requests are newer than the carried releases. Counting
+    // them as gaps would withdraw CAPABILITY, and with it the digests of every
+    // other request.
+    for action in effects::REQUEST_KINDS
+        .iter()
+        .filter(|action| !awaits_release_in(versions, action))
+    {
         for kind in effects::effects_for_kind(action)
             .iter()
             .chain(effects::reads_for_kind(action).unwrap_or_default())
         {
-            check(*action, *kind);
+            check(*action, vocabulary_kind(kind));
         }
     }
     for action in bot::ACTIONS.iter().chain(bot::BULK_ACTIONS) {
@@ -334,6 +358,7 @@ mod tests {
         let checked = check_github(&rules.policy, &catalog.actions_baseline);
         let mut every: Vec<_> = REQUEST_KINDS
             .iter()
+            .filter(|kind| !awaits_release(kind))
             .map(|kind| (*kind).to_string())
             .collect();
         every.sort_unstable();
@@ -506,5 +531,50 @@ mod tests {
                 .extend(kinds.into_iter().map(str::to_owned));
         }
         assert!(coverage_gaps(&[v1, complete]).is_empty());
+    }
+
+    /// The run requests are left out of the coverage check only until a
+    /// carried release defines one of them. From then on each is required.
+    #[test]
+    fn workflow_run_requests_are_optional_until_a_release_defines_them() {
+        use super::super::facade::effects::WORKFLOW_RUN_KINDS;
+        let carried = || -> Vec<Vocabulary> {
+            RELEASES
+                .iter()
+                .map(|release| serde_json::from_str(release).unwrap())
+                .collect()
+        };
+        // Leave out only the kinds this test decides about, so it holds both
+        // before and after a release with them is carried.
+        let mut versions = carried();
+        for version in &mut versions {
+            version
+                .actions
+                .retain(|entry| !is_workflow_run_kind(&entry.id));
+        }
+        assert!(coverage_gaps(&versions).is_empty());
+        assert!(WORKFLOW_RUN_KINDS
+            .iter()
+            .all(|kind| awaits_release_in(&versions, kind)));
+        assert!(!awaits_release_in(&versions, "comment"));
+
+        let define = |versions: &mut Vec<Vocabulary>, kinds: &[&str]| {
+            let actions = kinds.iter().map(|kind| Definition {
+                id: (*kind).into(),
+                definition_digest: "f".repeat(64),
+                definition: BTreeSet::from([(*kind).into()]),
+            });
+            versions.last_mut().unwrap().actions.extend(actions);
+        };
+        define(&mut versions, &WORKFLOW_RUN_KINDS[..1]);
+        assert!(!awaits_release_in(&versions, WORKFLOW_RUN_KINDS[1]));
+        assert_eq!(
+            coverage_gaps(&versions)
+                .into_keys()
+                .collect::<BTreeSet<_>>(),
+            WORKFLOW_RUN_KINDS[1..].iter().copied().collect()
+        );
+        define(&mut versions, &WORKFLOW_RUN_KINDS[1..]);
+        assert!(coverage_gaps(&versions).is_empty());
     }
 }

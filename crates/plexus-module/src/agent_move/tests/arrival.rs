@@ -193,3 +193,68 @@ async fn the_importer_leaves_an_arriving_bot_alone_until_its_move_ends() {
         importer.await.unwrap();
     }
 }
+
+/// Both computers know from their own store that the bot is on its way, also the
+/// one that has none of its rows yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn both_computers_say_how_far_a_moving_bot_is() {
+    use plexus_core::storage::github_bot_state::BotStage;
+    let (source, _source_scratch) = store_with_catalog();
+    source
+        .import_github_handles(&[GithubImportRow {
+            handle: GithubHandle {
+                app_handle_id: SLUG.into(),
+                agent_id: ARRIVING.into(),
+                app_id: 42,
+                installation_id: None,
+                credential_reference: format!("github_app:{SLUG}"),
+                credential_generation: 0,
+                status: "enabled".into(),
+                proven_at: None,
+                connection_principal: "direct".into(),
+                connection_id: CONNECTION.into(),
+            },
+            repositories: vec!["org/one".into()],
+            grants: vec![],
+            module_actions: vec!["github.repo.get".into()],
+            policies: vec![],
+        }])
+        .unwrap();
+    let (destination, _scratch) = store_with_catalog();
+    let states = || {
+        [&source, &destination].map(|store| {
+            let bot = store.github_bot_state(ARRIVING).unwrap();
+            assert_eq!(bot.slug.is_none(), bot.stage == BotStage::None);
+            assert!(bot.slug.is_none_or(|slug| slug == SLUG));
+            assert_eq!(bot.usable.is_empty(), bot.stage != BotStage::Ready);
+            bot.stage
+        })
+    };
+    assert_eq!(states(), [BotStage::Ready, BotStage::None]);
+    let peers = PeersFixture::default();
+    peers.present.store(true, Ordering::SeqCst);
+    let cut = params(CUT, ARRIVING);
+    let _: PrepareReply = accepted(&source, &peers, Op::Prepare, &cut).await;
+    assert_eq!(states(), [BotStage::Moving, BotStage::None]);
+    let _: ExportReply = accepted(&source, &peers, Op::Export, &cut).await;
+    run(&destination, &peers, Op::Import, &cut).await.unwrap();
+    assert_eq!(states(), [BotStage::Moving, BotStage::Moving]);
+    let mut release = cut.clone();
+    release["holder"] = json!(BOX);
+    release["holderBox"] = json!(BOX);
+    run(&source, &peers, Op::Release, &release).await.unwrap();
+    run(&destination, &peers, Op::Activate, &cut).await.unwrap();
+    assert_eq!(states(), [BotStage::Elsewhere, BotStage::Ready]);
+}
+
+/// A Fonso without a bot moves as well. That must not look like a bot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fonso_that_moves_without_a_bot_has_none() {
+    use plexus_core::storage::github_bot_state::BotStage;
+    let (store, _scratch) = store_with_catalog();
+    crate::test_support::stage_arriving_bot(&store, ARRIVING);
+    assert_eq!(
+        store.github_bot_state(ARRIVING).unwrap().stage,
+        BotStage::None
+    );
+}

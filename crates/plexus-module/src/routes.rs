@@ -121,6 +121,7 @@ impl RouteBindings {
         // The daemon's bind for a reused channel supersedes its released epoch.
         routes.retain(|(bound_channel, _), _| *bound_channel != channel);
         self.connections_watches.close(Some(channel), None);
+        self.search_waits.close_route(Some(channel), None);
         if routes.len() >= MAX_ROUTE_BINDINGS {
             if self.should_log_route_capacity(std::time::Instant::now()) {
                 tracing::warn!(
@@ -213,6 +214,7 @@ impl RouteBindings {
     fn clear(&self) {
         self.control_replies.clear();
         self.connections_watches.close(None, None);
+        self.search_waits.close_route(None, None);
         self.inner
             .write()
             .unwrap_or_else(|error| error.into_inner())
@@ -221,6 +223,7 @@ impl RouteBindings {
 
     pub(super) fn remove(&self, channel: u16, epoch: u32) -> Result<(), ModuleError> {
         self.connections_watches.close(Some(channel), Some(epoch));
+        self.search_waits.close_route(Some(channel), Some(epoch));
         self.inner
             .write()
             .map_err(|_| ModuleError::Message("route binding state was poisoned".into()))?

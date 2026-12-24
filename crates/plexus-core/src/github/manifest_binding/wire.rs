@@ -99,6 +99,15 @@ impl Failure {
             Self::InvalidReply => "invalid_manifest_reply",
         }
     }
+    /// Whether asking again soon can help, for the grants-mode questions.
+    pub(super) fn ends_by_itself(&self) -> bool {
+        match self {
+            Self::InvalidReply => false,
+            // By class, not by code: the vault may add codes.
+            Self::Domain(refusal) => refusal.class == "transient",
+            Self::Transport(_) => self.remedy() == Remedy::Retry,
+        }
+    }
 }
 
 pub fn response<T: DeserializeOwned>(value: Value) -> Result<T, Failure> {
@@ -141,6 +150,52 @@ pub struct BindingsProposal {
     pub card: Option<OpenCard>,
     /// One answer per requested repository, in the order of the request.
     pub repositories: Vec<RepositoryAnswer>,
+}
+
+/// The vault's answer to `manifest.propose_groups`: whether a card is open that
+/// asks for the permission groups its existing bot permissions lack.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct GroupsProposal {
+    pub status: GroupsStatus,
+    #[serde(default)]
+    pub card_id: Option<String>,
+    /// How many bot and repository pairs the card lists.
+    pub rows: u64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupsStatus {
+    None,
+    Pending,
+}
+
+impl GroupsStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Pending => "pending",
+        }
+    }
+}
+
+impl GroupsProposal {
+    /// `None` is the answer of a vault that is too old for this question.
+    pub fn decode(value: Value) -> Result<Option<Self>, Failure> {
+        let old = ["/code", "/error/code", "/result/error/code"]
+            .iter()
+            .filter_map(|path| value.pointer(path).and_then(Value::as_str))
+            .any(|code| {
+                matches!(
+                    code,
+                    "method_not_found" | "unknown_method" | "unsupported_method"
+                )
+            });
+        if old {
+            return Ok(None);
+        }
+        response(value).map(Some)
+    }
 }
 
 /// The card on which the person is asked for all of a bot's repositories.

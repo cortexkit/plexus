@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cortexkit_store::{open_sqlite, StorageDescriptor};
 use rusqlite::{params, types::Value, Connection, OptionalExtension};
 
-use crate::rule_journal;
 use crate::storage::{allowlist_upgrade, plexus_store_descriptor, CATALOG_PRINCIPAL, MIGRATIONS};
+use crate::{restriction_journal, rule_journal};
 
 type Result<T> = std::result::Result<T, String>;
 type Record = BTreeMap<String, Value>;
@@ -29,6 +29,7 @@ const TABLES: &[&str] = &[
     "connections",
     "catalog_plugin_installs",
     "catalog_plugin_pick_offers",
+    "catalog_plugin_pick_offer_packages",
     "catalog_plugin_retired_tool_names",
     "connection_labels",
     "target_rules",
@@ -84,6 +85,7 @@ const TABLES: &[&str] = &[
     // card from a session that cannot claim the first, so the owner's answer would
     // be lost.
     "github_manifest_binding",
+    "github_installation_look",
     "github_bot_receipt",
     "action_requests",
     "consent_call_keys",
@@ -296,6 +298,25 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
             Ok(())
         })?;
     }
+    // Only the last entry for a subject counts. The source is the store in use
+    // until now, so what it adds goes after the destination's own entries. The
+    // destination's first open replays them before it serves a call.
+    let destination_restrictions = parent.join(restriction_journal::NAME);
+    let source_restrictions = source_journal.with_file_name(restriction_journal::NAME);
+    let mut existing_restrictions = Vec::new();
+    restriction_journal::scan(&destination_restrictions, |entry| {
+        existing_restrictions.push(entry);
+        Ok(())
+    })?;
+    let mut added_restrictions = Vec::new();
+    if source_restrictions != destination_restrictions {
+        restriction_journal::scan(&source_restrictions, |entry| {
+            if !existing_restrictions.contains(&entry) {
+                added_restrictions.push(entry);
+            }
+            Ok(())
+        })?;
+    }
     let source = open_sqlite(&descriptor(&from)?).map_err(|e| {
         format!("cannot acquire source store: {e}; stop the plexus module before import-store")
     })?;
@@ -379,6 +400,9 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
         &rule_revocations[existing_rule_revocations..],
     )
     .map_err(|e| e.to_string())?;
+    crate::grant_journal::ensure(&destination_restrictions).map_err(|e| e.to_string())?;
+    restriction_journal::append(&destination_restrictions, &added_restrictions)
+        .map_err(|e| e.to_string())?;
     // Reserve the final name with a hard link to the COMPLETE database. Unlike
     // an exists-then-rename check this cannot overwrite a concurrent creator.
     // Both names contain the same complete file even if the final rename fails.
@@ -627,7 +651,9 @@ fn identity(table: &str, row: &Record) -> String {
         "event_outbox" => vec!["event_key"],
         "event_outbox_failures" => vec!["event_key", "version"],
         "relay_cursor" => vec!["source"],
-        "github_app_handle" | "github_attested_probe" => vec!["app_handle_id"],
+        "github_app_handle" | "github_attested_probe" | "github_installation_look" => {
+            vec!["app_handle_id"]
+        }
         "github_repo_binding" => vec!["repository"],
         "github_bot_package_decision" => vec!["agent_id"],
         "github_bot_grants_observation" => vec![],

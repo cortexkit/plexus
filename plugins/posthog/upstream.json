@@ -3,7 +3,7 @@
   "repository": "https://github.com/PostHog/ai-plugin.git",
   "subdirectory": "openai-listing/plugin",
   "manifest": "codex",
-  "commit": "6e7d8999b73719043ec56d9c066e7093b9a55861",
+  "commit": "11ab6d6fa2357fc8cec2d362d9695623916ca3fc",
   "ref": "main",
   "license": "MIT",
   "skills": [

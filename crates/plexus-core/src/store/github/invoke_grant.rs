@@ -9,6 +9,7 @@ impl PlexusStore {
         grant: &GithubHandleGrant,
     ) -> Result<Result<Value, String>, StoreError> {
         let refusal = std::sync::Mutex::new(None::<String>);
+        let journal = self.restriction_journal();
         let result = self.inner.with_conn_fenced(|tx| {
             let refuse = |code: String| -> rusqlite::Result<Value> {
                 *refusal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(code);
@@ -47,6 +48,7 @@ impl PlexusStore {
             // it back, including catalog generation changes.
             tx.execute_batch("SAVEPOINT bot_invoke_upgrade")?;
             let mut plans = Vec::new();
+            let mut restrictions = Vec::new();
             for handle in handles {
                 let (principal,connection,app,status,risk): (String,String,String,String,Option<String>) = tx.query_row(
                     "SELECT h.connection_principal,h.connection_id,c.app_key,c.status,c.ceiling_risk
@@ -81,7 +83,7 @@ impl PlexusStore {
                 }
                 let mut request = grant.clone();
                 request.app_handle_id = handle.clone();
-                let mut plan = Self::grant_github_handle_on_conn(tx,&request,&refusal)?;
+                let mut plan = Self::grant_github_handle_on_conn(tx,&request,&refusal,&mut restrictions)?;
                 plan["catalog_additions"] = serde_json::json!(seeded);
                 if !grant.dry_run {
                     let changed = !seeded.is_empty() || plan["ceiling_additions"].as_array().is_some_and(|rows| !rows.is_empty())
@@ -99,6 +101,9 @@ impl PlexusStore {
             }
             if grant.dry_run { tx.execute_batch("ROLLBACK TO bot_invoke_upgrade")?; }
             tx.execute_batch("RELEASE bot_invoke_upgrade")?;
+            // Only now: a refusal for a later bot undoes the earlier ones, and
+            // the journal must not say that their restrictions were lifted.
+            super::super::restrictions::record(journal.as_deref(), &restrictions)?;
             Ok(serde_json::json!({"kind":"invoke","all_handles":true,"dry_run":grant.dry_run,
                 "actions":grant.actions,"expanded":grant.expanded,"handles":plans}))
         });

@@ -41,6 +41,19 @@ pub fn canonical_repository(name: &str) -> String {
     name.to_ascii_lowercase()
 }
 
+/// `name` in its stored form, or `None` when it isn't a well-formed `owner/name`.
+/// It says nothing about whether GitHub has such a repository: a name with a
+/// full stop at the end is well-formed.
+pub fn repository_name(name: &str) -> Option<String> {
+    let name = canonical_repository(name);
+    let (owner, repo) = resolver::split_repository(&name).ok()?;
+    let plain = [owner, repo].iter().all(|part| {
+        part.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    });
+    (plain && !matches!(repo, "." | "..")).then_some(name)
+}
+
 pub(crate) fn is_bot_author(author: &serde_json::Value, bot_login: &str) -> bool {
     author["login"]
         .as_str()

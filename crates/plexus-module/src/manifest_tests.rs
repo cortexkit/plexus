@@ -885,7 +885,7 @@ fn github_read_manifest_is_pure_with_a_closed_action_schema() {
             "properties": {
                 "action": {"type": "string", "enum": [
                     "github.issue.get", "github.issue_comments.list", "github.issue.search", "github.pr.review_threads", "github.actions.job_log", "github.actions.artifact_file", "github.actions.run.superseded",
-                    "github.repo.get", "github.search.code", "github.search.issues", "github.pulls.open", "github.bindings.list"
+                    "github.repo.get", "github.search.code", "github.search.issues", "github.pulls.open", "github.bindings.list", "github.repository.coverage"
                 ]},
                 "repository": {"oneOf": [
                     {"type": "string"},
@@ -1057,6 +1057,8 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             "connections.sign_in_scopes",
             "connections.watch",
             "search.set_monthly_limit",
+            "github.coverage",
+            "github.bot",
             "connections.tools",
             "connections.tools.approve",
             "connections.tools.set",
@@ -1132,7 +1134,7 @@ fn every_phone_operation_has_words_a_person_can_read() {
         .as_array()
         .expect("phone operations");
     let mut titles = std::collections::BTreeSet::new();
-    assert_eq!(rows.len(), 14);
+    assert_eq!(rows.len(), 15);
     for row in rows {
         // Connected Devices ignores a longer text and falls back to the name.
         for (field, limit) in [("title", 60), ("description", 120)] {

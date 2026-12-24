@@ -1962,6 +1962,48 @@ CREATE INDEX idx_trigger_events_unacked
     WHERE acked_at_ms IS NULL;
 ",
     },
+    // Which plugins, at which manifests, an answer about their Fonsos can count
+    // for. A digest covers only the question and its options, so the same
+    // question about newer versions has the same digest: one digest has an offer
+    // for each exact set of plugins it was asked about. An offer has one row for
+    // each plugin. The older table catalog_plugin_pick_offers holds one plugin
+    // for each digest; its rows are still read, and nothing new goes there.
+    Migration {
+        version: 105,
+        statements: "
+CREATE TABLE catalog_plugin_pick_offer_packages (
+    picks_digest TEXT NOT NULL,
+    offer_id TEXT NOT NULL,
+    package TEXT NOT NULL,
+    manifest_sha256 TEXT NOT NULL,
+    section_key TEXT NOT NULL,
+    option_ids TEXT NOT NULL CHECK(json_valid(option_ids) AND json_type(option_ids) = 'array'),
+    created_at_ms INTEGER NOT NULL,
+    consumed INTEGER NOT NULL DEFAULT 0 CHECK(consumed IN (0, 1)),
+    PRIMARY KEY (picks_digest, offer_id, package)
+);
+CREATE INDEX idx_catalog_plugin_pick_offer_packages_package
+    ON catalog_plugin_pick_offer_packages(package);
+",
+    },
+    // Whether the last complete look at a bot's installation found a repository
+    // to ask the person about. The records of repositories can't say that:
+    // without any, the installation may just as well not have been read yet. It
+    // isn't a column of the handle, because every write there counts as a change
+    // of the bot. A disabled bot is looked at afresh once it is enabled again.
+    Migration {
+        version: 106,
+        statements: "
+CREATE TABLE github_installation_look (
+    app_handle_id TEXT PRIMARY KEY NOT NULL REFERENCES github_app_handle(app_handle_id) ON DELETE CASCADE,
+    nothing_to_ask INTEGER NOT NULL CHECK(nothing_to_ask IN (0,1))
+);
+CREATE TRIGGER github_installation_look_handle_disabled AFTER UPDATE OF status ON github_app_handle
+WHEN NEW.status = 'disabled' BEGIN
+    DELETE FROM github_installation_look WHERE app_handle_id = NEW.app_handle_id;
+END;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

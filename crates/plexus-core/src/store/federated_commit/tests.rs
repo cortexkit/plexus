@@ -109,7 +109,7 @@ fn commit(
     record: &Record,
     answer: Answer,
     now_ms: i64,
-) -> Result<CommitOutcome, CommitFailure> {
+) -> Result<CommitOutcome, Box<CommitFailure>> {
     store.commit_federated_standing_answer(
         reader,
         &CommitInput {
@@ -122,7 +122,7 @@ fn commit(
         },
     )
 }
-fn committed(result: Result<CommitOutcome, CommitFailure>, expected: Effect) -> String {
+fn committed(result: Result<CommitOutcome, Box<CommitFailure>>, expected: Effect) -> String {
     match result.unwrap() {
         CommitOutcome::Committed { row_id, effect } => {
             assert_eq!(effect, expected);

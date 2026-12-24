@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "body": {
+      "repositories": [
+        "example-org/alpha"
+      ],
+      "slug": "ada-bot",
+      "state": "ready"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.bot",
+    "params": {
+      "agent_id": "agent_0123456789abcdef"
+    }
+  }
+}

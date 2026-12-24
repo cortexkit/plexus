@@ -278,16 +278,16 @@
           {
             "action": "send",
             "action_label": "send",
-            "effect": "allow",
+            "effect": "deny",
             "holder": {
               "kind": "any_local"
             },
-            "id": "plxr_fixture",
-            "scope_label": "Any Fonso may send mail to bob@aab.com",
+            "id": "plxr_fixture_deny",
+            "scope_label": "No Fonso may send mail to anyone at aab.com",
             "target": {
               "kind": "email",
-              "scope": "exact",
-              "value": "bob@aab.com"
+              "scope": "domain",
+              "value": "aab.com"
             },
             "title": "Send mail",
             "words": {
@@ -298,16 +298,17 @@
           {
             "action": "send",
             "action_label": "send",
-            "effect": "deny",
+            "effect": "allow",
             "holder": {
               "kind": "any_local"
             },
-            "id": "plxr_fixture_deny",
-            "scope_label": "No Fonso may send mail to denied@aab.com",
+            "id": "plxr_fixture",
+            "scope_label": "Any Fonso may send mail to bob@aab.com",
+            "stopped_by": "plxr_fixture_deny",
             "target": {
               "kind": "email",
               "scope": "exact",
-              "value": "denied@aab.com"
+              "value": "bob@aab.com"
             },
             "title": "Send mail",
             "words": {
@@ -498,8 +499,36 @@
         },
         "target": {
           "kind": "email",
+          "scope": "domain",
+          "value": "aab.com"
+        }
+      }
+    }
+  },
+  "rules_add_stopped_by_deny": {
+    "reply": {
+      "body": {
+        "code": "stopped_by_deny",
+        "detail": {
+          "rule_id": "plxr_fixture_deny"
+        },
+        "message": "A \"Don't allow\" for aab.com is in force. Remove it first."
+      },
+      "type": "Error"
+    },
+    "request": {
+      "method": "rules.add",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "allow",
+        "holder": {
+          "kind": "any_local"
+        },
+        "target": {
+          "kind": "email",
           "scope": "exact",
-          "value": "denied@aab.com"
+          "value": "Bob <BOB@aab.com>"
         }
       }
     }

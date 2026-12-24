@@ -135,17 +135,24 @@ async fn app_operation_samples() {
             json!({"request":{"method":ADD,"params":valid},"check":prompt,"reply":captured}),
         );
     }
-    let params = add_params(SEND, "email", "exact", "denied@aab.com", "deny");
+    let params = add_params(SEND, "email", "domain", "aab.com", "deny");
     let mut deny = sample_frame(&rig.call(ADD, params.clone()).await);
     assert_eq!(deny["body"]["outcome"], "added");
-    assert!(deny["body"]["rule_id"]
-        .as_str()
-        .unwrap()
-        .starts_with("plxr_"));
+    let deny_id = deny["body"]["rule_id"].as_str().unwrap().to_owned();
+    assert!(deny_id.starts_with("plxr_"));
     deny["body"]["rule_id"] = json!("plxr_fixture_deny");
     samples.insert(
         "rules_add_deny".into(),
         json!({"request":{"method":ADD,"params":params},"reply":deny}),
+    );
+    let refused_add = rig.call(ADD, valid.clone()).await;
+    refused(&refused_add, "stopped_by_deny");
+    let mut stopped = sample_frame(&refused_add);
+    assert_eq!(stopped["body"]["detail"]["rule_id"], deny_id);
+    stopped["body"]["detail"]["rule_id"] = json!("plxr_fixture_deny");
+    samples.insert(
+        "rules_add_stopped_by_deny".into(),
+        json!({"request":{"method":ADD,"params":valid},"reply":stopped}),
     );
     let params = policy("*", "block");
     samples.insert(
@@ -170,9 +177,16 @@ async fn app_operation_samples() {
     for rule in rules.iter() {
         assert_eq!(rule["title"], "Send mail");
     }
-    for (rule, stable) in rules.iter_mut().zip(["plxr_fixture", "plxr_fixture_deny"]) {
-        assert!(rule["id"].as_str().unwrap().starts_with("plxr_"));
-        rule["id"] = json!(stable);
+    for rule in rules.iter_mut() {
+        if rule["effect"] == "allow" {
+            assert_eq!(rule["stopped_by"], deny_id);
+            rule["stopped_by"] = json!("plxr_fixture_deny");
+            rule["id"] = json!("plxr_fixture");
+        } else {
+            assert_eq!(rule["id"], deny_id);
+            assert!(rule.get("stopped_by").is_none());
+            rule["id"] = json!("plxr_fixture_deny");
+        }
     }
     samples.insert(
         "policies_list".into(),

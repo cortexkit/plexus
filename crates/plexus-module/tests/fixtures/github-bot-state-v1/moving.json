@@ -1,0 +1,15 @@
+{
+  "reply": {
+    "body": {
+      "slug": "ada-bot",
+      "state": "moving"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.bot",
+    "params": {
+      "agent_id": "agent_0123456789abcdef"
+    }
+  }
+}

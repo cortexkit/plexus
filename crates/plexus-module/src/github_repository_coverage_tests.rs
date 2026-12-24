@@ -1,0 +1,896 @@
+//! Coverage and `events_get` are asked on the same route with the same store, so
+//! that the promise made here is checked against what a Fonso can then read.
+use super::*;
+use crate::events_get_projects_tests::Fleet;
+use crate::events_get_tests::{basal_flow_scope, seed_agent_binding, seed_test_events};
+use plexus_core::{
+    agent_projects::AgentProjects,
+    github_identity::{PrefrontalRouteError, PrefrontalRoutePeer},
+    repository_ownership::EntorhinalRepositoryRegistry,
+    test_scratch::Scratch,
+};
+use std::sync::Mutex;
+
+const ALPHA: &str = "example-org/alpha";
+
+/// Agents and Projects, listing which project has a folder of which repository.
+struct Folders(Mutex<FolderState>);
+
+#[derive(Default)]
+struct FolderState {
+    /// `(project, owner, name)`
+    remotes: Vec<(String, String, String)>,
+    unreadable: Option<String>,
+    down: bool,
+    asked: usize,
+}
+
+impl PrefrontalRoutePeer for Folders {
+    fn call(&self, operation: &str, _: Value) -> Result<Value, PrefrontalRouteError> {
+        assert_eq!(operation, "enumerate");
+        let mut state = self.0.lock().unwrap();
+        state.asked += 1;
+        if state.down {
+            return Err(PrefrontalRouteError::NotSent);
+        }
+        let projects: Vec<Value> = ["project-1", "project-2"]
+            .iter()
+            .map(|project| {
+                let remotes: Vec<Value> = state
+                    .remotes
+                    .iter()
+                    .filter(|(of, ..)| of == project)
+                    .map(|(_, owner, repo)| {
+                        json!({"name": "origin", "owner": owner, "repo": repo, "owned": true})
+                    })
+                    .collect();
+                let identity = if state.unreadable.as_deref() == Some(*project) {
+                    "unverifiable"
+                } else {
+                    "unbound"
+                };
+                json!({"projectId": project, "name": project, "roots": ["/synthetic"],
+                    "implicit": false, "refKind": "local", "rootRecords": [{"root": "/synthetic",
+                    "identity": identity, "approval": {"state": "unapproved"}, "remotes": remotes}]})
+            })
+            .collect();
+        Ok(
+            json!({"result": {"projects": projects, "workspaces": [], "generation": 1,
+            "incarnation": "synthetic"}}),
+        )
+    }
+}
+
+struct Fixture {
+    scratch: Scratch,
+    state: Arc<ModuleState>,
+    fleet: Arc<Fleet>,
+    folders: Arc<Folders>,
+    event: String,
+}
+
+impl Fixture {
+    /// Ada's `project-1` has a folder of `example-org/alpha`, whose watches are
+    /// active and have found an event. Lin works in `project-2`.
+    fn new() -> Self {
+        let scratch = Scratch::database("github_repository_coverage");
+        let store = Arc::new(crate::test_support::open_file_store(scratch.path()));
+        let (event, _) = seed_test_events(scratch.path(), &store);
+        let fleet = Fleet::of(&[
+            ("ada", "head", "project-1", "workspace-1"),
+            ("lin", "head", "project-2", "workspace-1"),
+            ("boss", "workspace_head", "", "workspace-1"),
+            ("ivy", "assistant", "", ""),
+        ]);
+        let folders = Arc::new(Folders(Mutex::default()));
+        let mut runtime = runtime_for_test(store);
+        runtime.agent_projects = AgentProjects::new(Some(fleet.clone()));
+        runtime.repository_registry =
+            Some(Arc::new(EntorhinalRepositoryRegistry::new(folders.clone())));
+        // Looking up a flow's audience would fail: nothing here may need it.
+        runtime.flow_audiences = flow_audience::FlowAudiences::new(None);
+        let fixture = Self {
+            scratch,
+            state: Arc::new(ModuleState {
+                health: Arc::new(health::HealthState::new()),
+                runtime,
+            }),
+            fleet,
+            folders,
+            event,
+        };
+        fixture.run(
+            "UPDATE trigger_subscriptions SET fixed_args='{\"owner\":\"Example-Org\",\"repo\":\"Alpha\"}'",
+        );
+        fixture.run("UPDATE event_outbox SET repo='example-org/alpha'");
+        fixture.watch_under(Some("project-1"));
+        fixture.claim("project-1", "Example-Org", "Alpha");
+        fixture
+    }
+
+    fn run(&self, sql: &str) {
+        rusqlite::Connection::open(self.scratch.path())
+            .unwrap()
+            .execute_batch(sql)
+            .unwrap();
+    }
+
+    fn claim(&self, project: &str, owner: &str, repo: &str) {
+        self.folders
+            .0
+            .lock()
+            .unwrap()
+            .remotes
+            .push((project.into(), owner.into(), repo.into()));
+    }
+
+    /// Label the watches with a project, and the event as a poll stores it.
+    fn watch_under(&self, project: Option<&str>) {
+        let source = if project.is_some() {
+            "'entorhinal'"
+        } else {
+            "NULL"
+        };
+        let project = project.map_or("NULL".into(), |project| format!("'{project}'"));
+        self.run(&format!(
+            "UPDATE trigger_subscriptions SET project_id={project}, project_source={source};
+             UPDATE event_outbox SET project={project}"
+        ));
+    }
+
+    /// GitHub refused the repository five times, as `retry_stopped_watches`
+    /// and health find it.
+    fn refuse(&self) {
+        self.run(
+            "UPDATE trigger_subscriptions SET status='suspended', consecutive_vendor_failures=5,
+                suspended_reason='circuit_breaker_vendor_failures';
+             INSERT OR REPLACE INTO github_repo_id_cache(repo,last_attempt_at_ms,refused_at_ms)
+                VALUES ('example-org/alpha',1,1)",
+        );
+        assert_eq!(
+            self.state.store().unreadable_repositories().unwrap(),
+            [ALPHA]
+        );
+    }
+
+    /// Another computer holds `watch.github`; this one has no GitHub key.
+    fn watch_elsewhere(&mut self) {
+        struct Elsewhere;
+        impl crate::role_lease::RolePeer for Elsewhere {
+            fn call(&self, _: &str, _: Value) -> Result<Value, ErrorBody> {
+                Ok(
+                    json!({"role": "watch.github", "epoch": 1, "known": true, "held_here": false,
+                    "held_elsewhere": true, "stale": false, "holder": "peer",
+                    "holder_name": "Synthetic computer", "source": "claim"}),
+                )
+            }
+        }
+        let role = crate::role_lease::RoleLease::new(Arc::new(Elsewhere));
+        role.refresh().unwrap();
+        assert!(role.held_elsewhere());
+        Arc::get_mut(&mut self.state).unwrap().runtime.watch_github = Arc::new(role);
+        self.run("DELETE FROM connections");
+    }
+
+    async fn call(&self, module: &str, scope: Option<CallScope>, name: &str, args: Value) -> Value {
+        crate::test_support::send_tool_call(
+            &self.state,
+            Principal::Reserved {
+                module_id: module.into(),
+            },
+            scope,
+            None,
+            name,
+            args,
+        )
+        .await
+    }
+
+    async fn ask(&self, agent: &str, repository: &str) -> Value {
+        self.call(
+            "basal",
+            Some(basal_flow_scope(Some(agent))),
+            manifest::GITHUB_READ_TOOL,
+            json!({"action": ACTION, "repository": repository}),
+        )
+        .await
+    }
+
+    async fn event(&self, agent: &str) -> Value {
+        self.call(
+            "basal",
+            Some(basal_flow_scope(Some(agent))),
+            manifest::EVENTS_GET_TOOL,
+            json!({"event_key": self.event, "event_name": "github_issue_changed"}),
+        )
+        .await
+    }
+
+    /// `(action, agent, reason)` of the audit rows, and nothing else spent.
+    fn audited(&self) -> Vec<(String, Option<String>, String)> {
+        let db = rusqlite::Connection::open(self.scratch.path()).unwrap();
+        for table in ["github_bot_read_ledger", "reservations"] {
+            let spent: i64 = db
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(spent, 0, "a store read must not charge or reserve: {table}");
+        }
+        let mut rows = db
+            .prepare(
+                "SELECT action,agent_id,reason_code FROM audit_journal
+                 WHERE gate='github_control' ORDER BY rowid",
+            )
+            .unwrap();
+        let rows = rows
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    }
+}
+
+fn covered() -> Value {
+    json!({"result": {"covered": true}})
+}
+
+fn refusal(agent_projects: &Value) {
+    assert_eq!(
+        agent_projects["error"],
+        json!({
+            "code": "agent_projects_unavailable",
+            "message": "could not check which projects this Fonso belongs to; try again later",
+            "retryable": true,
+        }),
+        "{agent_projects}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn covered_means_that_the_same_route_reads_the_repositorys_events() {
+    let f = Fixture::new();
+    for agent in ["ada", "boss"] {
+        for repository in [ALPHA, "Example-Org/Alpha", "EXAMPLE-ORG/alpha"] {
+            assert_eq!(f.ask(agent, repository).await, covered(), "{repository}");
+        }
+        assert_eq!(f.event(agent).await["result"]["repo"], ALPHA);
+    }
+    for agent in ["lin", "ivy", "retired"] {
+        assert_eq!(f.ask(agent, ALPHA).await, not_covered("not_your_project"));
+        assert_eq!(f.event(agent).await["error"]["code"], "event_not_visible");
+    }
+}
+
+/// The promise holds exactly when `events_get` shows an event of the watch,
+/// whatever project the watch has and whoever's bot is bound.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn coverage_never_disagrees_with_events_get() {
+    let f = Fixture::new();
+    let mut seen = BTreeSet::new();
+    for bot in [None, Some("ada"), Some("lin")] {
+        f.run("DELETE FROM github_repo_binding; DELETE FROM github_app_handle");
+        if let Some(agent) = bot {
+            seed_agent_binding(f.scratch.path(), agent, ALPHA);
+        }
+        for project in [None, Some(""), Some("project-1"), Some("project-2")] {
+            f.watch_under(project);
+            for agent in ["ada", "lin", "boss", "ivy"] {
+                let reply = f.ask(agent, ALPHA).await;
+                let promised = reply["result"]["covered"].as_bool().unwrap();
+                let read = f.event(agent).await.get("result").is_some();
+                assert_eq!(promised, read, "{agent} {project:?} {bot:?}: {reply}");
+                seen.insert(promised);
+            }
+        }
+    }
+    assert_eq!(seen.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_name_nobody_has_is_not_your_project() {
+    let f = Fixture::new();
+    for name in ["example-org/alhpa", "example-org/alpha.", "other-org/alpha"] {
+        assert_eq!(f.ask("ada", name).await, not_covered("not_your_project"));
+    }
+}
+
+/// Two projects with a folder of the same repository get no notices, also while
+/// the watches from before are still there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repository_of_several_projects_is_named_as_such() {
+    let f = Fixture::new();
+    f.claim("project-2", "example-org", "alpha");
+    for agent in ["ada", "lin", "boss"] {
+        assert_eq!(f.ask(agent, ALPHA).await, not_covered("several_projects"));
+    }
+    assert_eq!(f.ask("ivy", ALPHA).await, not_covered("not_your_project"));
+    f.run("UPDATE connections SET status='auth_required'");
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("several_projects"));
+    f.run("UPDATE connections SET status='active'");
+    // Its own bot is enough for a Fonso, whoever else has a folder.
+    seed_agent_binding(f.scratch.path(), "ada", ALPHA);
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+    assert_eq!(f.ask("lin", ALPHA).await, not_covered("several_projects"));
+}
+
+/// The reasons are checked in this order, so each one hides the later ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_reason_is_named_before_the_later_ones() {
+    let f = Fixture::new();
+    f.refuse();
+    f.run("UPDATE connections SET status='auth_required'");
+    assert_eq!(f.ask("lin", ALPHA).await, not_covered("not_your_project"));
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("no_github_sign_in"));
+    f.run("DELETE FROM connections");
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("no_github_sign_in"));
+    let f = Fixture::new();
+    f.refuse();
+    assert_eq!(
+        f.ask("ada", ALPHA).await,
+        not_covered("repository_not_readable")
+    );
+    // Another repository on the same sign-in is still fine.
+    f.claim("project-1", "example-org", "beta");
+    assert_eq!(
+        f.ask("ada", "example-org/beta").await,
+        not_covered("not_watched_yet")
+    );
+    // A pass that failed for another reason isn't a refusal by GitHub.
+    f.run("DELETE FROM github_repo_id_cache");
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("not_watched_yet"));
+    f.run("UPDATE trigger_subscriptions SET status='retired'");
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("not_watched_yet"));
+}
+
+/// Another flow's watch of one item tells this Fonso nothing about the rest.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flows_own_watch_is_no_coverage() {
+    let f = Fixture::new();
+    f.run("UPDATE trigger_subscriptions SET outside_github_watch=1");
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("not_watched_yet"));
+    assert_eq!(f.ask("lin", ALPHA).await, not_covered("not_your_project"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_computer_that_does_not_watch_answers_from_the_shared_watches() {
+    let mut f = Fixture::new();
+    f.watch_elsewhere();
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+    assert!(f.event("ada").await.get("result").is_some());
+    assert_eq!(f.ask("lin", ALPHA).await, not_covered("not_your_project"));
+    // The other computer shares that it stopped the watches, but not that
+    // GitHub refused the repository.
+    f.run(
+        "UPDATE trigger_subscriptions SET status='suspended',
+            suspended_reason='circuit_breaker_vendor_failures'",
+    );
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("not_watched_yet"));
+}
+
+/// While the other computer is off, nobody is confirmed to watch. Its shared
+/// watches still show that a sign-in exists, unless they were made here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_watches_of_a_computer_that_is_off_still_count() {
+    let mut f = Fixture::new();
+    Arc::get_mut(&mut f.state).unwrap().runtime.without_a_role();
+    f.run("DELETE FROM connections");
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("no_github_sign_in"));
+    f.run(
+        "INSERT INTO fleet_watch_seen(key,revision,body) VALUES
+         ('s.issue-sub-1','1','{\"kind\":\"subscription\",\"status\":\"active\",\"outside\":0}')",
+    );
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+    f.run("INSERT INTO github_key_connections VALUES ('conn-github','key_gone',1)");
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("no_github_sign_in"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unanswered_question_is_refused_and_never_a_no() {
+    let f = Fixture::new();
+    f.fleet.set_down(true);
+    for agent in ["ada", "lin"] {
+        let reply = f.ask(agent, ALPHA).await;
+        refusal(&reply);
+        assert_eq!(reply["error"], f.event(agent).await["error"]);
+    }
+    // The Fonso's own bot is enough, as it is for `events_get`.
+    seed_agent_binding(f.scratch.path(), "lin", ALPHA);
+    f.fleet.asked();
+    assert_eq!(f.ask("lin", ALPHA).await, covered());
+    assert!(f.event("lin").await.get("result").is_some());
+    assert_eq!(f.fleet.asked(), Vec::<Value>::new());
+    assert_eq!(f.folders.0.lock().unwrap().asked, 0);
+
+    // The projects are known, but not what is in them.
+    f.fleet.set_down(false);
+    f.folders.0.lock().unwrap().down = true;
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+    refusal(&f.ask("ada", "example-org/beta").await);
+    {
+        let mut folders = f.folders.0.lock().unwrap();
+        folders.down = false;
+        folders.unreadable = Some("project-1".into());
+    }
+    refusal(&f.ask("ada", "example-org/beta").await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_calls_are_refused_and_every_call_is_audited_once() {
+    let f = Fixture::new();
+    let bare = json!({"action": ACTION});
+    let mut calls = vec![(bare.clone(), "repository")];
+    for repository in [
+        json!("alpha"),
+        json!("example-org/"),
+        json!("/alpha"),
+        json!("example-org/alpha/tree"),
+        json!("example org/alpha"),
+        json!("example-org/.."),
+        json!([ALPHA]),
+        json!(null),
+    ] {
+        let mut args = bare.clone();
+        args["repository"] = repository;
+        calls.push((args, "repository"));
+    }
+    for field in ["args", "agent_id", "action_digest", "token"] {
+        let mut args = bare.clone();
+        args["repository"] = json!(ALPHA);
+        args[field] = json!({});
+        calls.push((args, field));
+    }
+    let expected = calls.len();
+    for (args, field) in calls {
+        let reply = f
+            .call(
+                "basal",
+                Some(basal_flow_scope(Some("ada"))),
+                manifest::GITHUB_READ_TOOL,
+                args,
+            )
+            .await;
+        assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
+        assert_eq!(reply["error"]["field"], field, "{reply}");
+    }
+    f.ask("ada", ALPHA).await;
+    f.fleet.set_down(true);
+    f.ask("ada", ALPHA).await;
+    let row = |reason: &str| (ACTION.to_owned(), Some("ada".to_owned()), reason.to_owned());
+    let mut rows = vec![row("invalid_request"); expected];
+    rows.extend([row("allowed"), row("agent_projects_unavailable")]);
+    assert_eq!(f.audited(), rows);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_flow_that_runs_as_a_fonso_may_ask() {
+    let f = Fixture::new();
+    let mut head = basal_flow_scope(Some("ada"));
+    head.flow_id = None;
+    for (module, scope) in [
+        ("basal", Some(basal_flow_scope(None))),
+        ("prefrontal", Some(head.clone())),
+        ("prefrontal", None),
+        ("aft", Some(head)),
+    ] {
+        let reply = f
+            .call(
+                module,
+                scope,
+                manifest::GITHUB_READ_TOOL,
+                json!({"action": ACTION, "repository": ALPHA}),
+            )
+            .await;
+        assert_eq!(
+            reply["error"]["code"], "events_get_carrier_refused",
+            "{reply}"
+        );
+        assert_eq!(reply["error"]["retryable"], false);
+    }
+    let refused = (
+        ACTION.to_owned(),
+        None,
+        "events_get_carrier_refused".to_owned(),
+    );
+    assert_eq!(f.audited(), vec![refused; 4]);
+    assert_eq!(f.fleet.asked(), Vec::<Value>::new());
+}
+
+/// `(covered, reason)` of one row or one reply of `github.repository.coverage`.
+fn verdict(answer: &Value) -> (Option<bool>, Option<String>) {
+    (
+        answer["covered"].as_bool(),
+        answer["reason"].as_str().map(str::to_owned),
+    )
+}
+
+impl Fixture {
+    /// The reply of `github.coverage` on the Alfonso app's own route.
+    async fn app(&self, repositories: Value) -> (FrameType, Value) {
+        crate::connections_app_tests::AppRoute::desktop(&self.state)
+            .await
+            .call(
+                connections_app::GITHUB_COVERAGE,
+                json!({"repositories": repositories}),
+            )
+            .await
+    }
+
+    async fn rows(&self, repositories: &[&str]) -> Vec<Value> {
+        let (kind, reply) = self.app(json!(repositories)).await;
+        assert_eq!(kind, FrameType::Response, "{reply}");
+        assert_eq!(reply.as_object().unwrap().len(), 1);
+        serde_json::from_value(reply["repositories"].clone()).unwrap()
+    }
+
+    async fn row(&self, repository: &str) -> Value {
+        self.rows(&[repository]).await.remove(0)
+    }
+
+    fn folders(&self, change: impl FnOnce(&mut FolderState)) {
+        change(&mut self.folders.0.lock().unwrap());
+    }
+}
+
+/// Ada is in `project-1` and Lin in `project-2`, neither has a bot. What the app
+/// shows for a repository is what the Fonsos of its project are told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_app_and_a_fonso_are_told_the_same() {
+    let mut seen = BTreeSet::new();
+    for sign_in in ["active", "auth_required"] {
+        for watches in ["active", "refused", "retired"] {
+            let f = Fixture::new();
+            match watches {
+                "refused" => f.refuse(),
+                "retired" => f.run("UPDATE trigger_subscriptions SET status='retired'"),
+                _ => {}
+            }
+            f.run(&format!("UPDATE connections SET status='{sign_in}'"));
+            for label in [None, Some(""), Some("project-1"), Some("project-2")] {
+                f.watch_under(label);
+                for claimants in [&[][..], &["project-1"], &["project-1", "project-2"]] {
+                    f.folders(|folders| folders.remotes.clear());
+                    for project in claimants {
+                        f.claim(project, "Example-Org", "alpha");
+                    }
+                    let ada = verdict(&f.ask("ada", ALPHA).await["result"]);
+                    let lin = verdict(&f.ask("lin", ALPHA).await["result"]);
+                    let row = f.row(ALPHA).await;
+                    let case = format!("{sign_in} {watches} {label:?} {claimants:?}: {row}");
+                    let app = verdict(&row);
+                    let stranger = (Some(false), Some("not_your_project".to_owned()));
+                    match claimants.len() {
+                        0 if app.1.as_deref() == Some("no_project") => {
+                            assert_eq!((&ada, &lin), (&stranger, &stranger), "{case}");
+                        }
+                        // Nobody claims it now, but the watch still has the
+                        // project from before.
+                        0 => {
+                            let told = [ada, lin];
+                            let told: Vec<_> =
+                                told.iter().filter(|told| **told != stranger).collect();
+                            assert_eq!(told, [&app], "{case}");
+                        }
+                        1 => assert_eq!(app, ada, "{case}"),
+                        _ => {
+                            assert_eq!((&app, &app), (&ada, &lin), "{case}");
+                            assert_eq!(row["projects"], json!(claimants), "{case}");
+                        }
+                    }
+                    assert_eq!(row.get("projects").is_some(), claimants.len() > 1);
+                    seen.insert(app.1);
+                }
+            }
+        }
+    }
+    let seen: Vec<_> = seen.iter().map(|reason| reason.as_deref()).collect();
+    assert_eq!(
+        seen,
+        [
+            None,
+            Some("no_github_sign_in"),
+            Some("no_project"),
+            Some("not_watched_yet"),
+            Some("repository_not_readable"),
+            Some("several_projects"),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_agents_and_projects_cannot_say_is_unknown_for_that_repository_only() {
+    let unknown = (None, Some("unknown".to_owned()));
+    let beta = "example-org/beta";
+    let f = Fixture::new();
+    f.folders(|folders| folders.down = true);
+    let rows = f.rows(&[ALPHA, beta]).await;
+    assert_eq!(verdict(&rows[0]), (Some(true), None));
+    assert_eq!(verdict(&rows[1]), unknown);
+    assert_eq!(rows[1]["covered"], Value::Null);
+    refusal(&f.ask("ada", beta).await);
+    // A watch that no Fonso hears of promises nothing.
+    f.watch_under(None);
+    assert_eq!(verdict(&f.row(ALPHA).await), unknown);
+    f.watch_under(Some("project-1"));
+
+    // Of a folder that can't be read, only the repositories are missing that
+    // no other folder has.
+    f.claim("project-2", "example-org", "gamma");
+    f.folders(|folders| {
+        folders.down = false;
+        folders.unreadable = Some("project-1".into());
+    });
+    let rows = f.rows(&[ALPHA, beta, "example-org/gamma"]).await;
+    assert_eq!(verdict(&rows[0]), (Some(true), None));
+    assert_eq!(verdict(&rows[1]), unknown);
+    assert_eq!(
+        verdict(&rows[2]),
+        (Some(false), Some("not_watched_yet".into()))
+    );
+    // Without anybody to ask it is the same.
+    let mut f = Fixture::new();
+    Arc::get_mut(&mut f.state)
+        .unwrap()
+        .runtime
+        .repository_registry = None;
+    assert_eq!(verdict(&f.row(beta).await), unknown);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_app_gets_one_row_per_name_in_its_order_from_one_look() {
+    let f = Fixture::new();
+    f.claim("project-2", "example-org", "twice");
+    f.claim("project-1", "Example-Org", "Twice");
+    let asked = [
+        "example-org/unknown",
+        "Example-Org/ALPHA",
+        "not a name",
+        "example-org/twice",
+        "",
+        ALPHA,
+        "example-org/unknown",
+    ];
+    let rows = f.rows(&asked).await;
+    let answered: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["repository"].as_str().unwrap(),
+                row["reason"].as_str().unwrap_or("covered"),
+            )
+        })
+        .collect();
+    let reasons = [
+        "no_project",
+        "covered",
+        "invalid_name",
+        "several_projects",
+        "invalid_name",
+        "covered",
+        "no_project",
+    ];
+    assert_eq!(answered, asked.into_iter().zip(reasons).collect::<Vec<_>>());
+    assert_eq!(rows[3]["projects"], json!(["project-1", "project-2"]));
+    assert_eq!(f.folders.0.lock().unwrap().asked, 1);
+    // Whose Fonsos work in the projects isn't the app's question, and a read
+    // leaves no trace.
+    assert_eq!(f.fleet.asked(), Vec::<Value>::new());
+    assert!(f.audited().is_empty());
+
+    f.rows(&["no name", "example-org/"]).await;
+    assert_eq!(f.folders.0.lock().unwrap().asked, 1, "nothing to ask for");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_app_asks_for_1_to_100_names() {
+    let f = Fixture::new();
+    for count in [1, 100] {
+        assert_eq!(f.rows(&vec![ALPHA; count]).await.len(), count);
+    }
+    f.folders(|folders| folders.asked = 0);
+    for repositories in [
+        json!([]),
+        json!(vec![ALPHA; 101]),
+        json!(ALPHA),
+        json!([1]),
+        json!([null]),
+        Value::Null,
+    ] {
+        let (kind, reply) = f.app(repositories).await;
+        assert_eq!(kind, FrameType::Error);
+        assert_eq!(reply["code"], "invalid_request", "{reply}");
+    }
+    assert_eq!(f.folders.0.lock().unwrap().asked, 0);
+}
+
+/// The replies that the Alfonso app is built against.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn app_samples_match_the_handlers_replies() {
+    let watched = Fixture::new();
+    for (project, repo) in [
+        ("project-1", "beta"),
+        ("project-1", "shared"),
+        ("project-2", "shared"),
+    ] {
+        watched.claim(project, "example-org", repo);
+    }
+    let signed_out = Fixture::new();
+    signed_out.run("UPDATE connections SET status='auth_required'");
+    let refused = Fixture::new();
+    refused.refuse();
+    let unanswered = Fixture::new();
+    unanswered.folders(|folders| folders.down = true);
+    let many = [
+        ALPHA,
+        "example-org/beta",
+        "Example-Org/Shared",
+        "example-org/nobodys",
+        "example-org",
+        ALPHA,
+    ];
+    let mut samples = Vec::new();
+    for (name, fixture, repositories, expected) in [
+        (
+            "several-repositories.json",
+            &watched,
+            &many[..],
+            &[
+                "covered",
+                "not_watched_yet",
+                "several_projects",
+                "no_project",
+                "invalid_name",
+                "covered",
+            ][..],
+        ),
+        (
+            "no-github-sign-in.json",
+            &signed_out,
+            &[ALPHA],
+            &["no_github_sign_in"],
+        ),
+        (
+            "repository-not-readable.json",
+            &refused,
+            &[ALPHA],
+            &["repository_not_readable"],
+        ),
+        (
+            "unknown.json",
+            &unanswered,
+            &[ALPHA, "example-org/beta"],
+            &["covered", "unknown"],
+        ),
+        ("refused-empty-list.json", &watched, &[], &[]),
+    ] {
+        let (kind, body) = fixture.app(json!(repositories)).await;
+        let rows = body["repositories"].as_array().cloned().unwrap_or_default();
+        let answers: Vec<_> = rows
+            .iter()
+            .map(|row| row["reason"].as_str().unwrap_or("covered"))
+            .collect();
+        assert_eq!(answers, expected, "{name}: {body}");
+        let request = json!({"method": connections_app::GITHUB_COVERAGE,
+            "params": {"repositories": repositories}});
+        let reply = json!({"type": format!("{kind:?}"), "body": body});
+        samples.push((name, json!({"request": request, "reply": reply})));
+    }
+    crate::test_fixtures::check_captured_samples(
+        "github-coverage-v1",
+        "PLEXUS_REGENERATE_GITHUB_COVERAGE_SAMPLES",
+        samples,
+    );
+}
+
+/// The replies that Automations replays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn samples_match_the_handlers_replies() {
+    use std::fmt::Write;
+    let regenerate =
+        std::env::var_os("PLEXUS_REGENERATE_GITHUB_REPOSITORY_COVERAGE_SAMPLES").is_some();
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github-repository-coverage-v1");
+    let watched = Fixture::new();
+    watched.claim("project-1", "example-org", "beta");
+    let signed_out = Fixture::new();
+    signed_out.run("UPDATE connections SET status='auth_required'");
+    let refused = Fixture::new();
+    refused.refuse();
+    let contested = Fixture::new();
+    contested.claim("project-2", "example-org", "alpha");
+    let unanswered = Fixture::new();
+    unanswered.fleet.set_down(true);
+
+    let mut sums = String::new();
+    for (name, fixture, agent, repository, expected) in [
+        ("covered", &watched, Some("ada"), ALPHA, "true"),
+        (
+            "no-github-sign-in",
+            &signed_out,
+            Some("ada"),
+            ALPHA,
+            "no_github_sign_in",
+        ),
+        (
+            "not-watched-yet",
+            &watched,
+            Some("ada"),
+            "example-org/beta",
+            "not_watched_yet",
+        ),
+        (
+            "not-your-project",
+            &watched,
+            Some("ada"),
+            "example-org/alpha.",
+            "not_your_project",
+        ),
+        (
+            "refused-needs-fonso",
+            &watched,
+            None,
+            ALPHA,
+            "events_get_carrier_refused",
+        ),
+        (
+            "refused-projects-unavailable",
+            &unanswered,
+            Some("ada"),
+            ALPHA,
+            "agent_projects_unavailable",
+        ),
+        (
+            "repository-not-readable",
+            &refused,
+            Some("ada"),
+            ALPHA,
+            "repository_not_readable",
+        ),
+        (
+            "several-projects",
+            &contested,
+            Some("ada"),
+            ALPHA,
+            "several_projects",
+        ),
+    ] {
+        let scope = basal_flow_scope(agent);
+        let arguments = json!({"action": ACTION, "repository": repository});
+        let route =
+            json!({"carrier": "reserved:basal", "flow_id": scope.flow_id, "agent_id": agent});
+        let reply = fixture
+            .call(
+                "basal",
+                Some(scope),
+                manifest::GITHUB_READ_TOOL,
+                arguments.clone(),
+            )
+            .await;
+        let answer = ["/error/code", "/result/reason", "/result/covered"]
+            .iter()
+            .find_map(|member| reply.pointer(member))
+            .map(|member| member.as_str().map_or(member.to_string(), str::to_owned));
+        assert_eq!(answer.as_deref(), Some(expected), "{name}: {reply}");
+        let sample = json!({
+            "route": route,
+            "request": {"name": manifest::GITHUB_READ_TOOL, "arguments": arguments},
+            "reply": reply,
+        });
+        let bytes = format!("{}\n", serde_json::to_string_pretty(&sample).unwrap());
+        writeln!(
+            sums,
+            "{}  {name}.json",
+            plexus_core::jcs::sha256_hex(bytes.as_bytes())
+        )
+        .unwrap();
+        let file = directory.join(format!("{name}.json"));
+        if regenerate {
+            std::fs::write(&file, &bytes).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), bytes, "{name}");
+    }
+    let file = directory.join("SHA256SUMS");
+    if regenerate {
+        std::fs::write(&file, &sums).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), sums);
+}

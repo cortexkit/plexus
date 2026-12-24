@@ -1,0 +1,57 @@
+{
+  "bind": {
+    "epoch": 3,
+    "identity": {
+      "harness": "fed-phone:5eb94746bbabfdb0835f9ea91fe36f6c",
+      "project_root": "/",
+      "session": "fed-peer-scripted"
+    },
+    "op": "route.bind",
+    "peer_build": "production",
+    "principal": {
+      "kind": "reserved",
+      "module_id": "callosum"
+    },
+    "route_channel": 17,
+    "scope": {
+      "attributes": {
+        "federated": {
+          "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+          "peer_class": "phone",
+          "peer_fingerprint": "5eb94746bbabfdb0835f9ea91fe36f6c",
+          "peer_name": "scripted-peer"
+        }
+      },
+      "kind": "federated",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "callosum"
+      },
+      "owner_authorized": false,
+      "ref": "fed-base:5eb94746bbabfdb0835f9ea91fe36f6c:00000000-0000-4000-8000-000000000001:0",
+      "scope_epoch": 2
+    },
+    "target": {
+      "kind": "management_surface",
+      "module_id": "plexus"
+    }
+  },
+  "frames": [
+    {
+      "body": {
+        "digest": "sha256:240f36ff20f49bb3184a2a0e998464f0f313cb80819cdaed86747887862e371e"
+      },
+      "type": "StreamData"
+    },
+    {
+      "body": null,
+      "type": "StreamEnd"
+    }
+  ],
+  "request": {
+    "method": "connections.watch",
+    "params": {
+      "digest": "sha256:2d7a629fd569dcf981160eb6a24896ad988ae44d81d89fb50898d5835e067ac5"
+    }
+  }
+}

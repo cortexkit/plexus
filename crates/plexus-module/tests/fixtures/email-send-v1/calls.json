@@ -678,7 +678,7 @@
         "reply": {
           "error": {
             "code": "target_denied",
-            "message": "governance denied the connector operation",
+            "message": "The person has forbidden this call. Do not try another way or ask again.",
             "terminal": true
           }
         }

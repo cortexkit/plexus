@@ -41,7 +41,7 @@ pub fn plexus_store_descriptor(path: impl Into<String>) -> StorageDescriptor {
     }
 }
 
-/// A revocation sidecar that cannot be replayed. A malformed record has a
+/// A journal beside the database that cannot be replayed. A malformed record has a
 /// one-based line number; a file that cannot be opened or read may not.
 pub struct JournalIssue {
     pub path: PathBuf,
@@ -50,7 +50,9 @@ pub struct JournalIssue {
 
 /// Run the startup parsers without applying records or creating sidecars.
 pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
-    use crate::{federated_journal, grant_journal, label_journal, rule_journal};
+    use crate::{
+        federated_journal, grant_journal, label_journal, restriction_journal, rule_journal,
+    };
 
     fn check<T>(
         directory: &Path,
@@ -83,6 +85,11 @@ pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
             federated_journal::parse_record,
         ),
         check(directory, label_journal::NAME, label_journal::parse),
+        check(
+            directory,
+            restriction_journal::NAME,
+            restriction_journal::parse,
+        ),
     ]
     .into_iter()
     .flatten()
@@ -255,6 +262,8 @@ mod counted_store;
 pub mod access_requests;
 #[path = "store/connections_overview.rs"]
 mod connections_overview;
+#[path = "store/granted_scopes.rs"]
+pub mod granted_scopes;
 #[path = "store/queued_store.rs"]
 mod queued_store;
 #[path = "store/service_tool_lists.rs"]
@@ -283,6 +292,8 @@ pub use event_outbox::{
 #[path = "store/repository_ownership.rs"]
 mod repository_ownership_store;
 pub(crate) use repository_ownership_store::WatchConsent;
+#[path = "store/repository_coverage.rs"]
+pub mod repository_coverage;
 
 #[path = "store/allowlist_upgrade.rs"]
 pub(crate) mod allowlist_upgrade;
@@ -297,6 +308,9 @@ mod recipients_store;
 mod rule_journal_tests;
 #[path = "store/target_rules.rs"]
 pub mod target_rules;
+
+#[path = "store/restrictions.rs"]
+mod restrictions;
 
 #[path = "store/ceiling.rs"]
 mod ceiling_store;
@@ -327,6 +341,9 @@ pub mod github_bot_grants;
 
 #[path = "store/github_bot_reads.rs"]
 pub mod github_bot_reads_store;
+
+#[path = "store/github_bot_state.rs"]
+pub mod github_bot_state;
 
 #[path = "store/github_bot_package.rs"]
 pub mod github_bot_package;
@@ -458,6 +475,15 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
+        let restriction_journal = grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(crate::restriction_journal::NAME));
+        let restrictions = restriction_journal
+            .as_deref()
+            .map(crate::restriction_journal::LastWords::read)
+            .transpose()
+            .map_err(StoreError::Backend)?
+            .unwrap_or_default();
         let store = open_sqlite(descriptor)?;
         if let Some(path) = &grant_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
@@ -469,6 +495,9 @@ impl PlexusStore {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         if let Some(path) = &rule_journal {
+            crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
+        }
+        if let Some(path) = &restriction_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         // Migration 63 copies every legacy prefrontal grant to the renamed
@@ -587,6 +616,9 @@ impl PlexusStore {
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
                 Ok(())
             })?;
+        }
+        if let Some(path) = &restriction_journal {
+            restrictions::restore(&store, path, &restrictions)?;
         }
         let invalid = store.with_read(|conn| {
             let mut query = conn.prepare("SELECT connection_id, credential_binding FROM connections WHERE status != 'revoked' AND credential_binding IS NOT NULL ORDER BY connection_id")?;

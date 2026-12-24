@@ -1,0 +1,30 @@
+{
+  "reply": {
+    "body": {
+      "refused": [
+        {
+          "code": "bound_to_other_agent",
+          "repository": "example-org/gamma"
+        }
+      ],
+      "repositories": [
+        "example-org/alpha"
+      ],
+      "slug": "ada-bot",
+      "state": "ready",
+      "waiting": {
+        "card_id": "card-1",
+        "repositories": [
+          "example-org/beta"
+        ]
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.bot",
+    "params": {
+      "agent_id": "agent_0123456789abcdef"
+    }
+  }
+}

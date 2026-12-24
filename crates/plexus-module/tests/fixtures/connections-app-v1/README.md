@@ -48,8 +48,11 @@ recorded frames, not additional fields on the wire.
 - `phone-overview.json`: the bind, request and response for the same overview
   on a paired phone whose pairing carries `peer_build: production` (Connected
   Devices' proof that the phone runs a release build). Phone reads do not
-  depend on that proof. A phone cannot set a monthly limit or start an
-  overview watch.
+  depend on that proof. A phone cannot set a monthly limit.
+- `phone-watch.json`: a phone that has read the overview starts
+  `connections.watch` with the digest it got. Nothing is sent until a sign-in
+  runs out; then one frame brings the new digest, and the phone reads the
+  overview again. `CANCEL` ends it.
 - `watch.json`: `connections.watch {digest}` with a stale digest, followed by a
   committed connection health change, a search count change, and cancellation.
   The third `StreamData` has the same digest as the second; clients re-read the

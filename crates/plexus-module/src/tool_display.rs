@@ -28,11 +28,12 @@ use cortexkit_role_tool_provider::{
     },
 };
 use plexus_core::{
-    github_identity::{catalog_entry_present, ModuleCallError},
-    secret_input::redact_secret_shaped_words,
+    github_identity::ModuleCallError, secret_input::redact_secret_shaped_words,
     SubcPrefrontalRoutePeer,
 };
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use subc_control::CatalogEntry;
 use subc_protocol::manifest::ProviderRole;
 use subc_protocol::{ErrorBody, Frame, Principal};
 
@@ -612,7 +613,7 @@ pub(crate) fn spawn_record(
 
 fn display_module(modules: &Value) -> Option<String> {
     let mut candidates = modules.as_array()?.iter().filter(|entry| {
-        catalog_entry_present(entry)
+        CatalogEntry::deserialize(*entry).is_ok_and(|entry| entry.is_present())
             && entry
                 .pointer("/capabilities/provides")
                 .and_then(Value::as_array)
@@ -837,6 +838,8 @@ pub(crate) mod test_support {
                 .map(|module_id| {
                     json!({
                         "module_id": module_id,
+                        "roles": [],
+                        "control_ops": [],
                         "state": "running",
                         "capabilities": {"provides": [TOOL_DISPLAY_CAPABILITY]}
                     })

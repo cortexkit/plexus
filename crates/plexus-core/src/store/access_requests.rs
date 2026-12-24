@@ -9,8 +9,9 @@
 //! trigger adds the closing row when a request with a card is deleted, so that
 //! an uninstall, a deletion and a revocation close the card, too.
 
-use super::catalog_plugins::{agents_with_access_on_conn, OWNER};
+use super::catalog_plugins::{agents_with_access_on_conn, map_scopes, OWNER};
 use super::connections_store::decode_connection_binding;
+use super::granted_scopes::split_scopes;
 use super::{new_id, parse_json_column, PlexusStore, CATALOG_PRINCIPAL};
 use crate::credentials::ConnectionCredentialBinding;
 use crate::scope_challenge::within_bounds;
@@ -23,8 +24,58 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const DECLINED_FOR_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long a notice waits for an Agent Coordination that can take it.
 const NOTICE_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// A general MCP sign-in in the vault. Only these get a card.
+/// A general MCP sign-in in the vault.
 pub const MCP_SIGN_IN_PREFIX: &str = "oauth:mcp:";
+/// The most permissions that Approvals takes for a sign-in at Google or Slack.
+const HOSTED_NAMES: usize = 64;
+
+/// The kinds of sign-in that a card can widen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CardSignIn {
+    /// At the MCP server itself, whose address the card carries.
+    Mcp,
+    Google,
+    Slack,
+}
+
+impl CardSignIn {
+    /// The kind of this vault credential, `None` when it never gets a card.
+    pub fn of(credential_id: &str) -> Option<Self> {
+        if credential_id.starts_with(MCP_SIGN_IN_PREFIX) {
+            return Some(Self::Mcp);
+        }
+        let mut parts = credential_id.splitn(3, ':');
+        match (parts.next()?, parts.next()?) {
+            ("oauth", "google-workspace") => Some(Self::Google),
+            ("oauth", "slack") => Some(Self::Slack),
+            _ => None,
+        }
+    }
+
+    /// The provider's name in the vault and on the card.
+    pub fn provider(self) -> &'static str {
+        match self {
+            Self::Mcp => crate::manifest::MCP_OAUTH_PROFILE,
+            Self::Google => "google-workspace",
+            Self::Slack => "slack",
+        }
+    }
+
+    /// Whose page the person signs in at, when that isn't the service of the
+    /// plugin: several plugins share one sign-in at Google.
+    pub fn host(self) -> Option<&'static str> {
+        match self {
+            Self::Mcp => None,
+            Self::Google => Some("Google"),
+            Self::Slack => Some("Slack"),
+        }
+    }
+
+    /// Whether one card can ask for all these permissions.
+    pub fn fits(self, names: &BTreeSet<String>) -> bool {
+        within_bounds(names) && (self == Self::Mcp || names.len() <= HOSTED_NAMES)
+    }
+}
 
 type Names = BTreeSet<String>;
 
@@ -58,6 +109,8 @@ pub struct PluginSignIn {
     /// The service's name in its manifest.
     pub service: String,
     pub credential_id: Option<String>,
+    /// The permissions that the plugin declares. Empty for most plugins.
+    pub declared: BTreeSet<String>,
 }
 
 /// One call that needs more access, as far as the person has to know about it:
@@ -66,7 +119,8 @@ pub struct PluginSignIn {
 pub struct AccessAsk<'a> {
     pub connection_id: &'a str,
     pub credential_id: &'a str,
-    /// The address the vault recorded for this sign-in.
+    /// The address the vault recorded for this sign-in, empty at Google and
+    /// Slack.
     pub resource: &'a str,
     /// When the person's present sign-in was saved, if the vault knows it.
     pub signed_in_at_ms: Option<i64>,
@@ -184,7 +238,7 @@ pub(super) fn facts_on_conn(
     connection_id: &str,
     credential_id: Option<&str>,
 ) -> rusqlite::Result<Option<AccessFacts>> {
-    if !credential_id.is_some_and(|id| id.starts_with(MCP_SIGN_IN_PREFIX)) {
+    if credential_id.and_then(CardSignIn::of).is_none() {
         return Ok(None);
     }
     // A request whose card isn't filed yet has nothing the person can open.
@@ -255,7 +309,8 @@ fn sign_in_on_conn(
 ) -> rusqlite::Result<Option<PluginSignIn>> {
     conn.query_row(
         "SELECT i.key, CASE WHEN json_valid(m.manifest_json)
-                        THEN json_extract(m.manifest_json,'$.name') END, c.credential_binding, i.package
+                        THEN json_extract(m.manifest_json,'$.name') END, c.credential_binding, i.package,
+             i.oauth_scopes
          FROM catalog_plugin_installs i
          JOIN connections c ON c.principal=?1 AND c.connection_id=i.connection_id AND c.app_key=i.key
          LEFT JOIN app_manifests m ON m.principal=?2 AND m.key=i.key
@@ -270,6 +325,7 @@ fn sign_in_on_conn(
                 credential_id: binding
                     .and_then(|binding| decode_connection_binding(&binding).ok())
                     .map(|ConnectionCredentialBinding::Reference(id)| id),
+                declared: map_scopes(row.get(4)?)?,
             })
         },
     )
@@ -548,6 +604,35 @@ fn end_on_conn(
     Ok(())
 }
 
+/// The person signed in again, and `missing` still isn't granted.
+fn still_missing_on_conn(
+    conn: &Connection,
+    request: &AccessRequest,
+    missing: &Names,
+    signed_in_at_ms: Option<i64>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let without = !missing.is_empty();
+    if !without && request.wanted.is_empty() {
+        notify_on_conn(conn, request, true, now)?;
+        return end_on_conn(conn, request, CardEnd::Added, now);
+    }
+    let left = lacking(missing, request.wanted.values());
+    settle_askers_on_conn(conn, request, &left, now)?;
+    conn.execute(
+        "UPDATE access_requests SET signed_in_at_ms=COALESCE(?2, signed_in_at_ms), missing=?3,
+             signed_in_without=?4, revision=revision+?5 WHERE request_id=?1",
+        params![
+            request.request_id,
+            signed_in_at_ms,
+            json(missing),
+            without,
+            without || *missing != request.missing
+        ],
+    )?;
+    Ok(())
+}
+
 enum CardEnd {
     Settled,
     Added,
@@ -756,28 +841,32 @@ impl PlexusStore {
             {
                 return Ok(());
             }
-            let missing: Names = scopes
-                .map(|scopes| request.missing.difference(scopes).cloned().collect())
+            let missing = scopes
+                .map(|scopes| split_scopes(&request.missing, scopes).1)
                 .unwrap_or_default();
-            let without = !missing.is_empty();
-            if !without && request.wanted.is_empty() {
-                notify_on_conn(conn, &request, true, now)?;
-                return end_on_conn(conn, &request, CardEnd::Added, now);
+            still_missing_on_conn(conn, &request, &missing, Some(signed_in_at_ms), now)
+        })
+    }
+
+    /// The vault says what the sign-in at Google or Slack was granted, but not
+    /// when the person signed in. Then only a permission that wasn't there
+    /// before shows a new sign-in. One without any of them can't be told from
+    /// the old one, and the card stays as it is.
+    pub fn access_granted(
+        &self,
+        request_id: &str,
+        scopes: &Names,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        self.inner.with_overview_write(|conn| {
+            let Some(request) = request_on_conn(conn, request_id)? else {
+                return Ok(());
+            };
+            let (added, missing) = split_scopes(&request.missing, scopes);
+            if added.is_empty() {
+                return Ok(());
             }
-            let left = lacking(&missing, request.wanted.values());
-            settle_askers_on_conn(conn, &request, &left, now)?;
-            conn.execute(
-                "UPDATE access_requests SET signed_in_at_ms=?2, missing=?3, signed_in_without=?4,
-                     revision=revision+?5 WHERE request_id=?1",
-                params![
-                    request_id,
-                    signed_in_at_ms,
-                    json(&missing),
-                    without,
-                    without || missing != request.missing
-                ],
-            )?;
-            Ok(())
+            still_missing_on_conn(conn, &request, &missing, None, now)
         })
     }
 
@@ -802,7 +891,7 @@ impl PlexusStore {
         self.inner.with_overview_write(|conn| {
             let known = sign_in_on_conn(conn, connection_id)?
                 .and_then(|sign_in| sign_in.credential_id)
-                .is_some_and(|id| id.starts_with(MCP_SIGN_IN_PREFIX));
+                .is_some_and(|id| CardSignIn::of(&id).is_some());
             if known && on {
                 set_asks_on_conn(conn, connection_id, true)?;
             } else if known {
@@ -1032,13 +1121,16 @@ fn extend_on_conn(
     let mut wanted = open.wanted.clone();
     wanted.extend(wanted_by(ask));
     let mut challenged = &open.challenged | ask.challenged;
-    if !within_bounds(&challenged) {
+    let fits = |names: &Names| {
+        CardSignIn::of(ask.credential_id).map_or(within_bounds(names), |kind| kind.fits(names))
+    };
+    if !fits(&challenged) {
         // The vault adds what the sign-in already has, so what is missing is
         // enough. Without room even for that, the newest call counts.
         let for_tools = wanted.values().flat_map(|tool| &tool.scopes);
         challenged = missing.iter().chain(for_tools).cloned().collect();
     }
-    if !within_bounds(&challenged) {
+    if !fits(&challenged) {
         missing = ask.missing.clone();
         wanted = wanted_by(ask);
         challenged = ask.challenged.clone();

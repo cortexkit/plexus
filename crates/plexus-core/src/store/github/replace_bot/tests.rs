@@ -244,6 +244,18 @@ fn what_the_person_restricted_stays_restricted_and_allows_are_not_carried() {
     for slug in ["second", "first"] {
         let (dir, store) = store("replace-bot-rules");
         import(&store, "first", 1);
+        for (action, effect) in [
+            ("add_issue_labels", "ask_first"),
+            ("edit_pull_request", "allow"),
+        ] {
+            store.sql_for_test(|conn| {
+                conn.execute(
+                    "INSERT INTO policies (policy_id,principal,connection_id,action_selector,effect,generation,updated_at_ms)
+                     VALUES ('github-import:first:module-policy:' || ?2,'direct',?1,?2,?3,1,1)",
+                    [FIRST, action, effect],
+                )
+            });
+        }
         approve_cards(&store, 1, "org/one");
         let set = |principal: &str, action: &str, effect: &str, until: Option<i64>| {
             store
@@ -258,14 +270,8 @@ fn what_the_person_restricted_stays_restricted_and_allows_are_not_carried() {
         // Lifted again by the person.
         set("direct", "reopen_issue", "block", None);
         set("direct", "reopen_issue", "allow", None);
-        store.sql_for_test(|conn| {
-            conn.execute(
-                "INSERT INTO policies (policy_id,principal,connection_id,action_selector,effect,generation,updated_at_ms)
-                 VALUES ('github-import:first:module-policy:add_issue_labels','direct',?1,'add_issue_labels','ask_first',1,1)
-                 ON CONFLICT DO NOTHING",
-                [FIRST],
-            )
-        });
+        // A rule of the import that the person made stricter is theirs.
+        set("direct", "edit_pull_request", "ask_first", None);
         let rule = |effect, action: &str| NewTargetRule {
             holder: RuleHolder::Agent(AGENT.into()),
             action: action.into(),
@@ -303,6 +309,7 @@ fn what_the_person_restricted_stays_restricted_and_allows_are_not_carried() {
             assert!(has(&rules, (AGENT, "edit_issue", "ask_first")));
             assert!(has(&rules, ("direct", "close_issue", "block")));
             assert!(!has(&rules, ("direct", "github.repo.get", "allow")));
+            assert!(has(&rules, ("direct", "edit_pull_request", "ask_first")));
             assert!(!has(&rules, ("direct", "reopen_issue", "block")));
             assert!(!has(&rules, ("direct", "add_issue_labels", "ask_first")));
             let live = store
@@ -361,7 +368,7 @@ fn what_the_person_restricted_stays_restricted_and_allows_are_not_carried() {
         assert_eq!(
             summary,
             format!(
-                "replaced first (App 1) with {slug} (App 2); carried rules: 4; \
+                "replaced first (App 1) with {slug} (App 2); carried rules: 5; \
                  actions kept off: create_pull_request; \
                  module permissions kept revoked: direct poll, reserved:basal invoke"
             )
@@ -379,21 +386,108 @@ fn what_the_person_restricted_stays_restricted_and_allows_are_not_carried() {
     }
 }
 
-/// A rule for all actions counts less than one that names the action, and the
-/// cards write such rules.
+/// An allow for one action counts more than a rule for all of them, and that is
+/// how the person's approvals reach the store.
 #[test]
-fn a_block_of_all_actions_also_holds_against_the_cards_of_the_new_app() {
+fn a_block_of_all_actions_also_holds_against_the_permissions_of_the_new_app() {
     let (_dir, store) = store("replace-bot-wildcard");
     import(&store, "first", 1);
     store.set_policy(AGENT, FIRST, "*", "block", None).unwrap();
     replace(&store, "second", 2);
     approve_cards(&store, 1, "org/one");
-    let rules = rules(&store, "github-handle-second");
-    assert!(has(&rules, (AGENT, "*", "block")));
-    assert!(has(&rules, (AGENT, "create_issue", "block")));
-    assert!(!rules
-        .iter()
-        .any(|(principal, _, effect)| principal == AGENT && effect == "allow"));
+    assert!(!ids(&store, AGENT).is_empty());
+    let of_fonso = |store: &PlexusStore| -> Vec<_> {
+        rules(store, "github-handle-second")
+            .into_iter()
+            .filter(|(principal, _, _)| principal == AGENT)
+            .map(|(_, action, effect)| (action, effect))
+            .collect()
+    };
+    assert_eq!(of_fonso(&store), [("*".to_owned(), "block".to_owned())]);
+
+    // Once the person lifts it, the approved actions work.
+    store
+        .set_policy(AGENT, "github-handle-second", "*", "allow", None)
+        .unwrap();
+    approve_cards(&store, 2, "org/one");
+    assert!(of_fonso(&store).contains(&("create_issue".to_owned(), "allow".to_owned())));
+}
+
+/// The person's restrictions are also recorded in a file beside the database,
+/// for the case that an older database is restored.
+#[test]
+fn restrictions_survive_a_restart_and_a_restored_database() {
+    for slug in ["second", "first"] {
+        let (dir, store) = store("replace-bot-journal");
+        import(&store, "first", 1);
+        let backup = |store: &PlexusStore, name: &str| {
+            let path = dir.join(name);
+            store
+                .inner
+                .with_conn(|conn| conn.execute("VACUUM INTO ?1", [path.to_str().unwrap()]))
+                .unwrap();
+            path
+        };
+        let before_the_rules = backup(&store, "before-rules.db");
+        for (principal, action, effect) in [
+            ("direct", "create_issue", "block"),
+            (AGENT, "edit_issue", "ask_first"),
+        ] {
+            store
+                .set_policy(principal, FIRST, action, effect, None)
+                .unwrap();
+        }
+        let deny = NewTargetRule {
+            holder: RuleHolder::Agent(AGENT.into()),
+            action: "add_reaction".into(),
+            target: RuleTarget::Action,
+            effect: RuleEffect::Deny,
+            made_by: RuleOrigin::App,
+        };
+        store.add_target_rule("direct", FIRST, &deny).unwrap();
+        replace(&store, slug, 2);
+
+        let connection = format!("github-handle-{slug}");
+        // Everywhere, so that nothing stays or comes back on the old bot.
+        let restrictions = |store: &PlexusStore| {
+            let policies: BTreeSet<String> = store.sql_for_test(|conn| {
+                Ok(strings(
+                    conn,
+                    "SELECT connection_id || ' ' || principal || ' ' || action_selector || ' ' || effect
+                     FROM policies",
+                    [],
+                )?
+                .into_iter()
+                .collect())
+            });
+            let denies: Vec<_> = store
+                .list_target_rules("direct", None)
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.connection_id, row.rule))
+                .collect();
+            (policies, denies)
+        };
+        let expected = (
+            BTreeSet::from([
+                format!("{connection} direct create_issue block"),
+                format!("{connection} {AGENT} edit_issue ask_first"),
+            ]),
+            vec![(connection.clone(), deny.clone())],
+        );
+        assert_eq!(restrictions(&store), expected);
+        let after = backup(&store, "after.db");
+        drop(store);
+        for path in [dir.join("store.db"), after] {
+            let store = open(&path);
+            assert_eq!(restrictions(&store), expected, "{path:?}");
+        }
+
+        // The old bot is back, from a time when it had no rules yet.
+        let restored = open(&before_the_rules);
+        replace(&restored, slug, 2);
+        assert_eq!(restrictions(&restored), expected, "{slug}");
+    }
 }
 
 /// A move revokes a bot's grants, too, and a bot can arrive without its key.

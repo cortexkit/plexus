@@ -6,11 +6,12 @@
 use super::agent_move::{self, BotKey, MOVE_ACTOR};
 use super::{GithubHandle, PlexusStore};
 use crate::grant_journal;
+use crate::rule_journal;
 use crate::storage::target_rules::{
-    add_target_rule_on_conn_as, live_rules_on_conn, AddRuleOutcome, RevokeReason, RuleEffect,
-    TargetRule,
+    add_target_rule_on_conn_as, live_rules_on_conn, revoke_target_rule_on_conn, AddRuleOutcome,
+    RevokeReason, RuleEffect, TargetRule,
 };
-use crate::storage::{catalog_store, default_github, now_ms, AuditActor};
+use crate::storage::{catalog_store, default_github, now_ms, restrictions, AuditActor};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 /// Who revokes the old bot's grants. A revocation by anyone else, except by a
@@ -46,9 +47,6 @@ struct Rule {
 /// What the person restricted on the old bot.
 pub(super) struct Restrictions {
     rules: Vec<Rule>,
-    /// The single actions that a lasting allow of the Fonso names. Such an
-    /// allow counted more than a rule for all actions.
-    allowed_actions: Vec<String>,
     denies: Vec<TargetRule>,
     actions_off: Vec<String>,
     modules_off: Vec<(&'static str, &'static str)>,
@@ -112,14 +110,13 @@ impl Restrictions {
             old.connection_id.as_str(),
         );
         let now = now_ms();
-        // The import's own rules aren't the person's. A rule that a later
-        // allow without an end replaced isn't in force any more.
+        // A rule that a later allow without an end replaced isn't in force any
+        // more.
         let rules = conn
             .prepare(
-                "SELECT principal,action_selector,effect,expires_at,generation FROM policies p
+                "SELECT principal,action_selector,effect,expires_at,generation,policy_id FROM policies p
                  WHERE connection_id=?1 AND principal IN (?2,?3) AND effect IN ('block','ask_first')
                    AND (expires_at IS NULL OR expires_at>?4)
-                   AND policy_id NOT GLOB 'github-import:*'
                    AND NOT EXISTS (SELECT 1 FROM policies later WHERE later.principal=p.principal
                        AND later.connection_id=p.connection_id
                        AND later.action_selector=p.action_selector
@@ -128,21 +125,19 @@ impl Restrictions {
                  ORDER BY principal,action_selector,generation,policy_id",
             )?
             .query_map(params![connection, owner, old.agent_id, now], |row| {
-                Ok(Rule {
+                let rule = Rule {
                     principal: row.get(0)?,
                     selector: row.get(1)?,
                     effect: row.get(2)?,
                     expires_at: row.get(3)?,
                     generation: row.get(4)?,
-                })
+                };
+                // The import's own rules aren't the person's.
+                let id: String = row.get(5)?;
+                Ok((!restrictions::is_import_default(&id, rule.generation)).then_some(rule))
             })?
+            .filter_map(Result::transpose)
             .collect::<rusqlite::Result<_>>()?;
-        let allowed_actions = strings(
-            conn,
-            "SELECT action_selector FROM policies WHERE connection_id=?1 AND principal=?2
-               AND effect='allow' AND expires_at IS NULL",
-            params![connection, old.agent_id],
-        )?;
         let actions_off = strings(
             conn,
             "SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2
@@ -159,7 +154,6 @@ impl Restrictions {
         }
         Ok(Self {
             rules,
-            allowed_actions,
             denies,
             actions_off,
             modules_off,
@@ -181,46 +175,32 @@ impl Restrictions {
             new.connection_id.as_str(),
         );
         let now = now_ms();
-        let mut count = 0;
-        let mut insert = |rule: &Rule, selector: &str| {
-            count += 1;
+        let mut recorded = Vec::new();
+        for (index, rule) in self.rules.iter().enumerate() {
             tx.execute(
                 "INSERT INTO policies (policy_id,principal,connection_id,action_selector,effect,
                     expires_at,generation,updated_at_ms) VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
                 params![
-                    format!("github-carried:{id}:{count}"),
+                    format!("github-carried:{id}:{index}"),
                     rule.principal,
                     connection,
-                    selector,
+                    rule.selector,
                     rule.effect,
                     rule.expires_at,
                     rule.generation,
                     now
                 ],
-            )
-        };
-        for rule in &self.rules {
-            insert(rule, &rule.selector)?;
-            if rule.selector != "*" || rule.principal != new.agent_id {
-                continue;
-            }
-            // The vault's cards allow single actions, and such a rule counts
-            // more than one for all actions. So write the restriction for every
-            // action that no rule of the old bot treated by name.
-            for action in strings(
+            )?;
+            recorded.push(restrictions::policy_entry(
                 tx,
-                "SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2 ORDER BY name",
-                params![owner, connection],
-            )? {
-                let named = self
-                    .rules
-                    .iter()
-                    .any(|other| other.principal == rule.principal && other.selector == action);
-                if !named && !self.allowed_actions.contains(&action) {
-                    insert(rule, &action)?;
-                }
-            }
+                &rule.principal,
+                connection,
+                &rule.selector,
+                Some((&rule.effect, rule.expires_at)),
+            )?);
         }
+        let journal = store.restriction_journal();
+        restrictions::record(journal.as_deref(), &recorded)?;
         // With the same slug these rules are on this connection already.
         if old.connection_id != new.connection_id {
             for deny in &self.denies {
@@ -231,6 +211,9 @@ impl Restrictions {
                 }
             }
             revoke_rules(store, tx, old, RuleEffect::Deny)?;
+        }
+        for rule in live_rules_on_conn(tx, owner, Some(connection), None)? {
+            restrictions::record_deny_rule(tx, journal.as_deref(), &rule.rule_id, true)?;
         }
         for action in &self.actions_off {
             catalog_store::disable_catalog_action_on_conn(tx, owner, connection, action, now)?;
@@ -319,6 +302,11 @@ pub(super) fn obstacle(
 }
 
 /// End the rules with this effect that are stored for the bot's connection.
+///
+/// The restriction journal is not told that a deny ended here, and neither that
+/// the old bot's policies went. The person lifted none of them. If an older
+/// database is restored, the old bot is back in it, and the journal then has to
+/// put its restrictions back before the next replacement carries them over.
 fn revoke_rules(
     store: &PlexusStore,
     tx: &Transaction<'_>,
@@ -326,12 +314,18 @@ fn revoke_rules(
     effect: RuleEffect,
 ) -> rusqlite::Result<()> {
     let owner = &bot.connection_principal;
+    let journal = store
+        .grant_journal
+        .as_ref()
+        .map(|path| path.with_file_name(rule_journal::NAME));
     for rule in live_rules_on_conn(tx, owner, Some(&bot.connection_id), None)? {
         if rule.rule.effect == effect {
-            store.revoke_target_rule_on(
+            revoke_target_rule_on_conn(
                 tx,
                 owner,
                 &rule.rule_id,
+                now_ms(),
+                journal.as_deref(),
                 PLEXUS,
                 RevokeReason::Requested,
             )?;

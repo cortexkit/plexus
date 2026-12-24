@@ -441,6 +441,22 @@ async fn bot_grants_switch_and_revoke_notices_reread_and_move_binding_generation
     worker.await.unwrap();
 }
 
+/// The requests on workflow runs are newer than the carried vocabulary. Even a
+/// bot that already holds the action gets a refusal that names the reason, and
+/// the vault isn't asked for a key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_request_no_carried_vocabulary_defines_is_unsupported_not_transient() {
+    let f = Fixture::with_policy_and_actions(false, ready(1), &["cancel_workflow_run"]);
+    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
+    assert!(refresh(&f.state, f.vault.as_ref()));
+    grants_token(&f);
+    let request = json!({"action":"run cancel","repository":REPO,"target":{"run_id":123}});
+    let reply = f.write("run-cancel", request).await;
+    assert_digest_write_refusal(&reply);
+    assert!(f.vault.calls().is_empty(), "{:?}", f.vault.calls());
+    assert!(f.transport.requests().is_empty());
+}
+
 async fn grants_comment(f: &Fixture, nonce: &str) -> Value {
     f.send(
         "github",

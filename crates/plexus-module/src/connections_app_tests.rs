@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 mod added_mcp;
 mod app_ops;
 mod email_send;
+mod github_bot;
 mod local_mcp;
 mod plugin_sign_in_watch;
 mod sign_in_scopes;
@@ -181,6 +182,19 @@ impl AppRoute {
             .unwrap());
         let reply = bounded::recv_within(replies.recv(), bounded::HANG_GUARD, "app reply").await;
         (reply.header.ty, self::body(&reply))
+    }
+
+    /// Watch the overview from `digest` on. Dropping the receiver ends it.
+    pub(crate) async fn watch(&self, digest: &Value) -> mpsc::Receiver<Frame> {
+        let body = json!({"method":WATCH,"params":{"digest":digest}});
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let flags = wire::control_flags();
+        let frame = Frame::build(FrameType::Request, flags, 17, 3, 2, bytes).unwrap();
+        let (writer, frames) = mpsc::channel(16);
+        assert!(handle_frame(frame, &writer, &self.state, &self.routes)
+            .await
+            .unwrap());
+        frames
     }
 
     pub(crate) async fn call(&self, method: &str, params: Value) -> (FrameType, Value) {
@@ -1154,9 +1168,15 @@ async fn capture_admission() -> Value {
             ("bind", bind_reply)
         } else {
             assert_eq!(bind_reply.header.ty, FrameType::Response);
-            let refusal = rig.call(WATCH, json!({"digest":"stale"})).await;
+            // A phone may read and watch the page, but not change a limit.
+            let (stage, method, params) = if kind == "fed_phone" {
+                ("limit", LIMIT, json!({"provider":"brave","limit":5}))
+            } else {
+                ("watch", WATCH, json!({"digest":"stale"}))
+            };
+            let refusal = rig.call(method, params).await;
             refused(&refusal, "caller_not_allowed");
-            ("watch", refusal)
+            (stage, refusal)
         };
         samples.insert(
             kind.into(),
@@ -1192,6 +1212,26 @@ async fn capture_admission() -> Value {
     Value::Object(samples)
 }
 
+/// A phone that has read the page watches it with the digest it got, and then
+/// a sign-in runs out. The phone's route must be bound already.
+async fn capture_phone_watch(rig: &mut Rig, bind: &Value) -> Value {
+    let digest = body(&rig.call(OVERVIEW, json!({})).await)["digest"].clone();
+    let request = json!({"method":WATCH,"params":{"digest":digest}});
+    let watch = rig.request(17, 3, request.clone()).await;
+    rig.state
+        .store()
+        .set_connection_health("direct", "brave", "auth_required", &json!({}))
+        .unwrap();
+    let notice = rig.frame(watch).await;
+    assert_eq!(notice.header.ty, FrameType::StreamData);
+    let now = body(&rig.call(OVERVIEW, json!({})).await)["digest"].clone();
+    assert_ne!(now, digest);
+    assert_eq!(body(&notice), json!({"digest":now}));
+    let end = rig.cancel(watch).await;
+    assert_eq!(end.header.ty, FrameType::StreamEnd);
+    json!({"bind":bind,"request":request,"frames":[sample_frame(&notice), sample_frame(&end)]})
+}
+
 #[tokio::test]
 async fn connections_app_samples() {
     let (overview, watch) = capture_overview_and_watch().await;
@@ -1207,8 +1247,10 @@ async fn connections_app_samples() {
     let reply = rig.call(OVERVIEW, params.clone()).await;
     assert_eq!(reply.header.ty, FrameType::Response);
     assert_eq!(body(&reply), overview);
+    let phone_watch = capture_phone_watch(&mut rig, &bind).await;
     let mut samples = vec![
         ("overview.json", overview),
+        ("phone-watch.json", phone_watch),
         (
             "phone-overview.json",
             json!({"bind":bind,"request":{"method":OVERVIEW,"params":params},"reply":sample_frame(&reply)}),

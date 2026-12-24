@@ -3,6 +3,7 @@ use super::{
 };
 use crate::github::vocabulary::ActionBinding;
 use serde_json::{json, Value};
+use subc_client_rs::CatalogEntry;
 use zeroize::Zeroizing;
 
 pub(super) const OPERATION: &str = "credential.policy_token";
@@ -32,14 +33,16 @@ pub(super) fn include_action(params: &mut Value, binding: Option<&ActionBinding>
     }
 }
 
-fn catalog_supports_action(modules: &Value, module_id: &str) -> bool {
-    modules.as_array().into_iter().flatten().any(|entry| {
-        crate::github_identity::catalog_entry_present(entry)
-            && entry["module_id"] == module_id
-            && entry
-                .pointer("/capabilities/provides")
-                .and_then(Value::as_array)
-                .is_some_and(|provides| provides.iter().any(|cap| cap == ACTION_CAPABILITY))
+fn catalog_supports_action(modules: &[CatalogEntry], module_id: &str) -> bool {
+    modules.iter().any(|entry| {
+        entry.is_present()
+            && entry.module_id == module_id
+            && entry.capabilities.as_ref().is_some_and(|capabilities| {
+                capabilities
+                    .provides
+                    .iter()
+                    .any(|cap| cap == ACTION_CAPABILITY)
+            })
     })
 }
 
@@ -236,8 +239,7 @@ impl SubcCkcredRoutePeer {
                     .await
                     .ok()
                     .and_then(Result::ok)
-                    .and_then(|list| serde_json::to_value(list.modules).ok())
-                    .is_some_and(|modules| catalog_supports_action(&modules, module_id))
+                    .is_some_and(|list| catalog_supports_action(&list.modules, module_id))
             } else {
                 false
             };
@@ -366,10 +368,11 @@ mod tests {
         )
         .unwrap();
         let legacy = params("github_app:plex-alfonso", kind, "org/r", Some(2));
-        let catalog = json!([
-            {"module_id":"claustrum", "state":"stopped", "capabilities":{"provides":[ACTION_CAPABILITY]}},
-            {"module_id":"other-module", "state":"running", "capabilities":{"provides":[ACTION_CAPABILITY]}}
-        ]);
+        let catalog = serde_json::from_value::<Vec<CatalogEntry>>(json!([
+            {"module_id":"claustrum", "roles":[], "control_ops":[], "state":"stopped", "capabilities":{"provides":[ACTION_CAPABILITY]}},
+            {"module_id":"other-module", "roles":[], "control_ops":[], "state":"running", "capabilities":{"provides":[ACTION_CAPABILITY]}}
+        ]))
+        .unwrap();
         let mut wire = legacy.clone();
         include_action(
             &mut wire,
@@ -378,7 +381,7 @@ mod tests {
         );
         assert_eq!(wire, legacy);
         let mut catalog = catalog;
-        catalog[0]["state"] = json!("running");
+        catalog[0].state = Some(subc_client_rs::CatalogState::Running);
         include_action(
             &mut wire,
             Some(&binding),

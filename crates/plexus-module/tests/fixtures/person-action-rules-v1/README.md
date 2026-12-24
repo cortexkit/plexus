@@ -26,6 +26,8 @@ in place of dots in operation names. The successful cases pair a request with
 its actual reply. `rules_add` and `rules_add_unchanged` show allow checks;
 `rules_add_deny` narrows access without a check. `policies_set` narrows without
 a check and `policies_set_allow` widens with a check.
+`rules_add_stopped_by_deny` refuses an allow covered by the new domain deny
+before asking the person to verify and returns the deny's ID in `detail.rule_id`.
 The confirmation summaries use the action wording from the manifest and the
 connection display name, including the account label in `Test Mail (work)`.
 They do not show internal connection IDs or action selectors.
@@ -62,6 +64,9 @@ rule reads `All actions`), `effect`
 `value`). The holder is `agent` with `agent_id`, `any_local`, `module`, or
 `paired` with a display `label` but no pairing identifiers. `rules_omitted`
 counts rules that do not fit in the reply and is absent when all rules fit.
+An allow shows `stopped_by` with the ID of the most specific live deny that
+covers its entire target, action and holder scope. Partial overlap does not
+add the field. A matching deny always wins at run time, regardless of scope.
 Revoke a rule with `permissions.revoke` and its `id`.
 
 `audit_list` entries retain their display text and add `verdict_code` (`allowed`,
@@ -96,6 +101,8 @@ the holder and target details.
 is no `origin` field; a rule made by a card includes `card_ref` and wording that
 names the answer date.
 An allow rule omits `effect`, as a grant does; a deny rule carries `effect: "deny"`.
+An allow that a deny covers completely has `stopped_by` with that deny's row `id`, as in
+`policies.list`. None of these five rows is covered.
 
 Regenerate on Linux with:
 

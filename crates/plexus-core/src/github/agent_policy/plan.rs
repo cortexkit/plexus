@@ -5,7 +5,9 @@ use super::{
     ActivePolicy, CheckedGitHub,
 };
 use crate::github::{
-    canonical_repository, control::invoke_selectors, facade::effects::primary_action,
+    canonical_repository,
+    control::invoke_selectors,
+    facade::effects::{primary_action, vocabulary_kind},
 };
 use crate::storage::github_store::GithubHandle;
 use serde::Serialize;
@@ -378,7 +380,7 @@ fn agent_selectors(checked: &CheckedGitHub) -> BTreeSet<String> {
             .filter_map(|action| primary_action(action)),
     )
     .into_iter()
-    .filter(|action| checked.served_kinds.contains(*action))
+    .filter(|action| checked.served_kinds.contains(vocabulary_kind(action)))
     .map(str::to_owned)
     .collect()
 }
@@ -426,16 +428,22 @@ fn plan_granted(
         .filter(|action| !held.contains(action))
         .cloned()
         .collect();
+    let rule_for = |action: &str| {
+        store.policies.get(&(
+            row.agent.clone(),
+            handle.connection_id.clone(),
+            action.to_owned(),
+        ))
+    };
+    // An allow that names the action counts more than a rule for all actions,
+    // so it would lift one with which the person holds this Fonso back.
+    let held_back = rule_for("*").is_some_and(|rule| {
+        rule.effect != "allow" && rule.expires_at.is_none_or(|at| at > wanted.now)
+    });
     let allow: Vec<_> = wanted
         .writes
         .iter()
-        .filter(|action| {
-            !store.policies.contains_key(&(
-                row.agent.clone(),
-                handle.connection_id.clone(),
-                (**action).clone(),
-            ))
-        })
+        .filter(|action| !held_back && rule_for(action).is_none())
         .map(|action| (*action).clone())
         .collect();
     if missing.is_empty() && allow.is_empty() {

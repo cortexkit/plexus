@@ -753,6 +753,27 @@ pub(super) fn partial_ack_reply<E: std::fmt::Display>(
     }
 }
 
+/// The refusal when Agents and Projects can't say what belongs to a Fonso.
+/// Never `event_not_visible` or "not covered": a flow takes those as final,
+/// while this one it retries.
+pub(super) fn agent_projects_unavailable() -> Value {
+    tool_error(
+        "agent_projects_unavailable",
+        "could not check which projects this Fonso belongs to; try again later",
+    )
+}
+
+/// The projects whose events a Fonso may see, or the refusal to answer with.
+pub(super) fn agent_projects(
+    runtime: &ModuleRuntime,
+    agent_id: &str,
+) -> Result<std::collections::BTreeSet<String>, Value> {
+    runtime
+        .agent_projects
+        .of(agent_id)
+        .map_err(|plexus_core::agent_projects::ProjectsUnavailable| agent_projects_unavailable())
+}
+
 pub(super) fn event_get_reply(
     runtime: &ModuleRuntime,
     arguments: &serde_json::Map<String, Value>,
@@ -849,16 +870,9 @@ pub(super) fn event_get_reply(
     let mut outcome = read(None);
     if let (Ok(EventLookupOutcome::ProjectsNeeded), Some((agent_id, _))) = (&outcome, agent_flow) {
         // The store is not held while the agent registry is asked.
-        outcome = match runtime.agent_projects.of(agent_id) {
+        outcome = match agent_projects(runtime, agent_id) {
             Ok(projects) => read(Some(&projects)),
-            // Not `event_not_visible`: a flow takes that as final and drops the
-            // event, while this one it retries.
-            Err(plexus_core::agent_projects::ProjectsUnavailable) => {
-                return tool_error(
-                    "agent_projects_unavailable",
-                    "could not check which projects this Fonso belongs to; try again later",
-                )
-            }
+            Err(refusal) => return refusal,
         };
     }
     match outcome {

@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-sanity",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "Sanity",
   "summary": "Find and update content in Sanity.",
@@ -29,7 +29,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "f6c877961d1ce757a90c4a5fc281355b3f6ddadcd2d0c7862b32c95bbc088435",
+      "sha256": "930e6d6b3af8eea47267ca21de41cb853b829dc0401215ff9402047dc5ffee2f",
       "bytes": 222
     },
     {
@@ -179,8 +179,8 @@
     },
     {
       "path": "skills/sanity-best-practices/references/get-started.md",
-      "sha256": "706f4ec086ac2c0131dc2c30b1bcd6b8683745cb759c30b5e2102eaf380aa329",
-      "bytes": 24416
+      "sha256": "1d193a5ed67855b92c8c7dd55c095c0e818933cf978dba80463acd07701f45c9",
+      "bytes": 24837
     },
     {
       "path": "skills/sanity-best-practices/references/groq.md",
@@ -409,8 +409,8 @@
     },
     {
       "path": "skills/sanity-studio-upgrade/references/version-lookup.md",
-      "sha256": "2ccfeebd1dce20d4e2611884abb550cfe06b2b123422bc0eccfc68a4b1a99ce4",
-      "bytes": 19385
+      "sha256": "c83b01ccc6ce87e1b88bee538e268c65343abe9584b5b826fb5d454c05833247",
+      "bytes": 19431
     },
     {
       "path": "skills/sanity-studio-v7-migration/SKILL.md",
@@ -469,7 +469,7 @@
     },
     {
       "path": "upstream.json",
-      "sha256": "f308fd5cb1ffc57581f2ab11234c5b5e29407ded8f610968b70e35ecd5284ed5",
+      "sha256": "99b42cf11860898ba52f9ddfb17c0e0827736719a1fe572d6a83eecb02dfa21f",
       "bytes": 725
     }
   ],

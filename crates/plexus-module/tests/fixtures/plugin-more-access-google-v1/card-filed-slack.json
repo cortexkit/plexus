@@ -1,0 +1,56 @@
+{
+  "method": "consent.request",
+  "params": {
+    "dedup_key": "access:plugin-cortexkit__slack",
+    "default": "not_now",
+    "facts": [
+      {
+        "label": "Missing",
+        "value": "Send messages as you"
+      },
+      {
+        "label": "Counts for",
+        "value": "Every Fonso that may use Slack"
+      },
+      {
+        "label": "On that page",
+        "value": "Choose “Allow”"
+      }
+    ],
+    "kind": "consent",
+    "late_execution": "notify_only",
+    "material_damage": false,
+    "on_expiry": "deny",
+    "options": [
+      {
+        "effect": "decline",
+        "id": "not_now",
+        "label": "Not now"
+      },
+      {
+        "detail": "A call that needs it is then refused without asking you.",
+        "effect": "decline",
+        "id": "dont_ask",
+        "label": "Don't ask again"
+      }
+    ],
+    "prompt": "PLEX wants to use “Send message” in Slack. Your Slack sign-in doesn't allow that yet. You decide on Slack's own page, and only there a permission is added.",
+    "scope": {
+      "connection_id": "plugin-cortexkit__slack"
+    },
+    "sign_in": {
+      "id": "oauth:slack:team",
+      "label": "Add permission…",
+      "provider": "slack",
+      "scopes": [
+        "chat:write"
+      ]
+    },
+    "target": {
+      "kind": "service",
+      "label": "Slack"
+    },
+    "title": "Slack needs another permission",
+    "urgency": "normal"
+  }
+}

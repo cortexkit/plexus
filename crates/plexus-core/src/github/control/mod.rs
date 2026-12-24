@@ -42,6 +42,11 @@ const WRITES: &[&str] = &[
     "create_pull_request_stack",
     "add_to_pull_request_stack",
     "unstack_pull_requests",
+    "cancel_workflow_run",
+    "rerun_workflow_run",
+    "rerun_failed_workflow_jobs",
+    "rerun_workflow_job",
+    "dispatch_workflow",
 ];
 const READS: &[&str] = &[
     "github.issue.get",

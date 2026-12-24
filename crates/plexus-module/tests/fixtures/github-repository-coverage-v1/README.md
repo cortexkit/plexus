@@ -1,0 +1,28 @@
+# Whether a Fonso gets GitHub notices for a repository, version 1
+
+Tag: `github-repository-coverage-v1`.
+
+Automations asks `github_read` for `github.repository.coverage` when a Fonso
+starts an automation for a repository, and tells it at once when no notice would
+come. Each file has the `route` the call came on, the `request` and the complete
+`reply`. The test `samples_match_the_handlers_replies` recorded them from the
+real handler. All names are synthetic.
+
+| File | What it shows |
+|---|---|
+| `covered.json` | an active watch exists, and `events_get` shows this Fonso its events |
+| `not-your-project.json` | the repository is in none of the Fonso's projects and not bound to its bot. The name in this sample was typed with a full stop at the end |
+| `several-projects.json` | the Fonso's project has a folder of it, and so does another project; then it belongs to neither, and nobody gets notices |
+| `no-github-sign-in.json` | it is the Fonso's, but no GitHub connection can be used; watching starts by itself once a key is stored |
+| `repository-not-readable.json` | GitHub refuses the repository to the sign-in |
+| `not-watched-yet.json` | it is the Fonso's, but no active watch exists at the moment |
+| `refused-projects-unavailable.json` | Agents and Projects didn't answer; the only refusal here that the caller should retry |
+| `refused-needs-fonso.json` | the flow names no Fonso |
+
+The reasons are checked in the order of this table, without `covered`. On a
+computer that doesn't watch GitHub itself, `no_github_sign_in` and
+`repository_not_readable` can't be told apart from `not_watched_yet`, which is
+the answer then.
+
+`SHA256SUMS` covers every JSON file. To record the samples again, run the test
+with `PLEXUS_REGENERATE_GITHUB_REPOSITORY_COVERAGE_SAMPLES=1`.

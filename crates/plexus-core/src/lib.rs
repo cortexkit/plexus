@@ -48,6 +48,7 @@ pub mod github_watch;
 pub mod governance;
 mod grant_journal;
 mod label_journal;
+mod restriction_journal;
 mod rule_journal;
 pub mod safety_settings;
 /// Flush directory metadata through a Windows directory handle and `FlushFileBuffers`.
@@ -78,6 +79,7 @@ mod review_body;
 pub mod scheduler;
 pub mod scope;
 pub mod scope_challenge;
+pub mod scope_labels;
 mod security_body;
 pub mod storage;
 mod subc_catalog;

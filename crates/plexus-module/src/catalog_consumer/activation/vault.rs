@@ -1,4 +1,4 @@
-use super::{refresh_connection, ModuleState};
+use super::{ask_for_first_list, refresh_connection, ModuleState};
 use plexus_core::credentials::{valid_credential_id, vault_start, CkcredRoutePeer};
 use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
 use plexus_core::storage::catalog_plugins::{is_local_plugin, Install, OWNER};
@@ -126,7 +126,13 @@ impl Reconcile {
             // bindings, but keep the remembered ids for when access returns.
             ActiveCredentials::default()
         };
+        if granted {
+            // Before the bindings, so that a plugin never shows as connected
+            // without the permissions that its sign-in lacks.
+            store.note_granted_scopes(crate::more_access::granted_scopes(&reply));
+        }
         let mut ambiguous = BTreeSet::new();
+        let mut bound = Vec::new();
         for (install, kind, provider, resource) in plugins {
             let added = is_local_plugin(&install.package);
             // A reserved provider never contributes candidates, so an install
@@ -211,16 +217,22 @@ impl Reconcile {
                 .map_err(|_| "could not update plugin credential")?
             {
                 refresh_connection(state, &install.connection_id);
+                // The probe reads the tool list. This loop also installs and
+                // removes plugins, so it doesn't wait for a server.
                 if added && id.is_some() {
-                    // The probe reads the tool list. This loop also installs and
-                    // removes plugins, so it doesn't wait for a server.
                     state.runtime.probe_waits.ask(OWNER, &install.connection_id);
+                } else if id.is_some() {
+                    bound.push(install.connection_id);
                 }
             }
         }
         self.ambiguous = ambiguous;
         if granted {
             crate::more_access::sign_ins_listed(state, &reply);
+            // Only now, because that has already read some of these lists.
+            for connection_id in &bound {
+                ask_for_first_list(state, connection_id);
+            }
             Ok(())
         } else {
             Err(NOT_GRANTED)

@@ -963,6 +963,7 @@ INSERT INTO github_app_handle (app_handle_id, agent_id, app_id, credential_refer
            ('pending', 'agent-pending', 2, 'github_app:pending', 'disabled', 'direct', 'c-pending');
 INSERT INTO github_attested_probe (app_handle_id, next_probe_at_ms) VALUES ('pending', 900001);
 INSERT INTO github_repo_binding (repository, app_handle_id) VALUES ('org/repo', 'handle');
+INSERT INTO github_installation_look (app_handle_id, nothing_to_ask) VALUES ('handle', 1);
 INSERT INTO policy_apply_switch (service, enabled) VALUES ('github', 1);
 INSERT INTO policy_applied (service, agent, policy_version, policy_sha256, manifest_version, grant_ids, applied_at_ms)
     VALUES ('github', 'agent', 2, 'signed-policy-hash', 3, '["policy:github:agent:c:v2"]', 4);
@@ -992,6 +993,7 @@ INSERT INTO write_reconciliation_results (principal, request_id, acting_principa
     assert_eq!(carried("github_app_handle"), (2, 2));
     assert_eq!(carried("github_attested_probe"), (1, 1));
     assert_eq!(carried("github_repo_binding"), (1, 1));
+    assert_eq!(carried("github_installation_look"), (1, 1));
     assert_eq!(carried("policy_applied"), (1, 1));
     assert_eq!(carried("policy_apply_switch"), (1, 1));
     assert_eq!(carried("github_bot_receipt"), (1, 1));
@@ -1310,6 +1312,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "policy_applied"
             | "github_bot_grants_observation"
             | "github_manifest_binding"
+            | "github_installation_look"
             | "github_bot_receipt"
             | "pending_write_reconciliations"
             | "write_reconciliation_results"
@@ -1330,6 +1333,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "watched_repository_places"
             | "catalog_plugin_installs"
             | "catalog_plugin_pick_offers"
+            | "catalog_plugin_pick_offer_packages"
             | "catalog_plugin_retired_tool_names"
             | "plugin_grant_sources"
             | "github_bot_package_decision"

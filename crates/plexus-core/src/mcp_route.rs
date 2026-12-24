@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
+use subc_client_rs::CatalogEntry;
 
 use crate::mcp_payload::{
     collect_tool_pages, decode_tool_result, tools_call_params, ToolPage, ToolPagesError,
@@ -856,14 +857,13 @@ const CAPABILITY_CACHE: std::time::Duration = std::time::Duration::from_secs(60)
 
 /// Whether the daemon catalog lists `module_id` as present and advertising
 /// `capability`.
-fn catalog_advertises(modules: &Value, module_id: &str, capability: &str) -> bool {
-    modules.as_array().into_iter().flatten().any(|entry| {
-        crate::subc_catalog::catalog_entry_present(entry)
-            && entry["module_id"] == module_id
-            && entry
-                .pointer("/capabilities/provides")
-                .and_then(Value::as_array)
-                .is_some_and(|provides| provides.iter().any(|cap| cap == capability))
+fn catalog_advertises(modules: &[CatalogEntry], module_id: &str, capability: &str) -> bool {
+    modules.iter().any(|entry| {
+        entry.is_present()
+            && entry.module_id == module_id
+            && entry.capabilities.as_ref().is_some_and(|capabilities| {
+                capabilities.provides.iter().any(|cap| cap == capability)
+            })
     })
 }
 
@@ -967,10 +967,8 @@ impl McpRoutePeer for SubcMcpRoutePeer {
                 .await
                 .map_err(|_| McpRouteError::NotSent)?
                 .map_err(|_| McpRouteError::NotSent)?;
-                let modules =
-                    serde_json::to_value(list.modules).map_err(|_| McpRouteError::NotSent)?;
                 Ok(catalog_advertises(
-                    &modules,
+                    &list.modules,
                     &module_id,
                     EXPECT_DIGEST_CAPABILITY,
                 ))

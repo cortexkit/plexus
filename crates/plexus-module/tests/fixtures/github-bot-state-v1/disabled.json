@@ -1,0 +1,15 @@
+{
+  "reply": {
+    "body": {
+      "slug": "bot-off",
+      "state": "disabled"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.bot",
+    "params": {
+      "agent_id": "agent-bot-off"
+    }
+  }
+}

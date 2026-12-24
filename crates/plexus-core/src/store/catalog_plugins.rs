@@ -93,18 +93,48 @@ pub struct CatalogPluginApply {
     pub skill_agents: BTreeSet<String>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+/// What one answer about the Fonsos of some plugins can count for: exactly these
+/// plugins at exactly these manifests.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginPickOffer {
     pub picks_digest: String,
-    pub package: String,
-    pub manifest_sha256: String,
-    pub option_ids: BTreeSet<String>,
+    pub sections: Vec<PluginPickSection>,
     pub created_at_ms: i64,
 }
 
+/// One question of an offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginPickSection {
+    pub key: String,
+    pub option_ids: BTreeSet<String>,
+    /// The manifest hash of each plugin the answer counts for. A plugin that was
+    /// installed, updated or removed since is no longer here, but the options
+    /// stay, so that the rest of an answer can still be checked.
+    pub packages: BTreeMap<String, String>,
+}
+
+impl PluginPickOffer {
+    /// Names the exact set of plugins and manifests, so that asking the same
+    /// question about the same versions finds the offer again.
+    fn id(&self) -> rusqlite::Result<String> {
+        let packages: BTreeMap<_, _> = self
+            .sections
+            .iter()
+            .flat_map(|section| &section.packages)
+            .collect();
+        let bytes = serde_json::to_vec(&packages)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+        Ok(crate::jcs::sha256_hex(&bytes))
+    }
+}
+
+/// The key of a card's first question. Offers in the older table have only it.
+pub const FIRST_PICK_SECTION: &str = "alfonsos";
 const PICK_OFFER_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 // Live offers have options. An empty array reserves a consumed digest without allowing approval.
 const CONSUMED_PICK_OPTIONS: &str = "[]";
+// Asking about ever newer versions must not grow the store without an end.
+const MAX_OFFERS_FOR_DIGEST: i64 = 32;
 
 const INSTALL_COLUMNS: &str = "package, version, manifest_sha256, archive_sha256, key,
     connection_id, generation_id, key_provider, credential_id,
@@ -129,7 +159,7 @@ fn map_install(row: &rusqlite::Row<'_>) -> rusqlite::Result<Install> {
     })
 }
 
-fn map_scopes(json: Option<String>) -> rusqlite::Result<BTreeSet<String>> {
+pub(super) fn map_scopes(json: Option<String>) -> rusqlite::Result<BTreeSet<String>> {
     json.as_deref()
         .map(parse_json_column)
         .transpose()
@@ -282,54 +312,118 @@ impl PlexusStore {
         })
     }
 
+    /// Store an offer beside the others under its digest. Offering the same
+    /// plugins and manifests again renews that offer.
     pub fn save_catalog_plugin_pick_offer(
         &self,
         offer: &PluginPickOffer,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            let options = serde_json::to_string(&offer.option_ids)
-                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
-            let affected = conn.execute(
-                "INSERT INTO catalog_plugin_pick_offers (picks_digest, package, manifest_sha256, option_ids, created_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT(picks_digest) DO UPDATE SET package=excluded.package,
-                   manifest_sha256=excluded.manifest_sha256, option_ids=excluded.option_ids,
-                   created_at_ms=excluded.created_at_ms
-                 WHERE catalog_plugin_pick_offers.created_at_ms < ?6
-                    OR (catalog_plugin_pick_offers.package=excluded.package
-                    AND catalog_plugin_pick_offers.manifest_sha256=excluded.manifest_sha256)",
-                params![offer.picks_digest, offer.package, offer.manifest_sha256, options,
-                    offer.created_at_ms, now_ms() - PICK_OFFER_LIFETIME_MS],
+            let id = offer.id()?;
+            conn.execute(
+                "DELETE FROM catalog_plugin_pick_offer_packages WHERE picks_digest=?1 AND offer_id=?2",
+                (&offer.picks_digest, &id),
             )?;
-            Ok(affected != 0)
+            for section in &offer.sections {
+                let options = serde_json::to_string(&section.option_ids)
+                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+                for (package, manifest_sha256) in &section.packages {
+                    conn.execute(
+                        "INSERT INTO catalog_plugin_pick_offer_packages
+                             (picks_digest, offer_id, package, manifest_sha256, section_key, option_ids, created_at_ms)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                        params![offer.picks_digest, id, package, manifest_sha256, section.key,
+                            options, offer.created_at_ms],
+                    )?;
+                }
+            }
+            // The offer just made never goes, whatever its age: its card is
+            // about to be shown.
+            conn.execute(
+                "DELETE FROM catalog_plugin_pick_offer_packages
+                 WHERE picks_digest=?1 AND offer_id IN (
+                     SELECT offer_id FROM catalog_plugin_pick_offer_packages WHERE picks_digest=?1
+                     GROUP BY offer_id
+                     ORDER BY offer_id=?2 DESC, min(consumed) DESC, max(created_at_ms) DESC, offer_id
+                     LIMIT -1 OFFSET ?3)",
+                (&offer.picks_digest, &id, MAX_OFFERS_FOR_DIGEST),
+            )?;
+            Ok(())
         })
     }
 
-    pub fn catalog_plugin_pick_offer(
+    /// The offers under a digest that can still count for a plugin, newest first.
+    pub fn catalog_plugin_pick_offers(
         &self,
         digest: &str,
-    ) -> Result<Option<PluginPickOffer>, StoreError> {
+    ) -> Result<Vec<PluginPickOffer>, StoreError> {
+        let oldest = now_ms() - PICK_OFFER_LIFETIME_MS;
         self.inner.with_read(|conn| {
-            conn.query_row(
+            let mut offers = Vec::<PluginPickOffer>::new();
+            let mut statement = conn.prepare(
+                "SELECT offer_id, section_key, option_ids, package, manifest_sha256, consumed, created_at_ms
+                 FROM catalog_plugin_pick_offer_packages
+                 WHERE picks_digest=?1 AND created_at_ms>=?2
+                 ORDER BY created_at_ms DESC, offer_id, length(section_key), section_key, package",
+            )?;
+            let mut rows = statement.query((digest, oldest))?;
+            let mut current = None;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                if current.as_ref() != Some(&id) {
+                    offers.push(PluginPickOffer {
+                        picks_digest: digest.into(),
+                        sections: Vec::new(),
+                        created_at_ms: row.get(6)?,
+                    });
+                    current = Some(id);
+                }
+                let sections = &mut offers.last_mut().expect("an offer was pushed").sections;
+                let key: String = row.get(1)?;
+                if sections.last().is_none_or(|section| section.key != key) {
+                    sections.push(PluginPickSection {
+                        key,
+                        option_ids: parse_json_column(&row.get::<_, String>(2)?)?,
+                        packages: BTreeMap::new(),
+                    });
+                }
+                if !row.get::<_, bool>(5)? {
+                    let section = sections.last_mut().expect("a section was pushed");
+                    section.packages.insert(row.get(3)?, row.get(4)?);
+                }
+            }
+            offers.retain(|offer| offer.sections.iter().any(|section| !section.packages.is_empty()));
+            let older = conn.query_row(
                 "SELECT package, manifest_sha256, option_ids, created_at_ms FROM catalog_plugin_pick_offers
                  WHERE picks_digest=?1 AND created_at_ms>=?2 AND option_ids!=?3",
-                (digest, now_ms() - PICK_OFFER_LIFETIME_MS, CONSUMED_PICK_OPTIONS), |row| Ok(PluginPickOffer {
+                (digest, oldest, CONSUMED_PICK_OPTIONS),
+                |row| Ok(PluginPickOffer {
                     picks_digest: digest.into(),
-                    package: row.get(0)?,
-                    manifest_sha256: row.get(1)?,
-                    option_ids: parse_json_column(&row.get::<_, String>(2)?)?,
+                    sections: vec![PluginPickSection {
+                        key: FIRST_PICK_SECTION.into(),
+                        option_ids: parse_json_column(&row.get::<_, String>(2)?)?,
+                        packages: [(row.get(0)?, row.get(1)?)].into(),
+                    }],
                     created_at_ms: row.get(3)?,
                 }),
-            ).optional()
+            ).optional()?;
+            offers.extend(older);
+            Ok(offers)
         })
     }
 
     pub fn prune_catalog_plugin_pick_offers(&self) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute(
-                "DELETE FROM catalog_plugin_pick_offers WHERE created_at_ms<?1",
-                [now_ms() - PICK_OFFER_LIFETIME_MS],
-            )?;
+            let oldest = now_ms() - PICK_OFFER_LIFETIME_MS;
+            for table in [
+                "catalog_plugin_pick_offers",
+                "catalog_plugin_pick_offer_packages",
+            ] {
+                conn.execute(
+                    &format!("DELETE FROM {table} WHERE created_at_ms<?1"),
+                    [oldest],
+                )?;
+            }
             Ok(())
         })
     }
@@ -503,6 +597,10 @@ impl PlexusStore {
                 conn.execute(
                     "UPDATE catalog_plugin_pick_offers SET option_ids=?2 WHERE package=?1",
                     (package, CONSUMED_PICK_OPTIONS),
+                )?;
+                conn.execute(
+                    "UPDATE catalog_plugin_pick_offer_packages SET consumed=1 WHERE package=?1",
+                    [package],
                 )?;
             }
             if !packages.is_empty() {

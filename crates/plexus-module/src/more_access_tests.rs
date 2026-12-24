@@ -9,7 +9,7 @@ use super::*;
 use crate::call_mode_tests::{bind_route, call_request};
 use crate::catalog_consumer::activation::vault::Reconcile;
 use crate::test_http::FixedRequestServer;
-use plexus_core::consent_card::sign_in::{CAPABILITY, NOTICES_CAPABILITY};
+use plexus_core::consent_card::sign_in::{CAPABILITY, HOSTED_CAPABILITY, NOTICES_CAPABILITY};
 use plexus_core::consent_card::{ElicitationRoute, CONSENT_GET, CONSENT_REQUEST, CONSENT_WITHDRAW};
 use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
 use plexus_core::mcp_remote::McpRemoteTransport;
@@ -26,6 +26,10 @@ use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
 /// The tools that a service leaves out of its list.
 #[path = "more_access_hidden_tests.rs"]
 mod hidden;
+
+/// Plugins that declare the permissions they need, at Google and Slack.
+#[path = "more_access_declared_tests.rs"]
+mod declared;
 
 const PACKAGE: &str = "@cortexkit/plugin-cloudflare";
 const CONNECTION: &str = "plugin-cortexkit__cloudflare";
@@ -169,6 +173,34 @@ fn filing_refusal(filing: &Value) -> Option<String> {
         .then(|| "sign_in.scopes must be at most 16384 bytes together".into())
 }
 
+/// Approvals' rules for a sign-in at Google or Slack, as its owner stated them:
+/// no recorded sample of `consent-sign-in/v2` exists yet. The other members of
+/// the filing follow the rules of the first form.
+fn hosted_filing_refusal(filing: &Value) -> Option<String> {
+    let sign_in = &filing["sign_in"];
+    let members = ["id", "label", "provider", "scopes"];
+    if !sign_in
+        .as_object()
+        .is_some_and(|object| object.keys().map(String::as_str).eq(members))
+    {
+        return Some("sign_in has other members than label, provider, id and scopes".into());
+    }
+    let id = sign_in["id"].as_str().unwrap_or_default();
+    let own = format!("oauth:{}", sign_in["provider"].as_str().unwrap());
+    let label = id.strip_prefix(&own);
+    if !label.is_some_and(|rest| rest.is_empty() || (rest.starts_with(':') && rest.len() > 1)) {
+        return Some("sign_in.id must be oauth:<provider> or oauth:<provider>:<label>".into());
+    }
+    if sign_in["scopes"].as_array()?.len() > 64 {
+        return Some("sign_in.scopes must have at most 64 entries".into());
+    }
+    let mut first_form = filing.clone();
+    first_form["sign_in"]["provider"] = json!("mcp");
+    first_form["sign_in"]["id"] = json!("oauth:mcp:example");
+    first_form["sign_in"]["resource"] = json!(RESOURCE);
+    filing_refusal(&first_form)
+}
+
 #[derive(Default)]
 struct Desk {
     capabilities: BTreeSet<&'static str>,
@@ -262,7 +294,7 @@ impl ElicitationRoute for Approvals {
 
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
         let desk = self.0.lock().unwrap();
-        let module = if capability == CAPABILITY {
+        let module = if [CAPABILITY, HOSTED_CAPABILITY].contains(&capability) {
             "cingulate"
         } else {
             "prefrontal"
@@ -282,8 +314,13 @@ impl ElicitationRoute for Approvals {
         }
         desk.calls.push((operation.into(), params.clone()));
         if operation == CONSENT_REQUEST {
-            assert!(desk.capabilities.contains(CAPABILITY));
-            if let Some(message) = filing_refusal(&params) {
+            let (needed, refusal) = if params["sign_in"]["provider"] == "mcp" {
+                (CAPABILITY, filing_refusal(&params))
+            } else {
+                (HOSTED_CAPABILITY, hosted_filing_refusal(&params))
+            };
+            assert!(desk.capabilities.contains(needed), "{needed}");
+            if let Some(message) = refusal {
                 return refuse("elicitation_invalid_request", &message);
             }
             let same = |card: &&mut Value| {
@@ -353,6 +390,9 @@ struct Service {
     in_result: bool,
     /// Refuse although nothing is missing.
     role: bool,
+    /// The `WWW-Authenticate` value of a refusal, instead of one that names
+    /// what the tool needs and what is granted.
+    challenge: Option<String>,
 }
 
 impl Service {
@@ -388,10 +428,10 @@ impl Service {
                     return (200, String::new(), result(json!({"content":text("done")})));
                 }
                 let named: Vec<String> = needs.union(&self.granted).cloned().collect();
-                let challenge = format!(
+                let challenge = self.challenge.clone().unwrap_or_else(|| format!(
                     r#"Bearer realm="mcp", error="insufficient_scope", scope="{}", error_description="private vendor wording""#,
                     named.join(" ")
-                );
+                ));
                 if self.in_result {
                     return (
                         200,
@@ -730,7 +770,11 @@ fn stable(mut value: Value) -> Value {
 
 /// Compare with the pinned sample, or write it when asked to.
 fn pin(file: &str, value: Value) {
-    let folder = fixtures("plugin-more-access-v1");
+    pin_in("plugin-more-access-v1", file, value);
+}
+
+fn pin_in(folder: &str, file: &str, value: Value) {
+    let folder = fixtures(folder);
     let bytes = format!(
         "{}\n",
         serde_json::to_string_pretty(&stable(value)).unwrap()
@@ -1199,8 +1243,8 @@ async fn who_is_not_asked_reads_why() {
     pin("refusal-not-a-permission.json", role);
 }
 
-/// Another kind of sign-in: the refusal names what is missing, nobody is
-/// asked, and the page has no switch.
+/// A kind of sign-in that no card can open: the refusal names what is missing,
+/// nobody is asked, and the page has no switch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn other_kinds_of_sign_in_never_get_a_card() {
     let mut row =
@@ -1208,9 +1252,12 @@ async fn other_kinds_of_sign_in_never_get_a_card() {
     row["result"]["credentials"]
         .as_array_mut()
         .unwrap()
-        .retain(|row| row["id"] == "oauth:google-workspace");
+        .retain(|row| row["id"] == "oauth:notion");
+    row["result"]["credentials"][0]["scopes"] = json!(["openid"]);
     let mut rig = Rig::without_plugin(row);
-    install(rig.state.store(), Some("google-workspace"));
+    rig.approvals
+        .declare(&[CAPABILITY, HOSTED_CAPABILITY, NOTICES_CAPABILITY]);
+    install(rig.state.store(), Some("notion"));
     rig.list();
     rig.needs("execute", &["openid", "drive"]);
     let refusal = rig.call(PLEX, EXECUTE).await;
@@ -1221,7 +1268,7 @@ async fn other_kinds_of_sign_in_never_get_a_card() {
     );
     assert_eq!(rig.pass(true, 0).await, None);
     let overview = rig.overview_row();
-    assert_eq!(overview["credential"], "oauth:google-workspace");
+    assert_eq!(overview["credential"], "oauth:notion");
     assert_eq!(overview.get("ask_for_access"), None);
     let store = rig.state.store();
     assert!(!store.set_ask_for_access(CONNECTION, false, 1).unwrap());
@@ -1341,6 +1388,8 @@ fn every_sample_is_listed_in_sha256sums() {
         "consent-sign-in-v1",
         "mcp-more-access-v1",
         "plugin-more-access-v1",
+        "plugin-more-access-google-v1",
+        "connections-missing-scopes-v1",
     ] {
         let folder = fixtures(folder);
         let mut sums = String::new();

@@ -4,7 +4,8 @@ use crate::github::agent_policy::{
     ActivePolicy, AgentChange, ApplyPlan, CheckedGitHub, PolicyConflict,
 };
 use crate::grant_journal::{self, Revocation};
-use crate::storage::{ceiling_store, now_ms, parse_json_column, PolicyInput};
+use crate::restriction_journal::Entry;
+use crate::storage::{ceiling_store, now_ms, parse_json_column, restrictions, PolicyInput};
 use cortexkit_store::StoreError;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::BTreeSet;
@@ -109,8 +110,9 @@ impl PlexusStore {
                 grant_journal::apply_as(conn, entry, "direct")?;
             }
             let mut bindings_changed = false;
+            let mut lifted = Vec::new();
             for row in plan.agents.iter().filter(|row| row.target.is_some()) {
-                apply_agent(conn, row, &before, now)?;
+                apply_agent(conn, row, &before, now, &mut lifted)?;
                 if !grants_mode {
                     record_applied(conn, row, checked.0, now)?;
                 }
@@ -118,6 +120,7 @@ impl PlexusStore {
             }
             let mut remaining = plan_for_mode(conn, Some(checked), &read_view(conn)?, now)?;
             self.refuse_revoked_ids(conn, &mut remaining)?;
+            restrictions::record(self.restriction_journal().as_deref(), &lifted)?;
             Ok((remaining, bindings_changed))
         })?;
         if bindings_changed {
@@ -275,6 +278,7 @@ fn apply_agent(
     row: &AgentChange,
     before: &StoreView,
     now: i64,
+    lifted: &mut Vec<Entry>,
 ) -> rusqlite::Result<()> {
     let target = row.target.as_ref().expect("only apply eligible agents");
     let handle = row.handle.as_ref().expect("eligible agent has a handle");
@@ -350,6 +354,17 @@ fn apply_agent(
         {
             conn.execute("UPDATE policies SET effect='allow',expires_at=NULL,generation=generation+1,updated_at_ms=?3
                          WHERE principal=?1 AND policy_id=?2", params![row.agent, policy.id, now])?;
+            // The person allowed the action through the bot's permissions. The
+            // next start would otherwise put the earlier restriction back.
+            if policy.effect != "allow" {
+                lifted.push(restrictions::policy_entry(
+                    conn,
+                    &row.agent,
+                    &target.connection,
+                    action,
+                    None,
+                )?);
+            }
         } else {
             crate::storage::insert_policy_on_conn(
                 conn,
@@ -367,7 +382,81 @@ fn apply_agent(
             )?;
         }
     }
+    extend_carrier_grant(conn, target, now)?;
     reconcile_owner_policies(conn, target, handle, now)
+}
+
+/// The writes that came after bots existed whose permissions the vault decides.
+/// Such a bot's import couldn't name them, and nobody gives them by hand, so
+/// the vault's permission has to bring everything they need.
+fn is_run_write(action: &str) -> bool {
+    crate::github::facade::effects::is_workflow_run_kind(
+        crate::github::facade::effects::vocabulary_kind(action),
+    )
+}
+
+/// Let AFT carry the workflow run requests of a bot that was imported before
+/// they existed. A bot needs both its own grant and one of the module that
+/// carries its requests, and the import wrote the second with the actions of
+/// its time. Only a write grant that is still there grows: AFT's grant may have
+/// been removed on purpose.
+fn extend_carrier_grant(
+    conn: &Connection,
+    target: &plan::Target,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let wanted: Vec<_> = target
+        .selectors
+        .iter()
+        .filter(|action| is_run_write(action))
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let grants = conn
+        .prepare(
+            "SELECT grant_id,action_selectors FROM grants
+             WHERE principal=?1 AND connection_id=?2 AND grantee_principal=?3
+               AND agent_id IS NULL AND authority_kind='invoke'
+               AND risk_ceiling IN ('write','destructive')
+               AND (expires_at IS NULL OR expires_at>?4)
+             ORDER BY grant_id",
+        )?
+        .query_map(
+            params![
+                target.principal,
+                target.connection,
+                crate::github::AFT_PRINCIPAL,
+                now
+            ],
+            |row| {
+                let selectors: Vec<String> = parse_json_column(&row.get::<_, String>(1)?)?;
+                Ok((row.get::<_, String>(0)?, selectors))
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let missing: Vec<_> = wanted
+        .into_iter()
+        .filter(|action| {
+            !grants
+                .iter()
+                .flat_map(|(_, selectors)| selectors)
+                .any(|held| held == *action || held == "*")
+        })
+        .cloned()
+        .collect();
+    let Some((id, mut selectors)) = grants.into_iter().next().filter(|_| !missing.is_empty())
+    else {
+        return Ok(());
+    };
+    selectors.extend(missing);
+    // The generation stays: a receipt in flight reads a changed one as a
+    // revocation, and more actions revoke nothing.
+    conn.execute(
+        "UPDATE grants SET action_selectors=?3 WHERE principal=?1 AND grant_id=?2",
+        params![target.principal, id, encode(&selectors)?],
+    )?;
+    Ok(())
 }
 
 fn record_applied(
@@ -447,8 +536,11 @@ fn reconcile_owner_policies(
         ],
         |row| row.get(0),
     )?;
-    if vault_imported {
-        for action in writes {
+    // A bot that an operator set up by hand keeps asking for the writes the
+    // operator didn't name. The run writes are the vault's decision for every
+    // bot, because no operator could have named them.
+    for action in writes {
+        if vault_imported || is_run_write(action) {
             // An exact allow would take precedence over a wildcard. Keep
             // either scope if the owner has already set a policy there.
             conn.execute(

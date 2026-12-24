@@ -1,0 +1,54 @@
+{
+  "reply": {
+    "body": {
+      "repositories": [
+        {
+          "covered": true,
+          "repository": "example-org/alpha"
+        },
+        {
+          "covered": false,
+          "reason": "not_watched_yet",
+          "repository": "example-org/beta"
+        },
+        {
+          "covered": false,
+          "projects": [
+            "project-1",
+            "project-2"
+          ],
+          "reason": "several_projects",
+          "repository": "Example-Org/Shared"
+        },
+        {
+          "covered": false,
+          "reason": "no_project",
+          "repository": "example-org/nobodys"
+        },
+        {
+          "covered": false,
+          "reason": "invalid_name",
+          "repository": "example-org"
+        },
+        {
+          "covered": true,
+          "repository": "example-org/alpha"
+        }
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.coverage",
+    "params": {
+      "repositories": [
+        "example-org/alpha",
+        "example-org/beta",
+        "Example-Org/Shared",
+        "example-org/nobodys",
+        "example-org",
+        "example-org/alpha"
+      ]
+    }
+  }
+}

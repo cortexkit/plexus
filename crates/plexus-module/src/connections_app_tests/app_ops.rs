@@ -187,7 +187,7 @@ async fn route_admission_uses_only_the_daemon_app_stamp_and_phone_production_pro
 }
 
 #[tokio::test]
-async fn every_paired_phone_can_read_overview_but_cannot_watch_or_set_search_limits() {
+async fn every_paired_phone_can_read_and_watch_the_overview_but_not_set_search_limits() {
     let mut rig = Rig::new();
     rig.bind(Some("alfonso-desktop")).await;
     let desktop = rig.call(OVERVIEW, json!({})).await;
@@ -202,10 +202,17 @@ async fn every_paired_phone_can_read_overview_but_cannot_watch_or_set_search_lim
             body(&overview)
         );
         assert_eq!(body(&overview), body(&desktop), "{proof:?}");
-        refused(
-            &rig.call(WATCH, json!({"digest":"stale"})).await,
-            "caller_not_allowed",
+        let watch = rig
+            .request(17, 3, json!({"method":WATCH,"params":{"digest":"stale"}}))
+            .await;
+        let notice = rig.frame(watch).await;
+        assert_eq!(notice.header.ty, FrameType::StreamData, "{proof:?}");
+        assert_eq!(
+            body(&notice),
+            json!({"digest":body(&overview)["digest"]}),
+            "{proof:?}"
         );
+        assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
         refused(
             &rig.call(LIMIT, json!({"provider":"brave","limit":5})).await,
             "caller_not_allowed",

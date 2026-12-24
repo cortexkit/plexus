@@ -2024,11 +2024,14 @@ impl PlexusStore {
                 // single-owner check as one bound by bind_github_repo.
                 let filter = serde_json::json!({"values":{},"write_enabling":[]}).to_string();
                 let now = now_ms();
+                // Only a replacement finds the row there already. The restriction
+                // journal tells two bots with one connection id apart by the time
+                // the connection was made.
                 tx.execute("INSERT INTO connections (principal,connection_id,app_key,status,resource_filters,created_at_ms,updated_at_ms,ceiling_risk,ceiling_selectors)
                     VALUES (?1,?2,'github_rest','active',?3,?4,?4,'write',?5)
                     ON CONFLICT(principal,connection_id) DO UPDATE SET app_key=excluded.app_key,status=excluded.status,
                         resource_filters=excluded.resource_filters,health_state='{}',generation=?6,
-                        created_at_ms=excluded.created_at_ms,updated_at_ms=excluded.updated_at_ms,
+                        created_at_ms=max(excluded.created_at_ms,created_at_ms+1),updated_at_ms=excluded.updated_at_ms,
                         ceiling_risk=excluded.ceiling_risk,ceiling_selectors=excluded.ceiling_selectors",
                     params![handle.connection_principal,handle.connection_id,filter,now,
                          serde_json::to_string(&ceiling).map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?, reused])?;
@@ -2141,9 +2144,13 @@ impl PlexusStore {
         grant: &GithubHandleGrant,
     ) -> Result<Result<Value, String>, StoreError> {
         let refusal = std::sync::Mutex::new(None::<String>);
-        let result = self
-            .inner
-            .with_conn_fenced(|tx| Self::grant_github_handle_on_conn(tx, grant, &refusal));
+        let journal = self.restriction_journal();
+        let result = self.inner.with_conn_fenced(|tx| {
+            let mut entries = Vec::new();
+            let plan = Self::grant_github_handle_on_conn(tx, grant, &refusal, &mut entries)?;
+            super::restrictions::record(journal.as_deref(), &entries)?;
+            Ok(plan)
+        });
         match result {
             Ok(plan) => Ok(Ok(plan)),
             Err(error) => match refusal
@@ -2160,6 +2167,7 @@ impl PlexusStore {
         tx: &rusqlite::Connection,
         grant: &GithubHandleGrant,
         refusal: &std::sync::Mutex<Option<String>>,
+        restrictions: &mut Vec<crate::restriction_journal::Entry>,
     ) -> rusqlite::Result<Value> {
         use serde_json::json;
         let to_json = |value: &Vec<String>| {
@@ -2424,6 +2432,17 @@ impl PlexusStore {
                 )?,
                 _ => {}
             }
+        }
+        // Also for unchanged rows: the operator asked for this effect, so it is
+        // their last word even where the store already had it.
+        for (owner, _, action, _, _) in &policy_rows {
+            restrictions.push(super::restrictions::policy_entry(
+                tx,
+                owner,
+                &connection_id,
+                action,
+                Some((&grant.effect, None)),
+            )?);
         }
         Ok(plan)
     }

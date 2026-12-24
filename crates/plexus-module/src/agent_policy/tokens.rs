@@ -351,6 +351,11 @@ impl GithubPolicyTokens for Tokens {
                 (mode, &active),
                 TokenUse::Bot(binding),
             ),
+            // The rules can't serve what no carried vocabulary defines yet. A
+            // retry can't change that, unlike with a policy that catches up.
+            Some((_, false)) if vocabulary::awaits_release(kind) => {
+                Err(BotCredentialDenial::ActionDigestUnsupported.into())
+            }
             Some((_, false)) if mode == RoutingMode::Grants => {
                 Err(BotCredentialDenial::KindNotServed.into())
             }

@@ -498,6 +498,77 @@
       }
     },
     {
+      // The five writes on workflow runs need "Actions: write" on the App.
+      // GitHub answers each with "accepted", before the run changes. Force
+      // cancel, approving, deleting and enabling are deliberately not declared.
+      // https://docs.github.com/en/rest/actions/workflow-runs#cancel-a-workflow-run
+      "name":"cancel_workflow_run", "risk":"write", "facade_only":true,
+      "http": {
+        "method":"POST", "path":"/repos/{owner}/{repo}/actions/runs/{run_id}/cancel",
+        "args_schema": {
+          "type":"object", "additionalProperties":false,
+          "properties":{"owner":{"type":"string"}, "repo":{"type":"string"}, "run_id":{"type":"integer", "minimum":1}},
+          "required":["owner", "repo", "run_id"]
+        }
+      }
+    },
+    {
+      // https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-workflow
+      "name":"rerun_workflow_run", "risk":"write", "facade_only":true,
+      "http": {
+        "method":"POST", "path":"/repos/{owner}/{repo}/actions/runs/{run_id}/rerun",
+        "args_schema": {
+          "type":"object", "additionalProperties":false,
+          "properties":{"owner":{"type":"string"}, "repo":{"type":"string"}, "run_id":{"type":"integer", "minimum":1}, "enable_debug_logging":{"type":"boolean"}},
+          "required":["owner", "repo", "run_id"]
+        }
+      }
+    },
+    {
+      // https://docs.github.com/en/rest/actions/workflow-runs#re-run-failed-jobs-from-a-workflow-run
+      "name":"rerun_failed_workflow_jobs", "risk":"write", "facade_only":true,
+      "http": {
+        "method":"POST", "path":"/repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs",
+        "args_schema": {
+          "type":"object", "additionalProperties":false,
+          "properties":{"owner":{"type":"string"}, "repo":{"type":"string"}, "run_id":{"type":"integer", "minimum":1}, "enable_debug_logging":{"type":"boolean"}},
+          "required":["owner", "repo", "run_id"]
+        }
+      }
+    },
+    {
+      // https://docs.github.com/en/rest/actions/workflow-runs#re-run-a-job-from-a-workflow-run
+      "name":"rerun_workflow_job", "risk":"write", "facade_only":true,
+      "http": {
+        "method":"POST", "path":"/repos/{owner}/{repo}/actions/jobs/{job_id}/rerun",
+        "args_schema": {
+          "type":"object", "additionalProperties":false,
+          "properties":{"owner":{"type":"string"}, "repo":{"type":"string"}, "job_id":{"type":"integer", "minimum":1}, "enable_debug_logging":{"type":"boolean"}},
+          "required":["owner", "repo", "job_id"]
+        }
+      }
+    },
+    {
+      // From API version 2026-03-10 on GitHub always answers 200 with the run it
+      // started; before, it answers 204 without a word about the run. The file
+      // name is free text, so it is encoded as one path segment.
+      // https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event
+      "name":"dispatch_workflow", "risk":"write", "facade_only":true,
+      "http": {
+        "method":"POST", "path":"/repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches",
+        "text_path_parameters":["workflow_id"],
+        "header_parameters":{"api_version":"X-GitHub-Api-Version"}, "request_constants":{"api_version":"2026-03-10"},
+        "args_schema": {
+          "type":"object", "additionalProperties":false,
+          "properties":{"owner":{"type":"string"}, "repo":{"type":"string"}, 
+            "workflow_id":{"type":["integer", "string"], "minimum":1, "minLength":1, "maxLength":255},
+            "ref":{"type":"string", "minLength":1, "maxLength":255},
+            "inputs":{"type":"object", "maxProperties":25, "additionalProperties":{"type":"string"}}},
+          "required":["owner", "repo", "workflow_id", "ref"]
+        }
+      }
+    },
+    {
       // The facade proves authorship and obtains the node id from a REST read.
       // owner/repo bind governance filters, but are not GraphQL body fields.
       "name": "mark_pull_request_ready",

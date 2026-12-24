@@ -1,0 +1,47 @@
+{
+  "frame": {
+    "body": {
+      "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "type": "StreamData"
+  },
+  "overview": {
+    "bots": [],
+    "connections": [
+      {
+        "app_key": "cortexkit__google_calendar",
+        "ask_for_access": true,
+        "connection_id": "plugin-cortexkit__google_calendar",
+        "credential": "oauth:google-workspace",
+        "enabled_for": 2,
+        "name": "Google Calendar",
+        "owner": "direct",
+        "plugin": "@cortexkit/plugin-google-calendar",
+        "state": "active",
+        "tools": {
+          "held": 0,
+          "usable": 2
+        },
+        "url": "https://calendar.example.test/mcp"
+      },
+      {
+        "app_key": "cortexkit__google_gmail",
+        "ask_for_access": true,
+        "connection_id": "plugin-cortexkit__google_gmail",
+        "credential": "oauth:google-workspace",
+        "enabled_for": 2,
+        "name": "Gmail",
+        "owner": "direct",
+        "plugin": "@cortexkit/plugin-google-gmail",
+        "state": "active",
+        "tools": {
+          "held": 0,
+          "usable": 2
+        },
+        "url": "https://gmail.example.test/mcp"
+      }
+    ],
+    "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "search": []
+  }
+}

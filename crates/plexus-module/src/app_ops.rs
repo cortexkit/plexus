@@ -433,6 +433,11 @@ impl Request {
                     if rule.action != "*" && catalog.is_none() {
                         return Err(unknown_action());
                     }
+                    if let Some(deny) = store.covering_target_deny(
+                        &connection.principal, &connection.connection_id, &rule,
+                    ).map_err(|error| store_failure(&error))? {
+                        return Err(stopped_by_deny(&deny));
+                    }
                     let display_name = store
                         .connection_name_with_account(&connection, Some(&manifest.name))
                         .map_err(|error| store_failure(&error))?;
@@ -484,6 +489,7 @@ impl Request {
                 AddRuleOutcome::DestructiveToolAllowForbidden => {
                     return Err(destructive_tool_allow_forbidden())
                 }
+                AddRuleOutcome::StoppedByDeny(deny) => return Err(stopped_by_deny(&deny)),
             };
             Ok(json!({"outcome":outcome,"rule_id":id}))
         })
@@ -1183,7 +1189,23 @@ fn policy_rule_row(
     if let RuleOrigin::Card(card_ref) = &detail.made_by {
         value["card_ref"] = json!(card_ref);
     }
+    if let Some(id) = row.stopped_by() {
+        value["stopped_by"] = json!(id);
+    }
     value
+}
+
+fn stopped_by_deny(deny: &plexus_core::storage::target_rules::TargetRule) -> ErrorBody {
+    let scope = match &deny.rule.target {
+        RuleTarget::Action => rule_short_title(&deny.rule.action, &deny.rule.action, None),
+        RuleTarget::Target { value, .. } => value.clone(),
+    };
+    let scope = plexus_core::text::refusal_echo(&scope);
+    ErrorBody::new(
+        "stopped_by_deny",
+        format!("A \"Don't allow\" for {scope} is in force. Remove it first."),
+    )
+    .with_detail(json!({"rule_id":deny.rule_id}))
 }
 
 fn bounded_policy_list(

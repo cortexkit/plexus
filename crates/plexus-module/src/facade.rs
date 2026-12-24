@@ -648,6 +648,18 @@ fn facade_tool_reply_inner(
         };
         return Ok(answer.unwrap_or_else(|error| json!({"error": error})));
     }
+    if name == manifest::GITHUB_READ_TOOL
+        && !bulk_read
+        && arguments.get("action").and_then(Value::as_str)
+            == Some(github_repository_coverage::ACTION)
+    {
+        return Ok(github_repository_coverage::reply(
+            state,
+            &principal_key,
+            arguments,
+            route_scope.as_ref(),
+        ));
+    }
     let audience = if federated_route {
         None
     } else {
@@ -1282,6 +1294,15 @@ fn facade_tool_reply_inner(
                     Ok(false) => {}
                     Err(_) => return denial_response(&plexus_core::Denial::StoreFailure),
                 }
+                if let Some((tool, lacking)) = plugin_tool
+                    .and_then(|tool| Some((tool, more_access::no_permission(state, tool)?)))
+                {
+                    let agent = route_scope.as_ref().and_then(CallScope::plugin_run_agent);
+                    return match engine.check_tool_without_permission(request) {
+                        Ok(()) => lacking.refuse(state, tool, agent),
+                        Err(denial) => plugin_denial(state, tool, &denial),
+                    };
+                }
                 if flow_plugin_call {
                     return flow_plugin::dispatch(state, plugin_tool, engine, request, &budget);
                 }
@@ -1321,18 +1342,10 @@ fn facade_tool_reply_inner(
                     Err(plexus_core::Denial::PluginToolUnavailable) if plugin_tool.is_none() => {
                         plugin_mode_refusal()
                     }
-                    Err(denial) => {
-                        let removed = matches!(
-                            denial,
-                            plexus_core::Denial::Catalog(plexus_core::CatalogDenial::Disabled)
-                        );
-                        match plugin_tool.filter(|_| removed) {
-                            Some(tool) => {
-                                explain_removed_tool(state, tool, denial_response(&denial))
-                            }
-                            None => denial_response(&denial),
-                        }
-                    }
+                    Err(denial) => match plugin_tool {
+                        Some(tool) => plugin_denial(state, tool, &denial),
+                        None => denial_response(&denial),
+                    },
                 };
                 match saved_email_rule {
                     Some(address) => with_saved_email_rule(reply, &address),
@@ -1355,14 +1368,16 @@ fn facade_tool_reply_inner(
         (manifest::WEB_SEARCH_TOOL, _) => {
             // A missing or malformed pin does not invalidate a search. It
             // only means we cannot assume the runner's deadline covers a card
-            // wait.
+            // wait. A code program that Automations runs needs no pin: it uses
+            // the tool list Plexus served when it started, and its calls may
+            // take as long as the program has left.
             let current_pin = search_pin == tool_provider::SearchPin::Current;
             // Automations cancels flow calls after 30 s even with the current
             // pin. Cancelling a waiting call would withdraw the person's card.
-            let wait_for_spending_card = current_pin
-                && route_scope
-                    .as_ref()
-                    .is_none_or(|scope| scope.flow_id.is_none());
+            let flow = route_scope
+                .as_ref()
+                .is_some_and(|scope| scope.flow_id.is_some());
+            let wait_for_spending_card = !flow && (current_pin || code_program_call);
             // Pass every web-search argument to core's closed-schema validator;
             // undeclared identity-token fields were already refused at ingress.
             blocking_section(|| {
@@ -1490,6 +1505,22 @@ fn facade_tool_reply_inner(
     };
     drop(search_start);
     Ok(response)
+}
+
+/// The reply for a call to a plugin's tool that governance refused.
+fn plugin_denial(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+    denial: &plexus_core::Denial,
+) -> Value {
+    let reply = denial_response(denial);
+    if matches!(
+        denial,
+        plexus_core::Denial::Catalog(plexus_core::CatalogDenial::Disabled)
+    ) {
+        return explain_removed_tool(state, tool, reply);
+    }
+    reply
 }
 
 /// The reply for a dispatched call. A plugin's service can refuse because the

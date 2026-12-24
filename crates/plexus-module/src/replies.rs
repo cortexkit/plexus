@@ -132,6 +132,12 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
             "message": "governance denied the connector operation"
         }
     });
+    if matches!(
+        denial,
+        plexus_core::Denial::Policy(plexus_core::PolicyDenial::TargetDenied)
+    ) {
+        response["error"]["message"] = json!(plexus_core::governance::TARGET_DENIED_MESSAGE);
+    }
     if matches!(denial, plexus_core::Denial::NeedsDecisionPlane(_)) {
         response["error"]["message"] =
             json!("S3/S4 execution is not active: no production decision plane is configured.");

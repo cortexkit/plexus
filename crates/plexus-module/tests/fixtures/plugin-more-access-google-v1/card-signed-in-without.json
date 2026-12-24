@@ -1,0 +1,56 @@
+{
+  "method": "consent.request",
+  "params": {
+    "dedup_key": "access:plugin-cortexkit__google_gmail",
+    "default": "not_now",
+    "facts": [
+      {
+        "label": "Missing",
+        "value": "Read and change your email, and send email"
+      },
+      {
+        "label": "Counts for",
+        "value": "Every Fonso that may use Gmail"
+      },
+      {
+        "label": "On that page",
+        "value": "Tick the box for each permission; Google may not do it by itself"
+      }
+    ],
+    "kind": "consent",
+    "late_execution": "notify_only",
+    "material_damage": false,
+    "on_expiry": "deny",
+    "options": [
+      {
+        "effect": "decline",
+        "id": "not_now",
+        "label": "Not now"
+      },
+      {
+        "detail": "A call that needs it is then refused without asking you.",
+        "effect": "decline",
+        "id": "dont_ask",
+        "label": "Don't ask again"
+      }
+    ],
+    "prompt": "You signed in at Google, but “Read and change your email, and send email” isn't ticked there yet. PLEX wants to use “Send message”, and ALF wants to use “Search threads” in Gmail. You decide on Google's own page, and only there a permission is added.",
+    "scope": {
+      "connection_id": "plugin-cortexkit__google_gmail"
+    },
+    "sign_in": {
+      "id": "oauth:google-workspace",
+      "label": "Add permission…",
+      "provider": "google-workspace",
+      "scopes": [
+        "https://www.googleapis.com/auth/gmail.modify"
+      ]
+    },
+    "target": {
+      "kind": "service",
+      "label": "Gmail"
+    },
+    "title": "Gmail needs permission at Google",
+    "urgency": "normal"
+  }
+}

@@ -192,6 +192,11 @@ fn attested_app_imports_only_the_reviewed_module_grants_and_registers_transport(
                 "update_issue_comment",
                 "dequeue_pull_request",
                 "enqueue_pull_request",
+                "cancel_workflow_run",
+                "rerun_workflow_run",
+                "rerun_failed_workflow_jobs",
+                "rerun_workflow_job",
+                "dispatch_workflow",
             ],
         ),
         (

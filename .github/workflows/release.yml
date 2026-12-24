@@ -176,8 +176,10 @@ jobs:
             # programs. Rust's renaming doesn't reach those, and aws-lc shortens
             # its own only for other compilers. So Cargo's folder names no
             # account, and the compiler cuts it off: cl on x64, clang-cl on Arm.
-            # Git Bash would rewrite a leading slash as a path.
-            export CARGO_HOME='C:\cargo'
+            # Git Bash would rewrite a leading slash as a path. The folder isn't
+            # called "cargo": texts lie side by side in a program, and one that
+            # ends in "c:" before a renamed "/cargo/" path would look like it.
+            export CARGO_HOME='C:\ckhome'
             if [[ "$RUNNER_ARCH" == ARM64 ]]; then
               # ring calls plain clang, which knows no option of clang-cl's own.
               export CFLAGS="-Xclang -fmacro-prefix-map=$CARGO_HOME="

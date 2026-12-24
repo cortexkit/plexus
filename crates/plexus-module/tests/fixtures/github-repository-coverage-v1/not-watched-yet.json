@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "result": {
+      "covered": false,
+      "reason": "not_watched_yet"
+    }
+  },
+  "request": {
+    "arguments": {
+      "action": "github.repository.coverage",
+      "repository": "example-org/beta"
+    },
+    "name": "github_read"
+  },
+  "route": {
+    "agent_id": "ada",
+    "carrier": "reserved:basal",
+    "flow_id": "flow-100"
+  }
+}

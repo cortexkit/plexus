@@ -481,8 +481,9 @@ async fn same_display_name_from_two_publishers_gets_distinct_fonso_offers() {
             format!("Which Fonsos may use {expected}?")
         );
         let digest = reply["result"]["picks_digest"].as_str().unwrap();
-        let offer = store.catalog_plugin_pick_offer(digest).unwrap().unwrap();
-        assert_eq!(offer.package, package.pin["name"]);
+        let offers = store.catalog_plugin_pick_offers(digest).unwrap();
+        let packages: Vec<_> = offers[0].sections[0].packages.keys().collect();
+        assert_eq!(packages, [&package.pin["name"]]);
         assert!(digests.insert(digest.to_owned()));
     }
 }
@@ -491,7 +492,7 @@ async fn same_display_name_from_two_publishers_gets_distinct_fonso_offers() {
 /// nobody is asked which Fonsos may use them: one list can't belong to two
 /// plugins.
 #[tokio::test]
-async fn several_updates_in_one_check_get_a_fact_each_and_no_picks() {
+async fn several_updates_in_one_check_get_a_fact_each_and_ask_only_about_ended_access() {
     struct OneFleet;
     impl super::picks::Fleet for OneFleet {
         async fn identity(&self) -> Result<Value, Refusal> {
@@ -548,9 +549,19 @@ async fn several_updates_in_one_check_get_a_fact_each_and_no_picks() {
                 (beta.pin["name"].as_str(), &json!(keeps_access)),
             ]
         );
-        assert_eq!(result.get("card_picks"), None, "{reply}");
+        let asked: Vec<_> = result["card_picks"]["sections"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|section| section["label"].as_str().unwrap())
+            .collect();
+        // Nobody would keep the second plugin if the card didn't ask.
+        let ended =
+            "Which Fonsos may use beta after this update? Access ends for anyone not picked.";
+        let expected: &[&str] = if keeps_access { &[] } else { &[ended] };
+        assert_eq!(asked, expected, "{reply}");
 
-        // Alone, the same update offers the list.
+        // Alone, an update that keeps access offers the list too.
         let alone = json!({"plan_id":"alone","review":"compact/v2","packages":[pins[1]]});
         let reply = dispatch(CHECK, &alone, &peer, &store, &OneFleet).await;
         assert!(

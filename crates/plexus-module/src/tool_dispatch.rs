@@ -247,13 +247,13 @@ pub(super) async fn handle_frame(
                 return Ok(true);
             }
             let route_bindings = Arc::clone(route_bindings);
-            let budget = request_execution::RequestBudget::for_tool(
-                started,
-                app_request.is_none() && is_web_search_frame(&frame),
-            );
+            let web_search = app_request.is_none() && is_web_search_frame(&frame);
+            let budget = request_execution::RequestBudget::for_tool(started, web_search);
             let search_registration = budget.cancel.as_ref().map(|token| {
                 let key = (frame.header.channel, frame.header.epoch, frame.header.corr);
-                route_bindings.search_waits.register(key, token.clone())
+                route_bindings
+                    .search_waits
+                    .register(key, token.clone(), web_search)
             });
             tokio::spawn(async move {
                 let _search_registration = search_registration;

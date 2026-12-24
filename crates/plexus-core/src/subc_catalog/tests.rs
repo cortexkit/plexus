@@ -5,7 +5,8 @@ use crate::web_search::routing::{routing_provider, DiscoveryFailure};
 
 fn running() -> Value {
     json!({
-        "module_id": "striatum", "state": "running", "nonce_verified": true,
+        "module_id": "striatum", "roles": [], "control_ops": [],
+        "state": "running", "nonce_verified": true,
         "incarnation": "incumbent", "origin": "other",
         "capabilities": {"provides": ["routing/v1"]}
     })
@@ -13,7 +14,8 @@ fn running() -> Value {
 
 fn draining(state: &str) -> Value {
     json!({
-        "module_id": "striatum", "state": state, "ready": false,
+        "module_id": "striatum", "roles": [], "control_ops": [],
+        "state": state, "ready": false,
         "capabilities": {"provides": ["routing/v1"]}
     })
 }

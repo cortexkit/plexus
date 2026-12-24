@@ -2,6 +2,7 @@
 //! never selects a connection's generic credential binding or transport config.
 
 use super::super::PlexusStore;
+use crate::storage::restrictions::{is_import_default, policy_entry, record};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -195,6 +196,10 @@ impl Document {
     pub fn agent_id(&self) -> &str {
         &self.handle.agent_id
     }
+    pub(in crate::storage) fn credential_reference(&self) -> &str {
+        &self.handle.credential_reference
+    }
+
     pub(super) fn connection_key(&self) -> (&str, &str) {
         (
             &self.handle.connection_principal,
@@ -494,7 +499,25 @@ impl Document {
         let owner = self.handle.connection_principal.as_str();
         let connection = self.handle.connection_id.as_str();
         let handle_id = self.handle.app_handle_id.as_str();
+        // The restrictions that arrive with the bot replace the ones it had
+        // here. Without these entries, the next start would put back what the
+        // person lifted on the other computer.
+        let mut restrictions = Vec::new();
         if let Some(old) = Handle::select(conn, "WHERE agent_id=?1", [agent])?.pop() {
+            for policy in Policy::select(
+                conn,
+                "WHERE connection_id=?1 AND principal IN (?2,?3) AND effect<>'allow'
+                 ORDER BY principal,policy_id",
+                params![old.connection_id, old.connection_principal, agent],
+            )? {
+                restrictions.push(policy_entry(
+                    conn,
+                    &policy.principal,
+                    &policy.connection_id,
+                    &policy.action_selector,
+                    None,
+                )?);
+            }
             // The handle identity and generation come from the cut. Inserting
             // rather than updating avoids the local generation update trigger.
             remove_bot(
@@ -591,8 +614,24 @@ impl Document {
             }
         }
         for (index, policy) in self.policies.iter_mut().enumerate() {
-            policy.policy_id = format!("agent-move:{cut}:policy:{index}");
+            // Keep the sign of an import default in the new id. The next
+            // computer the bot moves to must not take it for the person's.
+            let origin = if is_import_default(&policy.policy_id, policy.generation) {
+                "import-policy"
+            } else {
+                "policy"
+            };
+            policy.policy_id = format!("agent-move:{cut}:{origin}:{index}");
             policy.insert(conn)?;
+            if policy.effect != "allow" && origin == "policy" {
+                restrictions.push(policy_entry(
+                    conn,
+                    &policy.principal,
+                    &policy.connection_id,
+                    &policy.action_selector,
+                    Some((&policy.effect, policy.expires_at)),
+                )?);
+            }
         }
         conn.execute(
             "DELETE FROM policy_applied WHERE service='github' AND agent=?1",
@@ -626,6 +665,7 @@ impl Document {
             (ts,principal,actor,acting_principal,connection_id,app_key,app_handle_id,agent_id,action,decision,reason_code,gate,request_id)
             VALUES (?1,?2,'reserved:entorhinal','reserved:entorhinal',?3,'github_rest',?4,?5,'agent_move_in','allow','allowed','ceremony',?6)",
             params![crate::storage::now_ms(), owner, connection, handle_id, agent, cut])?;
+        record(store.restriction_journal().as_deref(), &restrictions)?;
         Ok(())
     }
 

@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 /// Agents and Projects, answering `agent.fleet_identity` from the recorded
 /// replies of the real handler with the test's own Fonsos in the list.
-struct Fleet(Mutex<FleetState>);
+pub(super) struct Fleet(Mutex<FleetState>);
 
 struct FleetState {
     agents: Vec<Value>,
@@ -23,7 +23,7 @@ struct FleetState {
 impl Fleet {
     /// Each Fonso is `(id, role, project, workspace)`; "" leaves that
     /// placement out, as the handler does.
-    fn of(agents: &[(&str, &str, &str, &str)]) -> Arc<Self> {
+    pub(super) fn of(agents: &[(&str, &str, &str, &str)]) -> Arc<Self> {
         let fleet = Self(Mutex::new(FleetState {
             agents: Vec::new(),
             generation: 6,
@@ -56,12 +56,12 @@ impl Fleet {
             .collect();
     }
 
-    fn set_down(&self, down: bool) {
+    pub(super) fn set_down(&self, down: bool) {
         self.0.lock().unwrap().down = down;
     }
 
     /// The params of every call since the last look.
-    fn asked(&self) -> Vec<Value> {
+    pub(super) fn asked(&self) -> Vec<Value> {
         std::mem::take(&mut self.0.lock().unwrap().asked)
     }
 }
