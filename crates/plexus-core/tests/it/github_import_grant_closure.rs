@@ -666,6 +666,19 @@ fn signed_policy(
     plexus_core::github::agent_policy::ActivePolicy,
     plexus_core::github::agent_policy::CheckedGitHub,
 ) {
+    signed_policy_with(version, actions, bindings, |_| {})
+}
+
+/// As [`signed_policy`], with a last change to its GitHub rules.
+fn signed_policy_with(
+    version: u64,
+    actions: &[&str],
+    bindings: Value,
+    change: impl FnOnce(&mut Value),
+) -> (
+    plexus_core::github::agent_policy::ActivePolicy,
+    plexus_core::github::agent_policy::CheckedGitHub,
+) {
     use plexus_core::github::agent_policy::{check_github, ActivePolicy, AgentPolicy};
     use sha2::{Digest, Sha256};
 
@@ -679,6 +692,7 @@ fn signed_policy(
             .as_str()
             .is_some_and(|action| actions.contains(&action))
     });
+    change(&mut rules);
     let bytes = json!({
         "schema":"ck-agent-policy/v1", "version":version, "issued_at_unix_secs":1,
         "root_key_id":"56fae12f77164627", "rule_sets":{"github":rules}, "bindings":bindings
@@ -764,6 +778,263 @@ fn a_bot_first_bound_by_the_vaults_grants_can_write() {
     let (reply, calls) = send(&fixture, "grants-issue-create", wire("v14-issue-create"));
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     assert_eq!(actions(&calls), ["create_issue"]);
+}
+
+const RUN_WRITES: [&str; 5] = [
+    "cancel_workflow_run",
+    "rerun_workflow_run",
+    "rerun_failed_workflow_jobs",
+    "rerun_workflow_job",
+    "dispatch_workflow",
+];
+
+/// Each request on a workflow run with the vault's name for it and GitHub's
+/// path as the vault writes it.
+fn run_requests() -> [(&'static str, &'static str, Value); 5] {
+    let request = |action: &str, target: Value, body: Value| json!({"action":action, "repository":"org/repo", "target":target, "body":body});
+    [
+        (
+            "github.actions.run.cancel",
+            "runs/{run_id}/cancel",
+            request("run cancel", json!({"run_id":123}), json!({})),
+        ),
+        (
+            "github.actions.run.rerun",
+            "runs/{run_id}/rerun",
+            request("run rerun", json!({"run_id":123}), json!({})),
+        ),
+        (
+            "github.actions.run.rerun_failed",
+            "runs/{run_id}/rerun-failed-jobs",
+            request("run rerun", json!({"run_id":123}), json!({"failed":true})),
+        ),
+        (
+            "github.actions.job.rerun",
+            "jobs/{job_id}/rerun",
+            request("run rerun", json!({"job_id":456}), json!({})),
+        ),
+        (
+            "github.actions.workflow.dispatch",
+            "workflows/{workflow_id}/dispatches",
+            request(
+                "workflow run",
+                json!({"workflow":"ci.yml"}),
+                json!({"ref":"main"}),
+            ),
+        ),
+    ]
+}
+
+/// Rules like those of a vocabulary that defines the run requests.
+fn rules_with_run_requests() -> (
+    plexus_core::github::agent_policy::ActivePolicy,
+    plexus_core::github::agent_policy::CheckedGitHub,
+) {
+    signed_policy_with(1, &["comment", "issue_create"], json!([]), |rules| {
+        for (kind, path, _) in run_requests() {
+            rules["kinds"].as_array_mut().unwrap().push(json!({
+                "kind":kind, "class":"speech", "approval":"none", "identity":"agent",
+                "consent":null, "ownership":null,
+                "credential":{"github_permissions":{"actions":"write"}},
+                "requests":[{"rest":{"host":"api.github.com", "method":"POST",
+                    "path":format!("/repos/{{owner}}/{{repo}}/actions/{path}")}}]
+            }));
+            rules["actions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"action":kind, "legs":[{"kind":kind, "optional":false}]}));
+        }
+    })
+}
+
+/// Records the kind and action each key was asked for.
+#[derive(Default)]
+struct AskedKeys(std::sync::Mutex<Vec<String>>);
+
+impl plexus_core::github::credential::GithubPolicyTokens for AskedKeys {
+    fn prepare_handle_read(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &Value,
+    ) -> Result<ResolvedCredential, plexus_core::github::credential::BotCredentialFailure> {
+        unreachable!("a run request reads nothing")
+    }
+    fn prepare(
+        &self,
+        _: &str,
+        _: &str,
+        kind: &str,
+        _: &str,
+        _: Option<&plexus_core::github::vocabulary::ActionBinding>,
+    ) -> Result<ResolvedCredential, plexus_core::github::credential::BotCredentialFailure> {
+        self.0.lock().unwrap().push(kind.to_owned());
+        Ok(ResolvedCredential::anonymous())
+    }
+    fn prepare_repo_get_suffix(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &Value,
+        _: Option<&plexus_core::github::vocabulary::ActionBinding>,
+    ) -> Result<ResolvedCredential, plexus_core::github::credential::RepoGetFailure> {
+        unreachable!("a run request reads nothing")
+    }
+    fn bind_repo_get_suffix(
+        &self,
+        _: &str,
+        _: &Value,
+        _: Option<&str>,
+    ) -> Result<plexus_core::github::vocabulary::ActionBinding, &'static str> {
+        unreachable!("a run request reads nothing")
+    }
+    fn record_leg(&self) {}
+}
+
+/// Take the run writes from every stored grant and ceiling: the bot then looks
+/// as it does when it was imported before they existed.
+fn forget_run_writes(fixture: &Imported) {
+    let db = rusqlite::Connection::open(fixture._scratch.path()).unwrap();
+    for (table, column) in [
+        ("grants", "action_selectors"),
+        ("connections", "ceiling_selectors"),
+    ] {
+        db.execute(
+            &format!(
+                "UPDATE {table} SET {column}=(SELECT json_group_array(value) FROM json_each({column})
+                    WHERE value NOT IN (SELECT value FROM json_each(?1)))"
+            ),
+            [json!(RUN_WRITES).to_string()],
+        )
+        .unwrap();
+    }
+}
+
+fn send_every_run_request(fixture: &Imported, label: &str) -> Vec<Value> {
+    run_requests()
+        .into_iter()
+        .map(|(kind, _, request)| send(fixture, &format!("{label}-{kind}"), request).0)
+        .collect()
+}
+
+/// An existing bot needs no command for the run requests: the vocabulary that
+/// defines them brings its own grant, the carrying module's grant, the ceiling
+/// and the policies that let them run without a card.
+#[test]
+fn an_existing_bot_gets_the_run_requests_with_the_rules_that_define_them() {
+    for vault_imported in [false, true] {
+        let label = format!("existing-bot-runs-{vault_imported}");
+        let mut fixture = with_imported_bot(&label, |store| {
+            if vault_imported {
+                import_new_app(store);
+            } else {
+                control::import(
+                    store,
+                    "direct",
+                    &inventory(INVENTORY_WRITES),
+                    &Repositories,
+                    false,
+                )
+                .unwrap();
+                control::probe(store, "direct", "app-fixture", &Repositories, 1).unwrap();
+            }
+            bind_by_the_vaults_grants(store);
+        });
+        forget_run_writes(&fixture);
+        for reply in send_every_run_request(&fixture, "before") {
+            assert_eq!(
+                reply["result"],
+                json!({"status":"refused", "refusal_code":"action_digest_unsupported",
+                    "code":"action_digest_unsupported", "transmission":"not_sent",
+                    "retryable":false, "retry_same_nonce":false}),
+                "{label}"
+            );
+        }
+        assert!(fixture.transport.requests().is_empty(), "{label}");
+
+        let (active, checked) = rules_with_run_requests();
+        let apply = || fixture.store.apply_github_policy((&active, &checked));
+        assert!(!apply().unwrap().has_eligible_agents(), "{label}");
+        let keys = Arc::new(AskedKeys::default());
+        fixture.engine.set_github_policy_tokens(keys.clone());
+        for reply in send_every_run_request(&fixture, "after") {
+            assert_eq!(
+                reply["result"],
+                json!({"status":"completed", "result":{"accepted":true}}),
+                "{label}"
+            );
+        }
+        let sent: Vec<_> = fixture.transport.requests();
+        let sent: Vec<_> = sent.iter().map(|call| call.action.as_str()).collect();
+        assert_eq!(sent, RUN_WRITES, "{label}");
+        assert_eq!(
+            *keys.0.lock().unwrap(),
+            run_requests().map(|(kind, ..)| kind.to_owned()),
+            "the vault is asked with its own names"
+        );
+        // Nothing else grew: AFT may carry no write the import didn't name.
+        let aft = fixture
+            .store
+            .list_grants("direct", "github-handle-app-fixture")
+            .unwrap()
+            .into_iter()
+            .find(|row| row.grant_id == "github-import:app-fixture:aft")
+            .unwrap();
+        assert_eq!(aft.generation, 1);
+        assert_eq!(
+            aft.action_selectors.contains(&"create_issue".to_string()),
+            vault_imported
+        );
+    }
+}
+
+/// What the person or the operator took away stays away.
+#[test]
+fn new_rules_restore_neither_a_block_nor_a_removed_carrier_grant() {
+    let block = |principal: &'static str| {
+        move |store: &PlexusStore| {
+            store
+                .insert_policy(&plexus_core::storage::PolicyInput {
+                    policy_id: "block-starts".into(),
+                    principal: principal.into(),
+                    connection_id: "github-handle-app-fixture".into(),
+                    action_selector: "dispatch_workflow".into(),
+                    effect: "block".into(),
+                    expires_at: None,
+                })
+                .unwrap();
+        }
+    };
+    let remove_carrier = |store: &PlexusStore| {
+        assert!(store
+            .revoke_grant("direct", "github-import:app-fixture:aft")
+            .unwrap());
+    };
+    let cases: [(&str, &dyn Fn(&PlexusStore)); 3] = [
+        ("agent-block", &block("agent-fixture")),
+        ("owner-block", &block("direct")),
+        ("no-carrier", &remove_carrier),
+    ];
+    for (label, narrow) in cases {
+        let fixture = with_imported_bot(label, |store| {
+            import_new_app(store);
+            bind_by_the_vaults_grants(store);
+        });
+        forget_run_writes(&fixture);
+        narrow(&fixture.store);
+        let (active, checked) = rules_with_run_requests();
+        fixture
+            .store
+            .apply_github_policy((&active, &checked))
+            .unwrap();
+        let (_, _, start) = run_requests().into_iter().last().unwrap();
+        let (reply, calls) = send(&fixture, label, start);
+        assert_eq!(reply["result"]["status"], "refused", "{label}: {reply}");
+        assert!(calls.is_empty(), "{label}");
+    }
 }
 
 /// The vault lists what a Fonso's bot may do once its own grants decide it, so

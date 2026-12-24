@@ -171,6 +171,10 @@ pub enum RequestKind {
     StackCreate,
     StackAdd,
     StackUnstack,
+    RunCancel,
+    RunRerun,
+    JobRerun,
+    WorkflowDispatch,
 }
 
 impl RequestKind {
@@ -193,6 +197,10 @@ impl RequestKind {
             Self::StackCreate => &["pull_requests"],
             Self::StackAdd => &["stack_number", "pull_requests"],
             Self::StackUnstack => &["stack_number"],
+            Self::RunCancel => &["run_id"],
+            Self::RunRerun => &["run_id", "enable_debug_logging"],
+            Self::JobRerun => &["job_id", "enable_debug_logging"],
+            Self::WorkflowDispatch => &["workflow_id", "ref", "inputs"],
             Self::IssueCreate => &["title", "body", "labels"],
             // Owner and repo come from the repository the bot is bound to (see
             // path_args), never from caller fields. GitHub's head_repo, maintainer_can_modify and issue are left out

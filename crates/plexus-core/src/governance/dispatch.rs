@@ -781,7 +781,7 @@ where
             let kind = if reservation.action == "github.issue.search" {
                 crate::github::reads::ISSUE_SEARCH_KIND
             } else {
-                &reservation.action
+                crate::github::facade::effects::vocabulary_kind(&reservation.action)
             };
             tokens
                 .prepare(leg.agent, identity, kind, leg.repository, leg.binding)

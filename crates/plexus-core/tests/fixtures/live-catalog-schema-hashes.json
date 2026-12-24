@@ -71,7 +71,12 @@
     "github.stack.get": "sha256:acb5a25bb8bc269828947ba7b0300f47bae455631bad810c3839fa7c8ceb90a0",
     "create_pull_request_stack": "sha256:c9f1b92f308dfd52cc903cdb6beebac06c6a5176c55b494ad7e7b53cf439c162",
     "add_to_pull_request_stack": "sha256:f1446e9710d87e5852ac511c1a563e6717be0b0b5e5bb7dd1d2f6c7794eb41c2",
-    "unstack_pull_requests": "sha256:acb5a25bb8bc269828947ba7b0300f47bae455631bad810c3839fa7c8ceb90a0"
+    "unstack_pull_requests": "sha256:acb5a25bb8bc269828947ba7b0300f47bae455631bad810c3839fa7c8ceb90a0",
+    "cancel_workflow_run": "sha256:b1eed046b2b5ca94a4da5d1e6941f8db8816ca7089329ac864dab9e56fb1f1a9",
+    "rerun_workflow_run": "sha256:0aaa4a823b8838170a9f6e8d35f6be14d77ff1aa0c4666aa58666bbd99ed53de",
+    "rerun_failed_workflow_jobs": "sha256:0aaa4a823b8838170a9f6e8d35f6be14d77ff1aa0c4666aa58666bbd99ed53de",
+    "rerun_workflow_job": "sha256:81444f0e69685d39da73ccd353bb84945db6402744911740079a6a870b3105df",
+    "dispatch_workflow": "sha256:3e083fdf0e9175f0619b6e38e99f0dcba812ab73bfbb575ea56f39ebd34ca071"
   },
   "github_actions": {
     "get_job": "sha256:ff27d1ba019b1bb0a4ed352675f11843b6cb7ca366e6d80bd91b56fd2f0af447",

@@ -150,6 +150,7 @@ impl Fixture {
         let calls = self.vault.calls.lock().unwrap();
         calls
             .iter()
+            .filter(|(method, _)| method != "manifest.propose_groups")
             .map(|(method, params)| {
                 assert_eq!(method, "manifest.propose_bindings");
                 assert_eq!(params["agent_id"], AGENT);
@@ -712,6 +713,89 @@ fn a_reply_that_does_not_answer_the_list_changes_nothing_and_is_logged_once() {
         f.discover();
         assert_eq!(f.record_for(&handle(), a).proposal_id, Some(proposal(7)));
         assert!(f.progress.logged.is_empty(), "a new failure is news again");
+    }
+}
+
+impl Fixture {
+    /// The methods the vault was asked, in order.
+    fn asked(&self) -> Vec<String> {
+        let calls = self.vault.calls.lock().unwrap();
+        calls.iter().map(|(method, _)| method.clone()).collect()
+    }
+
+    fn groups(&self, reply: Result<Value, CkcredRouteError>) {
+        *self.vault.groups.lock().unwrap() = Some(reply);
+    }
+}
+
+const LIST: &str = "manifest.propose_bindings";
+const GROUPS: &str = "manifest.propose_groups";
+
+#[test]
+fn new_permission_groups_are_asked_for_once_in_each_look_after_the_bots() {
+    let mut f = grants_mode();
+    f.selected(&[REPO]);
+    for (reply, status) in [
+        (json!({"status":"none","rows":0}), GroupsStatus::None),
+        (
+            json!({"status":"pending","card_id":"card-1","rows":39}),
+            GroupsStatus::Pending,
+        ),
+        // The card isn't with Approvals yet, and a newer vault says more.
+        (
+            json!({"status":"pending","rows":39,"later":true}),
+            GroupsStatus::Pending,
+        ),
+    ] {
+        f.vault.calls.lock().unwrap().clear();
+        f.groups(Ok(json!({"result":reply})));
+        f.discover();
+        assert_eq!(f.asked(), [LIST, GROUPS]);
+        assert_eq!(f.progress.groups_status, Some(status));
+        assert!(f.progress.logged.is_empty());
+        assert!(!f.progress.ask_again_soon());
+    }
+}
+
+#[test]
+fn a_vault_that_has_no_groups_question_is_not_asked_it_again() {
+    for reply in [
+        json!({"code":"method_not_found"}),
+        json!({"code":"unknown_method"}),
+        json!({"result":{"error":{"code":"unknown_method"}}}),
+    ] {
+        let mut f = grants_mode();
+        f.selected(&[REPO]);
+        f.groups(Ok(reply.clone()));
+        f.discover();
+        f.discover();
+        assert_eq!(f.asked(), [LIST, GROUPS, LIST], "{reply}");
+        assert!(f.progress.logged.is_empty(), "no warning: {reply}");
+        assert!(!f.progress.ask_again_soon(), "{reply}");
+    }
+}
+
+#[test]
+fn a_failed_groups_question_is_asked_again_like_the_lists() {
+    let refused = |class: &str| json!({"result":{"error":{"code":"new_code","class":class}}});
+    for (reply, soon) in [
+        (Ok(refused("transient")), true),
+        (Err(CkcredRouteError::NotSent), true),
+        (Ok(refused("permanent")), false),
+        (Ok(json!({"result":{"status":"later","rows":0}})), false),
+    ] {
+        let mut f = grants_mode();
+        f.selected(&[REPO]);
+        f.groups(reply.clone());
+        f.discover();
+        f.discover();
+        assert_eq!(f.asked(), [LIST, GROUPS, LIST, GROUPS], "{reply:?}");
+        assert_eq!(f.progress.ask_again_soon(), soon, "{reply:?}");
+        assert_eq!(f.progress.logged.len(), 1, "logged once: {reply:?}");
+        f.groups(Ok(json!({"result":{"status":"none","rows":0}})));
+        f.discover();
+        assert!(f.progress.logged.is_empty(), "a new failure is news again");
+        assert!(!f.progress.ask_again_soon());
     }
 }
 

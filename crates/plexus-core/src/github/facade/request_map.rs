@@ -79,9 +79,7 @@ const SHIM_ENVELOPE_FIELDS: [&str; 5] = [
     "metadata",
 ];
 
-/// These nested wire shapes have no caller-supplied transport arguments. Even
-/// fields ignored by the transport are refused so a typo cannot appear to work.
-fn check_nested(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
+fn check_envelope(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
     for field in object.keys() {
         if !matches!(field.as_str(), "action" | "repository" | "target" | "body")
             && !SHIM_ENVELOPE_FIELDS.contains(&field.as_str())
@@ -90,6 +88,137 @@ fn check_nested(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
             return Err(format!("request_field_forbidden{{field: {field}}}"));
         }
     }
+    Ok(())
+}
+
+/// GitHub's limits for the inputs of a workflow start. Refusing a larger
+/// request here gives the caller the field name instead of a vendor error.
+const MAX_WORKFLOW_INPUTS: usize = 25;
+const MAX_WORKFLOW_INPUT_BYTES: usize = 65_535;
+/// The longest workflow file name and ref a request may carry, in bytes.
+const MAX_WORKFLOW_NAME_BYTES: usize = 255;
+
+/// Which run request this is. `gh run rerun` is three GitHub calls behind one
+/// command, told apart by `target.job_id` and `body.failed`.
+fn rerun_kind(object: &Map<String, Value>) -> (&'static str, RequestKind) {
+    let member = |part: &str, field: &str| object.get(part).and_then(|part| part.get(field));
+    if member("target", "job_id").is_some() {
+        ("github.actions.job.rerun", RequestKind::JobRerun)
+    } else if member("body", "failed") == Some(&Value::Bool(true)) {
+        ("github.actions.run.rerun_failed", RequestKind::RunRerun)
+    } else {
+        ("github.actions.run.rerun", RequestKind::RunRerun)
+    }
+}
+
+/// Check a request that cancels, repeats or starts a workflow run, and return
+/// the arguments of its one GitHub call. Every field the request may carry is
+/// named here, so a misspelled flag is refused instead of silently ignored.
+fn workflow_run_args(
+    object: &Map<String, Value>,
+    kind: &str,
+) -> Result<Map<String, Value>, String> {
+    let forbidden = |field: &str| format!("request_field_forbidden{{field: {field}}}");
+    check_envelope(object, kind)?;
+    let target = object
+        .get("target")
+        .and_then(Value::as_object)
+        .ok_or_else(|| forbidden("target"))?;
+    let empty = Map::new();
+    let fields = match object.get("body") {
+        Some(body) => body.as_object().ok_or_else(|| forbidden("body"))?,
+        None => &empty,
+    };
+    let (id, allowed): (&str, &[&str]) = match kind {
+        "github.actions.run.cancel" => ("run_id", &[]),
+        "github.actions.run.rerun" | "github.actions.run.rerun_failed" => {
+            ("run_id", &["failed", "debug"])
+        }
+        // One job is repeated whether or not it failed, so `failed` has no
+        // meaning beside `job_id`.
+        "github.actions.job.rerun" => ("job_id", &["debug"]),
+        "github.actions.workflow.dispatch" => ("workflow", &["ref", "inputs"]),
+        _ => unreachable!("closed workflow run kinds"),
+    };
+    // With both ids this names the one that doesn't belong.
+    if let Some(field) = target.keys().find(|field| *field != id) {
+        return Err(forbidden(field));
+    }
+    if let Some(field) = fields.keys().find(|name| !allowed.contains(&name.as_str())) {
+        return Err(forbidden(field));
+    }
+    let mut args = Map::new();
+    if kind == "github.actions.workflow.dispatch" {
+        let workflow = target
+            .get("workflow")
+            .filter(|workflow| valid_workflow(workflow))
+            .ok_or_else(|| forbidden("workflow"))?;
+        let git_ref = fields
+            .get("ref")
+            .filter(|value| value.as_str().is_some_and(valid_dispatch_ref))
+            .ok_or_else(|| forbidden("ref"))?;
+        args.insert("workflow_id".into(), workflow.clone());
+        args.insert("ref".into(), git_ref.clone());
+        if let Some(inputs) = fields.get("inputs") {
+            if !valid_workflow_inputs(inputs) {
+                return Err(forbidden("inputs"));
+            }
+            args.insert("inputs".into(), inputs.clone());
+        }
+        return Ok(args);
+    }
+    args.insert(id.into(), Value::from(positive_id(target.get(id), id)?));
+    for (field, value) in fields {
+        let value = value.as_bool().ok_or_else(|| forbidden(field))?;
+        if field == "debug" && value {
+            args.insert("enable_debug_logging".into(), Value::Bool(true));
+        }
+    }
+    Ok(args)
+}
+
+/// A workflow is named by its number or by the name of its file. The value
+/// becomes one path segment, so nothing that could reach another path is let in.
+fn valid_workflow(workflow: &Value) -> bool {
+    let Some(name) = workflow.as_str() else {
+        return workflow.as_u64().is_some_and(|number| number > 0);
+    };
+    if !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_digit()) {
+        return name.parse::<u64>().is_ok_and(|number| number > 0);
+    }
+    !name.is_empty()
+        && name.len() <= MAX_WORKFLOW_NAME_BYTES
+        && name != "."
+        && !name.contains("..")
+        && !name.contains(['/', '\\'])
+        && !name.chars().any(char::is_control)
+}
+
+/// GitHub reads `owner:branch` as a branch of another repository, so `:` is
+/// refused here as it is for the head of a pull request.
+fn valid_dispatch_ref(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_WORKFLOW_NAME_BYTES
+        && !name.contains(':')
+        && !name.chars().any(char::is_control)
+}
+
+fn valid_workflow_inputs(inputs: &Value) -> bool {
+    let Some(inputs) = inputs.as_object() else {
+        return false;
+    };
+    let mut bytes = 0;
+    inputs.len() <= MAX_WORKFLOW_INPUTS
+        && inputs.iter().all(|(name, value)| {
+            bytes += name.len() + value.as_str().map_or(0, str::len);
+            value.is_string() && bytes <= MAX_WORKFLOW_INPUT_BYTES
+        })
+}
+
+/// These nested wire shapes have no caller-supplied transport arguments. Even
+/// fields ignored by the transport are refused so a typo cannot appear to work.
+fn check_nested(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
+    check_envelope(object, kind)?;
     if kind == "pr_edit" && object.get("author_scope").and_then(Value::as_str) != Some("own") {
         return Err("request_field_forbidden{field: author_scope}".into());
     }
@@ -249,6 +378,12 @@ pub fn map(
         (Some("api:POST:/repos/*/*/stacks/*/unstack"), _, _) => {
             ("stack_unstack", RequestKind::StackUnstack)
         }
+        (Some("run cancel"), _, _) => ("github.actions.run.cancel", RequestKind::RunCancel),
+        (Some("run rerun"), _, _) => rerun_kind(object),
+        (Some("workflow run"), _, _) => (
+            "github.actions.workflow.dispatch",
+            RequestKind::WorkflowDispatch,
+        ),
         (Some("api:PATCH:/repos/*/*/issues/comments/*"), _, _) => {
             ("comment_edit", RequestKind::CommentEdit)
         }
@@ -300,6 +435,9 @@ pub fn map(
     ) {
         check_nested(object, kind)?;
     }
+    let run_args = effects::is_workflow_run_kind(kind)
+        .then(|| workflow_run_args(object, kind))
+        .transpose()?;
     if object.get("body").is_some_and(|body| !body.is_object()) {
         return Err("request_field_forbidden{field: body}".into());
     }
@@ -316,6 +454,16 @@ pub fn map(
     ] {
         canonical.remove(field);
     }
+    if run_args.is_some() {
+        // A flag that is off means the same as one left out, so a repeat of the
+        // request in the other spelling must find the same receipt.
+        if let Some(body) = canonical.get_mut("body").and_then(Value::as_object_mut) {
+            body.retain(|_, value| *value != Value::Bool(false));
+            if body.is_empty() {
+                canonical.remove("body");
+            }
+        }
+    }
     let canonical = Value::Object(canonical);
     // Hash sorted JSON with exact decimal integers, not the binary64 numbers
     // required by the JSON Canonicalization Scheme used for grant parity.
@@ -330,8 +478,13 @@ pub fn map(
         "exact-json-v1:{}",
         crate::jcs::sha256_hex(exact.to_string().as_bytes())
     );
-    let mut body = Map::new();
-    if let Some(fields) = object.get("body").and_then(Value::as_object) {
+    let is_run = run_args.is_some();
+    let mut body = run_args.unwrap_or_default();
+    if let Some(fields) = object
+        .get("body")
+        .and_then(Value::as_object)
+        .filter(|_| !is_run)
+    {
         body.extend(fields.clone());
     }
     for field in ["title", "comment", "reason", "content"] {

@@ -184,11 +184,12 @@ Coverage: one accepted vector for every request kind in
 `effects::REQUEST_KINDS` (the facade's list of every kind it routes), with both the
 `issue` and `pr` spellings where `map` takes both; for the closed-shape kinds
 (`pr ready` / its `undo` draft form, `pr edit`, the review-comment reply,
-thread resolve/unresolve, stack create/add/unstack) one refused vector per
-rule: an unknown top-level, target and body field, each missing required
+thread resolve/unresolve, stack create/add/unstack, `run cancel`, `run rerun`,
+`workflow run`) one refused vector per rule: an unknown top-level, target and body field, each missing required
 field, each wrong type, and the kind's own rules (`pr edit` refuses `body.base`
 and needs `author_scope: "own"`; the stack `pull_requests` list must be 1-50
-distinct positive integers); the `pr create` head and base rules; the reaction
+distinct positive integers; the run requests' rules are listed with their
+replies in `crates/plexus-module/tests/fixtures/bot-request-runs-v1/`); the `pr create` head and base rules; the reaction
 vocabulary; `pr review` events; `issue edit`'s `state`, `milestone` and list
 fields; close/reopen `comment`, `body` and `title`; the six repository
 selectors refused on every kind (`owner`, `repo`, `full_name`,
