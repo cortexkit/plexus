@@ -140,6 +140,7 @@ struct CardParts {
     prompt: String,
     missing: String,
     on_that_page: String,
+    after_dont_ask: &'static str,
     sign_in: Value,
 }
 
@@ -148,11 +149,22 @@ struct CardParts {
 /// is already granted, so the card names only what is missing.
 fn hosted_parts(
     request: &AccessRequest,
-    provider: &str,
+    kind: CardSignIn,
     host: &str,
     service: &str,
     wish: &str,
 ) -> CardParts {
+    let provider = kind.provider();
+    // Google's page has a box for each permission. Slack's lists them all and
+    // is allowed as a whole.
+    let (given, on_that_page) = if kind == CardSignIn::Google {
+        (
+            "ticked",
+            "Tick the box for each permission; Google may not do it by itself",
+        )
+    } else {
+        ("allowed", "Choose “Allow”")
+    };
     let decision =
         format!("You decide on {host}'s own page, and only there a permission is added.");
     let missing = listed_words(provider, &request.missing);
@@ -162,15 +174,21 @@ fn hosted_parts(
         } else {
             (missing.clone(), "aren't")
         };
-        format!("You signed in at {host}, but {words} {isnt} ticked there yet. {wish} {decision}")
+        format!("You signed in at {host}, but {words} {isnt} {given} there yet. {wish} {decision}")
     } else {
         format!("{wish} Your {host} sign-in doesn't allow that yet. {decision}")
     };
     CardParts {
-        title: format!("{service} needs permission at {host}"),
+        title: if service == host {
+            format!("{service} needs another permission")
+        } else {
+            format!("{service} needs permission at {host}")
+        },
         prompt,
         missing,
-        on_that_page: format!("Tick the box for each permission; {host} may not do it by itself"),
+        on_that_page: on_that_page.into(),
+        // These services list every tool, whatever the sign-in allows.
+        after_dont_ask: "A call that needs it is then refused without asking you.",
         sign_in: json!({
             "label": "Add permission…",
             "provider": provider,
@@ -185,9 +203,9 @@ pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) 
     let service = bounded_label(&request.service, 80).unwrap_or_else(|| "The service".into());
     let wish = wish(request, &service, labels);
     let hosted = CardSignIn::of(&request.credential_id)
-        .and_then(|kind| Some((kind.provider(), kind.host()?)));
+        .and_then(|kind| Some((kind, kind.host()?)));
     let parts = match hosted {
-        Some((provider, host)) => hosted_parts(request, provider, host, &service, &wish),
+        Some((kind, host)) => hosted_parts(request, kind, host, &service, &wish),
         None => mcp_parts(request, &service, &wish),
     };
     json!({
@@ -207,7 +225,7 @@ pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) 
         "options": [
             {"id": NOT_NOW, "label": "Not now", "effect": "decline"},
             {"id": DONT_ASK, "label": "Don't ask again", "effect": "decline",
-             "detail": "Fonsos then see only the tools that this sign-in allows."},
+             "detail": parts.after_dont_ask},
         ],
         "default": NOT_NOW,
         "urgency": "normal",
@@ -272,6 +290,7 @@ fn mcp_parts(request: &AccessRequest, service: &str, wish: &str) -> CardParts {
         prompt,
         missing,
         on_that_page,
+        after_dont_ask: "Fonsos then see only the tools that this sign-in allows.",
         sign_in: json!({
             "label": "Add access…",
             "provider": "mcp",

@@ -565,7 +565,7 @@ async fn slack_gets_the_same_card_with_its_own_name() {
     assert_eq!(rig.refused(PLEX, "slack_send_message").await, "filed");
     rig.pass(false, 0).await;
     let card = filed(&rig.approvals);
-    assert_eq!(card["params"]["title"], "Slack needs permission at Slack");
+    assert_eq!(card["params"]["title"], "Slack needs another permission");
     assert_eq!(card["params"]["sign_in"]["provider"], "slack");
     assert_eq!(card["params"]["sign_in"]["id"], "oauth:slack:team");
     assert_eq!(card["params"]["facts"][0]["value"], "Send messages as you");

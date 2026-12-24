@@ -14,7 +14,7 @@
       },
       {
         "label": "On that page",
-        "value": "Tick the box for each permission; Slack may not do it by itself"
+        "value": "Choose “Allow”"
       }
     ],
     "kind": "consent",
@@ -28,7 +28,7 @@
         "label": "Not now"
       },
       {
-        "detail": "Fonsos then see only the tools that this sign-in allows.",
+        "detail": "A call that needs it is then refused without asking you.",
         "effect": "decline",
         "id": "dont_ask",
         "label": "Don't ask again"
@@ -50,7 +50,7 @@
       "kind": "service",
       "label": "Slack"
     },
-    "title": "Slack needs permission at Slack",
+    "title": "Slack needs another permission",
     "urgency": "normal"
   }
 }
