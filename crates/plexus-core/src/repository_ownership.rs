@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use cortexkit_project_identity::{
-    EnumerateParams, EnumerateReply, Outcome, Request, ResolveRemoteParams, ResolveRemoteReply,
-    ResolveRemoteStatus,
+    EnumerateParams, EnumerateReply, Outcome, Project, Request, ResolveRemoteParams,
+    ResolveRemoteReply, ResolveRemoteStatus, RootIdentity,
 };
 use cortexkit_store::StoreError;
 #[cfg(test)]
@@ -122,6 +122,9 @@ pub struct OwnershipReport {
     pub deferred_hand: Vec<String>,
     pub unbound_owned_remotes: Vec<String>,
     pub ci_connection_absent: bool,
+    /// Repositories that more than one project claims. None of them gets the
+    /// notices.
+    pub contested: Vec<String>,
 }
 
 /// Records when the last reconciliation started, so the once-a-second scheduler
@@ -221,11 +224,17 @@ fn reconcile_with_budget(
     let mut repos: Vec<_> = repos.into_iter().collect();
     resume_order(&mut repos, resume_after);
     let mut resolved = BTreeMap::new();
-    // Read once, and only when a label might have to go.
-    let mut enumerated: Option<Option<EnumerateReply>> = None;
+    let mut projects = Projects::new(registry);
     for ((owner, repo), watches) in repos {
-        let resolution = registry.resolve_remote(&owner, &repo);
-        resolved.insert((owner.clone(), repo.clone()), resolution.clone());
+        let repository = format!("{owner}/{repo}");
+        let (resolution, elsewhere) = projects.resolve(&owner, &repo);
+        resolved.insert(
+            (owner.clone(), repo.clone()),
+            (resolution.clone(), elsewhere),
+        );
+        if let RemoteResolution::Found(project) = &resolution {
+            store.note_repository_place(&repository, project, elsewhere)?;
+        }
         if resolution == RemoteResolution::Unavailable {
             report.unanswered = true;
             report.stopped_at = Some((owner, repo));
@@ -240,35 +249,56 @@ fn reconcile_with_budget(
             {
                 report.unconfirmed_hand.push(watch.id.clone());
             }
-            // Watches are shared between computers, and entorhinal answers
-            // only for the folders on this one. A label naming a project
-            // without a folder here was set on another computer, so it
-            // stays.
-            let unowned = matches!(
-                resolution,
-                RemoteResolution::None | RemoteResolution::Ambiguous
-            ) && watch.source.as_deref() == Some("entorhinal");
-            let folder = if unowned {
-                enumerated
-                    .get_or_insert_with(|| registry.enumerate())
-                    .as_ref()
+            // Watches are shared between computers. A label naming a project
+            // without a folder here was set on another computer, which may
+            // know a repository of it that this one doesn't, so it stays.
+            let moved = watch.source.as_deref() == Some("entorhinal")
+                && !matches!(&resolution, RemoteResolution::Found(project)
+                    if Some(project.as_str()) == watch.project_id.as_deref());
+            let folder = if moved {
+                projects
+                    .listed()
                     .zip(watch.project_id.as_deref())
                     .map(|(reply, project)| project_folder(reply, project))
             } else {
                 None
             };
+            // A folder on a disk that is off looks like one with another
+            // `origin`. It says nothing about the watches of its project.
+            if folder == Some(ProjectFolder::Unread) {
+                continue;
+            }
+            let unowned = matches!(
+                resolution,
+                RemoteResolution::None | RemoteResolution::Ambiguous
+            );
             // Without a project, nothing is left that a watch made for the
-            // person's key rests on. Such a watch was made on this computer,
-            // so a project that is gone from the list altogether counts too.
-            if matches!(folder, Some(ProjectFolder::Here | ProjectFolder::Unlisted))
-                && store.end_key_made_watch(watch)?
-            {
+            // person's key rests on. A folder that was here decides that at
+            // once. What another computer had, or a project that this one
+            // never saw, is only gone when nobody has reported it for days.
+            let gone = match (unowned, folder, watch.project_id.as_deref()) {
+                (true, Some(folder), Some(project))
+                    if folder
+                        != (ProjectFolder::Elsewhere {
+                            shares_listed: false,
+                        }) =>
+                {
+                    store.repository_is_gone(
+                        &repository,
+                        project,
+                        folder == ProjectFolder::Here,
+                        now_ms,
+                    )?
+                }
+                _ => false,
+            };
+            if gone && store.end_key_made_watch(watch)? {
                 report.changed += 1;
                 continue;
             }
             let target = match &resolution {
                 RemoteResolution::Found(project) => Some(Some(project.as_str())),
-                _ if folder == Some(ProjectFolder::Here) => Some(None),
+                _ if gone && folder == Some(ProjectFolder::Here) => Some(None),
                 _ => None,
             };
             if let Some(target) = target {
@@ -286,14 +316,11 @@ fn reconcile_with_budget(
     report.unconfirmed_hand.sort();
     report.deferred_hand = hand.into_iter().collect();
     if !report.unanswered {
-        match enumerated
-            .unwrap_or_else(|| registry.enumerate())
-            .and_then(owned_repositories)
-        {
+        match projects.listed().map(claimed_repositories) {
             Some(remotes) => {
                 let mut remotes: Vec<_> = remotes.into_iter().collect();
                 resume_order(&mut remotes, resume_after);
-                for ((owner, repo), projects) in remotes {
+                for ((owner, repo), claimants) in remotes {
                     // A registered clone can own its origin without belonging
                     // to an agent. An operator's local bot binding opts a
                     // repository into automatic watches, and so does the
@@ -304,6 +331,7 @@ fn reconcile_with_budget(
                         &[
                             "conn-github",
                             "conn-github-prs",
+                            "conn-github-releases",
                             crate::poller::GITHUB_ACTIONS_CONNECTION,
                         ],
                     )?
@@ -314,18 +342,26 @@ fn reconcile_with_budget(
                     // Two projects claiming the same remote must not mint competing
                     // watches. Confirm sole ownership with resolve_remote before
                     // creating anything from the enumeration snapshot.
-                    if projects.len() != 1 {
+                    if claimants.len() != 1 {
+                        report.contested.push(format!("{owner}/{repo}"));
                         continue;
                     }
-                    let resolution = resolved
+                    let (resolution, elsewhere) = resolved
                         .get(&(owner.clone(), repo.clone()))
                         .cloned()
-                        .unwrap_or_else(|| registry.resolve_remote(&owner, &repo));
+                        .unwrap_or_else(|| projects.resolve(&owner, &repo));
                     match resolution {
-                        RemoteResolution::Found(project) if projects.contains(&project) => {
+                        RemoteResolution::Found(project) if claimants.contains(&project) => {
+                            store.note_repository_place(
+                                &format!("{owner}/{repo}"),
+                                &project,
+                                elsewhere,
+                            )?;
                             report.created += store.create_repository_watches(
                                 &owner, &repo, &project, consent, now_ms,
                             )?;
+                            report.created +=
+                                store.create_release_watch(&owner, &repo, &project, now_ms)?;
                             if consent == WatchConsent::Key {
                                 report.created +=
                                     store.create_key_ci_watch(&owner, &repo, &project, now_ms)?;
@@ -393,13 +429,78 @@ fn reconcile_with_budget(
     Ok(report)
 }
 
+/// The registry's answers during one pass. Its project list is read at most
+/// once, and only when something depends on it.
+struct Projects<'a> {
+    registry: &'a dyn RepositoryRegistry,
+    listed: Option<Option<EnumerateReply>>,
+}
+
+impl<'a> Projects<'a> {
+    fn new(registry: &'a dyn RepositoryRegistry) -> Self {
+        Self {
+            registry,
+            listed: None,
+        }
+    }
+
+    fn listed(&mut self) -> Option<&EnumerateReply> {
+        self.listed
+            .get_or_insert_with(|| self.registry.enumerate())
+            .as_ref()
+    }
+
+    /// The project a repository belongs to, and whether only another computer
+    /// has a checkout of it. `resolve_remote` answers only for the folders on
+    /// this computer, so for one without a folder here the project list says
+    /// whose checkout another computer has.
+    fn resolve(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
+        let here = self.registry.resolve_remote(owner, repo);
+        if here != RemoteResolution::None {
+            return (here, false);
+        }
+        let Some(listed) = self.listed() else {
+            return (RemoteResolution::None, false);
+        };
+        let mut owners = listed
+            .projects
+            .iter()
+            .filter(|project| shared_repositories(project).any(|shared| shared == (owner, repo)))
+            .map(|project| &project.project_id);
+        let resolution = match (owners.next(), owners.next()) {
+            (Some(project), None) => RemoteResolution::Found(project.clone()),
+            (Some(_), Some(_)) => RemoteResolution::Ambiguous,
+            (None, _) => RemoteResolution::None,
+        };
+        (resolution, true)
+    }
+}
+
+/// The project's repositories that only another computer has a checkout of, as
+/// lowercase `(owner, name)`.
+fn shared_repositories(project: &Project) -> impl Iterator<Item = (&str, &str)> {
+    project
+        .shared_repositories
+        .iter()
+        .flatten()
+        .filter(|_| !project.project_id.is_empty())
+        .filter_map(|repository| repository.split_once('/'))
+        .filter(|(owner, repo)| !owner.is_empty() && !repo.is_empty())
+}
+
 /// Where a project's folder is, as far as this computer's registry shows. It
 /// also lists projects of other computers, but gives roots only for the folders
 /// on this one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ProjectFolder {
     Here,
-    Elsewhere,
+    /// It is on this computer, but couldn't be read now.
+    Unread,
+    Elsewhere {
+        /// Whether the registry says which repositories other computers have
+        /// a checkout of. An older one doesn't.
+        shares_listed: bool,
+    },
     Unlisted,
 }
 
@@ -409,43 +510,53 @@ fn project_folder(reply: &EnumerateReply, project: &str) -> ProjectFolder {
         .iter()
         .find(|listed| listed.project_id == project)
     {
+        Some(listed) if unread(listed) => ProjectFolder::Unread,
         Some(listed) if !listed.roots.is_empty() => ProjectFolder::Here,
-        Some(_) => ProjectFolder::Elsewhere,
+        Some(listed) => ProjectFolder::Elsewhere {
+            shares_listed: listed.shared_repositories.is_some(),
+        },
         None => ProjectFolder::Unlisted,
     }
 }
 
-fn owned_repositories(
-    reply: EnumerateReply,
-) -> Option<BTreeMap<(String, String), BTreeSet<String>>> {
-    let mut owned = BTreeMap::<_, BTreeSet<String>>::new();
-    for project in reply.projects {
-        let id = project.project_id;
+/// Whether the registry couldn't look into one of the project's folders here,
+/// for example because its disk is off. Such a folder is still listed. A missing
+/// one has no remotes and no error; only its identity says that it is missing.
+fn unread(project: &Project) -> bool {
+    project
+        .root_records
+        .iter()
+        .flatten()
+        .any(|root| root.remotes_error.is_some() || root.identity == RootIdentity::Unverifiable)
+}
+
+/// Every repository that a project has a checkout of, on this computer or
+/// another one, with the projects that claim it.
+fn claimed_repositories(reply: &EnumerateReply) -> BTreeMap<(String, String), BTreeSet<String>> {
+    let mut claimed = BTreeMap::<_, BTreeSet<String>>::new();
+    let mut claim = |owner: &str, repo: &str, project: &str| {
+        claimed
+            .entry((owner.to_ascii_lowercase(), repo.to_ascii_lowercase()))
+            .or_default()
+            .insert(project.to_owned());
+    };
+    for project in &reply.projects {
+        let id = &project.project_id;
         if id.is_empty() {
             continue;
         }
-        let Some(roots) = project.root_records else {
-            continue;
-        };
-        for root in roots {
-            for remote in root.remotes {
-                if !remote.owned {
-                    continue;
+        for (owner, repo) in shared_repositories(project) {
+            claim(owner, repo, id);
+        }
+        for root in project.root_records.iter().flatten() {
+            for remote in &root.remotes {
+                if remote.owned && !remote.owner.is_empty() && !remote.repo.is_empty() {
+                    claim(&remote.owner, &remote.repo, id);
                 }
-                if remote.owner.is_empty() || remote.repo.is_empty() {
-                    continue;
-                }
-                owned
-                    .entry((
-                        remote.owner.to_ascii_lowercase(),
-                        remote.repo.to_ascii_lowercase(),
-                    ))
-                    .or_default()
-                    .insert(id.clone());
             }
         }
     }
-    Some(owned)
+    claimed
 }
 
 /// Which of the repositories in `among` (lowercase `owner/name`) belong to one
@@ -462,16 +573,12 @@ pub fn repositories_of(
         .projects
         .iter()
         .filter(|project| projects.contains(&project.project_id))
-        .any(|project| match &project.root_records {
-            Some(roots) => roots.iter().any(|root| root.remotes_error.is_some()),
-            None => true,
-        });
+        .any(|project| project.root_records.is_none() || unread(project));
     if unread {
         return None;
     }
-    let owned = owned_repositories(reply)?;
     Some(
-        owned
+        claimed_repositories(&reply)
             .into_iter()
             .filter(|(_, claimants)| claimants.len() == 1 && claimants.is_subset(projects))
             .map(|((owner, repo), _)| format!("{owner}/{repo}"))
@@ -493,6 +600,9 @@ pub fn run_and_report(
     match reconcile_from(store, registry, now_ms, resume_after.as_ref()) {
         Ok(report) => {
             *resume_after = report.stopped_at.clone();
+            if !report.unanswered {
+                store.note_contested_repositories(report.contested);
+            }
             tracing::info!(
                 target: "scheduler",
                 changed_count = report.changed,

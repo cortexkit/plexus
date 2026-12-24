@@ -22,7 +22,7 @@ pub enum RoutingMode {
     Grants,
 }
 
-/// Why a vault view left this computer's repository bindings unchanged.
+/// Why a vault view left repository bindings of this computer unchanged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BindingsKept {
     /// Agents and Projects couldn't say whether a listed bot that isn't set up
@@ -30,6 +30,9 @@ pub enum BindingsKept {
     ResidenceUnknown { agent: String },
     /// The view itself, or a bot that lives here, isn't ready.
     Refused(String),
+    /// The view gives one bot repositories of several owners, and an App has only
+    /// one. That bot keeps what it had; all others follow the view.
+    SeveralOwners { agent: String, owners: Vec<String> },
 }
 
 impl std::fmt::Display for BindingsKept {
@@ -40,6 +43,11 @@ impl std::fmt::Display for BindingsKept {
                 "agent {agent:?} has no usable bot here and Agents and Projects can't say where it lives"
             ),
             Self::Refused(reason) => f.write_str(reason),
+            Self::SeveralOwners { agent, owners } => write!(
+                f,
+                "agent {agent:?} has repositories of several owners: {}",
+                owners.join(", ")
+            ),
         }
     }
 }
@@ -96,9 +104,13 @@ impl PlexusStore {
                 } => {
                     record_mode(conn, "grants", Some(epoch_to_sql(*generation)))?;
                     let before = policy_apply::read_view(conn)?;
-                    let (applied, changed) =
-                        reconcile(conn, Source::Grants(bindings), &before, &homes)?;
-                    if applied.is_ok() {
+                    let (applied, changed) = reconcile(
+                        conn,
+                        Source::Grants(&of_current_owner(conn, bindings)?),
+                        &before,
+                        &homes,
+                    )?;
+                    if matches!(applied, Ok(()) | Err(BindingsKept::SeveralOwners { .. })) {
                         super::github_manifest_binding::close_grants_bound(conn)?;
                     }
                     (RoutingMode::Grants, applied, changed)
@@ -199,6 +211,43 @@ fn record_mode(conn: &Connection, mode: &str, generation: Option<i64>) -> rusqli
     Ok(())
 }
 
+/// An account can change its name on GitHub. The person then approves its
+/// repositories again under the new name, and the vault keeps the old ones. The
+/// App's own list has only the names of today, so the others are left out.
+fn of_current_owner(conn: &Connection, bindings: &[Binding]) -> rusqlite::Result<Vec<Binding>> {
+    let mut shown = conn.prepare(
+        "SELECT DISTINCT lower(substr(m.repository,1,instr(m.repository,'/')-1))
+         FROM github_manifest_binding m JOIN github_app_handle h USING(app_handle_id)
+         WHERE h.credential_reference=?1 AND h.agent_id=?2 AND m.present=1",
+    )?;
+    let mut current = bindings.to_vec();
+    for binding in &mut current {
+        if owners(&binding.resources).len() < 2 {
+            continue;
+        }
+        let shown: Vec<String> = shown
+            .query_map([&binding.identity, &binding.agent], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if let [owner] = shown.as_slice() {
+            if owners(&binding.resources).contains(owner) {
+                binding
+                    .resources
+                    .retain(|repository| owner_of(repository) == *owner);
+            }
+        }
+    }
+    Ok(current)
+}
+
+fn owner_of(repository: &str) -> String {
+    let owner = repository.split_once('/').map_or("", |(owner, _)| owner);
+    owner.to_ascii_lowercase()
+}
+
+fn owners(repositories: &[String]) -> BTreeSet<String> {
+    repositories.iter().map(|name| owner_of(name)).collect()
+}
+
 fn reconcile(
     conn: &Connection,
     source: Source<'_>,
@@ -207,6 +256,13 @@ fn reconcile(
 ) -> rusqlite::Result<(Result<(), BindingsKept>, bool)> {
     let plan = plan::derive(source, before, super::now_ms());
     let mut desired = BTreeMap::new();
+    let mut kept = Ok(());
+    let keep = |desired: &mut BTreeMap<String, String>, handle: Option<&String>| {
+        if let Some(handle) = handle {
+            let held = before.bindings.iter().filter(|(_, held)| *held == handle);
+            desired.extend(held.map(|(repo, _)| (repo.clone(), handle.clone())));
+        }
+    };
     for row in plan.agents {
         // Activating, aborting or releasing the move decides this bot's
         // bindings. Until then they stay as they are, and the view is read
@@ -215,10 +271,7 @@ fn reconcile(
             agent_move::bot_setup_gate(conn, &row.agent)?,
             Some(agent_move::BotMoveGate::Moving)
         ) {
-            if let Some(handle) = &row.handle {
-                let kept = before.bindings.iter().filter(|(_, held)| *held == handle);
-                desired.extend(kept.map(|(repo, _)| (repo.clone(), handle.clone())));
-            }
+            keep(&mut desired, row.handle.as_ref());
             continue;
         }
         let home = match row.held {
@@ -229,8 +282,19 @@ fn reconcile(
         // A repository this view hands to a bot elsewhere can still be bound
         // to a local bot. That binding goes, because the view no longer lists
         // it under the local bot. Any other conflict makes the view unusable.
+        // Repositories of several owners concern only the bot that has them.
+        let several_owners = match source {
+            Source::Grants(bindings) => row
+                .conflicts
+                .iter()
+                .any(|conflict| conflict.reason == plan::SEVERAL_OWNERS)
+                .then(|| bindings.iter().find(|binding| binding.agent == row.agent))
+                .flatten(),
+            _ => None,
+        };
         let refused = row.conflicts.iter().any(|conflict| {
-            matches!(home, Home::Here) || conflict.reason != plan::BOUND_TO_ANOTHER_HANDLE
+            !(several_owners.is_some() && conflict.reason == plan::SEVERAL_OWNERS)
+                && (matches!(home, Home::Here) || conflict.reason != plan::BOUND_TO_ANOTHER_HANDLE)
         });
         if refused || (row.held.is_some() && matches!(home, Home::Here)) {
             return Ok((
@@ -250,6 +314,14 @@ fn reconcile(
                     false,
                 ));
             }
+        }
+        if let Some(binding) = several_owners {
+            keep(&mut desired, row.handle.as_ref());
+            kept = Err(BindingsKept::SeveralOwners {
+                agent: row.agent,
+                owners: owners(&binding.resources).into_iter().collect(),
+            });
+            continue;
         }
         let Some(handle) = row.handle else { continue };
         desired.extend(
@@ -280,7 +352,7 @@ fn reconcile(
     for handle in &changed {
         rewrite_filters(conn, handle)?;
     }
-    Ok((Ok(()), !changed.is_empty()))
+    Ok((kept, !changed.is_empty()))
 }
 
 #[cfg(test)]

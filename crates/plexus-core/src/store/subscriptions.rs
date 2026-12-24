@@ -318,7 +318,7 @@ pub(super) fn validate_fixed_args(
     Ok(())
 }
 
-fn json_type_matches(value: &Value, declared_type: &Value) -> bool {
+pub(crate) fn json_type_matches(value: &Value, declared_type: &Value) -> bool {
     let actual_type = json_type_name(value);
     // JSON Schema counts any number with a zero fractional part, such as
     // `5.0`, as an integer; serde reads it as a float.
@@ -370,7 +370,7 @@ fn json_type_name(value: &Value) -> &'static str {
 /// failure since the last success, and it answered the question for the
 /// repository itself with 403 or 404. An outage or a broken connection gives no
 /// such answer.
-const UNREADABLE_REPOSITORY: &str = "(s.consecutive_vendor_failures > 0
+pub(super) const UNREADABLE_REPOSITORY: &str = "(s.consecutive_vendor_failures > 0
     AND s.outside_github_watch = 0 AND json_valid(s.fixed_args)
     AND EXISTS (SELECT 1 FROM connections c WHERE c.principal = s.principal
         AND c.connection_id = s.connection_id AND c.app_key IN ('github','github_actions'))
@@ -1231,13 +1231,23 @@ impl PlexusStore {
     /// cadence to invent when there is no work. Watches of a repository the key
     /// can't read are no such work either: their polls fail until the person
     /// chooses the repository for the key, which says nothing about the scheduler.
+    /// The same holds for a watch that failed so often that it is read only once
+    /// an hour, and for one that waits for its repository's number. Health names
+    /// each in a sentence of its own. Release watches are far slower than all
+    /// others, so their cadence only counts where nothing else is watched:
+    /// otherwise a stopped scheduler would be noticed much later.
     pub fn active_subscription_schedule(&self) -> Result<Option<(u64, u64)>, StoreError> {
         let (count, max_cadence_s): (i64, Option<i64>) = self.inner.with_read(|conn| {
             conn.query_row(
                 &format!(
-                    "SELECT COUNT(*), MAX(s.cadence_s)
+                    "SELECT COUNT(*), COALESCE(
+                            MAX(s.cadence_s) FILTER (WHERE s.action <> 'get_latest_release'),
+                            MAX(s.cadence_s))
                        FROM trigger_subscriptions s
-                      WHERE s.status = 'active' AND NOT {UNREADABLE_REPOSITORY}"
+                      WHERE s.status = 'active' AND NOT {UNREADABLE_REPOSITORY}
+                        AND NOT {} AND NOT {}",
+                    github_key_auto::FAILING_WATCH,
+                    github_key_auto::NUMBERLESS_WATCH
                 ),
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),

@@ -86,6 +86,12 @@ impl Reconciler {
                 }
                 Outcome::Conflict(reason) => {
                     self.log_once(slug, reason);
+                    if reason == OCCUPIED {
+                        let agent = candidate_agent(rows, slug);
+                        push_bounded(&mut health.notes, || {
+                            second_bot_note(state, rows, slug, agent.unwrap_or_default())
+                        });
+                    }
                     push_bounded(&mut health.conflicts, || ImportIssue {
                         slug: slug.to_owned(),
                         reason,
@@ -115,6 +121,53 @@ impl Reconciler {
                 "vault App refused for automatic import"
             );
         }
+    }
+}
+
+/// The Fonso, or another part of the bot's identity, belongs to a bot already.
+const OCCUPIED: &str = "handle_import_conflict";
+
+fn candidate_agent<'a>(rows: &'a [Value], slug: &str) -> Option<&'a str> {
+    rows.iter()
+        .find(|row| {
+            row["id"]
+                .as_str()
+                .and_then(|id| id.strip_prefix("github_app:"))
+                == Some(slug)
+        })
+        .and_then(|row| row["github_app"]["agent"].as_str())
+}
+
+/// A Fonso keeps the bot it has, also when that bot's App is gone.
+fn second_bot_note(state: &ModuleState, rows: &[Value], slug: &str, agent: &str) -> String {
+    let store = state.store();
+    let held = store
+        .github_handles_for_agent(agent)
+        .ok()
+        .and_then(|handles| handles.into_iter().next())
+        .and_then(|handle| {
+            store
+                .github_handle_and_bindings(&handle.app_handle_id)
+                .ok()?
+        })
+        .map(|(handle, _)| handle.credential_reference);
+    let Some(held) = held else {
+        return format!(
+            "the GitHub bot \"{slug}\" can't be used: this computer already has a bot with the \
+             same identity"
+        );
+    };
+    let name = held.strip_prefix("github_app:").unwrap_or(&held);
+    if rows.iter().any(|row| row["id"] == *held) {
+        format!(
+            "the GitHub bot \"{slug}\" can't be used: its Fonso ({agent}) already has the bot \
+             \"{name}\", and a Fonso can have one"
+        )
+    } else {
+        format!(
+            "the GitHub bot \"{slug}\" can't be used: its Fonso ({agent}) already has another \
+             bot, \"{name}\", whose GitHub App is gone, and this version can't replace a bot"
+        )
     }
 }
 
@@ -259,7 +312,7 @@ fn reconcile_app(
             "agent_moving" => not_local(Placement::Later),
             "agent_moved" => not_local(Placement::Elsewhere),
             "handle_identity_conflict" => Outcome::Conflict("handle_identity_conflict"),
-            "handle_import_conflict" => Outcome::Conflict("handle_import_conflict"),
+            OCCUPIED => Outcome::Conflict(OCCUPIED),
             _ => retry("import_store_failed"),
         },
     }

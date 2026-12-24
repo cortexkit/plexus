@@ -14,6 +14,7 @@ pub(super) struct SqliteStore {
     fleet_work_queued: Arc<AtomicBool>,
     pub(super) fleet_work: tokio::sync::Notify,
     pub(super) local_only_watches: AtomicUsize,
+    pub(super) contested_repositories: Mutex<Vec<String>>,
 }
 
 pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore, StoreError> {
@@ -24,6 +25,7 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
         fleet_work_queued: Default::default(),
         fleet_work: Default::default(),
         local_only_watches: Default::default(),
+        contested_repositories: Default::default(),
     })
 }
 

@@ -39,6 +39,7 @@ pub use searxng::SearxngRestBackend;
 pub use synthetic::SyntheticRestBackend;
 pub use tavily::{TavilyRestBackend, TAVILY_MAX_INCLUDE_DOMAINS, TAVILY_MAX_RESULTS};
 pub use tinyfish::{TinyFishRestBackend, TINYFISH_MAX_QUERY_CHARS};
+pub(crate) use zai::example_args as zai_example_args;
 pub use zai::ZaiMcpBackend;
 
 /// Longest excerpt returned per result, in characters.

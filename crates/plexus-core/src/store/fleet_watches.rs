@@ -69,6 +69,10 @@ pub(super) fn repair_local_watch_suspensions(store: &SqliteStore) -> Result<(), 
     Ok(())
 }
 
+/// How old an event may be that a computer sends again to a new hub, for the
+/// computers that hadn't fetched it from the old one.
+const RESENT_TO_A_NEW_HUB_MS: i64 = 7 * 86_400_000;
+
 pub struct WatchEdit {
     pub serial: i64,
     pub key: String,
@@ -313,6 +317,56 @@ impl PlexusStore {
         })
     }
 
+    /// Start over with `hub` when the revisions kept here came from another one.
+    /// Returns whether they did.
+    ///
+    /// Nothing is copied between hubs, so each computer gives a new one what it
+    /// has: its watches with their cursors, and the events that it observed
+    /// itself. What another computer has already put there stays. Until the hub
+    /// has a watch, nobody polls it.
+    pub fn enter_hub(&self, hub: &str, now: i64) -> Result<bool, StoreError> {
+        self.with_local_only_change(|conn| {
+            let known: Option<String> =
+                conn.query_row("SELECT hub_id FROM fleet_watch_sync", [], |row| row.get(0))?;
+            if known.as_deref() == Some(hub) {
+                return Ok((false, 0));
+            }
+            conn.execute("UPDATE fleet_watch_sync SET hub_id=?1", [hub])?;
+            // A store from before the hub was kept: these are its revisions.
+            if known.is_none() {
+                return Ok((false, 0));
+            }
+            // A change made here that the old hub didn't get yet goes out as it
+            // is, also when it ended a watch.
+            conn.execute(
+                "INSERT OR IGNORE INTO fleet_watch_edits(key,seed,seed_body)
+                 SELECT r.key,1,CASE WHEN s.body->>'kind'='subscription'
+                     THEN json_set(s.body,'$.cursor_state',r.body->'$.cursor_state',
+                         '$.last_success_at_ms',r.body->>'$.last_success_at_ms')
+                     ELSE r.body END
+                 FROM fleet_watch_records r LEFT JOIN fleet_watch_seen s ON s.key=r.key
+                 WHERE r.body->>'status' IS NOT 'retired' AND r.body->>'kind'<>'relay'
+                 ORDER BY CASE substr(r.key,1,1) WHEN 's' THEN 0 ELSE 1 END,r.key",
+                [],
+            )?;
+            conn.execute("DELETE FROM fleet_watch_seen", [])?;
+            conn.execute("DELETE FROM fleet_watch_cursors", [])?;
+            // A relay connection that is open now goes on: its next position is
+            // the first that the new hub gets.
+            conn.execute("UPDATE fleet_relay_legs SET revision='0'", [])?;
+            let cleared = conn.execute("DELETE FROM fleet_watch_local_only", [])?;
+            conn.execute("UPDATE fleet_watch_sync SET seed_checked=1", [])?;
+            conn.execute(
+                "UPDATE event_outbox SET hub_phase=0
+                 WHERE (hub_phase=1 OR (hub_phase=2 AND from_hub=0 AND hub_omitted_bodies=0
+                         AND digest_v1 IS NOT '' AND created_at_ms>=?1))
+                   AND EXISTS (SELECT 1 FROM trigger_events e WHERE e.event_id=event_outbox.event_id)",
+                [now.saturating_sub(RESENT_TO_A_NEW_HUB_MS)],
+            )?;
+            Ok((true, -isize::try_from(cleared).unwrap_or(isize::MAX)))
+        })
+    }
+
     /// Only the first watch holder can import an existing installation, and
     /// only into a new bucket. These writes still use expected revision zero.
     pub fn seed_fleet_watches(&self, empty: bool) -> Result<(), StoreError> {
@@ -509,6 +563,24 @@ impl PlexusStore {
                  AND NOT EXISTS (SELECT 1 FROM fleet_watch_local_only WHERE key='s.' || subscription_id
                     OR key='a.' || subscription_id || '.' || hex(flow_id) || '.' || number)", [],
             )?;
+            // A watch carried here from another hub, for something that is
+            // already watched here. This hub's own goes on.
+            conn.execute(
+                "UPDATE trigger_subscriptions AS t SET status='retired',generation=generation+1
+                 WHERE status<>'retired' AND outside_github_watch=0
+                 AND EXISTS (SELECT 1 FROM fleet_watch_edits e WHERE e.key='s.' || t.subscription_id AND e.seed=1)
+                 AND NOT EXISTS (SELECT 1 FROM fleet_watch_seen s WHERE s.key='s.' || t.subscription_id)
+                 AND EXISTS (SELECT 1 FROM fleet_watch_seen s WHERE s.body->>'kind'='subscription'
+                    AND s.body->>'status'<>'retired' AND s.body->>'outside'=0
+                    AND s.body->>'principal'=t.principal AND s.body->>'connection_id'=t.connection_id
+                    AND s.body->>'action'=t.action
+                    AND lower(s.body->>'$.fixed_args.owner')=lower(t.fixed_args->>'owner')
+                    AND lower(s.body->>'$.fixed_args.repo')=lower(t.fixed_args->>'repo'))", [],
+            )?;
+            conn.execute(
+                "DELETE FROM fleet_watch_edits WHERE seed=1 AND EXISTS (SELECT 1 FROM trigger_subscriptions t
+                    WHERE t.status='retired' AND fleet_watch_edits.key='s.' || t.subscription_id)", [],
+            )?;
             conn.execute(
                 "UPDATE trigger_subscriptions SET status='retired',generation=generation+1
                  WHERE status<>'retired' AND EXISTS (SELECT 1 FROM fleet_watch_subscription_records r
@@ -599,11 +671,11 @@ fn project(conn: &Connection, key: &str, body: &str) -> rusqlite::Result<()> {
                     subscription_id, principal, connection_id, action, cadence_s, cursor_kind,
                     cursor_state, fixed_args, schema_hash, status, suspended_reason, created_at_ms,
                     project_id, project_source, actor_source_json, deliver_to, outside_github_watch,
-                    last_success_at_ms, last_polled_at_ms)
+                    last_success_at_ms, last_polled_at_ms, made_for_key)
                  SELECT ?1,b->>'principal',b->>'connection_id',b->>'action',b->>'cadence_s',b->>'cursor_kind',
                     b->'cursor_state',b->'fixed_args',b->>'schema_hash',b->>'status',b->>'suspended_reason',b->>'created_at_ms',
                     b->>'project_id',b->>'project_source',b->>'actor_source_json',b->>'deliver_to',b->>'outside',
-                    b->>'last_success_at_ms',b->>'last_success_at_ms'
+                    b->>'last_success_at_ms',b->>'last_success_at_ms',COALESCE(b->>'made_for_key',0)
                  FROM r WHERE b->>'kind'='subscription' AND b->>'subscription_id'=?1
                  ON CONFLICT(subscription_id) DO UPDATE SET
                     connection_id=excluded.connection_id,action=excluded.action,cadence_s=excluded.cadence_s,
@@ -611,10 +683,18 @@ fn project(conn: &Connection, key: &str, body: &str) -> rusqlite::Result<()> {
                     schema_hash=excluded.schema_hash,status=excluded.status,suspended_reason=excluded.suspended_reason,
                     project_id=excluded.project_id,project_source=excluded.project_source,actor_source_json=excluded.actor_source_json,
                     deliver_to=excluded.deliver_to,outside_github_watch=excluded.outside_github_watch,
-                    last_success_at_ms=excluded.last_success_at_ms,last_polled_at_ms=excluded.last_polled_at_ms,
+                    last_success_at_ms=excluded.last_success_at_ms,
+                    -- A poll made here counts even if another computer's record
+                    -- won, so a watch is never asked faster than its cadence.
+                    last_polled_at_ms=COALESCE(
+                        max(trigger_subscriptions.last_polled_at_ms,excluded.last_polled_at_ms),
+                        trigger_subscriptions.last_polled_at_ms,excluded.last_polled_at_ms),
+                    -- An older program leaves this member out of what it writes.
+                    made_for_key=max(trigger_subscriptions.made_for_key,excluded.made_for_key),
                     generation=trigger_subscriptions.generation+1
                  WHERE trigger_subscriptions.principal=excluded.principal", (id, body),
             )?;
+            own_tools::pin_shared_watch(conn, id)?;
             let prefix = format!("a.{id}.");
             let mut query = conn.prepare(
                 "SELECT key,body FROM fleet_watch_seen WHERE substr(key,1,?2)=?1
@@ -762,3 +842,7 @@ pub(super) fn stage_relay_cursor(conn: &Connection, source: &str) -> rusqlite::R
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "fleet_watches_tests.rs"]
+mod tests;

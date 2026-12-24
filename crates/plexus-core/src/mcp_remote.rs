@@ -1221,6 +1221,14 @@ impl Transport for McpRemoteTransport {
                     .unwrap_or(false)
                 {
                     let error_text = tool_error_text(&result);
+                    if github_has_no_release(
+                        config.app_key.as_deref(),
+                        &request.action,
+                        &error_text,
+                    ) {
+                        return TransportResponse::vendor_error("mcp_tool_error")
+                            .with_error_signal(Some(crate::manifest::ErrorSignal::NoResults));
+                    }
                     match grep_app_tool_error_response(
                         config.app_key.as_deref().filter(|_| signal.is_none()),
                         &request.action,
@@ -2072,6 +2080,17 @@ fn grep_app_tool_error_response(
     } else {
         None
     }
+}
+
+/// GitHub answers the question for the latest release with 404 when a
+/// repository has none, and its MCP server passes that on as text:
+/// `failed to get latest release: GET <url>: 404 Not Found []`. It gives the
+/// same answer for a repository it doesn't show, so the caller has to know that
+/// it is shown.
+fn github_has_no_release(app_key: Option<&str>, action: &str, error_text: &str) -> bool {
+    app_key == Some("github")
+        && action == "get_latest_release"
+        && error_text.contains("/releases/latest: 404 ")
 }
 
 /// What grep.app's `searchGitHub` said when it answered a query with a tool

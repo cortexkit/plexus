@@ -189,7 +189,7 @@ fn null_policy_reads_as_none_and_unknown_method_reads_as_absent() {
             json!({"state":label,"version":null,"policy_sha256":null,"served":[],"unserved":[],
                 "apply":{"enabled":false,"applied_version":null,"plan":{"agents":[],"unchanged_agents":0}},
                 "imports":{"imported":[],"pending":[],"conflicts":[]},
-                "token_legs":{"broad":0,"narrowed":0,"without_action":{}}})
+                "token_legs":{"broad":0,"narrowed":0,"without_action":{}},"notes":[]})
         );
     };
     expect("none");

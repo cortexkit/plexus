@@ -52,6 +52,7 @@ use crate::storage::{CatalogAction, ConnectionRecord, PlexusStore, RelayOrigin};
 use crate::transport::Transport;
 use crate::usage::ChargeBasis;
 
+pub(crate) use backend::zai_example_args;
 pub use backend::{
     BraveRestBackend, DeepSeekRestBackend, ExaRestBackend, FirecrawlRestBackend, JinaRestBackend,
     KagiRestBackend, KimiRestBackend, OllamaRestBackend, ParallelRestBackend,

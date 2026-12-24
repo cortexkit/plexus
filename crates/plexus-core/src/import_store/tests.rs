@@ -1327,6 +1327,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "github_key_setups"
             | "github_key_connections"
             | "github_key_watches"
+            | "watched_repository_places"
             | "catalog_plugin_installs"
             | "catalog_plugin_pick_offers"
             | "catalog_plugin_retired_tool_names"

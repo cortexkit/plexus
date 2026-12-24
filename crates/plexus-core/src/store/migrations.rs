@@ -1929,6 +1929,10 @@ BEGIN
 END;
 ",
     },
+    Migration {
+        version: 103,
+        statements: include_str!("migrations/github_watching_state.sql"),
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

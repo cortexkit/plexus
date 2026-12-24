@@ -4644,10 +4644,11 @@ mod tests {
     }
 
     #[test]
-    fn repo_resolution_claims_are_shared_hourly_and_refresh_daily() {
+    fn repo_resolution_claims_are_shared_and_refresh_daily() {
         // Use literal clock advances, not the implementation's constants, to
-        // detect changes to the one-hour retry and one-day successful-refresh
-        // intervals, shared by all watches for the same repository name.
+        // detect changes to the retry intervals (a minute while no id is known,
+        // an hour once GitHub refused the repository) and to the one-day
+        // successful refresh, shared by all watches for the same name.
         let store = store();
         for id in ["a", "b", "c"] {
             subscription(&store, id, "probe");
@@ -4673,6 +4674,22 @@ mod tests {
         store
             .record_repo_id_resolution("owner/repo", None, now)
             .unwrap();
+        assert_eq!(
+            store
+                .reserve_repo_id_resolution("direct", "a", "owner/repo", now + 60_000 - 1)
+                .unwrap(),
+            RepoResolutionAdmission::NotDue
+        );
+        assert!(matches!(
+            store
+                .reserve_repo_id_resolution("direct", "a", "owner/repo", now + 60_000)
+                .unwrap(),
+            RepoResolutionAdmission::Reserved { .. }
+        ));
+        store
+            .record_repo_id_resolution("owner/repo", None, now)
+            .unwrap();
+        store.record_repo_refused("owner/repo", now).unwrap();
         assert_eq!(
             store
                 .reserve_repo_id_resolution("direct", "a", "owner/repo", now + 3_600_000 - 1)

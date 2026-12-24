@@ -1,0 +1,276 @@
+//! What a person should know about GitHub although the service works: a sentence
+//! each, shown beside the health status without changing it.
+//!
+//! None of these make the service degraded. The daemon doesn't let a degraded
+//! computer take the GitHub watching role, so one repository with a problem
+//! would end the watching of all the others.
+
+use plexus_core::storage::PlexusStore;
+use serde_json::{json, Value};
+
+/// How many names a sentence lists before it only counts.
+const NAMED: usize = 5;
+
+/// Read what the sentences are made from into the cached health metrics.
+pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
+    metrics["contestedRepositories"] = json!(store.contested_repositories());
+    let mut put = |name: &str, value: Result<Value, String>| match value {
+        Ok(value) => metrics[name] = value,
+        Err(error) => {
+            tracing::warn!(target: "health", field = %name, %error, "watching health read failed");
+        }
+    };
+    put(
+        "unreadableRepositories",
+        store
+            .unreadable_repositories()
+            .map(|repositories| json!(repositories))
+            .map_err(|error| error.to_string()),
+    );
+    put(
+        "failingWatches",
+        store
+            .failing_watches()
+            .map(|watches| {
+                watches
+                    .iter()
+                    .map(|(action, repository)| json!({"action": action, "repository": repository}))
+                    .collect()
+            })
+            .map_err(|error| error.to_string()),
+    );
+    put(
+        "repositoriesWithoutNumber",
+        store
+            .repositories_without_number()
+            .map(|repositories| json!(repositories))
+            .map_err(|error| error.to_string()),
+    );
+    put(
+        "heldTools",
+        store
+            .held_own_tools()
+            .map(|tools| {
+                tools
+                    .iter()
+                    .map(|tool| json!({"app": tool.app_key, "tool": tool.action}))
+                    .collect()
+            })
+            .map_err(|error| error.to_string()),
+    );
+}
+
+/// The sentences for what [`read`] found, and for the Fonsos' GitHub bots.
+pub(crate) fn notes(metrics: &Value) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(names) = names(&metrics["unreadableRepositories"]) {
+        notes.push(format!(
+            "the GitHub key can't read {names}, so nothing there is watched"
+        ));
+    }
+    if let Some(names) = names(&metrics["repositoriesWithoutNumber"]) {
+        notes.push(format!(
+            "new repositories can't be watched ({names}) because the \"GitHub Actions\" connection \
+             was removed; to get it back, remove the GitHub key under \"Sign-ins & keys\" and add \
+             it again"
+        ));
+    }
+    if let Some(names) = names(&metrics["contestedRepositories"]) {
+        notes.push(format!(
+            "more than one project has a folder of {names}, so no Fonso hears about it; keep the \
+             folder in one project"
+        ));
+    }
+    notes.extend(failing_watches(&metrics["failingWatches"]));
+    notes.extend(held_tools(&metrics["heldTools"]));
+    let bots = metrics["agentPolicy"]["notes"].as_array();
+    notes.extend(
+        bots.into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    );
+    notes
+}
+
+/// What a watch with this action reports.
+fn subject(action: &str) -> &'static str {
+    match action {
+        "list_issues" => "issues",
+        "list_pull_requests" => "pull requests",
+        "get_latest_release" => "releases",
+        "list_workflow_runs" => "builds",
+        _ => "something",
+    }
+}
+
+/// One sentence per kind of notice that is missing.
+fn failing_watches(watches: &Value) -> Vec<String> {
+    let mut failing = std::collections::BTreeMap::<&str, Vec<&Value>>::new();
+    for watch in watches.as_array().into_iter().flatten() {
+        if let Some(action) = watch["action"].as_str() {
+            failing
+                .entry(subject(action))
+                .or_default()
+                .push(&watch["repository"]);
+        }
+    }
+    failing
+        .into_iter()
+        .filter_map(|(what, repositories)| {
+            let names = names(&json!(repositories))?;
+            Some(format!(
+                "reading {what} of {names} at GitHub keeps failing, so there are no notices \
+                 about them; it is tried again every hour, and if it stays like this, the GitHub \
+                 key may lack a permission"
+            ))
+        })
+        .collect()
+}
+
+/// One sentence per service, naming what a person misses. The tool names stand
+/// at the end for whoever has to look into it.
+fn held_tools(tools: &Value) -> Vec<String> {
+    let mut held = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for tool in tools.as_array().into_iter().flatten() {
+        if let (Some(app), Some(tool)) = (tool["app"].as_str(), tool["tool"].as_str()) {
+            let tools = held.entry(app).or_default();
+            if !tools.contains(&tool) {
+                tools.push(tool);
+            }
+        }
+    }
+    held.into_iter()
+        .map(|(app, tools)| {
+            let missing = match app {
+                "github" => github_loss(&tools),
+                "grep_app" => "code search doesn't work".into(),
+                _ => "web search with it doesn't work".into(),
+            };
+            let service = match app {
+                "github" => "GitHub",
+                "grep_app" => "grep.app",
+                "zai" => "Z.AI",
+                other => other,
+            };
+            format!(
+                "{service} changed what it expects, so {missing} until Service Connections \
+                 is updated ({})",
+                tools.join(", ")
+            )
+        })
+        .collect()
+}
+
+fn github_loss(tools: &[&str]) -> String {
+    let mut lost: Vec<_> = ["list_issues", "list_pull_requests", "get_latest_release"]
+        .into_iter()
+        .filter(|tool| tools.contains(tool))
+        .map(subject)
+        .collect();
+    let Some(last) = lost.pop() else {
+        return "notices don't say who changed something".into();
+    };
+    let what = if lost.is_empty() {
+        last.to_owned()
+    } else {
+        format!("{} and {last}", lost.join(", "))
+    };
+    format!("there are no notices about {what}")
+}
+
+/// The names in a list, or `None` when it is empty or was never read.
+fn names(list: &Value) -> Option<String> {
+    let list = list.as_array().filter(|list| !list.is_empty())?;
+    let names = list
+        .iter()
+        .filter_map(Value::as_str)
+        .take(NAMED)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(match list.len().saturating_sub(NAMED) {
+        0 => names,
+        more => format!("{names} and {more} more"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sentence_names_five_repositories_and_counts_the_rest() {
+        assert!(notes(&json!({})).is_empty());
+        assert!(notes(&json!({"unreadableRepositories":[]})).is_empty());
+        assert_eq!(
+            notes(&json!({"unreadableRepositories":["a/1","a/2","a/3","a/4","a/5","a/6","a/7"]})),
+            ["the GitHub key can't read a/1, a/2, a/3, a/4, a/5 and 2 more, so nothing there is watched"]
+        );
+    }
+
+    #[test]
+    fn contested_repositories_and_the_bots_own_sentences_are_shown() {
+        assert_eq!(
+            notes(&json!({"contestedRepositories":["owner/repo"],
+                "agentPolicy":{"notes":["a sentence about a bot"]}})),
+            [
+                "more than one project has a folder of owner/repo, so no Fonso hears about it; \
+                 keep the folder in one project",
+                "a sentence about a bot",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_removed_connection_that_new_repositories_need_has_a_way_back() {
+        assert_eq!(
+            notes(&json!({"repositoriesWithoutNumber":["owner/new"]})),
+            [
+                "new repositories can't be watched (owner/new) because the \"GitHub Actions\" \
+              connection was removed; to get it back, remove the GitHub key under \"Sign-ins & \
+              keys\" and add it again"
+            ]
+        );
+    }
+
+    #[test]
+    fn failing_reads_are_named_by_what_is_missing() {
+        let watch =
+            |action: &str, repository: &str| json!({"action":action,"repository":repository});
+        assert_eq!(
+            notes(&json!({"failingWatches":[
+                watch("list_pull_requests", "a/1"), watch("list_pull_requests", "a/2"),
+            ]})),
+            ["reading pull requests of a/1, a/2 at GitHub keeps failing, so there are no notices \
+              about them; it is tried again every hour, and if it stays like this, the GitHub key \
+              may lack a permission"]
+        );
+    }
+
+    #[test]
+    fn a_held_tool_says_what_is_missing() {
+        let tool = |app: &str, tool: &str| json!({"app":app,"tool":tool});
+        assert_eq!(
+            notes(&json!({"heldTools":[
+                tool("github", "issue_read"),
+                tool("github", "list_issues"),
+                tool("github", "list_pull_requests"),
+                tool("grep_app", "searchGitHub"),
+            ]})),
+            [
+                "GitHub changed what it expects, so there are no notices about issues and pull \
+                 requests until Service Connections is updated (issue_read, list_issues, \
+                 list_pull_requests)",
+                "grep.app changed what it expects, so code search doesn't work until Service \
+                 Connections is updated (searchGitHub)",
+            ]
+        );
+        assert_eq!(
+            notes(&json!({"heldTools":[tool("github", "issue_read")]})),
+            [
+                "GitHub changed what it expects, so notices don't say who changed something until \
+              Service Connections is updated (issue_read)"
+            ]
+        );
+    }
+}

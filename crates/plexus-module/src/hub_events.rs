@@ -399,6 +399,25 @@ async fn run(path: &std::path::Path, state: &ModuleState) {
     }
 }
 
+/// Before anything is read from or sent to a hub: what this computer keeps about
+/// the shared watches and events belongs to one hub.
+pub(super) async fn enter_hub(db: &Arc<PlexusStore>, hub: &str) -> Result<(), &'static str> {
+    let store = db.clone();
+    let id = hub.to_owned();
+    let changed = tokio::task::spawn_blocking(move || store.enter_hub(&id, plexus_core::now_ms()))
+        .await
+        .map_err(|_| "enter_hub_join")?
+        .map_err(|_| "enter_hub")?;
+    if changed {
+        tracing::info!(
+            target: "bus",
+            hub_id = %hub,
+            "another hub; giving it this computer's GitHub watches and recent events"
+        );
+    }
+    Ok(())
+}
+
 async fn run_connection(
     hub: &HubClient,
     state: &ModuleState,
@@ -417,6 +436,11 @@ async fn run_connection(
     let Ok(js) = hub.jetstream() else {
         return "hub_connection_unavailable";
     };
+    if let Some(current) = hub.hub() {
+        if let Err(code) = enter_hub(store, current.id()).await {
+            return code;
+        }
+    }
     let messages = match subscribe(&js, &box_id, Duration::from_secs(30)).await {
         Ok(messages) => messages,
         Err(code) => return code,

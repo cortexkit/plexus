@@ -153,6 +153,30 @@ impl CodeSearchQuery {
     }
 }
 
+/// The requests a search can become: with every filter at its longest, and
+/// with none.
+pub(crate) fn example_vendor_args() -> Vec<Value> {
+    let text = "q".repeat(MAX_FILTER_CHARS);
+    let bare = CodeSearchQuery {
+        query: text.clone(),
+        regex: true,
+        match_case: false,
+        whole_words: false,
+        repo: None,
+        path: None,
+        language: None,
+        max_results: None,
+    };
+    let without_filters = bare.vendor_args();
+    let filtered = CodeSearchQuery {
+        repo: Some(text.clone()),
+        path: Some(text.clone()),
+        language: Some(vec![text; 10]),
+        ..bare
+    };
+    vec![without_filters, filtered.vendor_args()]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

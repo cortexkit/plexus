@@ -202,6 +202,7 @@ mod github_outside_watches_store;
 #[path = "store/subscriptions.rs"]
 mod subscriptions_store;
 use github_outside_watches_store::outside_watch_poll_on_conn;
+pub(crate) use subscriptions_store::json_type_matches;
 #[cfg(test)]
 use subscriptions_store::{validate_fixed_args, DUE_SUBSCRIPTIONS_SELECT};
 
@@ -310,6 +311,9 @@ pub mod web_search_auto;
 
 #[path = "store/built_in_connections.rs"]
 pub mod built_in_connections;
+
+#[path = "store/own_tools.rs"]
+pub mod own_tools;
 
 #[path = "store/github_key_auto.rs"]
 pub mod github_key_auto;

@@ -8,6 +8,7 @@ use serde_json::json;
 
 const ISSUES: &str = "conn-github";
 const PRS: &str = "conn-github-prs";
+const RELEASES: &str = "conn-github-releases";
 const COMMENTS: &str = "conn-github-comments";
 const CI: &str = crate::poller::GITHUB_ACTIONS_CONNECTION;
 
@@ -72,6 +73,11 @@ fn status(store: &PlexusStore, id: &str) -> Option<String> {
 struct Registry {
     remote: Option<(&'static str, &'static str)>,
     listed: bool,
+    /// The project has no folder on this computer.
+    folder_elsewhere: bool,
+    /// Its repositories that only another computer has a checkout of. An older
+    /// registry doesn't say.
+    shared: Option<&'static [&'static str]>,
 }
 
 impl RepositoryRegistry for Registry {
@@ -92,6 +98,13 @@ impl RepositoryRegistry for Registry {
                 "implicit":false,"refKind":"local","rootRecords":[{"root":"/test",
                 "identity":"unbound","approval":{"state":"unapproved"},
                 "remotes":remotes.into_iter().collect::<Vec<_>>()}]}]);
+            if self.folder_elsewhere {
+                projects[0]["roots"] = json!([]);
+                projects[0]["rootRecords"] = json!([]);
+            }
+            if let Some(shared) = self.shared {
+                projects[0]["sharedRepositories"] = json!(shared);
+            }
         }
         Some(
             serde_json::from_value(
@@ -106,6 +119,7 @@ fn owned(owner: &'static str, repo: &'static str) -> Registry {
     Registry {
         remote: Some((owner, repo)),
         listed: true,
+        ..Default::default()
     }
 }
 
@@ -171,8 +185,9 @@ fn an_owned_repository_is_watched_on_the_key_alone_once_schemas_are_pinned() {
     );
 
     pin(&store);
-    assert_eq!(pass(&store, &registry).created, 2);
+    assert_eq!(pass(&store, &registry).created, 3);
     let all = [
+        watch("get_latest_release", "repo", false),
         watch("list_issues", "repo", true),
         watch("list_pull_requests", "repo", true),
         watch("list_workflow_runs", "repo", false),
@@ -186,15 +201,23 @@ fn an_owned_repository_is_watched_on_the_key_alone_once_schemas_are_pinned() {
 #[test]
 fn only_what_the_remaining_connections_cover_is_watched() {
     let registry = owned("owner", "repo");
+    let release = watch("get_latest_release", "repo", false);
+    let issues = watch("list_issues", "repo", true);
     let ci = watch("list_workflow_runs", "repo", false);
     let prs = watch("list_pull_requests", "repo", true);
     for (removed, expected) in [
-        (ISSUES, vec![prs.clone(), ci.clone()]),
-        (CI, vec![watch("list_issues", "repo", true), prs.clone()]),
+        (ISSUES, vec![release.clone(), prs.clone(), ci.clone()]),
+        (CI, vec![release.clone(), issues.clone(), prs.clone()]),
+        (RELEASES, vec![issues, prs.clone(), ci.clone()]),
         // Only the reads that say who changed an issue are gone.
         (
             COMMENTS,
-            vec![watch("list_issues", "repo", false), prs, ci.clone()],
+            vec![
+                release.clone(),
+                watch("list_issues", "repo", false),
+                prs,
+                ci.clone(),
+            ],
         ),
     ] {
         let db = Scratch::database("github-key-partial");
@@ -211,7 +234,7 @@ fn only_what_the_remaining_connections_cover_is_watched() {
 
     let db = Scratch::database("github-key-ci-only");
     let store = set_up(&db);
-    for id in [ISSUES, PRS] {
+    for id in [ISSUES, PRS, RELEASES] {
         store.revoke_connection(OWNER, id).unwrap();
     }
     pass(&store, &registry);
@@ -256,6 +279,7 @@ fn a_watch_ends_when_the_folders_origin_changes_or_the_project_is_removed() {
             Registry {
                 remote: None,
                 listed: true,
+                ..Default::default()
             },
             "",
         ),
@@ -264,7 +288,7 @@ fn a_watch_ends_when_the_folders_origin_changes_or_the_project_is_removed() {
         let db = Scratch::database("github-key-origin");
         let store = set_up(&db);
         pass(&store, &owned("owner", "repo"));
-        assert_eq!(watches(&store).len(), 3);
+        assert_eq!(watches(&store).len(), 4);
         pass(&store, &after);
         let left = watches(&store);
         assert!(
@@ -273,11 +297,124 @@ fn a_watch_ends_when_the_folders_origin_changes_or_the_project_is_removed() {
                     && project.as_deref() == Some("project")),
             "{left:?}"
         );
-        assert_eq!(left.len(), if expected.is_empty() { 0 } else { 3 });
+        assert_eq!(left.len(), if expected.is_empty() { 0 } else { 4 });
         // The folder's repository can come back.
         pass(&store, &owned("owner", "repo"));
-        assert_eq!(watches(&store).len(), 3);
+        assert_eq!(watches(&store).len(), 4);
     }
+}
+
+/// With several computers, one watches GitHub for all of them, also for a
+/// project whose folder it doesn't have.
+#[test]
+fn a_repository_that_only_another_computer_has_is_watched_until_the_project_loses_it() {
+    let db = Scratch::database("github-key-elsewhere");
+    let store = set_up(&db);
+    let elsewhere = |shared| Registry {
+        listed: true,
+        folder_elsewhere: true,
+        shared,
+        ..Default::default()
+    };
+    let all = [
+        watch("get_latest_release", "repo", false),
+        watch("list_issues", "repo", true),
+        watch("list_pull_requests", "repo", true),
+        watch("list_workflow_runs", "repo", false),
+    ];
+    assert_eq!(pass(&store, &elsewhere(None)).created, 0);
+    assert_eq!(pass(&store, &elsewhere(Some(&["owner/repo"]))).created, 4);
+    assert_eq!(watches(&store), all);
+    // The project also gets a folder on this computer, with another repository.
+    // The watches of the first one stay.
+    pass(
+        &store,
+        &Registry {
+            shared: Some(&["owner/repo"]),
+            ..owned("owner", "here")
+        },
+    );
+    assert_eq!(watches(&store).len(), 8);
+    pass(&store, &elsewhere(Some(&["owner/repo"])));
+    assert_eq!(watches(&store), all);
+
+    // A registry that doesn't say which repositories others have ends nothing.
+    pass(&store, &elsewhere(None));
+    assert_eq!(watches(&store), all);
+
+    // The other computer is off, and this one waits for a new list of what it
+    // has, for example after the hub moved. For a while nobody reports it.
+    const DAY: i64 = 86_400_000;
+    let subscriptions = || store.list_subscriptions(OWNER, None, None).unwrap();
+    let before = subscriptions();
+    let start = now_ms();
+    let look = |days: i64, registry: &Registry| {
+        reconcile(&store, registry, start + days * DAY).unwrap();
+    };
+    let gone = elsewhere(Some(&[]));
+    look(0, &gone);
+    look(2, &gone);
+    assert_eq!(subscriptions(), before, "the same watches, where they were");
+    // The project itself can be missing from such a list as well.
+    look(2, &Registry::default());
+    assert_eq!(subscriptions(), before);
+    look(2, &elsewhere(Some(&["owner/repo"])));
+    // It was reported again, so the days count anew.
+    look(4, &gone);
+    look(6, &gone);
+    assert_eq!(subscriptions(), before);
+    look(7, &gone);
+    assert!(watches(&store).is_empty());
+    let places: i64 = store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM watched_repository_places WHERE repository='owner/repo'",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(places, 0);
+}
+
+/// Whichever computer watches GitHub ends what no project needs any more, also
+/// when another one made it that may be gone for good.
+#[test]
+fn a_watch_that_another_computer_made_ends_here_too() {
+    let maker_db = Scratch::database("github-key-maker");
+    let maker = set_up(&maker_db);
+    pass(&maker, &owned("owner", "repo"));
+    let records: Vec<(String, String)> = maker.sql_for_test(|conn| {
+        conn.prepare("SELECT key, body FROM fleet_watch_subscription_records ORDER BY key")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    });
+    assert_eq!(records.len(), 4);
+
+    let db = Scratch::database("github-key-made-elsewhere");
+    let store = set_up(&db);
+    let mut revision = 0;
+    let mut observe = |key: &str, body: &str| {
+        revision += 1;
+        store.observe_fleet_watch(key, revision, body).unwrap();
+    };
+    for (key, body) in &records {
+        observe(key, body);
+    }
+    // A program from before this member was shared writes a record without it,
+    // and a later one may add what this one doesn't know.
+    let (key, body) = &records[0];
+    let mut other: Value = serde_json::from_str(body).unwrap();
+    let mark = other.as_object_mut().unwrap().remove("made_for_key");
+    assert_eq!(mark, Some(json!(true)));
+    other["added_later"] = json!({"unknown": true});
+    observe(key, &other.to_string());
+    assert_eq!(watches(&store).len(), 4);
+
+    pass(&store, &owned("owner", "repo"));
+    assert_eq!(watches(&store).len(), 4, "nothing is made twice");
+    pass(&store, &owned("owner", "renamed"));
+    let left = watches(&store);
+    assert_eq!(left.len(), 4);
+    assert!(left.iter().all(|(_, repo, _, _)| repo == "renamed"));
 }
 
 /// A watch somebody asked for doesn't rest on the key, so it keeps the ordinary
@@ -303,6 +440,7 @@ fn a_watch_not_made_for_the_key_survives_a_lost_owner() {
         &Registry {
             remote: None,
             listed: true,
+            ..Default::default()
         },
     );
     let left = watches(&store);
@@ -416,7 +554,7 @@ fn a_replaced_key_is_tried_on_every_watch_at_once() {
     assert!(store.unreadable_repositories().unwrap().is_empty());
     assert_eq!(
         store.active_subscription_schedule().unwrap(),
-        Some((2, 300))
+        Some((3, 300))
     );
     store.record_repo_refused("Owner/Repo", now).unwrap();
     assert_eq!(store.unreadable_repositories().unwrap(), ["owner/repo"]);
@@ -430,11 +568,12 @@ fn a_replaced_key_is_tried_on_every_watch_at_once() {
 
     let applied = apply(&store, &key("inc", 2));
     assert!(applied.renewed);
-    assert_eq!(store.due_subscriptions(OWNER, now).unwrap().len(), 3);
+    assert_eq!(store.due_subscriptions(OWNER, now).unwrap().len(), 4);
     assert!(store.unreadable_repositories().unwrap().is_empty());
     assert_eq!(
         store.active_subscription_schedule().unwrap(),
-        Some((3, 300))
+        Some((4, 300)),
+        "a release watch is slow, but it doesn't slow the stall alarm down"
     );
 }
 
@@ -447,8 +586,73 @@ fn a_removal_is_journaled_with_the_removal() {
     store.revoke_connection(OWNER, PRS).unwrap();
     let journal =
         std::fs::read_to_string(db.path().with_file_name(crate::label_journal::NAME)).unwrap();
-    assert!(journal.contains("lg_github-key:conn-github-prs"));
-    assert!(!journal.contains("lg_github-key:conn-github-comments"));
+    assert!(journal.contains("lg_github-key:inc:conn-github-prs"));
+    assert!(!journal.contains("conn-github-comments"));
+}
+
+/// An outage, or a key without the permission for pull requests, stops a watch
+/// although the repository itself can be read. That gets another look too.
+#[test]
+fn a_watch_that_failed_too_often_is_named_and_looked_at_every_hour() {
+    const HOUR: i64 = 3_600_000;
+    let db = Scratch::database("github-key-failed-reads");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    let now = now_ms();
+    store
+        .record_repo_id_resolution("owner/repo", Some(7), now)
+        .unwrap();
+    let prs = store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .into_iter()
+        .find(|watch| watch.action == "list_pull_requests")
+        .unwrap()
+        .subscription_id;
+    let fail = |at: i64| {
+        store.record_poll_attempt(OWNER, &prs, at).unwrap();
+        store.record_vendor_failure(OWNER, &prs).unwrap();
+    };
+    let named = || store.failing_watches().unwrap();
+    for _ in 0..3 {
+        fail(now);
+        assert!(named().is_empty());
+    }
+    let expected = [("list_pull_requests".to_owned(), "owner/repo".to_owned())];
+    fail(now);
+    assert_eq!(named(), expected);
+    fail(now);
+    store
+        .suspend(OWNER, &prs, CIRCUIT_BREAKER_SUSPENSION_REASON)
+        .unwrap();
+    assert_eq!(named(), expected);
+    // The others go on, and only they say whether the scheduler works.
+    assert_eq!(
+        store.active_subscription_schedule().unwrap(),
+        Some((3, 300))
+    );
+
+    let watch = || store.subscription(OWNER, &prs).unwrap().unwrap();
+    store.retry_stopped_watches(now + HOUR - 1).unwrap();
+    assert_eq!(watch().status, "suspended");
+    store.retry_stopped_watches(now + HOUR).unwrap();
+    let again = watch();
+    assert_eq!(again.status, "active");
+    assert_eq!(again.last_polled_at_ms, None, "due at once");
+    assert_eq!(again.consecutive_vendor_failures, 4, "for a single read");
+    assert_eq!(named(), expected, "until it works");
+    assert_eq!(
+        store.active_subscription_schedule().unwrap(),
+        Some((3, 300))
+    );
+
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE trigger_subscriptions SET consecutive_vendor_failures=0",
+            [],
+        )
+    });
+    assert!(named().is_empty());
 }
 
 /// One more look is for the key's own watches that GitHub's refusals stopped,
@@ -474,6 +678,7 @@ fn only_the_keys_refused_watches_get_another_try_and_only_after_an_hour() {
         ("list_issues", CIRCUIT_BREAKER_SUSPENSION_REASON),
         ("list_pull_requests", "operator_paused"),
         ("list_workflow_runs", CIRCUIT_BREAKER_SUSPENSION_REASON),
+        ("get_latest_release", CIRCUIT_BREAKER_SUSPENSION_REASON),
     ] {
         store.suspend(OWNER, id(action), reason).unwrap();
     }
@@ -501,17 +706,15 @@ fn only_the_keys_refused_watches_get_another_try_and_only_after_an_hour() {
             .map(|watch| (watch.subscription_id, watch.consecutive_vendor_failures))
             .collect::<Vec<_>>()
     };
-    store.retry_refused_repositories(now + HOUR - 1).unwrap();
+    store.retry_stopped_watches(now + HOUR - 1).unwrap();
     assert_eq!(active(), []);
-    store.retry_refused_repositories(now + HOUR).unwrap();
+    store.retry_stopped_watches(now + HOUR).unwrap();
     assert_eq!(active(), [(id("list_issues").clone(), 4)]);
     // Without an answer, the next look is still an hour away.
     store
         .suspend(OWNER, id("list_issues"), CIRCUIT_BREAKER_SUSPENSION_REASON)
         .unwrap();
-    store
-        .retry_refused_repositories(now + 2 * HOUR - 1)
-        .unwrap();
+    store.retry_stopped_watches(now + 2 * HOUR - 1).unwrap();
     assert_eq!(active(), []);
 
     // A webhook that names the repository says nothing about the key.
@@ -528,7 +731,232 @@ fn only_the_keys_refused_watches_get_another_try_and_only_after_an_hour() {
     let mut expected = vec![
         (id("list_issues").clone(), 0),
         (id("list_workflow_runs").clone(), 0),
+        (id("get_latest_release").clone(), 0),
     ];
     expected.sort();
     assert_eq!(resumed, expected);
+}
+
+/// Releases are watched like issues, only more slowly, and also for a bot's
+/// repository. A watch that is there already gets no second one.
+#[test]
+fn a_release_watch_is_slow_and_made_once() {
+    let db = Scratch::database("github-key-release");
+    let store = set_up(&db);
+    let by_hand = store
+        .subscribe_with_cursor_state(
+            OWNER,
+            RELEASES,
+            "get_latest_release",
+            300,
+            &json!({}),
+            &json!({"owner":"Owner","repo":"By-Hand"}),
+        )
+        .unwrap()
+        .unwrap();
+    pass(&store, &owned("owner", "by-hand"));
+    let releases = || {
+        let mut all = store.list_subscriptions(OWNER, None, None).unwrap();
+        all.retain(|watch| watch.action == "get_latest_release" && watch.status == "active");
+        all
+    };
+    assert_eq!(releases().len(), 1);
+    assert_eq!(releases()[0].subscription_id, by_hand.subscription_id);
+
+    pass(&store, &owned("owner", "repo"));
+    let made = releases()
+        .into_iter()
+        .find(|watch| watch.fixed_args["repo"] == "repo")
+        .unwrap();
+    assert_eq!(made.cadence_s, 1800);
+    assert_eq!(made.cursor_kind, "scalar_diff");
+    assert_eq!(made.project_id.as_deref(), Some("project"));
+
+    // The name passed to another repository: a new watch replaces the old one.
+    store
+        .suspend(OWNER, &made.subscription_id, "repository_identity_changed")
+        .unwrap();
+    pass(&store, &owned("owner", "repo"));
+    let old = store
+        .subscription(OWNER, &made.subscription_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(old.status, "retired");
+    assert_eq!(releases().len(), 2);
+}
+
+/// Only the "GitHub Actions" connection can read the number that every
+/// announced event carries.
+#[test]
+fn a_new_repository_is_named_when_its_number_cant_be_read() {
+    let db = Scratch::database("github-key-no-number");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    assert!(store.repositories_without_number().unwrap().is_empty());
+    store.revoke_connection(OWNER, CI).unwrap();
+    assert_eq!(store.repositories_without_number().unwrap(), ["owner/repo"]);
+    store.end_github_key_watches(true).unwrap();
+    assert_eq!(
+        store.active_subscription_schedule().unwrap(),
+        None,
+        "nothing the scheduler could do"
+    );
+    // One whose number was read before goes on.
+    store
+        .record_repo_id_resolution("owner/repo", Some(7), now_ms())
+        .unwrap();
+    assert!(store.repositories_without_number().unwrap().is_empty());
+    assert_eq!(
+        store.active_subscription_schedule().unwrap(),
+        Some((3, 300))
+    );
+}
+
+/// The person took the permissions away before the connection. A key that is
+/// stored anew brings both back, and leaves alone what they had narrowed on a
+/// connection that stayed.
+#[test]
+fn a_key_stored_anew_sets_up_what_is_missing() {
+    let db = Scratch::database("github-key-anew");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    let grants = || {
+        let mut found: Vec<_> = store
+            .list_all_grants(OWNER)
+            .unwrap()
+            .into_iter()
+            .filter(|grant| grant.revoked_at_ms.is_none())
+            .map(|grant| {
+                (
+                    grant.connection_id,
+                    grant.authority_kind,
+                    grant.action_selectors,
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    };
+    let before = grants();
+    let revoke = |connection: &str, kind: &str| {
+        for grant in store.list_all_grants(OWNER).unwrap() {
+            if grant.connection_id == connection && grant.authority_kind == kind {
+                store.revoke_grant(OWNER, &grant.grant_id).unwrap();
+            }
+        }
+    };
+    revoke(PRS, "poll");
+    store.revoke_connection(OWNER, PRS).unwrap();
+    revoke(ISSUES, "invoke");
+    let removed = store
+        .list_subscriptions(OWNER, Some(PRS), None)
+        .unwrap()
+        .pop()
+        .unwrap();
+
+    apply(&store, &key("inc", 2));
+    assert_eq!(status(&store, PRS).as_deref(), Some("revoked"));
+
+    // This computer was off while the key was removed and stored again.
+    let applied = apply(&store, &key("second", 1));
+    assert!(applied.usable.contains(&PRS.to_owned()));
+    assert_eq!(status(&store, PRS).as_deref(), Some("active"));
+    let expected: Vec<_> = before
+        .into_iter()
+        .filter(|(connection, kind, _)| (&**connection, &**kind) != (ISSUES, "invoke"))
+        .collect();
+    assert_eq!(grants(), expected);
+    // What happened in between isn't news.
+    let old = store
+        .subscription(OWNER, &removed.subscription_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(old.status, "retired");
+    pass(&store, &owned("owner", "repo"));
+    let anew = store.list_subscriptions(OWNER, Some(PRS), None).unwrap();
+    let anew = anew.iter().find(|watch| watch.status == "active").unwrap();
+    assert_ne!(anew.subscription_id, removed.subscription_id);
+    assert!(anew.cursor_state["watermark_ms"].as_i64().unwrap() >= removed.created_at_ms);
+
+    // The new key has a removal of its own.
+    store.revoke_connection(OWNER, PRS).unwrap();
+    apply(&store, &key("second", 2));
+    assert_eq!(status(&store, PRS).as_deref(), Some("revoked"));
+}
+
+/// One project whose folder is listed, as `root` describes it.
+struct Folder {
+    root: Value,
+}
+
+impl RepositoryRegistry for Folder {
+    fn resolve_remote(&self, _: &str, _: &str) -> RemoteResolution {
+        RemoteResolution::None
+    }
+    fn enumerate(&self) -> Option<EnumerateReply> {
+        let mut root = json!({"root":"/test","identity":"bound","remotes":[],
+            "approval":{"state":"unapproved"}});
+        for (name, value) in self.root.as_object().unwrap() {
+            root[name] = value.clone();
+        }
+        let reply = json!({"projects":[{"projectId":"project","name":"test","roots":["/test"],
+            "implicit":false,"refKind":"local","rootRecords":[root]}],
+            "workspaces":[],"generation":0,"incarnation":"t"});
+        Some(serde_json::from_value(reply).unwrap())
+    }
+}
+
+/// The folder is on a disk that is off when the hourly pass runs. Agents and
+/// Projects finds no repository in it, but still lists it.
+#[test]
+fn a_folder_that_cant_be_read_ends_and_relabels_nothing() {
+    let db = Scratch::database("github-key-disk-off");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    let watches = || store.list_subscriptions(OWNER, None, None).unwrap();
+    let before = watches();
+    for root in [
+        json!({"identity":"unverifiable"}),
+        json!({"remotesError":"timeout"}),
+    ] {
+        reconcile(&store, &Folder { root: root.clone() }, now_ms()).unwrap();
+        assert_eq!(watches(), before, "{root}");
+    }
+    // A folder that was read and has no such `origin` ends them.
+    let read = Folder { root: json!({}) };
+    reconcile(&store, &read, now_ms()).unwrap();
+    assert!(watches().iter().all(|watch| watch.status == "retired"));
+}
+
+/// Neither of two projects with a folder of the same repository gets its
+/// notices. The person has to hear about that.
+#[test]
+fn a_repository_of_two_projects_is_named() {
+    struct Both;
+    impl RepositoryRegistry for Both {
+        fn resolve_remote(&self, _: &str, _: &str) -> RemoteResolution {
+            RemoteResolution::Ambiguous
+        }
+        fn enumerate(&self) -> Option<EnumerateReply> {
+            let project = |id: &str| {
+                json!({"projectId":id,"name":id,"roots":[format!("/{id}")],"implicit":false,
+                    "refKind":"local","rootRecords":[{"root":format!("/{id}"),"identity":"bound",
+                    "approval":{"state":"unapproved"},
+                    "remotes":[{"name":"origin","owner":"Owner","repo":"repo","owned":true}]}]})
+            };
+            let reply = json!({"projects":[project("one"),project("two")],"workspaces":[],
+                "generation":0,"incarnation":"t"});
+            Some(serde_json::from_value(reply).unwrap())
+        }
+    }
+    let db = Scratch::database("github-key-contested");
+    let store = set_up(&db);
+    let resume = crate::repository_ownership::OwnershipResume::default();
+    let run = |registry: &dyn RepositoryRegistry| {
+        crate::repository_ownership::run_and_report(&store, registry, now_ms(), &resume);
+        store.contested_repositories()
+    };
+    assert_eq!(run(&Both), ["owner/repo"]);
+    assert!(watches(&store).is_empty());
+    assert!(run(&owned("owner", "repo")).is_empty());
 }

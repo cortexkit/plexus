@@ -709,20 +709,14 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
                 for (key, value) in cached {
                     metrics[key] = value.clone();
                 }
-                if let Some(note) = cached
-                    .get("unreadableRepositories")
-                    .and_then(unreadable_repositories_note)
-                {
-                    // The rest of the service works, and only the person can
-                    // choose more repositories for the key, so this names them
-                    // without calling the service degraded.
-                    match detail {
-                        Some(detail) => {
-                            detail.push_str("; ");
-                            detail.push_str(&note);
-                        }
-                        None => *detail = Some(note),
+            }
+            for note in crate::watching_health::notes(metrics) {
+                match detail {
+                    Some(detail) => {
+                        detail.push_str("; ");
+                        detail.push_str(&note);
                     }
+                    None => *detail = Some(note),
                 }
             }
             metrics["lastPublishError"] = json!(state.health.last_publish_error());
@@ -746,34 +740,9 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
     report
 }
 
-/// Name the repositories GitHub doesn't show to the stored key, at most five of
-/// them.
-fn unreadable_repositories_note(repositories: &Value) -> Option<String> {
-    const NAMED: usize = 5;
-    let repositories = repositories.as_array().filter(|list| !list.is_empty())?;
-    let names = repositories
-        .iter()
-        .filter_map(Value::as_str)
-        .take(NAMED)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let more = match repositories.len().saturating_sub(NAMED) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
-    Some(format!(
-        "the GitHub key can't read {names}{more}, so nothing there is watched"
-    ))
-}
-
 pub(super) fn refresh_store_health(state: &ModuleState, principals: &[String]) {
     let mut metrics = json!({});
-    match state.store().unreadable_repositories() {
-        Ok(repositories) => metrics["unreadableRepositories"] = json!(repositories),
-        Err(error) => {
-            tracing::warn!(target: "health", %error, "unreadable repository read failed")
-        }
-    }
+    crate::watching_health::read(state.store(), &mut metrics);
     {
         let mut cached = state
             .health

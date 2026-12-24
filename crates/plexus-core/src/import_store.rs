@@ -113,6 +113,8 @@ const TABLES: &[&str] = &[
     "github_key_setups",
     "github_key_connections",
     "github_key_watches",
+    // Which computer had a watched repository, and since when it is missing.
+    "watched_repository_places",
     // The answer cursor from when plexus read card answers from prefrontal.
     // Nothing reads or advances it now (Cingulate answers each held call
     // directly), but the table stays because migrations are additive, so an
@@ -489,7 +491,8 @@ fn copy_store(
         let placeholders = vec!["?"; insert_columns.len()].join(",");
         let on_conflict = if table == "fleet_watch_sync" {
             // The destination migration has already inserted its singleton.
-            " ON CONFLICT(id) DO UPDATE SET seed_checked=excluded.seed_checked"
+            " ON CONFLICT(id) DO UPDATE SET seed_checked=excluded.seed_checked,
+                 hub_id=excluded.hub_id"
         } else {
             ""
         };

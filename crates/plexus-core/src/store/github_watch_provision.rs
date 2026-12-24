@@ -531,44 +531,52 @@ pub(super) fn create(
         &spec.app_key,
         catalog_store::SeedMode::AddMissing,
     )?;
-    let audit = |operation, risk| {
-        let mut audit =
-            AuditRecord::ceremony(OWNER, Some(&spec.app_key), Some(id), operation, risk, None);
-        attribute(&mut audit);
-        audit
-    };
-    append_audit_on_conn(
-        conn,
-        &audit("github_watch_provision", &spec.ceiling_risk),
+    let mut audit = AuditRecord::ceremony(
+        OWNER,
+        Some(&spec.app_key),
+        Some(id),
+        "github_watch_provision",
+        &spec.ceiling_risk,
         None,
-        None,
-        None,
-        None,
-    )?;
+    );
+    attribute(&mut audit);
+    append_audit_on_conn(conn, &audit, None, None, None, None)?;
     for grant in &spec.grants {
-        // A literal wildcard in a stored grant is different from the grant
-        // ceremony's wildcard shorthand, which expands against the ceiling.
-        grants_store::insert_grant_on_conn(
-            conn,
-            &GrantInput {
-                grant_id: new_id("grant"),
-                principal: OWNER.into(),
-                connection_id: id.clone(),
-                grantee_principal: grant.grantee.clone(),
-                authority_kind: grant.authority_kind.clone(),
-                risk_ceiling: grant.risk_ceiling.clone(),
-                action_selectors: grant.action_selectors.clone(),
-                expires_at: grant.expires_at_ms,
-            },
-        )?;
-        append_audit_on_conn(
-            conn,
-            &audit("grant", &grant.risk_ceiling),
-            None,
-            None,
-            None,
-            None,
-        )?;
+        install_grant(conn, spec, grant, attribute)?;
     }
     Ok(())
+}
+
+/// Give one permission of the plan to its connection.
+pub(super) fn install_grant(
+    conn: &Connection,
+    spec: &WatchConnection,
+    grant: &WatchGrant,
+    attribute: fn(&mut AuditRecord),
+) -> rusqlite::Result<()> {
+    // A literal wildcard in a stored grant is different from the grant
+    // ceremony's wildcard shorthand, which expands against the ceiling.
+    grants_store::insert_grant_on_conn(
+        conn,
+        &GrantInput {
+            grant_id: new_id("grant"),
+            principal: OWNER.into(),
+            connection_id: spec.connection_id.clone(),
+            grantee_principal: grant.grantee.clone(),
+            authority_kind: grant.authority_kind.clone(),
+            risk_ceiling: grant.risk_ceiling.clone(),
+            action_selectors: grant.action_selectors.clone(),
+            expires_at: grant.expires_at_ms,
+        },
+    )?;
+    let mut audit = AuditRecord::ceremony(
+        OWNER,
+        Some(&spec.app_key),
+        Some(&spec.connection_id),
+        "grant",
+        &grant.risk_ceiling,
+        None,
+    );
+    attribute(&mut audit);
+    append_audit_on_conn(conn, &audit, None, None, None, None)
 }
