@@ -125,9 +125,18 @@ pub struct InvokeAuditRows {
 }
 
 /// One page of invoke decisions, newest first. Parameters: ?1 owner, ?2
-/// connection filter, ?3 Fonso filter, ?4 page cursor, ?5 catalog principal,
-/// ?6 row count, then one per entry of `INVOKE_GATES`.
-fn invoke_audit_sql() -> String {
+/// connection filter, ?3 Fonso filter, ?4 exclusive upper `journal_id`, ?5
+/// catalog principal, ?6 row count, then one per entry of `INVOKE_GATES`.
+///
+/// A connection filter is an equality of its own rather than `?2 IS NULL OR`,
+/// so that each form walks its own index backwards and stops at the page's
+/// last row (`idx_audit_decisions`, `idx_audit_connection_decisions`).
+fn invoke_audit_sql(one_connection: bool) -> String {
+    let connection = if one_connection {
+        "d.connection_id=?2"
+    } else {
+        "?2 IS NULL"
+    };
     let gates = (7..7 + INVOKE_GATES.len())
         .map(|index| format!("?{index}"))
         .collect::<Vec<_>>()
@@ -166,9 +175,9 @@ fn invoke_audit_sql() -> String {
          LEFT JOIN connections c ON c.principal=d.principal AND c.connection_id=d.connection_id
          LEFT JOIN app_manifests m ON m.principal=?5 AND m.key=c.app_key
          LEFT JOIN catalog_actions a ON a.principal=d.principal AND a.connection_id=d.connection_id AND a.name=d.action
-         WHERE d.principal=?1 AND (?2 IS NULL OR d.connection_id=?2)
+         WHERE d.principal=?1 AND {connection}
            AND (?3 IS NULL OR (d.agent_id=?3 AND d.peer_fingerprint IS NULL AND d.pairing_id IS NULL))
-           AND (?4 IS NULL OR d.journal_id < ?4) AND d.outcome IS NULL
+           AND d.journal_id < ?4 AND d.outcome IS NULL
            AND d.gate IN ({gates})
          ORDER BY d.journal_id DESC LIMIT ?6"
     )
@@ -182,13 +191,14 @@ impl PlexusStore {
     ) -> Result<InvokeAuditRows, StoreError> {
         let limit = filter.limit.unwrap_or(50).clamp(1, 100);
         let mut candidates: Vec<_> = self.inner.with_read(|conn| {
-            let mut query = conn.prepare(&invoke_audit_sql())?;
+            let mut query = conn.prepare(&invoke_audit_sql(filter.connection_id.is_some()))?;
+            let before = filter.cursor.unwrap_or(i64::MAX);
             let count = (limit + 1) as i64;
             let params: [&dyn rusqlite::ToSql; 6] = [
                 &principal,
                 &filter.connection_id,
                 &filter.agent_id,
-                &filter.cursor,
+                &before,
                 &CATALOG_PRINCIPAL,
                 &count,
             ];

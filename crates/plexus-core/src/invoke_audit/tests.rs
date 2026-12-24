@@ -327,42 +327,66 @@ fn limits_count_and_serialized_bytes_without_skipping_rows() {
 #[test]
 fn dispatch_outcome_lookup_seeks_by_owner_and_time() {
     let (_scratch, _store, db) = fixture();
-    let plan = db
-        .prepare(&format!("EXPLAIN QUERY PLAN {}", invoke_audit_sql()))
-        .unwrap()
-        .query_map(
-            rusqlite::params_from_iter(
-                [
-                    Value::from("owner"),
-                    Value::from("mail"),
-                    Value::Null,
-                    Value::Null,
-                    Value::from("system"),
-                    Value::from(51),
-                ]
-                .into_iter()
-                .chain(INVOKE_GATES.iter().map(|gate| Value::from(*gate)))
-                .map(|value| match value {
-                    Value::String(text) => rusqlite::types::Value::Text(text),
-                    Value::Number(n) => rusqlite::types::Value::Integer(n.as_i64().unwrap()),
-                    _ => rusqlite::types::Value::Null,
-                }),
-            ),
-            |row| row.get::<_, String>(3),
-        )
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
-    assert!(
-        plan.iter().any(|line| line.contains(
-            "SEARCH sent USING INDEX idx_audit_principal_ts (principal=? AND ts>? AND ts<?)"
-        )),
-        "{plan:?}"
-    );
-    assert!(
-        !plan.iter().any(|line| line.starts_with("SCAN sent")),
-        "{plan:?}"
-    );
+    for connection in [None, Some("mail")] {
+        let plan = page_plan(&db, connection);
+        assert!(
+            plan.iter().any(|line| line.contains(
+                "SEARCH sent USING INDEX idx_audit_principal_ts (principal=? AND ts>? AND ts<?)"
+            )),
+            "{plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|line| line.starts_with("SCAN sent")),
+            "{plan:?}"
+        );
+    }
+}
+
+/// A page must stop after its own rows. Sorting first means reading every
+/// decision of the owner for fifty of them.
+#[test]
+fn a_page_walks_an_index_and_sorts_nothing_first() {
+    let (_scratch, _store, db) = fixture();
+    for (connection, index) in [
+        (
+            None,
+            "SEARCH d USING INDEX idx_audit_decisions (principal=? AND journal_id<?)",
+        ),
+        (
+            Some("mail"),
+            "SEARCH d USING INDEX idx_audit_connection_decisions (principal=? AND connection_id=? AND journal_id<?)",
+        ),
+    ] {
+        let plan = page_plan(&db, connection);
+        assert!(plan.iter().any(|line| line == index), "{plan:?}");
+        // The two outcome lookups read a few rows of one time span and sort
+        // those. A third sort would be the page's own.
+        let sorts = plan.iter().filter(|line| line.contains("ORDER BY"));
+        assert_eq!(sorts.count(), 2, "the page itself must not sort: {plan:?}");
+    }
+}
+
+fn page_plan(db: &Connection, connection: Option<&str>) -> Vec<String> {
+    let text = |value: &str| rusqlite::types::Value::Text(value.into());
+    let parameters = [
+        text("owner"),
+        connection.map_or(rusqlite::types::Value::Null, text),
+        rusqlite::types::Value::Null,
+        rusqlite::types::Value::Integer(i64::MAX),
+        text("system"),
+        rusqlite::types::Value::Integer(51),
+    ]
+    .into_iter()
+    .chain(INVOKE_GATES.iter().map(|gate| text(gate)));
+    db.prepare(&format!(
+        "EXPLAIN QUERY PLAN {}",
+        invoke_audit_sql(connection.is_some())
+    ))
+    .unwrap()
+    .query_map(rusqlite::params_from_iter(parameters), |row| row.get(3))
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
 }
 
 #[test]

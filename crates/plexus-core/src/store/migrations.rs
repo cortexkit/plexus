@@ -1944,6 +1944,18 @@ BEGIN
     WHERE principal = OLD.principal AND grantee_principal = OLD.grantee_principal
       AND grant_id GLOB 'default-search:*';
 END;
+
+-- The rows a history page shows, newest last: all of one owner's, and those of
+-- one connection. Without these a page reads and sorts every row of the owner.
+CREATE INDEX idx_audit_decisions ON audit_journal(principal, journal_id)
+    WHERE outcome IS NULL AND gate IS NOT NULL;
+CREATE INDEX idx_audit_connection_decisions
+    ON audit_journal(principal, connection_id, journal_id)
+    WHERE outcome IS NULL AND gate IS NOT NULL;
+-- The events of one connection that no consumer has acknowledged yet.
+CREATE INDEX idx_trigger_events_unacked
+    ON trigger_events(principal, connection_id, created_at_ms, event_id)
+    WHERE acked_at_ms IS NULL;
 ",
     },
 ];
