@@ -750,23 +750,29 @@ async fn a_change_lost_on_its_way_ends_the_mirror() {
     assert_eq!(known(), 1);
 
     // Complete deliveries never end it, however often they are checked.
-    let mut applied = 0;
-    let quiet = tokio::time::timeout(CHECK * 10, async {
-        let follow = mirrored.follow(&reader.store, CHECK, || applied += 1);
-        tokio::join!(follow, watch("repo-2"))
-    })
-    .await;
-    assert!(quiet.is_err(), "{quiet:?}");
-    assert!(applied > 0);
+    let applied = std::cell::Cell::new(0);
+    let quiet = async {
+        watch("repo-2").await;
+        while applied.get() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(CHECK * 5).await;
+    };
+    tokio::select! {
+        end = mirrored.follow(&reader.store, CHECK, || applied.set(applied.get() + 1)) => {
+            panic!("the mirror ended: {end}")
+        }
+        quiet = tokio::time::timeout(LIMIT, quiet) => quiet.expect("the change is applied"),
+    }
 
     // The last change gets lost, so only the hub's count can show it.
     watch("repo-3").await;
-    let mut lost = 0;
-    while let Ok(message) = tokio::time::timeout(CHECK * 5, mirrored.messages.next()).await {
+    let mut wait = LIMIT;
+    while let Ok(message) = tokio::time::timeout(wait, mirrored.messages.next()).await {
         message.unwrap().unwrap();
-        lost += 1;
+        wait = CHECK * 5;
     }
-    assert!(lost > 0);
+    assert_ne!(wait, LIMIT, "the change arrived, and nobody applied it");
     let missing = known();
     let end = tokio::time::timeout(LIMIT, mirrored.follow(&reader.store, CHECK, || {})).await;
     assert_eq!(end, Ok("watch_update_lost"));
