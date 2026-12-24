@@ -72,6 +72,7 @@ call mode. In Flow mode:
 | --- | --- |
 | `github_read` repository reads | Check every string in `repository` (scalar or array). This includes issue reads, comments and repository-only issue search. On `github.issue.search`, caller-supplied `terms`, `q` or `query` refuse as an unresolved repository. |
 | `github_read` / `github.bindings.list` | No repository selector; filter each returned binding through the same repository audience check. |
+| `github_read` / `github.repository.coverage` | Only for a flow that names a Fonso; refused before the audience is looked up. |
 | CI `github.actions.job_log` | Same outer `repository`; the reader derives both `get_job` and job-log request targets from it. |
 | CI `github.actions.artifact_file` | Same outer `repository`; artifact listing, selection and file download use that repository. |
 | CI `github.actions.run.superseded` | Same outer `repository`; run metadata and newest workflow run use that repository. |

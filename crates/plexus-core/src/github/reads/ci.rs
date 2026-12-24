@@ -20,21 +20,10 @@ fn reserve(store: &PlexusStore, now: i64) -> Result<(), ReadError> {
 }
 
 pub(super) fn repository(value: &Value, invalid: &'static str) -> Result<String, ReadError> {
-    let name = value.as_str().ok_or(ReadError::Refused(invalid))?;
-    let name = crate::github::canonical_repository(name);
-    name.split_once('/')
-        .filter(|(owner, repo)| {
-            !owner.is_empty()
-                && !repo.is_empty()
-                && !repo.contains('/')
-                && [*owner, *repo].iter().all(|part| {
-                    part.bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
-                })
-                && !matches!(*repo, "." | "..")
-        })
-        .ok_or(ReadError::Refused(invalid))?;
-    Ok(name)
+    value
+        .as_str()
+        .and_then(crate::github::repository_name)
+        .ok_or(ReadError::Refused(invalid))
 }
 
 pub(super) fn invoke<C: CredentialSource + ?Sized, T: Transport + ?Sized>(

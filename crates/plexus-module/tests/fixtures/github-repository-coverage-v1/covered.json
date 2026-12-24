@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "result": {
+      "covered": true
+    }
+  },
+  "request": {
+    "arguments": {
+      "action": "github.repository.coverage",
+      "repository": "example-org/alpha"
+    },
+    "name": "github_read"
+  },
+  "route": {
+    "agent_id": "ada",
+    "carrier": "reserved:basal",
+    "flow_id": "flow-100"
+  }
+}

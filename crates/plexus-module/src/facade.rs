@@ -648,6 +648,18 @@ fn facade_tool_reply_inner(
         };
         return Ok(answer.unwrap_or_else(|error| json!({"error": error})));
     }
+    if name == manifest::GITHUB_READ_TOOL
+        && !bulk_read
+        && arguments.get("action").and_then(Value::as_str)
+            == Some(github_repository_coverage::ACTION)
+    {
+        return Ok(github_repository_coverage::reply(
+            state,
+            &principal_key,
+            arguments,
+            route_scope.as_ref(),
+        ));
+    }
     let audience = if federated_route {
         None
     } else {

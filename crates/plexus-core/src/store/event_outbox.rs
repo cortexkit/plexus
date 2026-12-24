@@ -432,6 +432,34 @@ const AGENT_EVENT_VISIBILITY_SQL: &str = "SELECT EXISTS(
     JOIN github_app_handle h ON h.app_handle_id = b.app_handle_id
     WHERE lower(b.repository) = lower(?1) AND h.agent_id = ?2 AND h.status = 'enabled')";
 
+/// Whether the repository is bound to this Fonso's enabled GitHub bot.
+pub(super) fn bot_covers(conn: &Connection, repo: &str, agent_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(AGENT_EVENT_VISIBILITY_SQL, (repo, agent_id), |row| {
+        row.get(0)
+    })
+}
+
+/// Whether a Fonso sees events stored under `project`. The answer of
+/// `events_get` and the one about a repository's coverage both come from here,
+/// so that a Fonso is never promised notices it then can't read.
+///
+/// `without_projects` says that something other than a project allows it, such
+/// as the Fonso's bot. `None` means that its projects decide and the caller
+/// hasn't looked them up.
+pub(super) fn agent_sees(
+    without_projects: bool,
+    project: Option<&str>,
+    projects: Option<&std::collections::BTreeSet<String>>,
+) -> Option<bool> {
+    if without_projects {
+        return Some(true);
+    }
+    // A blank project is no project, so it matches nothing.
+    projects.map(|projects| {
+        project.is_some_and(|project| !project.trim().is_empty() && projects.contains(project))
+    })
+}
+
 const OUTSIDE_FLOW_EVENT_VISIBILITY_SQL: &str = "SELECT EXISTS(
     SELECT 1 FROM github_outside_watches w JOIN trigger_subscriptions s ON s.subscription_id=w.subscription_id
     JOIN event_outbox o ON o.event_key=?1 JOIN trigger_events e ON e.event_id=o.event_id
@@ -562,19 +590,15 @@ impl PlexusStore {
             // revealing which events exist through response time.
             let (repo, owner, connection, subscription, project) = metadata.clone().unwrap_or_default();
             let visible = match reader {
-                EventReader::Agent { agent_id } => conn.query_row(AGENT_EVENT_VISIBILITY_SQL,
-                    (&repo, agent_id), |r| r.get::<_, bool>(0))?,
+                EventReader::Agent { agent_id } => bot_covers(conn, &repo, agent_id)?,
                 EventReader::AgentFlow { agent_id, flow_id, projects } => {
-                    let bot_bound = conn.query_row(AGENT_EVENT_VISIBILITY_SQL, (&repo, agent_id), |r| r.get::<_, bool>(0))?;
+                    let bot_bound = bot_covers(conn, &repo, agent_id)?;
                     let watching = conn.query_row(OUTSIDE_FLOW_EVENT_VISIBILITY_SQL,
                         (key, flow_id, agent_id, now, now.saturating_sub(crate::github_watch::HOUR_MS)), |r| r.get::<_, bool>(0))?;
-                    let by_bot_or_watch = bot_bound || watching;
-                    if !by_bot_or_watch && projects.is_none() {
-                        return Ok(EventLookupOutcome::ProjectsNeeded);
+                    match agent_sees(bot_bound || watching, project.as_deref(), projects) {
+                        Some(visible) => visible,
+                        None => return Ok(EventLookupOutcome::ProjectsNeeded),
                     }
-                    // A blank project is no project, so it matches nothing.
-                    by_bot_or_watch || project.zip(projects).is_some_and(|(project, projects)|
-                        !project.trim().is_empty() && projects.contains(&project))
                 }
                 EventReader::Consumer { principal } => {
                      let mut query = conn.prepare("SELECT g.action_selectors, s.action FROM call_grants g

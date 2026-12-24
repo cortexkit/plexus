@@ -18,6 +18,15 @@ use crate::storage::{PlexusStore, WatchConsent};
 pub const RECONCILE_INTERVAL_MS: i64 = 3_600_000;
 pub const OWNERSHIP_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// The connections that automatic watches poll. The ones that only read who
+/// commented aren't among them.
+pub(crate) const WATCHING_CONNECTIONS: [&str; 4] = [
+    "conn-github",
+    "conn-github-prs",
+    "conn-github-releases",
+    crate::poller::GITHUB_ACTIONS_CONNECTION,
+];
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteResolution {
     Found(String),
@@ -325,16 +334,8 @@ fn reconcile_with_budget(
                     // to an agent. An operator's local bot binding opts a
                     // repository into automatic watches, and so does the
                     // person's own GitHub key while its connections serve.
-                    let Some(consent) = store.automatic_watch_consent(
-                        &owner,
-                        &repo,
-                        &[
-                            "conn-github",
-                            "conn-github-prs",
-                            "conn-github-releases",
-                            crate::poller::GITHUB_ACTIONS_CONNECTION,
-                        ],
-                    )?
+                    let Some(consent) =
+                        store.automatic_watch_consent(&owner, &repo, &WATCHING_CONNECTIONS)?
                     else {
                         report.unbound_owned_remotes.push(format!("{owner}/{repo}"));
                         continue;
@@ -569,12 +570,7 @@ pub fn repositories_of(
     among: &BTreeSet<String>,
 ) -> Option<BTreeSet<String>> {
     let reply = registry.enumerate()?;
-    let unread = reply
-        .projects
-        .iter()
-        .filter(|project| projects.contains(&project.project_id))
-        .any(|project| project.root_records.is_none() || unread(project));
-    if unread {
+    if folders_unread(&reply, projects) {
         return None;
     }
     Some(
@@ -585,6 +581,49 @@ pub fn repositories_of(
             .filter(|repository| among.contains(repository))
             .collect(),
     )
+}
+
+/// Whose a repository is, seen from some projects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Claim {
+    /// It belongs to one of them.
+    Theirs,
+    /// One of them claims it, and so does another project. Then it belongs to
+    /// none.
+    Several,
+    /// None of them claims it.
+    NotTheirs,
+}
+
+/// Whose `repository` (a lowercase `owner/name`) is, seen from `projects`.
+/// `None` means that the registry didn't say, or couldn't read a folder of these
+/// projects in which the repository may be.
+pub fn claim_on(
+    registry: &dyn RepositoryRegistry,
+    projects: &BTreeSet<String>,
+    repository: &str,
+) -> Option<Claim> {
+    let reply = registry.enumerate()?;
+    let key = repository.split_once('/')?;
+    let claimants = claimed_repositories(&reply)
+        .remove(&(key.0.to_owned(), key.1.to_owned()))
+        .unwrap_or_default();
+    if !claimants.is_disjoint(projects) {
+        return Some(if claimants.len() == 1 {
+            Claim::Theirs
+        } else {
+            Claim::Several
+        });
+    }
+    (!folders_unread(&reply, projects)).then_some(Claim::NotTheirs)
+}
+
+fn folders_unread(reply: &EnumerateReply, projects: &BTreeSet<String>) -> bool {
+    reply
+        .projects
+        .iter()
+        .filter(|project| projects.contains(&project.project_id))
+        .any(|project| project.root_records.is_none() || unread(project))
 }
 
 pub fn run_and_report(

@@ -431,7 +431,9 @@ fn look_again(conn: &Connection, watch: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-const WATCHED_REPOSITORY: &str = "lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))";
+/// The lowercase `owner/name` that watch `s` is for.
+pub(super) const WATCHED_REPOSITORY: &str =
+    "lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))";
 
 /// The key was just shown a repository it had been refused before. Resume its
 /// other suspended watches too, so that one successful look is enough for all.
