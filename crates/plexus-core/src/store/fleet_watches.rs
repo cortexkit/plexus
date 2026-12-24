@@ -671,11 +671,11 @@ fn project(conn: &Connection, key: &str, body: &str) -> rusqlite::Result<()> {
                     subscription_id, principal, connection_id, action, cadence_s, cursor_kind,
                     cursor_state, fixed_args, schema_hash, status, suspended_reason, created_at_ms,
                     project_id, project_source, actor_source_json, deliver_to, outside_github_watch,
-                    last_success_at_ms, last_polled_at_ms)
+                    last_success_at_ms, last_polled_at_ms, made_for_key)
                  SELECT ?1,b->>'principal',b->>'connection_id',b->>'action',b->>'cadence_s',b->>'cursor_kind',
                     b->'cursor_state',b->'fixed_args',b->>'schema_hash',b->>'status',b->>'suspended_reason',b->>'created_at_ms',
                     b->>'project_id',b->>'project_source',b->>'actor_source_json',b->>'deliver_to',b->>'outside',
-                    b->>'last_success_at_ms',b->>'last_success_at_ms'
+                    b->>'last_success_at_ms',b->>'last_success_at_ms',COALESCE(b->>'made_for_key',0)
                  FROM r WHERE b->>'kind'='subscription' AND b->>'subscription_id'=?1
                  ON CONFLICT(subscription_id) DO UPDATE SET
                     connection_id=excluded.connection_id,action=excluded.action,cadence_s=excluded.cadence_s,
@@ -689,6 +689,8 @@ fn project(conn: &Connection, key: &str, body: &str) -> rusqlite::Result<()> {
                     last_polled_at_ms=COALESCE(
                         max(trigger_subscriptions.last_polled_at_ms,excluded.last_polled_at_ms),
                         trigger_subscriptions.last_polled_at_ms,excluded.last_polled_at_ms),
+                    -- An older program leaves this member out of what it writes.
+                    made_for_key=max(trigger_subscriptions.made_for_key,excluded.made_for_key),
                     generation=trigger_subscriptions.generation+1
                  WHERE trigger_subscriptions.principal=excluded.principal", (id, body),
             )?;

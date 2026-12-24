@@ -103,7 +103,8 @@ pub(crate) struct Snapshot {
     apply_failed: bool,
     logged_conflicts: BTreeSet<String>,
     grants_apply_error: Option<String>,
-    /// The same for a person, unless it settles by itself.
+    /// `grants_apply_error` as a sentence for health, or none for an error that
+    /// goes away by itself.
     grants_note: Option<String>,
     /// The last vault view waits for Agents and Projects to say where a listed
     /// Fonso lives.

@@ -155,7 +155,7 @@ impl PlexusStore {
     /// the person removed the issue connection.
     pub(crate) fn key_made_ci_watches(&self) -> Result<Vec<RepositoryWatch>, StoreError> {
         let ids: BTreeSet<String> = self.inner.with_read(|conn| {
-            conn.prepare("SELECT subscription_id FROM github_key_watches")?
+            conn.prepare("SELECT subscription_id FROM trigger_subscriptions WHERE made_for_key=1")?
                 .query_map([], |row| row.get(0))?
                 .collect()
         })?;
@@ -168,7 +168,7 @@ impl PlexusStore {
     }
 
     /// End a watch that rests on the key alone, once no project owns its
-    /// repository. Other watches, and a repository that has a bot by now, are
+    /// repository, whichever computer made it. Other watches, and a repository that has a bot by now, are
     /// left to the ordinary label update.
     pub(crate) fn end_key_made_watch(&self, watch: &RepositoryWatch) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
@@ -179,7 +179,7 @@ impl PlexusStore {
                 "UPDATE trigger_subscriptions SET status='retired', generation=generation+1
                  WHERE principal=?1 AND subscription_id=?2 AND status<>'retired'
                    AND project_id IS ?3 AND project_source IS ?4
-                   AND EXISTS (SELECT 1 FROM github_key_watches k WHERE k.subscription_id=?2)",
+                   AND made_for_key=1",
                 rusqlite::params![watch.principal, watch.id, watch.project_id, watch.source],
             )?;
             if ended != 0 {
@@ -874,7 +874,7 @@ fn key_poll_ready(
 
 fn remember_key_watch(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO github_key_watches(subscription_id) VALUES (?1) ON CONFLICT DO NOTHING",
+        "UPDATE trigger_subscriptions SET made_for_key=1 WHERE subscription_id=?1",
         [id],
     )?;
     Ok(())

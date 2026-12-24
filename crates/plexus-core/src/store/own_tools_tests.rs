@@ -166,7 +166,8 @@ fn a_change_that_plexus_cannot_meet_is_held_and_named_until_it_can() {
     assert_eq!(stopped.suspended_reason.as_deref(), Some("schema_changed"));
     assert_eq!(store.held_own_tools().unwrap(), [held()]);
 
-    // GitHub takes it back, or a later Plexus sends what is asked for.
+    // GitHub no longer requires the argument. A later Plexus that sends it would
+    // lift the hold the same way.
     discover(&store, ISSUES, &described("no state needed"));
     assert_eq!(tool(&store, ISSUES).status, "active");
     let watch = watch(&store, &id);

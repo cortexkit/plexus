@@ -344,6 +344,48 @@ fn a_repository_that_only_another_computer_has_is_watched_until_the_project_lose
     assert!(watches(&store).is_empty());
 }
 
+/// Whichever computer watches GitHub ends what no project needs any more, also
+/// when another one made it that may be gone for good.
+#[test]
+fn a_watch_that_another_computer_made_ends_here_too() {
+    let maker_db = Scratch::database("github-key-maker");
+    let maker = set_up(&maker_db);
+    pass(&maker, &owned("owner", "repo"));
+    let records: Vec<(String, String)> = maker.sql_for_test(|conn| {
+        conn.prepare("SELECT key, body FROM fleet_watch_subscription_records ORDER BY key")?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    });
+    assert_eq!(records.len(), 4);
+
+    let db = Scratch::database("github-key-made-elsewhere");
+    let store = set_up(&db);
+    let mut revision = 0;
+    let mut observe = |key: &str, body: &str| {
+        revision += 1;
+        store.observe_fleet_watch(key, revision, body).unwrap();
+    };
+    for (key, body) in &records {
+        observe(key, body);
+    }
+    // A program from before this member was shared writes a record without it,
+    // and a later one may add what this one doesn't know.
+    let (key, body) = &records[0];
+    let mut other: Value = serde_json::from_str(body).unwrap();
+    let mark = other.as_object_mut().unwrap().remove("made_for_key");
+    assert_eq!(mark, Some(json!(true)));
+    other["added_later"] = json!({"unknown": true});
+    observe(key, &other.to_string());
+    assert_eq!(watches(&store).len(), 4);
+
+    pass(&store, &owned("owner", "repo"));
+    assert_eq!(watches(&store).len(), 4, "nothing is made twice");
+    pass(&store, &owned("owner", "renamed"));
+    let left = watches(&store);
+    assert_eq!(left.len(), 4);
+    assert!(left.iter().all(|(_, repo, _, _)| repo == "renamed"));
+}
+
 /// A watch somebody asked for doesn't rest on the key, so it keeps the ordinary
 /// treatment: its automatic label goes and it stays.
 #[test]
