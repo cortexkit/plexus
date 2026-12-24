@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
+use subc_client_rs::CatalogEntry;
 
 // Peers reading the same daemon catalog share observations, but identically
 // named modules in catalogs from different connection files do not.
@@ -29,7 +31,7 @@ impl CatalogMarks {
         // module must establish its marks again before it can be discovered.
         let mut previous = std::mem::take(&mut self.0);
         entries.retain_mut(|entry| {
-            if !catalog_entry_present(entry) {
+            if !CatalogEntry::deserialize(&*entry).is_ok_and(|entry| entry.is_present()) {
                 return false;
             }
             let Some(entry) = entry.as_object_mut() else {
@@ -76,15 +78,6 @@ pub(crate) fn project_for_discovery(connection_file: &Path, entries: &mut Vec<Va
         .entry(connection_file.to_owned())
         .or_default()
         .apply(entries);
-}
-
-/// Whether a daemon catalog entry counts as present for discovery. `running`,
-/// `restarting`, `starting`, and missing state count as present even when the
-/// daemon may refuse a route open. Every other state counts as absent.
-pub fn catalog_entry_present(entry: &Value) -> bool {
-    entry
-        .get("state")
-        .is_none_or(|state| matches!(state.as_str(), Some("running" | "restarting" | "starting")))
 }
 
 #[cfg(test)]
