@@ -288,7 +288,9 @@ declined or incomplete Verify it's you writes nothing but its refusal audit row.
 For **SearXNG**, add `--instance-url "$SEARXNG_INSTANCE"` (see below). It is
 anonymous unless `--with-key` binds `apikey:searxng`; every other provider
 refuses `--with-key`. The address is stored on the connection and is never
-printed, logged or shown in the Verify it's you prompt.
+logged. The preview and the Verify it's you prompt name its host, because that is
+where every search goes, but not its path. With an address the command always
+asks, also with `/confirm/repeat_choices` set to `false`.
 
 ### Manual fallback: ticket and connect
 

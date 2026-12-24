@@ -240,7 +240,7 @@ where
         args_hash: String,
         declaration: &Declaration,
         targets: &[Target],
-        email: Option<&(crate::email::Account, crate::consent_card::TransientPreview)>,
+        email: Option<&(crate::email::Account, crate::consent_card::CardPreview)>,
     ) -> Result<Reservation, Denial> {
         request.federated_row_id = None;
         request.federated_card_ref = None;
@@ -446,6 +446,7 @@ where
                         &connection,
                         &action,
                         declaration,
+                        policy_effect == "ask_first",
                         uncovered,
                         &mut held_request_id,
                         email,

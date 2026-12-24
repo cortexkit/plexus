@@ -263,13 +263,9 @@ pub(super) fn prefrontal_service(binding: &RouteBinding) -> bool {
 }
 
 fn revoke(state: &ModuleState, binding: &RouteBinding, agent_id: &str, package: &str) -> Value {
-    let actor = if binding.phone_route {
-        "reserved:callosum"
-    } else {
-        "reserved:prefrontal"
-    };
+    let actor = principal::principal_key(&binding.principal);
     match run_write(state, |store| {
-        store.revoke_catalog_plugin_access(agent_id, package, actor)
+        store.revoke_catalog_plugin_access(agent_id, package, &actor)
     }) {
         Ok(changes) => {
             publish_changes(state, &changes);
@@ -1498,6 +1494,19 @@ pub(crate) mod tests {
         let mut query = db.prepare("SELECT grant_id, agent_id FROM grants WHERE connection_id=?1 ORDER BY agent_id, grant_id").unwrap();
         query
             .query_map([CONNECTION], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    /// Who the stored revocations of one agent's grants name, oldest first.
+    fn revoked_by(path: &std::path::Path, agent: &str) -> Vec<String> {
+        let db = rusqlite::Connection::open(path).unwrap();
+        let mut query = db
+            .prepare("SELECT revoked_by FROM grant_revocations WHERE connection_id=?1 AND agent_id=?2 ORDER BY revoked_at_ms, rowid")
+            .unwrap();
+        query
+            .query_map([CONNECTION, agent], |row| row.get(0))
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap()

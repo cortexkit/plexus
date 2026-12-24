@@ -60,22 +60,12 @@ where
         }
     }
 
-    /// Re-check a stored approval's scope with the daemon at the point of
-    /// execution, before the claim that would consume the approval and send.
-    /// `None` means the same session is live with the authority the request
-    /// was raised under, and the claim may proceed.
-    ///
-    /// Otherwise nothing is sent and this reservation is abandoned. A refusal
-    /// retires the approval with its reason. A hold (the scope has not been
-    /// confirmed after a daemon restart, or the daemon did not answer) keeps
-    /// the approval `approved` and marks it waiting, for the scheduler to try
-    /// again, until the approval's own expiry; past that the hold becomes a
-    /// `scope_unverifiable` refusal.
-    pub(super) fn recheck_approval_scope(
+    /// Ask the daemon how the scope of a stored approval stands and judge the
+    /// answer. Also returns why the daemon could not be asked.
+    fn read_approval_scope(
         &self,
-        reservation: &Reservation,
         bound: &ApprovalScope,
-    ) -> Option<DispatchOutcome> {
+    ) -> (ApprovalScopeVerdict, Option<ScopeReadError>) {
         let answer = match self.scope_reader.as_ref() {
             Some(reader) if bound.plugin_run_id.is_some() => {
                 reader.describe_plugin_run(&bound.owner, &bound.scope_ref)
@@ -102,8 +92,52 @@ where
                 .and_then(|(scope, _)| scope.expires_at_ms)
                 .and_then(|expiry| i64::try_from(expiry).ok())
                 .is_some_and(|expiry| expiry <= self.now_ms());
+        let verdict = match verdict {
+            ApprovalScopeVerdict::Run if run_elapsed => {
+                ApprovalScopeVerdict::Refuse(crate::scope::SCOPE_ENDED)
+            }
+            verdict => verdict,
+        };
+        (verdict, answer.err())
+    }
+
+    /// Whether the session, and for a plugin call its run, that raised the
+    /// request is confirmed to be live.
+    pub(super) fn raised_by_live_session(&self, request: &ActionRequestRecord) -> bool {
+        let Some(mut bound) = approval_scope_of(request) else {
+            return true;
+        };
+        let Ok(routing) = self
+            .store
+            .action_request_routing(&request.principal, &request.request_id)
+        else {
+            return false;
+        };
+        bound.plugin_run_id = routing
+            .as_ref()
+            .and_then(|routing| routing["plugin_run_id"].as_str())
+            .map(str::to_owned);
+        self.read_approval_scope(&bound).0 == ApprovalScopeVerdict::Run
+    }
+
+    /// Re-check a stored approval's scope with the daemon at the point of
+    /// execution, before the claim that would consume the approval and send.
+    /// `None` means the same session is live with the authority the request
+    /// was raised under, and the claim may proceed.
+    ///
+    /// Otherwise nothing is sent and this reservation is abandoned. A refusal
+    /// retires the approval with its reason. A hold (the scope has not been
+    /// confirmed after a daemon restart, or the daemon did not answer) keeps
+    /// the approval `approved` and marks it waiting, for the scheduler to try
+    /// again, until the approval's own expiry; past that the hold becomes a
+    /// `scope_unverifiable` refusal.
+    pub(super) fn recheck_approval_scope(
+        &self,
+        reservation: &Reservation,
+        bound: &ApprovalScope,
+    ) -> Option<DispatchOutcome> {
+        let (verdict, unread) = self.read_approval_scope(bound);
         let (code, held) = match verdict {
-            ApprovalScopeVerdict::Run if run_elapsed => (crate::scope::SCOPE_ENDED, false),
             ApprovalScopeVerdict::Run => return None,
             ApprovalScopeVerdict::Refuse(code) => (code, false),
             ApprovalScopeVerdict::Hold(_) if self.now_ms() >= bound.expires_at => {
@@ -111,7 +145,7 @@ where
             }
             ApprovalScopeVerdict::Hold(reason) => (reason, true),
         };
-        if let Err(error) = &answer {
+        if let Some(error) = &unread {
             tracing::warn!(
                 target: "governance",
                 request_id = %bound.request_id,

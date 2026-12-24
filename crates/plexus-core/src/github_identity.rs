@@ -592,7 +592,7 @@ fn cingulate_supports_card_presence(modules: &Value) -> bool {
 }
 
 fn cingulate_supports_transient_preview(modules: &Value) -> bool {
-    cingulate_provides(modules, crate::consent_card::transient_preview::CAPABILITY)
+    cingulate_provides(modules, crate::consent_card::preview::CAPABILITY)
 }
 
 fn cingulate_supports_option_presence(modules: &Value) -> bool {

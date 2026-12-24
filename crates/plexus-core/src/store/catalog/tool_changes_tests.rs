@@ -522,6 +522,46 @@ fn a_changed_tool_loses_its_exact_allow_policy() {
     service.asks("search");
 }
 
+/// "Let Fonsos ... without asking" for one tool that changes data. The person
+/// allowed that tool as it was, so any change of it withdraws the setting.
+#[test]
+fn an_allowed_write_runs_without_a_card_until_the_tool_changes() {
+    let service = Service::catalog_plugin(json!([]));
+    let names = ["edit", "send", "remove", "other"];
+    service.lists(&[
+        write("edit"),
+        write("send"),
+        destructive("remove"),
+        write("other"),
+    ]);
+    for name in names {
+        service.asks(name);
+    }
+    for name in ["edit", "send", "remove"] {
+        service.policy(name, "allow");
+    }
+    assert!(service.runs("edit"));
+    assert!(service.runs("send"));
+    service.asks("remove");
+    service.asks("other");
+
+    // One tool takes other input now, the other can delete.
+    service.lists(&[
+        reshaped(write("edit")),
+        destructive("send"),
+        destructive("remove"),
+        write("other"),
+    ]);
+    service.asks("edit");
+    service.asks("send");
+
+    // A setting for every tool doesn't stop a change from asking.
+    service.policy("*", "allow");
+    for name in names {
+        service.asks(name);
+    }
+}
+
 #[test]
 fn refusals_and_rules_for_every_tool_survive_a_change() {
     let names = ["denied", "blocked", "wildcard", "hidden"];

@@ -6,7 +6,8 @@
 //! only the stored state can tell the two apart.
 
 use super::*;
-use plexus_core::storage::LooseningWrite;
+use plexus_core::storage::{LiftedRestriction, LooseningWrite};
+use plexus_core::text::prefix_within_chars;
 use plexus_core::PolicyRecord;
 
 /// The operation names the daemon's checks carry for the facade calls. None is
@@ -97,6 +98,40 @@ fn call_phrase(store: &PlexusStore, owner: &str, connection_id: &str, action: &s
         .unwrap_or_else(|| format!("use {connection_id} for {action}"))
 }
 
+/// What approving a held call does: who may do what, and as much of what the
+/// call sends as the daemon's length limit leaves room for.
+pub(super) fn approve_summary(caller: &str, phrase: &str, arguments: &str) -> String {
+    const SHORTENED: &str = " (shortened)";
+    let phrase = operator_confirmation::label(phrase, 90, "run this action");
+    if arguments.is_empty() {
+        return format!("Let {caller} {phrase}");
+    }
+    let head = format!("Let {caller} {phrase}. It sends: ");
+    let room = operator_confirmation::MAX_SUMMARY_CHARS - head.chars().count();
+    if !prefix_within_chars(arguments, room).1 {
+        return head + arguments;
+    }
+    let (kept, _) = prefix_within_chars(arguments, room - SHORTENED.len());
+    format!("{head}{}{SHORTENED}", kept.trim_end())
+}
+
+/// What a held call sends, on one line, as its approval card shows it.
+fn arguments_line(store: &PlexusStore, request: &plexus_core::ActionRequestRecord) -> String {
+    let targets = store
+        .connection(&request.principal, &request.connection_id)
+        .ok()
+        .flatten()
+        .and_then(|connection| {
+            store
+                .target_declarations(&connection.app_key, &request.action)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_default();
+    plexus_core::consent_card::preview::one_line(&request.args_snapshot, &targets)
+        .unwrap_or_else(|_| "arguments that can't be shown".into())
+}
+
 /// How the settings page says what a stored restriction does.
 fn restriction_words(effect: &str) -> &'static str {
     if effect == "ask_first" {
@@ -117,28 +152,53 @@ pub(super) fn remove_restriction_summary(store: &PlexusStore, policy: &PolicyRec
     fit(&format!("Remove the setting that {words} "), &phrase, "")
 }
 
-/// The summary for a restriction that will end before the stored one does.
-pub(super) fn ending_restriction_summary(
+/// The summary for a restriction of `action` that holds back less than the
+/// stored ones in `lifted`: it only asks first where they block, it ends
+/// sooner, or both.
+pub(super) fn weaker_restriction_summary(
     store: &PlexusStore,
-    stored: &PolicyRecord,
+    action: &str,
     effect: &str,
     ends_at: Option<i64>,
+    lifted: &[LiftedRestriction],
 ) -> String {
-    let phrase = call_phrase(
-        store,
-        &stored.principal,
-        &stored.connection_id,
-        &stored.action_selector,
+    // They all belong to the connection the new restriction is for.
+    let phrase = lifted.first().map_or_else(
+        || action.to_owned(),
+        |lifted| {
+            let stored = &lifted.stored;
+            call_phrase(store, &stored.principal, &stored.connection_id, action)
+        },
     );
-    let end = ends_at
-        .and_then(|at| store.local_minute(at).ok().flatten())
-        .unwrap_or_else(|| "a set date".into());
-    let words = restriction_words(effect);
-    fit(
-        &format!("Only until {end}, keep a setting that {words} "),
-        &phrase,
-        "",
-    )
+    let end = ends_at.map(|at| {
+        let shown = store.local_minute(at).ok().flatten();
+        shown.unwrap_or_else(|| "a set date".into())
+    });
+    let end = end.as_deref();
+    let unblocks = lifted.iter().any(|lifted| !lifted.after_end);
+    let ends_sooner = lifted.iter().any(|lifted| lifted.after_end);
+    const ASKS: &str = "; ask first unless you always allowed it";
+    match (unblocks, ends_sooner, end) {
+        (true, true, Some(end)) => fit(
+            "Stop blocking calls to ",
+            &phrase,
+            &format!("; ask first only until {end}"),
+        ),
+        (true, _, Some(end)) => fit(
+            &format!("Until {end}, stop blocking calls to "),
+            &phrase,
+            ASKS,
+        ),
+        (true, _, None) => fit("Stop blocking calls to ", &phrase, ASKS),
+        (false, _, end) => {
+            let (end, words) = (end.unwrap_or("a set date"), restriction_words(effect));
+            fit(
+                &format!("Only until {end}, keep a setting that {words} "),
+                &phrase,
+                "",
+            )
+        }
+    }
 }
 
 pub(super) fn allowance_summary(
@@ -243,15 +303,15 @@ async fn approve(
         None => request.requester.trim_start_matches("reserved:").to_owned(),
     };
     let caller = operator_confirmation::label(&caller, 60, "this caller");
-    let phrase = blocking_section(|| {
-        call_phrase(
+    let summary = blocking_section(|| {
+        let phrase = call_phrase(
             state.store(),
             &request.principal,
             &request.connection_id,
             &request.action,
-        )
+        );
+        approve_summary(&caller, &phrase, &arguments_line(state.store(), &request))
     });
-    let summary = fit(&format!("Let {caller} "), &phrase, "");
     if let Some(refusal) = route.check_device(state, APPROVE, &summary).await? {
         return Ok(refusal);
     }
@@ -312,6 +372,21 @@ fn connection_name(store: &PlexusStore, connection_id: &str) -> String {
             store.connection_name_with_account(&connection, vendor).ok()
         })
         .unwrap_or_else(|| connection_id.to_owned())
+}
+
+/// The summary for an `allow` that covers every tool of a server's own list. Such
+/// a tool that asks first still does, unless a setting names it, and the summary
+/// says so. `None` for any other `allow`.
+pub(super) fn allow_all_summary(store: &PlexusStore, params: &Value) -> Option<String> {
+    let connection_id = params["connection_id"].as_str()?;
+    if params["action_selector"] != "*" {
+        return None;
+    }
+    let connection = store.connection(OWNER, connection_id).ok().flatten()?;
+    let manifest = store.cached_manifest(&connection.app_key).ok()?;
+    manifest.tools.as_ref()?;
+    let name = connection_name(store, connection_id);
+    Some(app_ops::allow_all_listed_tools_summary(&name))
 }
 
 fn configure_summary(

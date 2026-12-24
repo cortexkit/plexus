@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::consent_card::{
-    execution_from_dispatch, ConsentCards, ParkedApproval, APPROVED_NOT_EXECUTED,
+    execution_from_dispatch, CardPreview, ConsentCards, ParkedApproval, APPROVED_NOT_EXECUTED,
     CONSENT_CARD_DECIDER_PREFIX,
 };
 use crate::credentials::{
@@ -224,14 +224,14 @@ impl RequestStatus {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum PolicyEffect {
+pub(crate) enum PolicyEffect {
     Allow,
     AskFirst,
     Block,
 }
 
 impl PolicyEffect {
-    fn of(effect: &str) -> Self {
+    pub(crate) fn of(effect: &str) -> Self {
         match effect {
             "allow" => Self::Allow,
             "ask_first" => Self::AskFirst,
@@ -1377,22 +1377,49 @@ pub(crate) fn scoped_grant_refusal(
     }
 }
 
+/// A stored `allow`, `ask_first` or `block` setting, as it governs one action.
+#[derive(Debug, Clone, Copy)]
+pub struct PolicySetting<'a> {
+    effect: &'a str,
+    /// The setting names the action, instead of every action (`*`).
+    exact: bool,
+}
+
+impl<'a> PolicySetting<'a> {
+    pub fn new(selector: &str, effect: &'a str) -> Self {
+        Self {
+            effect,
+            exact: selector != "*",
+        }
+    }
+}
+
 /// Select the stricter effect; without a module policy the catalog default
 /// remains in force even if an agent policy explicitly allows the operation.
+///
+/// Nobody reviewed the tools of a server's own list, so an `allow` for every
+/// tool doesn't stop one from asking first: it would cover tools the service
+/// adds later. An `allow` that names the tool does, unless the tool is labelled
+/// destructive.
 pub fn catalog_policy_effect(
     action: &CatalogAction,
-    module: Option<&str>,
+    module: Option<PolicySetting<'_>>,
     agent: Option<&str>,
 ) -> &'static str {
     let effect = compose_policy_effect(
-        module.unwrap_or(if action.ask_first {
-            "ask_first"
-        } else {
-            "allow"
-        }),
+        module.map_or(
+            if action.ask_first {
+                "ask_first"
+            } else {
+                "allow"
+            },
+            |setting| setting.effect,
+        ),
         agent,
     );
-    if action.tool_label.is_some() && action.ask_first && effect == "allow" {
+    let named = module.is_some_and(|setting| setting.exact)
+        && action.tool_label.as_deref() != Some("destructive");
+    if effect == "allow" && action.tool_label.is_some() && action.ask_first && !named {
         "ask_first"
     } else {
         effect
@@ -1791,6 +1818,9 @@ where
     /// Asked with the connection an act would use; answers the denial when the
     /// act must not start or be sent now.
     dispatch_guard: Option<DispatchGuard>,
+    /// Whether the caller of the call this engine runs still waits for its
+    /// reply; see [`Self::with_caller_waits`].
+    caller_waits: Option<CallerWaits>,
     github_agent_registry: Option<Arc<dyn crate::agent_registry::AgentRegistry>>,
     grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
@@ -1824,6 +1854,9 @@ pub type FreshnessCheck = Arc<dyn Fn(&Reservation) -> Result<(), (String, String
 /// a GitHub watch call on a computer that doesn't hold the `watch.github` role,
 /// and any call whose caller has already run out of time.
 pub type DispatchGuard = Arc<dyn Fn(&str) -> Option<Denial> + Send + Sync>;
+
+/// Answers whether the caller of one call still waits for its reply.
+pub type CallerWaits = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The code for a poll or relay call stopped because this computer doesn't
 /// hold the `watch.github` role.
@@ -1868,6 +1901,7 @@ where
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             dispatch_guard: self.dispatch_guard.clone(),
+            caller_waits: self.caller_waits.clone(),
             github_agent_registry: self.github_agent_registry.clone(),
             grant_revoke_gate: self.grant_revoke_gate.clone(),
             connector_usage_owner: self.connector_usage_owner.clone(),
@@ -1898,6 +1932,7 @@ where
             safety_settings: Default::default(),
             consent_wait_hook: None,
             dispatch_guard: None,
+            caller_waits: None,
             github_agent_registry: None,
             grant_revoke_gate: None,
             connector_usage_owner: None,
@@ -1971,6 +2006,19 @@ where
     pub fn with_dispatch_guard(mut self, guard: DispatchGuard) -> Self {
         self.dispatch_guard = Some(guard);
         self
+    }
+
+    /// Ask `waits` before a card that Approvals lost is filed again. Every
+    /// filing rings the person's phone, so it must not happen for a call that
+    /// was cancelled or whose route is gone.
+    pub fn with_caller_waits(mut self, waits: CallerWaits) -> Self {
+        self.caller_waits = Some(waits);
+        self
+    }
+
+    fn caller_still_waits(&self, deadline: std::time::Instant) -> bool {
+        std::time::Instant::now() < deadline
+            && self.caller_waits.as_ref().is_none_or(|waits| waits())
     }
 
     pub fn with_github_agent_registry(

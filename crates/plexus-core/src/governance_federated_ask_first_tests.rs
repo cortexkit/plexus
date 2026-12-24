@@ -100,7 +100,8 @@ fn ask_first_without_a_row_uses_one_claim_appropriate_card() {
         let choices: &[&str] = if worker {
             &["allow_once", "deny_once"]
         } else {
-            &["allow_once", "allow_always", "deny_once", "deny_always"]
+            // "Always allow" would be stored and the next call asked again.
+            &["allow_once", "deny_once", "deny_always"]
         };
         for &choice in choices {
             let (engine, db, requester, _) = setup();
@@ -138,6 +139,46 @@ fn ask_first_without_a_row_uses_one_claim_appropriate_card() {
                 usize::from(choice.starts_with("allow"))
             );
         }
+    }
+}
+
+/// The offer has to match what the gate does with the stored answer.
+#[test]
+fn always_allow_is_offered_only_where_the_next_call_runs_without_a_card() {
+    for (policy, offered) in [("ask_first", false), ("allow", true)] {
+        let (engine, db, requester, _) = setup();
+        write_action(&db);
+        engine
+            .store()
+            .set_policy("direct", "connection", "write_item", policy, None)
+            .unwrap();
+        pending(&engine, req(None));
+        assert_eq!(
+            options(&requester, 0)
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|option| option["id"] == "allow_always"),
+            offered,
+            "{policy}"
+        );
+        if !offered {
+            // An answer that was never offered counts for nothing.
+            requester.answer(0, "answered", Some("allow_always"));
+            assert_eq!(
+                run(&engine, req(None)).unwrap_err().reason_code(),
+                "consent_unavailable"
+            );
+            assert_eq!(count(&db, "federated_rows"), 0);
+            assert!(engine.transport().requests().is_empty());
+            continue;
+        }
+        requester.answer(0, "answered", Some("allow_always"));
+        sent(&engine, req(None));
+        let mut next = req(None);
+        next.args = json!({"repo":"another"});
+        sent(&engine, next);
+        assert_eq!(requester.cards.lock().unwrap().len(), 1, "{policy}");
     }
 }
 
@@ -219,7 +260,7 @@ fn read_row_cannot_skip_a_write_scope_card_on_the_same_connection() {
     pending(&engine, req(None));
     let cards = requester.cards.lock().unwrap();
     assert_eq!(cards.len(), 1);
-    assert_eq!(cards[0]["options"].as_array().unwrap().len(), 4);
+    assert_eq!(cards[0]["options"].as_array().unwrap().len(), 3);
     assert!(cards[0]["prompt"]
         .as_str()
         .unwrap()

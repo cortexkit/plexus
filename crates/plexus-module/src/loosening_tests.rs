@@ -272,7 +272,8 @@ async fn approving_a_held_call_always_asks_and_names_it() {
         approved.checks,
         [(
             "requests.approve".to_owned(),
-            "Let a program on this computer send email with Mailer".to_owned()
+            "Let a program on this computer send email with Mailer. It sends: team: core"
+                .to_owned()
         )]
     );
     assert_eq!(
@@ -294,7 +295,10 @@ async fn approving_a_held_call_always_asks_and_names_it() {
              scope_ref='worker', scope_epoch=1 WHERE status='pending'",
     );
     let refused = f.direct(approve(&id), DECLINED).await;
-    assert_eq!(refused.checks[0].1, "Let agent-plex send email with Mailer");
+    assert_eq!(
+        refused.checks[0].1,
+        "Let agent-plex send email with Mailer. It sends: team: core"
+    );
 
     let declared = manifest::build("plexus").confirm_operations.unwrap();
     assert!(!declared.iter().any(|op| [
@@ -303,6 +307,29 @@ async fn approving_a_held_call_always_asks_and_names_it() {
         "events.set_project"
     ]
     .contains(&op.as_str())));
+}
+
+#[test]
+fn the_sentence_for_a_held_call_shows_what_fits_and_says_when_it_is_cut() {
+    use crate::loosening::approve_summary;
+    assert_eq!(
+        approve_summary("Ada", "use “Notion” for Create page", ""),
+        "Let Ada use “Notion” for Create page"
+    );
+    let head = "Let Ada use “Notion” for Create page. It sends: ";
+    let fits = "é".repeat(200 - head.chars().count());
+    let whole = approve_summary("Ada", "use “Notion” for Create page", &fits);
+    assert_eq!(whole, format!("{head}{fits}"));
+    let cut = approve_summary("Ada", "use “Notion” for Create page", &format!("{fits}é"));
+    assert!(cut.starts_with(&format!("{head}é")) && cut.ends_with("é (shortened)"));
+    let widest = approve_summary(&"c".repeat(60), &"p".repeat(300), &"a ".repeat(500));
+    assert!(widest.contains(". It sends: a a a") && widest.ends_with("a (shortened)"));
+    for sentence in [whole, cut, widest] {
+        assert!(
+            operator_confirmation::valid_summary(&sentence),
+            "{sentence}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -441,25 +468,40 @@ fn restrict(effect: &str, ends_at: Option<i64>) -> Value {
     json!({"method":manifest::ADMIN_SET_POLICY_OP,"params":params})
 }
 
+/// What the person is asked when a restriction gives way to one that only asks
+/// first, for good or until its end.
+const UNBLOCK: &str =
+    "Stop blocking calls to send email with Mailer; ask first unless you always allowed it";
+const UNBLOCK_UNTIL: &str =
+    "Stop blocking calls to send email with Mailer; ask first only until 20";
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_restriction_asks_only_when_it_ends_before_the_stored_one() {
+async fn a_restriction_asks_only_when_it_lets_through_what_the_stored_one_held() {
     let now = plexus_core::now_ms();
     let (soon, later) = (Some(now + HOUR), Some(now + 2 * HOUR));
     let ended = Some(now - HOUR);
+    let until = Some("Only until 20");
     for (stored, effect, ends_at, asks) in [
-        (Some(("block", None)), "ask_first", None, false),
-        (Some(("ask_first", None)), "block", None, false),
-        (Some(("block", None)), "block", soon, true),
-        (Some(("block", None)), "ask_first", soon, true),
-        (Some(("ask_first", None)), "block", soon, true),
-        (Some(("ask_first", later)), "ask_first", soon, true),
-        (Some(("ask_first", soon)), "ask_first", soon, false),
-        (Some(("ask_first", soon)), "block", later, false),
-        (Some(("block", soon)), "ask_first", None, false),
+        // A standing allow, or the setting that skips cards, can let a call
+        // through that is only asked about, so asking first isn't blocking.
+        (Some(("block", None)), "ask_first", None, Some(UNBLOCK)),
+        (Some(("block", soon)), "ask_first", None, Some(UNBLOCK)),
+        (Some(("ask_first", None)), "block", None, None),
+        (Some(("block", None)), "block", soon, until),
+        (
+            Some(("block", None)),
+            "ask_first",
+            soon,
+            Some(UNBLOCK_UNTIL),
+        ),
+        (Some(("ask_first", None)), "block", soon, until),
+        (Some(("ask_first", later)), "ask_first", soon, until),
+        (Some(("ask_first", soon)), "ask_first", soon, None),
+        (Some(("ask_first", soon)), "block", later, None),
         // Nothing held these calls back, so an end takes nothing away.
-        (Some(("block", ended)), "block", soon, false),
-        (Some(("allow", None)), "ask_first", soon, false),
-        (None, "block", soon, false),
+        (Some(("block", ended)), "block", soon, None),
+        (Some(("allow", None)), "ask_first", soon, None),
+        (None, "block", soon, None),
     ] {
         let case = format!("{stored:?} -> {effect} {ends_at:?}");
         let f = Fixture::new("loosening-restrict");
@@ -468,16 +510,14 @@ async fn a_restriction_asks_only_when_it_ends_before_the_stored_one() {
         }
         let before = f.stored();
         let first = f.direct(restrict(effect, ends_at), DECLINED).await;
-        assert_eq!(first.asked(), asks, "{case}: {}", first.reply);
-        if asks {
+        assert_eq!(first.asked(), asks.is_some(), "{case}: {}", first.reply);
+        if let Some(sentence) = asks {
             assert_eq!(first.code(), "operator_confirmation_declined", "{case}");
             assert_eq!(f.stored(), before, "{case}");
             let (operation, summary) = &first.checks[0];
             assert_eq!(operation, manifest::ADMIN_SET_POLICY_OP);
-            assert!(
-                summary.starts_with("Only until 20") && summary.ends_with("send email with Mailer"),
-                "{summary}"
-            );
+            assert!(summary.starts_with(sentence), "{case}: {summary}");
+            assert!(summary.contains("send email with Mailer"), "{summary}");
             let confirmed = f.direct(restrict(effect, ends_at), Ok(())).await;
             assert!(confirmed.asked(), "{case}");
         }
@@ -489,6 +529,190 @@ async fn a_restriction_asks_only_when_it_ends_before_the_stored_one() {
             "{case}"
         );
     }
+}
+
+/// "Verify it's you" must not ask for something that then does nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_allow_for_listed_tools_says_what_it_does_and_never_covers_a_destructive_one() {
+    let f = Fixture::new("loosening-listed-tools");
+    let mut listed = serde_json::to_value(
+        f.store
+            .cached_manifest("mail_fixture")
+            .unwrap()
+            .as_ref()
+            .clone(),
+    )
+    .unwrap();
+    listed["tools"] = json!("from_server");
+    listed["actions_baseline"] = json!([]);
+    listed["reuse_path"] = json!("mcp_direct");
+    listed["transport"] = json!({"kind":"mcp_remote","url":"https://example.invalid/mcp"});
+    listed["resource_filters"] = json!({"required":[],"optional":[],"write_enabling":[]});
+    f.store
+        .upsert_manifest("system", &plexus_core::ingest_value(listed).unwrap())
+        .unwrap();
+    sql(
+        &f.path,
+        "UPDATE catalog_actions SET ask_first=1,
+             tool_label=CASE name WHEN 'send' THEN 'destructive' ELSE 'write' END",
+    );
+    let allow = |action: &str| {
+        json!({"method":manifest::ADMIN_SET_POLICY_OP, "params":{
+            "connection_id":MAIL,"action_selector":action,"effect":"allow"}})
+    };
+    let refused = f.direct(allow(SEND), Ok(())).await;
+    assert_eq!(refused.code(), "destructive_tool_allow_forbidden");
+    assert!(!refused.asked(), "{}", refused.reply);
+    assert!(f
+        .store
+        .list_policies("direct", Some(MAIL))
+        .unwrap()
+        .is_empty());
+
+    let named = f.direct(allow(READ), Ok(())).await;
+    assert_eq!(named.checks[0].1, "allow read_mail on mail");
+    let all = f.direct(allow("*"), Ok(())).await;
+    assert_eq!(
+        all.checks[0].1,
+        "Let Fonsos read with Mailer without asking. Changes still ask you first"
+    );
+    assert_eq!(
+        f.store.list_policies("direct", Some(MAIL)).unwrap().len(),
+        2
+    );
+}
+
+fn send_call() -> AuthorizationRequest {
+    AuthorizationRequest::new("direct", MAIL, SEND, json!({"team":"core"}))
+}
+
+/// A stored "Always allow" doesn't end when the person blocks the tool or the
+/// whole connection. A program that turned the block back into asking first
+/// would revive it, and the next call would run without a card.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_cannot_unblock_a_call_that_the_person_once_always_allowed() {
+    use plexus_core::storage::target_rules::{
+        NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    };
+    for blocked in [SEND, "*"] {
+        let f = Fixture::new("loosening-unblock");
+        f.store
+            .add_target_rule(
+                "direct",
+                MAIL,
+                &NewTargetRule {
+                    holder: RuleHolder::Module,
+                    action: SEND.into(),
+                    target: RuleTarget::Action,
+                    effect: RuleEffect::Allow,
+                    made_by: RuleOrigin::App,
+                },
+            )
+            .unwrap();
+        f.policy(blocked, "block", None);
+        let before = f.stored();
+        let refused = f.direct(restrict("ask_first", None), DECLINED).await;
+        assert_eq!(
+            refused.checks,
+            [(manifest::ADMIN_SET_POLICY_OP.to_owned(), UNBLOCK.to_owned())],
+            "{blocked}: {}",
+            refused.reply
+        );
+        assert_eq!(refused.code(), "operator_confirmation_declined");
+        assert_eq!(f.stored(), before, "{blocked}");
+        let engine = &f.state.runtime.engine;
+        assert_eq!(
+            engine.authorize(send_call()).unwrap_err().reason_code(),
+            "policy_blocked",
+            "{blocked}"
+        );
+
+        let confirmed = f.direct(restrict("ask_first", None), Ok(())).await;
+        assert!(confirmed.asked());
+        engine
+            .authorize(send_call())
+            .expect("the standing allow answers a call that is only asked about");
+    }
+}
+
+/// A setting for one action wins over the one for every action, and that one
+/// decides again when it ends.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restriction_for_one_action_is_compared_with_the_one_for_all() {
+    let now = plexus_core::now_ms();
+    let (soon, later) = (Some(now + HOUR), Some(now + 2 * HOUR));
+    let until = Some("Until 20");
+    for (all, stored, effect, ends_at, asks) in [
+        (("block", None), None, "ask_first", None, Some(UNBLOCK)),
+        (("block", None), None, "ask_first", soon, until),
+        (("block", None), None, "block", soon, None),
+        (("block", ended_at(now)), None, "ask_first", None, None),
+        (("ask_first", None), None, "ask_first", soon, None),
+        // The block for every action takes over at the end of the first one.
+        (
+            ("block", None),
+            Some(("ask_first", soon)),
+            "ask_first",
+            later,
+            until,
+        ),
+        // Without the earlier setting the one for every action still holds.
+        (("block", None), Some(("block", None)), "block", soon, None),
+        (
+            ("ask_first", None),
+            Some(("block", None)),
+            "block",
+            soon,
+            Some("Only until 20"),
+        ),
+    ] {
+        let case = format!("all {all:?}, stored {stored:?} -> {effect} {ends_at:?}");
+        let f = Fixture::new("loosening-restrict-all");
+        f.policy("*", all.0, all.1);
+        if let Some((effect, ends_at)) = stored {
+            f.policy(SEND, effect, ends_at);
+        }
+        let first = f.direct(restrict(effect, ends_at), DECLINED).await;
+        assert_eq!(first.asked(), asks.is_some(), "{case}: {}", first.reply);
+        if let Some(sentence) = asks {
+            assert!(
+                first.checks[0].1.starts_with(sentence),
+                "{case}: {}",
+                first.checks[0].1
+            );
+        }
+    }
+}
+
+fn ended_at(now: i64) -> Option<i64> {
+    Some(now - HOUR)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_set_for_all_actions_while_the_person_answers_is_kept() {
+    let f = Fixture::new("loosening-restrict-all-race");
+    f.policy(SEND, "block", Some(plexus_core::now_ms() + HOUR));
+    let late = f
+        .send(
+            Principal::Direct,
+            None,
+            restrict("ask_first", None),
+            Ok(()),
+            || {
+                f.policy("*", "block", None);
+            },
+        )
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    assert_eq!(
+        f.state
+            .runtime
+            .engine
+            .authorize(send_call())
+            .unwrap_err()
+            .reason_code(),
+        "policy_blocked"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -833,10 +1057,25 @@ fn a_long_name_still_gives_a_summary_the_daemon_accepts() {
         .unwrap();
     policy.connection_id = "long\u{202e}\n".repeat(80);
     policy.action_selector = "x".repeat(300);
+    let action = policy.action_selector.clone();
+    let [now_lifted, later_lifted] = [false, true].map(|after_end| {
+        vec![plexus_core::storage::LiftedRestriction {
+            stored: policy.clone(),
+            after_end,
+        }]
+    });
+    let both = [now_lifted.clone(), later_lifted.clone()].concat();
+    let end = Some(plexus_core::now_ms());
+    let weaker = |effect, ends_at, lifted: &[_]| {
+        weaker_restriction_summary(&f.store, &action, effect, ends_at, lifted)
+    };
     for summary in [
         remove_restriction_summary(&f.store, &policy),
-        ending_restriction_summary(&f.store, &policy, "ask_first", Some(i64::MAX)),
-        ending_restriction_summary(&f.store, &policy, "block", Some(plexus_core::now_ms())),
+        weaker("ask_first", None, &now_lifted),
+        weaker("ask_first", end, &now_lifted),
+        weaker("ask_first", end, &both),
+        weaker("ask_first", Some(i64::MAX), &later_lifted),
+        weaker("block", end, &later_lifted),
     ] {
         assert!(operator_confirmation::valid_summary(&summary), "{summary}");
     }

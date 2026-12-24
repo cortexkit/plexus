@@ -7,9 +7,8 @@
 //! `max_tokens`) and misses real credentials (`api_key`, `authorization`).
 //!
 //! Values are never grounds for refusing a call: a legitimate write may quote
-//! something that looks like a token. They are only grounds for withholding a
-//! value from a consent-card preview, which costs nothing; see
-//! [`withhold_from_preview`].
+//! something that looks like a token. They are only grounds for leaving that
+//! token out of a consent-card preview; see [`shown_on_card`].
 
 use serde_json::Value;
 
@@ -29,21 +28,28 @@ pub fn contains_secret_input(value: &Value) -> bool {
     }
 }
 
-/// True when a consent-card preview must not show `child` under `key`: the
-/// key names a credential, or some string inside the value has the shape of
-/// one. Never used to refuse a call.
-pub fn withhold_from_preview(key: &str, child: &Value) -> bool {
-    contains_secret_entry(key, child) || contains_secret_shaped_value(child)
-}
+/// Shown on a card in place of a credential.
+pub(crate) const WITHHELD: &str = "[withheld]";
 
-/// True when any string anywhere inside `value` contains a word shaped like
-/// a known credential format.
-fn contains_secret_shaped_value(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.split_whitespace().any(looks_like_secret),
-        Value::Object(object) => object.values().any(contains_secret_shaped_value),
-        Value::Array(values) => values.iter().any(contains_secret_shaped_value),
-        _ => false,
+/// What a consent card shows of `child` under `key`: all of it, except a value
+/// whose name says it is a credential and each word shaped like one. Leaving out
+/// more would let a caller hide a whole message behind one such word. Never used
+/// to refuse a call.
+pub(crate) fn shown_on_card(key: &str, child: &Value) -> Value {
+    if is_secret_key(key) {
+        return Value::String(WITHHELD.into());
+    }
+    match child {
+        Value::String(text) => Value::String(replace_secret_shaped_words(text, WITHHELD).0),
+        Value::Array(values) => values
+            .iter()
+            .map(|value| shown_on_card("", value))
+            .collect(),
+        Value::Object(object) => object
+            .iter()
+            .map(|(key, value)| (key.clone(), shown_on_card(key, value)))
+            .collect(),
+        other => other.clone(),
     }
 }
 
@@ -189,6 +195,10 @@ fn key_words(key: &str) -> Vec<String> {
 /// credentials with recognized prefixes inside larger words, without losing
 /// surrounding text such as the field names and delimiters in a pasted URL.
 pub fn redact_secret_shaped_words(text: &str) -> (String, bool) {
+    replace_secret_shaped_words(text, "[redacted]")
+}
+
+fn replace_secret_shaped_words(text: &str, marker: &str) -> (String, bool) {
     let mut redacted = String::with_capacity(text.len());
     let mut any = false;
     let mut rest = text;
@@ -200,7 +210,7 @@ pub fn redact_secret_shaped_words(text: &str) -> (String, bool) {
         rest = &rest[word_start..];
         let word_end = rest.find(char::is_whitespace).unwrap_or(rest.len());
         let word = &rest[..word_end];
-        any |= redact_word(word, &mut redacted);
+        any |= redact_word(word, marker, &mut redacted);
         rest = &rest[word_end..];
     }
     (redacted, any)
@@ -241,6 +251,7 @@ fn prefixed_credential_span(text: &str) -> Option<(usize, usize)> {
                     .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
                     .count();
                 if length >= MIN_PREFIX_SUFFIX_BYTES {
+                    let length = length + signed_part(&suffix[length..]);
                     return Some((start, start + prefix.len() + length));
                 }
             }
@@ -249,34 +260,46 @@ fn prefixed_credential_span(text: &str) -> Option<(usize, usize)> {
     None
 }
 
-fn redact_word(mut word: &str, redacted: &mut String) -> bool {
+/// The length of the `.payload.signature` that follows when the token before
+/// `rest` carries a JSON Web Token, as GitHub's newer `ghs_` tokens do.
+fn signed_part(rest: &str) -> usize {
+    let mut length = 0;
+    for _ in 0..2 {
+        let Some(segment) = rest[length..].strip_prefix('.') else {
+            return 0;
+        };
+        let segment = segment
+            .bytes()
+            .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            .count();
+        if segment < MIN_PREFIX_SUFFIX_BYTES {
+            return 0;
+        }
+        length += 1 + segment;
+    }
+    length
+}
+
+fn redact_word(mut word: &str, marker: &str, redacted: &mut String) -> bool {
     let trimmed = trim_credential_word(word);
     let mut span = prefixed_credential_span(word);
     if looks_like_unprefixed_secret(trimmed)
         || span.is_some_and(|(start, end)| &word[start..end] == trimmed)
     {
-        redacted.push_str("[redacted]");
+        redacted.push_str(marker);
         return true;
     }
 
     let mut any = false;
     while let Some((start, end)) = span {
         redacted.push_str(&word[..start]);
-        redacted.push_str("[redacted]");
+        redacted.push_str(marker);
         word = &word[end..];
         span = prefixed_credential_span(word);
         any = true;
     }
     redacted.push_str(word);
     any
-}
-
-/// True when `word` has the shape of a known credential format.
-fn looks_like_secret(word: &str) -> bool {
-    let word = trim_credential_word(word);
-    SECRET_TEXT_PREFIXES.iter().any(|prefix| {
-        word.len() >= prefix.len() + MIN_PREFIX_SUFFIX_BYTES && word.starts_with(prefix)
-    }) || looks_like_unprefixed_secret(word)
 }
 
 fn looks_like_unprefixed_secret(word: &str) -> bool {
@@ -397,11 +420,41 @@ mod tests {
     }
 
     #[test]
-    fn a_secret_shaped_value_is_withheld_from_previews_but_never_refused() {
+    fn only_the_credential_is_left_out_of_a_card_and_the_call_is_never_refused() {
         let quoted = json!(format!("rotate ghp_{} today", "a".repeat(36)));
-        assert!(
-            withhold_from_preview("body", &quoted),
-            "a token-shaped value is withheld from a card preview"
+        assert_eq!(
+            shown_on_card("body", &quoted),
+            "rotate [withheld] today",
+            "one token-shaped word must not hide the text around it"
+        );
+        assert_eq!(
+            shown_on_card("api_key", &json!({"note": "plain"})),
+            WITHHELD
+        );
+        assert_eq!(
+            shown_on_card(
+                "login",
+                &json!({"user": "ada", "password": "x", "n": [1, "sk-"]})
+            ),
+            json!({"user": "ada", "password": WITHHELD, "n": [1, "sk-"]})
+        );
+        // Text can hang on to a token without a space, for example in SQL.
+        assert_eq!(
+            shown_on_card(
+                "query",
+                &json!(format!("ghp_{}';DROP/**/TABLE/**/t", "a".repeat(9)))
+            ),
+            "[withheld]';DROP/**/TABLE/**/t"
+        );
+        let signed = format!(
+            "ghs_{}.{}.{}",
+            "a".repeat(12),
+            "b".repeat(20),
+            "c".repeat(20)
+        );
+        assert_eq!(
+            shown_on_card("note", &json!(format!("use {signed}. Then stop."))),
+            "use [withheld]. Then stop."
         );
         assert!(
             !contains_secret_entry("body", &quoted),
@@ -421,9 +474,10 @@ mod tests {
             .join(".")),
             json!({"nested": [format!("gho_{}", "e".repeat(36))]}),
         ] {
+            let shown = shown_on_card("note", &shaped);
             assert!(
-                withhold_from_preview("note", &shaped),
-                "{shaped} is withheld"
+                shown == WITHHELD || shown == json!({"nested": [WITHHELD]}),
+                "{shaped} is shown as {shown}"
             );
             assert!(
                 !contains_secret_entry("note", &shaped),
@@ -436,7 +490,7 @@ mod tests {
             json!(42),
             json!({"title": "AKIA is a prefix"}),
         ] {
-            assert!(!withhold_from_preview("note", &plain), "{plain} is shown");
+            assert_eq!(shown_on_card("note", &plain), plain);
         }
     }
 

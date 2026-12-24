@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::FederatedCaller;
-use crate::consent_card::{request_body, service_label, ParkedApproval, TransientPreview};
+use crate::consent_card::{
+    file_temporary_preview, preview, request_body, service_label, CardPreview, ParkedApproval,
+};
 use crate::jcs::{self, JcsError};
 use crate::scope::CallScope;
 use crate::storage::target_rules::{Declaration, PairedRuleHolder, PairedRuleOffer};
@@ -170,6 +172,32 @@ impl From<JcsError> for BuildError {
     }
 }
 
+/// The lasting grants a paired computer's card may offer. Each is offered only
+/// where the stored answer spares the person the next card.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LastingGrants {
+    /// "Always allow". It is stored for every read, or every write, of the
+    /// connection. An action that asks first ignores it, and it never covers a
+    /// destination.
+    pub connection: bool,
+    /// A rule for the destinations this call names, or for their domain.
+    pub destinations: bool,
+}
+
+impl LastingGrants {
+    pub(crate) fn for_action(
+        action: &CatalogAction,
+        declaration: &Declaration,
+        asks_first: bool,
+    ) -> Self {
+        let destructive = action.tool_label.as_deref() == Some("destructive");
+        Self {
+            connection: !destructive && !asks_first && declaration.targets.is_none(),
+            destinations: !destructive,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PreparedCard {
     pub record: Record,
@@ -181,7 +209,7 @@ impl PreparedCard {
         mut self,
         declaration: &Declaration,
         uncovered: impl Iterator<Item = &'a Target>,
-        allow_standing: bool,
+        lasting: LastingGrants,
     ) -> Self {
         let binding = &self.record.binding;
         let mut offer = PairedRuleOffer::new(
@@ -198,14 +226,16 @@ impl PreparedCard {
         );
         if self.record.standing_choices_offered {
             offer.choices.insert("deny_always".into(), vec![]);
-            if allow_standing {
-                offer.choices.insert("allow_always".into(), vec![]);
+            if lasting.destinations {
                 offer.add_target_choices(
                     &binding.owner_principal,
                     &binding.subject,
                     &binding.action,
                     uncovered,
                 );
+            }
+            if lasting.connection {
+                offer.choices.insert("allow_always".into(), vec![]);
             } else if let Some(options) = self.body["options"].as_array_mut() {
                 options.retain(|option| option["id"] != "allow_always");
             }
@@ -217,11 +247,12 @@ impl PreparedCard {
     /// File the call's own arguments as a temporary preview in place of the
     /// stored one. Approvals keeps the text only while the card is pending, so
     /// nothing a paired computer sent stays in its history.
-    pub(crate) fn with_transient_preview(mut self, preview: &TransientPreview) -> Self {
-        if let Some(body) = self.body.as_object_mut() {
-            body.remove("preview");
-            body.insert("transient_preview".into(), preview.to_wire());
-        }
+    pub(crate) fn with_temporary_preview(
+        mut self,
+        preview: &CardPreview,
+        reads_complete: bool,
+    ) -> Self {
+        file_temporary_preview(&mut self.body, preview, reads_complete);
         self
     }
 
@@ -233,7 +264,7 @@ impl PreparedCard {
         connection: &ConnectionRecord,
         action: &CatalogAction,
         args: &Value,
-        complete_preview: bool,
+        preview: &CardPreview,
     ) -> Result<Self, BuildError> {
         let scope = match action.risk.as_str() {
             "read" => Scope::Read,
@@ -242,9 +273,11 @@ impl PreparedCard {
         };
         let service = service_label(store, &connection.app_key);
         let action_label = crate::governance::action_label(action, &action.name);
-        let verb = match scope {
-            Scope::Read => "read from",
-            Scope::Write => "make changes in",
+        let risk_shown = action.risk_shown();
+        let verb = match (scope, risk_shown) {
+            (Scope::Read, _) => "read from",
+            (Scope::Write, "destructive") => "change or delete data in",
+            (Scope::Write, _) => "make changes in",
         };
         let prompt = format!("{verb} {service} ({action_label})");
         Self::build(
@@ -256,10 +289,11 @@ impl PreparedCard {
                 action_label: action_label.as_ref(),
                 service_label: &service,
                 scope,
+                risk_shown,
                 schema_hash: Some(&action.schema_hash),
                 prompt: &prompt,
                 args,
-                complete_preview,
+                preview,
             },
         )
     }
@@ -284,10 +318,11 @@ impl PreparedCard {
                 action_label: label,
                 service_label: label,
                 scope: Scope::Read,
+                risk_shown: Scope::Read.as_str(),
                 schema_hash: None,
                 prompt,
                 args,
-                complete_preview: false,
+                preview: &CardPreview::build(preview::LABEL, args, &[])?,
             },
         )
     }
@@ -332,13 +367,14 @@ impl PreparedCard {
                 dedup_key: &dedup_key,
                 action_label: input.action_label,
                 service_label: input.service_label,
-                risk: input.scope.as_str(),
+                risk: input.risk_shown,
                 args: input.args,
-                complete_preview: input.complete_preview,
+                preview: input.preview,
+                temporary_preview: false,
+                reads_complete: false,
                 args_digest: &record.binding.args_digest,
                 expires_in_ms: context.expires_in_ms,
-                transient_preview: None,
-                email_preview: None,
+                email: false,
                 email_scope: None,
             },
             input.prompt,
@@ -372,10 +408,12 @@ struct Inputs<'a> {
     action_label: &'a str,
     service_label: &'a str,
     scope: Scope,
+    /// Words the card only; `scope` is what an answer counts for.
+    risk_shown: &'a str,
     schema_hash: Option<&'a str>,
     prompt: &'a str,
     args: &'a Value,
-    complete_preview: bool,
+    preview: &'a CardPreview,
 }
 
 #[cfg(test)]

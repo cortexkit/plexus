@@ -227,6 +227,25 @@ impl crate::storage::PlexusStore {
             .with_conn_fenced(|tx| attach_card_ref_on_conn(tx, id, card_ref))
     }
 
+    /// Store what the card of a record will carry, as long as no card was ever
+    /// filed for it. Answers false when one was, or the record is settled.
+    pub(crate) fn update_unfiled_federated_offer(
+        &self,
+        id: &str,
+        offer: &crate::storage::target_rules::PairedRuleOffer,
+    ) -> Result<bool, cortexkit_store::StoreError> {
+        let offer = serde_json::to_string(offer)
+            .map_err(|error| cortexkit_store::StoreError::Backend(error.to_string()))?;
+        self.inner.with_conn_fenced(|tx| {
+            Ok(tx.execute(
+                "UPDATE federated_card_records SET offered_rules_json=?2
+                 WHERE id=?1 AND state='pending' AND card_ref IS NULL
+                   AND transient_preview_refiles IS NULL",
+                (id, &offer),
+            )? == 1)
+        })
+    }
+
     /// Detach a card Approvals withdrew because it restarted and lost the
     /// card's temporary preview, so the same call can be filed once more.
     /// Allowed once per record: answers false when the record was refiled

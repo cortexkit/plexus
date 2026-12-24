@@ -29,7 +29,7 @@
 use std::sync::Arc;
 
 use plexus_core::storage::web_search_store::{WebSearchLimits, MAX_WEB_SEARCH_ALLOWANCE};
-use plexus_core::storage::LooseningWrite;
+use plexus_core::storage::{LiftedRestriction, LooseningWrite};
 use plexus_core::web_search::providers::{provider_named, PROVIDER_NAMES};
 use plexus_core::{
     AuditRecord, Ceiling, CeremonyRefusal, DeleteConnectionOutcome, GrantMintRequest, PolicyRecord,
@@ -886,6 +886,34 @@ fn repin_refusal_response(refusal: &RepinActionRefusal) -> Value {
     json!({"error": {"code": refusal.code(), "message": refusal.to_string()}})
 }
 
+/// Why an `allow` for the named action can't be set: a tool that its service, or
+/// the person, calls destructive asks each time whatever is set.
+pub(crate) fn allow_refusal(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+) -> Option<Value> {
+    let connection_id = params["connection_id"].as_str()?;
+    let action = params["action_selector"]
+        .as_str()
+        .filter(|action| *action != "*")?;
+    match state
+        .store()
+        .destructive_tool_allow_forbidden(principal_key, connection_id, action)
+    {
+        Ok(false) => None,
+        Ok(true) => Some(crate::tool_error(
+            "destructive_tool_allow_forbidden",
+            crate::app_ops::DESTRUCTIVE_ASKS_EACH_TIME,
+        )),
+        Err(error) => Some(crate::wire::store_failure(
+            "policy set",
+            "policy could not be set",
+            &error,
+        )),
+    }
+}
+
 /// Create or update the policy scope an operator names, for a change that
 /// needs no further confirmation: an `allow` the caller already confirmed, or
 /// a restriction. A restriction that turns out to loosen the stored one is
@@ -895,9 +923,9 @@ pub(crate) fn set_policy(state: &Arc<ModuleState>, principal_key: &str, params: 
         .unwrap_or_else(|_| crate::loosening::changed_while_asking())
 }
 
-/// Set an `ask_first` or `block` policy. One that ends before the stored
-/// restriction would have needs the person, because calls run unasked from
-/// that moment on.
+/// Set an `ask_first` or `block` policy. One that holds back less than the
+/// stored settings do needs the person: it ends sooner, or only asks first
+/// where they block, and then a standing allow lets calls run unasked.
 pub(crate) async fn set_restriction(
     state: &Arc<ModuleState>,
     principal_key: &str,
@@ -908,12 +936,13 @@ pub(crate) async fn set_restriction(
         state,
         route,
         manifest::ADMIN_SET_POLICY_OP,
-        |stored: &PolicyRecord| {
-            crate::loosening::ending_restriction_summary(
+        |lifted: &LiftedRestrictions| {
+            crate::loosening::weaker_restriction_summary(
                 state.store(),
-                stored,
+                params["action_selector"].as_str().unwrap_or_default(),
                 params["effect"].as_str().unwrap_or_default(),
                 params["expires_at"].as_i64(),
+                lifted,
             )
         },
         |confirmed| write_policy(state, principal_key, params, confirmed),
@@ -921,14 +950,17 @@ pub(crate) async fn set_restriction(
     .await
 }
 
-/// Write the policy, or answer with the stored row the person must confirm
-/// losing first.
+/// The stored restrictions that a new setting for the same calls would weaken.
+type LiftedRestrictions = Vec<LiftedRestriction>;
+
+/// Write the policy, or answer with the restrictions the person must confirm
+/// lifting first.
 fn write_policy(
     state: &Arc<ModuleState>,
     principal_key: &str,
     params: &Value,
-    confirmed: Option<&PolicyRecord>,
-) -> Result<Value, Box<PolicyRecord>> {
+    confirmed: Option<&LiftedRestrictions>,
+) -> Result<Value, Box<LiftedRestrictions>> {
     let invalid =
         |message: &str| Ok(json!({"error": {"code": "invalid_request", "message": message}}));
     let Some(connection_id) = params.get("connection_id").and_then(Value::as_str) else {
@@ -964,6 +996,12 @@ fn write_policy(
         audit.args_redaction_summary = Some(format!("policy effect={effect}"));
         audit
     };
+    if effect == "allow" {
+        // The service can call the tool destructive while the person verifies.
+        if let Some(refusal) = allow_refusal(state, principal_key, params) {
+            return Ok(refusal);
+        }
+    }
     let store = state.store();
     let result = if effect == "allow" {
         store
@@ -1077,11 +1115,12 @@ fn delete_policy(
 /// Delete a connection, with every row keyed by it except its audit rows and
 /// grant revocation snapshots, which age out through audit retention.
 ///
-/// It removes no authority anyone still holds, so it needs no step-up: it
-/// refuses while a grant on the connection is live (revoking those grants is
-/// the explicit act that cuts a consumer off, and this op must never do it as
-/// a side effect), and it refuses a connection that backs a GitHub App
-/// handle, whose lifecycle belongs to the handle. Dry run unless `dry_run` is
+/// It only takes away, so nobody has to verify it. It refuses while a grant made
+/// for this connection is live: revoking those grants is the explicit act that
+/// cuts a consumer off. Permissions that modules hold through a label, such as
+/// the built-in search users' on a search provider, don't stop it and end with
+/// the connection. It also refuses a connection that backs a GitHub App handle,
+/// whose lifecycle belongs to the handle. Dry run unless `dry_run` is
 /// exactly `false`, matching the handle ops. The store writes the audit row
 /// in the delete's own transaction. Deleting a connection that is already
 /// gone reports `connection_not_found` and writes nothing, so a retry is safe.

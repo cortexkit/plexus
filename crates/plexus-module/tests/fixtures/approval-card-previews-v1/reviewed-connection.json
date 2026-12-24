@@ -1,0 +1,49 @@
+{
+  "args_digest": "sha256:9c2f5da0252528e579e20a5294628dcebed4e1159cec15e85849dd36c069af01",
+  "dedup_key": "reserved:broca:reviewed",
+  "default": "deny",
+  "expires_in_ms": 60000,
+  "facts": [
+    {
+      "label": "Action",
+      "value": "use “Mock Chat” for Post a message"
+    },
+    {
+      "label": "Effect",
+      "value": "Changes data"
+    }
+  ],
+  "kind": "consent",
+  "late_execution": "notify_only",
+  "material_damage": true,
+  "on_expiry": "deny",
+  "options": [
+    {
+      "effect": "grant",
+      "id": "approve",
+      "label": "Allow once"
+    },
+    {
+      "effect": "grant",
+      "id": "always_action",
+      "label": "Always allow a Fonso (agent) to do this"
+    },
+    {
+      "effect": "decline",
+      "id": "deny",
+      "label": "Don't allow"
+    }
+  ],
+  "preview": {
+    "label": "Will send",
+    "text": "text: hello\nsecond line"
+  },
+  "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",
+  "requester_ref": "req_fixture",
+  "target": {
+    "kind": "service",
+    "label": "Mock Chat"
+  },
+  "title": "Post a message on Mock Chat",
+  "urgency": "normal"
+}

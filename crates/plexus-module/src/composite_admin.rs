@@ -33,8 +33,8 @@ pub(crate) trait Composite {
     /// Everything an apply would do, for the preview reply.
     fn preview(&self) -> Value;
     /// The compact confirmation prompt names the change; the preview lists
-    /// every item. The prompt never names a vault credential, instance address
-    /// or secret.
+    /// every item. The prompt never names a vault credential or secret, and of
+    /// an instance address only the host.
     fn summary(&self) -> String;
 
     fn repeats_choice(&self, _state: &ModuleState) -> bool {
@@ -138,6 +138,27 @@ pub(crate) fn prompt_label(value: &str) -> String {
             }
         })
         .collect()
+}
+
+/// The host of an address the caller supplied, for a prompt. A long one keeps
+/// its end, which says whose host it is.
+pub(crate) fn prompt_host(instance: &plexus_core::instance_url::InstanceUrl) -> String {
+    const MAX_CHARS: usize = 40;
+    let host = prompt_host_chars(&instance.host());
+    let length = host.chars().count();
+    if length <= MAX_CHARS {
+        return host;
+    }
+    let end: String = host.chars().skip(length - (MAX_CHARS - 1)).collect();
+    format!("…{end}")
+}
+
+/// Like [`prompt_label`], with the brackets of an IPv6 address.
+fn prompt_host_chars(host: &str) -> String {
+    match host.strip_prefix('[').and_then(|rest| rest.split_once(']')) {
+        Some((address, port)) => format!("[{}]{}", prompt_label(address), prompt_label(port)),
+        None => prompt_label(host),
+    }
 }
 
 /// A list of labels for a prompt or a preview line.

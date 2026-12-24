@@ -3,13 +3,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use plexus_core::instance_url::InstanceUrl;
 use plexus_core::storage::labels::{
     BindingLabels, LabelChange, LabelGrant, LabelGrantSpec, LabelPlan, LabelRefusal,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::composite_admin::{self, prompt_label, refusal, Caller, Composite};
+use crate::composite_admin::{self, prompt_host, prompt_label, refusal, Caller, Composite};
 use crate::{ceremony, manifest, ModuleError, ModuleState};
 
 fn store_failure(error: &impl std::fmt::Display) -> Value {
@@ -264,10 +265,12 @@ pub(crate) fn binding_labels(
         .map_err(|error| store_failure(&error))
 }
 
-pub(crate) fn binding_summary(base: &str, labels: &BindingLabels, digest: &str) -> String {
+/// `at` names the host an address leads to, for example " at searx.example.org",
+/// and is empty without one. Both forms of the sentence say it.
+fn binding_summary(base: &str, at: &str, labels: &BindingLabels, digest: &str) -> String {
     let holders = modules(&labels.grants);
     let named = format!(
-        "{base}; labels: {}; grant holders: {}",
+        "{base}{at}; labels: {}; grant holders: {}",
         labels.labels.iter().cloned().collect::<Vec<_>>().join(", "),
         if holders.is_empty() {
             "none".into()
@@ -276,7 +279,7 @@ pub(crate) fn binding_summary(base: &str, labels: &BindingLabels, digest: &str) 
         }
     );
     let counted = format!(
-        "Connect with {} labels and {} module grant holders; full list in preview",
+        "Connect{at} with {} labels and {} module grant holders; full list in preview",
         labels.labels.len(),
         holders.len()
     );
@@ -286,6 +289,7 @@ pub(crate) fn binding_summary(base: &str, labels: &BindingLabels, digest: &str) 
 struct TicketPlan {
     app: String,
     id: String,
+    instance: Option<InstanceUrl>,
     labels: BindingLabels,
     digest: String,
     dry_run: bool,
@@ -297,8 +301,13 @@ impl Composite for TicketPlan {
     }
 
     fn preview(&self) -> Value {
-        json!({"app_key":self.app,"connection_id":self.id,"binding_labels":self.labels,
-               "summary":self.summary(),"plan_digest":self.digest,"dry_run":true})
+        let mut preview = json!({"app_key":self.app,"connection_id":self.id,
+            "binding_labels":self.labels, "summary":self.summary(),
+            "plan_digest":self.digest,"dry_run":true});
+        if let Some(instance) = &self.instance {
+            preview["instance_url"] = json!(instance.host());
+        }
+        preview
     }
 
     fn summary(&self) -> String {
@@ -307,10 +316,14 @@ impl Composite for TicketPlan {
             prompt_label(&self.app),
             prompt_label(&self.id)
         );
+        let at = match &self.instance {
+            Some(instance) => format!(" at {}", prompt_host(instance)),
+            None => String::new(),
+        };
         if self.labels.labels.is_empty() {
-            base
+            base + &at
         } else {
-            binding_summary(&base, &self.labels, &self.digest)
+            binding_summary(&base, &at, &self.labels, &self.digest)
         }
     }
 }
@@ -332,6 +345,13 @@ fn ticket_plan(state: &Arc<ModuleState>, owner: &str, params: &Value) -> Result<
         .map(|value| value.as_bool().ok_or_else(invalid))
         .transpose()?
         .unwrap_or(false);
+    // The person confirms where the connection will lead, so an address that
+    // can't be read is refused before anyone is asked.
+    let instance = params
+        .get("instance_url")
+        .map(|value| InstanceUrl::parse(value.as_str().unwrap_or_default()))
+        .transpose()
+        .map_err(|message| refusal("invalid_request", message))?;
     let labels = binding_labels(state, owner, app, &id)?;
     let mut snapshot = params.clone();
     let fields = snapshot.as_object_mut().ok_or_else(invalid)?;
@@ -349,6 +369,7 @@ fn ticket_plan(state: &Arc<ModuleState>, owner: &str, params: &Value) -> Result<
     Ok(TicketPlan {
         app: app.into(),
         id,
+        instance,
         labels,
         digest,
         dry_run,
@@ -391,13 +412,15 @@ mod tests {
                 connection_count: 1,
             }],
         };
-        let overhead = binding_summary("a", &labels, &digest).chars().count() - 1;
+        let overhead = binding_summary("a", "", &labels, &digest).chars().count() - 1;
         let base = "x".repeat(200 - overhead);
-        let fits = binding_summary(&base, &labels, &digest);
+        let fits = binding_summary(&base, "", &labels, &digest);
         assert_eq!(fits.chars().count(), 200);
         assert!(fits.contains("labels: github; grant holders: basal"));
-        let exceeds = binding_summary(&format!("{base}x"), &labels, &digest);
+        let at = format!(" at …{}", "h".repeat(39));
+        let exceeds = binding_summary(&base, &at, &labels, &digest);
         assert!(crate::operator_confirmation::valid_summary(&exceeds));
+        assert!(exceeds.contains(&at), "{exceeds}");
         assert!(exceeds.contains("1 labels and 1 module grant holders; full list in preview"));
         assert!(exceeds.contains(&digest));
     }

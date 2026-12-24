@@ -1,0 +1,50 @@
+{
+  "args_digest": "sha256:13cbc379222ac8ea523aecb23b737c08e4f77a4a80ba06578fbd85c2c977ff20",
+  "dedup_key": "reserved:broca:unseen-characters.json",
+  "default": "deny",
+  "expires_in_ms": 60000,
+  "facts": [
+    {
+      "label": "Action",
+      "value": "use “Mock Chat” for Post a message"
+    },
+    {
+      "label": "Effect",
+      "value": "Changes data"
+    }
+  ],
+  "kind": "consent",
+  "late_execution": "notify_only",
+  "material_damage": true,
+  "on_expiry": "deny",
+  "options": [
+    {
+      "effect": "grant",
+      "id": "approve",
+      "label": "Allow once"
+    },
+    {
+      "effect": "grant",
+      "id": "always_action",
+      "label": "Always allow a Fonso (agent) to do this"
+    },
+    {
+      "effect": "decline",
+      "id": "deny",
+      "label": "Don't allow"
+    }
+  ],
+  "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",
+  "requester_ref": "req_fixture",
+  "target": {
+    "kind": "service",
+    "label": "Mock Chat"
+  },
+  "title": "Post a message on Mock Chat",
+  "transient_preview": {
+    "complete": true,
+    "label": "Post a message in Mock Chat",
+    "text": "Characters that can't be seen are shown as codes, such as \\u202e.\n\ntext: Pay \\u202e001\\u202c to\\u200b Ada ❤️"
+  },
+  "urgency": "normal"
+}

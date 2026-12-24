@@ -64,7 +64,7 @@ impl CardWaitCancellation {
         }
     }
 
-    pub(crate) fn is_cancelled(&self) -> bool {
+    pub fn is_cancelled(&self) -> bool {
         *self.cancelled.lock().unwrap_or_else(|e| e.into_inner())
     }
 

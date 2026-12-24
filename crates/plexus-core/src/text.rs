@@ -96,6 +96,36 @@ pub fn bounded_label(text: &str, max_chars: usize) -> Option<String> {
     Some(shorten_label(clean, max_chars))
 }
 
+/// `text` with every character that nobody could see written as its code, such
+/// as `\u202e`. A character without width, or one that turns the reading
+/// direction, can make a person approve something else than they read. Line
+/// breaks and tabs stay. So does one variation selector after a visible
+/// character, as in many emoji: it only picks how that character is drawn.
+pub(crate) fn show_unseen(text: &str) -> String {
+    use std::fmt::Write;
+    let mut shown = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut can_be_varied = false;
+    while let Some(ch) = chars.next() {
+        let selector = is_variation_selector(ch);
+        let seen = match ch {
+            '\n' | '\t' => true,
+            '\r' => chars.peek() == Some(&'\n'),
+            _ if selector => can_be_varied,
+            _ => !is_hidden(ch) && subc_protocol::manifest::is_display_safe_char(ch),
+        };
+        can_be_varied = seen && !selector && !ch.is_whitespace();
+        if seen {
+            shown.push(ch);
+        } else if u32::from(ch) > 0xffff {
+            write!(shown, "\\u{{{:x}}}", u32::from(ch)).expect("writing to String is infallible");
+        } else {
+            write!(shown, "\\u{:04x}", u32::from(ch)).expect("writing to String is infallible");
+        }
+    }
+    shown
+}
+
 pub(crate) fn shorten_label(text: &str, max_chars: usize) -> String {
     if prefix_within_chars(text, max_chars).1 {
         let (prefix, _) = prefix_within_chars(text, max_chars.saturating_sub(1));
@@ -120,6 +150,24 @@ mod tests {
             assert_eq!(short_title(Some(title)), None, "{title}");
         }
         assert_eq!(short_title(None), None);
+    }
+
+    #[test]
+    fn unseen_characters_are_shown_as_codes_and_all_others_stay() {
+        for (text, shown) in [
+            ("a\u{202e}b\u{200b}c", "a\\u202eb\\u200bc"),
+            ("soft\u{ad}hyphen \u{3164}", "soft\\u00adhyphen \\u3164"),
+            ("tag\u{e0041}", "tag\\u{e0041}"),
+            ("lone\rreturn\0", "lone\\u000dreturn\\u0000"),
+            // A run of selectors can carry data. One after a visible character
+            // can't.
+            ("❤\u{fe0f}\u{fe0f} \u{fe0f}", "❤\u{fe0f}\\ufe0f \\ufe0f"),
+        ] {
+            assert_eq!(show_unseen(text), shown);
+        }
+        for text in ["", "Zoë ❤\u{fe0f} 日本 שלום", "one\ntwo\r\n\tthree"] {
+            assert_eq!(show_unseen(text), text);
+        }
     }
 
     #[test]

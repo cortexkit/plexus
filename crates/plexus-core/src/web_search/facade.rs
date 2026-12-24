@@ -286,7 +286,9 @@ pub(crate) fn policy_effect(
         })?;
     Ok(crate::governance::catalog_policy_effect(
         action,
-        policy.as_ref().map(|p| p.effect.as_str()),
+        policy.as_ref().map(|policy| {
+            crate::governance::PolicySetting::new(&policy.action_selector, &policy.effect)
+        }),
         None,
     ))
 }

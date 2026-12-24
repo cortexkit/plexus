@@ -47,7 +47,7 @@
   },
   "title": "Write item on mock",
   "transient_preview": {
-    "label": "What it sends",
+    "label": "Write item in mock",
     "text": "repo: o/r"
   },
   "urgency": "normal"

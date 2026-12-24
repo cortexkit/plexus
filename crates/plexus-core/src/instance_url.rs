@@ -29,6 +29,17 @@ impl InstanceUrl {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// Where the address leads, for the person who confirms it: the host, and
+    /// the port unless it is the usual one. The path stays private.
+    pub fn host(&self) -> String {
+        let url = reqwest::Url::parse(&self.0).expect("a stored address was parsed before");
+        let host = url.host_str().unwrap_or_default();
+        match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        }
+    }
 }
 
 impl fmt::Debug for InstanceUrl {
@@ -71,6 +82,24 @@ mod tests {
                 .as_str(),
             "https://example.org/base"
         );
+    }
+
+    #[test]
+    fn the_host_names_only_an_unusual_port_and_never_the_path() {
+        for (address, host) in [
+            (
+                "https://Searx.Example.org/private-path",
+                "searx.example.org",
+            ),
+            ("https://searx.example.org:443", "searx.example.org"),
+            ("https://searx.example.org:8443/x", "searx.example.org:8443"),
+            ("http://127.0.0.1:8080", "127.0.0.1:8080"),
+            ("http://[::1]:8888", "[::1]:8888"),
+            // Letters that only look like others are shown as what they are.
+            ("https://ехample.org", "xn--ample-ywe6i.org"),
+        ] {
+            assert_eq!(InstanceUrl::parse(address).unwrap().host(), host);
+        }
     }
 
     #[test]

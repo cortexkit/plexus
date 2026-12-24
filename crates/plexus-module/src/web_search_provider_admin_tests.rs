@@ -320,7 +320,10 @@ async fn longest_provider_with_all_callers_has_a_daemon_valid_summary() {
         .unwrap_or_else(|| panic!("{}", outcome.reply));
     assert!(operator_confirmation::valid_summary(summary), "{summary}");
     assert!(summary.contains(provider.name));
-    assert!(summary.contains("3 callers"));
+    assert!(
+        summary.contains("search only, for basal, broca"),
+        "{summary}"
+    );
     assert!(!summary.contains("apikey:"));
     assert_eq!(
         outcome.reply["error"]["code"],
@@ -402,8 +405,7 @@ async fn an_applied_add_asks_once_and_writes_what_the_manual_commands_write() {
         "tavily",
         "conn-web-search-tavily",
         "stored key",
-        "ceiling read on search",
-        "grant invoke read to 3 callers",
+        "search only, for basal, broca, prefrontal",
     ] {
         assert!(summary.contains(named), "{named} missing from {summary}");
     }
@@ -895,7 +897,7 @@ async fn built_in_grants_let_an_operator_add_a_provider_without_naming_grantees(
 }
 
 /// Run the SearXNG flow and return every reply and prompt it produced, so the
-/// caller can check that none repeats the instance address.
+/// caller can check that none repeats the private part of the instance address.
 async fn searxng_flow(fixture: &Fixture) -> Vec<String> {
     let mut seen = Vec::new();
     let missing = add(
@@ -924,7 +926,7 @@ async fn searxng_flow(fixture: &Fixture) -> Vec<String> {
         (
             &json!("anonymous"),
             &Value::Null,
-            &json!("supplied (not shown)")
+            &json!("private-searx-canary.invalid")
         ),
         "{}",
         preview.reply
@@ -940,6 +942,13 @@ async fn searxng_flow(fixture: &Fixture) -> Vec<String> {
     );
     assert_eq!(applied.prompts.len(), 1);
     assert!(applied.prompts[0].contains("anonymous"));
+    assert!(
+        applied.prompts[0].starts_with(
+            "add web search provider searxng at private-searx-canary.invalid: connect"
+        ),
+        "the person must read where searches will go: {}",
+        applied.prompts[0]
+    );
     seen.push(applied.reply.to_string());
     seen.extend(applied.prompts);
     let connection = fixture
@@ -971,20 +980,123 @@ async fn searxng_flow(fixture: &Fixture) -> Vec<String> {
             reply.reply
         );
         assert_eq!(snapshot(&fixture.path, true), before);
+        assert!(!reply.reply.to_string().contains("searx-canary"));
         seen.push(reply.reply.to_string());
     }
     seen
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn searxng_requires_an_instance_and_never_repeats_it() {
+async fn searxng_requires_an_instance_and_names_only_its_host() {
     let fixture = fixture("add-provider-searxng");
     for text in searxng_flow(&fixture).await {
         assert!(
-            !text.contains("private-searx-canary") && !text.contains("secret-instance-path"),
-            "the instance address was repeated: {text}"
+            !text.contains("secret-instance-path"),
+            "the private part of the instance address was repeated: {text}"
         );
     }
+}
+
+/// A program can supply any address. The setting that skips repeated choices
+/// covers a key the person stored, which says nothing about where searches go.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_supplied_address_is_confirmed_even_when_repeated_choices_are_not() {
+    let fixture = fixture("add-provider-address-asks");
+    fixture.state.runtime.engine.safety_settings().apply(
+        plexus_core::safety_settings::SafetyChoices {
+            skip_repeat_choices: true,
+            ..Default::default()
+        },
+    );
+    let stored_key = add(
+        &fixture.state,
+        &fixture.path,
+        json!({"provider":"tavily","grantees":CALLERS,"dry_run":false}),
+        Ok(()),
+    )
+    .await;
+    assert_eq!(
+        stored_key.reply["result"]["applied"], true,
+        "{}",
+        stored_key.reply
+    );
+    assert!(
+        stored_key.prompts.is_empty(),
+        "the stored key is the choice"
+    );
+
+    let before = snapshot(&fixture.path, true);
+    let elsewhere = add(
+        &fixture.state,
+        &fixture.path,
+        json!({"provider":"searxng","grantees":CALLERS,"with_key":true,"dry_run":false,
+            "instance_url":"https://searx.example.org.with.some.more.labels.attacker.example:8443/x"}),
+        Err(subc_protocol::error_codes::OPERATOR_DECLINED),
+    )
+    .await;
+    assert_eq!(elsewhere.prompts.len(), 1, "{}", elsewhere.reply);
+    let summary = &elsewhere.prompts[0];
+    // A long host keeps its end, which says whose it is.
+    assert!(
+        summary.starts_with("add web search provider searxng at …")
+            && summary.contains(".attacker.example:8443: connect "),
+        "{summary}"
+    );
+    assert_ne!(
+        snapshot(&fixture.path, true),
+        before,
+        "the refusal is audited"
+    );
+    assert!(fixture
+        .store
+        .connection("direct", "conn-web-search-searxng")
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_ticket_for_an_address_names_its_host() {
+    let fixture = fixture("ticket-address");
+    let ticket = |address: &str, dry_run: bool| {
+        json!({"method": manifest::ADMIN_ISSUE_TICKET_OP, "params": {
+            "app_key":"searxng_rest","connection_id":"conn-search",
+            "action_selectors":["search"],"risk_ceiling":"read",
+            "instance_url":address,"dry_run":dry_run}})
+    };
+    let preview = request(
+        &fixture.state,
+        &fixture.path,
+        ticket(SEARXNG_CANARY, true),
+        Ok(()),
+    )
+    .await;
+    let plan = &preview.reply["result"];
+    assert_eq!(
+        plan["instance_url"], "private-searx-canary.invalid",
+        "{plan}"
+    );
+    let mut issue = ticket(SEARXNG_CANARY, false);
+    issue["params"]["plan_digest"] = plan["plan_digest"].clone();
+    let issued = request(&fixture.state, &fixture.path, issue, Ok(())).await;
+    assert_eq!(issued.prompts.len(), 1, "{}", issued.reply);
+    assert!(
+        issued.prompts[0].contains(" at private-searx-canary.invalid"),
+        "{}",
+        issued.prompts[0]
+    );
+    for text in [preview.reply.to_string(), issued.prompts[0].clone()] {
+        assert!(!text.contains("secret-instance-path"), "{text}");
+    }
+
+    let unreadable = request(
+        &fixture.state,
+        &fixture.path,
+        ticket("http://remote.invalid", false),
+        Ok(()),
+    )
+    .await;
+    assert_eq!(unreadable.reply["error"]["code"], "invalid_request");
+    assert!(unreadable.prompts.is_empty());
 }
 
 #[test]

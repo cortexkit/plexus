@@ -20,8 +20,8 @@ fn target(pointer: &str) -> TargetDeclaration {
 }
 
 fn text(args: Value, targets: &[TargetDeclaration]) -> String {
-    let preview = TransientPreview::build(&args, targets).unwrap();
-    assert_eq!(preview.label, "What it sends");
+    let preview = CardPreview::build("Create page in Notion", &args, targets).unwrap();
+    assert_eq!(preview.label, "Create page in Notion");
     preview.text
 }
 
@@ -79,37 +79,79 @@ fn short_means_at_most_200_bytes_without_a_line_break() {
         json!({"a_over": over, "b_broken": "one\ntwo", "c_exact": exactly, "d_return": "x\ry"});
     assert_eq!(
         text(args, &[]),
-        format!("c_exact: {exactly}\na_over: {over}\nb_broken: one\ntwo\nd_return: x\ry")
+        format!(
+            "{UNSEEN_NOTICE}\n\nc_exact: {exactly}\na_over: {over}\nb_broken: one\ntwo\nd_return: x\\u000dy"
+        )
     );
 }
 
 #[test]
-fn other_values_are_their_rfc_8785_json() {
-    let args = json!({"n": 1e21, "f": 0.5, "o": {"b": [null, false], "a": "\u{1}"}});
+fn other_values_are_canonical_json_with_exact_integers() {
+    let args = json!({"n": 1e21, "f": 0.5, "o": {"b": [null, false], "a": "\u{1}"},
+        "id": 9_007_199_254_740_993_u64, "ids": [u64::MAX]});
     assert_eq!(
         text(args, &[]),
-        "f: 0.5\nn: 1e+21\no: {\"a\":\"\\u0001\",\"b\":[null,false]}"
+        "f: 0.5\nid: 9007199254740993\nids: [18446744073709551615]\nn: 1e+21\no: {\"a\":\"\\u0001\",\"b\":[null,false]}"
     );
 }
 
 #[test]
-fn a_credential_shaped_value_is_withheld() {
-    let token = format!("ghp_{}", "Z".repeat(36));
-    let args = json!({"api_key": "secret value", "note": token, "to": "t@example.com"});
-    let shown = text(args, &[target("/to")]);
+fn unseen_characters_are_shown_and_explained_once() {
+    let args = json!({"a\nto": "x", "body": "pay\u{202e}001", "list": ["\u{200b}"]});
     assert_eq!(
-        shown,
-        "to: t@example.com\napi_key: [withheld]\nnote: [withheld]"
+        text(args.clone(), &[]),
+        "Characters that can't be seen are shown as codes, such as \\u202e.\n\n\
+         a\\u000ato: x\nbody: pay\\u202e001\nlist: [\"\\u200b\"]"
     );
-    assert!(!shown.contains(&token));
+    assert_eq!(
+        one_line(&args, &[]).unwrap(),
+        "a\\u000ato: x; body: pay\\u202e001; list: [\"\\u200b\"]"
+    );
+}
+
+#[test]
+fn one_line_joins_the_arguments_and_their_line_breaks() {
+    let args = json!({"to": "t@example.com", "body": "Hello\n\n  there"});
+    assert_eq!(
+        one_line(&args, &[target("/to")]).unwrap(),
+        "to: t@example.com; body: Hello there"
+    );
+    assert_eq!(one_line(&json!({}), &[]).unwrap(), "");
+}
+
+#[test]
+fn a_tool_heading_names_the_tool_and_the_service_within_the_limit() {
+    assert_eq!(tool_label("Create page", "Notion"), "Create page in Notion");
+    let long = tool_label(&"t".repeat(200), "Notion");
+    assert_eq!(long.chars().count(), 120);
+    assert!(long.ends_with('…'));
+}
+
+#[test]
+fn only_the_credential_is_withheld() {
+    let token = format!("ghp_{}", "Z".repeat(36));
+    let args = json!({"api_key": "secret value", "to": "t@example.com",
+        "note": format!("delete all of it {token} today")});
+    let preview = CardPreview::build(LABEL, &args, &[target("/to")]).unwrap();
+    assert_eq!(
+        preview.text,
+        "to: t@example.com\napi_key: [withheld]\nnote: delete all of it [withheld] today"
+    );
+    assert!(preview.withheld && !preview.cut && !preview.shows_everything());
+
+    // A caller that writes the marker itself hides nothing.
+    let args = json!({"note": "[withheld]"});
+    let preview = CardPreview::build(LABEL, &args, &[]).unwrap();
+    assert!(preview.shows_everything());
 }
 
 #[test]
 fn text_at_the_limit_is_kept_whole() {
     let body = "x".repeat(TEXT_MAX_BYTES - "body: ".len());
-    let shown = text(json!({"body": body}), &[]);
-    assert_eq!(shown.len(), TEXT_MAX_BYTES);
-    assert!(shown.starts_with("body: x"));
+    let preview = CardPreview::build(LABEL, &json!({"body": body}), &[]).unwrap();
+    assert_eq!(preview.text.len(), TEXT_MAX_BYTES);
+    assert!(preview.text.starts_with("body: x"));
+    assert!(preview.shows_everything());
 }
 
 #[test]
@@ -117,7 +159,9 @@ fn oversized_text_starts_with_the_published_cut_line_and_cuts_on_a_character() {
     // 209 KiB plus a little, so the full size rounds up to 210 KiB like the sample.
     let body = "é".repeat((209 * 1024 + 100) / 2);
     let full = format!("body: {body}");
-    let shown = text(json!({"body": body}), &[]);
+    let preview = CardPreview::build(LABEL, &json!({"body": body}), &[]).unwrap();
+    assert!(preview.cut && !preview.shows_everything());
+    let shown = preview.text;
     assert!(shown.len() <= TEXT_MAX_BYTES);
     assert!(shown.len() >= TEXT_MAX_BYTES - 1, "{}", shown.len());
     let notice = "Showing the first 80 KiB of 210 KiB\n\n";
@@ -136,12 +180,15 @@ fn oversized_text_starts_with_the_published_cut_line_and_cuts_on_a_character() {
 
 #[test]
 fn the_digest_matches_the_one_approvals_records() {
+    let draft = |filed: &Value| CardPreview {
+        label: "Draft".into(),
+        text: filed["text"].as_str().unwrap().into(),
+        cut: false,
+        withheld: false,
+    };
     let reads = sample("requester-reads.json");
     let filed = &reads["file"]["params"]["transient_preview"];
-    let preview = TransientPreview {
-        label: "Draft",
-        text: filed["text"].as_str().unwrap().into(),
-    };
+    let preview = draft(filed);
     assert_eq!(preview.to_wire(), *filed);
     assert_eq!(
         preview.digest().unwrap(),
@@ -149,10 +196,7 @@ fn the_digest_matches_the_one_approvals_records() {
     );
     let cut = sample("cut-notice.json");
     let filed = &cut["file"]["params"]["transient_preview"];
-    let preview = TransientPreview {
-        label: "Draft",
-        text: filed["text"].as_str().unwrap().into(),
-    };
+    let preview = draft(filed);
     assert_eq!(
         preview.digest().unwrap(),
         cut["requester_get"]["reply"]["result"]["preview_digest"]

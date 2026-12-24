@@ -375,6 +375,17 @@ impl CatalogAction {
     pub(crate) fn schema_pinned(&self) -> bool {
         self.schema != catalog_store::placeholder_catalog_schema()
     }
+
+    /// The risk that a card words the call by. A server-listed tool labelled
+    /// destructive runs under write risk, so that grants and limits treat it
+    /// like the service's other changes, but the person has to read that it can
+    /// delete.
+    pub(crate) fn risk_shown(&self) -> &str {
+        match self.tool_label.as_deref() {
+            Some("destructive") => "destructive",
+            _ => &self.risk,
+        }
+    }
 }
 
 /// The current catalog action together with the schema preserved for its review.
@@ -1142,6 +1153,15 @@ pub enum OwnedPolicyOutcome {
     Unchanged,
     ConnectionNotFound,
     ActionNotFound,
+}
+
+/// A stored `ask_first` or `block` that a new restriction would weaken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiftedRestriction {
+    pub stored: PolicyRecord,
+    /// The calls get through once the new restriction has ended. Otherwise they
+    /// do while it stands, because it only asks where `stored` blocks.
+    pub after_end: bool,
 }
 
 /// The outcome of a write that needs the person's confirmation when it loosens

@@ -24,11 +24,6 @@
       "label": "Allow this time"
     },
     {
-      "effect": "grant",
-      "id": "allow_always",
-      "label": "Always allow"
-    },
-    {
       "effect": "decline",
       "id": "deny_once",
       "label": "Don't allow"
@@ -40,7 +35,7 @@
     }
   ],
   "preview": {
-    "label": "Will send",
+    "label": "Write item in mock",
     "text": "repo: o/r"
   },
   "prompt": "make changes in mock (Write item)",
