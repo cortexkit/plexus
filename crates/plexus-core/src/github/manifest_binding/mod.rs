@@ -93,9 +93,6 @@ pub struct Progress {
     stopped_agents: BTreeMap<String, i64>,
     stopped: bool,
     ask_again_soon: bool,
-    /// The vault is too old for `manifest.propose_groups`, so it isn't asked
-    /// again until this module's next start.
-    groups_unsupported: bool,
     groups_status: Option<GroupsStatus>,
 }
 
@@ -955,7 +952,7 @@ impl ApprovalPass<'_> {
     /// vault knows which those are, so this only gives it the occasion.
     fn propose_groups(&mut self) {
         const METHOD: &str = "manifest.propose_groups";
-        if self.progress.groups_unsupported || !self.grants_mode() {
+        if !self.grants_mode() {
             return;
         }
         let reply = self
@@ -965,7 +962,9 @@ impl ApprovalPass<'_> {
             .and_then(GroupsProposal::decode);
         let failures = format!("{METHOD}:");
         match reply {
-            Ok(None) => self.progress.groups_unsupported = true,
+            // The vault is too old for it. It can be updated without a new
+            // start of this module, so the next look asks again.
+            Ok(None) => {}
             Ok(Some(proposal)) => {
                 self.progress
                     .logged

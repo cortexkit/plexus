@@ -759,7 +759,7 @@ fn new_permission_groups_are_asked_for_once_in_each_look_after_the_bots() {
 }
 
 #[test]
-fn a_vault_that_has_no_groups_question_is_not_asked_it_again() {
+fn a_vault_without_the_groups_question_is_asked_quietly_until_it_has_it() {
     for reply in [
         json!({"code":"method_not_found"}),
         json!({"code":"unknown_method"}),
@@ -770,9 +770,15 @@ fn a_vault_that_has_no_groups_question_is_not_asked_it_again() {
         f.groups(Ok(reply.clone()));
         f.discover();
         f.discover();
-        assert_eq!(f.asked(), [LIST, GROUPS, LIST], "{reply}");
+        assert_eq!(f.asked(), [LIST, GROUPS, LIST, GROUPS], "{reply}");
         assert!(f.progress.logged.is_empty(), "no warning: {reply}");
         assert!(!f.progress.ask_again_soon(), "{reply}");
+        // It was updated meanwhile.
+        f.groups(Ok(
+            json!({"result":{"status":"pending","card_id":"card-1","rows":39}}),
+        ));
+        f.discover();
+        assert_eq!(f.progress.groups_status, Some(GroupsStatus::Pending));
     }
 }
 
