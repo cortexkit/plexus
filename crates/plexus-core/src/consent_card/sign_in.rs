@@ -512,7 +512,7 @@ mod tests {
     }
 
     fn labels() -> BTreeMap<String, String> {
-        ["PLEX", "ALF", "CUE", "ADA", "BOB"]
+        ["Cedar", "Birch", "CUE", "ADA", "BOB"]
             .map(|name| (name.to_lowercase(), name.to_owned()))
             .into()
     }
@@ -530,15 +530,15 @@ mod tests {
         let mut one = request(&[("plex", "Execute")], missing.clone());
         assert_eq!(
             prompt(&one),
-            format!("PLEX wants to use “Execute” in Cloudflare. The sign-in doesn't allow that yet. {rest}")
+            format!("Cedar wants to use “Execute” in Cloudflare. The sign-in doesn't allow that yet. {rest}")
         );
         one.signed_in_without = true;
         assert_eq!(
             prompt(&one),
-            format!("You signed in at Cloudflare, but `workers:write` isn't ticked there yet. PLEX wants to use “Execute” in Cloudflare. {rest}")
+            format!("You signed in at Cloudflare, but `workers:write` isn't ticked there yet. Cedar wants to use “Execute” in Cloudflare. {rest}")
         );
         let quotes = request(&[("alf", "Say “hi”"), ("plex", "Execute")], missing.clone());
-        assert!(prompt(&quotes).starts_with("ALF wants to use “Say 'hi'” in Cloudflare. "));
+        assert!(prompt(&quotes).starts_with("Birch wants to use “Say 'hi'” in Cloudflare. "));
         assert!(prompt(&request(&[("unknown-id", "Execute")], missing))
             .starts_with("A Fonso (unknown-id) wants to use “Execute” in Cloudflare. "));
     }
@@ -556,7 +556,7 @@ mod tests {
             let body = request_body(&request(&askers, missing.clone()), &labels(), names_asker);
             let shown = names_asker.then(|| json!({"agent_id": "plex"}));
             assert_eq!(body.get("asked_by"), shown.as_ref());
-            assert!(body["prompt"].as_str().unwrap().starts_with("PLEX wants"));
+            assert!(body["prompt"].as_str().unwrap().starts_with("Cedar wants"));
             waiting.push(
                 body["facts"]
                     .get(3)
@@ -568,10 +568,10 @@ mod tests {
             waiting,
             [
                 None,
-                also("ALF"),
-                also("ALF and CUE"),
-                also("ALF, CUE and ADA"),
-                also("ALF, CUE, ADA and 1 more"),
+                also("Birch"),
+                also("Birch and CUE"),
+                also("Birch, CUE and ADA"),
+                also("Birch, CUE, ADA and 1 more"),
             ]
         );
     }
@@ -588,7 +588,7 @@ mod tests {
             let body = request_body(request, &labels(), false);
             let prompt = body["prompt"].as_str().unwrap();
             (
-                prompt.split(" PLEX ").next().unwrap().to_owned(),
+                prompt.split(" Cedar ").next().unwrap().to_owned(),
                 body["facts"][0]["value"].as_str().unwrap().to_owned(),
                 body["facts"][2]["value"].as_str().unwrap().to_owned(),
             )
@@ -598,7 +598,7 @@ mod tests {
             .insert("update_issue".into(), tool("Triage Issues"));
         let (prompt, missing, page) = text(&card);
         assert!(prompt.starts_with(
-            "PLEX wants to use “Update issue” in Cloudflare. The sign-in doesn't allow that yet. "
+            "Cedar wants to use “Update issue” in Cloudflare. The sign-in doesn't allow that yet. "
         ));
         assert_eq!(missing, "Triage Issues");
         assert_eq!(page, "Tick “Triage Issues”, and again what you allowed before. The page may not remember it.");

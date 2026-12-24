@@ -770,17 +770,6 @@ fn a_run_request_for_a_repository_of_another_bot_is_never_sent() {
     run.server.join().unwrap();
 }
 
-/// What a bot gets while no carried vocabulary defines the run requests. The
-/// rules can't have given it the action, so a missing grant isn't the reason.
-/// Once a vocabulary defines them, this sample has no place any more.
-fn not_supported_yet(name: &str) -> Value {
-    let run = run_with(&[]);
-    run.keep_only_issue_creation();
-    let sample = sample(name, &cancel(), &[], &run);
-    run.server.join().unwrap();
-    sample
-}
-
 const REGENERATE: &str = "PLEXUS_REGENERATE_BOT_RUN_SAMPLES";
 
 #[test]
@@ -809,7 +798,6 @@ fn the_samples_for_the_gh_shim_are_the_facades_real_replies() {
         samples.push(sample(name, &request, &[], &run));
         run.server.join().unwrap();
     }
-    samples.push(not_supported_yet("not-supported-yet"));
     let answers = [(500, Value::Null)];
     let run = run_with(&answers);
     samples.push(sample(

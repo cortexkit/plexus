@@ -101,7 +101,7 @@ fn add(store: &PlexusStore, plugin: &Plugin<'_>) -> Vec<String> {
         tool_names: BTreeSet::new(),
         picks: Some(InstallPicks {
             review_id: format!("review {} {}", plugin.slug, plugin.version),
-            agent_ids: [PLEX, ALF].map(String::from).into(),
+            agent_ids: [CEDAR, BIRCH].map(String::from).into(),
         }),
     };
     let reviewed = ReviewedPlugin {
@@ -202,7 +202,7 @@ impl Rig {
 
     fn newest_audit_reason(&self) -> Value {
         let filter = InvokeAuditFilter {
-            agent_id: Some(PLEX),
+            agent_id: Some(CEDAR),
             ..Default::default()
         };
         let rows = self.state.store().invoke_audit_rows(OWNER, filter).unwrap();
@@ -307,7 +307,7 @@ async fn missing_permissions_follow_the_plugin_and_the_vault() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn without_any_permission_no_call_leaves_and_none_asks_for_approval() {
     let mut rig = Rig::google_without_cards(&[CALENDARS, EVENTS]);
-    let refusal = rig.call(PLEX, SEND).await;
+    let refusal = rig.call(CEDAR, SEND).await;
     let error = &refusal["structuredContent"];
     assert_eq!(error["code"], "needs_more_access", "{refusal}");
     assert_eq!(error["message"], IN_ALFONSO);
@@ -319,8 +319,8 @@ async fn without_any_permission_no_call_leaves_and_none_asks_for_approval() {
     pin_in(OVERVIEW_SET, "refusal-before-card.json", refusal);
     assert_eq!(rig.newest_audit_reason(), "needs_more_access");
     // Reads are refused as well, also those of a flow.
-    assert_eq!(rig.refused(PLEX, FIND).await, "unavailable");
-    let flow = rig.call_on(flow_of(PLEX), CallMode::Flow, FIND).await;
+    assert_eq!(rig.refused(CEDAR, FIND).await, "unavailable");
+    let flow = rig.call_on(flow_of(CEDAR), CallMode::Flow, FIND).await;
     assert_eq!(flow["errorCode"], "needs_more_access", "{flow}");
     assert_eq!(rig.called(), [] as [&str; 0]);
     assert_eq!(rig.pass(true, 0).await, None);
@@ -332,10 +332,10 @@ async fn without_any_permission_no_call_leaves_and_none_asks_for_approval() {
 
     // The person added one just now, and the vault's notice isn't read yet.
     rig.set_vault(google_listing(&[SETTINGS]));
-    assert_eq!(rig.call(PLEX, FIND).await["isError"], false);
+    assert_eq!(rig.call(CEDAR, FIND).await["isError"], false);
     // Some of the permissions are enough to try.
     rig.list();
-    assert_eq!(rig.call(PLEX, FIND).await["isError"], false);
+    assert_eq!(rig.call(CEDAR, FIND).await["isError"], false);
     // An older vault doesn't say what is granted.
     let mut unknown = google_listing(&[]);
     unknown["result"]["credentials"][0]
@@ -344,7 +344,7 @@ async fn without_any_permission_no_call_leaves_and_none_asks_for_approval() {
         .remove("scopes");
     rig.set_vault(unknown);
     rig.list();
-    assert_eq!(rig.call(PLEX, FIND).await["isError"], false);
+    assert_eq!(rig.call(CEDAR, FIND).await["isError"], false);
     assert_eq!(rig.called().len(), 3);
 }
 
@@ -354,7 +354,7 @@ async fn of_googles_long_list_only_the_plugins_own_permissions_are_missing() {
     rig.needs("search_threads", &[MODIFY]);
     let challenge = google_challenge(&GOOGLE_NAMES);
     rig.service.lock().unwrap().challenge = Some(challenge.clone());
-    let refusal = rig.call(PLEX, FIND).await;
+    let refusal = rig.call(CEDAR, FIND).await;
     let error = &refusal["structuredContent"];
     assert_eq!(error["message"], IN_ALFONSO, "{refusal}");
     assert_eq!(error["transmission"], "failed");
@@ -374,7 +374,7 @@ async fn of_googles_long_list_only_the_plugins_own_permissions_are_missing() {
     // Named permissions that the plugin doesn't declare are all there is.
     let other = "https://www.googleapis.com/auth/gmail.addons";
     rig.service.lock().unwrap().challenge = Some(google_challenge(&[other]));
-    let refusal = rig.call(PLEX, FIND).await;
+    let refusal = rig.call(CEDAR, FIND).await;
     assert_eq!(
         refusal["structuredContent"]["detail"]["scopes"],
         json!([other]),
@@ -386,7 +386,7 @@ async fn of_googles_long_list_only_the_plugins_own_permissions_are_missing() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_without_permission_at_google_brings_the_card() {
     let mut rig = Rig::google(&[CALENDARS, EVENTS]);
-    let refusal = rig.call(PLEX, SEND).await;
+    let refusal = rig.call(CEDAR, SEND).await;
     let error = &refusal["structuredContent"];
     assert_eq!(error["message"], format!("Gmail needs permission at Google for this: “Read and change your email, and send email” and “See and change your email settings and filters”. {TOLD}"), "{refusal}");
     assert_eq!(error["transmission"], "not_sent");
@@ -402,7 +402,7 @@ async fn a_call_without_permission_at_google_brings_the_card() {
     let card = filed(&rig.approvals);
     let params = &card["params"];
     assert_eq!(params["title"], "Gmail needs permission at Google");
-    assert_eq!(params["prompt"], "PLEX wants to use “Send message” in Gmail. Your Google sign-in doesn't allow that yet. You decide on Google's own page, and only there a permission is added.");
+    assert_eq!(params["prompt"], "Cedar wants to use “Send message” in Gmail. Your Google sign-in doesn't allow that yet. You decide on Google's own page, and only there a permission is added.");
     assert_eq!(
         params["facts"],
         json!([
@@ -421,7 +421,7 @@ async fn a_call_without_permission_at_google_brings_the_card() {
     assert_eq!(rig.row_of(CALENDAR).get("needs_access"), None);
 
     // Another Fonso joins the same card.
-    assert_eq!(rig.refused(ALF, FIND).await, "filed");
+    assert_eq!(rig.refused(BIRCH, FIND).await, "filed");
     rig.pass(false, 0).await;
     pin_in(CARD_SET, "card-extended.json", filed(&rig.approvals));
 
@@ -435,7 +435,7 @@ async fn a_call_without_permission_at_google_brings_the_card() {
     assert!(prompt(&rig).starts_with("You signed in at Google, but “Read and change your email, and send email” and “See and change your email settings and filters” aren't ticked there yet. "));
     rig.sign_in(&[CALENDARS, EVENTS, SETTINGS]);
     rig.pass(false, 0).await;
-    assert!(prompt(&rig).starts_with("You signed in at Google, but “Read and change your email, and send email” isn't ticked there yet. PLEX wants to use "));
+    assert!(prompt(&rig).starts_with("You signed in at Google, but “Read and change your email, and send email” isn't ticked there yet. Cedar wants to use "));
     let card = filed(&rig.approvals);
     assert_eq!(card["params"]["sign_in"]["scopes"], json!([MODIFY]));
     pin_in(CARD_SET, "card-signed-in-without.json", card);
@@ -454,7 +454,7 @@ async fn a_call_without_permission_at_google_brings_the_card() {
     assert_eq!(told.len(), 2, "{told:?}");
     assert_eq!(told[0]["cause"], "access_added");
     assert_eq!(told[0]["permissions"], json!([MODIFY, SETTINGS]));
-    assert_eq!(rig.call(PLEX, FIND).await["isError"], false);
+    assert_eq!(rig.call(CEDAR, FIND).await["isError"], false);
     assert_eq!(rig.pass(true, 0).await, None, "nothing is left to do");
 }
 
@@ -462,7 +462,7 @@ async fn a_call_without_permission_at_google_brings_the_card() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_new_grant_alone_moves_the_card() {
     let mut rig = Rig::google(&[EVENTS]);
-    assert_eq!(rig.refused(PLEX, SEND).await, "filed");
+    assert_eq!(rig.refused(CEDAR, SEND).await, "filed");
     rig.pass(false, 0).await;
     // A renewed token, or another permission: nothing new for this card.
     rig.list();
@@ -486,13 +486,13 @@ async fn a_refusal_of_google_brings_a_card_for_the_plugins_permission() {
     rig.needs("search_threads", &[MODIFY]);
     rig.service.lock().unwrap().challenge = Some(google_challenge(&GOOGLE_NAMES));
     // A flow asks nobody.
-    let flow = rig.call_on(flow_of(PLEX), CallMode::Flow, FIND).await;
+    let flow = rig.call_on(flow_of(CEDAR), CallMode::Flow, FIND).await;
     let error = &flow["structuredContent"];
     assert_eq!(error["detail"]["card"], "unavailable", "{flow}");
     assert_eq!(error["message"], IN_ALFONSO);
     assert_eq!(rig.pass(true, 0).await, None);
 
-    let refusal = rig.call(PLEX, FIND).await;
+    let refusal = rig.call(CEDAR, FIND).await;
     let error = &refusal["structuredContent"];
     assert_eq!(error["message"], format!("Gmail needs permission at Google for this: Read and change your email, and send email. {TOLD}"), "{refusal}");
     assert_eq!(error["detail"]["scopes"], json!([MODIFY]));
@@ -512,11 +512,11 @@ async fn a_refusal_of_google_brings_a_card_for_the_plugins_permission() {
 async fn a_persons_no_at_google_holds_as_elsewhere() {
     let mut rig = Rig::google(&[EVENTS]);
     assert_eq!(rig.row_of(GMAIL)["ask_for_access"], true);
-    rig.refused(PLEX, SEND).await;
+    rig.refused(CEDAR, SEND).await;
     rig.pass(false, 0).await;
     rig.approvals.answer(0, "not_now");
     rig.pass(true, 0).await;
-    let declined = rig.call(ALF, SEND).await;
+    let declined = rig.call(BIRCH, SEND).await;
     assert_eq!(
         declined["structuredContent"]["detail"]["card"], "declined",
         "{declined}"
@@ -527,11 +527,11 @@ async fn a_persons_no_at_google_holds_as_elsewhere() {
         .store()
         .set_ask_for_access(GMAIL, true, now_ms())
         .unwrap());
-    rig.refused(PLEX, SEND).await;
+    rig.refused(CEDAR, SEND).await;
     rig.pass(false, 0).await;
     rig.approvals.answer(1, "dont_ask");
     rig.pass(true, 0).await;
-    let off = rig.call(PLEX, SEND).await;
+    let off = rig.call(CEDAR, SEND).await;
     assert_eq!(off["structuredContent"]["detail"]["card"], "off", "{off}");
     pin_in(CARD_SET, "refusal-off.json", off);
     assert_eq!(rig.row_of(GMAIL)["ask_for_access"], false);
@@ -549,8 +549,12 @@ async fn slack_gets_the_same_card_with_its_own_name() {
     row["categories"] = json!(["connector", "slack-native"]);
     row["scopes"] = json!(["users:read"]);
     let mut rig = Rig::without_plugin(listing);
-    rig.approvals
-        .declare(&[HOSTED_CAPABILITY, NOTICES_CAPABILITY]);
+    rig.approvals.declare(&[
+        HOSTED_CAPABILITY,
+        ASKED_BY_CAPABILITY,
+        TARGET_ID,
+        NOTICES_CAPABILITY,
+    ]);
     rig.service.lock().unwrap().listed = set(&["send_message"]);
     let slack = Plugin {
         slug: "slack",
@@ -562,7 +566,7 @@ async fn slack_gets_the_same_card_with_its_own_name() {
     add(rig.state.store(), &slack);
     rig.list();
     rig.asked_probes();
-    assert_eq!(rig.refused(PLEX, "slack_send_message").await, "filed");
+    assert_eq!(rig.refused(CEDAR, "slack_send_message").await, "filed");
     rig.pass(false, 0).await;
     let card = filed(&rig.approvals);
     assert_eq!(card["params"]["title"], "Slack needs another permission");

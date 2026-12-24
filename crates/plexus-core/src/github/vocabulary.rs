@@ -1,8 +1,7 @@
 //! The vault's released GitHub action definitions, independent of local grants.
 use super::agent_policy::AgentPolicy;
 use super::facade::effects::{
-    effects_for_kind, is_workflow_run_kind, optional_effect, reads_for_kind, vocabulary_kind,
-    REQUEST_KINDS,
+    effects_for_kind, optional_effect, reads_for_kind, vocabulary_kind, REQUEST_KINDS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -224,20 +223,6 @@ pub fn refusal() -> Value {
     json!({"error":{"code":UNSUPPORTED,"transmission":"not_sent","retryable":false}})
 }
 
-/// Whether `action` is a workflow run request and no carried release defines
-/// it yet. The first release that defines any of them ends this for all.
-pub fn awaits_release(action: &str) -> bool {
-    awaits_release_in(&VERSIONS, action)
-}
-
-fn awaits_release_in(versions: &[Vocabulary], action: &str) -> bool {
-    is_workflow_run_kind(action)
-        && !versions
-            .iter()
-            .flat_map(|version| &version.actions)
-            .any(|entry| is_workflow_run_kind(&entry.id))
-}
-
 /// Only reads using an agent's policy token contribute to rollout coverage.
 /// Public read wrappers on operator connections don't mint a narrowed bot key.
 fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
@@ -255,13 +240,7 @@ fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
         }
     };
     use super::{facade::effects, reads::bot};
-    // The workflow run requests are newer than the carried releases. Counting
-    // them as gaps would withdraw CAPABILITY, and with it the digests of every
-    // other request.
-    for action in effects::REQUEST_KINDS
-        .iter()
-        .filter(|action| !awaits_release_in(versions, action))
-    {
+    for action in effects::REQUEST_KINDS {
         for kind in effects::effects_for_kind(action)
             .iter()
             .chain(effects::reads_for_kind(action).unwrap_or_default())
@@ -374,7 +353,6 @@ mod tests {
         let checked = check_github(&rules.policy, &catalog());
         let mut every: Vec<_> = REQUEST_KINDS
             .iter()
-            .filter(|kind| !awaits_release(kind))
             .map(|kind| (*kind).to_string())
             .collect();
         every.sort_unstable();
@@ -586,105 +564,17 @@ mod tests {
 
         let mut complete: Vocabulary = serde_json::from_str(RELEASES[0]).unwrap();
         for (action, kinds) in coverage_gaps(std::slice::from_ref(&v1)) {
-            complete
-                .actions
-                .iter_mut()
-                .find(|entry| entry.id == action)
-                .unwrap()
-                .definition
-                .extend(kinds.into_iter().map(str::to_owned));
-        }
-        assert!(coverage_gaps(&[v1, complete]).is_empty());
-    }
-
-    /// The run requests are left out of the coverage check only until a
-    /// carried release defines one of them. From then on each is required.
-    #[test]
-    fn workflow_run_requests_are_optional_until_a_release_defines_them() {
-        use super::super::facade::effects::WORKFLOW_RUN_KINDS;
-        // What a release has to say about each of them. A repeat reads the run
-        // first, and the repeat of one job reads the job before that.
-        const DEFINITIONS: [(&str, &[&str]); 6] = [
-            ("github.actions.run.cancel", &["github.actions.run.cancel"]),
-            (
-                "github.actions.run.force_cancel",
-                &["github.actions.run.force_cancel"],
-            ),
-            (
-                "github.actions.run.rerun",
-                &["github.actions.run.get", "github.actions.run.rerun"],
-            ),
-            (
-                "github.actions.run.rerun_failed",
-                &["github.actions.run.get", "github.actions.run.rerun_failed"],
-            ),
-            (
-                "github.actions.job.rerun",
-                &[
-                    "github.actions.job.get",
-                    "github.actions.run.get",
-                    "github.actions.job.rerun",
-                ],
-            ),
-            (
-                "github.actions.workflow.dispatch",
-                &["github.actions.workflow.dispatch"],
-            ),
-        ];
-        assert_eq!(DEFINITIONS.map(|(kind, _)| kind), WORKFLOW_RUN_KINDS);
-        let carried = || -> Vec<Vocabulary> {
-            RELEASES
-                .iter()
-                .map(|release| serde_json::from_str(release).unwrap())
-                .collect()
-        };
-        // Leave out only the kinds this test decides about, so it holds both
-        // before and after a release with them is carried.
-        let mut versions = carried();
-        for version in &mut versions {
-            version
-                .actions
-                .retain(|entry| !is_workflow_run_kind(&entry.id));
-        }
-        assert!(coverage_gaps(&versions).is_empty());
-        assert!(WORKFLOW_RUN_KINDS
-            .iter()
-            .all(|kind| awaits_release_in(&versions, kind)));
-        assert!(!awaits_release_in(&versions, "comment"));
-
-        let define = |versions: &mut Vec<Vocabulary>, definitions: &[(&str, &[&str])]| {
-            let actions = definitions.iter().map(|(action, kinds)| Definition {
-                id: (*action).into(),
-                definition_digest: "f".repeat(64),
-                definition: kinds.iter().map(|kind| (*kind).into()).collect(),
-            });
-            versions.last_mut().unwrap().actions.extend(actions);
-        };
-        define(&mut versions, &DEFINITIONS[..1]);
-        assert!(!awaits_release_in(&versions, WORKFLOW_RUN_KINDS[1]));
-        assert_eq!(
-            coverage_gaps(&versions)
-                .into_keys()
-                .collect::<BTreeSet<_>>(),
-            WORKFLOW_RUN_KINDS[1..].iter().copied().collect()
-        );
-        define(&mut versions, &DEFINITIONS[1..]);
-        assert!(coverage_gaps(&versions).is_empty());
-
-        // A definition that leaves out the read of the run is a gap.
-        for entry in &mut versions.last_mut().unwrap().actions {
-            if is_workflow_run_kind(&entry.id) {
-                entry.definition.remove("github.actions.run.get");
+            let kinds = kinds.into_iter().map(str::to_owned);
+            match complete.actions.iter_mut().find(|entry| entry.id == action) {
+                Some(entry) => entry.definition.extend(kinds),
+                // Requests that came after the first release.
+                None => complete.actions.push(Definition {
+                    id: action.into(),
+                    definition_digest: "f".repeat(64),
+                    definition: kinds.collect(),
+                }),
             }
         }
-        let missing = BTreeSet::from(["github.actions.run.get"]);
-        assert_eq!(
-            coverage_gaps(&versions),
-            BTreeMap::from([
-                ("github.actions.run.rerun", missing.clone()),
-                ("github.actions.run.rerun_failed", missing.clone()),
-                ("github.actions.job.rerun", missing),
-            ])
-        );
+        assert!(coverage_gaps(&[v1, complete]).is_empty());
     }
 }

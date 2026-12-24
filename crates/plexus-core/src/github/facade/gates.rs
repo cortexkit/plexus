@@ -634,14 +634,6 @@ pub(super) fn run_scoped_mode(
             return reply.refuse("G6", "stale_authority{dimension: expected_binding}");
         }
     }
-    // The rules give a bot an action only once a carried vocabulary defines it.
-    // Until then "no grant" would send the person looking for a permission that
-    // doesn't exist yet, so say that this action isn't supported.
-    if vocabulary::awaits_release(&mapped.request_kind)
-        && !(authority.module_grant && authority.pair_allowed)
-    {
-        return reply.refuse("G6", vocabulary::UNSUPPORTED);
-    }
     if !authority.module_grant {
         return reply.refuse_grant(
             crate::grant_refusal::GrantTarget::new(

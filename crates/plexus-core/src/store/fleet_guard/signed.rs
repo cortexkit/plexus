@@ -106,6 +106,10 @@ impl PlexusStore {
                         refusal_code = refusal.code(),
                         "a signed permission of an install card was refused; it doesn't count"
                     );
+                    // Its signer isn't known yet either, only another record was there first.
+                    if refusal == Refusal::RecordUnsettled {
+                        covered.extend(grant.pairs);
+                    }
                     continue;
                 }
             };
@@ -205,6 +209,7 @@ impl PlexusStore {
             let step = match delivered {
                 Ok(step) => step,
                 Err(Refusal::StateFull) => return Ok(Err(GrantRefused::Full)),
+                Err(Refusal::RecordUnsettled) => return Ok(Err(GrantRefused::SignerUnknown)),
                 Err(refusal) => {
                     tracing::warn!(
                         target: "governance",

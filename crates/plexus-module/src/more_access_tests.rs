@@ -37,8 +37,8 @@ const PACKAGE: &str = "@cortexkit/plugin-cloudflare";
 const CONNECTION: &str = "plugin-cortexkit__cloudflare";
 const SIGN_IN: &str = "oauth:mcp:mcp.example.test";
 const RESOURCE: &str = "https://mcp.example.test/team/mcp";
-const PLEX: &str = "agent_plex";
-const ALF: &str = "agent_alf";
+const CEDAR: &str = "agent-cedar";
+const BIRCH: &str = "agent-birch";
 const EXECUTE: &str = "cloudflare_execute";
 const SEARCH: &str = "cloudflare_search";
 const EVERYDAY: &str = "card-check-setting/v1";
@@ -511,8 +511,8 @@ fn module(
     );
     runtime.vault_peer = Some(vault.clone());
     let names = BTreeMap::from([
-        (PLEX.to_owned(), "PLEX".to_owned()),
-        (ALF.to_owned(), "ALF".to_owned()),
+        (CEDAR.to_owned(), "Cedar".to_owned()),
+        (BIRCH.to_owned(), "Birch".to_owned()),
     ]);
     let cards = ConsentCards::new(approvals.clone()).with_fleet_labels(move |_| names.clone());
     runtime.engine = runtime.engine.with_consent_cards(Arc::new(cards));
@@ -553,7 +553,7 @@ fn install(store: &PlexusStore, profile: Option<&str>) {
         tool_names: [EXECUTE, SEARCH].map(String::from).into(),
         picks: Some(InstallPicks {
             review_id: "review".into(),
-            agent_ids: [PLEX, ALF].map(String::from).into(),
+            agent_ids: [CEDAR, BIRCH].map(String::from).into(),
         }),
     };
     let plugin = ReviewedPlugin {
@@ -873,7 +873,7 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     rig.needs("execute", &["zones:read"]);
     assert_eq!(rig.overview_row()["ask_for_access"], true);
 
-    let refusal = rig.call(PLEX, EXECUTE).await;
+    let refusal = rig.call(CEDAR, EXECUTE).await;
     assert!(!refusal.to_string().contains("private vendor wording"));
     let error = &refusal["structuredContent"];
     assert_eq!(error["code"], "needs_more_access", "{refusal}");
@@ -929,21 +929,21 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     assert_eq!(rig.approvals.states(), ["pending"], "the same card");
     assert_eq!(rig.published(), [] as [Value; 0]);
 
-    // ALF meets the same refusal and one more, so PLEX is through first.
+    // Birch meets the same refusal and one more, so Cedar is through first.
     rig.needs("search", &["zones:read", "dns:read"]);
-    assert_eq!(rig.refused(ALF, SEARCH).await, "filed");
+    assert_eq!(rig.refused(BIRCH, SEARCH).await, "filed");
     rig.pass(false, 0).await;
     pin("card-extended.json", filed(&rig.approvals));
     rig.sign_in(&["account:read", "user:read", "workers:write", "zones:read"]);
     rig.pass(false, 0).await;
     let first = rig.published();
     assert_eq!(first.len(), 1, "{first:?}");
-    assert_eq!(first[0]["agent_id"], PLEX);
+    assert_eq!(first[0]["agent_id"], CEDAR);
     assert_eq!(first[0]["permissions"], json!(["zones:read"]));
     assert_eq!(first[0]["cause"], "access_added");
     assert_eq!(first[0]["state"], "granted");
     pin("event-access-added.json", event(&first[0]));
-    assert_eq!(rig.approvals.states(), ["pending"], "ALF still waits");
+    assert_eq!(rig.approvals.states(), ["pending"], "Birch still waits");
 
     rig.sign_in(&[
         "account:read",
@@ -957,11 +957,11 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     pin("card-closed-access-added.json", closed(&rig.approvals));
     let told = rig.published();
     let told = told.last().unwrap();
-    assert_eq!(told["agent_id"], ALF);
+    assert_eq!(told["agent_id"], BIRCH);
     assert_eq!(told["permissions"], json!(["dns:read", "zones:read"]));
     assert_ne!(told["request_id"], first[0]["request_id"]);
     assert_eq!(rig.overview_row().get("needs_access"), None);
-    let done = rig.call(PLEX, EXECUTE).await;
+    let done = rig.call(CEDAR, EXECUTE).await;
     assert_eq!(done["isError"], false, "{done}");
     assert_eq!(rig.pass(true, 0).await, None, "nothing is left to do");
     assert_eq!(rig.approvals.calls(CONSENT_WITHDRAW).len(), 1);
@@ -982,7 +982,7 @@ fn event(body: &Value) -> Value {
 async fn a_restart_between_any_two_steps_loses_and_repeats_nothing() {
     let mut rig = Rig::new("more_access_saved_without_the_new_scope");
     rig.needs("execute", &["zones:read"]);
-    assert_eq!(rig.refused(PLEX, EXECUTE).await, "filed");
+    assert_eq!(rig.refused(CEDAR, EXECUTE).await, "filed");
     rig.restart();
     rig.pass(true, 0).await;
     rig.restart();
@@ -1015,7 +1015,7 @@ async fn not_now_and_dont_ask_again_keep_new_cards_away() {
     let mut rig = Rig::new("more_access_added");
     rig.needs("execute", &["workers:write"]);
     rig.needs("search", &["dns:read"]);
-    rig.refused(PLEX, EXECUTE).await;
+    rig.refused(CEDAR, EXECUTE).await;
     rig.pass(false, 0).await;
     rig.approvals.answer(0, "not_now");
     rig.pass(true, 0).await;
@@ -1024,7 +1024,7 @@ async fn not_now_and_dont_ask_again_keep_new_cards_away() {
     assert_eq!(told[0]["cause"], "access_declined");
     pin("event-access-declined.json", event(&told[0]));
     assert_eq!(rig.overview_row().get("needs_access"), None);
-    let declined = rig.call(ALF, EXECUTE).await;
+    let declined = rig.call(BIRCH, EXECUTE).await;
     assert_eq!(
         declined["structuredContent"]["detail"]["card"], "declined",
         "{declined}"
@@ -1035,7 +1035,7 @@ async fn not_now_and_dont_ask_again_keep_new_cards_away() {
 
     // Something else may be asked for, and the person ends that for good.
     rig.restart();
-    assert_eq!(rig.refused(ALF, SEARCH).await, "filed");
+    assert_eq!(rig.refused(BIRCH, SEARCH).await, "filed");
     rig.pass(false, 0).await;
     assert_eq!(rig.approvals.states(), ["answered", "pending"]);
     rig.approvals.answer(1, "dont_ask");
@@ -1043,7 +1043,7 @@ async fn not_now_and_dont_ask_again_keep_new_cards_away() {
     rig.pass(true, 0).await;
     assert_eq!(rig.published()[0]["cause"], "access_declined");
     assert_eq!(rig.overview_row()["ask_for_access"], false);
-    let off = rig.call(ALF, SEARCH).await;
+    let off = rig.call(BIRCH, SEARCH).await;
     assert_eq!(off["structuredContent"]["detail"]["card"], "off", "{off}");
     pin("refusal-off.json", off);
     rig.pass(true, 0).await;
@@ -1053,7 +1053,7 @@ async fn not_now_and_dont_ask_again_keep_new_cards_away() {
     assert!(store
         .set_ask_for_access(CONNECTION, true, now_ms())
         .unwrap());
-    assert_eq!(rig.refused(ALF, SEARCH).await, "filed");
+    assert_eq!(rig.refused(BIRCH, SEARCH).await, "filed");
     rig.pass(false, 0).await;
     assert_eq!(rig.approvals.states(), ["answered", "answered", "pending"]);
 }
@@ -1062,11 +1062,11 @@ async fn not_now_and_dont_ask_again_keep_new_cards_away() {
 async fn not_now_ends_after_a_day() {
     let mut rig = Rig::new("more_access_added");
     rig.needs("execute", &["workers:write"]);
-    rig.refused(PLEX, EXECUTE).await;
+    rig.refused(CEDAR, EXECUTE).await;
     rig.pass(false, 0).await;
     rig.approvals.answer(0, "not_now");
     rig.pass(true, -DECLINED_FOR_MS - 1_000).await;
-    assert_eq!(rig.refused(PLEX, EXECUTE).await, "filed");
+    assert_eq!(rig.refused(CEDAR, EXECUTE).await, "filed");
 }
 
 /// Two Fonsos that miss two permissions make one card, also when the first
@@ -1076,8 +1076,8 @@ async fn two_fonsos_and_two_permissions_share_one_card() {
     let mut rig = Rig::new("more_access_added");
     rig.needs("execute", &["workers:write"]);
     rig.needs("search", &["dns:read"]);
-    rig.refused(PLEX, EXECUTE).await;
-    rig.refused(ALF, SEARCH).await;
+    rig.refused(CEDAR, EXECUTE).await;
+    rig.refused(BIRCH, SEARCH).await;
     rig.pass(false, 0).await;
     let filing = filed(&rig.approvals);
     assert_eq!(
@@ -1087,11 +1087,11 @@ async fn two_fonsos_and_two_permissions_share_one_card() {
     assert!(filing["params"]["prompt"]
         .as_str()
         .unwrap()
-        .starts_with("PLEX wants to use “Execute” in Cloudflare. "));
-    assert_eq!(filing["params"]["asked_by"], json!({"agent_id": PLEX}));
+        .starts_with("Cedar wants to use “Execute” in Cloudflare. "));
+    assert_eq!(filing["params"]["asked_by"], json!({"agent_id": CEDAR}));
     assert_eq!(
         filing["params"]["facts"][3],
-        json!({"label": "Also waiting", "value": "ALF"})
+        json!({"label": "Also waiting", "value": "Birch"})
     );
     assert_eq!(rig.approvals.calls(CONSENT_REQUEST).len(), 1);
     // Only one of the two was ticked: the card stays and names the other
@@ -1101,13 +1101,13 @@ async fn two_fonsos_and_two_permissions_share_one_card() {
     let filing = filed(&rig.approvals);
     assert_eq!(filing["params"]["facts"][0]["value"], "dns:read");
     let prompt = filing["params"]["prompt"].as_str().unwrap();
-    assert!(prompt.contains("yet. ALF wants to use “Search” in Cloudflare. "));
-    assert_eq!(filing["params"]["asked_by"], json!({"agent_id": ALF}));
+    assert!(prompt.contains("yet. Birch wants to use “Search” in Cloudflare. "));
+    assert_eq!(filing["params"]["asked_by"], json!({"agent_id": BIRCH}));
     assert_eq!(filing["params"]["facts"].as_array().unwrap().len(), 3);
     assert_eq!(rig.approvals.states(), ["pending"]);
     let told = rig.published();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!(told[0]["agent_id"], PLEX);
+    assert_eq!(told[0]["agent_id"], CEDAR);
 }
 
 /// The vault's recorded listings, each for a request that is open.
@@ -1127,7 +1127,7 @@ async fn only_a_persons_sign_in_moves_an_open_request() {
     ] {
         let mut rig = Rig::new(case);
         rig.needs("execute", &[missing_in(case)]);
-        assert_eq!(rig.refused(PLEX, EXECUTE).await, "filed", "{case}");
+        assert_eq!(rig.refused(CEDAR, EXECUTE).await, "filed", "{case}");
         rig.pass(false, 0).await;
         rig.set_vault(listing(case, "listings_after"));
         rig.list();
@@ -1151,7 +1151,7 @@ async fn a_sign_in_or_plugin_that_goes_closes_the_card_without_a_reason() {
     for gone in ["sign-in", "plugin"] {
         let mut rig = Rig::new("more_access_added");
         rig.needs("execute", &["workers:write"]);
-        rig.refused(PLEX, EXECUTE).await;
+        rig.refused(CEDAR, EXECUTE).await;
         rig.pass(false, 0).await;
         if gone == "sign-in" {
             let mut listing = listing("more_access_added", "listings_before");
@@ -1181,7 +1181,7 @@ async fn a_sign_in_or_plugin_that_goes_closes_the_card_without_a_reason() {
 async fn the_card_survives_what_happens_to_approvals() {
     let mut rig = Rig::new("more_access_added");
     rig.needs("execute", &["workers:write"]);
-    rig.refused(PLEX, EXECUTE).await;
+    rig.refused(CEDAR, EXECUTE).await;
     rig.approvals.away(true);
     assert_eq!(
         rig.pass(false, 0).await,
@@ -1221,13 +1221,13 @@ async fn nothing_is_sent_to_a_program_that_doesnt_declare_it() {
     let mut rig = Rig::new("more_access_added");
     rig.needs("execute", &["workers:write"]);
     rig.approvals.declare(&[NOTICES_CAPABILITY]);
-    assert_eq!(rig.refused(PLEX, EXECUTE).await, "unavailable");
+    assert_eq!(rig.refused(CEDAR, EXECUTE).await, "unavailable");
     assert_eq!(rig.pass(true, 0).await, None);
     assert!(rig.approvals.0.lock().unwrap().calls.is_empty());
     assert_eq!(rig.overview_row().get("needs_access"), None);
 
     rig.approvals.declare(&[CAPABILITY]);
-    let refusal = rig.call(PLEX, EXECUTE).await;
+    let refusal = rig.call(CEDAR, EXECUTE).await;
     let error = &refusal["structuredContent"];
     assert_eq!(error["detail"]["card"], "filed");
     assert!(
@@ -1250,7 +1250,7 @@ async fn nothing_is_sent_to_a_program_that_doesnt_declare_it() {
 async fn a_vault_row_without_scopes_shows_the_whole_challenge() {
     let mut rig = Rig::new("more_access_on_an_old_record");
     rig.needs("execute", &["user:read", "workers:write"]);
-    let refusal = rig.call(PLEX, EXECUTE).await;
+    let refusal = rig.call(CEDAR, EXECUTE).await;
     let detail = &refusal["structuredContent"]["detail"];
     assert_eq!(detail["scopes"], json!(["user:read", "workers:write"]));
     assert_eq!(detail["card"], "filed");
@@ -1279,14 +1279,14 @@ async fn who_is_not_asked_reads_why() {
     let mut rig = Rig::new("more_access_added");
     rig.needs("execute", &["workers:write"]);
     rig.service.lock().unwrap().in_result = true;
-    let refusal = rig.call_on(flow_of(PLEX), CallMode::Flow, EXECUTE).await;
+    let refusal = rig.call_on(flow_of(CEDAR), CallMode::Flow, EXECUTE).await;
     let error = &refusal["structuredContent"];
     assert_eq!(error["code"], "needs_more_access", "{refusal}");
     assert_eq!(error["detail"]["card"], "unavailable");
     assert_eq!(error["message"], "Cloudflare needs more access for this: workers:write. Nobody was asked. The person can add it at Cloudflare; don't repeat the call before that.");
     pin("refusal-unavailable.json", refusal);
     assert_eq!(rig.pass(true, 0).await, None);
-    assert_eq!(rig.refused(PLEX, EXECUTE).await, "filed");
+    assert_eq!(rig.refused(CEDAR, EXECUTE).await, "filed");
 
     rig.needs("search", &["account:read"]);
     {
@@ -1294,7 +1294,7 @@ async fn who_is_not_asked_reads_why() {
         service.role = true;
         service.in_result = false;
     }
-    let role = rig.call(PLEX, SEARCH).await;
+    let role = rig.call(CEDAR, SEARCH).await;
     assert_eq!(role["errorCode"], "http_403", "{role}");
     let error = &role["structuredContent"];
     assert_eq!(error["transmission"], "failed");
@@ -1319,7 +1319,7 @@ async fn other_kinds_of_sign_in_never_get_a_card() {
     install(rig.state.store(), Some("notion"));
     rig.list();
     rig.needs("execute", &["openid", "drive"]);
-    let refusal = rig.call(PLEX, EXECUTE).await;
+    let refusal = rig.call(CEDAR, EXECUTE).await;
     assert_eq!(
         refusal["structuredContent"]["detail"],
         json!({"connection_id":CONNECTION,"scopes":["drive"],"card":"unavailable"}),
@@ -1342,7 +1342,7 @@ async fn the_apps_see_the_request_and_set_the_switch() {
     let desktop = crate::connections_app_tests::AppRoute::desktop(&rig.state).await;
     let overview = desktop.call("connections.overview", json!({})).await;
     pin("overview-nothing-open.json", overview.1);
-    rig.refused(PLEX, EXECUTE).await;
+    rig.refused(CEDAR, EXECUTE).await;
     rig.pass(false, 0).await;
     let overview = desktop.call("connections.overview", json!({})).await;
     pin("overview-open-request.json", overview.1);
@@ -1388,7 +1388,7 @@ async fn the_apps_see_the_request_and_set_the_switch() {
 fn a_notice_fits_the_bus_and_names_at_most_twenty_permissions() {
     let notice = |permissions: BTreeSet<String>| AccessNotice {
         request_id: "access-1".into(),
-        agent_id: PLEX.into(),
+        agent_id: CEDAR.into(),
         package: PACKAGE.into(),
         grant_instance: "instance".into(),
         added: false,
@@ -1421,7 +1421,7 @@ async fn the_task_files_follows_and_reports_by_itself() {
         let send = send.clone();
         async move { send.send(body).map_err(|_| "closed") }
     });
-    rig.refused(PLEX, EXECUTE).await;
+    rig.refused(CEDAR, EXECUTE).await;
     let filed = tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         while rig.overview_row().get("needs_access").is_none() {
             tokio::time::sleep(Duration::from_millis(10)).await;

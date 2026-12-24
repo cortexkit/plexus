@@ -61,7 +61,7 @@ fn install_release(store: &PlexusStore, release: &Release) {
         tool_names: BTreeSet::new(),
         picks: Some(InstallPicks {
             review_id: format!("review {}", release.version),
-            agent_ids: [PLEX, ALF].map(String::from).into(),
+            agent_ids: [CEDAR, BIRCH].map(String::from).into(),
         }),
     };
     let plugin = ReviewedPlugin {
@@ -141,13 +141,13 @@ impl Rig {
         reply
     }
 
-    /// The rows of hidden tools that PLEX's code program sees.
+    /// The rows of hidden tools that Cedar's code program sees.
     async fn marked(&self) -> Vec<String> {
-        marked(&self.catalog(PLEX).await)
+        marked(&self.catalog(CEDAR).await)
     }
 
     async fn generation(&self) -> String {
-        self.catalog(PLEX).await["generation"]
+        self.catalog(CEDAR).await["generation"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -197,7 +197,7 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
         1,
         "read at once, not with the next minute"
     );
-    let catalog = rig.catalog(PLEX).await;
+    let catalog = rig.catalog(CEDAR).await;
     let hidden = row(&catalog, UPDATE).unwrap();
     assert_eq!(
         hidden["capabilities"],
@@ -213,7 +213,7 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     // The search by plugin finds the same rows.
     let found = rig
         .catalog_with(
-            run_of(PLEX),
+            run_of(CEDAR),
             CallMode::Codemode,
             json!({"preset":"head","params":{"tools":["plugin:cortexkit.sentry/v1"]}}),
         )
@@ -221,7 +221,7 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     assert_eq!(row(&found, UPDATE), Some(hidden));
     assert_eq!(marked(&found), marked(&catalog));
 
-    let refusal = rig.call(PLEX, UPDATE).await;
+    let refusal = rig.call(CEDAR, UPDATE).await;
     let error = &refusal["structuredContent"];
     assert_eq!(error["message"], "Sentry needs more access for this: Triage Issues. The person was asked. You'll be told when it's there; don't repeat the call before that.", "{refusal}");
     assert_eq!(error["transmission"], "not_sent");
@@ -232,7 +232,7 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     );
     pin("refusal-hidden-tool.json", refusal);
     let filter = InvokeAuditFilter {
-        agent_id: Some(PLEX),
+        agent_id: Some(CEDAR),
         ..Default::default()
     };
     let rows = rig.state.store().invoke_audit_rows(OWNER, filter).unwrap();
@@ -252,7 +252,7 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
         "Tick “Triage Issues”, and again what you allowed before. The page may not remember it."
     );
     assert!(rig.prompt().starts_with(
-        "PLEX wants to use “Update issue” in Sentry. The sign-in doesn't allow that yet."
+        "Cedar wants to use “Update issue” in Sentry. The sign-in doesn't allow that yet."
     ));
     pin("card-hidden-tool-filed.json", card);
     let desktop = crate::connections_app_tests::AppRoute::desktop(&rig.state).await;
@@ -268,13 +268,13 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     assert_eq!(rig.list_reads(), 2);
     rig.pass(false, 0).await;
     assert!(rig.prompt().starts_with(
-        "You signed in at Sentry, but “Triage Issues” isn't ticked there yet. PLEX wants"
+        "You signed in at Sentry, but “Triage Issues” isn't ticked there yet. Cedar wants"
     ));
     pin("card-hidden-tool-not-ticked.json", filed(&rig.approvals));
     assert_eq!(rig.approvals.states(), ["pending"], "the same card");
 
-    // ALF wants a tool that needs another choice.
-    assert_eq!(rig.refused(ALF, RULE).await, "filed");
+    // Birch wants a tool that needs another choice.
+    assert_eq!(rig.refused(BIRCH, RULE).await, "filed");
     rig.pass(false, 0).await;
     assert_eq!(rig.fact(0), "Manage Projects & Teams\nTriage Issues");
     pin("card-hidden-tool-extended.json", filed(&rig.approvals));
@@ -285,10 +285,10 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     rig.pass(false, 0).await;
     assert_eq!(rig.fact(0), "Manage Projects & Teams");
     pin("card-hidden-tool-one-left.json", filed(&rig.approvals));
-    // PLEX has what it asked for, and only ALF still waits.
+    // Cedar has what it asked for, and only Birch still waits.
     let told = rig.published();
     assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!(told[0]["agent_id"], PLEX);
+    assert_eq!(told[0]["agent_id"], CEDAR);
     assert_eq!(told[0]["permissions"], json!(["Triage Issues"]));
     assert_eq!(told[0]["cause"], "access_added");
     pin("event-hidden-tool-added.json", sentry_event(&told[0]));
@@ -297,14 +297,14 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     assert_eq!(rig.approvals.states(), ["withdrawn"]);
     assert_eq!(rig.approvals.cards()[0]["withdrawn_reason"], "access_added");
     let told = rig.published();
-    assert_eq!(told.last().unwrap()["agent_id"], ALF, "{told:?}");
+    assert_eq!(told.last().unwrap()["agent_id"], BIRCH, "{told:?}");
     assert_eq!(
         told.last().unwrap()["permissions"],
         json!(["Manage Projects & Teams"])
     );
 
     // An ordinary tool now, which asks before it changes data like any other.
-    let catalog = rig.catalog(PLEX).await;
+    let catalog = rig.catalog(CEDAR).await;
     let listed = row(&catalog, UPDATE).unwrap();
     assert!(!listed["description"].as_str().unwrap().ends_with(MARK));
     assert!(!marked(&catalog).contains(&UPDATE.to_owned()));
@@ -328,7 +328,7 @@ async fn a_restart_between_any_two_steps_keeps_a_hidden_tools_request() {
     rig.restart();
     assert_eq!(rig.list_reads(), 1, "the list was read with this sign-in");
     assert!(rig.marked().await.contains(&UPDATE.to_owned()));
-    assert_eq!(rig.refused(PLEX, UPDATE).await, "filed");
+    assert_eq!(rig.refused(CEDAR, UPDATE).await, "filed");
     rig.restart();
     rig.pass(true, 0).await;
     rig.restart();
@@ -368,8 +368,8 @@ async fn a_restart_between_any_two_steps_keeps_a_hidden_tools_request() {
 async fn a_permission_and_a_hidden_tool_share_one_card() {
     let mut rig = Rig::sentry();
     rig.needs("search_issues", &["team:read"]);
-    assert_eq!(rig.refused(PLEX, "sentry_search_issues").await, "filed");
-    assert_eq!(rig.refused(PLEX, UPDATE).await, "filed");
+    assert_eq!(rig.refused(CEDAR, "sentry_search_issues").await, "filed");
+    assert_eq!(rig.refused(CEDAR, UPDATE).await, "filed");
     rig.pass(false, 0).await;
     assert_eq!(rig.approvals.calls(CONSENT_REQUEST).len(), 1);
     let card = filed(&rig.approvals);
@@ -412,7 +412,7 @@ async fn a_permission_and_a_hidden_tool_share_one_card() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_list_after_the_sign_in_never_says_not_ticked() {
     let mut rig = Rig::sentry();
-    rig.refused(PLEX, UPDATE).await;
+    rig.refused(CEDAR, UPDATE).await;
     rig.pass(false, 0).await;
     rig.service.lock().unwrap().list_fails = true;
     rig.sign_in_with(&[]);
@@ -422,7 +422,7 @@ async fn a_failed_list_after_the_sign_in_never_says_not_ticked() {
     // Without a list for this sign-in nobody knows what is hidden.
     assert_eq!(rig.marked().await, [] as [&str; 0]);
     // A call still gets its answer.
-    assert_eq!(rig.refused(PLEX, UPDATE).await, "filed");
+    assert_eq!(rig.refused(CEDAR, UPDATE).await, "filed");
 
     let reads = rig.list_reads();
     rig.list();
@@ -448,7 +448,7 @@ async fn a_request_that_begins_after_the_sign_in_is_not_blamed_on_it() {
         let mut listing = rig.vault.0.lock().unwrap().clone();
         listing["result"]["credentials"][0]["signed_in_at_ms"] = json!(1_755_000_060_000_i64);
         rig.set_vault(listing);
-        rig.refused(PLEX, UPDATE).await;
+        rig.refused(CEDAR, UPDATE).await;
         rig.pass(false, 0).await;
         if ticked {
             rig.service_lists(&["search_issues", "update_issue"]);
@@ -504,9 +504,9 @@ async fn the_switch_takes_the_rows_away_and_brings_them_back() {
     let off = rig.generation().await;
     assert_ne!(off, before);
     assert_eq!(rig.marked().await, [] as [&str; 0]);
-    assert!(row(&rig.catalog(PLEX).await, "sentry_search_issues").is_some());
+    assert!(row(&rig.catalog(CEDAR).await, "sentry_search_issues").is_some());
     // A program that still has the older list reads why.
-    let refusal = rig.call(PLEX, UPDATE).await;
+    let refusal = rig.call(CEDAR, UPDATE).await;
     assert_eq!(refusal["structuredContent"]["detail"]["card"], "off");
     assert_eq!(refusal["structuredContent"]["message"], "Sentry needs more access for this: Triage Issues. The person doesn't want to be asked for more access there. Don't repeat the call; go on without it.");
     pin("refusal-hidden-tool-off.json", refusal);
@@ -523,19 +523,19 @@ async fn the_switch_takes_the_rows_away_and_brings_them_back() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn not_now_holds_a_day_for_the_wanted_tool() {
     let mut rig = Rig::sentry();
-    rig.refused(PLEX, UPDATE).await;
+    rig.refused(CEDAR, UPDATE).await;
     rig.pass(false, 0).await;
     rig.approvals.answer(0, "not_now");
     rig.pass(true, 0).await;
     let told = rig.published();
     assert_eq!(told[0]["cause"], "access_declined");
     assert_eq!(told[0]["permissions"], json!(["Triage Issues"]));
-    assert_eq!(rig.refused(ALF, UPDATE).await, "declined");
-    assert_eq!(rig.refused(ALF, NOTE).await, "filed");
+    assert_eq!(rig.refused(BIRCH, UPDATE).await, "declined");
+    assert_eq!(rig.refused(BIRCH, NOTE).await, "filed");
     rig.pass(false, 0).await;
     rig.approvals.answer(1, "not_now");
     rig.pass(true, -DECLINED_FOR_MS - 1_000).await;
-    assert_eq!(rig.refused(ALF, NOTE).await, "filed");
+    assert_eq!(rig.refused(BIRCH, NOTE).await, "filed");
 }
 
 /// Whatever the service lists is an ordinary tool, although our list names it,
@@ -564,7 +564,7 @@ async fn the_services_own_list_always_wins() {
         .unwrap();
     assert_eq!(rig.marked().await, rows);
     assert_eq!(
-        rig.call(PLEX, "sentry_search_issues").await["errorCode"],
+        rig.call(CEDAR, "sentry_search_issues").await["errorCode"],
         "catalog_action_disabled"
     );
     // Also when the service stops listing the tool: the person's choice stays.
@@ -581,7 +581,7 @@ async fn the_services_own_list_always_wins() {
     let hidden = tool.hidden().unwrap();
     rig.service_lists(&["get_issue_details", "update_issue"]);
     rig.probe();
-    assert_eq!(not_listed(&rig.state, tool, hidden, Some(PLEX)), None);
+    assert_eq!(not_listed(&rig.state, tool, hidden, Some(CEDAR)), None);
     assert_eq!(store.access_requests().unwrap(), []);
 }
 
@@ -599,20 +599,20 @@ async fn a_tool_with_a_mark_is_not_among_the_removed_ones() {
     };
     let read = json!({"params":{"removed":true}});
     let catalog = rig
-        .catalog_with(run_of(PLEX), CallMode::Codemode, read.clone())
+        .catalog_with(run_of(CEDAR), CallMode::Codemode, read.clone())
         .await;
     assert!(marked(&catalog).contains(&UPDATE.to_owned()));
     assert_eq!(removed(&catalog), ["sentry_vendor_extra"]);
     // Flows get no marked rows and read of the removal as before.
     let mut flow = read.clone();
     flow["preset"] = json!("flow");
-    let catalog = rig.catalog_with(flow_of(PLEX), CallMode::Flow, flow).await;
+    let catalog = rig.catalog_with(flow_of(CEDAR), CallMode::Flow, flow).await;
     assert_eq!(marked(&catalog), [] as [&str; 0]);
     assert_eq!(removed(&catalog), ["sentry_get_replay_details"]);
 
     rig.switch(false);
     let catalog = rig
-        .catalog_with(run_of(PLEX), CallMode::Codemode, read)
+        .catalog_with(run_of(CEDAR), CallMode::Codemode, read)
         .await;
     assert_eq!(
         removed(&catalog),
@@ -624,11 +624,11 @@ async fn a_tool_with_a_mark_is_not_among_the_removed_ones() {
 async fn a_flow_neither_sees_nor_calls_a_hidden_tool() {
     let mut rig = Rig::sentry();
     let catalog = rig
-        .catalog_with(flow_of(PLEX), CallMode::Flow, json!({"preset":"flow"}))
+        .catalog_with(flow_of(CEDAR), CallMode::Flow, json!({"preset":"flow"}))
         .await;
     assert!(row(&catalog, "sentry_search_issues").is_some());
     assert_eq!(marked(&catalog), [] as [&str; 0]);
-    let refusal = rig.call_on(flow_of(PLEX), CallMode::Flow, UPDATE).await;
+    let refusal = rig.call_on(flow_of(CEDAR), CallMode::Flow, UPDATE).await;
     assert_eq!(refusal["errorCode"], "tool_not_read_only", "{refusal}");
     assert_eq!(rig.pass(true, 0).await, None);
 }
@@ -639,10 +639,10 @@ async fn a_fonso_without_the_plugin_brings_no_card() {
     let mut rig = Rig::sentry();
     rig.state
         .store()
-        .revoke_catalog_plugin_access(ALF, PLUGIN, "reserved:prefrontal")
+        .revoke_catalog_plugin_access(BIRCH, PLUGIN, "reserved:prefrontal")
         .unwrap();
-    assert_eq!(marked(&rig.catalog(ALF).await), [] as [&str; 0]);
-    let refusal = rig.call(ALF, UPDATE).await;
+    assert_eq!(marked(&rig.catalog(BIRCH).await), [] as [&str; 0]);
+    let refusal = rig.call(BIRCH, UPDATE).await;
     assert_eq!(refusal["errorCode"], "agent_grant_absent", "{refusal}");
     assert_eq!(rig.pass(true, 0).await, None);
     assert_eq!(rig.approvals.cards(), [] as [Value; 0]);
@@ -665,7 +665,7 @@ async fn the_rows_follow_the_plugin_and_its_sign_in() {
     rig.list();
     assert_eq!(rig.generation().await, first);
     assert!(rig.marked().await.contains(&UPDATE.to_owned()));
-    let refusal = rig.call_on(flow_of(PLEX), CallMode::Flow, UPDATE).await;
+    let refusal = rig.call_on(flow_of(CEDAR), CallMode::Flow, UPDATE).await;
     assert_eq!(refusal["errorCode"], "tool_not_read_only", "{refusal}");
 
     // Another account: its own list counts, read at once.
@@ -695,7 +695,7 @@ async fn the_rows_follow_the_plugin_and_its_sign_in() {
         .apply_catalog_plugins("uninstall", &[], &Default::default());
     assert_eq!(gone.unwrap(), [SENTRY]);
     assert_eq!(rig.marked().await, [] as [&str; 0]);
-    let unknown = rig.call(PLEX, UPDATE).await;
+    let unknown = rig.call(CEDAR, UPDATE).await;
     assert_eq!(unknown["error"]["code"], "unknown_method", "{unknown}");
 }
 
@@ -708,9 +708,9 @@ async fn another_address_gets_no_rows() {
     };
     let rig = Rig::hiding(&elsewhere);
     rig.probe();
-    assert!(row(&rig.catalog(PLEX).await, "sentry_search_issues").is_some());
+    assert!(row(&rig.catalog(CEDAR).await, "sentry_search_issues").is_some());
     assert_eq!(rig.marked().await, [] as [&str; 0]);
-    let unknown = rig.call(PLEX, UPDATE).await;
+    let unknown = rig.call(CEDAR, UPDATE).await;
     assert_eq!(unknown["error"]["code"], "unknown_method", "{unknown}");
     // An update to the reviewed address counts once its list was read.
     install_release(
@@ -765,7 +765,7 @@ async fn a_hidden_tool_never_takes_another_tools_name() {
             .health_probe_connection(OWNER, other, source.as_ref())
             .unwrap()
     });
-    let catalog = rig.catalog(PLEX).await;
+    let catalog = rig.catalog(CEDAR).await;
     let ours = row(&catalog, UPDATE).unwrap();
     assert_eq!(
         ours["capabilities"],
