@@ -1962,6 +1962,36 @@ CREATE INDEX idx_trigger_events_unacked
     WHERE acked_at_ms IS NULL;
 ",
     },
+    // What CortexKit's public GitHub app may see, and the watches that rest on
+    // it alone. Nobody polls these watches, so they have no cadence, cursor or
+    // connection, and each computer makes its own.
+    Migration {
+        version: 105,
+        statements: "
+CREATE TABLE github_app_repositories (
+    repo_id INTEGER PRIMARY KEY NOT NULL,
+    full_name TEXT NOT NULL,
+    installation_id INTEGER NOT NULL
+);
+CREATE TABLE github_app_state (
+    id INTEGER PRIMARY KEY NOT NULL CHECK(id = 1),
+    -- When the list above was last read completely.
+    read_at_ms INTEGER,
+    -- Why the last reading failed. Empty after one that succeeded.
+    error_code TEXT,
+    error_at_ms INTEGER
+);
+CREATE TABLE github_app_watches (
+    repo_id INTEGER PRIMARY KEY NOT NULL,
+    repository TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    subscription_id TEXT NOT NULL UNIQUE,
+    since_ms INTEGER NOT NULL,
+    -- Changes since then may be missing, and no Fonso was told so yet.
+    gap_since_ms INTEGER
+);
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

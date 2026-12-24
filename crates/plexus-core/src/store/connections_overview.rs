@@ -23,6 +23,9 @@ pub struct ConnectionsOverview {
     connections: Vec<ConnectionRow>,
     bots: Vec<BotRow>,
     search: Vec<SearchRow>,
+    /// CortexKit's GitHub app; absent without a sign-in for its relay.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    github_app: Option<super::github_app::AppOverview>,
     #[serde(skip)]
     pub month_starts_again_ms: i64,
     #[serde(skip)]
@@ -151,6 +154,7 @@ impl PlexusStore {
         at_ms: i64,
         include_counts: bool,
     ) -> Result<ConnectionsOverview, StoreError> {
+        let app_sign_in = self.github_app_sign_in();
         // The store opens one deferred read transaction around this closure.
         let (mut overview, counts) = self.inner.with_read(|conn| {
             let connections = read_connections(conn)?;
@@ -173,6 +177,7 @@ impl PlexusStore {
                     connections,
                     bots,
                     search,
+                    github_app: super::github_app::overview(conn, app_sign_in)?,
                     month_starts_again_ms,
                     server_tools_fingerprint: server_tools_fingerprint(conn)?,
                     added_local_servers: added_local_servers(conn)?,

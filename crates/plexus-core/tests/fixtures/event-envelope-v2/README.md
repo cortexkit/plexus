@@ -22,6 +22,11 @@ and conclusion is preserved. These are no longer unmodified captures.
 - `poll_release.json`: a real polled release. The deployed GitHub App does not
   receive release events: Contents permission is deliberately disabled.
 
+- `webhook_issue_after_a_gap.json`: not a capture but a complete v2 body that
+  Plexus builds from an invented issue. The relay had lost events of the
+  repository before it, and nobody polls the repository, so the body says
+  `earlier_changes_may_be_missing: true`. The member is absent otherwise.
+
 Plexus's v1 store saves the item, not its delivery wrapper. Golden tests construct
 and explicitly name a **constructed wrapper around a captured item** containing
 `action`, `sender` and `repository`; those wrapper fields are not captures.

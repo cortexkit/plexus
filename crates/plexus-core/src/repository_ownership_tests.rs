@@ -1315,3 +1315,6 @@ fn unconfirmed_hand_watches_exclude_unanswered_and_unqueried_watches() {
     assert_eq!(registry.calls.lock().unwrap().len(), 3);
     assert_eq!(stamps(&store), before);
 }
+
+#[path = "app_repository_ownership_tests.rs"]
+mod app;

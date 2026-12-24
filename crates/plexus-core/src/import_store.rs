@@ -115,6 +115,11 @@ const TABLES: &[&str] = &[
     "github_key_watches",
     // Which computer had a watched repository, and since when it is missing.
     "watched_repository_places",
+    // What CortexKit's GitHub app may see, its watches, and since when changes
+    // may be missing there without anyone having been told.
+    "github_app_repositories",
+    "github_app_state",
+    "github_app_watches",
     // The answer cursor from when plexus read card answers from prefrontal.
     // Nothing reads or advances it now (Cingulate answers each held call
     // directly), but the table stays because migrations are additive, so an
@@ -640,6 +645,8 @@ fn identity(table: &str, row: &Record) -> String {
         "built_in_connections" => vec!["app_key"],
         "github_key_setups" => vec!["credential_id", "incarnation"],
         "github_key_connections" => vec!["connection_id"],
+        "github_app_repositories" => vec!["full_name"],
+        "github_app_state" => vec![],
         "web_search_order" => vec![],
         "web_search_allowances" => vec!["provider"],
         "web_search_allowance_counts" => vec!["principal", "provider", "month_utc"],
@@ -678,6 +685,13 @@ fn hash(json: &str) -> Result<String> {
 
 fn action_hash(new: &Connection, row: &Record) -> Result<String> {
     new.query_row("SELECT schema_hash FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND name=?3", params![text(row, "principal")?, text(row, "connection_id")?, text(row, "action")?], |r| r.get(0)).optional().map_err(|e| e.to_string())?.ok_or_else(|| format!("missing catalog action {}", text(row, "action").unwrap_or("<invalid>")))
+}
+
+/// Whether the row is an event of CortexKit's GitHub app, which has neither a
+/// connection nor a row among the subscriptions.
+fn is_app_event(table: &str, row: &Record) -> bool {
+    table == "trigger_events"
+        && text(row, "connection_id").is_ok_and(|id| id == crate::storage::github_app::CONNECTION)
 }
 
 fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) -> Result<bool> {
@@ -770,6 +784,8 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
     } else if table == "github_key_connections" {
         // Kept after the person deletes the connection, so that the key doesn't
         // make it again.
+    } else if is_app_event(table, row) {
+        // It names the app where others name a connection.
     } else if table == "access_card_closings" {
         // Kept until its card is closed, also after the connection is deleted.
     } else if table == "catalog_plugin_installs" {
@@ -829,7 +845,7 @@ fn transform(old: &Connection, new: &Connection, table: &str, row: &mut Record) 
         }
         "trigger_events" => {
             let exists: bool = new.query_row("SELECT EXISTS(SELECT 1 FROM trigger_subscriptions WHERE subscription_id=?1 AND principal=?2 AND connection_id=?3)", params![text(row,"subscription_id")?,text(row,"principal")?,text(row,"connection_id")?], |r| r.get(0)).map_err(|e| e.to_string())?;
-            if !exists {
+            if !exists && !is_app_event(table, row) {
                 return Err("missing trigger subscription".into());
             }
             row.insert(

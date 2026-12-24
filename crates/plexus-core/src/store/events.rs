@@ -309,6 +309,23 @@ pub(super) fn insert_keyed_event_row(
     })
 }
 
+/// Whether the relay delivered this event before, to the watch of CortexKit's
+/// GitHub app. A key that arrives later reads it again, and that must not count
+/// as something the relay missed.
+fn came_through_the_app(
+    conn: &rusqlite::Connection,
+    event: &KeyedPollEventInput<'_>,
+) -> rusqlite::Result<bool> {
+    let Some(identity) = &event.identity else {
+        return Ok(false);
+    };
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM trigger_events WHERE event_key=?1 AND connection_id=?2)",
+        (identity.event_key, github_app::CONNECTION),
+        |row| row.get(0),
+    )
+}
+
 /// Fold selected unacknowledged observation intervals into one coverage span.
 /// An absent bound contributes nothing; treating None as zero would invent a
 /// coverage gap reaching back to the epoch.
@@ -862,6 +879,7 @@ impl PlexusStore {
                     if relay_activity.is_some()
                         && matches!(outcome, TriggerEventInsertOutcome::Inserted { .. })
                         && !relay::github_sends_no_webhook(event)
+                        && !came_through_the_app(conn, event)?
                     {
                         if let Some((identity, time, action)) =
                             event.identity.as_ref().and_then(|identity| {

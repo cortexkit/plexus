@@ -339,13 +339,17 @@ pub(super) fn preserve_overlapping_markers(
     predicate: &str,
     params: impl rusqlite::Params,
 ) -> rusqlite::Result<()> {
-    let mut statement=conn.prepare(&format!(
+    let mut statement = conn.prepare(&format!(
         "SELECT o.event_key,survivor.event_id,o.body_v1,o.digest_v1,
         CASE WHEN typeof(original.payload)='text' THEN original.payload ELSE NULL END
         FROM event_outbox o LEFT JOIN trigger_events original ON original.event_id=o.event_id
         JOIN trigger_events survivor ON survivor.event_id=(
-            SELECT e.event_id FROM trigger_events e JOIN trigger_subscriptions s ON s.subscription_id=e.subscription_id
-            WHERE e.event_key=o.event_key AND s.status='active'
+            SELECT e.event_id FROM trigger_events e
+            WHERE e.event_key=o.event_key
+              AND (EXISTS (SELECT 1 FROM trigger_subscriptions s
+                    WHERE s.subscription_id=e.subscription_id AND s.status='active')
+                OR EXISTS (SELECT 1 FROM github_app_watches w
+                    WHERE w.subscription_id=e.subscription_id))
               AND e.event_id NOT IN (SELECT event_id FROM trigger_events WHERE {predicate})
             ORDER BY e.created_at_ms,e.event_id LIMIT 1)
         WHERE o.event_id IN (SELECT event_id FROM trigger_events WHERE {predicate})"
@@ -417,7 +421,7 @@ const CANONICAL_SELECT: &str = "SELECT o.event_key, o.event_id, o.event_name, o.
 // and invisible keys should do the same lookup work; otherwise response time
 // can reveal that an event exists.
 const LOOKUP_METADATA: &str =
-    "SELECT o.repo, e.principal, e.connection_id, e.subscription_id, o.project
+    "SELECT o.repo, e.principal, e.connection_id, e.subscription_id, o.project, o.event_name
     FROM event_outbox o JOIN trigger_events e ON e.event_id = o.event_id
     WHERE o.event_key = ?1";
 
@@ -555,12 +559,13 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             let metadata = conn.query_row(LOOKUP_METADATA, [key], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?))
+                    r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?,
+                    r.get::<_, String>(5)?))
             }).optional()?;
             // Run the visibility query even for a missing key, using empty metadata.
             // Returning early would make missing keys faster than invisible ones,
             // revealing which events exist through response time.
-            let (repo, owner, connection, subscription, project) = metadata.clone().unwrap_or_default();
+            let (repo, owner, connection, subscription, project, event_name) = metadata.clone().unwrap_or_default();
             let visible = match reader {
                 EventReader::Agent { agent_id } => conn.query_row(AGENT_EVENT_VISIBILITY_SQL,
                     (&repo, agent_id), |r| r.get::<_, bool>(0))?,
@@ -590,7 +595,9 @@ impl PlexusStore {
                         let (selectors, action) = grant?;
                         admitted |= selectors.iter().any(|selector| selector == "*" || selector == &action);
                     }
-                    admitted
+                    // Asked for every key, so that its time tells nothing either.
+                    let by_label = github_app::label_admits(conn, &owner, principal, &event_name, now)?;
+                    admitted || (by_label && connection == github_app::CONNECTION)
                 }
             };
             if metadata.is_none() {
@@ -778,7 +785,8 @@ impl PlexusStore {
             conn.execute("DELETE FROM github_repo_id_cache WHERE repo NOT IN (
                 SELECT lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))
                 FROM trigger_subscriptions WHERE status <> 'retired' AND json_valid(fixed_args)
-                AND json_extract(fixed_args,'$.owner') IS NOT NULL AND json_extract(fixed_args,'$.repo') IS NOT NULL)", [])?;
+                AND json_extract(fixed_args,'$.owner') IS NOT NULL AND json_extract(fixed_args,'$.repo') IS NOT NULL)
+                AND repo NOT IN (SELECT lower(repository) FROM github_app_watches)", [])?;
             Ok(next)
         })?;
         *orphan_after = next;
@@ -1009,7 +1017,16 @@ pub(super) fn prune_events(
         )?;
     }
     if let (Some(from), Some(to)) = interval {
-        let connection:Option<String>=conn.query_row("SELECT connection_id FROM trigger_subscriptions WHERE principal=?1 AND subscription_id=?2",(principal,subscription_id),|row|row.get(0)).optional()?;
+        // An app's watch has no row among the subscriptions.
+        let connection: Option<String> = conn
+            .query_row(
+                "SELECT connection_id FROM trigger_subscriptions
+                    WHERE principal=?1 AND subscription_id=?2
+                 UNION ALL SELECT ?3 FROM github_app_watches WHERE subscription_id=?2 LIMIT 1",
+                (principal, subscription_id, github_app::CONNECTION),
+                |row| row.get(0),
+            )
+            .optional()?;
         if let Some(connection) = connection {
             insert_gap_row(
                 conn,
@@ -2227,7 +2244,8 @@ mod tests {
                         "principal",
                         "connection_id",
                         "subscription_id",
-                        "project"
+                        "project",
+                        "event_name"
                     ],
                     "access metadata must never select payload"
                 );

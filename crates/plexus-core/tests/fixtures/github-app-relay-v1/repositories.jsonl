@@ -1,0 +1,6 @@
+{"name":"first-page","status":200,"body":"{\"repositories\":[{\"id\":812345678,\"full_name\":\"fixture-org/repo-812345678\",\"installation_id\":73150}],\"cursor\":\"NzMxNTM6MQ.4W-PC9gbgHEYmcpmCmDBHAikVQZiWqKw3Wc2LU9RoDs\"}","cache_control":"no-store"}
+{"name":"last-page","status":200,"body":"{\"repositories\":[{\"id\":812345681,\"full_name\":\"fixture-org/repo-812345681\",\"installation_id\":73153}]}","cache_control":"no-store"}
+{"name":"empty","status":200,"body":"{\"repositories\":[]}","cache_control":"no-store"}
+{"name":"unauthorized","status":401,"body":"{\"error\":\"unauthorized\"}","cache_control":"no-store"}
+{"name":"rate-limited","status":429,"body":"{\"error\":\"rate_limited\"}","retry_after":"60","cache_control":"no-store"}
+{"name":"github-unavailable","status":502,"body":"{\"error\":\"github_unavailable\"}","cache_control":"no-store"}
