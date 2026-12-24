@@ -426,6 +426,12 @@ fn backend_diagnostics_are_not_exposed_and_home_gates_dispatch() {
     let refusal = f.search("direct", None).unwrap_err().to_wire();
     assert_eq!(refusal["error"]["code"], "backend_unavailable");
     assert!(!refusal.to_string().contains("sensitive"));
+    let problem = crate::connect_problem::ConnectProblem::ProxySignIn;
+    f.transport
+        .set_response(MockResponse::NoConnection(problem));
+    let refusal = f.search("direct", None).unwrap_err().to_wire();
+    assert_eq!(refusal["error"]["code"], "backend_unavailable");
+    assert_eq!(refusal["error"]["message"], problem.text());
     let previous_requests = f.transport.requests().len();
     f.engine = f.engine.with_dispatch_guard(Arc::new(|_| {
         Some(crate::governance::Denial::RequestDeadlineExceeded)

@@ -11,6 +11,7 @@
 
 use serde_json::Value;
 
+use crate::connect_problem::ConnectProblem;
 use crate::governance::{
     connection_denial, scoped_grant, scoped_grant_refusal, CatalogDenial, Denial, DispatchOutcome,
     GrantDenial, PolicyDenial, TransportOutcome, AUTHORITY_INVOKE,
@@ -71,6 +72,9 @@ pub(crate) enum SearchDenial {
     ConsentUnavailable {
         action: String,
     },
+    /// The vendor couldn't be reached, because of the computer's proxy or the
+    /// certificate.
+    NoConnection(ConnectProblem),
     /// Anything else: a store or transport failure, an unusable action status
     /// or a vendor failure. The cause goes to the log only.
     Unavailable,
@@ -374,7 +378,8 @@ pub(crate) fn denial_for(denial: &Denial, grant_target: GrantTarget) -> SearchDe
 
 /// The vendor's reply body from a dispatch, or why there is none. A vendor
 /// throttle carries the vendor's retry delay, or a default when it named
-/// none; every other failure is logged and reported as unavailable.
+/// none; a missing connection keeps its known cause; every other failure is
+/// logged and reported as unavailable.
 pub(crate) fn vendor_body(
     tool: SearchTool,
     backend: &str,
@@ -413,8 +418,18 @@ pub(crate) fn vendor_body(
                     "github_code_search backend failed"
                 ),
             }
-            Err(SearchDenial::Unavailable)
+            Err(no_connection(dispatched)
+                .map_or(SearchDenial::Unavailable, SearchDenial::NoConnection))
         }
+    }
+}
+
+/// Whether the vendor couldn't be reached because of the computer's proxy or the
+/// certificate.
+pub(crate) fn no_connection(dispatched: &DispatchOutcome) -> Option<ConnectProblem> {
+    match &dispatched.outcome {
+        TransportOutcome::NotSent { message, .. } => ConnectProblem::from_text(message),
+        _ => None,
     }
 }
 

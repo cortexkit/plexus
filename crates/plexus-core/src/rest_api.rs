@@ -833,6 +833,7 @@ fn private_request_failure(
     match failure {
         HttpAttemptFailure::Timeout => timeout_response(),
         HttpAttemptFailure::Connect => local_not_sent(),
+        HttpAttemptFailure::NoConnection(problem) => TransportResponse::no_connection(problem),
         other => other
             .outcome_unknown_response()
             .unwrap_or_else(TransportResponse::unknown),
@@ -869,6 +870,7 @@ fn request_failure_with_diagnostic(
     match failure {
         HttpAttemptFailure::Timeout => timeout_response(),
         HttpAttemptFailure::Connect => TransportResponse::transient_not_sent(),
+        HttpAttemptFailure::NoConnection(problem) => TransportResponse::no_connection(problem),
         failure => failure
             .outcome_unknown_response()
             .unwrap_or_else(TransportResponse::unknown),

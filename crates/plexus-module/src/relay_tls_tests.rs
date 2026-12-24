@@ -8,9 +8,9 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio_tungstenite::{tungstenite, MaybeTlsStream};
 use tracing_subscriber::layer::SubscriberExt;
 
-use super::{dial, Failure, RoleLease};
+use super::{dial, ConnectProblem, Failure, RoleLease};
 
-const CA_PEM: &[u8] = include_bytes!(concat!(
+pub(super) const CA_PEM: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../plexus-core/tests/fixtures/computer-tls/ca.pem"
 ));
@@ -22,19 +22,19 @@ const LOCALHOST_KEY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../plexus-core/tests/fixtures/computer-tls/localhost-key.der"
 ));
-const WRONG_NAME_CERT: &[u8] = include_bytes!(concat!(
+pub(super) const WRONG_NAME_CERT: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../plexus-core/tests/fixtures/computer-tls/wrong-name-cert.der"
 ));
-const WRONG_NAME_KEY: &[u8] = include_bytes!(concat!(
+pub(super) const WRONG_NAME_KEY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../plexus-core/tests/fixtures/computer-tls/wrong-name-key.der"
 ));
-const UNKNOWN_CERT: &[u8] = include_bytes!(concat!(
+pub(super) const UNKNOWN_CERT: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../plexus-core/tests/fixtures/computer-tls/unknown-cert.der"
 ));
-const UNKNOWN_KEY: &[u8] = include_bytes!(concat!(
+pub(super) const UNKNOWN_KEY: &[u8] = include_bytes!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../plexus-core/tests/fixtures/computer-tls/unknown-key.der"
 ));
@@ -42,15 +42,15 @@ const UNKNOWN_KEY: &[u8] = include_bytes!(concat!(
 /// Local `wss://localhost` server speaking HTTP/1.1 WebSocket upgrades.
 /// It offers `http/1.1` in ALPN so a client that wrongly offers ALPN would have
 /// it negotiated. Client TLS refusals close only their own connection.
-struct TlsWsServer {
-    url: String,
+pub(super) struct TlsWsServer {
+    pub(super) url: String,
     alpn_after_upgrade: Arc<Mutex<Vec<Option<Vec<u8>>>>>,
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl TlsWsServer {
-    fn start(cert_der: &[u8], key_der: &[u8]) -> Self {
+    pub(super) fn start(cert_der: &[u8], key_der: &[u8]) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -144,8 +144,11 @@ async fn relay_wss_accepts_computer_root_and_refuses_unknown_and_wrong_name() {
     let unknown = TlsWsServer::start(UNKNOWN_CERT, UNKNOWN_KEY);
     let refused = dial(&unknown.url, b"opaque-token", &home).await;
     assert!(
-        matches!(refused, Err(Failure::Reconnecting)),
-        "unknown relay issuer must fail to reconnecting: {:?}",
+        matches!(
+            refused,
+            Err(Failure::Unreachable(ConnectProblem::CertificateUntrusted))
+        ),
+        "unknown relay issuer must fail and name the certificate: {:?}",
         refused.err()
     );
     assert!(!cortexkit_tls::used_computer_list());
@@ -176,7 +179,10 @@ async fn relay_wss_accepts_computer_root_and_refuses_unknown_and_wrong_name() {
     let wrong_name = TlsWsServer::start(WRONG_NAME_CERT, WRONG_NAME_KEY);
     let wrong = dial(&wrong_name.url, b"opaque-token", &home).await;
     assert!(
-        matches!(wrong, Err(Failure::Reconnecting)),
+        matches!(
+            wrong,
+            Err(Failure::Unreachable(ConnectProblem::CertificateWrongHost))
+        ),
         "relay must refuse a computer-list certificate for another name: {:?}",
         wrong.err()
     );

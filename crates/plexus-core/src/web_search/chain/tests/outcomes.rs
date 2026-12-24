@@ -94,6 +94,41 @@ fn unavailable_cooldown_expires_and_restart_resets_memory() {
     assert_eq!(transport.requests().len(), 3);
 }
 
+/// The cause reaches the caller, also while the provider is paused for it, and is
+/// forgotten once a later search fails for another reason.
+#[test]
+fn a_provider_behind_a_failing_proxy_is_refused_with_the_cause() {
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("chain-proxy");
+    order(&engine, &["exa"]);
+    let now = Arc::new(AtomicI64::new(NOW));
+    let service = clocked_service(&now);
+    let problem = ConnectProblem::ProxyRefused;
+    transport.set_response(MockResponse::NoConnection(problem));
+    for reason in [SkipReason::Unavailable, SkipReason::Cooldown] {
+        let refusal = search(&service, &engine, "direct").unwrap_err();
+        assert_eq!(
+            refusal,
+            WebSearchRefusal::NoConnection {
+                problem,
+                providers: vec![ProviderSkip {
+                    provider: "exa".into(),
+                    reason,
+                }],
+            }
+        );
+        let error = &refusal.to_wire()["error"];
+        assert_eq!(error["code"], "web_search_unavailable");
+        assert_eq!(error["message"], problem.text());
+        assert_eq!(error["detail"][0]["provider"], "exa");
+    }
+    now.store(NOW + 60_000, Ordering::SeqCst);
+    transport.set_response(MockResponse::OutcomeUnknown);
+    assert_eq!(
+        search(&service, &engine, "direct"),
+        Err(unavailable(&[("exa", SkipReason::Unavailable)]))
+    );
+}
+
 #[test]
 fn quota_cooldown_is_connection_local() {
     let (engine, transport) =

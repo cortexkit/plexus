@@ -125,6 +125,7 @@ Whether Fonsos on your paired computers ask you before they read or search throu
 - **A search is refused with "No web search provider is connected on this computer":** no provider's key is stored here, or the stored key stopped working. Add one under "Sign-ins & keys". No permission is missing.
 - **A search is refused with "AI Model Routing can't choose the connected provider":** the list of models on this computer doesn't know the provider yet. Run `ck upgrade`, or add another provider.
 - **A search is refused with "rate limited" or "backend unavailable":** the provider is throttling or down, or AI Model Routing can't be reached. Retry after the time the reply gives.
+- **Your company's network lets programs reach the internet only through a proxy:** Service Connections takes the proxy from this computer's network settings by itself, and a change there counts without a restart. If the proxy doesn't answer, wants a sign-in or refuses a service, your Fonso is told that as the reason, and `ck health plexus` names the plugins it keeps from working. It never goes around the proxy, so ask whoever runs your network to allow the service.
 - **Health shows "degraded" just after a restart:** the first health checks run before this computer holds the GitHub watching role. It clears within a minute.
 - **Logs:** the `logs` folder inside the data folder: `~/.local/share/cortexkit/plexus/logs/` on macOS and Linux, `%LOCALAPPDATA%\cortexkit\plexus\logs\` on Windows.
 

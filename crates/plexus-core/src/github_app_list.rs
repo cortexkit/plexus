@@ -1,7 +1,7 @@
 //! Read from CortexKit's relay which repositories its public GitHub app may
 //! see for this account.
 
-use crate::http_support::{client_builder, read_body_bounded, response_throttle};
+use crate::http_support::{client_builder, connect_problem, read_body_bounded, response_throttle};
 use crate::storage::github_app::AppRepository;
 use crate::storage::relay::is_repository_name;
 use reqwest::header::{HeaderValue, AUTHORIZATION};
@@ -10,6 +10,9 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+/// Less than the whole request may take: only this limit tells that a proxy that
+/// never answers was what the request waited for.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(8);
 /// All pages together. The next reading starts over, so a slow one ends here.
 const READING_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_BODY: usize = 1024 * 1024;
@@ -54,6 +57,7 @@ pub fn read(url: &str, credential: &[u8]) -> Result<Vec<AppRepository>, AppListE
     let client = client_builder()
         // The sign-in is only for this address.
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         .build()
         .map_err(|_| failed("client"))?;
@@ -73,10 +77,10 @@ pub fn read(url: &str, credential: &[u8]) -> Result<Vec<AppRepository>, AppListE
         }
         // The error's own text can repeat the address with its cursor.
         let response = request.send().map_err(|error| {
-            failed(if error.is_timeout() {
-                "timeout"
-            } else {
-                "unreachable"
+            failed(match connect_problem(&error) {
+                Some(problem) => problem.code(),
+                None if error.is_timeout() => "timeout",
+                None => "unreachable",
             })
         })?;
         let status = response.status().as_u16();
