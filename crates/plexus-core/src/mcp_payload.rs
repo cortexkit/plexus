@@ -5,6 +5,7 @@
 //! such as JSON serialized inside a text content block.
 
 use std::collections::HashSet;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -16,6 +17,11 @@ use crate::mcp_remote::{
 pub(crate) enum McpPayloadError {
     InvalidResponse,
 }
+
+/// The longest a server may take for its whole tool list, over all its pages.
+/// Reading a list holds the connection and its reader, and a page limit alone
+/// would let a slow server hold them for most of an hour.
+pub(crate) const TOOL_LIST_LIMIT: Duration = Duration::from_secs(60);
 
 /// Why a `tools/list` walk ended without a complete catalog. Each transport
 /// maps these onto its own error type.
@@ -31,6 +37,8 @@ pub(crate) enum ToolPagesError<E> {
     Protocol,
     /// A tool entry could not be read as an action.
     Action(McpRemoteError),
+    /// The pages together took longer than the walk may.
+    TimedOut,
 }
 
 pub(crate) struct ToolPage {
@@ -57,8 +65,10 @@ impl ToolPage {
 /// Walk `tools/list` pages through `fetch`, which sends one request with the
 /// given params and returns the JSON-RPC response, until a page has no next
 /// cursor. The size, tool-count and page limits and the duplicate checks are
-/// the same for every MCP transport.
+/// the same for every MCP transport. No page is asked for after `deadline`; a
+/// transport that can also cuts the last request short there.
 pub(crate) fn collect_tool_pages<E>(
+    deadline: Instant,
     mut fetch: impl FnMut(Value) -> Result<ToolPage, E>,
 ) -> Result<Vec<DiscoveredAction>, ToolPagesError<E>> {
     let mut actions = Vec::new();
@@ -68,6 +78,9 @@ pub(crate) fn collect_tool_pages<E>(
     let mut bytes = 0usize;
     let mut tool_count = 0;
     for _ in 0..MAX_TOOL_PAGES {
+        if Instant::now() >= deadline {
+            return Err(ToolPagesError::TimedOut);
+        }
         let ToolPage {
             response: page,
             keep,
@@ -195,7 +208,8 @@ mod tests {
     ) {
         let mut sent = Vec::new();
         let mut pages = pages.into_iter();
-        let result = collect_tool_pages(|params| {
+        let deadline = Instant::now() + TOOL_LIST_LIMIT;
+        let result = collect_tool_pages(deadline, |params| {
             sent.push(params);
             pages
                 .next()
@@ -273,6 +287,24 @@ mod tests {
         let (result, sent) = walk(endless);
         assert_eq!(result, protocol, "the page limit");
         assert_eq!(sent.len(), MAX_TOOL_PAGES);
+    }
+
+    /// Each page alone is quick enough. Together they must not take longer than
+    /// the walk may.
+    #[test]
+    fn tool_pages_stop_at_the_deadline() {
+        let mut asked = 0;
+        let started = Instant::now();
+        let result = collect_tool_pages(started + Duration::from_millis(60), |_| {
+            asked += 1;
+            std::thread::sleep(Duration::from_millis(25));
+            Ok::<_, ()>(ToolPage::unfiltered(page(
+                vec![],
+                Some(&format!("c{asked}")),
+            )))
+        });
+        assert_eq!(result.unwrap_err(), ToolPagesError::TimedOut);
+        assert!((1..=3).contains(&asked), "asked {asked} times");
     }
 
     #[test]

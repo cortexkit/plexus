@@ -77,6 +77,14 @@ pub enum WebSearchRefusal {
     /// the search action to this caller.
     NotGranted,
     Grant(crate::grant_refusal::GrantRefusal),
+    /// The caller may search, but none of the providers web search can use is
+    /// connected on this computer. A stored key repairs that, not a grant.
+    NoProvider {
+        /// Connected providers that web search can't use, by title.
+        unusable: Vec<&'static str>,
+        /// A flow's typed refusal, whose code and detail it keeps.
+        flow: Option<Box<crate::grant_refusal::GrantRefusal>>,
+    },
     /// A policy blocks the search action on the connection that would serve.
     PolicyBlocked,
     RateLimited {
@@ -96,6 +104,14 @@ pub enum WebSearchRefusal {
     },
     SpendApprovalPending(Box<cortexkit_role_budget::SpendApprovalPending>),
     SpendCheckUnavailable,
+    /// An approved search wasn't sent because of something temporary, such as
+    /// a rate limit. Its resume id still runs it, without asking the person
+    /// again.
+    ApprovalKept {
+        refusal: Box<WebSearchRefusal>,
+        resume_id: String,
+        retry_after_ms: Option<u64>,
+    },
     InvalidArguments,
     ResumeUnavailable,
     Cancelled,
@@ -113,6 +129,12 @@ pub enum WebSearchRefusal {
     /// No configured provider could serve. Details contain only public names
     /// and closed reasons, never transport or vendor diagnostics.
     WebSearchUnavailable {
+        providers: Vec<ProviderSkip>,
+    },
+    /// Routing chose none of the connected providers, so nobody was asked.
+    NoRoute {
+        /// The providers offered to routing, by title.
+        connected: Vec<&'static str>,
         providers: Vec<ProviderSkip>,
     },
     InvalidQuery {
@@ -133,14 +155,19 @@ impl WebSearchRefusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Governance(denial) => denial.static_reason_code(),
-            Self::NotGranted => "web_search_not_granted",
+            Self::NotGranted | Self::NoProvider { flow: None, .. } => "web_search_not_granted",
             Self::Grant(refusal) => refusal.code(),
+            Self::NoProvider {
+                flow: Some(refusal),
+                ..
+            } => refusal.code(),
             Self::PolicyBlocked => "policy_blocked",
             Self::RateLimited { .. } => "rate_limited",
             Self::BackendUnavailable { .. } | Self::RoutingUnavailable => "backend_unavailable",
             Self::SpendLimitReached { .. } => cortexkit_role_budget::SPEND_LIMIT_REACHED,
             Self::SpendApprovalPending(_) => cortexkit_role_budget::SPEND_APPROVAL_PENDING,
             Self::SpendCheckUnavailable => "spend_check_unavailable",
+            Self::ApprovalKept { refusal, .. } => refusal.code(),
             Self::InvalidArguments | Self::ResumeUnavailable => "invalid_request",
             // For the daemon's route protocol (subc), tool-provider §4.4 says:
             // “A provider may still send a terminal frame after CANCEL:
@@ -150,7 +177,7 @@ impl WebSearchRefusal {
             Self::RequestRejected { .. } => "web_search_request_rejected",
             Self::BackendQuarantined { .. } => "backend_quarantined",
             Self::BackendAmbiguous => "backend_ambiguous",
-            Self::WebSearchUnavailable { .. } => "web_search_unavailable",
+            Self::WebSearchUnavailable { .. } | Self::NoRoute { .. } => "web_search_unavailable",
             Self::InvalidQuery { .. } => "invalid_query",
             Self::CodeLookup { .. } => "web_search_code_lookup",
             Self::PerCallApprovalUnsupported => "policy_ask_first",
@@ -162,6 +189,7 @@ impl WebSearchRefusal {
         match self {
             Self::Governance(_) => "governance denied the connector operation",
             Self::NotGranted | Self::Grant(_) => "no web search backend is granted to this caller",
+            Self::NoProvider { .. } => "No web search provider is connected on this computer.",
             Self::PolicyBlocked => {
                 "a policy blocks web search on the granted backend; an operator must change that policy"
             }
@@ -173,11 +201,13 @@ impl WebSearchRefusal {
             Self::SpendLimitReached { .. } => "the spending limit for web search was reached",
             Self::SpendApprovalPending(_) => "The person was asked to approve this search's spending.",
             Self::SpendCheckUnavailable => "the spending check is unavailable; retry with the same resume_id",
+            Self::ApprovalKept { .. } => "The approved search wasn't sent.",
             Self::InvalidArguments => "web_search requires a query and optional search filters, or resume_id alone",
             Self::ResumeUnavailable => "This resume_id can't be used: it is unknown, expired, already used, or not yours. If you still need the results, search again with query.",
             Self::Cancelled => "the spending approval wait was cancelled",
             Self::RequestRejected { .. } => "the web search provider rejected the request",
             Self::WebSearchUnavailable { .. } => crate::transport::OPERATOR_DIAGNOSTIC_MESSAGE,
+            Self::NoRoute { .. } => "AI Model Routing can't choose a connected provider for web search.",
             Self::BackendQuarantined { .. } => {
                 "the web search backend action is quarantined pending operator review"
             }
@@ -196,6 +226,42 @@ impl WebSearchRefusal {
         if let Self::Governance(denial) = self {
             return federated::denial_wire(denial);
         }
+        if let Self::ApprovalKept {
+            refusal,
+            resume_id,
+            retry_after_ms,
+        } = self
+        {
+            let why = match refusal.as_ref() {
+                Self::RateLimited { .. } => " because the web search rate limit is reached",
+                Self::WebSearchUnavailable { providers }
+                    if providers.len() == 1 && providers[0].reason == SkipReason::Cooldown =>
+                {
+                    " because its provider is paused after a failed search"
+                }
+                _ => "",
+            };
+            let when = retry_after_ms.map_or_else(
+                || "in a little while".to_owned(),
+                |delay| match delay.div_ceil(1_000).max(1) {
+                    1 => "in 1 second".to_owned(),
+                    seconds => format!("in {seconds} seconds"),
+                },
+            );
+            let mut wire = refusal.to_wire();
+            let error = &mut wire["error"];
+            error["message"] = json!(format!(
+                "The approved search wasn't sent{why}. The approval is kept: call web_search with {} {when} to run it. A new search would ask the person again.",
+                json!({"resume_id": resume_id})
+            ));
+            error["resume_id"] = json!(resume_id);
+            error["retryable"] = json!(true);
+            error["transmission"] = json!("not_sent");
+            if let Some(delay) = retry_after_ms {
+                error["retry_after_ms"] = json!(delay);
+            }
+            return wire;
+        }
         let message = match self {
             // Negotiated tool results show the model only the rendered message,
             // not the structured detail. Include the exact runnable argument.
@@ -204,6 +270,26 @@ impl WebSearchRefusal {
             Self::RateLimited { retry_after_ms } => {
                 facade::with_retry_delay(self.message(), *retry_after_ms)
             }
+            Self::NoProvider { unusable, .. } => {
+                let state = match unusable.as_slice() {
+                    [] => self.message().to_owned(),
+                    [one] => format!("Web search can't use the connected provider yet ({one})."),
+                    several => format!(
+                        "Web search can't use the connected providers yet ({}).",
+                        several.join(", ")
+                    ),
+                };
+                format!(
+                    "{state} The person can add one in Alfonso under 'Sign-ins & keys' with an API key for {}. Searching again fails the same way until then.",
+                    providers::searchable_titles()
+                )
+            }
+            Self::NoRoute { connected, .. } => format!(
+                "AI Model Routing can't choose the connected {} for web search yet ({}). The person can update CortexKit with `ck upgrade`, or add another provider in Alfonso under 'Sign-ins & keys' with an API key for {}. Searching again fails the same way until then.",
+                if connected.len() == 1 { "provider" } else { "providers" },
+                connected.join(", "),
+                providers::searchable_titles()
+            ),
             Self::CodeLookup {
                 next_step: Some(next_step),
             } => format!("{} {next_step}", self.message()),
@@ -212,6 +298,10 @@ impl WebSearchRefusal {
         let mut error = json!({"code": self.code(), "message": message});
         match self {
             Self::Grant(refusal) => error["detail"] = json!(refusal.detail()),
+            Self::NoProvider {
+                flow: Some(refusal),
+                ..
+            } => error["detail"] = json!(refusal.detail()),
             Self::RateLimited { retry_after_ms } => error["retry_after_ms"] = json!(retry_after_ms),
             Self::ConsentUnavailable { action } => {
                 error["action"] = json!(action);
@@ -241,9 +331,13 @@ impl WebSearchRefusal {
             }
             Self::Cancelled => error["transmission"] = json!("not_sent"),
             Self::InvalidQuery { field } => error["field"] = json!(field),
-            Self::WebSearchUnavailable { providers } => error["detail"] = json!(providers),
+            Self::WebSearchUnavailable { providers } | Self::NoRoute { providers, .. } => {
+                error["detail"] = json!(providers)
+            }
             Self::Governance(_)
+            | Self::ApprovalKept { .. }
             | Self::NotGranted
+            | Self::NoProvider { flow: None, .. }
             | Self::PolicyBlocked
             | Self::BackendAmbiguous
             | Self::CodeLookup { .. }

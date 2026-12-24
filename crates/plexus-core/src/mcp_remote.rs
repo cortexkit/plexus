@@ -31,7 +31,7 @@ use crate::manifest::CredentialBinding;
 use crate::mcp_payload::tools_from_response;
 use crate::mcp_payload::{
     collect_tool_pages, decode_tool_result, json_rpc_request, tool_result_from_response,
-    tools_call_params, ToolPage, ToolPagesError,
+    tools_call_params, ToolPage, ToolPagesError, TOOL_LIST_LIMIT,
 };
 use crate::scope_challenge::ScopeChallenge;
 use crate::transport::{
@@ -308,6 +308,9 @@ struct ConnectionEntry {
     /// The owning transport's clock, which `last_used` and `throttle_until`
     /// are read on. A rebuilt entry keeps it.
     clock: TransportClock,
+    /// When every request of the tool list being read must have ended, however
+    /// long one request may otherwise take.
+    list_deadline: Option<Instant>,
     /// Makes the next tools/call panic just after it is sent, so a test can
     /// reach the panic recovery without a real defect.
     #[cfg(test)]
@@ -331,6 +334,7 @@ impl ConnectionEntry {
             idle_timeout: config.idle_timeout,
             config: config.clone(),
             clock,
+            list_deadline: None,
             #[cfg(test)]
             panic_after_send: false,
         })
@@ -347,8 +351,17 @@ impl ConnectionEntry {
     }
 
     fn rebuild(&mut self, config: &McpRemoteConfig) -> Result<(), McpRemoteError> {
+        let list_deadline = self.list_deadline;
         *self = Self::build(&self.connection_id, config, self.clock.clone())?;
+        self.list_deadline = list_deadline;
         Ok(())
+    }
+
+    /// When a request that starts now must have ended.
+    fn request_deadline(&self, config: &McpRemoteConfig) -> Instant {
+        let now = Instant::now();
+        let own = now.checked_add(config.request_timeout).unwrap_or(now);
+        self.list_deadline.map_or(own, |list| own.min(list))
     }
 }
 
@@ -434,6 +447,7 @@ pub struct McpRemoteTransport {
     clock: TransportClock,
     leg_gate: crate::transport::VendorLegGate,
     connect_diagnostics: VendorConnectDiagnostics,
+    tool_list_limit: Duration,
     #[cfg(test)]
     lookup_pause: Arc<Mutex<Option<LookupPause>>>,
 }
@@ -457,6 +471,7 @@ impl McpRemoteTransport {
             clock: TransportClock::real(),
             leg_gate: Default::default(),
             connect_diagnostics: VendorConnectDiagnostics::default(),
+            tool_list_limit: TOOL_LIST_LIMIT,
             #[cfg(test)]
             lookup_pause: Arc::new(Mutex::new(None)),
         }
@@ -469,6 +484,12 @@ impl McpRemoteTransport {
 
     pub fn with_connect_diagnostics(mut self, diagnostics: VendorConnectDiagnostics) -> Self {
         self.connect_diagnostics = diagnostics;
+        self
+    }
+
+    #[cfg(test)]
+    fn with_tool_list_limit(mut self, limit: Duration) -> Self {
+        self.tool_list_limit = limit;
         self
     }
 
@@ -661,9 +682,11 @@ impl McpRemoteTransport {
             Arc::as_ptr(&entry.entry) as usize,
         );
         let mut state = entry.lock().map_err(|_| poisoned_lock_error())?;
+        let deadline = Instant::now() + self.tool_list_limit;
+        state.list_deadline = Some(deadline);
         let outcome = catch_unwind(AssertUnwindSafe(|| {
             state.ensure_current(&config)?;
-            collect_tool_pages(|params| {
+            collect_tool_pages(deadline, |params| {
                 let body = json_rpc_request(
                     self.next_request_id.fetch_add(1, Ordering::Relaxed),
                     "tools/list",
@@ -694,8 +717,10 @@ impl McpRemoteTransport {
                 ToolPagesError::Fetch(error) | ToolPagesError::Action(error) => error,
                 ToolPagesError::TooLarge => McpRemoteError::ResponseTooLarge,
                 ToolPagesError::Protocol => McpRemoteError::Protocol,
+                ToolPagesError::TimedOut => McpRemoteError::Timeout,
             })
         }));
+        state.list_deadline = None;
         match outcome {
             Ok(result) => result,
             Err(_) => {
@@ -950,9 +975,7 @@ impl McpRemoteTransport {
                     .map_err(|_| AttemptError::Local(McpRemoteError::HeaderMirroring))?;
             }
         }
-        let deadline = Instant::now()
-            .checked_add(config.request_timeout)
-            .unwrap_or_else(Instant::now);
+        let deadline = state.request_deadline(config);
         let builder = state
             .client
             .post(&config.endpoint)
@@ -1008,9 +1031,7 @@ impl McpRemoteTransport {
             "mcp-protocol-version",
             HeaderValue::from_static(state.protocol_version),
         );
-        let deadline = Instant::now()
-            .checked_add(config.request_timeout)
-            .unwrap_or_else(Instant::now);
+        let deadline = state.request_deadline(config);
         let notification_builder = state
             .client
             .post(&config.endpoint)

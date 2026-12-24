@@ -651,9 +651,15 @@ impl WebSearchService {
             }
         }
         if all_not_granted {
-            return Err(Self::module_grant_refusal(
+            let refusal = Self::module_grant_refusal(
                 first_grant_refusal.unwrap_or(WebSearchRefusal::NotGranted),
                 caller,
+            );
+            return Err(self.without_provider(
+                engine.store(),
+                refusal,
+                audit.federated.is_none().then_some(caller.as_str()),
+                now_ms,
             ));
         }
 
@@ -680,8 +686,8 @@ impl WebSearchService {
             audit.search.scope.clone()
         };
         let selects = eligible.len();
-        let mut tracker_allowance_routes = None;
-        for _ in 0..selects {
+        let mut free_routes = None;
+        for select in 0..selects {
             let Some(peer) = peer.as_deref() else { break };
             if eligible.is_empty() {
                 break;
@@ -716,10 +722,20 @@ impl WebSearchService {
                 .map(|candidate| candidate.route.clone())
                 .collect::<Vec<_>>();
             // Read the balance once per search, even if a failed attempt needs
-            // another selection. Only the routing hint uses Tracker credits.
-            let tracker_allowance_routes = tracker_allowance_routes
-                .get_or_insert_with(|| self.routes_with_tracker_credits(engine.store(), &eligible));
-            let allowance_left = tracker_allowance_routes
+            // another selection. Only the routing hint uses it.
+            let free_routes = free_routes.get_or_insert_with(|| {
+                let mut free = self.routes_with_tracker_credits(engine.store(), &eligible);
+                // A search on the person's own server costs nothing, whatever
+                // the Tracker says or whether it answers.
+                free.extend(
+                    eligible
+                        .iter()
+                        .filter(|candidate| candidate.connection.instance_url.is_some())
+                        .map(|candidate| candidate.route.clone()),
+                );
+                free
+            });
+            let allowance_left = free_routes
                 .iter()
                 .filter(|route| routes.contains(route))
                 .cloned()
@@ -748,6 +764,24 @@ impl WebSearchService {
                         refusal_code = reason,
                         "web_search routing found no adequate route"
                     );
+                    let connected = eligible
+                        .iter()
+                        .map(|candidate| candidate.provider.title)
+                        .collect::<Vec<_>>();
+                    let skipped = &mut audit.chain.as_mut().unwrap().skipped;
+                    skipped.extend(eligible.drain(..).map(|candidate| ProviderSkip {
+                        provider: candidate.name,
+                        reason: SkipReason::Unavailable,
+                    }));
+                    if select == 0 {
+                        // No provider was asked, so "the request failed" would
+                        // be untrue. An older model catalog can lack the row of
+                        // a provider that this version connects.
+                        return Err(WebSearchRefusal::NoRoute {
+                            connected,
+                            providers: skipped.clone(),
+                        });
+                    }
                     break;
                 }
                 routing::SelectOutcome::Unavailable(why) => {
@@ -1184,6 +1218,18 @@ impl WebSearchService {
         let unavailable = || WebSearchRefusal::BackendUnavailable {
             backend: name.clone(),
         };
+        let skipped = |reason| WebSearchRefusal::WebSearchUnavailable {
+            providers: vec![ProviderSkip {
+                provider: name.clone(),
+                reason,
+            }],
+        };
+        let try_later = |refusal, retry_after_ms| {
+            Ok(ReviewedDispatch::TryLater {
+                refusal,
+                retry_after_ms,
+            })
+        };
         let governance = |denial| WebSearchRefusal::Governance(Box::new(denial));
         let mut transmission = TransmissionState::NotSent;
         let result = (|| {
@@ -1202,27 +1248,39 @@ impl WebSearchService {
                 .scope
                 .as_ref()
                 .is_some_and(|scope| scope.flow_id.is_some());
-            let (connection, action) = self.resolve_provider(
+            let resolved = self.resolve_provider(
                 store,
                 caller,
                 now,
                 is_flow,
                 audit.federated.is_some(),
                 provider,
-            )?;
+            );
+            let (connection, action) = match resolved {
+                Err(refusal @ WebSearchRefusal::BackendUnavailable { .. }) => {
+                    return try_later(refusal, None);
+                }
+                resolved => resolved?,
+            };
             if connection.connection_id != stored.connection_id
                 || connection.principal != stored.connection_owner
                 || action.schema_hash != stored.schema_hash
             {
                 return Err(unavailable());
             }
-            self.chain_checks(store, &connection, &action, now)
-                .map_err(|reason| WebSearchRefusal::WebSearchUnavailable {
-                    providers: vec![ProviderSkip {
-                        provider: name.clone(),
-                        reason,
-                    }],
-                })?;
+            match self.chain_checks(store, &connection, &action, now) {
+                Ok(()) => {}
+                Err(SkipReason::Cooldown) => {
+                    return try_later(
+                        skipped(SkipReason::Cooldown),
+                        Some(self.cooldown_remaining_ms(&connection.connection_id)),
+                    );
+                }
+                Err(SkipReason::Unavailable) => {
+                    return try_later(skipped(SkipReason::Unavailable), None);
+                }
+                Err(reason) => return Err(skipped(reason)),
+            }
             let mut request = AuthorizationRequest::new(
                 caller,
                 &stored.connection_id,
@@ -1264,10 +1322,10 @@ impl WebSearchService {
                     .map_err(governance)?;
             }
             if resume {
-                let limits = store
-                    .web_search_limits(name)
-                    .map_err(|_| unavailable())?
-                    .unwrap_or_else(default_limits);
+                let Ok(limits) = store.web_search_limits(name) else {
+                    return try_later(unavailable(), None);
+                };
+                let limits = limits.unwrap_or_else(default_limits);
                 let caller_key = if let Some(authority) = &audit.federated {
                     authority.caller_key().map_err(governance)?
                 } else {
@@ -1276,9 +1334,15 @@ impl WebSearchService {
                         agent_id: audit.search.agent_id.clone(),
                     }
                 };
-                self.limiter
-                    .try_acquire(name, &caller_key, limits, self.now_ms())
-                    .map_err(|retry_after_ms| WebSearchRefusal::RateLimited { retry_after_ms })?;
+                if let Err(retry_after_ms) =
+                    self.limiter
+                        .try_acquire(name, &caller_key, limits, self.now_ms())
+                {
+                    return try_later(
+                        WebSearchRefusal::RateLimited { retry_after_ms },
+                        Some(retry_after_ms),
+                    );
+                }
             }
             if let Some(authority) = &mut audit.federated {
                 engine
@@ -1328,12 +1392,11 @@ impl WebSearchService {
                         "web_search_unavailable",
                         "cannot reserve the approved search's monthly allowance",
                     );
-                    return Err(WebSearchRefusal::WebSearchUnavailable {
-                        providers: vec![ProviderSkip {
-                            provider: name.clone(),
-                            reason,
-                        }],
-                    });
+                    return if reason == SkipReason::Unavailable {
+                        try_later(skipped(reason), None)
+                    } else {
+                        Err(skipped(reason))
+                    };
                 }
             };
             if !self.reviewed_dispatch_fits(audit.deadline) {
@@ -1432,12 +1495,12 @@ impl WebSearchService {
                         .entry(connection.connection_id)
                         .and_modify(|old| *old = (*old).max(until))
                         .or_insert(until);
-                    Err(WebSearchRefusal::WebSearchUnavailable {
-                        providers: vec![ProviderSkip {
-                            provider: name.clone(),
-                            reason,
-                        }],
-                    })
+                    if transmission == TransmissionState::NotSent
+                        && matches!(reason, SkipReason::Unavailable | SkipReason::Throttled)
+                    {
+                        return try_later(skipped(reason), Some(cooldown_ms));
+                    }
+                    Err(skipped(reason))
                 }
             }
         })();
@@ -1508,6 +1571,34 @@ impl WebSearchService {
                 ))
             }
             other => other,
+        }
+    }
+
+    /// Name the real cause when a refused grant hides that no usable provider is
+    /// connected. A store that can't say keeps the refusal as it is.
+    fn without_provider(
+        &self,
+        store: &PlexusStore,
+        refusal: WebSearchRefusal,
+        caller: Option<&str>,
+        now_ms: i64,
+    ) -> WebSearchRefusal {
+        let flow = match &refusal {
+            WebSearchRefusal::NotGranted => None,
+            WebSearchRefusal::Grant(refusal) => Some(Box::new(refusal.clone())),
+            _ => return refusal,
+        };
+        match store.web_search_without_provider(&self.search_candidates(store), caller, now_ms) {
+            Ok(Some(unusable)) => WebSearchRefusal::NoProvider { unusable, flow },
+            Ok(None) => refusal,
+            Err(error) => {
+                tracing::warn!(
+                    target: "search",
+                    %error,
+                    "web_search could not read which providers are connected"
+                );
+                refusal
+            }
         }
     }
 

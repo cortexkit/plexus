@@ -4,8 +4,9 @@
 use cortexkit_store::StoreError;
 use rusqlite::OptionalExtension;
 
-use super::{now_ms, AuditRecord, LooseningWrite, PlexusStore};
-use crate::web_search::providers::provider_named;
+use super::{default_search, now_ms, AuditRecord, LooseningWrite, PlexusStore};
+use crate::web_search::connection_status_can_search;
+use crate::web_search::providers::{provider_named, PROVIDER_NAMES};
 
 pub const MAX_WEB_SEARCH_ALLOWANCE: u32 = 10_000_000;
 
@@ -441,6 +442,49 @@ impl PlexusStore {
             let rows =
                 statement.query_map((caller, app_key, now_ms), |row| row.get::<_, String>(0))?;
             rows.collect()
+        })
+    }
+
+    /// Whether a refused search fails only because none of the providers in
+    /// `searchable` is connected. Then the connected providers that search
+    /// can't use are returned by their titles, which may be none; otherwise
+    /// `None`. `caller` must hold search permission by label, so that a module
+    /// without permission is still told exactly that. Pass `None` for a caller
+    /// on another, paired computer: its permission is checked elsewhere.
+    pub(crate) fn web_search_without_provider(
+        &self,
+        searchable: &[String],
+        caller: Option<&str>,
+        now_ms: i64,
+    ) -> Result<Option<Vec<&'static str>>, StoreError> {
+        self.inner.with_read(|conn| {
+            if let Some(caller) = caller {
+                if !default_search::permitted_by_label(conn, caller, "search", now_ms)? {
+                    return Ok(None);
+                }
+            }
+            let mut query = conn.prepare("SELECT app_key, status FROM connections")?;
+            let rows = query.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            let mut connected = std::collections::BTreeSet::new();
+            for row in rows {
+                let (app_key, status) = row?;
+                if connection_status_can_search(&status) {
+                    connected.insert(app_key);
+                }
+            }
+            let mut unusable = Vec::new();
+            for provider in PROVIDER_NAMES {
+                if !connected.contains(provider.app_key) {
+                    continue;
+                }
+                if searchable.iter().any(|name| name == provider.name) {
+                    return Ok(None);
+                }
+                unusable.push(provider.title);
+            }
+            Ok(Some(unusable))
         })
     }
 }

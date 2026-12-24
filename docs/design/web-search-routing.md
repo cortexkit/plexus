@@ -17,7 +17,14 @@ Third-Party Harnesses (`thalamus-harness`), Basal and Striatum. It
 covers `search` on reviewed operator-owned web providers and `searchGitHub` on
 operator-owned grep.app. Providers connected later, including from stored
 search keys, are covered without a new grant. The permission does not cover
-Z.AI's differently named action or other apps with an action named `search`.
+other apps with an action named `search`.
+
+Z.AI's search action has another name (`web_search_prime`), which the
+permission's stored form can't hold. When a stored Z.AI key is connected, each
+module that still holds the built-in permission gets a grant on that one
+connection instead (`default-search:<module>:<connection>`). A database trigger
+deletes these grants together with the permission, so every way of removing it
+ends them in the same step. They have no row of their own in Permissions.
 
 Operators can remove each module's built-in row in Permissions. Restarting
 or restoring the store does not recreate a removed row; the journal beside
@@ -45,9 +52,17 @@ Plexus's manifest carries two role declarations, built in one place
   catalog module, where routing reads prices and grades). The provider-to-row table is `SEARCH_ROUTES` in
   `web_search/providers.rs` (exa `exa/search`, tavily `tavily/search`, brave
   `brave/web-search`, deepseek `deepseek/search`, kimi
-  `kimi-for-coding/search`, ollama `ollama-cloud/web-search`). A provider
-  without a row is never declared or offered; a connected one is named once in
-  the log at INFO.
+  `kimi-for-coding/search`, ollama `ollama-cloud/web-search`, zai
+  `zai-coding-plan/search`, and `<name>/search` for kagi, perplexity, parallel,
+  tinyfish, firecrawl, jina, synthetic and searxng). A provider without a row
+  there is never declared or offered; a connected one is named once in the log
+  at INFO.
+
+A computer's own model catalog can be older than this table. Routing accepts a
+declared route that its catalog doesn't know and leaves it out of the choice, so
+the other providers keep working. If no other one is connected, routing answers
+`no_route`, and the refusal (`web_search_unavailable`) names the connected
+provider and says that nothing was sent to it.
 
 HELLO declares every row, because the store (and so which providers are
 connected) cannot be read before HELLO_ACK. After readiness, and on every
@@ -68,9 +83,11 @@ treated as "not seen yet" (retryable `backend_unavailable` with backend
    anyone: capability, the caller's grant and connection, connection and
    action status, policy, this process's cooldowns, and any operator-set
    monthly search limit. Once a provider reaches that limit, it is left out.
-   Having searches left under that limit does not affect price. Only the
-   Spending Tracker's free credits put a route in `allowance_left`, which
-   routing uses when comparing prices. Federated searches defer policy,
+   Having searches left under that limit does not affect price. Two things put
+   a route in `allowance_left`, which routing uses when comparing prices: free
+   credits the Spending Tracker reports, and a search server of the person's
+   own (SearXNG), which costs nothing per search and is listed whether or not
+   the Tracker answers. Federated searches defer policy,
    status and cooldown to their dispatch gates, as before.
 3. `route.select` is sent with `consumer`, `kind: "search"`,
    `privacy: "remote_allowed"`, `requirements: {iq: 75}` (the constant
@@ -90,7 +107,9 @@ treated as "not seen yet" (retryable `backend_unavailable` with backend
    limit is already reached. A zero rate, a key whose subscription covers the
    search, a server the person configured for their own use, and a search with
    no key do not need a spending check. Tracker credits don't skip the check;
-   the Tracker decides whether they cover the cost.
+   the Tracker decides whether they cover the cost. If the Tracker gives no
+   verdict in time, the search is sent and its usage reported afterwards: its
+   contract asks this of every spender, and Model Runner and routing do the same.
 5. An attempt that reached, or may have reached, the vendor is reported with
    `route.report` and `attempt_outcome`: `served`, `served_empty` (zero
    results, which ends the search), `quota`, `throttled` (with
@@ -117,9 +136,12 @@ left of the search's existing 120-second admission deadline.
   refusing a select for any reason but `no_route`: `backend_unavailable` with
   `backend: "routing"` (retryable), with no vendor contact.
 - `no_route`, or nothing eligible: `web_search_unavailable` with the
-  per-provider skip list, as before.
+  per-provider skip list. If routing refused the first select, the message names
+  the connected providers and says how to go on, because no request was sent.
 - A caller granted no provider: `web_search_not_granted`, or a module grant
-  refusal naming the module-wide web search target (connection null).
+  refusal naming the module-wide web search target (connection null). The codes
+  are the same when the caller may search but no provider is connected on this
+  computer; only the message differs, and it says how to add one.
 
 ## Health
 

@@ -824,6 +824,7 @@ async fn added_oauth_requires_an_exact_resource_and_recovers_only_the_same_accou
     };
     let mut reconcile = vault::Reconcile::default();
     status("auth_required", None);
+    assert!(state.runtime.probe_waits.asked_for_test().is_empty());
     for (record, expected, binding) in [
         (
             mcp(ID, "https://docs.example.test/MCP?team=dev"),
@@ -838,6 +839,12 @@ async fn added_oauth_requires_an_exact_resource_and_recovers_only_the_same_accou
             .reconcile(&state, Some(&vault(vec![record])))
             .unwrap();
         status(expected, binding);
+        // The probe task reads the tools. This loop must not wait for the
+        // server, because it also installs and removes plugins.
+        assert_eq!(
+            state.runtime.probe_waits.asked_for_test().len(),
+            usize::from(binding.is_some())
+        );
     }
 }
 

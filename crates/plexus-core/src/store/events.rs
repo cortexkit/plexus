@@ -331,6 +331,103 @@ fn insert_gap_row_with_payload(
     Ok(())
 }
 
+/// What one page of `events op=list` asks for.
+struct EventPage<'a> {
+    principal: &'a str,
+    connection_id: Option<&'a str>,
+    subscription_id: Option<&'a str>,
+    /// The live grants on other owners' connections, as a JSON array of
+    /// `{owner, connection, selectors}`.
+    granted: &'a str,
+    /// The exclusive `(created_at_ms, event_id)` boundary.
+    after: (i64, &'a str),
+    /// The most rows to return; -1 for all.
+    limit: i64,
+}
+
+/// One source of events in page order. Each form names the columns of one
+/// index first, so a page stops after its own rows instead of reading every
+/// event in the store. Parameters: ?1 principal, ?2 and ?3 the page boundary,
+/// ?4 the row count, ?5 the connection, ?6 the subscription.
+const OWN_EVENTS: &str = "principal=?1 AND ?5 IS NULL AND ?6 IS NULL";
+const CONNECTION_EVENTS: &str = "principal=?1 AND connection_id=?5 AND ?6 IS NULL";
+const SUBSCRIPTION_EVENTS: &str =
+    "principal=?1 AND subscription_id=?6 AND (?5 IS NULL OR connection_id=?5)";
+
+fn event_keys_sql(source: &str) -> String {
+    format!(
+        "SELECT created_at_ms, event_id FROM trigger_events
+         WHERE {source} AND acked_at_ms IS NULL
+           AND created_at_ms>=?2 AND (created_at_ms,event_id)>(?2,?3)
+         ORDER BY created_at_ms, event_id LIMIT ?4"
+    )
+}
+
+/// The page's events, oldest first: the caller's own, and those of the watches
+/// a grant covers. Each source is read by itself, because one condition over
+/// both ("mine or granted to me") can use no index.
+fn visible_event_keys(
+    conn: &Connection,
+    page: &EventPage<'_>,
+) -> rusqlite::Result<std::collections::BTreeSet<(i64, String)>> {
+    let mut keys = std::collections::BTreeSet::new();
+    let mut read =
+        |source: &str, principal: &str, connection: Option<&str>, watch: Option<&str>| {
+            let mut statement = conn.prepare_cached(&event_keys_sql(source))?;
+            let rows = statement.query_map(
+                rusqlite::params![
+                    principal,
+                    page.after.0,
+                    page.after.1,
+                    page.limit,
+                    connection,
+                    watch
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            for row in rows {
+                keys.insert(row?);
+            }
+            if let Ok(limit) = usize::try_from(page.limit) {
+                while keys.len() > limit {
+                    keys.pop_last();
+                }
+            }
+            Ok::<_, rusqlite::Error>(())
+        };
+    let own = match (page.connection_id, page.subscription_id) {
+        (_, Some(_)) => SUBSCRIPTION_EVENTS,
+        (Some(_), None) => CONNECTION_EVENTS,
+        (None, None) => OWN_EVENTS,
+    };
+    read(
+        own,
+        page.principal,
+        page.connection_id,
+        page.subscription_id,
+    )?;
+    // A grant covers the watches whose action it names. `granted` holds only
+    // connections that pass the page's connection filter.
+    let granted = conn
+        .prepare(
+            "SELECT DISTINCT s.principal, s.connection_id, s.subscription_id
+             FROM json_each(?1) g CROSS JOIN trigger_subscriptions s
+               ON s.principal=json_extract(g.value,'$.owner')
+              AND s.connection_id=json_extract(g.value,'$.connection')
+             WHERE (?2 IS NULL OR s.subscription_id=?2)
+               AND EXISTS (SELECT 1 FROM json_each(g.value, '$.selectors') selector
+                           WHERE selector.value='*' OR selector.value=s.action)",
+        )?
+        .query_map((page.granted, page.subscription_id), |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
+    for (owner, connection, watch) in &granted {
+        read(SUBSCRIPTION_EVENTS, owner, Some(connection), Some(watch))?;
+    }
+    Ok(keys)
+}
+
 impl PlexusStore {
     /// Read the latest prior vendor activity time across an item's content versions.
     /// Host observation times cannot bound a vendor timeline when clocks differ.
@@ -1051,12 +1148,22 @@ impl PlexusStore {
                 live.push(serde_json::json!({"owner":grant.owner, "connection":grant.connection_id, "selectors":grant.selectors}));
             }
         }
-        // SQL receives the same grant snapshot used by the authority projection.
-        // Filter by subscription action before SQLite reads or parses payloads;
-        // EXISTS also makes overlapping grants deliver each event only once.
+        // Both reads use the same grant snapshot as the authority projection.
         let live_json = serde_json::Value::Array(live).to_string();
         let sql_limit = limit.map(|size| size.min(1000) as i64 + 1).unwrap_or(-1);
         let mut events = self.inner.with_read(|conn| {
+            let keys = visible_event_keys(
+                conn,
+                &EventPage {
+                    principal,
+                    connection_id,
+                    subscription_id,
+                    granted: &live_json,
+                    after: after.unwrap_or((i64::MIN, "")),
+                    limit: sql_limit,
+                },
+            )?;
+            let ids: Vec<_> = keys.iter().map(|(_, id)| id).collect();
             let mut statement = conn.prepare(
                 "SELECT e.event_id, e.principal, e.connection_id, e.subscription_id,
                         e.vendor_event_id, e.payload_hash, e.payload, e.kind,
@@ -1066,33 +1173,11 @@ impl PlexusStore {
                         EXISTS(SELECT 1 FROM trigger_subscriptions s
                                WHERE s.subscription_id=e.subscription_id AND s.principal=e.principal
                                  AND s.actor_source_json IS NOT NULL)
-                 FROM trigger_events e
-                 WHERE e.acked_at_ms IS NULL
-                   AND (?2 IS NULL OR e.connection_id=?2)
-                   AND (?3 IS NULL OR e.subscription_id=?3)
-                   AND (?5 IS NULL OR (e.created_at_ms,e.event_id) > (?5,?6))
-                   AND (e.principal=?1 OR EXISTS (
-                       SELECT 1 FROM json_each(?4) g
-                       JOIN trigger_subscriptions s ON s.subscription_id=e.subscription_id
-                            AND s.principal=e.principal AND s.connection_id=e.connection_id
-                       JOIN json_each(g.value, '$.selectors') selector
-                       WHERE json_extract(g.value,'$.owner')=e.principal
-                         AND json_extract(g.value,'$.connection')=e.connection_id
-                         AND (selector.value='*' OR selector.value=s.action)))
-                 ORDER BY e.created_at_ms,e.event_id LIMIT ?7",
+                 FROM json_each(?1) k CROSS JOIN trigger_events e ON e.event_id=k.value
+                 ORDER BY k.key",
             )?;
-            let rows = statement.query_map(
-                rusqlite::params![
-                    principal,
-                    connection_id,
-                    subscription_id,
-                    live_json,
-                    after.map(|cursor| cursor.0),
-                    after.map(|cursor| cursor.1),
-                    sql_limit
-                ],
-                map_trigger_event_row,
-            )?;
+            let rows =
+                statement.query_map([serde_json::json!(ids).to_string()], map_trigger_event_row)?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })?;
         let has_more = limit.is_some_and(|size| events.len() > size.min(1000));
@@ -1353,5 +1438,110 @@ mod ci_attempt_lookup_tests {
             conn.execute_batch(migration.statements).unwrap();
         }
         panic!("missing CI run lookup index migration: {index}");
+    }
+}
+
+#[cfg(test)]
+mod event_page_tests {
+    use super::*;
+
+    /// Every source of a page names an index and sorts at most the rows that
+    /// share one millisecond, so a page never reads all kept events.
+    #[test]
+    fn each_source_of_a_page_walks_its_own_index() {
+        let store = crate::test_scratch::open_store(&plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
+        .unwrap();
+        store.sql_for_test(|conn| {
+            for (source, index) in [
+                (OWN_EVENTS, "idx_trigger_events_delivery (principal=? AND acked_at_ms=? AND created_at_ms>?)"),
+                (CONNECTION_EVENTS, "idx_trigger_events_unacked (principal=? AND connection_id=? AND created_at_ms>?)"),
+                (SUBSCRIPTION_EVENTS, "idx_trigger_events_subscription (principal=? AND subscription_id=? AND created_at_ms>?)"),
+            ] {
+                let plan: Vec<String> = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", event_keys_sql(source)))?
+                    .query_map(rusqlite::params!["p", 1, "e", 51, "c", "s"], |row| row.get(3))?
+                    .collect::<rusqlite::Result<_>>()?;
+                assert!(plan[0].contains(index), "{plan:?}");
+                assert!(
+                    !plan.iter().any(|line| line == "USE TEMP B-TREE FOR ORDER BY"),
+                    "{plan:?}"
+                );
+            }
+            Ok(())
+        });
+    }
+
+    /// A page mixes the caller's own events with those it was granted, in one
+    /// order, and continues after its last one without a gap or a repeat.
+    #[test]
+    fn pages_merge_own_and_granted_events_in_order() {
+        let store = crate::test_scratch::open_store(&plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
+        .unwrap();
+        store.sql_for_test(|conn| {
+            for (owner, connection) in [("reader", "mine"), ("direct", "shared"), ("direct", "private")] {
+                conn.execute(
+                    "INSERT INTO connections(principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+                     VALUES (?1,?2,'app','active',1,1)",
+                    (owner, connection),
+                )?;
+                for action in ["seen", "unseen"] {
+                    conn.execute(
+                        "INSERT INTO trigger_subscriptions(subscription_id,principal,connection_id,action,schema_hash,cadence_s,
+                            cursor_kind,status,created_at_ms)
+                         VALUES (?2||'-'||?3,?1,?2,?3,'hash',60,'sorted_head','active',1)",
+                        (owner, connection, action),
+                    )?;
+                    for n in 0..6 {
+                        conn.execute(
+                            "INSERT INTO trigger_events(event_id,principal,connection_id,subscription_id,vendor_event_id,
+                                payload_hash,payload,kind,observed_at_ms,created_at_ms,acked_at_ms)
+                             VALUES (?1||'-'||?2||'-'||?3,?4,?1,?1||'-'||?2,?3,'h','{}','event',1,?3/2,CASE WHEN ?3=5 THEN 9 END)",
+                            (connection, action, n, owner),
+                        )?;
+                    }
+                }
+            }
+            conn.execute(
+                "INSERT INTO grants(grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,
+                    authority_kind,created_at_ms,generation)
+                 VALUES ('g','direct','shared','reader','read','[\"seen\"]','events_consume',1,1)",
+                [],
+            )?;
+            Ok(())
+        });
+        let mut expected: Vec<(i64, String)> = ["mine-seen", "mine-unseen", "shared-seen"]
+            .iter()
+            .flat_map(|watch| (0..5).map(move |n| (n / 2, format!("{watch}-{n}"))))
+            .collect();
+        expected.sort();
+        for size in [1, 4, 100] {
+            let mut read = Vec::new();
+            loop {
+                let after: Option<(i64, String)> = read.last().cloned();
+                let (page, more) = store
+                    .list_events_page_with_consume_authority(
+                        "reader",
+                        None,
+                        None,
+                        2,
+                        Some(size),
+                        after.as_ref().map(|(at, id)| (*at, id.as_str())),
+                    )
+                    .unwrap();
+                read.extend(
+                    page.events
+                        .into_iter()
+                        .map(|e| (e.created_at_ms, e.event_id)),
+                );
+                if !more {
+                    break;
+                }
+            }
+            assert_eq!(read, expected, "pages of {size}");
+        }
     }
 }

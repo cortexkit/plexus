@@ -1,0 +1,181 @@
+use super::*;
+use serde_json::json;
+
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn key() -> Key {
+    ("direct".into(), "conn".into())
+}
+
+fn waits_after(failures: u32, probed_at: Instant) -> ProbeWaits {
+    let waits = ProbeWaits::default();
+    for _ in 0..failures {
+        waits.finished(&key(), probed_at, true);
+    }
+    waits
+}
+
+#[test]
+fn repeated_failures_wait_longer_up_to_fifteen_minutes() {
+    let at = Instant::now();
+    for (failures, minutes) in [(0, 0), (1, 1), (2, 2), (3, 4), (4, 8), (5, 15), (40, 15)] {
+        let waits = waits_after(failures, at);
+        let wait = MINUTE * minutes;
+        assert!(waits.due(&key(), None, at + wait), "after {failures}");
+        if minutes > 0 {
+            assert!(
+                !waits.due(
+                    &key(),
+                    None,
+                    at + wait - PASS_JITTER - Duration::from_secs(1)
+                ),
+                "after {failures}"
+            );
+        }
+    }
+    // Another connection isn't concerned, and a good probe ends the wait.
+    let waits = waits_after(5, at);
+    assert!(waits.due(&("direct".into(), "other".into()), None, at));
+    waits.finished(&key(), at, false);
+    assert!(waits.due(&key(), None, at));
+}
+
+#[test]
+fn an_answered_call_asks_for_a_probe_at_once_but_only_once_a_minute() {
+    let at = Instant::now();
+    let waits = waits_after(5, at);
+    waits.call_ended_at("direct", "conn", CallEnd::Other, at + 2 * MINUTE);
+    assert!(waits.take_asked().is_empty(), "a timeout is no recovery");
+    assert!(!waits.due(&key(), None, at + 2 * MINUTE));
+
+    for _ in 0..3 {
+        waits.call_ended_at("direct", "conn", CallEnd::Answered, at + 2 * MINUTE);
+    }
+    let asked = waits.take_asked();
+    assert_eq!(asked, BTreeSet::from([key()]));
+    assert!(waits.due(&key(), Some(&asked), at + 2 * MINUTE));
+
+    // The server answers calls, but its list still fails.
+    waits.finished(&key(), at + 2 * MINUTE, true);
+    waits.call_ended_at(
+        "direct",
+        "conn",
+        CallEnd::Answered,
+        at + 2 * MINUTE + Duration::from_secs(1),
+    );
+    assert!(waits.take_asked().is_empty());
+    assert!(waits.due(&key(), None, at + 3 * MINUTE), "the next pass");
+
+    // A healthy connection costs nothing and asks for nothing.
+    waits.call_ended_at("direct", "other", CallEnd::Answered, at + 9 * MINUTE);
+    assert!(waits.take_asked().is_empty());
+}
+
+/// A local server whose program is started again can only be reached after a
+/// probe registered it, so a call that couldn't be sent shortens the wait.
+#[test]
+fn a_call_that_could_not_be_sent_brings_back_the_minutely_probe() {
+    let at = Instant::now();
+    let waits = waits_after(5, at);
+    assert!(!waits.due(&key(), None, at + 2 * MINUTE));
+    waits.call_ended_at("direct", "conn", CallEnd::NotSent, at + 2 * MINUTE);
+    assert!(waits.due(&key(), None, at + 2 * MINUTE));
+
+    let waits = waits_after(5, at);
+    waits.forget("direct", "conn");
+    assert!(waits.due(&key(), None, at), "a new sign-in starts over");
+}
+
+/// The engine tells the probes how a real call ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_governed_call_reaches_the_probe_waits() {
+    let store = Arc::new(crate::test_support::open_memory_store("probe-observer"));
+    let state = Arc::new(ModuleState {
+        health: Arc::new(crate::health::HealthState::new()),
+        runtime: crate::runtime_for_test(store),
+    });
+    let waits = &state.runtime.probe_waits;
+    let long_ago = Instant::now()
+        .checked_sub(2 * MINUTE)
+        .expect("the test host has run for two minutes");
+    for _ in 0..5 {
+        waits.finished(&("direct".into(), "conn-probed".into()), long_ago, true);
+    }
+    let vendor = plexus_conformance::stub_server::StubMcpServer::start(vec![
+        plexus_conformance::stub_server::StubTool::simple("read_tool"),
+    ])
+    .unwrap();
+    let store = state.store();
+    let schema = json!({"type": "object"});
+    let mut manifest = crate::test_support::catalog_manifest_value("deepwiki.jsonc");
+    manifest["key"] = json!("stub_read");
+    manifest["transport"]["url"] = json!(vendor.endpoint());
+    manifest["actions_baseline"] =
+        json!([{"name": "read_tool", "risk": "read", "input_schema": schema}]);
+    store
+        .upsert_manifest(
+            plexus_core::storage::CATALOG_PRINCIPAL,
+            &plexus_core::ingest_value(manifest).unwrap(),
+        )
+        .unwrap();
+    store
+        .insert_connection("direct", "conn-probed", "stub_read", "active", &json!({}))
+        .unwrap();
+    store
+        .upsert_catalog_action(&plexus_core::CatalogActionInput {
+            connection_id: "conn-probed".into(),
+            principal: "direct".into(),
+            name: "read_tool".into(),
+            title: None,
+            schema: schema.clone(),
+            schema_hash: plexus_core::jcs_sha256(&schema).unwrap(),
+            risk: "read".into(),
+            severity: "S1".into(),
+            ask_first: false,
+            status: "active".into(),
+            quarantine_reason: None,
+            reconciliation: None,
+        })
+        .unwrap();
+    store
+        .insert_grant(&plexus_core::storage::GrantInput {
+            principal: "direct".into(),
+            connection_id: "conn-probed".into(),
+            grant_id: "grant-read".into(),
+            grantee_principal: "direct".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["read_tool".into()],
+            authority_kind: "invoke".into(),
+            expires_at: None,
+        })
+        .unwrap();
+    let engine = &state.runtime.engine;
+    let dispatched = blocking_section(|| {
+        state
+            .runtime
+            .reconciler
+            .register_connection_transport("direct", "conn-probed", None)
+            .unwrap();
+        let reservation = engine
+            .authorize(plexus_core::AuthorizationRequest::new(
+                "direct",
+                "conn-probed",
+                "read_tool",
+                json!({}),
+            ))
+            .unwrap();
+        engine.revalidate_and_dispatch(&reservation)
+    });
+    assert!(
+        matches!(
+            dispatched.outcome,
+            plexus_core::TransportOutcome::Completed { .. }
+        ),
+        "{:?}",
+        dispatched.outcome
+    );
+    assert_eq!(
+        waits.take_asked(),
+        BTreeSet::from([("direct".to_string(), "conn-probed".to_string())])
+    );
+}

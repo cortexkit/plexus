@@ -289,6 +289,12 @@ pub(super) enum ReviewedDispatch {
     Served(WebSearchResponse),
     NotEnoughTime,
     Expired,
+    /// Nothing was sent because of something temporary, such as a rate limit,
+    /// so the person's approval is still worth keeping.
+    TryLater {
+        refusal: WebSearchRefusal,
+        retry_after_ms: Option<u64>,
+    },
 }
 
 impl WebSearchService {
@@ -487,6 +493,17 @@ impl WebSearchService {
                 match result {
                     Ok(ReviewedDispatch::NotEnoughTime) => {
                         Err(claim.pending(store, audit.defer_handoff))
+                    }
+                    Ok(ReviewedDispatch::TryLater {
+                        refusal,
+                        retry_after_ms,
+                    }) => {
+                        let kept = WebSearchRefusal::ApprovalKept {
+                            refusal: Box::new(refusal),
+                            resume_id: claim.resume_id.clone(),
+                            retry_after_ms,
+                        };
+                        Err(claim.ready(store, kept, !audit.defer_handoff))
                     }
                     Ok(ReviewedDispatch::Expired) => {
                         claim.queue_withdrawal(store, self.now_ms());

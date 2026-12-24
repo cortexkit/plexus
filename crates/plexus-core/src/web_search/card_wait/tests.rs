@@ -525,3 +525,93 @@ fn expiry_during_vendor_dispatch_does_not_withdraw_the_live_claim() {
     );
     assert_eq!(stored_card(&store), None);
 }
+
+/// The person approved this search. A reason that passes by itself must not
+/// throw the approval away, or the next search would ask them again.
+#[test]
+fn an_approved_search_that_was_not_sent_can_be_resumed_again() {
+    let start = EXPIRES - CARD_LIFETIME_MS / 2;
+    for (case, code) in [
+        ("rate limit", "rate_limited"),
+        ("pause", "web_search_unavailable"),
+        ("not sent", "web_search_unavailable"),
+    ] {
+        let (engine, transport) = granted_exa_engine("search-card-kept");
+        let store = engine.store();
+        ready_priced_search(store);
+        let now = Arc::new(AtomicI64::new(start));
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let service = service(now.clone(), {
+            let calls = calls.clone();
+            Arc::new(move |bytes| {
+                calls.lock().unwrap().push(frame(bytes));
+                Some(allow_reply())
+            })
+        });
+        let hit = MockResponse::Success(json!({"results":[
+            {"url":"https://example.org", "title":"Library", "text":"Open at nine"}
+        ]}));
+        transport.set_response(hit.clone());
+        match case {
+            "rate limit" => {
+                let limits = crate::storage::web_search_store::WebSearchLimits {
+                    per_caller_per_minute: 1,
+                    per_backend_per_minute: 1,
+                };
+                store.set_web_search_limits("exa", limits).unwrap();
+                let key = super::super::CallerKey {
+                    principal: "direct".into(),
+                    agent_id: None,
+                };
+                service
+                    .limiter
+                    .try_acquire("exa", &key, limits, start)
+                    .unwrap();
+            }
+            "pause" => {
+                service
+                    .chain_cooldowns
+                    .lock()
+                    .unwrap()
+                    .insert("exa".into(), start + 60_000);
+            }
+            _ => transport.set_response(MockResponse::TransientNotSent {
+                message: "network is down".into(),
+            }),
+        }
+        let args = json!({"resume_id": RESUME});
+        let refusal = service
+            .search(&engine, "direct", args.as_object().unwrap())
+            .unwrap_err();
+        let error = refusal.to_wire()["error"].clone();
+        assert_eq!(error["code"], code, "{case}: {error}");
+        assert_eq!(error["resume_id"], RESUME, "{case}");
+        assert_eq!(error["retry_after_ms"], 60_000, "{case}");
+        let text = error["message"].as_str().unwrap();
+        assert!(
+            text.contains(&format!(
+                r#"call web_search with {{"resume_id":"{RESUME}"}} in 60 seconds"#
+            )),
+            "{case}: {text}"
+        );
+        assert_eq!(stored_card(store).unwrap().0, "ready", "{case}");
+
+        let tried = transport.requests().len();
+        now.store(start + 60_000, Ordering::SeqCst);
+        transport.set_response(hit);
+        let served = service
+            .search(&engine, "direct", args.as_object().unwrap())
+            .unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        assert_eq!(served.results.len(), 1, "{case}");
+        assert_eq!(transport.requests().len(), tried + 1, "{case}");
+        assert_eq!(stored_card(store), None, "{case}");
+        let calls = calls.lock().unwrap();
+        assert!(
+            calls
+                .iter()
+                .filter(|call| call["method"] == contract::VERDICT)
+                .all(|call| call["params"]["request_id"] == REQUEST),
+            "{case}: no second approval is asked for: {calls:?}"
+        );
+    }
+}

@@ -6,6 +6,9 @@ use default_grants::{DefaultGrant, Target};
 pub(super) const LABEL: &str = "web-search";
 const OWNER: &str = "direct";
 const ACTIONS: &str = r#"["search","searchGitHub"]"#;
+/// The database trigger `default_search_permission_ended` deletes grants with
+/// this prefix together with the built-in permission they belong to.
+const EXTENSION_PREFIX: &str = "default-search:";
 
 // Match the principals the daemon stamps at route bind. Replace this list
 // when the daemon's module supervisor publishes the `first_party: true` catalog
@@ -42,14 +45,43 @@ pub(super) fn reviewed_search_action(
     } else {
         return Ok(None);
     };
-    let reviewed = conn.query_row(
+    Ok(reviewed_as_read(conn, app, action)?.then_some(action))
+}
+
+fn reviewed_as_read(conn: &Connection, app: &str, action: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM app_manifests m, json_each(m.manifest_json,'$.actions_baseline') a
                        WHERE m.principal=?1 AND m.key=?2 AND m.status='active'
                          AND a.value->>'name'=?3 AND a.value->>'risk'='read')",
         (CATALOG_PRINCIPAL, app, action),
-        |row| row.get::<_, bool>(0),
-    )?;
-    Ok(reviewed.then_some(action))
+        |row| row.get(0),
+    )
+}
+
+/// Whether a grant on one connection belongs to the built-in search permission
+/// (see [`PlexusStore::extend_default_search`]). It has no row of its own on the
+/// Permissions page, because it ends with the built-in permission's row.
+pub(crate) fn extends_default(owner: &str, grant_id: &str) -> bool {
+    owner == OWNER && grant_id.starts_with(EXTENSION_PREFIX)
+}
+
+/// Whether `caller` may use `action` on every connected search service. The
+/// permission belongs to the label, so it holds before any service is
+/// connected, when no per-connection grant can exist yet.
+pub(super) fn permitted_by_label(
+    conn: &Connection,
+    caller: &str,
+    action: &str,
+    now_ms: i64,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM label_grants g, json_each(g.action_selectors) a
+         WHERE g.principal=?1 AND g.grantee_principal=?2 AND g.label=?3
+           AND g.authority_kind='invoke' AND a.value=?4
+           AND (g.expires_at IS NULL OR g.expires_at>?5))",
+        (OWNER, caller, LABEL, action, now_ms),
+        |row| row.get(0),
+    )
 }
 
 pub(super) fn ensure_membership(conn: &Connection, id: &str, action: &str) -> rusqlite::Result<()> {
@@ -134,6 +166,73 @@ impl PlexusStore {
             )?;
             let rows = query.query_map((owner, id, action), |row| row.get(0))?;
             rows.collect()
+        })
+    }
+
+    /// Let every module that still holds the built-in search permission use the
+    /// connection of a provider whose search action has another name, which the
+    /// label's permission can't cover. Returns the modules that were added.
+    ///
+    /// The grants end with the built-in permission: a trigger in the database
+    /// deletes them in the same step, whichever way the permission is removed.
+    /// If the person removes only one of these grants, it isn't created again.
+    pub fn extend_default_search(
+        &self,
+        provider: &crate::web_search::providers::ProviderName,
+        connection_id: &str,
+    ) -> Result<Vec<String>, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let usable: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM connections c WHERE c.principal=?1 AND c.connection_id=?2
+                   AND c.app_key=?3 AND c.status<>'revoked'
+                   AND c.ceiling_risk IN ('read','write','destructive')
+                   AND EXISTS(SELECT 1 FROM json_each(c.ceiling_selectors) s WHERE s.value IN (?4,'*')))",
+                (OWNER, connection_id, provider.app_key, provider.action),
+                |row| row.get(0),
+            )?;
+            if !usable
+                || reviewed_search_action(conn, OWNER, provider.app_key)?.is_some()
+                || !reviewed_as_read(conn, provider.app_key, provider.action)?
+            {
+                return Ok(Vec::new());
+            }
+            let holders = conn
+                .prepare(
+                    "SELECT grantee_principal FROM label_grants
+                     WHERE principal=?1 AND is_default_search=1 ORDER BY grantee_principal",
+                )?
+                .query_map([OWNER], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            let actions = serde_json::json!([provider.action]).to_string();
+            let mut added = Vec::new();
+            for holder in holders {
+                let module = holder.strip_prefix("reserved:").unwrap_or(&holder);
+                let id = format!("{EXTENSION_PREFIX}{module}:{connection_id}");
+                let grant = DefaultGrant {
+                    owner: OWNER,
+                    id: &id,
+                    grantee: &holder,
+                    target: Target::Handle(connection_id, "read"),
+                };
+                if grant.seed(conn, &actions)? {
+                    added.push(holder);
+                }
+            }
+            if !added.is_empty() {
+                let mut audit = AuditRecord::ceremony(
+                    OWNER,
+                    None,
+                    Some(connection_id),
+                    "grant_default_search",
+                    "read",
+                    None,
+                );
+                audit.acting_principal = "system".into();
+                audit.args_redaction_summary =
+                    Some(serde_json::json!({"actor":"system", "grantees":added}).to_string());
+                append_audit_on_conn(conn, &audit, None, None, None, None)?;
+            }
+            Ok(added)
         })
     }
 

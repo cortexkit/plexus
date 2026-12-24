@@ -780,5 +780,19 @@ pub(crate) fn auto_plan_and_apply(
     // skips confirm_operator; manual enrollment and every other widening
     // still use composite_admin::run.
     let result = apply(state, principal, &plan);
+    if result.pointer("/result/applied") == Some(&Value::Bool(true)) {
+        // If this fails, the key isn't marked as handled, so the next pass over
+        // the stored keys tries it again.
+        state
+            .store()
+            .extend_default_search(provider, &plan.connection_id)
+            .map_err(|error| {
+                crate::wire::store_failure(
+                    "built-in search permission extension",
+                    "the built-in search permission could not be extended to the provider",
+                    &error,
+                )
+            })?;
+    }
     Ok((plan.connection_id, result))
 }

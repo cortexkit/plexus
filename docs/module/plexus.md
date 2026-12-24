@@ -17,6 +17,8 @@ Service Connections comes with CortexKit, and search works without any setup onc
 
 - **Connect a service:** open the Catalog in the Alfonso app on your computer and choose the plugin. Pick the Fonsos that can use it, sign in to the service, and press Install. You can also sign in after the install, and turn a plugin on or off for a Fonso at any time.
 - **Add a web search provider:** in the Alfonso app, open "Sign-ins & keys", press "Add a sign-in or a key…" and store the provider's API key. In a terminal, `ck auth login` does the same. Your Fonsos can search with it right away.
+  - This works for Exa, Tavily, Brave, DeepSeek, Kimi, Ollama, Kagi, Perplexity, Parallel, TinyFish, Firecrawl, Jina, Synthetic or Z.AI.
+  - SearXNG runs on a server of your own and needs its address instead: `ck plexus-admin add-web-search-provider searxng --instance-url <address>`. That shows what it would do; add `--apply` to do it.
 - **Hear about your GitHub repositories:** add a GitHub key once, see [Notices from GitHub](#notices-from-github). No bot is needed for that.
 - **Give a Fonso a GitHub bot:** run `ck auth github-app create` in a terminal on the computer where that Fonso lives, and follow the steps. The bot starts without any permission. One card then asks you for all the repositories that you gave its GitHub App, and your approval works at once. If the App may see all your repositories, the card names only those of the Fonso's own projects. Archived repositories are left out.
 - **Give a service more access when a Fonso needs it:** you can sign in with few permissions. If a Fonso then needs one that is missing, you get one card for that service.
@@ -97,11 +99,13 @@ How you allow something on an approval card. With `tap` (the default) one press 
 
 ## Troubleshooting
 
-`ck doctor` has no checks of its own for Service Connections, but it still checks that its program is installed and that it runs healthy. `ck health plexus` shows its current health.
+`ck doctor` checks that Service Connections is installed and runs healthy, and that its files are intact: the database, the records of removed permissions, the settings and the catalog. If one of them is damaged, it says how to go on. `ck health plexus` shows the current health.
 
 - **Setting up a GitHub bot is refused:** a bot is set up on the computer where its Fonso lives. If the Fonso lives on another computer, run the command there. If the Fonso is moving, or the message says Fonsos and Projects can't say where the Fonso lives, nothing was changed and you can try again in a moment.
 - **Health says "Not watching GitHub yet":** no computer is confirmed to be watching GitHub. Run `ck roles take watch.github` on the computer that should. "Standing by" is normal: another computer watches GitHub.
 - **A GitHub bot request is refused with "credential unresolvable":** the vault refused the bot's key for that request. The Service Connections log names the bot, the repository and the vault's reason. A bot can't act on a repository its GitHub App isn't installed on.
+- **A search is refused with "No web search provider is connected on this computer":** no provider's key is stored here, or the stored key stopped working. Add one under "Sign-ins & keys". No permission is missing.
+- **A search is refused with "AI Model Routing can't choose the connected provider":** the list of models on this computer doesn't know the provider yet. Run `ck upgrade`, or add another provider.
 - **A search is refused with "rate limited" or "backend unavailable":** the provider is throttling or down, or AI Model Routing can't be reached. Retry after the time the reply gives.
 - **Health shows "degraded" just after a restart:** the first health checks run before this computer holds the GitHub watching role. It clears within a minute.
 - **Logs:** the `logs` folder inside the data folder: `~/.local/share/cortexkit/plexus/logs/` on macOS and Linux, `%LOCALAPPDATA%\cortexkit\plexus\logs\` on Windows.
@@ -122,7 +126,7 @@ Service Connections commands run through `ck plexus-admin`. Run `ck plexus-admin
 
 - **Module id:** `plexus`. Agent Coordination, Model Runner, Third-Party Harnesses and Automations call it for their Fonsos. It gets credentials from the Credential Vault, project folders from Fonsos and Projects, approval cards from Approvals, search routes from AI Model Routing, and the reach of an automation from Automations.
 - **Install:** `ck setup` installs `ck-plexus`, its command `ck-plexus-admin` (run it as `ck plexus-admin`) and the reviewed service catalog. Each program ZIP includes `THIRD-PARTY-NOTICES.md`; the catalog ZIP holds the service manifests and Plexus's license.
-- **Tools for models:** `web_search` and `github_code_search`. Plugin tools are not direct tools: they are available in a Fonso's code programs, and the ones that only read also in its automations.
+- **Tools for models:** `web_search`, with 15 web search providers, and `github_code_search`. Plugin tools are not direct tools: they are available in a Fonso's code programs, and the ones that only read also in its automations.
 - **Service types:** REST APIs and remote MCP servers, each described by a reviewed catalog file or a signed plugin, and local MCP servers that you add.
 - **Services without a plugin:** the catalog also has services with a plain API. `ck plexus-admin add-write-connection` connects one for actions that change things, `add-poll-connection` for watching events.
 - **GitHub bots:** each request uses a key narrowed to one repository and one permission set.

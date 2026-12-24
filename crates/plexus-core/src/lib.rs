@@ -135,10 +135,11 @@ pub use event_key::{derive_event_key, EventKeyError};
 pub use fingerprint::fingerprint;
 pub use github_identity::{PrefrontalRouteError, PrefrontalRoutePeer, SubcPrefrontalRoutePeer};
 pub use governance::{
-    AuthorizationRequest, CatalogDenial, ConnectionDenial, CredentialDenial, DecisionPlaneEnvelope,
-    Denial, DispatchOutcome, GovernanceEngine, GrantDenial, PolicyDenial, PollAuthorizationRefusal,
-    Reservation, ResourceDenial, Severity, SeverityDenial, TransportOutcome,
-    AUTHORITY_EVENTS_CONSUME, AUTHORITY_INVOKE, AUTHORITY_POLL, OUTCOME_REPORT_ATTEMPTS,
+    AuthorizationRequest, CallEnd, CallObserver, CatalogDenial, ConnectionDenial, CredentialDenial,
+    DecisionPlaneEnvelope, Denial, DispatchOutcome, GovernanceEngine, GrantDenial, PolicyDenial,
+    PollAuthorizationRefusal, Reservation, ResourceDenial, Severity, SeverityDenial,
+    TransportOutcome, AUTHORITY_EVENTS_CONSUME, AUTHORITY_INVOKE, AUTHORITY_POLL,
+    OUTCOME_REPORT_ATTEMPTS,
 };
 pub use http_support::VendorConnectDiagnostics;
 pub use jcs::{jcs_sha256, JcsError};

@@ -71,9 +71,9 @@ fn declaration_follows_live_connections_and_marks_added_routes() {
     store
         .insert_connection("direct", "exa", "exa_rest", "active", &json!({}))
         .unwrap();
-    // A connected provider without a catalog row is never declared.
+    // A connection that web search doesn't use is never declared.
     store
-        .insert_connection("direct", "searx", "searxng_rest", "active", &json!({}))
+        .insert_connection("direct", "grep", "grep_app", "active", &json!({}))
         .unwrap();
     assert_eq!(declarations.status(), DeclarationStatus::at_hello());
     // Narrowing from HELLO's full table only removes routes.

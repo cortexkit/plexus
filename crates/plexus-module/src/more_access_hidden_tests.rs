@@ -789,3 +789,45 @@ async fn a_tool_that_returns_a_credential_gets_no_row() {
     assert!(rows.contains(&"neon_create_branch".to_owned()), "{rows:?}");
     assert!(!rows.contains(&"neon_get_connection_string".to_owned()));
 }
+
+/// The loop that reads lists after new sign-ins also installs and removes
+/// plugins, so each of its passes waits for one server at most. The rest
+/// follows without another notice from the vault.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_pass_reads_one_list_and_asks_for_the_next() {
+    let rig = Rig::sentry();
+    let other = Release {
+        package: "@cortexkit/plugin-other",
+        address: "https://mcp.example.test/other",
+        ..FIRST
+    };
+    install_release(rig.state.store(), &other);
+    let mut listing = sentry_listing(SENTRY_SIGN_IN, ADDRESS);
+    let mut second = listing["result"]["credentials"][0].clone();
+    second["id"] = json!("oauth:mcp:mcp.example.test");
+    second["resource"] = json!(other.address);
+    let rows = listing["result"]["credentials"].as_array_mut().unwrap();
+    rows.push(second);
+    rig.set_vault(listing.clone());
+    let ids = vec!["plugin-cortexkit__other".to_owned()];
+    crate::catalog_consumer::activation::refresh_tools(&rig.state, ids, false);
+    rig.list();
+
+    // The person signs in at both services anew.
+    for row in listing["result"]["credentials"].as_array_mut().unwrap() {
+        row["signed_in_at_ms"] = json!(row["signed_in_at_ms"].as_i64().unwrap() + 60_000);
+    }
+    rig.set_vault(listing);
+    let next_pass = &rig.state.runtime.catalog_plugin_wakes.vault;
+    let mut asked_again = Vec::new();
+    let mut reads = Vec::new();
+    for _ in 0..3 {
+        let before = rig.list_reads();
+        rig.list();
+        reads.push(rig.list_reads() - before);
+        let wake = tokio::time::timeout(std::time::Duration::ZERO, next_pass.notified());
+        asked_again.push(wake.await.is_ok());
+    }
+    assert_eq!(reads, [1, 1, 0]);
+    assert_eq!(asked_again, [true, false, false]);
+}

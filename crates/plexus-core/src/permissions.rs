@@ -636,7 +636,8 @@ pub(crate) fn list_on_conn(
         let module_grants = module_grants
             .into_iter()
             .filter(|grant| {
-                grant.principal != PLUGIN_OWNER || !installs.contains_key(&grant.connection_id)
+                (grant.principal != PLUGIN_OWNER || !installs.contains_key(&grant.connection_id))
+                    && !crate::storage::extends_default_search(&grant.principal, &grant.grant_id)
             })
             .collect::<Vec<_>>();
         listed.extend(

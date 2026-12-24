@@ -807,6 +807,46 @@ async fn discovery_failure_keeps_connection_inert_then_next_notice_completes_it(
     assert!(reconciler.retries.is_empty());
 }
 
+/// Z.AI's search action has a name of its own, which the built-in permission
+/// doesn't cover. On a new computer nobody holds another grant.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_zai_key_serves_the_modules_that_may_search() {
+    let state = fixture(false);
+    state.store().ensure_default_search_grants().unwrap();
+    let mut reply = only("exa");
+    reply["result"]["credentials"][0]["provider"] = json!("zai");
+    reply["result"]["credentials"][0]["id"] = json!("apikey:zai");
+    let vendor = plexus_conformance::stub_server::StubMcpServer::start(vec![
+        plexus_conformance::stub_server::StubTool::simple("web_search_prime"),
+    ])
+    .unwrap();
+    let working = with_endpoint(&state, vendor.endpoint());
+    Reconciler::default()
+        .reconcile(&working, &reply, 0, true)
+        .unwrap();
+    let grants = state.store().list_all_grants(OWNER).unwrap();
+    let mut holders: Vec<_> = grants
+        .iter()
+        .filter(|grant| grant.connection_id == "conn-web-search-zai")
+        .map(|grant| {
+            assert_eq!(grant.action_selectors, ["web_search_prime"]);
+            assert_eq!(grant.risk_ceiling, "read");
+            grant.grantee_principal.as_str()
+        })
+        .collect();
+    holders.sort_unstable();
+    assert_eq!(
+        holders,
+        [
+            "reserved:basal",
+            "reserved:broca",
+            "reserved:prefrontal",
+            "reserved:striatum",
+            "reserved:thalamus-harness"
+        ]
+    );
+}
+
 /// A list without records, made with read permission on these categories.
 pub(super) fn empty_list(categories: Value) -> Value {
     let grants: Vec<_> = categories

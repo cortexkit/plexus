@@ -846,6 +846,10 @@ fn web_search_refusal_text(error: &Value) -> String {
     let message = web_search_text_field(error, "message").unwrap_or("no detail given");
     let backend = web_search_text_field(error, "backend").unwrap_or("the search backend");
     let head = format!("web_search was refused ({code}):");
+    // The message of a search whose approval is kept names the exact next call.
+    if web_search_text_field(error, "resume_id").is_some() {
+        return format!("{head} {message}");
+    }
     match code {
         "rate_limited" => match error.get("retry_after_ms").and_then(Value::as_u64) {
             Some(retry_after_ms) => format!(
@@ -860,6 +864,9 @@ fn web_search_refusal_text(error: &Value) -> String {
         }
         "web_search_code_lookup" | "spend_approval_pending" => format!("{head} {message}"),
         "invalid_request" if message.ends_with('.') => format!("{head} {message}"),
+        // A sentence of its own says that no provider is connected, which no
+        // grant repairs.
+        "web_search_not_granted" if message.ends_with('.') => format!("{head} {message}"),
         "web_search_not_granted" => format!(
             "{head} plexus grants no web search backend to the calling module. An operator must grant it; retrying fails the same way until then."
         ),
@@ -881,7 +888,8 @@ fn web_search_refusal_text(error: &Value) -> String {
             } else {
                 ""
             };
-            format!("{head} {message}.{retry}")
+            let stop = if message.ends_with('.') { "" } else { "." };
+            format!("{head} {message}{stop}{retry}")
         }
     }
 }

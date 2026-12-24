@@ -262,3 +262,121 @@ fn cutover_revokes_only_redundant_grants_once() {
     store.ensure_default_search_grants().unwrap();
     check("new-explicit-grant", None);
 }
+
+fn zai() -> &'static crate::web_search::providers::ProviderName {
+    crate::web_search::providers::provider_named("zai").unwrap()
+}
+
+fn uses_zai(store: &PlexusStore, holder: &str, id: &str) -> bool {
+    authorized(store, OWNER, id, holder, "web_search_prime", "invoke")
+}
+
+/// The rows about search that the Permissions page shows for one module.
+fn search_rows(store: &PlexusStore, module: &str) -> Vec<crate::permissions::ListedRow> {
+    crate::permissions::list(store, None, now_ms())
+        .unwrap()
+        .into_iter()
+        .filter(|row| row.to_wire()["holder"]["module_id"] == module)
+        .collect()
+}
+
+#[test]
+fn a_differently_named_search_action_is_covered_without_a_second_row() {
+    let store = test_store();
+    reviewed_connection(&store, OWNER, "exa_rest", "web", "search");
+    reviewed_connection(&store, OWNER, "zai", "zai", "web_search_prime");
+    store.ensure_default_search_grants().unwrap();
+    let before = search_rows(&store, "prefrontal");
+    assert_eq!(before.len(), 1);
+
+    let added = store.extend_default_search(zai(), "zai").unwrap();
+    assert_eq!(added, CALLERS);
+    for holder in CALLERS {
+        assert!(uses_zai(&store, holder, "zai"));
+        assert!(!authorized(&store, OWNER, "zai", holder, "other", "invoke"));
+    }
+    let after = search_rows(&store, "prefrontal");
+    assert_eq!(after.len(), 1, "no second row to understand");
+    assert_eq!(after[0].id(), before[0].id());
+    assert_eq!(
+        after[0].to_wire()["scope_label"],
+        "Can invoke 2 named actions across 2 connections."
+    );
+
+    assert!(store
+        .extend_default_search(zai(), "zai")
+        .unwrap()
+        .is_empty());
+    let exa = crate::web_search::providers::provider_named("exa").unwrap();
+    assert!(
+        store.extend_default_search(exa, "web").unwrap().is_empty(),
+        "the label already covers this provider"
+    );
+}
+
+#[test]
+fn removing_the_search_permission_ends_the_differently_named_action_too() {
+    use crate::permissions::{self, RevokeOutcome};
+
+    let scratch = crate::test_scratch::Scratch::directory("search-extension-restore");
+    let path = scratch.join("store.db");
+    let backup = scratch.join("backup.db");
+    let descriptor = plexus_store_descriptor(path.to_str().unwrap());
+    let store = PlexusStore::open(&descriptor).unwrap();
+    reviewed_connection(&store, OWNER, "zai", "zai", "web_search_prime");
+    store.ensure_default_search_grants().unwrap();
+    store.extend_default_search(zai(), "zai").unwrap();
+    store
+        .inner
+        .with_conn(|conn| conn.execute("VACUUM INTO ?1", [backup.to_str().unwrap()]))
+        .unwrap();
+
+    // On the Permissions page, also from the phone.
+    let row = search_rows(&store, "prefrontal").remove(0);
+    assert_eq!(
+        permissions::revoke(&store, "reserved:cingulate", row.id(), now_ms()).unwrap(),
+        RevokeOutcome::LabelRevoked
+    );
+    assert!(!uses_zai(&store, "reserved:prefrontal", "zai"));
+    assert!(search_rows(&store, "prefrontal").is_empty());
+    // By command.
+    let audit = AuditRecord::ceremony(OWNER, None, None, "revoke_label_grant", "", None);
+    assert!(store
+        .revoke_label_grant(OWNER, "lg_default-search:broca", &audit)
+        .unwrap());
+    assert!(!uses_zai(&store, "reserved:broca", "zai"));
+    assert!(uses_zai(&store, "reserved:basal", "zai"));
+    drop(store);
+
+    // A backup from before both removals comes back.
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(scratch.join(format!("store.db{suffix}")));
+    }
+    std::fs::rename(&backup, &path).unwrap();
+    let store = PlexusStore::open(&descriptor).unwrap();
+    store.ensure_default_search_grants().unwrap();
+    for removed in ["reserved:prefrontal", "reserved:broca"] {
+        assert!(!uses_zai(&store, removed, "zai"), "{removed}");
+    }
+    assert!(uses_zai(&store, "reserved:basal", "zai"));
+
+    // A new key makes a new connection, which a removed module doesn't get.
+    reviewed_connection(&store, OWNER, "zai", "zai-1", "web_search_prime");
+    let added = store.extend_default_search(zai(), "zai-1").unwrap();
+    assert_eq!(
+        added,
+        [
+            "reserved:basal",
+            "reserved:striatum",
+            "reserved:thalamus-harness"
+        ]
+    );
+    // Nor is a single grant that the person removed created again.
+    assert!(store
+        .revoke_grant_as(OWNER, "default-search:basal:zai-1", "direct")
+        .unwrap());
+    assert!(store
+        .extend_default_search(zai(), "zai-1")
+        .unwrap()
+        .is_empty());
+}

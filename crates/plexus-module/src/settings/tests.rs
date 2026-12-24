@@ -152,6 +152,19 @@ fn settings_docs_cover_declared_schema() {
     );
 }
 
+/// The customer page names the search providers that this program can use.
+#[test]
+fn docs_page_names_every_web_search_provider() {
+    use plexus_core::web_search::providers::{searchable_titles, SEARCH_ROUTES};
+    let page = include_str!("../../../../docs/module/plexus.md");
+    for expected in [
+        format!("{} web search providers", SEARCH_ROUTES.len()),
+        format!("This works for {}.", searchable_titles()),
+    ] {
+        assert!(page.contains(&expected), "the page must say: {expected}");
+    }
+}
+
 fn review(bytes: &[u8], base: Option<ConfigView>) -> ConfigReviewReply {
     config_review(
         "plexus",

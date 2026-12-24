@@ -1933,6 +1933,35 @@ END;
         version: 103,
         statements: include_str!("migrations/github_watching_state.sql"),
     },
+    Migration {
+        version: 104,
+        statements: "
+-- The built-in search permission can't cover a provider whose search action has
+-- a name of its own, so its holders get a grant on that one connection. Those
+-- grants end with the permission, whatever deletes it: a person, the replay
+-- after a restored backup, or an older version of this program. A migration
+-- that rebuilds label_grants has to create this trigger again.
+CREATE TRIGGER default_search_permission_ended AFTER DELETE ON label_grants
+WHEN OLD.is_default_search = 1
+BEGIN
+    DELETE FROM grants
+    WHERE principal = OLD.principal AND grantee_principal = OLD.grantee_principal
+      AND grant_id GLOB 'default-search:*';
+END;
+
+-- The rows a history page shows, newest last: all of one owner's, and those of
+-- one connection. Without these a page reads and sorts every row of the owner.
+CREATE INDEX idx_audit_decisions ON audit_journal(principal, journal_id)
+    WHERE outcome IS NULL AND gate IS NOT NULL;
+CREATE INDEX idx_audit_connection_decisions
+    ON audit_journal(principal, connection_id, journal_id)
+    WHERE outcome IS NULL AND gate IS NOT NULL;
+-- The events of one connection that no consumer has acknowledged yet.
+CREATE INDEX idx_trigger_events_unacked
+    ON trigger_events(principal, connection_id, created_at_ms, event_id)
+    WHERE acked_at_ms IS NULL;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

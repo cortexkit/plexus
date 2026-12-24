@@ -220,20 +220,7 @@ impl PlexusStore {
             let Some(caller) = caller else {
                 return Ok(true);
             };
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM label_grants g, json_each(g.action_selectors) a
-                 WHERE g.principal=?1 AND g.grantee_principal=?2 AND g.label=?3
-                   AND g.authority_kind='invoke' AND a.value=?4
-                   AND (g.expires_at IS NULL OR g.expires_at>?5))",
-                (
-                    OWNER,
-                    caller,
-                    default_search::LABEL,
-                    built_in.action,
-                    now_ms,
-                ),
-                |row| row.get(0),
-            )
+            default_search::permitted_by_label(conn, caller, built_in.action, now_ms)
         })
     }
 }
