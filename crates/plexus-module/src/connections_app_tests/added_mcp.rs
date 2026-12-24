@@ -1101,3 +1101,48 @@ async fn a_server_added_by_hand_never_takes_a_plugins_tool_names() {
         .unwrap();
     }
 }
+
+/// Each server may list a lot, but all plugins share one catalog reply, and a
+/// reply that is too big can't be sent at all.
+#[tokio::test]
+async fn one_big_server_doesnt_take_away_the_tools_of_the_others() {
+    use crate::tool_provider::PluginSnapshot;
+
+    let rig = Rig::new();
+    let schema = |bytes: usize| {
+        json!({"type":"object","properties":{
+            "query":{"type":"string","description":"x".repeat(bytes)}}})
+    };
+    let mut connections = BTreeMap::new();
+    for (slug, tools) in [
+        ("docs", vec![("find", schema(9_000))]),
+        ("huge", vec![("one", schema(8_000)), ("two", schema(8_000))]),
+        ("linear", vec![("search", schema(10))]),
+    ] {
+        let (id, manifest) = install_signed(&rig, slug);
+        list_tools(&rig, &id, &manifest, &tools);
+        connections.insert(slug, id);
+    }
+    let names = ["docs_find", "huge_one", "huge_two", "linear_search"];
+    let offered = |max_bytes| {
+        let snapshot =
+            PluginSnapshot::load_within(rig.state.store(), &Default::default(), max_bytes).unwrap();
+        let offered: Vec<_> = names.map(|name| snapshot.tool(name).is_some()).into();
+        (offered, snapshot)
+    };
+    let (all, snapshot) = offered(30_000);
+    assert_eq!(all, [true; 4]);
+    assert!(snapshot.left_out().is_empty());
+
+    let (some, snapshot) = offered(20_000);
+    assert_eq!(some, [true, false, false, true]);
+    let left_out = snapshot.left_out();
+    assert_eq!(
+        left_out.keys().collect::<Vec<_>>(),
+        [&connections["huge"]],
+        "the others keep theirs"
+    );
+    for tool in left_out[&connections["huge"]].values() {
+        assert_eq!((tool.reason.code(), tool.active), ("too_large", true));
+    }
+}

@@ -46,6 +46,14 @@ const WEB_SEARCH_TAG: &str = "web.search/v1";
 const CODE_SEARCH_TAG: &str = "code.search.public/v1";
 const LOCAL_CODE_SEARCH_TAG: &str = "code.search/v1";
 const MAX_CAPABILITY_GUIDES: usize = 32;
+/// Most bytes that the tools of all plugins take in one `tool.catalog` reply.
+/// Each server may list up to 16 MiB, and a reply that doesn't fit one frame
+/// can't be sent at all. The rest of the frame is for everything else in it.
+const MAX_PLUGIN_TOOLS_BYTES: usize = 48 * 1024 * 1024;
+const _: () = assert!(
+    MAX_PLUGIN_TOOLS_BYTES + MAX_CAPABILITY_GUIDES * MAX_GUIDE_BYTES
+        <= subc_protocol::MAX_FRAME_BODY_LEN as usize - 1024 * 1024
+);
 /// The binding reads (`bindings.read_for_agent`, `github.bindings.list`) say on
 /// their own which Fonso's bot may work in a repository, whether the vault's
 /// signed policy or its per-bot grants decide it. AFT's `gh` shim then needs no
@@ -361,6 +369,9 @@ pub(super) enum NotOffered {
     InvalidName,
     /// The tool describes its arguments in a form that a Fonso can't use.
     InvalidSchema,
+    /// All plugins' tools together are too big for one reply, and this
+    /// server's are the biggest.
+    TooLarge,
 }
 
 impl NotOffered {
@@ -370,6 +381,7 @@ impl NotOffered {
             Self::NameTaken => "name_taken",
             Self::InvalidName => "invalid_name",
             Self::InvalidSchema => "invalid_schema",
+            Self::TooLarge => "too_large",
         }
     }
 }
@@ -582,6 +594,7 @@ fn server_tool_description(text: &str, label: &str, ask_first: bool) -> Option<S
 enum OfferIssue {
     Invalid { name: String, connection: String },
     Collision { name: String, connections: String },
+    TooLarge { connection: String },
 }
 
 impl PluginSnapshot {
@@ -604,6 +617,13 @@ impl PluginSnapshot {
                         "omitting server-listed plugin tool: name collision"
                     );
                 }
+                OfferIssue::TooLarge { connection } => {
+                    tracing::warn!(
+                        target: "catalog",
+                        %connection,
+                        "omitting all tools of a server: too big for one catalog reply"
+                    );
+                }
             }
         }
     }
@@ -623,6 +643,14 @@ impl PluginSnapshot {
     fn load(
         store: &PlexusStore,
         revoked: &RevokedPlugins,
+    ) -> Result<Self, cortexkit_store::StoreError> {
+        Self::load_within(store, revoked, MAX_PLUGIN_TOOLS_BYTES)
+    }
+
+    pub(super) fn load_within(
+        store: &PlexusStore,
+        revoked: &RevokedPlugins,
+        max_bytes: usize,
     ) -> Result<Self, cortexkit_store::StoreError> {
         let structure = store.subscribe_connections_overview().borrow().structure;
         let retired_claims = store.catalog_plugin_retired_tool_names()?;
@@ -671,6 +699,7 @@ impl PluginSnapshot {
         let listed_names: BTreeSet<_> = server_tools.keys().cloned().collect();
         snapshot.add_server_tools(server_tools, &retired_claims);
         snapshot.add_never_listed(never_listed, &listed_names, &retired_claims);
+        snapshot.leave_out_biggest(&server_packages, max_bytes);
         snapshot.record_server_offers(server_packages);
         if !snapshot.connections.is_empty() {
             let mut tools = facade_catalog().0.clone();
@@ -898,6 +927,44 @@ impl PluginSnapshot {
             .entry(connection.to_owned())
             .or_default()
             .insert(tool, LeftOutTool { reason, active });
+    }
+
+    /// Leave out the server with the biggest tools until all others fit. One
+    /// server must not take away the tools of every other plugin.
+    fn leave_out_biggest(&mut self, servers: &BTreeMap<String, String>, max_bytes: usize) {
+        let mut sizes: BTreeMap<String, usize> = BTreeMap::new();
+        for tool in self.tools.values() {
+            let rows = [tool.program_row(), tool.flow.as_ref()];
+            let size = rows
+                .into_iter()
+                .flatten()
+                .map(|row| serde_json::to_vec(row).map_or(0, |bytes| bytes.len()))
+                .max();
+            *sizes.entry(tool.connection.clone()).or_default() += size.unwrap_or_default();
+        }
+        let mut total: usize = sizes.values().sum();
+        sizes.retain(|connection, _| servers.contains_key(connection));
+        while total > max_bytes {
+            let biggest = sizes.iter().max_by_key(|(_, size)| **size);
+            let Some((connection, size)) = biggest.map(|(name, size)| (name.clone(), *size)) else {
+                return;
+            };
+            sizes.remove(&connection);
+            total -= size;
+            let (left_out, kept) = std::mem::take(&mut self.tools)
+                .into_iter()
+                .partition(|(_, tool)| tool.connection == connection);
+            self.tools = kept;
+            for tool in BTreeMap::into_values(left_out) {
+                self.leave_out(
+                    &connection,
+                    tool.action,
+                    tool.advertised,
+                    NotOffered::TooLarge,
+                );
+            }
+            self.issues.insert(OfferIssue::TooLarge { connection });
+        }
     }
 
     /// The tools that the servers list and no Fonso gets.
