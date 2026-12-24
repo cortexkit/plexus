@@ -66,6 +66,20 @@ impl WatchKind {
             Self::Release => "get_latest_release",
         }
     }
+
+    /// The arguments of the read that proves the item exists before it is
+    /// watched. A release has no number.
+    pub(crate) fn item_read_args(self, owner: &str, repo: &str, number: i64) -> Value {
+        let mut args = json!({"owner": owner, "repo": repo});
+        let number_key = match self {
+            Self::Issue => "issue_number",
+            Self::PullRequest => "pullNumber",
+            Self::Release => return args,
+        };
+        args["method"] = json!("get");
+        args[number_key] = json!(number);
+        args
+    }
 }
 
 pub(crate) struct WatchKey {
@@ -326,6 +340,7 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         .split_once('/')
         .ok_or(WatchError::InvalidRequest)?;
     let fixed = json!({"owner":owner,"repo":repo});
+    let item_args = key.kind.item_read_args(owner, repo, key.number_key());
     let (connection, action) = key.kind.poll();
     let mut prepared = store
         .prepare_subscription(
@@ -356,18 +371,6 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         other => other?,
     };
     let checked_at = now_ms();
-    let mut item_args = fixed;
-    match key.kind {
-        WatchKind::Issue => {
-            item_args["method"] = json!("get");
-            item_args["issue_number"] = json!(key.number);
-        }
-        WatchKind::PullRequest => {
-            item_args["method"] = json!("get");
-            item_args["pullNumber"] = json!(key.number);
-        }
-        WatchKind::Release => {}
-    }
     let item = crate::transport::with_github_watch_leg(
         crate::transport::GithubWatchLeg::Bootstrap,
         connection,

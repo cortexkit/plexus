@@ -76,7 +76,13 @@ before dispatch, so a grant revoked or a policy changed in between stops the
 call. A write whose outcome is unknown is never re-sent; it is resolved by a
 governed read under the caller's current grants. Live vendor discovery pins
 each action's input schema by hash, and a changed schema quarantines the action
-until an operator re-pins it. Agents see sanitized vendor errors; full
+until an operator re-pins it. One case needs no operator, because a stranger's
+computer has none: on the connections plexus makes by itself (watching GitHub
+with the stored key, code search, and the search providers whose key is stored),
+a changed read is re-pinned when it still takes every request plexus sends
+there and requires nothing else. Otherwise it stays quarantined and health
+says what is missing. Tools of a catalog plugin follow the rules under
+"Catalog" in ARCHITECTURE.md. Agents see sanitized vendor errors; full
 diagnostics go only to the operator log.
 
 The decision plane is the additional authorization service required for higher-severity

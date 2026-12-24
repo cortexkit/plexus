@@ -67,6 +67,7 @@ pub fn decode_mcp_tool_result(result: serde_json::Value) -> serde_json::Value {
 }
 pub mod mcp_remote;
 pub mod mcp_route;
+mod own_requests;
 pub mod permissions;
 pub mod poller;
 pub mod recipients;

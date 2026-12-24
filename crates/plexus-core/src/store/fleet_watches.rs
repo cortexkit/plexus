@@ -615,6 +615,7 @@ fn project(conn: &Connection, key: &str, body: &str) -> rusqlite::Result<()> {
                     generation=trigger_subscriptions.generation+1
                  WHERE trigger_subscriptions.principal=excluded.principal", (id, body),
             )?;
+            own_tools::pin_shared_watch(conn, id)?;
             let prefix = format!("a.{id}.");
             let mut query = conn.prepare(
                 "SELECT key,body FROM fleet_watch_seen WHERE substr(key,1,?2)=?1

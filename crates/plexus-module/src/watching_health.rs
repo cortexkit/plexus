@@ -1,0 +1,165 @@
+//! What a person should know about watching GitHub although the service works:
+//! a sentence each, shown beside the health status without changing it.
+//!
+//! None of these make the service degraded. The daemon doesn't let a degraded
+//! computer take the GitHub watching role, so one repository with a problem
+//! would end the watching of all the others.
+
+use plexus_core::storage::PlexusStore;
+use serde_json::{json, Value};
+
+/// How many names a sentence lists before it only counts.
+const NAMED: usize = 5;
+
+/// Read what the sentences are made from into the cached health metrics.
+pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
+    let mut put = |name: &str, value: Result<Value, String>| match value {
+        Ok(value) => metrics[name] = value,
+        Err(error) => {
+            tracing::warn!(target: "health", field = %name, %error, "watching health read failed");
+        }
+    };
+    put(
+        "unreadableRepositories",
+        store
+            .unreadable_repositories()
+            .map(|repositories| json!(repositories))
+            .map_err(|error| error.to_string()),
+    );
+    put(
+        "heldTools",
+        store
+            .held_own_tools()
+            .map(|tools| {
+                tools
+                    .iter()
+                    .map(|tool| json!({"app": tool.app_key, "tool": tool.action}))
+                    .collect()
+            })
+            .map_err(|error| error.to_string()),
+    );
+}
+
+/// The sentences for what [`read`] found.
+pub(crate) fn notes(metrics: &Value) -> Vec<String> {
+    let mut notes = Vec::new();
+    if let Some(names) = names(&metrics["unreadableRepositories"]) {
+        notes.push(format!(
+            "the GitHub key can't read {names}, so nothing there is watched"
+        ));
+    }
+    notes.extend(held_tools(&metrics["heldTools"]));
+    notes
+}
+
+/// One sentence per service, naming what a person misses. The tool names stand
+/// at the end for whoever has to look into it.
+fn held_tools(tools: &Value) -> Vec<String> {
+    let mut held = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for tool in tools.as_array().into_iter().flatten() {
+        if let (Some(app), Some(tool)) = (tool["app"].as_str(), tool["tool"].as_str()) {
+            let tools = held.entry(app).or_default();
+            if !tools.contains(&tool) {
+                tools.push(tool);
+            }
+        }
+    }
+    held.into_iter()
+        .map(|(app, tools)| {
+            let missing = match app {
+                "github" => github_loss(&tools),
+                "grep_app" => "code search doesn't work".into(),
+                _ => "web search with it doesn't work".into(),
+            };
+            let service = match app {
+                "github" => "GitHub",
+                "grep_app" => "grep.app",
+                "zai" => "Z.AI",
+                other => other,
+            };
+            format!(
+                "{service} changed what it expects, so {missing} until Service Connections \
+                 is updated ({})",
+                tools.join(", ")
+            )
+        })
+        .collect()
+}
+
+fn github_loss(tools: &[&str]) -> String {
+    let mut lost: Vec<_> = [
+        ("list_issues", "issues"),
+        ("list_pull_requests", "pull requests"),
+        ("get_latest_release", "releases"),
+    ]
+    .into_iter()
+    .filter(|(tool, _)| tools.contains(tool))
+    .map(|(_, what)| what)
+    .collect();
+    let Some(last) = lost.pop() else {
+        return "notices don't say who changed something".into();
+    };
+    let what = if lost.is_empty() {
+        last.to_owned()
+    } else {
+        format!("{} and {last}", lost.join(", "))
+    };
+    format!("there are no notices about {what}")
+}
+
+/// The names in a list, or `None` when it is empty or was never read.
+fn names(list: &Value) -> Option<String> {
+    let list = list.as_array().filter(|list| !list.is_empty())?;
+    let names = list
+        .iter()
+        .filter_map(Value::as_str)
+        .take(NAMED)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(match list.len().saturating_sub(NAMED) {
+        0 => names,
+        more => format!("{names} and {more} more"),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sentence_names_five_repositories_and_counts_the_rest() {
+        assert!(notes(&json!({})).is_empty());
+        assert!(notes(&json!({"unreadableRepositories":[]})).is_empty());
+        assert_eq!(
+            notes(&json!({"unreadableRepositories":["a/1","a/2","a/3","a/4","a/5","a/6","a/7"]})),
+            ["the GitHub key can't read a/1, a/2, a/3, a/4, a/5 and 2 more, so nothing there is watched"]
+        );
+    }
+
+    #[test]
+    fn a_held_tool_says_what_is_missing() {
+        let tool = |app: &str, tool: &str| json!({"app":app,"tool":tool});
+        assert_eq!(
+            notes(&json!({"heldTools":[
+                tool("github", "issue_read"),
+                tool("github", "list_issues"),
+                tool("github", "list_pull_requests"),
+                tool("grep_app", "searchGitHub"),
+            ]})),
+            [
+                "GitHub changed what it expects, so there are no notices about issues and pull \
+                 requests until Service Connections is updated (issue_read, list_issues, \
+                 list_pull_requests)",
+                "grep.app changed what it expects, so code search doesn't work until Service \
+                 Connections is updated (searchGitHub)",
+            ]
+        );
+        assert_eq!(
+            notes(&json!({"heldTools":[tool("github", "issue_read")]})),
+            [
+                "GitHub changed what it expects, so notices don't say who changed something until \
+              Service Connections is updated (issue_read)"
+            ]
+        );
+    }
+}

@@ -3778,13 +3778,24 @@ fn actor_read_args(
         "pull_request" => "pullNumber",
         _ => return None,
     };
-    let mut args = serde_json::Map::new();
-    args.insert("method".to_string(), Value::String(method.to_string()));
-    args.insert("owner".to_string(), Value::String(owner.to_string()));
-    args.insert("repo".to_string(), Value::String(repo.to_string()));
-    args.insert(item_number_key.to_string(), Value::from(number));
-    args.insert("perPage".to_string(), Value::from(ACTOR_COMMENT_PAGE_SIZE));
-    Some(Value::Object(args))
+    Some(comment_read_args(
+        (owner, repo),
+        (item_number_key, number),
+        method,
+    ))
+}
+
+/// The arguments of one read of an item's comments.
+pub(crate) fn comment_read_args(
+    (owner, repo): (&str, &str),
+    (number_key, number): (&str, u64),
+    method: &str,
+) -> Value {
+    let mut args = json!({
+        "method": method, "owner": owner, "repo": repo, "perPage": ACTOR_COMMENT_PAGE_SIZE,
+    });
+    args[number_key] = json!(number);
+    args
 }
 
 /// The watched repository's owner and name, and the event item's number.

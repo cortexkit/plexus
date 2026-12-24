@@ -47,10 +47,14 @@ pub(super) fn wider_than_recorded(
 
 /// Apply one catalog observation inside the caller's transaction, preserving
 /// review decisions and cascading reservation and subscription invalidation.
+///
+/// `still_taken` says that Plexus made this connection by itself and the tool
+/// takes every request it sends there, so a change needs no review.
 fn refresh_catalog_action_on_conn(
     conn: &rusqlite::Connection,
     mut input: CatalogActionInput,
     observed_at_ms: i64,
+    still_taken: bool,
 ) -> rusqlite::Result<()> {
     let schema = serde_json::to_string(&input.schema)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
@@ -79,6 +83,7 @@ fn refresh_catalog_action_on_conn(
         )
         .optional()?;
     let mut reviewed_schema = None;
+    let mut accepted = false;
     if let Some((
         previous_schema_hash,
         previous_schema,
@@ -104,13 +109,22 @@ fn refresh_catalog_action_on_conn(
         };
         let is_placeholder =
             parse_json_column(approved_schema).ok() == Some(placeholder_catalog_schema());
+        let taken = still_taken && input.status == "active";
         if previous_status == "quarantined" {
-            input.status = "quarantined".to_string();
-            input.quarantine_reason = previous_reason;
+            if taken && previous_reason.as_deref() == Some(own_tools::TOOL_CHANGED) {
+                accepted = true;
+            } else {
+                input.status = "quarantined".to_string();
+                input.quarantine_reason = previous_reason;
+            }
         } else if approved_hash != input.schema_hash && !is_placeholder && input.status == "active"
         {
-            input.status = "quarantined".to_string();
-            input.quarantine_reason = Some("schema_changed_requires_review".to_string());
+            if taken {
+                accepted = true;
+            } else {
+                input.status = "quarantined".to_string();
+                input.quarantine_reason = Some(own_tools::TOOL_CHANGED.to_string());
+            }
         }
         if previous_status != "quarantined" && input.status == "quarantined" {
             reviewed_schema = Some(approved_schema.to_string());
@@ -134,6 +148,19 @@ fn refresh_catalog_action_on_conn(
                        AND status = 'reserved'",
             (&input.principal, &input.connection_id, &input.name),
         )?;
+    }
+    if still_taken && input.status == "active" {
+        // Also without a change now, for watches that an earlier one stopped.
+        let watches = own_tools::repin_watches(
+            conn,
+            &input.principal,
+            &input.connection_id,
+            &input.name,
+            &input.schema_hash,
+        )?;
+        if accepted {
+            own_tools::record_accepted(conn, &input, watches)?;
+        }
     }
     suspend_subscriptions_for_action(
         conn,
@@ -421,7 +448,7 @@ fn seed_catalog_actions(
             if let Some((title, schema)) = previous {
                 if parse_json_column::<Value>(&schema)? != placeholder_catalog_schema() {
                     input.title = title;
-                    refresh_catalog_action_on_conn(conn, input, now_ms())?;
+                    refresh_catalog_action_on_conn(conn, input, now_ms(), false)?;
                 }
             }
             continue;
@@ -834,24 +861,12 @@ impl PlexusStore {
             // Every subscription now pins the reviewed current shape. Only schema
             // drift is resolved by this ceremony; another suspension reason is a
             // separate safety decision and remains suspended with its cursor intact.
-            conn.execute(
-                "UPDATE trigger_subscriptions
-                 SET schema_hash = ?1,
-                     status = CASE
-                         WHEN status = 'suspended' AND suspended_reason = 'schema_changed'
-                             THEN 'active'
-                         ELSE status
-                     END,
-                     suspended_reason = CASE
-                         WHEN status = 'suspended' AND suspended_reason = 'schema_changed'
-                             THEN NULL
-                         ELSE suspended_reason
-                     END,
-                     generation = generation + 1
-                 WHERE principal = ?2 AND connection_id = ?3 AND action = ?4
-                   AND (schema_hash IS NOT ?1
-                        OR (status = 'suspended' AND suspended_reason = 'schema_changed'))",
-                (expected_schema_hash, principal, connection_id, action),
+            own_tools::repin_watches(
+                conn,
+                principal,
+                connection_id,
+                action,
+                expected_schema_hash,
             )?;
 
             let reactivated = conn.query_row(
@@ -947,7 +962,7 @@ impl PlexusStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn refresh_catalog_action(&self, input: CatalogActionInput) -> Result<(), StoreError> {
         self.inner
-            .with_conn_fenced(|conn| refresh_catalog_action_on_conn(conn, input, now_ms()))
+            .with_conn_fenced(|conn| refresh_catalog_action_on_conn(conn, input, now_ms(), false))
     }
 
     /// Commit a complete catalog observation, including missing-action cascades,
@@ -957,6 +972,19 @@ impl PlexusStore {
         principal: &str,
         connection_id: &str,
         actions: &[CatalogActionInput],
+    ) -> Result<(), StoreError> {
+        self.reconcile_catalog_actions_taking(principal, connection_id, actions, &BTreeSet::new())
+    }
+
+    /// [`Self::reconcile_catalog_actions`], naming the tools that take every
+    /// request Plexus itself sends. On a connection it made by itself, their
+    /// changes need no review.
+    pub(crate) fn reconcile_catalog_actions_taking(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        actions: &[CatalogActionInput],
+        still_taken: &BTreeSet<String>,
     ) -> Result<(), StoreError> {
         if actions
             .iter()
@@ -973,8 +1001,11 @@ impl PlexusStore {
                 return Ok(false);
             }
             let now = now_ms();
+            let own = !still_taken.is_empty()
+                && own_tools::made_by_plexus(conn, principal, connection_id)?;
             for input in actions {
-                refresh_catalog_action_on_conn(conn, input.clone(), now)?;
+                let still_taken = own && still_taken.contains(&input.name);
+                refresh_catalog_action_on_conn(conn, input.clone(), now, still_taken)?;
             }
             for name in existing {
                 if !actions.iter().any(|input| input.name == name) {

@@ -60,15 +60,11 @@ impl WebSearchBackend for ZaiMcpBackend {
         reviewed_schema: Option<&Value>,
         connection_id: &str,
     ) -> Result<PreparedSearch, CapabilitySkip> {
-        let fields = reviewed_schema
-            .and_then(|schema| schema.get("properties"))
-            .and_then(Value::as_object);
-        let declares = |name| fields.is_some_and(|fields| fields.contains_key(name));
-        let query_field = if declares("query") {
-            "query"
-        } else if declares("search_query") {
-            "search_query"
-        } else {
+        let Some(args) = declared_args(
+            reviewed_schema,
+            &prepared.query.query,
+            prepared.query.max_results,
+        ) else {
             if self
                 .unsupported_connections
                 .lock()
@@ -87,10 +83,6 @@ impl WebSearchBackend for ZaiMcpBackend {
                 failed: CapabilityFailure::Schema,
             });
         };
-        let mut args = json!({query_field: prepared.query.query});
-        if declares("count") {
-            args["count"] = json!(prepared.query.max_results);
-        }
         prepared.vendor_args = args;
         Ok(prepared)
     }
@@ -133,6 +125,28 @@ impl WebSearchBackend for ZaiMcpBackend {
             .take(max_results.min(MAX_RESULTS_LIMIT as usize))
             .collect())
     }
+}
+
+/// The arguments of one search in the spelling `schema` declares. `None` when
+/// it declares no argument for the query.
+fn declared_args(schema: Option<&Value>, query: &str, count: u8) -> Option<Value> {
+    let fields = schema?.get("properties")?.as_object()?;
+    let query_field = ["query", "search_query"]
+        .into_iter()
+        .find(|name| fields.contains_key(*name))?;
+    let mut args = json!({query_field: query});
+    if fields.contains_key("count") {
+        args["count"] = json!(count);
+    }
+    Some(args)
+}
+
+/// The longest request a search can become with `schema`, or the usual one when
+/// the schema has no argument for the query, which then doesn't fit it.
+pub(crate) fn example_args(schema: &Value) -> Value {
+    let query = "q".repeat(MAX_QUERY_CHARS);
+    declared_args(Some(schema), &query, MAX_RESULTS_LIMIT)
+        .unwrap_or_else(|| json!({"query": query, "count": MAX_RESULTS_LIMIT}))
 }
 
 fn raw_results(reply: &Value) -> Option<&Vec<Value>> {

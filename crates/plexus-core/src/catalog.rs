@@ -1296,8 +1296,17 @@ impl CatalogReconciler {
                 reconciliation,
             });
         }
+        let still_taken = discovered
+            .iter()
+            .filter(|tool| {
+                baseline.get(tool.name.as_str()).is_some_and(|declared| {
+                    crate::own_requests::still_taken(&manifest.key, declared, &tool.input_schema)
+                })
+            })
+            .map(|tool| tool.name.clone())
+            .collect();
         self.store
-            .reconcile_catalog_actions(principal, connection_id, &actions)
+            .reconcile_catalog_actions_taking(principal, connection_id, &actions, &still_taken)
             .map_err(CatalogError::from)
     }
 

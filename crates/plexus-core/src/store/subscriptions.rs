@@ -318,7 +318,7 @@ pub(super) fn validate_fixed_args(
     Ok(())
 }
 
-fn json_type_matches(value: &Value, declared_type: &Value) -> bool {
+pub(crate) fn json_type_matches(value: &Value, declared_type: &Value) -> bool {
     let actual_type = json_type_name(value);
     // JSON Schema counts any number with a zero fractional part, such as
     // `5.0`, as an integer; serde reads it as a float.
