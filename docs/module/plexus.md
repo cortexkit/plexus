@@ -89,7 +89,7 @@ A relative path is resolved from Service Connections' data folder, so the defaul
 
 ### `/confirm/repeat_choices`
 
-Ask you to verify it's you again before enabling signed bot rules or adding a web search provider with a stored key. Default: `true`. Setting this to `false` doesn't skip Verify it's you anywhere else.
+Ask you to verify it's you again before enabling signed bot rules or adding a web search provider with a stored key. Default: `true`. Setting this to `false` doesn't skip Verify it's you anywhere else. A search provider that needs an address, such as SearXNG, always asks and names the host.
 
 ### `/approvals/ask_first_writes`
 

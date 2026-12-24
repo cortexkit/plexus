@@ -379,7 +379,8 @@ add-web-search-provider <name> [--grantee <principal>]... [--instance-url <url>]
     grant. Repeat --grantee for additional callers; without it, existing
     per-connection search access for other callers is carried over. Wildcards
     are refused. SearXNG requires --instance-url and is anonymous unless
-    --with-key binds apikey:searxng; other providers refuse --with-key.
+    --with-key binds apikey:searxng; other providers refuse --with-key. With an
+    address it always asks you, and names the host.
     Without --apply this previews and writes nothing. With --apply, grants
     are minted together only after the connection is active and discovery
     completed; rerunning reuses a matching connection and skips grants that
@@ -1871,8 +1872,14 @@ fn add_web_search_provider_lines(result: &Value) -> Vec<String> {
             result["credential"].as_str().unwrap_or("none (anonymous)")
         ),
     ];
-    if result.get("instance_url").is_some() {
-        lines.push("instance:   supplied (not shown)".into());
+    if let Some(host) = result["instance_url"].as_str() {
+        lines.push(format!("instance:   {host}"));
+    }
+    if result["built_in_users"]
+        .as_array()
+        .is_some_and(|users| !users.is_empty())
+    {
+        lines.push(format!("built in:   {}", list(&result["built_in_users"])));
     }
     let mut ceiling = format!(
         "ceiling:    risk={} actions={}",
@@ -4471,11 +4478,12 @@ mod web_search_chain_cli_tests {
     }
 
     #[test]
-    fn add_provider_lines_name_every_effect_without_the_instance_address() {
+    fn add_provider_lines_name_every_effect_and_the_instance_host() {
         let preview = json!({
             "provider": "searxng", "app_key": "searxng_rest",
             "connection_id": "conn-web-search-searxng", "connection": "create",
-            "credential": null, "auth": "anonymous", "instance_url": "supplied (not shown)",
+            "credential": null, "auth": "anonymous", "instance_url": "searx.example.org",
+            "built_in_users": ["reserved:broca", "reserved:prefrontal"],
             "ceiling": {"risk": "read", "action_selectors": ["search"]},
             "grantees_source": "existing_search_grants",
             "grants": [{"grantee": "reserved:basal", "authority_kind": "invoke",
@@ -4486,7 +4494,8 @@ mod web_search_chain_cli_tests {
         for expected in [
             "connection: conn-web-search-searxng (create)",
             "credential: none (anonymous)",
-            "instance:   supplied (not shown)",
+            "instance:   searx.example.org",
+            "built in:   reserved:broca,reserved:prefrontal",
             "ceiling:    risk=read actions=search",
             "grant:      reserved:basal invoke read search to_mint",
             "preview only",

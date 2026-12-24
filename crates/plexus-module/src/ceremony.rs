@@ -1112,11 +1112,12 @@ fn delete_policy(
 /// Delete a connection, with every row keyed by it except its audit rows and
 /// grant revocation snapshots, which age out through audit retention.
 ///
-/// It removes no authority anyone still holds, so it needs no step-up: it
-/// refuses while a grant on the connection is live (revoking those grants is
-/// the explicit act that cuts a consumer off, and this op must never do it as
-/// a side effect), and it refuses a connection that backs a GitHub App
-/// handle, whose lifecycle belongs to the handle. Dry run unless `dry_run` is
+/// It only takes away, so it needs no step-up. It refuses while a grant made
+/// for this connection is live: revoking those grants is the explicit act that
+/// cuts a consumer off. Permissions that modules hold through a label, such as
+/// the built-in search users' on a search provider, don't stop it and end with
+/// the connection. It also refuses a connection that backs a GitHub App handle,
+/// whose lifecycle belongs to the handle. Dry run unless `dry_run` is
 /// exactly `false`, matching the handle ops. The store writes the audit row
 /// in the delete's own transaction. Deleting a connection that is already
 /// gone reports `connection_not_found` and writes nothing, so a retry is safe.

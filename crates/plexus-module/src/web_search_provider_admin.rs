@@ -31,9 +31,12 @@ use subc_protocol::Frame;
 use tokio::sync::mpsc;
 
 use crate::composite_admin::{
-    self, diagnostic, named_principals, prompt_label, refusal, Caller, Composite,
+    self, diagnostic, named_principals, prompt_host, prompt_label, refusal, Caller, Composite,
 };
-use crate::{ceremony, manifest, ModuleError, ModuleState, RouteBindings, RouteFrameContext};
+use crate::{
+    ceremony, manifest, operator_confirmation, ModuleError, ModuleState, RouteBindings,
+    RouteFrameContext,
+};
 
 /// Every grant this ceremony mints is invoke authority at read risk on exactly
 /// the provider's search action, the same grant the rollout guide mints by hand.
@@ -93,6 +96,8 @@ struct Plan {
     /// `explicit` when the caller named the grantees, otherwise
     /// `existing_search_grants`.
     grantees_source: &'static str,
+    /// Modules that may search with every provider, without a grant from here.
+    built_in: BTreeSet<String>,
     /// Grantees that already hold the grant on this connection.
     present: BTreeSet<String>,
     dry_run: bool,
@@ -221,7 +226,7 @@ fn plan_with_credential(
             present_grantees(state, principal, provider, &connection_id)?
         }
     };
-    present.extend(built_in);
+    present.extend(built_in.iter().cloned());
     Ok(Plan {
         provider,
         credential: credential.map(str::to_owned),
@@ -230,13 +235,14 @@ fn plan_with_credential(
         connection_id,
         grantees,
         grantees_source,
+        built_in,
         present,
         dry_run: request.dry_run,
     })
 }
 
 /// The SearXNG instance address is required exactly when the reviewed
-/// manifest takes one. It is never echoed: refusals use fixed messages.
+/// manifest takes one. Refusals never echo it; a plan names its host.
 fn instance(
     state: &Arc<ModuleState>,
     provider: &ProviderName,
@@ -500,6 +506,29 @@ fn present_grantees(
 }
 
 impl Plan {
+    /// Everyone who can search with the provider afterwards, as many names as
+    /// `room` characters hold.
+    fn users(&self, room: usize) -> String {
+        let names = self
+            .built_in
+            .iter()
+            .chain(&self.grantees)
+            .map(|principal| prompt_label(principal.strip_prefix("reserved:").unwrap_or(principal)))
+            .collect::<BTreeSet<_>>();
+        let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+        (1..=names.len())
+            .rev()
+            .map(|shown| {
+                let listed = names[..shown].join(", ");
+                match names.len() - shown {
+                    0 => listed,
+                    more => format!("{listed} and {more} more"),
+                }
+            })
+            .find(|listed| listed.chars().count() <= room)
+            .unwrap_or_else(|| format!("{} callers", names.len()))
+    }
+
     fn grants_json(
         &self,
         present: &BTreeSet<String>,
@@ -528,7 +557,7 @@ impl Plan {
     }
 
     /// Everything an apply would do, with the credential named but never
-    /// resolved, and the instance address withheld.
+    /// resolved, and only the host of the instance address.
     fn json(&self) -> Value {
         let provider = self.provider;
         let mut plan = json!({
@@ -541,14 +570,15 @@ impl Plan {
             "ceiling": {"risk": GRANT_RISK, "action_selectors": [provider.action]},
             "grantees_source": self.grantees_source,
             "grants": self.grants_json(&self.present, &[]),
+            "built_in_users": self.built_in,
             "dry_run": self.dry_run,
             "applied": false,
         });
         if self.step == ConnectionStep::Reuse {
             plan["ceiling_note"] = json!("the existing connection keeps its recorded ceiling");
         }
-        if self.instance.is_some() {
-            plan["instance_url"] = json!("supplied (not shown)");
+        if let Some(instance) = &self.instance {
+            plan["instance_url"] = json!(instance.host());
         }
         plan
     }
@@ -563,10 +593,14 @@ impl Composite for Plan {
         self.json()
     }
 
-    /// Name the provider and connection, but count callers so the prompt does
-    /// not grow with the grant list. Credentials and instance addresses stay out.
+    /// Name the provider, the host that will receive the searches, the
+    /// connection and who can search with it. Credentials stay out.
     fn summary(&self) -> String {
         let provider = self.provider;
+        let at = match &self.instance {
+            Some(instance) => format!(" at {}", prompt_host(instance)),
+            None => String::new(),
+        };
         let connect = match self.step {
             ConnectionStep::Create => "connect",
             ConnectionStep::Reenroll => "re-enroll",
@@ -576,20 +610,23 @@ impl Composite for Plan {
             Some(_) => "stored key",
             None => "anonymous",
         };
-        format!(
-            "add web search provider {}: {connect} {}, {auth}; ceiling {} on {}; grant {GRANT_KIND} read to {} callers",
+        let what = format!(
+            "add web search provider {}{at}: {connect} {}, {auth}; search only, for ",
             provider.name,
             prompt_label(&self.connection_id),
-            GRANT_RISK,
-            provider.action,
-            self.grantees.len(),
-        )
+        );
+        let room = operator_confirmation::MAX_SUMMARY_CHARS.saturating_sub(what.chars().count());
+        what + &self.users(room)
     }
 
+    /// Storing a provider's key was the choice to use that provider. It says
+    /// nothing about an address, so a supplied one is always confirmed.
     fn repeats_choice(&self, state: &ModuleState) -> bool {
-        self.credential
-            .as_deref()
-            .is_some_and(|id| state.runtime.credential_source().get_by_id(id).is_ok())
+        self.instance.is_none()
+            && self
+                .credential
+                .as_deref()
+                .is_some_and(|id| state.runtime.credential_source().get_by_id(id).is_ok())
     }
 }
 
