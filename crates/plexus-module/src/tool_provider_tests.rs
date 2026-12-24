@@ -90,6 +90,113 @@ fn only_search_tools_opt_into_tool_result_v1() {
     }
 }
 
+/// A running chat fetches a newer definition by itself only for a tool whose
+/// catalog entry has a version, so both search tools need one wherever a chat
+/// or a program can read them. No chat keeps any other tool.
+#[test]
+fn only_search_tools_declare_a_version_wherever_the_catalog_serves_them() {
+    let plugin_tool = "zeta_read";
+    let definition = CatalogTool::new(plugin_tool, "Read", 1, json!({"type":"object"}))
+        .with_modes(vec![CallMode::Codemode]);
+    let plugins = PluginSnapshot {
+        tools: BTreeMap::from([(
+            plugin_tool.to_owned(),
+            PluginTool {
+                flow: Some(flow_row(&definition, "Read Zeta")),
+                definition,
+                connection: "zeta".to_owned(),
+                action: "read".to_owned(),
+                advertised: true,
+                learning: AnswerLearning::Off,
+                hidden: None,
+            },
+        )]),
+        ..PluginSnapshot::default()
+    };
+    let granted = |_: &str| true;
+    let search = [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL];
+    for (arguments, reader, expected) in [
+        (
+            json!({"preset":"head"}),
+            CatalogReader::Default,
+            &search[..],
+        ),
+        (
+            json!({"preset":"worker"}),
+            CatalogReader::Default,
+            &search[..],
+        ),
+        (
+            json!({"preset":"reader"}),
+            CatalogReader::Default,
+            &search[1..],
+        ),
+        (
+            json!({"preset":"flow"}),
+            CatalogReader::FonsoFlow(&granted),
+            &search[..],
+        ),
+        (json!({}), CatalogReader::Display, &search[..]),
+        (json!({}), CatalogReader::CodeProgram(&granted), &search[..]),
+    ] {
+        let wire = catalog_reply(arguments.as_object().unwrap(), &plugins, reader, None).unwrap();
+        let versioned: Vec<_> = wire["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tool| tool.get("version").is_some())
+            .map(|tool| {
+                assert_eq!(tool["version"], SEARCH_TOOL_VERSION.to_string());
+                assert_eq!(tool["semantics"], 2, "older readers still pin semantics");
+                tool["name"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(versioned, expected, "{arguments}");
+    }
+    let versioned: Vec<_> = catalog_tools(&advertised_tools())
+        .into_iter()
+        .filter(|tool| tool.version.is_some())
+        .map(|tool| tool.name)
+        .collect();
+    assert_eq!(versioned, search);
+}
+
+/// A chat that started before the search tools had a version keeps sending the
+/// unversioned pin. Its searches are treated like those of a chat with the
+/// version that definition became.
+#[test]
+fn shipped_unversioned_search_pins_count_as_current() {
+    let web = crate::tool_display::WEB_SEARCH_PIN;
+    let code = crate::tool_display::CODE_SEARCH_PIN;
+    assert_eq!(search_pin(WEB_SEARCH_TOOL, Some(web)), SearchPin::Current);
+    assert_eq!(search_pin(CODE_SEARCH_TOOL, Some(code)), SearchPin::Current);
+    for served in &facade_catalog().0 {
+        let pin = served.schema_pin().encode().unwrap();
+        let expected = if crate::tool_display::has_search_view(&served.name) {
+            assert!(pin.starts_with("tp2:"), "{pin}");
+            SearchPin::Current
+        } else {
+            SearchPin::Unknown
+        };
+        assert_eq!(search_pin(&served.name, Some(&pin)), expected, "{pin}");
+    }
+
+    let never_shipped = format!("tp1:web_search:{}:2", "a".repeat(64));
+    let other_semantics = web.replace(":2", ":1");
+    let not_canonical = format!("{web} ");
+    for (tool, pin) in [
+        (WEB_SEARCH_TOOL, None),
+        (WEB_SEARCH_TOOL, Some(code)),
+        (CODE_SEARCH_TOOL, Some(web)),
+        (WEB_SEARCH_TOOL, Some(never_shipped.as_str())),
+        (WEB_SEARCH_TOOL, Some(other_semantics.as_str())),
+        (WEB_SEARCH_TOOL, Some(not_canonical.as_str())),
+        (WEB_SEARCH_TOOL, Some("")),
+    ] {
+        assert_eq!(search_pin(tool, pin), SearchPin::Unknown, "{tool} {pin:?}");
+    }
+}
+
 #[test]
 fn catalog_modes_match_every_tool_contract() {
     for tool in &catalog_tools(&advertised_tools()) {
@@ -337,9 +444,17 @@ async fn tool_display_views_serve_every_search_schema_pin() {
         crate::tool_display::WEB_SEARCH_PIN,
         crate::tool_display::CODE_SEARCH_PIN,
     ];
-    // A runner names the same two definitions by major once a catalog has a
-    // version, so both forms must find their view.
-    let versioned = unversioned.map(|pin| pin.replace("tp1:", "tp2:").replace(":2", ":1"));
+    // The catalog names the same two definitions by major version. Both forms
+    // must find their view.
+    let versioned = [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL].map(|name| {
+        let tools = &facade_catalog().0;
+        let served = tools.iter().find(|tool| tool.name == name).unwrap();
+        served.schema_pin().encode().unwrap()
+    });
+    assert_eq!(
+        versioned,
+        unversioned.map(|pin| pin.replace("tp1:", "tp2:").replace(":2", ":1"))
+    );
     let pins: Vec<String> = unversioned
         .map(str::to_owned)
         .into_iter()

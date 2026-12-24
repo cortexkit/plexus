@@ -747,8 +747,8 @@ async fn pin_gate_old_pin_refuses_immediately() {
     assert_legacy_pending_refusal(&h, reply);
 }
 
-/// A running chat keeps the pin of a newer release when that release is taken
-/// back, so this one must understand it before any catalog names a version.
+/// A running chat keeps its pin over an update, and also when a newer release is
+/// taken back. The pin's digest is then not the one served, only its major is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pin_gate_versioned_pin_of_the_same_major_waits() {
     let h = Harness::new(true, [Answer::Reply(PENDING), Answer::Reply(ALLOW)]);
