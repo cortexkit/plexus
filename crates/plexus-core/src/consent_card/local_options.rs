@@ -45,15 +45,12 @@ fn offered_choices_body(
     let Some(agent) = offer.holder.agent_id() else {
         return consent_request_body(parked);
     };
-    let holder = offer
-        .holder
-        .as_rule_holder()
-        .local_label(
-            labels
-                .and_then(|labels| labels.get(agent))
-                .map(String::as_str),
-        )
-        .expect("a card's agent is local");
+    // The card stands beside the call that this Fonso makes, so without a name
+    // "this" says who is meant. An id would tell the person nothing.
+    let holder = labels
+        .and_then(|labels| labels.get(agent))
+        .and_then(|label| bounded_label(label, LABEL_CHARS))
+        .unwrap_or_else(|| "this Fonso".into());
     let fallback = use_connection(parked.service_label, parked.action_label);
     let mut options = vec![option(OPTION_APPROVE, "Allow once")];
     options.extend(standing_rule_options(offer, &holder, &fallback));

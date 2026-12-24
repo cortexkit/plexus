@@ -718,7 +718,7 @@ async fn files_redacted_scoped_card_with_requester_ref_and_carrier_dedup_key() {
     assert_eq!(body["preview"]["text"], "note: [withheld]\ntext: hello");
     assert_eq!(
         body["options"][1],
-        json!({"id":"always_action", "label":"Always allow a Fonso (agent) to do this", "effect":"grant"})
+        json!({"id":"always_action", "label":"Always allow this Fonso to do this", "effect":"grant"})
     );
     assert_eq!(
         body["facts"][0]["value"],

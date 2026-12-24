@@ -26,12 +26,12 @@
     {
       "effect": "grant",
       "id": "always_exact",
-      "label": "Always allow a Fonso (agent) to send mail to abc@aab.com"
+      "label": "Always allow this Fonso to send mail to abc@aab.com"
     },
     {
       "effect": "grant",
       "id": "always_scope",
-      "label": "Always allow a Fonso (agent) to send mail to anyone at aab.com"
+      "label": "Always allow this Fonso to send mail to anyone at aab.com"
     },
     {
       "effect": "decline",
