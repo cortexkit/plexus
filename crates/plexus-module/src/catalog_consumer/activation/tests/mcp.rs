@@ -189,8 +189,23 @@ async fn a_removed_or_retargeted_login_unbinds() {
     }
 }
 
+async fn upgrade(state: &ModuleState, signed: &Signed, on_ack: impl Fn() + Sync) {
+    ready(
+        &mut Activation::default(),
+        state.store(),
+        "upgrade",
+        Some(signed),
+        on_ack,
+    )
+    .await
+    .unwrap();
+}
+
+/// A sign-in belongs to one server address, so after an update to another
+/// address the old one can never match again. The person signs in once more,
+/// and that sign-in has another id.
 #[tokio::test]
-async fn a_url_upgrade_unbinds_before_the_next_listing() {
+async fn a_url_upgrade_binds_the_next_sign_in_for_the_new_address() {
     let (_scratch, state) = credential_fixture_for(&signed("1.0.0", RESOURCE)).await;
     let mut reconcile = vault::Reconcile::default();
     reconcile
@@ -198,26 +213,75 @@ async fn a_url_upgrade_unbinds_before_the_next_listing() {
         .unwrap();
     assert_binding(&state, "active", Some(ID), Some(ID));
 
-    ready(
-        &mut Activation::default(),
-        state.store(),
-        "upgrade",
-        Some(&signed("2.0.0", OTHER_PATH)),
-        || {
-            assert_binding(&state, "auth_required", None, Some(ID));
-        },
-    )
-    .await
-    .unwrap();
+    upgrade(&state, &signed("2.0.0", OTHER_PATH), || {
+        assert_binding(&state, "auth_required", None, None);
+    })
+    .await;
+    // The old sign-in is still in the vault, for the old address only.
+    let mut rows = listing();
+    reconcile
+        .reconcile(&state, Some(&vault(rows.clone())))
+        .unwrap();
+    assert_binding(&state, "auth_required", None, None);
+
+    let mut first = rows[0].clone();
+    first["id"] = json!("oauth:mcp:new-address");
+    first["resource"] = json!(OTHER_PATH);
+    let mut second = first.clone();
+    second["id"] = json!("oauth:mcp:new-address-2");
+    rows.push(first);
+    let mut several = rows.clone();
+    several.push(second);
+    reconcile.reconcile(&state, Some(&vault(several))).unwrap();
+    assert_binding(&state, "auth_required", None, None);
+
+    reconcile.reconcile(&state, Some(&vault(rows))).unwrap();
+    let new = Some("oauth:mcp:new-address");
+    assert_binding(&state, "active", new, new);
+}
+
+/// An update that keeps the address keeps the account, also when the vault
+/// lists only another one for it.
+#[tokio::test]
+async fn an_upgrade_at_the_same_address_never_switches_the_account() {
+    let (_scratch, state) = credential_fixture_for(&signed("1.0.0", RESOURCE)).await;
+    let mut reconcile = vault::Reconcile::default();
     reconcile
         .reconcile(&state, Some(&vault(listing())))
         .unwrap();
+    upgrade(&state, &signed("2.0.0", RESOURCE), || {
+        assert_binding(&state, "active", Some(ID), Some(ID));
+    })
+    .await;
+    let mut other = listing();
+    other[0]["id"] = json!("oauth:mcp:another-team");
+    reconcile.reconcile(&state, Some(&vault(other))).unwrap();
     assert_binding(&state, "auth_required", None, Some(ID));
+}
 
-    let mut retargeted = listing();
-    retargeted[0]["resource"] = json!(OTHER_PATH);
-    reconcile
-        .reconcile(&state, Some(&vault(retargeted)))
-        .unwrap();
-    assert_binding(&state, "active", Some(ID), Some(ID));
+/// A key can't stand in for a sign-in, nor a sign-in for a key.
+#[tokio::test]
+async fn an_upgrade_to_another_kind_of_sign_in_binds_the_new_kind() {
+    let key = || Signed::new(PACKAGE, "1.0.0", AuthMode::ApiKey);
+    let key_id = "apikey:linear";
+    let rows = || {
+        let mut rows = listing();
+        rows.push(row("apikey", key_id, "linear", "active"));
+        rows
+    };
+    for (from, old, to, new) in [
+        (key(), key_id, signed("2.0.0", RESOURCE), ID),
+        (signed("0.9.0", RESOURCE), ID, key(), key_id),
+    ] {
+        let (_scratch, state) = credential_fixture_for(&from).await;
+        let mut reconcile = vault::Reconcile::default();
+        reconcile.reconcile(&state, Some(&vault(rows()))).unwrap();
+        assert_binding(&state, "active", Some(old), Some(old));
+        upgrade(&state, &to, || {
+            assert_binding(&state, "auth_required", None, None);
+        })
+        .await;
+        reconcile.reconcile(&state, Some(&vault(rows()))).unwrap();
+        assert_binding(&state, "active", Some(new), Some(new));
+    }
 }

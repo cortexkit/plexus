@@ -829,11 +829,24 @@ fn install_on_conn(
             .as_ref()
             .and_then(|manifest| manifest["transport"]["url"].as_str())
             != Some(next.transport.url.as_str());
-        // The new transport can be used before the next vault listing. Drop
-        // the live binding now, but retain the remembered account for matching.
+        // The new transport can be used before the next vault listing, so the
+        // live binding goes now. The remembered account usually stays, so that
+        // no other account takes its place without the person.
+        let previous_auth = previous_manifest.as_ref().map(|manifest| &manifest["auth"]);
+        let next_auth = &plugin.manifest.json["auth"];
         let mcp_resource_changed = url_changed && next.mcp_oauth_resource().is_some();
-        if previous_manifest.as_ref().map(|manifest| &manifest["auth"])
-            != Some(&plugin.manifest.json["auth"])
+        let kind_changed =
+            previous_auth.is_some_and(|previous| previous["mode"] != next_auth["mode"]);
+        if mcp_resource_changed || kind_changed {
+            // A general MCP sign-in is for one server address, and a key is no
+            // sign-in. The old one can never match again, and while it is
+            // remembered the person's next one would never be used.
+            conn.execute(
+                "UPDATE catalog_plugin_installs SET credential_id=NULL WHERE package=?1",
+                [&plugin.package],
+            )?;
+        }
+        if previous_auth != Some(next_auth)
             || prior.and_then(|row| row.key_provider.as_ref()) != plugin.key_provider.as_ref()
             || mcp_resource_changed
         {
