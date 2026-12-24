@@ -24,6 +24,9 @@ const TARGET_ID_CAPABILITY: &str = "card-target-id/v1";
 /// several computers.
 const OPTION_GRANT_CAPABILITY: &str = "option-grant/v1";
 const CARD_CHECK: &str = "consent.card_check";
+/// What Approvals declares once a signed permission may be handed to it with the names of what
+/// it is about, for its history.
+const PUBLISH_NAMES_CAPABILITY: &str = "fleet-record-publish-names/v1";
 /// An installation waits for this answer, so it can't take long.
 const CARD_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 /// The longest `target.id` that Approvals takes.
@@ -664,6 +667,11 @@ impl ConsentCards {
                 .route
                 .call_unscoped(CARD_CHECK, serde_json::json!({}), CARD_CHECK_TIMEOUT)
                 .is_ok_and(|reply| reply["card_check"] == "tap_and_check")
+    }
+
+    pub fn takes_names_of_grants(&self) -> bool {
+        self.route
+            .module_provides("cingulate", PUBLISH_NAMES_CAPABILITY)
     }
 
     fn add_card_check(&self, body: &mut Value) {

@@ -121,6 +121,10 @@ async fn a_signed_permission_counts_without_a_second_question() {
         result["computers"][ELSEWHERE],
         json!({"name_source": "unknown"})
     );
+    assert_eq!(result["publish_accepts"], json!(["subject_names"]));
+    page.rig.approvals.now().takes_names = false;
+    let older = page.prepare(ADA).await;
+    assert_eq!(older["result"].get("publish_accepts"), None);
     assert_eq!(page.rig.records_held(), 0, "preparing stores nothing");
     assert!(!page.rig.may_use(ADA, NOTES));
 

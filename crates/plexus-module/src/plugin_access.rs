@@ -421,7 +421,7 @@ pub(super) async fn prepare_grant(
     let Some(prepared) = prepared else {
         return Ok(only_here());
     };
-    Ok(json!({"result": {
+    let mut reply = json!({"result": {
         "records": [{
             "record_b64url": URL_SAFE_NO_PAD.encode(prepared.record),
             "payload_b64url": URL_SAFE_NO_PAD.encode(prepared.payload),
@@ -432,7 +432,14 @@ pub(super) async fn prepare_grant(
         "names": {agent_id: name},
         "subject_names": {package: title},
         "computers": prepared.computers,
-    }}))
+    }});
+    let approvals = state.runtime.engine.consent_card_client();
+    if approvals.is_some_and(|approvals| blocking_section(|| approvals.takes_names_of_grants())) {
+        // The app hands the signed permission to Approvals. It can't always see for itself what
+        // Approvals takes: on a phone or a paired computer it only knows the operations.
+        reply["result"]["publish_accepts"] = json!(["subject_names"]);
+    }
+    Ok(reply)
 }
 
 /// A signed permission needs no second question: the signature is the person's yes.

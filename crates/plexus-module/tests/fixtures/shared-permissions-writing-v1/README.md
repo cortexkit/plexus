@@ -35,6 +35,10 @@ doesn't know, `name` is missing and `name_source` is `"unknown"`; an app then sa
 computer". Only `card`, which the library `cingulate-grant` makes, has "Unknown computer ‹short id›"
 there.
 
+`publish_accepts: ["subject_names"]` in the reply of `plugin_access.prepare` says that Approvals on
+this computer takes the names together with the signed permission (`fleet.record_publish`), for its
+history. Without the member, send only the permission.
+
 The records are really signed, with the made-up keys of `fleet-guard-replies-v1`. All names, ids
 and addresses are invented, and the clock stood at `1800000000000`.
 

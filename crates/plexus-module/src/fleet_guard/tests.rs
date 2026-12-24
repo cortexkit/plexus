@@ -173,6 +173,7 @@ fn has_access(state: &ModuleState) -> bool {
 /// Approvals, as far as Plexus asks it about permissions for several computers.
 pub(crate) struct Approvals {
     pub(crate) takes_grants: bool,
+    pub(crate) takes_names: bool,
     /// `None` when it doesn't answer.
     pub(crate) card_check: Option<Value>,
 }
@@ -188,7 +189,12 @@ impl ToApprovals {
 
 impl ElicitationRoute for ToApprovals {
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
-        module_id == "cingulate" && capability == "option-grant/v1" && self.now().takes_grants
+        module_id == "cingulate"
+            && match capability {
+                "option-grant/v1" => self.now().takes_grants,
+                "fleet-record-publish-names/v1" => self.now().takes_names,
+                _ => false,
+            }
     }
 
     fn call_unscoped(
@@ -226,6 +232,7 @@ impl SharingRig {
         let (scratch, mut state) = module(label);
         let approvals = Arc::new(ToApprovals(Mutex::new(Approvals {
             takes_grants: true,
+            takes_names: true,
             card_check: Some(json!({"card_check": "tap_and_check"})),
         })));
         let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;

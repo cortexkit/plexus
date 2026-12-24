@@ -14,6 +14,9 @@
       "names": {
         "agent_0000000000000001": "Ada"
       },
+      "publish_accepts": [
+        "subject_names"
+      ],
       "records": [
         {
           "card": {
