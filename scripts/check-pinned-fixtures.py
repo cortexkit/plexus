@@ -14,6 +14,7 @@ CORPORA = (
     'github-vocabulary-v1',
     'github-vocabulary-v1.1',
     'github-vocabulary-v1.3',
+    'github-vocabulary-v1.4',
     'permissions-v1',
     'entorhinal-roles/role-claims-v1',
     'cingulate-consent-requester/vectors/consent-requester-v1',

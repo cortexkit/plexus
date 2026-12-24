@@ -24,6 +24,9 @@ const RELEASES: &[&str] = &[
     include_str!(
         "../../../plexus-module/tests/fixtures/github-vocabulary-v1.3/github-vocabulary.json"
     ),
+    include_str!(
+        "../../../plexus-module/tests/fixtures/github-vocabulary-v1.4/github-vocabulary.json"
+    ),
 ];
 
 #[derive(Deserialize)]
@@ -86,10 +89,14 @@ impl ActionBinding {
 /// its last. This has the policy's shape, so that both modes check, match and
 /// serve requests with the same code.
 pub fn rules() -> super::agent_policy::ActivePolicy {
-    let text = RELEASES.last().expect("a vocabulary is carried");
+    rules_of(RELEASES.len() - 1)
+}
+
+fn rules_of(release: usize) -> super::agent_policy::ActivePolicy {
+    let text = RELEASES[release];
     let sha256 = format!("{:x}", Sha256::digest(text));
-    let release: Value = serde_json::from_str(text).expect("pinned GitHub vocabulary parses");
-    let newest = VERSIONS.last().expect("a vocabulary is carried");
+    let document: Value = serde_json::from_str(text).expect("pinned GitHub vocabulary parses");
+    let version = &VERSIONS[release];
     let actions: Vec<_> = REQUEST_KINDS
         .iter()
         .filter(|action| {
@@ -97,7 +104,7 @@ pub fn rules() -> super::agent_policy::ActivePolicy {
                 .iter()
                 .chain(reads_for_kind(action).unwrap_or_default())
                 .map(|kind| vocabulary_kind(kind));
-            check_versions([newest], action, None, kinds).is_ok()
+            check_versions([version], action, None, kinds).is_ok()
         })
         .map(|action| {
             let legs = effects_for_kind(action)
@@ -111,9 +118,9 @@ pub fn rules() -> super::agent_policy::ActivePolicy {
         "root_key_id":"0".repeat(16), "bindings":[],
         "rule_sets":{"github":{
             "rule_set":"github", "revision":1,
-            "source":{"release":release["rules_release"], "sha256":sha256},
-            "extractor":release["matcher_version"], "hosts":release["hosts"],
-            "redirect_hosts":release["redirect_hosts"], "kinds":release["kinds"],
+            "source":{"release":document["rules_release"], "sha256":sha256},
+            "extractor":document["matcher_version"], "hosts":document["hosts"],
+            "redirect_hosts":document["redirect_hosts"], "kinds":document["kinds"],
             "actions":actions,
         }},
     });
@@ -344,18 +351,21 @@ mod tests {
         }
     }
 
+    fn catalog() -> Vec<crate::manifest::ActionBaseline> {
+        let json = subc_jsonc::jsonc_to_json(include_str!("../../../../catalog/github_rest.jsonc"))
+            .unwrap();
+        serde_json::from_str::<crate::manifest::AppManifest>(&json)
+            .unwrap()
+            .actions_baseline
+    }
+
     /// The rules for grants mode: every bot request Plexus knows, and reads by
     /// their own kind before the one for all other repository paths.
     #[test]
     fn the_vocabularys_rules_serve_every_bot_request_and_read() {
         use crate::github::agent_policy::{check_github, SuffixMatch};
-        let catalog: crate::manifest::AppManifest = serde_json::from_str(
-            &subc_jsonc::jsonc_to_json(include_str!("../../../../catalog/github_rest.jsonc"))
-                .unwrap(),
-        )
-        .unwrap();
         let rules = rules();
-        let checked = check_github(&rules.policy, &catalog.actions_baseline);
+        let checked = check_github(&rules.policy, &catalog());
         let mut every: Vec<_> = REQUEST_KINDS
             .iter()
             .filter(|kind| !awaits_release(kind))
@@ -379,13 +389,58 @@ mod tests {
     }
 
     #[test]
+    fn denied_paths_stay_closed_whatever_the_query_and_their_neighbours_open() {
+        use crate::github::agent_policy::{check_github, SuffixMatch};
+        let rules = rules();
+        let served = check_github(&rules.policy, &catalog());
+        let selects = |path: &str, query: Value| {
+            let args = json!({"owner":"org","repo":"repo","path":path,"query":query});
+            match rules.policy.match_repo_get_suffix("org/repo", &args) {
+                SuffixMatch::Unique(kind) if served.serves_kind(kind) => Some(kind),
+                _ => None,
+            }
+        };
+        for path in [
+            "actions/secrets",
+            "actions/secrets/DEPLOY_KEY",
+            "actions/variables",
+            "environments/production/secrets",
+            "secret-scanning/alerts",
+            "dependabot/alerts/3",
+            "security-advisories",
+            "collaborators",
+            "collaborators/someone",
+            "keys",
+            "hooks/7/deliveries",
+            "actions/runners",
+            "traffic/views",
+        ] {
+            for query in [json!({}), json!({"per_page":"100"}), json!({"x":"y"})] {
+                assert_eq!(selects(path, query.clone()), None, "{path} {query}");
+            }
+        }
+        for path in [
+            "collaborators/someone/permission",
+            "branches/main/protection",
+            "git/ref/heads/main",
+        ] {
+            assert_eq!(
+                selects(path, json!({})),
+                Some("github.repo.read_other"),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn reads_select_the_kind_that_the_gh_shim_selects() {
         use crate::github::agent_policy::SuffixMatch;
         let samples: Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/github-read-selection-v1.3/github-read-selection-v1.3.json"
         ))
         .unwrap();
-        let rules = rules();
+        // The samples were recorded with v1.3.
+        let rules = rules_of(2);
         assert_eq!(samples["vocabulary_sha256"], rules.policy_sha256);
         let repository = samples["repository"].as_str().unwrap();
         let (owner, repo) = repository.split_once('/').unwrap();
