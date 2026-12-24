@@ -841,6 +841,10 @@ fn web_search_refusal_text(error: &Value) -> String {
     let message = web_search_text_field(error, "message").unwrap_or("no detail given");
     let backend = web_search_text_field(error, "backend").unwrap_or("the search backend");
     let head = format!("web_search was refused ({code}):");
+    // The message of a search whose approval is kept names the exact next call.
+    if web_search_text_field(error, "resume_id").is_some() {
+        return format!("{head} {message}");
+    }
     match code {
         "rate_limited" => match error.get("retry_after_ms").and_then(Value::as_u64) {
             Some(retry_after_ms) => format!(

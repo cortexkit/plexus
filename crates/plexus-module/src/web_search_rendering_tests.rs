@@ -311,6 +311,11 @@ fn refusal_fallbacks_and_backend_states_match_core_wording() {
             "web_search was refused (rate_limited): the web search rate limit is reached. Retry in a minute.",
         ),
         (
+            json!({"code": "rate_limited", "retry_after_ms": 20_000, "resume_id": "wsr-1",
+                   "message": "The approved search wasn't sent. Call web_search with its resume_id."}),
+            "web_search was refused (rate_limited): The approved search wasn't sent. Call web_search with its resume_id.",
+        ),
+        (
             json!({"code": "invalid_query"}),
             "web_search was refused (invalid_query): the `an argument` argument is not valid. Correct it and search again.",
         ),

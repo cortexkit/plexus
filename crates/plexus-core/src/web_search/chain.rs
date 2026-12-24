@@ -1218,6 +1218,18 @@ impl WebSearchService {
         let unavailable = || WebSearchRefusal::BackendUnavailable {
             backend: name.clone(),
         };
+        let skipped = |reason| WebSearchRefusal::WebSearchUnavailable {
+            providers: vec![ProviderSkip {
+                provider: name.clone(),
+                reason,
+            }],
+        };
+        let try_later = |refusal, retry_after_ms| {
+            Ok(ReviewedDispatch::TryLater {
+                refusal,
+                retry_after_ms,
+            })
+        };
         let governance = |denial| WebSearchRefusal::Governance(Box::new(denial));
         let mut transmission = TransmissionState::NotSent;
         let result = (|| {
@@ -1236,27 +1248,39 @@ impl WebSearchService {
                 .scope
                 .as_ref()
                 .is_some_and(|scope| scope.flow_id.is_some());
-            let (connection, action) = self.resolve_provider(
+            let resolved = self.resolve_provider(
                 store,
                 caller,
                 now,
                 is_flow,
                 audit.federated.is_some(),
                 provider,
-            )?;
+            );
+            let (connection, action) = match resolved {
+                Err(refusal @ WebSearchRefusal::BackendUnavailable { .. }) => {
+                    return try_later(refusal, None);
+                }
+                resolved => resolved?,
+            };
             if connection.connection_id != stored.connection_id
                 || connection.principal != stored.connection_owner
                 || action.schema_hash != stored.schema_hash
             {
                 return Err(unavailable());
             }
-            self.chain_checks(store, &connection, &action, now)
-                .map_err(|reason| WebSearchRefusal::WebSearchUnavailable {
-                    providers: vec![ProviderSkip {
-                        provider: name.clone(),
-                        reason,
-                    }],
-                })?;
+            match self.chain_checks(store, &connection, &action, now) {
+                Ok(()) => {}
+                Err(SkipReason::Cooldown) => {
+                    return try_later(
+                        skipped(SkipReason::Cooldown),
+                        Some(self.cooldown_remaining_ms(&connection.connection_id)),
+                    );
+                }
+                Err(SkipReason::Unavailable) => {
+                    return try_later(skipped(SkipReason::Unavailable), None);
+                }
+                Err(reason) => return Err(skipped(reason)),
+            }
             let mut request = AuthorizationRequest::new(
                 caller,
                 &stored.connection_id,
@@ -1298,10 +1322,10 @@ impl WebSearchService {
                     .map_err(governance)?;
             }
             if resume {
-                let limits = store
-                    .web_search_limits(name)
-                    .map_err(|_| unavailable())?
-                    .unwrap_or_else(default_limits);
+                let Ok(limits) = store.web_search_limits(name) else {
+                    return try_later(unavailable(), None);
+                };
+                let limits = limits.unwrap_or_else(default_limits);
                 let caller_key = if let Some(authority) = &audit.federated {
                     authority.caller_key().map_err(governance)?
                 } else {
@@ -1310,9 +1334,15 @@ impl WebSearchService {
                         agent_id: audit.search.agent_id.clone(),
                     }
                 };
-                self.limiter
-                    .try_acquire(name, &caller_key, limits, self.now_ms())
-                    .map_err(|retry_after_ms| WebSearchRefusal::RateLimited { retry_after_ms })?;
+                if let Err(retry_after_ms) =
+                    self.limiter
+                        .try_acquire(name, &caller_key, limits, self.now_ms())
+                {
+                    return try_later(
+                        WebSearchRefusal::RateLimited { retry_after_ms },
+                        Some(retry_after_ms),
+                    );
+                }
             }
             if let Some(authority) = &mut audit.federated {
                 engine
@@ -1362,12 +1392,11 @@ impl WebSearchService {
                         "web_search_unavailable",
                         "cannot reserve the approved search's monthly allowance",
                     );
-                    return Err(WebSearchRefusal::WebSearchUnavailable {
-                        providers: vec![ProviderSkip {
-                            provider: name.clone(),
-                            reason,
-                        }],
-                    });
+                    return if reason == SkipReason::Unavailable {
+                        try_later(skipped(reason), None)
+                    } else {
+                        Err(skipped(reason))
+                    };
                 }
             };
             if !self.reviewed_dispatch_fits(audit.deadline) {
@@ -1466,12 +1495,12 @@ impl WebSearchService {
                         .entry(connection.connection_id)
                         .and_modify(|old| *old = (*old).max(until))
                         .or_insert(until);
-                    Err(WebSearchRefusal::WebSearchUnavailable {
-                        providers: vec![ProviderSkip {
-                            provider: name.clone(),
-                            reason,
-                        }],
-                    })
+                    if transmission == TransmissionState::NotSent
+                        && matches!(reason, SkipReason::Unavailable | SkipReason::Throttled)
+                    {
+                        return try_later(skipped(reason), Some(cooldown_ms));
+                    }
+                    Err(skipped(reason))
                 }
             }
         })();

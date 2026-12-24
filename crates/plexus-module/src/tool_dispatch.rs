@@ -907,13 +907,19 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     let pending = reply
         .get("error")
         .or_else(|| reply.get("structuredContent"));
-    if let Some(pending) = pending.filter(|error| {
-        tool == Some(manifest::WEB_SEARCH_TOOL) && error["code"] == "spend_approval_pending"
-    }) {
-        let resume_id = pending
-            .pointer("/detail/resume_id")
-            .and_then(Value::as_str)
-            .expect("a pending search reply carries a resume id");
+    // A search that waits for its approval names its id in the detail; one whose
+    // approval is kept for another try names it beside the refusal's code.
+    let resume_id = pending
+        .filter(|_| tool == Some(manifest::WEB_SEARCH_TOOL))
+        .and_then(|error| {
+            if error["code"] == "spend_approval_pending" {
+                error.pointer("/detail/resume_id")
+            } else {
+                error.get("resume_id")
+            }
+        })
+        .and_then(Value::as_str);
+    if let Some(resume_id) = resume_id {
         let answer = tool_response_frame(frame.header.ver, channel, epoch, correlation, &reply)?;
         // Until egress has room, a restart must recover the card as unhanded.
         let permit = writer

@@ -103,6 +103,13 @@ pub enum WebSearchRefusal {
     },
     SpendApprovalPending(Box<cortexkit_role_budget::SpendApprovalPending>),
     SpendCheckUnavailable,
+    /// An approved search wasn't sent for a reason that passes by itself. Its
+    /// resume id still runs it, without asking the person again.
+    ApprovalKept {
+        refusal: Box<WebSearchRefusal>,
+        resume_id: String,
+        retry_after_ms: Option<u64>,
+    },
     InvalidArguments,
     ResumeUnavailable,
     Cancelled,
@@ -158,6 +165,7 @@ impl WebSearchRefusal {
             Self::SpendLimitReached { .. } => cortexkit_role_budget::SPEND_LIMIT_REACHED,
             Self::SpendApprovalPending(_) => cortexkit_role_budget::SPEND_APPROVAL_PENDING,
             Self::SpendCheckUnavailable => "spend_check_unavailable",
+            Self::ApprovalKept { refusal, .. } => refusal.code(),
             Self::InvalidArguments | Self::ResumeUnavailable => "invalid_request",
             // For the daemon's route protocol (subc), tool-provider §4.4 says:
             // “A provider may still send a terminal frame after CANCEL:
@@ -191,6 +199,7 @@ impl WebSearchRefusal {
             Self::SpendLimitReached { .. } => "the spending limit for web search was reached",
             Self::SpendApprovalPending(_) => "The person was asked to approve this search's spending.",
             Self::SpendCheckUnavailable => "the spending check is unavailable; retry with the same resume_id",
+            Self::ApprovalKept { .. } => "The approved search wasn't sent.",
             Self::InvalidArguments => "web_search requires a query and optional search filters, or resume_id alone",
             Self::ResumeUnavailable => "This resume_id can't be used: it is unknown, expired, already used, or not yours. If you still need the results, search again with query.",
             Self::Cancelled => "the spending approval wait was cancelled",
@@ -214,6 +223,42 @@ impl WebSearchRefusal {
     pub fn to_wire(&self) -> Value {
         if let Self::Governance(denial) = self {
             return federated::denial_wire(denial);
+        }
+        if let Self::ApprovalKept {
+            refusal,
+            resume_id,
+            retry_after_ms,
+        } = self
+        {
+            let why = match refusal.as_ref() {
+                Self::RateLimited { .. } => " because the web search rate limit is reached",
+                Self::WebSearchUnavailable { providers }
+                    if matches!(providers.as_slice(), [skip] if skip.reason == SkipReason::Cooldown) =>
+                {
+                    " because its provider is paused after a failed search"
+                }
+                _ => "",
+            };
+            let when = retry_after_ms.map_or_else(
+                || "in a little while".to_owned(),
+                |delay| match delay.div_ceil(1_000).max(1) {
+                    1 => "in 1 second".to_owned(),
+                    seconds => format!("in {seconds} seconds"),
+                },
+            );
+            let mut wire = refusal.to_wire();
+            let error = &mut wire["error"];
+            error["message"] = json!(format!(
+                "The approved search wasn't sent{why}. The approval is kept: call web_search with {} {when} to run it. A new search would ask the person again.",
+                json!({"resume_id": resume_id})
+            ));
+            error["resume_id"] = json!(resume_id);
+            error["retryable"] = json!(true);
+            error["transmission"] = json!("not_sent");
+            if let Some(delay) = retry_after_ms {
+                error["retry_after_ms"] = json!(delay);
+            }
+            return wire;
         }
         let message = match self {
             // Negotiated tool results show the model only the rendered message,
@@ -288,6 +333,7 @@ impl WebSearchRefusal {
                 error["detail"] = json!(providers)
             }
             Self::Governance(_)
+            | Self::ApprovalKept { .. }
             | Self::NotGranted
             | Self::NoProvider { flow: None, .. }
             | Self::PolicyBlocked
