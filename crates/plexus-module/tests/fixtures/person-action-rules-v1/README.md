@@ -12,7 +12,8 @@ because that additional service isn't configured. The test checks
 the generated requester ref and remaining lifetime before replacing them with
 fixed values. The digest, preview, wording, option IDs and effects come from
 the requester. `approve`, `always_exact` and `always_scope` all grant; `deny`
-declines.
+declines. The Approvals stand-in advertises `card-check-setting/v1`, so the
+filing carries `everyday: true`.
 
 To regenerate the sample and its checksum:
 

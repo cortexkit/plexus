@@ -2,6 +2,7 @@
   "args_digest": "sha256:5d992c63479e2ffeb1548e48e1a32f86e3780460bf0444bc401508168fbc3c34",
   "dedup_key": "reserved:broca:withheld-word.json",
   "default": "deny",
+  "everyday": true,
   "expires_in_ms": 60000,
   "facts": [
     {

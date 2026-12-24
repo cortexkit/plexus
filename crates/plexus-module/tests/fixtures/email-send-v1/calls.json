@@ -6,6 +6,7 @@
         "args_digest": "sha256:86a94d5eec32a6d93cafc016c5230592dbf272da986af97b6c5572fdb5fabe62",
         "dedup_key": "req_mail_fixture",
         "default": "deny",
+        "everyday": true,
         "expires_in_ms": 60000,
         "facts": [
           {
@@ -56,6 +57,7 @@
         "args_digest": "sha256:1ad00f0d682528463d63fe8a8f7b84c1a1968c282fdb3163a13dfede8b2c7db2",
         "dedup_key": "req_mail_fixture",
         "default": "deny",
+        "everyday": true,
         "expires_in_ms": 60000,
         "facts": [
           {
@@ -106,6 +108,7 @@
         "args_digest": "sha256:86a94d5eec32a6d93cafc016c5230592dbf272da986af97b6c5572fdb5fabe62",
         "dedup_key": "sha256:e4d820998ee2ef96ccd883af3dbd7b19fcad040a777fe899e990d66956387a34",
         "default": "deny",
+        "everyday": true,
         "expires_in_ms": 60000,
         "facts": [
           {
@@ -492,6 +495,7 @@
             "args_digest": "sha256:86a94d5eec32a6d93cafc016c5230592dbf272da986af97b6c5572fdb5fabe62",
             "dedup_key": "req_mail_fixture",
             "default": "deny",
+            "everyday": true,
             "expires_in_ms": 60000,
             "facts": [
               {

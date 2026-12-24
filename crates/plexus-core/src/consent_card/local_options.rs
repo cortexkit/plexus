@@ -133,6 +133,7 @@ pub(crate) fn local_request_wire_bound(parked: &ParkedApproval<'_>, offer: &Rule
     if offer.service_asked {
         add_service_question(&mut body, parked.service_label);
     }
+    // The fallback member takes more bytes than `"everyday":true`.
     body["require_presence"] = Value::Bool(true);
     serde_json::to_vec(&json!({"method": CONSENT_REQUEST, "params": body}))
         .expect("consent body is serializable JSON")

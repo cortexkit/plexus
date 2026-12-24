@@ -375,6 +375,7 @@ async fn cingulate_module_fixture() {
                 "prompt",
                 "options",
                 "default",
+                "everyday",
                 "urgency",
                 "on_expiry",
                 "material_damage",
@@ -546,9 +547,14 @@ impl Fixture {
 
     async fn build(targeted: bool, plugin: Option<Plugin>) -> Self {
         let daemon = if plugin.as_ref().is_some_and(|p| p.advertised_preview) {
-            Daemon::providing(&["transient-preview/v1", "transient-preview-once/v1"]).await
+            Daemon::providing(&[
+                "transient-preview/v1",
+                "transient-preview-once/v1",
+                "card-check-setting/v1",
+            ])
+            .await
         } else {
-            Daemon::new().await
+            Daemon::providing(&["card-check-setting/v1"]).await
         };
         let database = Scratch::database("consent-held-call");
         let store = Arc::new(
@@ -1243,6 +1249,8 @@ async fn plugin_card_files_a_transient_preview_and_dispatches_its_approval() {
         Err(Denial::ActionRequestCreated { .. })
     ));
     let body = f.ops(CONSENT_REQUEST)[0].clone();
+    assert_eq!(body["everyday"], true);
+    assert!(body.get("require_presence").is_none());
     assert!(body.get("preview").is_none(), "{body}");
     assert_eq!(
         body["transient_preview"],

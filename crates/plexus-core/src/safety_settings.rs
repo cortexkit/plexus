@@ -6,7 +6,6 @@ pub struct SafetyChoices {
     pub skip_repeat_choices: bool,
     pub allow_ask_first_writes: bool,
     pub allow_remote_reads: bool,
-    pub require_card_presence: bool,
 }
 
 /// Shared by the config watcher and every clone of the governance engine.

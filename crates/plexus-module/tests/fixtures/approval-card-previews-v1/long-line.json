@@ -2,6 +2,7 @@
   "args_digest": "sha256:e1da31ccd8ede92d5289ce24bad493a69e14b49a705b3ef4bb0dfcb8a52d1d62",
   "dedup_key": "reserved:broca:long-line.json",
   "default": "deny",
+  "everyday": true,
   "expires_in_ms": 60000,
   "facts": [
     {

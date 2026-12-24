@@ -107,6 +107,10 @@ struct Cards {
 }
 
 impl ElicitationRoute for Cards {
+    fn module_provides(&self, module: &str, capability: &str) -> bool {
+        module == "cingulate" && capability == "card-check-setting/v1"
+    }
+
     fn supports_option_presence(&self) -> bool {
         if let Some(callback) = self.on_option_presence_read.lock().unwrap().take() {
             callback();

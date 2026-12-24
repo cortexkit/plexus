@@ -8,6 +8,8 @@ memory only and records `preview_digest`. The contract is the "Temporary
 previews (next)" sections of Cingulate's `consent-requester-v2.md`, and the
 Cingulate samples it is checked against are under
 `../cingulate-consent-requester/vectors/transient-preview-v1/`.
+The Approvals stand-ins advertise `card-check-setting/v1`, so both filings
+carry `everyday: true` and leave the device check to Approvals.
 
 | File | Card |
 |---|---|

@@ -51,10 +51,6 @@ fn declaration_matches_schema_rules_and_wire_fixture() {
             "/approvals/properties/remote_reads",
             json!(["allow", "ask"]),
         ),
-        (
-            "/approvals/properties/card_check",
-            json!(["tap", "tap_and_id"]),
-        ),
     ] {
         let property = declaration.schema["properties"].pointer(path).unwrap();
         assert_eq!(property["x-ck-bound"], "raise_only", "{path}");
@@ -118,7 +114,7 @@ fn only_ask_first_writes_declares_all_four_safety_levels() {
 #[test]
 fn review_reports_each_safety_setting_as_live() {
     let reply = review(
-        br#"{"confirm":{"repeat_choices":false},"approvals":{"ask_first_writes":"allow","remote_reads":"allow","card_check":"tap_and_id"}}"#,
+        br#"{"confirm":{"repeat_choices":false},"approvals":{"ask_first_writes":"allow","remote_reads":"allow"}}"#,
         None,
     );
     assert!(reply.refusals.is_empty(), "{:?}", reply.refusals);
@@ -126,7 +122,6 @@ fn review_reports_each_safety_setting_as_live() {
         ("/confirm/repeat_choices", json!(false)),
         ("/approvals/ask_first_writes", json!("allow")),
         ("/approvals/remote_reads", json!("allow")),
-        ("/approvals/card_check", json!("tap_and_id")),
     ] {
         let change = reply
             .fields
@@ -141,7 +136,14 @@ fn review_reports_each_safety_setting_as_live() {
 #[test]
 fn settings_docs_cover_declared_schema() {
     let page = include_str!("../../../../docs/module/plexus.md");
-    let coverage = subc_config::settings_coverage(&settings_schema(), page).unwrap();
+    let mut public_schema = settings_schema();
+    let approvals = public_schema
+        .pointer_mut("/properties/approvals/properties")
+        .unwrap()
+        .as_object_mut()
+        .unwrap();
+    approvals.retain(|_, property| property["x-ck-hidden"] != true);
+    let coverage = subc_config::settings_coverage(&public_schema, page).unwrap();
     assert!(coverage.section_found, "missing ## Settings section");
     assert!(
         coverage.missing.is_empty() && coverage.unknown.is_empty() && coverage.duplicate.is_empty(),
@@ -213,7 +215,7 @@ fn review_preserves_old_values_and_reports_source_only_changes() {
         json!({
             "audit_retention_days":30,"catalog_dir":"old",
             "confirm":{"repeat_choices":true},
-            "approvals":{"ask_first_writes":"ask","remote_reads":"ask","card_check":"tap"}
+            "approvals":{"ask_first_writes":"ask","remote_reads":"ask"}
         }),
         [
             ("/audit_retention_days".into(), Layer::Default),
@@ -272,6 +274,38 @@ fn applied_repeat_choice_setting_changes_live_confirmation_and_can_be_reset() {
         assert_eq!(operator_confirmation::should_prompt(&state, true), repeat);
         assert!(operator_confirmation::should_prompt(&state, false));
     }
+}
+
+#[test]
+fn saved_card_check_is_hidden_and_does_not_block_other_settings() {
+    let data_dir = Scratch::directory("previous-saved-settings");
+    let settings = data_dir.join("plexus.jsonc");
+    let saved = br#"{
+        // Only Approvals decides whether everyday cards need a check now.
+        "audit_retention_days": 12,
+        "approvals": {"card_check": "tap_and_id", "remote_reads": "allow"}
+    }"#;
+    std::fs::write(&settings, saved).unwrap();
+    let boot = offline_boot_settings(&settings, "plexus", data_dir.path()).unwrap();
+    assert_eq!(boot.catalog_dir, data_dir.join("catalog"));
+    assert_eq!(boot.audit_window_ms, 12 * AUDIT_MILLIS_PER_DAY);
+    assert!(boot.safety.allow_remote_reads);
+
+    let schema = settings_schema();
+    let retired = &schema["properties"]["approvals"]["properties"]["card_check"];
+    assert_eq!(retired["x-ck-hidden"], true);
+    assert!(retired.get("x-ck-safety").is_none());
+    let reply = review(saved, None);
+    assert!(reply.refusals.is_empty(), "{:?}", reply.refusals);
+    assert!(reply
+        .fields
+        .iter()
+        .any(|field| field.path == "/approvals/remote_reads"
+            && field.new == RecordedValue::new(json!("allow"))));
+    assert!(reply
+        .fields
+        .iter()
+        .all(|field| field.path != "/approvals/card_check"));
 }
 
 #[test]

@@ -1,7 +1,8 @@
 {
-  "args_digest": "sha256:4b6008246e58b6e11cb36265769a8c58830846c28671ba4de5de61e16e3b8a9f",
+  "args_digest": "sha256:6853767ffacbe1ff9626e30b1f1d92541e202a922f57559678af8398a42765f3",
   "dedup_key": "reserved:broca:sample",
   "default": "deny",
+  "everyday": true,
   "expires_in_ms": 60000,
   "facts": [
     {

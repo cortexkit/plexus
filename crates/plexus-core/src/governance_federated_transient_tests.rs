@@ -68,6 +68,7 @@ fn lose_preview(requester: &Requester, index: usize) {
 fn a_paired_plugin_card_files_the_call_arguments_as_a_transient_preview() {
     for declared in [false, true] {
         let (engine, _db, requester) = plugin_setup(true, declared);
+        requester.supports_everyday.store(true, Ordering::SeqCst);
         pending(&engine, req(None));
         let filed = card(&requester, 0);
         assert!(filed.get("preview").is_none(), "{filed}");
@@ -248,14 +249,21 @@ fn a_paired_plugin_approval_counts_only_for_the_digest_of_the_held_preview() {
 #[test]
 fn a_paired_card_whose_preview_was_lost_is_refiled_once() {
     let (engine, db, requester) = plugin_setup(true, true);
+    requester.supports_everyday.store(true, Ordering::SeqCst);
+    requester.supports_presence.store(true, Ordering::SeqCst);
     pending(&engine, req(None));
     lose_preview(&requester, 0);
+    requester.supports_everyday.store(false, Ordering::SeqCst);
     assert_eq!(
         run_briefly(&engine, req(None)).unwrap_err().reason_code(),
         "access_pending"
     );
     assert_eq!(requester.cards.lock().unwrap().len(), 2);
     let (first, second) = (card(&requester, 0), card(&requester, 1));
+    assert_eq!(first["everyday"], true);
+    assert!(first.get("require_presence").is_none());
+    assert_eq!(second["require_presence"], true);
+    assert!(second.get("everyday").is_none());
     assert_eq!(
         first["filed_transient_preview"],
         second["filed_transient_preview"]

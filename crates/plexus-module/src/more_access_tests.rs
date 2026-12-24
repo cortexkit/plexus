@@ -39,6 +39,7 @@ const PLEX: &str = "agent_plex";
 const ALF: &str = "agent_alf";
 const EXECUTE: &str = "cloudflare_execute";
 const SEARCH: &str = "cloudflare_search";
+const EVERYDAY: &str = "card-check-setting/v1";
 
 fn fixtures(folder: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -93,6 +94,7 @@ fn filing_refusal(filing: &Value) -> Option<String> {
         "picks_digest",
         "transient_preview",
         "preview_digest",
+        "everyday",
         "require_presence",
         "applies_to",
     ]
@@ -294,7 +296,7 @@ impl ElicitationRoute for Approvals {
 
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
         let desk = self.0.lock().unwrap();
-        let module = if [CAPABILITY, HOSTED_CAPABILITY].contains(&capability) {
+        let module = if [CAPABILITY, HOSTED_CAPABILITY, EVERYDAY].contains(&capability) {
             "cingulate"
         } else {
             "prefrontal"
@@ -824,6 +826,8 @@ fn the_stand_in_keeps_approvals_recorded_rules() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     let mut rig = Rig::new("more_access_saved_without_the_new_scope");
+    rig.approvals
+        .declare(&[CAPABILITY, NOTICES_CAPABILITY, EVERYDAY]);
     rig.needs("execute", &["zones:read"]);
     assert_eq!(rig.overview_row()["ask_for_access"], true);
 
@@ -846,6 +850,8 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
 
     rig.pass(false, 0).await;
     let card = filed(&rig.approvals);
+    assert!(card["params"].get("everyday").is_none());
+    assert!(card["params"].get("require_presence").is_none());
     assert_eq!(card["params"]["title"], "Cloudflare needs more access");
     assert_eq!(
         card["params"]["dedup_key"],

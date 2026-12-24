@@ -187,6 +187,8 @@ closed.
 
 Approval cards are filed with the module named `cingulate`. If that route
 cannot be opened, plexus logs it and starts without approval cards.
+Set **Verify it's you for approvals** in Approvals to decide whether everyday
+cards need a device check. Saving a standing email rule still requires the check.
 
 With the module running, `ck plexus-admin` is the operator client (from a source
 build, run the program itself as shown here). It connects

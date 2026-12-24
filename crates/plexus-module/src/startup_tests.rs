@@ -1031,7 +1031,8 @@ async fn managed_settings_are_reviewed_while_warming_and_applied_before_readines
         };
         let mut view = ConfigView::new(
             generation,
-            json!({"catalog_dir":catalog_dir,"audit_retention_days": 10 + generation}),
+            json!({"catalog_dir":catalog_dir,"audit_retention_days": 10 + generation,
+                "approvals":{"card_check":"tap_and_id"}}),
             Default::default(),
             vec![],
             ConfigStatus::Pending,

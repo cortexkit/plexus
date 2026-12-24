@@ -16,6 +16,9 @@ Plexus checks its Send-once filings against Cingulate's vendored
 `SHA256SUMS` has SHA-256
 `beca936614abbe66010c44e329e5c92a4a97173af29c52bea46b71e04ef1a55b`.
 The recorded requester digest covers `label` and `text`, not `complete`.
+The Approvals test double also advertises `card-check-setting/v1`, so the
+filings carry `everyday: true`. Only the standing email option carries its
+own `require_presence: true`.
 
 With a known daemon machine id, a local send card has
 `scope: {"operation":"gmail.send","connection_id":"gmail-work","computer":"0123456789abcdef0123456789abcdef"}`.
