@@ -46,8 +46,10 @@ cortexkit-fleet-guard = { workspace = true }
 cingulate-grant = { workspace = true }
 # rustls-tls-no-provider enables reqwest's rustls transport without bundling a root
 # list or selecting ring; cortexkit-tls supplies roots and tls::install_provider
-# selects aws-lc-rs. http2 and system-proxy stay off, as before.
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-no-provider"] }
+# selects aws-lc-rs. http2 stays off. system-proxy stays off, too: cortexkit-tls
+# finds the computer's proxy (see `http_support::client_builder`), and `socks` lets
+# reqwest connect through a SOCKS5 one.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-no-provider", "socks"] }
 email_address = { version = "=0.2.10", default-features = false }
 idna = "=1.1.0"
 # Embedded Public Suffix List (ICANN and private): https://publicsuffix.org/list/

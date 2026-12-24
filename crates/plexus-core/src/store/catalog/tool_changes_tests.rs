@@ -1021,3 +1021,230 @@ fn a_label_dropped_with_the_tools_earlier_form_is_recorded_as_lifted() {
         [json!({"label": "write", "set_by": "desktop"}), Value::Null]
     );
 }
+
+impl Service {
+    fn total_changes(&self) -> u64 {
+        self.store().sql_for_test(|conn| Ok(conn.total_changes()))
+    }
+
+    fn overview_signal(&self) -> u64 {
+        self.store()
+            .subscribe_connections_overview()
+            .borrow()
+            .structure
+    }
+
+    fn last_seen(&self) -> Option<i64> {
+        self.store()
+            .catalog_last_seen_at(OWNER, &self.connection)
+            .unwrap()
+    }
+
+    fn age(&self, to: i64) {
+        self.store().sql_for_test(|conn| {
+            conn.execute("UPDATE catalog_actions SET last_seen_at_ms=?1", [to])
+        });
+    }
+
+    fn reservations(&self, status: &str) -> i64 {
+        self.count(&format!(
+            "SELECT count(*) FROM reservations WHERE status='{status}'"
+        ))
+    }
+}
+
+/// Tools that use every column a server's list can fill.
+fn described_tools() -> Vec<DiscoveredAction> {
+    let mut search = tool(
+        "search",
+        json!({"readOnlyHint": true, "openWorldHint": true}),
+    );
+    search.title = Some("Search".into());
+    search.description = Some("Finds issues.".into());
+    search.output_schema = Some(json!({"type": "object"}));
+    vec![
+        search,
+        write(EDIT),
+        destructive("remove"),
+        tool("unclassified", Value::Null),
+        read("export_key"),
+        read("hidden"),
+    ]
+}
+
+#[test]
+fn listing_a_plugins_same_tools_again_writes_nothing_and_wakes_nobody() {
+    let service = Service::catalog_plugin(json!([
+        {"name": "export_key", "risk": "write", "returns_credentials": true}
+    ]));
+    let mut tools = described_tools();
+    service.lists(&tools);
+    service.choose("hidden", Some(true), None);
+    service.choose(EDIT, None, Some(ToolChoiceLabel::Read));
+    assert_eq!(service.row("export_key").status, "held");
+    // Rows as an earlier run of the program left them.
+    service.age(1);
+    assert_eq!(
+        service.last_seen(),
+        Some(1),
+        "the rows count, not the memory"
+    );
+
+    let mut woken = service.store().subscribe_connections_overview();
+    woken.borrow_and_update();
+    let before = service.total_changes();
+    let listed_from = crate::storage::now_ms();
+    service.lists(&tools);
+    assert_eq!(service.total_changes(), before);
+    assert!(!woken.has_changed().unwrap());
+    assert!(service.last_seen().unwrap() >= listed_from);
+
+    // One tool of the six is described in other words.
+    let generation = "SELECT generation FROM catalog_actions WHERE name='search'";
+    let earlier = service.count(generation);
+    tools[0].description = Some("Finds issues and projects.".into());
+    let signal = service.overview_signal();
+    service.lists(&tools);
+    assert_eq!(service.total_changes(), before + 1);
+    assert_eq!(service.overview_signal(), signal + 1);
+    assert_eq!(service.count(generation), earlier, "calls pin no wording");
+    assert_eq!(
+        service.row("search").description.as_deref(),
+        Some("Finds issues and projects.")
+    );
+    let written = format!(
+        "SELECT count(*) FROM catalog_actions WHERE last_seen_at_ms>={listed_from} AND name='search'"
+    );
+    assert_eq!(service.count(&written), 1);
+    assert_eq!(
+        service.count("SELECT count(*) FROM catalog_actions WHERE last_seen_at_ms=1"),
+        5
+    );
+}
+
+#[test]
+fn a_failed_listing_of_a_plugin_leaves_the_time_of_the_last_one() {
+    let service = Service::catalog_plugin(json!([]));
+    service.lists(&[write(EDIT)]);
+    service.age(1);
+    assert!(service.try_lists(&[]).is_err());
+    let moved = manifest("http://127.0.0.1:81/mcp", json!([])).manifest;
+    assert!(service
+        .reconciler
+        .reconcile(
+            OWNER,
+            &McpConnection::new(&service.connection, &moved.transport.url),
+            &moved,
+            &[write(EDIT)],
+        )
+        .is_err());
+    assert_eq!(service.last_seen(), Some(1), "the list was refused");
+
+    service.store().sql_for_test(|conn| {
+        conn.execute_batch(
+            "CREATE TRIGGER refuse_history BEFORE INSERT ON connection_tool_changes
+             BEGIN SELECT RAISE(ABORT,'test failure'); END;",
+        )
+    });
+    assert!(service.try_lists(&[write(EDIT), read("new")]).is_err());
+    assert_eq!(service.last_seen(), Some(1), "nothing was committed");
+}
+
+/// Neither tool's row changes, but a call was reserved since it was written.
+#[test]
+fn an_unchanged_listing_still_withdraws_reservations_of_tools_nobody_may_use() {
+    let off = Service::catalog_plugin(json!([]));
+    off.lists(&[read("search")]);
+    off.engine.authorize(off.request("search")).unwrap();
+    off.choose("search", Some(true), None);
+
+    let held = Service::added_server();
+    held.lists(&[read("search")]);
+    held.engine.authorize(held.request("search")).unwrap();
+    held.lists(&[reshaped(read("search"))]);
+    assert_eq!(held.row("search").status, "held");
+
+    for (service, tool) in [(off, read("search")), (held, reshaped(read("search")))] {
+        assert_eq!(service.reservations("invalidated"), 1);
+        service
+            .store()
+            .sql_for_test(|conn| conn.execute("UPDATE reservations SET status='reserved'", []));
+        let status = service.row("search").status;
+        let before = service.total_changes();
+        service.lists(std::slice::from_ref(&tool));
+        assert_eq!(service.reservations("invalidated"), 1, "{status}");
+        assert_eq!(service.total_changes(), before + 1, "only the reservation");
+        assert_eq!(service.row("search").status, status);
+
+        // The same for a watch that runs although nobody may use the tool.
+        service.store().sql_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO trigger_subscriptions (subscription_id,principal,connection_id,action,
+                    schema_hash,cadence_s,cursor_kind,status,created_at_ms)
+                 SELECT 'watch',principal,connection_id,name,schema_hash,60,'sync_token','active',1
+                 FROM catalog_actions",
+                [],
+            )
+        });
+        service.lists(&[tool]);
+        let stopped = service.count(
+            "SELECT count(*) FROM trigger_subscriptions
+             WHERE status='suspended' AND suspended_reason IN ('disabled','quarantined')",
+        );
+        assert_eq!(stopped, 1, "{status}");
+    }
+}
+
+/// A local program that isn't the one the person reviewed is reported again at
+/// every listing until the person decides.
+#[test]
+fn a_changed_local_server_is_marked_once() {
+    let service = Service::catalog_plugin(json!([]));
+    let input = read(EDIT);
+    let observations = [crate::storage::ServerObservation {
+        action: crate::storage::CatalogActionInput {
+            connection_id: service.connection.clone(),
+            principal: OWNER.into(),
+            name: input.name,
+            title: None,
+            schema_hash: crate::jcs_sha256(&input.input_schema).unwrap(),
+            schema: input.input_schema,
+            risk: "read".into(),
+            severity: "S2".into(),
+            ask_first: false,
+            status: "active".into(),
+            quarantine_reason: None,
+            reconciliation: None,
+        },
+        description: None,
+        output_schema: None,
+        annotations: Value::Null,
+        annotations_hash: "sha256:none".into(),
+        label: "read",
+        label_source: "server",
+        tags: Vec::new(),
+        read_ask_first: false,
+        policy_hold: Some(crate::storage::CHANGED_TOOL_HOLD),
+    }];
+    let list = || {
+        service
+            .store()
+            .reconcile_server_tools(OWNER, &service.connection, ADDRESS, &observations, true)
+            .unwrap()
+    };
+    list();
+    let state = || {
+        service.store().sql_for_test(|conn| {
+            conn.query_row("SELECT status, health_state FROM connections", [], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+        })
+    };
+    let marked = state();
+    assert_eq!(marked.0, "degraded");
+    assert!(marked.1.contains("server_changed"), "{}", marked.1);
+    let before = service.total_changes();
+    list();
+    assert_eq!(service.total_changes(), before);
+    assert_eq!(state(), marked);
+}

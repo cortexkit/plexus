@@ -302,6 +302,52 @@ fn sse_matching_answer_finishes_without_waiting_for_stream_eof() {
     );
 }
 
+/// The server asks something in the middle of a call, and the connection for our
+/// answer can't be opened. The call itself has arrived, so it must not be reported as
+/// not sent, or a write would be repeated.
+#[test]
+fn a_missing_connection_for_an_answer_leaves_the_call_unknown() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let server = crate::bounded::Task::spawn(move || {
+        use std::io::Write;
+        loop {
+            let (mut socket, _) = listener.accept().unwrap();
+            let wire = crate::test_http::read_mock_request(&mut socket, "MCP").unwrap();
+            if wire.contains("tools/call") {
+                drop(listener);
+                let event = "data: {\"jsonrpc\":\"2.0\",\"id\":\"q\",\"method\":\"ping\"}\n\n";
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+                socket
+                    .write_all(format!("{head}{event}").as_bytes())
+                    .unwrap();
+                return;
+            }
+            let reply = if wire.contains("server/discover") {
+                response(400, "", "")
+            } else if wire.contains("notifications/initialized") {
+                notification_response()
+            } else {
+                let rpc: Value =
+                    serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(rpc["method"], "initialize");
+                response(200, &json!({"id":rpc["id"],"result":{}}).to_string(), "")
+            };
+            socket.write_all(reply.as_bytes()).unwrap();
+        }
+    });
+    let result = McpRemoteTransport::new(config(endpoint)).dispatch(
+        request("answer-leg", "write_tool"),
+        &ResolvedCredential::anonymous(),
+    );
+    server.join().unwrap();
+    assert_eq!(
+        result.transmission,
+        TransmissionState::OutcomeUnknown,
+        "{result:?}"
+    );
+}
+
 #[test]
 fn initialize_timeout_is_not_sent_with_zero_tool_calls() {
     let calls = Arc::new(AtomicU64::new(0));

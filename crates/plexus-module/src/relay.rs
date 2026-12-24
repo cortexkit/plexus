@@ -4,8 +4,10 @@ use crate::{
     role_lease::RoleLease,
     ModuleState,
 };
+use cortexkit_tls::proxy::{ConnectOptions, ProxyStream};
 use futures_util::{SinkExt, StreamExt};
 use plexus_core::{
+    connect_problem::ConnectProblem,
     storage::relay::{
         canonical_app_id, changes_app_repositories, AppRelayMetadata, CommitOutcome, CoverageReset,
         Event, Hello, Stub, GITHUB_APPS_SOURCE,
@@ -15,17 +17,17 @@ use plexus_core::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::TcpStream,
     sync::mpsc,
 };
 use tokio_tungstenite::{
-    connect_async_tls_with_config,
+    client_async_tls_with_config,
     tungstenite::{
         self,
         client::IntoClientRequest,
@@ -57,6 +59,9 @@ const CLEAN_RECONNECT_WINDOW: Duration = Duration::from_secs(300);
 const PING_PERIOD: Duration = Duration::from_secs(30);
 const RECEIVE_DEADLINE: Duration = Duration::from_secs(60);
 const CONNECT_BOUND: Duration = Duration::from_secs(30);
+/// How much of `CONNECT_BOUND` opening the stream may take. It ends sooner, so
+/// that a proxy that accepts and never answers is still named as the cause.
+const OPEN_BOUND: Duration = Duration::from_secs(25);
 // Two minutes before the poll START leaves room for the relay's 60-second
 // receive watchdog plus a 30-second vendor request and 30-second vault read.
 // Pings are not deliveries, and the hosted service promises no delivery SLA:
@@ -143,6 +148,9 @@ struct SourceSnapshot {
     connected_since: Option<Instant>,
     stream_id: Option<String>,
     disconnected_at: Option<Instant>,
+    /// Why the last connection couldn't be opened, if the person can do something
+    /// about it.
+    problem: Option<ConnectProblem>,
 }
 
 impl Default for SourceSnapshot {
@@ -154,6 +162,7 @@ impl Default for SourceSnapshot {
             connected_since: None,
             stream_id: None,
             disconnected_at: None,
+            problem: None,
         }
     }
 }
@@ -344,6 +353,7 @@ impl Status {
             current.state = state;
             if state != State::Reconnecting {
                 current.superseded = false;
+                current.problem = None;
             }
             Self::observe(&mut status, now);
             changed
@@ -375,6 +385,22 @@ impl Status {
         self.1.notify_one();
         if changed {
             log_transition(source, State::Reconnecting, None);
+        }
+    }
+    /// What the latest attempt to open a connection says about the way there.
+    fn source_problem(&self, source: Source, problem: Option<ConnectProblem>) {
+        let changed = {
+            let mut status = self.0.lock().unwrap();
+            let before = &mut status.source_mut(source).problem;
+            std::mem::replace(before, problem) != problem
+        };
+        if let Some(problem) = problem.filter(|_| changed) {
+            tracing::warn!(
+                target: "relay",
+                source = source.name(),
+                cause = problem.code(),
+                "the relay can't be reached through this computer's network"
+            );
         }
     }
     fn event(&self, source: Source, received: String) {
@@ -446,6 +472,7 @@ impl Status {
         current.stream_id = Some(stream);
         current.disconnected_at = None;
         current.superseded = false;
+        current.problem = None;
         Self::observe(&mut status, now);
         drop(status);
         self.1.notify_one();
@@ -584,20 +611,39 @@ impl Status {
     fn state(&self, source: Source) -> State {
         self.0.lock().unwrap().source(source).state
     }
-    fn message(s: &Snapshot, source: Source) -> Option<&'static str> {
+    fn message(s: &Snapshot, source: Source) -> Option<Cow<'static, str>> {
         let status = s.source(source);
         if status.superseded {
-            Some(SUPERSEDED_MESSAGE)
+            Some(SUPERSEDED_MESSAGE.into())
         } else if status.state == State::Connected
             && s.last_clock_reset == "relay_missed_events"
             && s.healthy_since.is_none()
         {
-            Some("The GitHub relay is connected but not delivering events; normal polling is active.")
+            Some("The GitHub relay is connected but not delivering events; normal polling is active.".into())
         } else {
-            status.state.message()
+            let message = status.state.message()?;
+            Some(match status.problem {
+                Some(problem) => format!("{message} {}", problem.text()).into(),
+                None => message.into(),
+            })
         }
     }
-    pub(crate) fn degraded_message(&self) -> Option<&'static str> {
+    /// What the person should know while GitHub's notices can't come in because of
+    /// this computer's network. It doesn't make the module degraded, as no
+    /// reconnecting does: a degraded computer loses the GitHub watching role.
+    pub(crate) fn unreachable_note(&self) -> Option<String> {
+        let snapshot = self.0.lock().unwrap();
+        let problem = snapshot
+            .sources()
+            .into_iter()
+            .filter(|source| source.state == State::Reconnecting)
+            .find_map(|source| source.problem)?;
+        Some(format!(
+            "notices from GitHub can't come in through CortexKit's server: {}",
+            problem.cause()
+        ))
+    }
+    pub(crate) fn degraded_message(&self) -> Option<Cow<'static, str>> {
         let mut snapshot = self.0.lock().unwrap();
         Self::observe(&mut snapshot, Instant::now());
         [Source::Github, Source::Apps]
@@ -806,13 +852,15 @@ fn read_frame(source: Source, text: &str) -> serde_json::Result<WireFrame<Delive
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Failure {
     Reconnecting,
+    /// Reconnecting as well, and the person can do something about the cause.
+    Unreachable(ConnectProblem),
     Rejected(RejectionCause),
     SourceNotServed,
     Superseded,
     NotHome,
 }
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type Socket = WebSocketStream<MaybeTlsStream<ProxyStream>>;
 
 fn credential_failure_state(error: &plexus_core::CredentialError) -> State {
     if matches!(
@@ -867,25 +915,38 @@ async fn dial(url: &str, credential: &[u8], watcher: &Arc<RoleLease>) -> Result<
         .expect("install_provider installed the default crypto provider");
     // client_config starts with no ALPN, matching tokio-tungstenite's previous
     // default rustls config: the WebSocket upgrade is HTTP/1.1 without ALPN.
-    let tls = cortexkit_tls::client_config(provider)
+    let tls = cortexkit_tls::client_config(provider.clone())
         .expect("the aws-lc-rs provider supports the default TLS protocol versions");
     let connector = Connector::Rustls(Arc::new(tls));
     // Do not format transport errors: peer replies may echo the Authorization header.
-    let connect = connect_async_tls_with_config(
-        request,
-        Some(
-            tungstenite::protocol::WebSocketConfig::default()
-                .max_message_size(Some(1_048_576))
-                .max_frame_size(Some(1_048_576)),
-        ),
-        false,
-        Some(connector),
-    );
+    let config = tungstenite::protocol::WebSocketConfig::default()
+        .max_message_size(Some(1_048_576))
+        .max_frame_size(Some(1_048_576));
+    let uri = request.uri();
+    let scheme = uri.scheme_str().ok_or(Failure::Reconnecting)?.to_owned();
+    let host = uri.host().ok_or(Failure::Reconnecting)?.to_owned();
+    let port = uri
+        .port_u16()
+        .unwrap_or(if scheme == "ws" { 80 } else { 443 });
     let started = tokio::time::Instant::now();
     let leg = watcher.begin_act().map_err(|()| Failure::NotHome)?;
     let connect_timeout = leg.as_ref().map_or(CONNECT_BOUND, |(_, remaining)| {
         CONNECT_BOUND.min(remaining.saturating_sub(started.elapsed()))
     });
+    let open_until = (started + connect_timeout.min(OPEN_BOUND)).into_std();
+    // Asking the computer's settings and its proxy is part of connecting: it needs
+    // the lease and ends with it, too.
+    let connect = async {
+        let stream = ConnectOptions::new()
+            .deadline(open_until)
+            .proxy_tls(provider)
+            .connect(&scheme, &host, port)
+            .await
+            .map_err(|error| unreachable(&error))?;
+        client_async_tls_with_config(request, stream, Some(config), Some(connector))
+            .await
+            .map_err(connection_failure)
+    };
     tokio::time::timeout(connect_timeout, connect)
         .await
         .map_err(|_| Failure::Reconnecting)?
@@ -898,7 +959,6 @@ async fn dial(url: &str, credential: &[u8], watcher: &Arc<RoleLease>) -> Result<
             }
             socket
         })
-        .map_err(connection_failure)
 }
 
 /// The public id inside a relay credential,
@@ -924,6 +984,12 @@ fn credential_id(credential: &[u8]) -> Option<&str> {
     is_ulid.then_some(id)
 }
 
+/// The cause of a failed connection as one of our fixed names; the error's own text
+/// goes nowhere.
+fn unreachable(error: &(dyn std::error::Error + 'static)) -> Failure {
+    ConnectProblem::of(error).map_or(Failure::Reconnecting, Failure::Unreachable)
+}
+
 fn connection_failure(error: tungstenite::Error) -> Failure {
     match error {
         tungstenite::Error::Http(response) if response.status() == StatusCode::UNAUTHORIZED => {
@@ -935,6 +1001,9 @@ fn connection_failure(error: tungstenite::Error) -> Failure {
         {
             Failure::SourceNotServed
         }
+        // A refused certificate. The library's own error skips the one inside when
+        // it's asked for its sources.
+        tungstenite::Error::Io(error) => unreachable(&error),
         _ => Failure::Reconnecting,
     }
 }
@@ -1471,8 +1540,15 @@ async fn run_connections(
                 status.transition(source, State::NotHome, None);
                 delay = NOT_HOME_RECHECK;
             }
-            Failure::Reconnecting => {
+            Failure::Reconnecting | Failure::Unreachable(_) => {
                 status.transition(source, State::Reconnecting, None);
+                status.source_problem(
+                    source,
+                    match failure {
+                        Failure::Unreachable(problem) => Some(problem),
+                        _ => None,
+                    },
+                );
                 failures = failures.saturating_add(1);
                 delay = backoff(failures);
             }
@@ -1501,3 +1577,7 @@ mod tests;
 #[cfg(test)]
 #[path = "relay_tls_tests.rs"]
 mod tls_tests;
+
+#[cfg(test)]
+#[path = "relay_proxy_tests.rs"]
+mod proxy_tests;

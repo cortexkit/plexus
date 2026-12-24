@@ -5,9 +5,12 @@
 //! computer take the GitHub watching role, so one repository with a problem
 //! would end the watching of all the others.
 
-use plexus_core::storage::{
-    github_app::{AppSignIn, KeyShare},
-    PlexusStore,
+use plexus_core::{
+    connect_problem::ConnectProblem,
+    storage::{
+        github_app::{AppSignIn, KeyShare},
+        PlexusStore,
+    },
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -48,6 +51,18 @@ pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
         store
             .repositories_without_number()
             .map(|repositories| json!(repositories))
+            .map_err(|error| error.to_string()),
+    );
+    put(
+        "connectionProblems",
+        store
+            .connection_problems()
+            .map(|problems| {
+                problems
+                    .iter()
+                    .map(|(name, problem)| json!({"name": name, "code": problem.code()}))
+                    .collect()
+            })
             .map_err(|error| error.to_string()),
     );
     put(
@@ -168,6 +183,7 @@ pub(crate) fn notes(metrics: &Value) -> Vec<String> {
     }
     notes.extend(failing_watches(&metrics["failingWatches"]));
     notes.extend(held_tools(&metrics["heldTools"]));
+    notes.extend(connection_problems(&metrics["connectionProblems"]));
     let bots = metrics["agentPolicy"]["notes"].as_array();
     notes.extend(
         bots.into_iter()
@@ -209,6 +225,23 @@ fn failing_watches(watches: &Value) -> Vec<String> {
                  about them; it is tried again every hour, and if it stays like this, the GitHub \
                  key may lack a permission"
             ))
+        })
+        .collect()
+}
+
+/// One sentence per cause, naming the services that can't be reached for it.
+fn connection_problems(problems: &Value) -> Vec<String> {
+    let mut by_cause = BTreeMap::<ConnectProblem, Vec<&Value>>::new();
+    for problem in problems.as_array().into_iter().flatten() {
+        if let Some(cause) = problem["code"].as_str().and_then(ConnectProblem::from_code) {
+            by_cause.entry(cause).or_default().push(&problem["name"]);
+        }
+    }
+    by_cause
+        .into_iter()
+        .filter_map(|(cause, services)| {
+            let names = names(&json!(services))?;
+            Some(format!("{names} can't be reached: {}", cause.cause()))
         })
         .collect()
 }
@@ -378,6 +411,23 @@ mod tests {
             ["reading pull requests of a/1, a/2 at GitHub keeps failing, so there are no notices \
               about them; it is tried again every hour, and if it stays like this, the GitHub key \
               may lack a permission"]
+        );
+    }
+
+    #[test]
+    fn services_that_cannot_be_reached_are_named_by_cause() {
+        let service = |name: &str, code: &str| json!({"name":name,"code":code});
+        assert_eq!(
+            notes(&json!({"connectionProblems":[
+                service("Notion", "proxy_refused"),
+                service("Linear", "certificate_untrusted"),
+                service("Sentry", "proxy_refused"),
+                service("Other", "from_a_newer_version"),
+            ]})),
+            [
+                "Notion, Sentry can't be reached: this computer's proxy refused the connection",
+                "Linear can't be reached: the connection's certificate isn't trusted",
+            ]
         );
     }
 

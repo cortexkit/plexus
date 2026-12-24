@@ -32,6 +32,7 @@ pub(crate) mod bounded;
 // The integration test binaries include the same file through their own path.
 pub mod catalog;
 pub mod code_search;
+pub mod connect_problem;
 pub mod consent_card;
 pub mod credentials;
 pub mod decision_plane;
@@ -73,6 +74,8 @@ pub mod mcp_route;
 mod own_requests;
 pub mod permissions;
 pub mod poller;
+#[cfg(test)]
+mod proxy_tests;
 pub mod recipients;
 pub mod reconciliation;
 pub mod repository_ownership;

@@ -8,7 +8,9 @@ use std::time::Duration;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use tokio::io::AsyncReadExt;
 
-use super::{classify_reqwest_error, client_builder, reqwest_error_cause, HttpAttemptFailure};
+use super::{
+    classify_reqwest_error, client_builder, reqwest_error_cause, ConnectProblem, HttpAttemptFailure,
+};
 
 const CA_PEM: &[u8] = include_bytes!("../tests/fixtures/computer-tls/ca.pem");
 const LOCALHOST_CERT: &[u8] = include_bytes!("../tests/fixtures/computer-tls/localhost-cert.der");
@@ -193,7 +195,10 @@ fn vendor_https_accepts_computer_root_and_refuses_unknown_and_wrong_name() {
     let unknown_cause = reqwest_error_cause(unknown_err);
     assert_eq!(
         (unknown_class, unknown_is_connect),
-        (HttpAttemptFailure::Connect, true),
+        (
+            HttpAttemptFailure::NoConnection(ConnectProblem::CertificateUntrusted),
+            true
+        ),
         "unknown issuer classification: {unknown_cause}"
     );
     assert!(
@@ -238,7 +243,7 @@ fn vendor_https_accepts_computer_root_and_refuses_unknown_and_wrong_name() {
     let wrong_cause = reqwest_error_cause(wrong_err);
     assert_eq!(
         wrong_class,
-        HttpAttemptFailure::Connect,
+        HttpAttemptFailure::NoConnection(ConnectProblem::CertificateWrongHost),
         "wrong name classification: {wrong_cause}"
     );
     assert!(

@@ -317,6 +317,17 @@ impl HealthState {
         }
     }
 
+    /// A computer that hasn't joined others yet has no hub, so nothing is missing.
+    /// An outage starts to count once there is a hub that can't be reached.
+    pub(crate) fn note_github_hub_not_set_up(&self) {
+        let mut consumer = self
+            .github_hub_consumer
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        consumer.connected = false;
+        consumer.down_since = None;
+    }
+
     pub(crate) fn note_github_hub_delivery(&self) {
         self.github_hub_consumer
             .lock()
@@ -894,7 +905,7 @@ impl HealthState {
             ));
         }
         if let Some(message) = self.relay.degraded_message() {
-            failures.push(message.into());
+            failures.push(message.into_owned());
         }
         let hub = *self
             .github_hub_consumer
@@ -915,6 +926,7 @@ impl HealthState {
             HealthStatus::Degraded
         };
         failures.extend(key_note);
+        failures.extend(self.relay.unreachable_note());
         let detail = (!failures.is_empty()).then(|| failures.join("; "));
         // Null only when no pass has polled anything. A pass whose polls all
         // fail fast finishes in under a millisecond and legitimately measures

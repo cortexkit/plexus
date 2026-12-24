@@ -111,6 +111,8 @@ Rejected credentials and an unserved source degrade health with the same
 operator sentence shown by status. Poll-only `no_credential` is healthy. A
 superseded socket also degrades health while reconnecting, as required by the
 wire contract; ordinary transient network reconnects do not.
+If the relay can't be reached because of the computer's proxy or a certificate,
+status and a note in health name that cause, still without degrading health.
 
 Health's `githubPolling` metrics retain the mode and `last_clock_reset` reason
 and add `delivering`, `last_delivery_age_ms` (null before the first delivery),

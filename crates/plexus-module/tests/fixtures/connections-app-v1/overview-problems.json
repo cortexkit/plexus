@@ -1,0 +1,133 @@
+{
+  "bots": [
+    {
+      "agent_id": "agent-bot-off",
+      "app": "bot-off",
+      "credential": "github_app:bot-off",
+      "enabled": false,
+      "proved_at_ms": null,
+      "repositories": []
+    },
+    {
+      "agent_id": "agent-bot-on",
+      "app": "bot-on",
+      "credential": "github_app:bot-on",
+      "enabled": true,
+      "proved_at_ms": 1767484800000,
+      "repositories": [
+        "example/alpha",
+        "example/zeta"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "account": "work",
+      "app_key": "brave_rest",
+      "connection_id": "brave",
+      "credential": "apikey:brave:work",
+      "name": "brave_rest",
+      "owner": "direct",
+      "state": "active"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "disabled-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "disabled"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "needs-key",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "auth_required"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "old-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "revoked"
+    },
+    {
+      "app_key": "example",
+      "connection_id": "pending-connection",
+      "credential": null,
+      "name": "example",
+      "owner": "direct",
+      "state": "pending"
+    },
+    {
+      "app_key": "ck__linear",
+      "connection_id": "plugin-ck__linear",
+      "credential": null,
+      "enabled_for": 0,
+      "name": "Linear",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-linear",
+      "problem": {
+        "code": "proxy_unreachable",
+        "text": "The proxy that this computer is set to use doesn't answer. Check its address in the network settings, or ask whoever runs your network."
+      },
+      "state": "degraded"
+    },
+    {
+      "app_key": "ck__mcp",
+      "connection_id": "plugin-ck__mcp",
+      "credential": null,
+      "enabled_for": 0,
+      "name": "Demo MCP",
+      "owner": "direct",
+      "plugin": "@cortexkit/plugin-mcp",
+      "problem": {
+        "code": "certificate_untrusted",
+        "text": "The certificate of this connection isn't trusted. If your network or an antivirus program inspects connections, its certificate has to be on this computer's list."
+      },
+      "state": "degraded",
+      "url": "https://Mcp.example.com/team-a/"
+    },
+    {
+      "app_key": "exa_rest",
+      "connection_id": "exa",
+      "credential": null,
+      "name": "exa_rest",
+      "owner": "reserved:prefrontal",
+      "state": "degraded"
+    }
+  ],
+  "digest": "sha256:729e36de77c124f73f6b7f4700664798d8a4514c491bf61c7ca9ef55b685e18b",
+  "search": [
+    {
+      "connected": true,
+      "connection_id": "exa",
+      "credential": "apikey:exa",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": null,
+      "provider": "exa",
+      "used_this_month": 1
+    },
+    {
+      "connected": true,
+      "connection_id": "brave",
+      "credential": "apikey:brave:work",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": 100,
+      "provider": "brave",
+      "used_this_month": 1
+    },
+    {
+      "connected": false,
+      "connection_id": null,
+      "credential": "apikey:kagi",
+      "month_starts_again_ms": 1769904000000,
+      "monthly_limit": 10,
+      "provider": "kagi",
+      "used_this_month": 0
+    }
+  ]
+}

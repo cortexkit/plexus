@@ -45,6 +45,7 @@ use std::sync::{Arc, RwLock};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::connect_problem::ConnectProblem;
 use crate::credentials::{ConnectionCredentialBinding, CredentialSource};
 use crate::governance::{AuthorizationRequest, Denial, GovernanceEngine, TransportOutcome};
 use crate::scope::{resolve_call_agent, CallScope};
@@ -131,6 +132,12 @@ pub enum WebSearchRefusal {
     WebSearchUnavailable {
         providers: Vec<ProviderSkip>,
     },
+    /// Like [`Self::WebSearchUnavailable`], and a provider couldn't be reached
+    /// because of the computer's proxy or the certificate.
+    NoConnection {
+        problem: ConnectProblem,
+        providers: Vec<ProviderSkip>,
+    },
     /// Routing chose none of the connected providers, so nobody was asked.
     NoRoute {
         /// The providers offered to routing, by title.
@@ -177,7 +184,9 @@ impl WebSearchRefusal {
             Self::RequestRejected { .. } => "web_search_request_rejected",
             Self::BackendQuarantined { .. } => "backend_quarantined",
             Self::BackendAmbiguous => "backend_ambiguous",
-            Self::WebSearchUnavailable { .. } | Self::NoRoute { .. } => "web_search_unavailable",
+            Self::WebSearchUnavailable { .. }
+            | Self::NoConnection { .. }
+            | Self::NoRoute { .. } => "web_search_unavailable",
             Self::InvalidQuery { .. } => "invalid_query",
             Self::CodeLookup { .. } => "web_search_code_lookup",
             Self::PerCallApprovalUnsupported => "policy_ask_first",
@@ -207,6 +216,7 @@ impl WebSearchRefusal {
             Self::Cancelled => "the spending approval wait was cancelled",
             Self::RequestRejected { .. } => "the web search provider rejected the request",
             Self::WebSearchUnavailable { .. } => crate::transport::OPERATOR_DIAGNOSTIC_MESSAGE,
+            Self::NoConnection { problem, .. } => problem.text(),
             Self::NoRoute { .. } => "AI Model Routing can't choose a connected provider for web search.",
             Self::BackendQuarantined { .. } => {
                 "the web search backend action is quarantined pending operator review"
@@ -233,13 +243,21 @@ impl WebSearchRefusal {
         } = self
         {
             let why = match refusal.as_ref() {
-                Self::RateLimited { .. } => " because the web search rate limit is reached",
+                Self::RateLimited { .. } => {
+                    " because the web search rate limit is reached".to_owned()
+                }
+                Self::NoConnection { problem, .. } => {
+                    format!(
+                        " because its provider can't be reached: {}",
+                        problem.cause()
+                    )
+                }
                 Self::WebSearchUnavailable { providers }
                     if providers.len() == 1 && providers[0].reason == SkipReason::Cooldown =>
                 {
-                    " because its provider is paused after a failed search"
+                    " because its provider is paused after a failed search".to_owned()
                 }
-                _ => "",
+                _ => String::new(),
             };
             let when = retry_after_ms.map_or_else(
                 || "in a little while".to_owned(),
@@ -331,9 +349,9 @@ impl WebSearchRefusal {
             }
             Self::Cancelled => error["transmission"] = json!("not_sent"),
             Self::InvalidQuery { field } => error["field"] = json!(field),
-            Self::WebSearchUnavailable { providers } | Self::NoRoute { providers, .. } => {
-                error["detail"] = json!(providers)
-            }
+            Self::WebSearchUnavailable { providers }
+            | Self::NoConnection { providers, .. }
+            | Self::NoRoute { providers, .. } => error["detail"] = json!(providers),
             Self::Governance(_)
             | Self::ApprovalKept { .. }
             | Self::NotGranted
@@ -419,6 +437,9 @@ pub struct WebSearchService {
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     chain_backends: std::collections::BTreeMap<&'static str, Arc<dyn WebSearchBackend>>,
     chain_cooldowns: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+    /// Why a provider, by name, couldn't be reached at its last search, and until
+    /// when that counts: as long as the cooldown that the failure began.
+    chain_problems: std::sync::Mutex<std::collections::HashMap<String, (ConnectProblem, i64)>>,
     /// The route to the routing provider that chooses each search's provider.
     /// Without one, a search that needs a vendor is refused as retryable.
     router: Option<Arc<dyn routing::RoutingPeer>>,
@@ -466,6 +487,7 @@ impl WebSearchService {
         Self {
             chain_backends: [(backend.name(), backend.clone())].into(),
             chain_cooldowns: Default::default(),
+            chain_problems: Default::default(),
             router: None,
             budget_peer: None,
             vault_charge_metadata: Default::default(),
@@ -937,7 +959,9 @@ impl WebSearchService {
             SearchDenial::ConsentUnavailable { action } => {
                 WebSearchRefusal::ConsentUnavailable { action }
             }
-            SearchDenial::ConnectionUnusable | SearchDenial::Unavailable => self.unavailable(),
+            SearchDenial::ConnectionUnusable
+            | SearchDenial::NoConnection(_)
+            | SearchDenial::Unavailable => self.unavailable(),
         }
     }
 

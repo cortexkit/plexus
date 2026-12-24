@@ -638,6 +638,10 @@ fn refusal_from(denial: SearchDenial) -> CodeSearchRefusal {
         SearchDenial::ConsentUnavailable { .. } => {
             CodeSearchRefusal::new(RefusalCode::ConsentUnavailable)
         }
+        SearchDenial::NoConnection(problem) => CodeSearchRefusal {
+            message: Some(problem.text().to_string()),
+            ..unavailable()
+        },
         SearchDenial::ConnectionUnusable | SearchDenial::Unavailable => unavailable(),
     }
 }

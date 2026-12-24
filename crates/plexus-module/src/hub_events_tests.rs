@@ -6,7 +6,9 @@ use crate::{
     },
     events_get_tests::{basal_flow_scope, execute_tool_call, seed_agent_binding},
     health::HealthState,
-    hub_events::{commit, consume, publish_event, publish_pending, subscribe},
+    hub_events::{
+        commit, connect_failed, consume, note_round_end, publish_event, publish_pending, subscribe,
+    },
     Principal,
 };
 use async_nats::jetstream::{self, consumer::push, stream};
@@ -53,6 +55,37 @@ async fn get(store: &Arc<PlexusStore>, agent: &str, key: &str, version: u8) -> V
         json!({"event_key":key,"event_name":KIND,"version":version}),
     )
     .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_without_a_hub_stays_healthy_until_a_hub_is_out_of_reach() {
+    use cortexkit_bus_client::{Error, HubUnavailableReason};
+    use subc_protocol::session::{HealthStatus, ModuleControlResponse};
+
+    let health = HealthState::new();
+    let outage_logged = std::sync::atomic::AtomicBool::new(false);
+    let refused = |reason| {
+        note_round_end(
+            &health,
+            &outage_logged,
+            connect_failed(Error::HubUnavailable(reason)),
+        );
+        let ModuleControlResponse::HealthCheck { status, .. } = health.report() else {
+            panic!("expected a health report");
+        };
+        status
+    };
+    health.note_github_hub_consumer(false);
+    for _ in 0..3 {
+        assert_eq!(refused(HubUnavailableReason::NotSetUp), HealthStatus::Ok);
+        tokio::time::advance(Duration::from_secs(61)).await;
+    }
+    assert_eq!(refused(HubUnavailableReason::Unreachable), HealthStatus::Ok);
+    tokio::time::advance(Duration::from_secs(61)).await;
+    assert_eq!(
+        refused(HubUnavailableReason::Unreachable),
+        HealthStatus::Degraded
+    );
 }
 
 fn consumer_metric(health: &HealthState) -> Value {

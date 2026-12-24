@@ -23,6 +23,8 @@ pub(super) struct SqliteStore {
     /// computer looks at by itself.
     pub(super) contested_app_repositories: Mutex<Vec<String>>,
     pub(super) github_app_sign_in: Mutex<Option<super::github_app::AppSignIn>>,
+    /// See [`super::catalog_store::CompleteListing`].
+    pub(super) catalog_listings: super::catalog_store::CompleteListings,
 }
 
 pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore, StoreError> {
@@ -38,6 +40,7 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
         granted_scopes: Default::default(),
         contested_app_repositories: Default::default(),
         github_app_sign_in: Default::default(),
+        catalog_listings: Default::default(),
     })
 }
 

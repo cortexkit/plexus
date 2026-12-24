@@ -10,7 +10,9 @@ use std::{
 };
 
 use async_nats::{jetstream, HeaderMap};
-use cortexkit_bus_client::{BusClientOptions, HubClient};
+use cortexkit_bus_client::{
+    BusClientOptions, Error as BusClientError, HubClient, HubUnavailableReason,
+};
 use cortexkit_bus_naming::federation::{
     hub_plexus_events_stream, module_deliver_prefix, BoxId, HUB_PLEXUS_EVENTS_STREAM,
     HUB_PLEXUS_EVENTS_SUBJECT,
@@ -44,6 +46,8 @@ const MODULE: &str = "plexus";
 const REFUSED_LOG_PERIOD: Duration = Duration::from_secs(600);
 /// The store refused one event. Every other code from `commit` ends the round.
 const COMMIT_EVENT: &str = "commit_event";
+/// This computer has no hub, for example because it hasn't joined others yet.
+const NO_HUB: &str = "no_hub";
 
 /// Name the failed step and log the bus client's own reason. The reason
 /// strings carry subjects and server replies, never credentials.
@@ -51,6 +55,13 @@ fn because<E: std::fmt::Display>(code: &'static str) -> impl FnOnce(E) -> &'stat
     move |error| {
         tracing::info!(target: "bus", code, %error, "GitHub hub events step failed");
         code
+    }
+}
+
+pub(super) fn connect_failed(error: BusClientError) -> &'static str {
+    match error {
+        BusClientError::HubUnavailable(HubUnavailableReason::NotSetUp) => NO_HUB,
+        error => because("open_hub")(error),
     }
 }
 
@@ -383,20 +394,28 @@ async fn run(path: &std::path::Path, state: &ModuleState) {
             opts.startup_grace = Duration::ZERO;
             HubClient::connect(Arc::new(subc), opts)
                 .await
-                .map_err(because("open_hub"))
+                .map_err(connect_failed)
         }
         .await;
         let code = match connection {
             Ok(hub) => run_connection(&hub, state, &mut failures, &outage_logged).await,
             Err(code) => code,
         };
-        if code != "hub_connection_replaced" {
-            warn_outage(&outage_logged, code);
-        }
-        health.note_github_hub_consumer(false);
+        note_round_end(health, &outage_logged, code);
         failures = failures.saturating_add(1);
         tokio::time::sleep(reconnect_backoff(failures)).await;
     }
+}
+
+pub(super) fn note_round_end(health: &HealthState, outage_logged: &AtomicBool, code: &str) {
+    if code == NO_HUB {
+        health.note_github_hub_not_set_up();
+        return;
+    }
+    if code != "hub_connection_replaced" {
+        warn_outage(outage_logged, code);
+    }
+    health.note_github_hub_consumer(false);
 }
 
 /// Before anything is read from or sent to a hub: what this computer keeps about

@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::connect_problem::ConnectProblem;
 use crate::credentials::{ConnectionCredentialBinding, CredentialSource};
 use crate::governance::Severity;
 use crate::jcs::jcs_sha256;
@@ -212,7 +213,7 @@ fn check_local_server_entry_inner(
         LocalServer::Record(recorded) => recorded,
         LocalServer::NotLocal => return Err(CatalogError::Manifest),
         LocalServer::Unreadable => {
-            mark_refresh_failed(store, principal, connection_id, None, None);
+            mark_refresh_failed(store, principal, connection_id, None, None, None);
             return Err(CatalogError::LocalServer("record_unreadable".into()));
         }
     };
@@ -224,6 +225,7 @@ fn check_local_server_entry_inner(
             connection_id,
             address.as_deref(),
             start_error,
+            None,
         );
     };
     let entry = match route.server_entry(&recorded.server) {
@@ -271,8 +273,12 @@ fn mark_refresh_failed(
     connection_id: &str,
     listing_address: Option<&str>,
     start_error: Option<(&str, Option<&str>)>,
+    problem: Option<ConnectProblem>,
 ) {
     let mut health = serde_json::json!({"reason": "catalog_refresh_failed"});
+    if let Some(problem) = problem {
+        health["problem"] = serde_json::json!(problem.code());
+    }
     if let Some((code, env_var)) = start_error {
         health["start_error"] = serde_json::json!(code);
         if let Some(name) = env_var {
@@ -379,13 +385,14 @@ impl CatalogReconciler {
         })?;
         let address =
             (manifest.tools == Some(Tools::FromServer)).then_some(manifest.transport.url.as_str());
-        let fail = || {
+        let fail = |problem| {
             mark_refresh_failed(
                 &self.store,
                 principal,
                 &connection.connection_id,
                 address,
                 None,
+                problem,
             )
         };
         let listed = {
@@ -396,12 +403,15 @@ impl CatalogReconciler {
         let discovered = match listed {
             Ok(discovered) => discovered,
             Err(error) => {
-                fail();
+                fail(match &error {
+                    McpRemoteError::NoConnection(problem) => Some(*problem),
+                    _ => None,
+                });
                 return Err(CatalogError::Transport(error));
             }
         };
         if let Err(error) = self.reconcile(principal, connection, manifest, &discovered) {
-            fail();
+            fail(None);
             return Err(error);
         }
         // Clear a previous refresh failure now that one has succeeded.
@@ -962,7 +972,14 @@ impl CatalogReconciler {
         };
         let address = record.tool_listing_address();
         let fail = |start_error| {
-            mark_refresh_failed(&self.store, principal, id, Some(&address), start_error);
+            mark_refresh_failed(
+                &self.store,
+                principal,
+                id,
+                Some(&address),
+                start_error,
+                None,
+            );
         };
         let listed = {
             let _watched = crate::poller::enter_watched_call(id, DISCOVERY_CALL);
@@ -1326,7 +1343,7 @@ impl CatalogReconciler {
     }
 
     fn mark_degraded_id(&self, principal: &str, connection_id: &str) {
-        mark_refresh_failed(&self.store, principal, connection_id, None, None);
+        mark_refresh_failed(&self.store, principal, connection_id, None, None, None);
     }
 
     fn staleness_bound(&self, manifest: &AppManifest, severity: Severity) -> Duration {
@@ -2410,6 +2427,194 @@ mod tests {
         );
     }
 
+    fn total_changes(store: &PlexusStore) -> u64 {
+        store.sql_for_test(|conn| Ok(conn.total_changes()))
+    }
+
+    fn overview_signal(store: &PlexusStore) -> u64 {
+        store.subscribe_connections_overview().borrow().structure
+    }
+
+    /// A reviewed connector with an active read, a held write and a tool that
+    /// nobody reviewed.
+    fn listed_connector() -> (
+        CatalogReconciler,
+        AppManifest,
+        Vec<DiscoveredAction>,
+        Scratch,
+    ) {
+        let (store, path) = test_store();
+        let manifest = test_manifest();
+        let ingested = ingest_value(serde_json::to_value(&manifest).unwrap()).unwrap();
+        store.upsert_manifest(CATALOG_PRINCIPAL, &ingested).unwrap();
+        let reconciler = CatalogReconciler::new(
+            store,
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let tools = vec![
+            action("read_tool", json!({"type":"object"})),
+            action("write_tool", json!({"type":"object"})),
+            action("unreviewed_tool", json!({"type":"object"})),
+        ];
+        lists(&reconciler, &manifest, &tools).unwrap();
+        (reconciler, manifest, tools, path)
+    }
+
+    fn lists(
+        reconciler: &CatalogReconciler,
+        manifest: &AppManifest,
+        tools: &[DiscoveredAction],
+    ) -> Result<(), CatalogError> {
+        let connection = McpConnection::new("connection", "http://127.0.0.1/mcp");
+        reconciler.reconcile("direct", &connection, manifest, tools)
+    }
+
+    #[test]
+    fn listing_a_connectors_same_tools_again_writes_nothing_and_counts_as_fresh() {
+        let (reconciler, manifest, mut tools, path) = listed_connector();
+        let store = &reconciler.store;
+        let fresh = || {
+            reconciler.ensure_fresh_for_action(
+                "direct",
+                "connection",
+                "write_tool",
+                &StubCredentialSource::default(),
+            )
+        };
+        let age = |to: i64| {
+            store.sql_for_test(|conn| {
+                conn.execute("UPDATE catalog_actions SET last_seen_at_ms=?1", [to])
+            });
+        };
+        let last_seen = || store.catalog_last_seen_at("direct", "connection").unwrap();
+        // Rows as an earlier run of the program left them.
+        age(1);
+        assert_eq!(last_seen(), Some(1), "the rows count, not the memory");
+        assert_eq!(fresh(), Err(CatalogError::StaleWrite));
+
+        // Another connection sees whether anything was committed.
+        let other = rusqlite::Connection::open(path.path()).unwrap();
+        let commits = || -> i64 {
+            other
+                .query_row("PRAGMA data_version", [], |row| row.get(0))
+                .unwrap()
+        };
+        let before = (commits(), total_changes(store), overview_signal(store));
+        let listed_from = now_ms();
+        lists(&reconciler, &manifest, &tools).unwrap();
+        assert_eq!(
+            (commits(), total_changes(store), overview_signal(store)),
+            before
+        );
+        assert!(last_seen().unwrap() >= listed_from);
+        assert_eq!(fresh(), Ok(Freshness::AlreadyFresh));
+
+        // Somebody else wrote the rows since.
+        age(2);
+        assert_eq!(last_seen(), Some(2));
+        assert_eq!(fresh(), Err(CatalogError::StaleWrite));
+
+        // The rows are from before the clock was set back.
+        let ahead = now_ms() + 86_400_000;
+        age(ahead);
+        assert_eq!(last_seen(), Some(ahead));
+        lists(&reconciler, &manifest, &tools).unwrap();
+        assert!(last_seen().unwrap() < ahead);
+        assert_eq!(fresh(), Ok(Freshness::AlreadyFresh));
+
+        // One tool of the three is described in other words.
+        age(3);
+        let before = total_changes(store);
+        tools[0].title = Some("Reads one".into());
+        lists(&reconciler, &manifest, &tools).unwrap();
+        assert_eq!(total_changes(store), before + 1);
+        let row: (String, i64, i64) = store.sql_for_test(|conn| {
+            conn.query_row(
+                "SELECT title, generation, last_seen_at_ms FROM catalog_actions
+                 WHERE name='read_tool'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+        });
+        assert_eq!((row.0.as_str(), row.1), ("Reads one", 1));
+        assert!(row.2 >= listed_from, "a row written anyway says when");
+    }
+
+    #[test]
+    fn a_failed_listing_doesnt_count_as_the_last_complete_one() {
+        let (reconciler, manifest, mut tools, _path) = listed_connector();
+        let store = &reconciler.store;
+        store.sql_for_test(|conn| {
+            conn.execute("UPDATE catalog_actions SET last_seen_at_ms=1", [])?;
+            conn.execute_batch(
+                "CREATE TRIGGER refuse_change BEFORE UPDATE OF title ON catalog_actions
+                 BEGIN SELECT RAISE(ABORT,'test failure'); END;",
+            )
+        });
+        assert_eq!(
+            lists(&reconciler, &manifest, &[]),
+            Err(CatalogError::EmptyDiscovery)
+        );
+        assert!(store
+            .reconcile_catalog_actions("direct", "connection", &[])
+            .is_err());
+        tools[2].title = Some("changed".into());
+        assert!(lists(&reconciler, &manifest, &tools).is_err());
+        assert_eq!(
+            store.catalog_last_seen_at("direct", "connection").unwrap(),
+            Some(1)
+        );
+    }
+
+    /// Its row says the same as before, but what depends on it was changed
+    /// since: a reservation was made and a watch runs again.
+    #[test]
+    fn listing_a_held_tool_again_still_stops_its_reservation_and_watch() {
+        let (store, _path) = test_store();
+        let manifest = trigger_manifest();
+        let (reconciler, subscription) = seed_trigger_subscription(&store, &manifest);
+        let changed = [action(
+            "read_tool",
+            json!({"type":"object","properties":{"id":{"type":"string"}}}),
+        )];
+        lists(&reconciler, &manifest, &changed).unwrap();
+        assert_subscription_reason(&store, &subscription.subscription_id, "schema_changed");
+        let held = store
+            .catalog_action("direct", "connection", "read_tool")
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.status, "quarantined");
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE trigger_subscriptions
+                 SET status='active', suspended_reason=NULL, schema_hash=?1",
+                [&held.schema_hash],
+            )?;
+            conn.execute(
+                "INSERT INTO reservations (reservation_id,principal,connection_id,action,status,
+                    snapshot_generations,approved_args_hash,schema_hash,expires_at,created_at_ms)
+                 VALUES ('reserved','direct','connection','read_tool','reserved','{}','','',9,1)",
+                [],
+            )
+        });
+
+        lists(&reconciler, &manifest, &changed).unwrap();
+        let after = store
+            .catalog_action("direct", "connection", "read_tool")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (after.status.as_str(), after.generation),
+            ("quarantined", held.generation)
+        );
+        assert_subscription_reason(&store, &subscription.subscription_id, "quarantined");
+        let reservation: String = store.sql_for_test(|conn| {
+            conn.query_row("SELECT status FROM reservations", [], |row| row.get(0))
+        });
+        assert_eq!(reservation, "invalidated");
+    }
+
     #[test]
     fn nonrecipient_schema_drift_names_schema_review() {
         let (store, _path) = test_store();
@@ -2535,7 +2740,10 @@ mod tests {
                 "read_tool",
                 json!({"type":"object","properties":{"new":{"type":"string"}}}),
             ),
-            initial[1].clone(),
+            action(
+                "write_tool",
+                json!({"type":"object","properties":{"new":{"type":"string"}}}),
+            ),
         ];
         assert!(reconciler
             .reconcile("direct", &connection, &manifest, &changed)

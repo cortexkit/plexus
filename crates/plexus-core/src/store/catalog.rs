@@ -107,8 +107,9 @@ fn refresh_catalog_action_on_conn(
         } else {
             previous_schema_hash.clone()
         };
+        // Only a differing hash asks this, so an unchanged schema isn't parsed.
         let is_placeholder =
-            parse_json_column(approved_schema).ok() == Some(placeholder_catalog_schema());
+            || parse_json_column(approved_schema).ok() == Some(placeholder_catalog_schema());
         let taken = still_taken && input.status == "active";
         if previous_status == "quarantined" {
             if taken && previous_reason.as_deref() == Some(own_tools::TOOL_CHANGED) {
@@ -117,7 +118,9 @@ fn refresh_catalog_action_on_conn(
                 input.status = "quarantined".to_string();
                 input.quarantine_reason = previous_reason;
             }
-        } else if approved_hash != input.schema_hash && !is_placeholder && input.status == "active"
+        } else if approved_hash != input.schema_hash
+            && !is_placeholder()
+            && input.status == "active"
         {
             if taken {
                 accepted = true;
@@ -483,6 +486,10 @@ fn seed_catalog_actions(
     Ok(inserted)
 }
 
+/// Insert a tool's row, or bring it up to date. A row that already says all of
+/// this is left alone: every list is read again each minute and nearly always
+/// says the same, so the time of a listing alone is no reason to write (see
+/// [`CompleteListing`]).
 fn upsert_catalog_action_row(
     conn: &rusqlite::Connection,
     input: &CatalogActionInput,
@@ -519,7 +526,19 @@ fn upsert_catalog_action_row(
                   OR catalog_actions.ask_first IS NOT excluded.ask_first
                 THEN catalog_actions.generation + 1
                 ELSE catalog_actions.generation
-            END",
+            END
+         WHERE catalog_actions.title IS NOT excluded.title
+            OR catalog_actions.schema_json IS NOT excluded.schema_json
+            OR catalog_actions.schema_hash IS NOT excluded.schema_hash
+            OR catalog_actions.risk IS NOT excluded.risk
+            OR catalog_actions.severity IS NOT excluded.severity
+            OR catalog_actions.status IS NOT excluded.status
+            OR catalog_actions.quarantine_reason IS NOT excluded.quarantine_reason
+            OR catalog_actions.reconciliation_json IS NOT excluded.reconciliation_json
+            OR catalog_actions.ask_first IS NOT excluded.ask_first
+            OR catalog_actions.reviewed_schema_json IS NOT COALESCE(
+                excluded.reviewed_schema_json, catalog_actions.reviewed_schema_json
+            )",
         rusqlite::params![
             input.connection_id,
             input.principal,
@@ -538,6 +557,52 @@ fn upsert_catalog_action_row(
         ],
     )?;
     Ok(())
+}
+
+/// The last complete listing of one connection's tools.
+///
+/// A listing that finds nothing new writes no row, so the rows can't say when
+/// it was. The store keeps that only in memory: after a restart the older time
+/// in the rows leads to one more listing.
+#[derive(Clone, Copy)]
+pub(super) struct CompleteListing {
+    /// The newest `last_seen_at_ms` that the connection's rows had after the
+    /// listing. Once the rows say something else, they were written, removed or
+    /// replaced by other means, and this listing says nothing about them.
+    newest_row_ms: i64,
+    at_ms: i64,
+}
+
+/// By principal and connection id.
+pub(super) type CompleteListings =
+    std::sync::Mutex<std::collections::BTreeMap<(String, String), CompleteListing>>;
+
+fn newest_row_on_conn(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection_id: &str,
+) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT MAX(last_seen_at_ms) FROM catalog_actions
+         WHERE principal = ?1 AND connection_id = ?2",
+        (principal, connection_id),
+        |row| row.get(0),
+    )
+}
+
+/// What to remember about a complete listing at `at_ms`, read at the end of its
+/// transaction. `None` for a connection without any row.
+fn complete_listing_on_conn(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection_id: &str,
+    at_ms: i64,
+) -> rusqlite::Result<Option<CompleteListing>> {
+    let newest = newest_row_on_conn(conn, principal, connection_id)?;
+    Ok(newest.map(|newest_row_ms| CompleteListing {
+        newest_row_ms,
+        at_ms,
+    }))
 }
 
 fn catalog_suspension_reason(input: &CatalogActionInput) -> Option<&'static str> {
@@ -999,7 +1064,7 @@ impl PlexusStore {
             let mut statement = conn.prepare("SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND status <> 'disabled'")?;
             let existing: Vec<String> = statement.query_map((principal, connection_id), |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
             if actions.is_empty() && !existing.is_empty() {
-                return Ok(false);
+                return Ok(None);
             }
             let now = now_ms();
             let own = !still_taken.is_empty()
@@ -1013,13 +1078,14 @@ impl PlexusStore {
                     disable_catalog_action_on_conn(conn, principal, connection_id, &name, now)?;
                 }
             }
-            Ok(true)
+            complete_listing_on_conn(conn, principal, connection_id, now).map(Some)
         })?;
-        if !accepted {
+        let Some(listing) = accepted else {
             return Err(StoreError::Backend(
                 "catalog observation refused: empty observation".into(),
             ));
-        }
+        };
+        self.remember_listing(principal, connection_id, listing);
         Ok(())
     }
 
@@ -1080,18 +1146,44 @@ impl PlexusStore {
         })
     }
 
+    /// Call this only after the listing's transaction committed.
+    fn remember_listing(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        listing: Option<CompleteListing>,
+    ) {
+        if let Some(listing) = listing {
+            self.inner
+                .catalog_listings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert((principal.to_owned(), connection_id.to_owned()), listing);
+        }
+    }
+
+    /// When this connection's tools were last listed completely, as far as the
+    /// store knows. `None` when it has no rows.
     pub fn catalog_last_seen_at(
         &self,
         principal: &str,
         connection_id: &str,
     ) -> Result<Option<i64>, StoreError> {
-        self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT MAX(last_seen_at_ms) FROM catalog_actions
-                 WHERE principal = ?1 AND connection_id = ?2",
-                (principal, connection_id),
-                |row| row.get(0),
-            )
+        let stored = self
+            .inner
+            .with_read(|conn| newest_row_on_conn(conn, principal, connection_id))?;
+        let listing = self
+            .inner
+            .catalog_listings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(principal.to_owned(), connection_id.to_owned()))
+            .copied();
+        // Not the later of the two times: after the clock was set back, the
+        // rows can carry a time that is still to come.
+        Ok(match listing {
+            Some(listing) if stored == Some(listing.newest_row_ms) => Some(listing.at_ms),
+            _ => stored,
         })
     }
 
