@@ -103,6 +103,8 @@ pub(crate) struct Snapshot {
     apply_failed: bool,
     logged_conflicts: BTreeSet<String>,
     grants_apply_error: Option<String>,
+    /// The same for a person, unless it settles by itself.
+    grants_note: Option<String>,
     /// The last vault view waits for Agents and Projects to say where a listed
     /// Fonso lives.
     residence_unknown: bool,
@@ -115,6 +117,9 @@ pub(crate) struct ImportStatus {
     pub(crate) imported: Vec<String>,
     pub(crate) pending: Vec<ImportIssue>,
     pub(crate) conflicts: Vec<ImportIssue>,
+    /// What a person should know about them, a sentence each.
+    #[serde(skip)]
+    pub(crate) notes: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -144,6 +149,7 @@ impl Snapshot {
             "apply": self.apply.clone().unwrap_or_else(empty_apply_status),
             "imports": self.imports,
             "token_legs": self.token_legs,
+            "notes": self.grants_note.iter().chain(&self.imports.notes).collect::<Vec<_>>(),
         })
     }
 
@@ -457,6 +463,23 @@ fn refresh(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> bool {
     refresh_modes(state, peer).0
 }
 
+/// What a person has to know when the vault's view wasn't applied in full.
+fn grants_note(kept: &BindingsKept) -> Option<String> {
+    match kept {
+        // It is asked again within half a minute.
+        BindingsKept::ResidenceUnknown { .. } => None,
+        BindingsKept::Refused(reason) => Some(format!(
+            "new permissions for GitHub bots don't take effect on this computer yet: {reason}"
+        )),
+        BindingsKept::SeveralOwners { agent, owners } => Some(format!(
+            "the GitHub bot of {agent} has permissions for repositories of several owners ({}), \
+             so nothing changes for it; remove the ones that are no longer right on the \
+             Permissions page",
+            owners.join(", ")
+        )),
+    }
+}
+
 /// Read this computer's vault and apply the result to this computer's store.
 /// Fonsos can live on any computer, so every computer does this for its own.
 fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool) {
@@ -499,6 +522,7 @@ fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool
             Err(error) => Some(BindingsKept::Refused(error.to_string())),
         };
         let residence_unknown = matches!(error, Some(BindingsKept::ResidenceUnknown { .. }));
+        let note = error.as_ref().and_then(grants_note);
         let error = error.map(|error| error.to_string());
         let mut snapshot = state
             .health
@@ -506,6 +530,7 @@ fn refresh_modes(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> (bool, bool
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         snapshot.residence_unknown = residence_unknown;
+        snapshot.grants_note = note;
         if error != snapshot.grants_apply_error {
             if let Some(error) = &error {
                 tracing::warn!(

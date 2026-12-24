@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const GITHUB_APP: &str = "github_app:";
 
 pub(crate) const BOUND_TO_ANOTHER_HANDLE: &str = "repository_bound_to_another_handle";
+pub(crate) const SEVERAL_OWNERS: &str = "binding_owner_mismatch";
 
 #[derive(Default)]
 pub(crate) struct StoreView {
@@ -315,7 +316,7 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
             .filter_map(|repo| repo.split_once('/').map(|(owner, _)| owner))
             .collect();
         if owners.len() > 1 {
-            conflict("binding_owner_mismatch", None, row.handle.clone());
+            conflict(SEVERAL_OWNERS, None, row.handle.clone());
         }
         for repo in &desired {
             if crate::github::resolver::split_repository(repo).is_err() {

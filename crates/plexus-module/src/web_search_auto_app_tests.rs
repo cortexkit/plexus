@@ -11,6 +11,8 @@ use std::sync::atomic::AtomicBool;
 
 const SLUG: &str = "attested-vector";
 const RECORD: &str = "github_app:attested-vector";
+/// A second App for the same Fonso.
+const SUCCESSOR: &str = "github_app:successor";
 const AGENT: &str = "agent_0123456789abcdef";
 const APP_ID: i64 = 9_007_199_254_740_993;
 const CONNECTION: &str = "github-handle-attested-vector";
@@ -41,7 +43,7 @@ struct Installation(AtomicBool);
 
 impl InstallationReader for Installation {
     fn repositories(&self, credential_id: &str) -> Result<InstallationRepositories, String> {
-        assert_eq!(credential_id, RECORD);
+        assert!([RECORD, SUCCESSOR].contains(&credential_id));
         if !self.0.load(Ordering::SeqCst) {
             return Err("installation_repositories_github_unavailable".into());
         }
@@ -352,6 +354,49 @@ fn existing_app_id_or_agent_conflict_replaces_nothing() {
         assert_eq!(f.imports()["conflicts"].as_array().unwrap().len(), 1);
         assert_eq!(f.imports()["conflicts"][0]["slug"], SLUG);
     }
+}
+
+/// The person deleted the Fonso's App on GitHub and made a new one. The Fonso
+/// keeps its old bot, so health has to say why the new one does nothing.
+#[test]
+fn a_second_app_for_a_fonso_is_explained() {
+    let mut f = Fixture::new(AgentLookup::Known, true);
+    f.attest();
+    let mut reply = vault_case("github_app_attestation");
+    let rows = reply["result"]["credentials"].as_array_mut().unwrap();
+    let row = rows.iter_mut().find(|row| row["id"] == RECORD).unwrap();
+    let old = row.clone();
+    row["id"] = json!(SUCCESSOR);
+    row["github_app"]["slug"] = json!("successor");
+    row["github_app"]["app_id"] = json!("4711");
+    let notes = |f: &Fixture| {
+        let status = f.state.health.agent_policy.lock().unwrap().status();
+        status["notes"].clone()
+    };
+    assert_eq!(notes(&f), json!([]));
+    f.reconcile(&reply);
+    assert_eq!(f.imports()["conflicts"][0]["slug"], "successor");
+    assert_eq!(
+        notes(&f),
+        json!([format!(
+            "the GitHub bot \"successor\" can't be used: its Fonso ({AGENT}) already has another \
+             bot, \"{SLUG}\", whose GitHub App is gone, and this version can't replace a bot"
+        )])
+    );
+
+    // Both Apps are there.
+    reply["result"]["credentials"]
+        .as_array_mut()
+        .unwrap()
+        .push(old);
+    f.reconcile(&reply);
+    assert_eq!(
+        notes(&f),
+        json!([format!(
+            "the GitHub bot \"successor\" can't be used: its Fonso ({AGENT}) already has the bot \
+             \"{SLUG}\", and a Fonso can have one"
+        )])
+    );
 }
 
 #[test]

@@ -350,3 +350,89 @@ pub(super) fn enter_grants_mode(store: &PlexusStore) {
         .unwrap()
         .unwrap();
 }
+
+/// A person renames their GitHub account and approves the repositories again
+/// under the new name. The vault keeps the old ones, so one bot has two owners.
+#[test]
+fn repositories_of_two_owners_hold_only_their_own_bot() {
+    let store = store();
+    let mut other = handle();
+    other.app_handle_id = "new-bot".into();
+    other.app_id += 1;
+    other.agent_id = "new-holder".into();
+    other.credential_reference = "github_app:new-bot".into();
+    other.connection_id = "new-connection".into();
+    store
+        .insert_connection(
+            "direct",
+            "new-connection",
+            "github_rest",
+            "active",
+            &json!({}),
+        )
+        .unwrap();
+    store.put_github_handle(&other).unwrap();
+    let view = |renamed: &[&str], others: &[&str]| {
+        decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":[
+            {"service":"github","agent":AGENT,"identity":format!("github_app:{SLUG}"),"resources":renamed},
+            {"service":"github","agent":"new-holder","identity":"github_app:new-bot","resources":others}
+        ]}}))
+        .unwrap()
+    };
+    let observe = |renamed: &[&str], others: &[&str]| {
+        store
+            .observe_github_bot_grants(&view(renamed, others), None, &local)
+            .unwrap()
+    };
+    let bound = |repository: &str| store.github_handle_for_repo(repository).unwrap().is_some();
+    observe(&["old/app"], &["octo-owner/one"]).unwrap();
+
+    let several = BindingsKept::SeveralOwners {
+        agent: AGENT.into(),
+        owners: vec!["new".into(), "old".into()],
+    };
+    assert_eq!(
+        observe(
+            &["new/app", "old/app"],
+            &["octo-owner/one", "octo-owner/two"]
+        ),
+        Err(several)
+    );
+    assert!(bound("octo-owner/two"), "the other bot follows the view");
+    assert!(bound("old/app") && !bound("new/app"), "this one waits");
+    assert_eq!(store.github_bot_routing_mode(), RoutingMode::Grants);
+
+    // The App's own list has the names of today.
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,state,present)
+             VALUES (?1,'new/app',?2,'awaiting_active',1),(?1,'old/app',?2,'bound',0)",
+            [SLUG, AGENT],
+        )
+    });
+    observe(&["new/app", "old/app"], &["octo-owner/one"]).unwrap();
+    assert!(bound("new/app") && !bound("old/app"));
+    assert!(!bound("octo-owner/two"));
+}
+
+/// Such a bot can also live on another computer.
+#[test]
+fn a_bot_elsewhere_with_two_owners_holds_nothing_here() {
+    let store = store();
+    let view = decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":[
+        {"service":"github","agent":AGENT,"identity":format!("github_app:{SLUG}"),"resources":[REPO]},
+        {"service":"github","agent":"elsewhere","identity":"github_app:remote","resources":["new/app","old/app"]}
+    ]}}))
+    .unwrap();
+    store
+        .observe_github_bot_grants(&view, None, &|agent| {
+            if agent == "elsewhere" {
+                BotResidence::NotHere
+            } else {
+                BotResidence::Local
+            }
+        })
+        .unwrap()
+        .unwrap();
+    assert!(store.github_handle_for_repo(REPO).unwrap().is_some());
+}

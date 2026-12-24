@@ -66,7 +66,7 @@ pub struct RuleSets {
     pub github: Option<RuleSet>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(remote = "Self", deny_unknown_fields)]
 pub struct Binding {
     pub service: Service,
@@ -75,7 +75,7 @@ pub struct Binding {
     pub resources: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Service {
     Github,
