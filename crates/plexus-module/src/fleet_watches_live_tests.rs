@@ -2,7 +2,7 @@ use super::{BusFixture, Scratch, LIMIT, LIVE};
 use crate::{
     fleet_watches::{drain, mirror, put, sync_once, BUCKET},
     github_read_frame_tests::github_watch_tests::{ensure, iso_time, Fixture},
-    hub_events::{commit, publish_pending, subscribe},
+    hub_events::{commit, enter_hub, publish_pending, subscribe},
     role_lease::RoleLease,
 };
 use async_nats::jetstream::{self, kv, stream};
@@ -45,18 +45,7 @@ async fn standby_creation_cursor_handover_and_stale_cas_with_real_nats() {
     let rig = BusFixture::start(scratch.join("nats")).await;
     let js = rig.admin.clone();
     let bucket = bucket(&js).await;
-    let spec = hub_plexus_events_stream().stream;
-    let hub = js
-        .create_stream(stream::Config {
-            name: spec.name,
-            subjects: spec.subjects,
-            max_message_size: spec.max_message_size.unwrap(),
-            max_age: spec.max_age,
-            duplicate_window: spec.duplicate_window.unwrap(),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
+    let hub = event_stream(&js).await;
     let holder = RoleLease::test_admitted();
     let standby = RoleLease::unavailable();
     let a = Fixture::new();
@@ -161,6 +150,119 @@ async fn standby_creation_cursor_handover_and_stale_cas_with_real_nats() {
     publish_pending(&js, &b.store).await.unwrap();
     assert_eq!(hub.get_info().await.unwrap().state.messages, 1);
     assert_eq!(b.store.drain_event_outbox_version(10, 1).unwrap().len(), 1);
+}
+
+async fn event_stream(js: &jetstream::Context) -> stream::Stream {
+    let spec = hub_plexus_events_stream().stream;
+    js.create_stream(stream::Config {
+        name: spec.name,
+        subjects: spec.subjects,
+        max_message_size: spec.max_message_size.unwrap(),
+        max_age: spec.max_age,
+        duplicate_window: spec.duplicate_window.unwrap(),
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+}
+
+/// `ck hub move` copies nothing, and the new hub counts its revisions from one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn watching_goes_on_after_the_hub_moved() {
+    const OLD: &str = "aa";
+    const NEW: &str = "bb";
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("fleet-moved-hub-nats");
+    let rig = BusFixture::start(scratch.join("nats")).await;
+    let js = rig.admin.clone();
+    let old_bucket = bucket(&js).await;
+    event_stream(&js).await;
+    let holder = RoleLease::test_admitted();
+    let (a, b) = (Fixture::new(), Fixture::new());
+    enter_hub(&a.store, OLD).await.unwrap();
+    let start = plexus_core::now_ms();
+    let reply = a
+        .watch(
+            ensure("outside/repo", 7, start + 9 * DAY),
+            "flow",
+            Some("agent"),
+        )
+        .await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    let watch = || {
+        a.store
+            .list_subscriptions(OWNER, None, None)
+            .unwrap()
+            .pop()
+            .unwrap()
+    };
+    let key = format!("s.{}", watch().subscription_id);
+    drain(&old_bucket, &a.store, &holder).await.unwrap();
+    let changed = |after_ms: i64| {
+        let issue = json!({"number":7,"created_at":iso_time(start - DAY),
+            "updated_at":iso_time(start + after_ms)});
+        a.mock.set_response_for_method(
+            "list_issues",
+            "",
+            MockResponse::Success(json!({"issues":[issue]})),
+        );
+    };
+    // The old hub's revisions run far ahead of what a new one starts with.
+    let filler = b"{}".as_slice();
+    for _ in 0..20 {
+        old_bucket.put("filler", filler.into()).await.unwrap();
+    }
+    changed(1_000);
+    let polled = |at: i64| {
+        let out = run_polls(&a, true, at);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            matches!(out[0].cycle, PollCycle::Completed { inserted: 1, .. }),
+            "{out:?}"
+        );
+    };
+    polled(start);
+    assert_eq!(publish_pending(&js, &a.store).await.unwrap(), 1);
+    drain(&old_bucket, &a.store, &holder).await.unwrap();
+    let left = old_bucket.entry(&key).await.unwrap().unwrap();
+    assert!(left.revision > 20);
+
+    js.delete_key_value(BUCKET).await.unwrap();
+    js.delete_stream(hub_plexus_events_stream().stream.name)
+        .await
+        .unwrap();
+    let new_bucket = bucket(&js).await;
+    event_stream(&js).await;
+    enter_hub(&a.store, NEW).await.unwrap();
+    let _mirror = mirror(&js, &box_id(51), &a.store).await.unwrap();
+    drain(&new_bucket, &a.store, &holder).await.unwrap();
+    let moved = new_bucket.entry(&key).await.unwrap().unwrap();
+    assert!(moved.revision < left.revision);
+
+    // The event that no computer had fetched from the old hub.
+    assert_eq!(publish_pending(&js, &a.store).await.unwrap(), 1);
+    let mut messages = subscribe(&js, &box_id(52), Duration::from_secs(2))
+        .await
+        .unwrap();
+    let event = tokio::time::timeout(LIMIT, messages.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    commit(&b.store, &event).await.unwrap();
+    assert_eq!(b.store.drain_event_outbox_version(10, 1).unwrap().len(), 1);
+
+    // The next poll moves on from there, and only when it is due.
+    let next = start + i64::from(watch().cadence_s as i32) * 1000 + 1_000;
+    assert!(run_polls(&a, true, start + 1_000).is_empty());
+    changed(2_000);
+    polled(next);
+    let position = watch().cursor_state;
+    publish_pending(&js, &a.store).await.unwrap();
+    drain(&new_bucket, &a.store, &holder).await.unwrap();
+    assert_eq!(watch().cursor_state, position);
+    assert!(new_bucket.entry(&key).await.unwrap().unwrap().revision > moved.revision);
+    assert!(run_polls(&a, true, plexus_core::now_ms() + 1_000).is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
