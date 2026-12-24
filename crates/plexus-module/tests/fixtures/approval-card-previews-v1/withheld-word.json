@@ -34,7 +34,7 @@
       "label": "Don't allow"
     }
   ],
-  "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",
+  "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? Something that looks like a password or key is hidden here, but will be sent. It changes data in Mock Chat.",
   "requester_ref": "req_fixture",
   "target": {
     "kind": "service",

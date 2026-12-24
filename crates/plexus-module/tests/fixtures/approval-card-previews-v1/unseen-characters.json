@@ -1,5 +1,5 @@
 {
-  "args_digest": "sha256:13cbc379222ac8ea523aecb23b737c08e4f77a4a80ba06578fbd85c2c977ff20",
+  "args_digest": "sha256:73f33ee8db791bc3b2f736ec6ebb5f73df86e969620e9d3612adf5d51ad5b302",
   "dedup_key": "reserved:broca:unseen-characters.json",
   "default": "deny",
   "expires_in_ms": 60000,
@@ -44,7 +44,7 @@
   "transient_preview": {
     "complete": true,
     "label": "Post a message in Mock Chat",
-    "text": "Characters that can't be seen are shown as codes, such as \\u202e.\n\ntext: Pay \\u202e001\\u202c to\\u200b Ada ❤️"
+    "text": "Characters that can't be seen are shown as codes, such as \\u202e.\n\ntext: Pay \\u202e001\\u202c to\\u200b Ada ❤️ 👩‍💻 می‌روم"
   },
   "urgency": "normal"
 }
