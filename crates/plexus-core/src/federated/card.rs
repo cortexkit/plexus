@@ -242,9 +242,11 @@ impl PreparedCard {
         };
         let service = service_label(store, &connection.app_key);
         let action_label = crate::governance::action_label(action, &action.name);
-        let verb = match scope {
-            Scope::Read => "read from",
-            Scope::Write => "make changes in",
+        let risk_shown = action.risk_shown();
+        let verb = match (scope, risk_shown) {
+            (Scope::Read, _) => "read from",
+            (Scope::Write, "destructive") => "change or delete data in",
+            (Scope::Write, _) => "make changes in",
         };
         let prompt = format!("{verb} {service} ({action_label})");
         Self::build(
@@ -256,6 +258,7 @@ impl PreparedCard {
                 action_label: action_label.as_ref(),
                 service_label: &service,
                 scope,
+                risk_shown,
                 schema_hash: Some(&action.schema_hash),
                 prompt: &prompt,
                 args,
@@ -284,6 +287,7 @@ impl PreparedCard {
                 action_label: label,
                 service_label: label,
                 scope: Scope::Read,
+                risk_shown: Scope::Read.as_str(),
                 schema_hash: None,
                 prompt,
                 args,
@@ -332,7 +336,7 @@ impl PreparedCard {
                 dedup_key: &dedup_key,
                 action_label: input.action_label,
                 service_label: input.service_label,
-                risk: input.scope.as_str(),
+                risk: input.risk_shown,
                 args: input.args,
                 complete_preview: input.complete_preview,
                 args_digest: &record.binding.args_digest,
@@ -372,6 +376,8 @@ struct Inputs<'a> {
     action_label: &'a str,
     service_label: &'a str,
     scope: Scope,
+    /// Words the card only; `scope` is what an answer counts for.
+    risk_shown: &'a str,
     schema_hash: Option<&'a str>,
     prompt: &'a str,
     args: &'a Value,

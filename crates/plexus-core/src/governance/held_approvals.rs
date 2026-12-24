@@ -354,7 +354,7 @@ where
                 .unwrap_or_else(|| request_id.to_string()),
             action_label: &action_label,
             service_label: &service_label,
-            risk: &action.risk,
+            risk: action.risk_shown(),
             args: &request.args_snapshot,
             complete_preview: offer.complete_preview,
             args_digest: &request.args_hash,

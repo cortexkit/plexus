@@ -158,6 +158,16 @@ fn destructive_tool_card_preserves_standing_deny_but_not_allow() {
     let choices = prepared.body["options"].as_array().unwrap();
     assert!(!choices.iter().any(|option| option["id"] == "allow_always"));
     assert!(choices.iter().any(|option| option["id"] == "deny_always"));
+    assert_eq!(
+        prepared.body["prompt"],
+        "change or delete data in mock (List items)"
+    );
+    assert_eq!(
+        prepared.body["facts"][1],
+        json!({"label":"Effect","value":"Can delete data"})
+    );
+    // The answer still counts for the scope the call runs under.
+    assert_eq!(prepared.record.scope, Scope::Write);
 }
 
 #[test]

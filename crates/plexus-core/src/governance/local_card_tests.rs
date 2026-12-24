@@ -232,6 +232,42 @@ fn card_option_ids_effects_labels_and_complete_preview() {
     assert_eq!(option_ids(&last_card(&cards)), ["approve", "deny"]);
 }
 
+/// The service marks such a tool as destructive, and it still runs under write
+/// risk. The person has to read what the label says, not "Changes data".
+#[test]
+fn a_tool_labelled_destructive_says_that_it_can_delete() {
+    let (engine, cards) = setup(false);
+    for (label, prompt, effect) in [
+        ("write", "It changes data in Mail fixture.", "Changes data"),
+        (
+            "destructive",
+            "It can delete or overwrite data in Mail fixture and may not be undoable.",
+            "Can delete data",
+        ),
+    ] {
+        engine.store().sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE catalog_actions SET tool_label=?1, ask_first=1 WHERE name='write_item'",
+                [label],
+            )?;
+            Ok(())
+        });
+        let id = held(&engine, agent_call(&[label]));
+        let card = last_card(&cards);
+        assert!(card["prompt"].as_str().unwrap().ends_with(prompt), "{card}");
+        assert_eq!(card["facts"][1], json!({"label":"Effect","value":effect}));
+        assert_eq!(card["material_damage"], true);
+        // Only the words follow the label: grants and limits go by the risk.
+        let action = engine
+            .store()
+            .catalog_action("direct", "connection", "write_item")
+            .unwrap()
+            .unwrap();
+        assert_eq!(action.risk, "write");
+        assert_eq!(request_row(&engine, &id).status, "pending");
+    }
+}
+
 #[test]
 fn scope_answer_commits_one_agent_rule_before_dispatch() {
     let (engine, cards) = setup(true);

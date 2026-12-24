@@ -1139,7 +1139,7 @@ where
                     dedup_key: &dedup_key,
                     action_label: action_label.as_ref(),
                     service_label: &service_label,
-                    risk: &action.risk,
+                    risk: action.risk_shown(),
                     args: &request.args,
                     complete_preview: true,
                     args_digest: &args_hash,
