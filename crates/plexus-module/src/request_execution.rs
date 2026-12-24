@@ -9,9 +9,10 @@ use std::time::Instant;
 
 pub(crate) struct RequestBudget {
     pub(crate) deadline: Instant,
-    /// Set when the caller sends CANCEL for this request. A web search's card
-    /// wait and a flow's plugin read stop on it. Another held call goes on, but
-    /// doesn't file a card again that Approvals lost.
+    /// Set when the caller sends CANCEL for this request, and for a web search
+    /// also when its route closes. A web search's card wait and a flow's plugin
+    /// read stop on it. Another held call goes on, but doesn't file a card
+    /// again that Approvals lost.
     pub(crate) cancel: Option<Arc<CardWaitCancellation>>,
     expired: std::sync::atomic::AtomicBool,
 }
@@ -61,8 +62,14 @@ impl RequestBudget {
 
 type Coordinates = (u16, u32, u64);
 
+struct Wait {
+    token: Arc<CardWaitCancellation>,
+    web_search: bool,
+}
+
+/// The cancellation of every running tool request, by route and correlation.
 #[derive(Default)]
-pub(crate) struct SearchWaits(Mutex<HashMap<Coordinates, Arc<CardWaitCancellation>>>);
+pub(crate) struct SearchWaits(Mutex<HashMap<Coordinates, Wait>>);
 
 pub(crate) struct SearchWaitRegistration {
     waits: Arc<SearchWaits>,
@@ -75,14 +82,18 @@ impl SearchWaits {
         self: &Arc<Self>,
         key: Coordinates,
         token: Arc<CardWaitCancellation>,
+        web_search: bool,
     ) -> SearchWaitRegistration {
         // Register before spawning the worker so a CANCEL that overtakes the
         // blocking queue still reaches the correct wait. A caller can reuse a
         // correlation as soon as its reply arrives, before the worker unwinds.
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(key, token.clone());
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            key,
+            Wait {
+                token: token.clone(),
+                web_search,
+            },
+        );
         SearchWaitRegistration {
             waits: self.clone(),
             key,
@@ -91,8 +102,26 @@ impl SearchWaits {
     }
 
     pub(crate) fn cancel(&self, key: Coordinates) {
-        if let Some(token) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            token.cancel();
+        if let Some(wait) = self.0.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            wait.token.cancel();
+        }
+    }
+
+    /// End the card wait of each web search on a closed route, as CANCEL does:
+    /// nobody can receive the result any more, so the person must not be asked
+    /// to pay for it. `None` matches every channel or epoch. Other requests on
+    /// the route keep running, because a flow's plugin read also stops on its
+    /// token.
+    pub(crate) fn close_route(&self, channel: Option<u16>, epoch: Option<u32>) {
+        for (&(bound_channel, bound_epoch, _), wait) in
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).iter()
+        {
+            if wait.web_search
+                && channel.is_none_or(|channel| channel == bound_channel)
+                && epoch.is_none_or(|epoch| epoch == bound_epoch)
+            {
+                wait.token.cancel();
+            }
         }
     }
 }
@@ -102,7 +131,7 @@ impl Drop for SearchWaitRegistration {
         let mut waits = self.waits.0.lock().unwrap_or_else(|e| e.into_inner());
         if waits
             .get(&self.key)
-            .is_some_and(|token| Arc::ptr_eq(token, &self.token))
+            .is_some_and(|wait| Arc::ptr_eq(&wait.token, &self.token))
         {
             waits.remove(&self.key);
         }
@@ -198,12 +227,37 @@ mod tests {
     fn a_reused_correlation_survives_the_previous_workers_cleanup() {
         let waits = Arc::new(SearchWaits::default());
         let key = (1, 2, 3);
-        let old = waits.register(key, Arc::default());
+        let old = waits.register(key, Arc::default(), true);
         let token = Arc::new(CardWaitCancellation::default());
-        let current = waits.register(key, token.clone());
+        let current = waits.register(key, token.clone(), true);
         drop(old);
-        assert!(Arc::ptr_eq(&waits.0.lock().unwrap()[&key], &token));
+        assert!(Arc::ptr_eq(&waits.0.lock().unwrap()[&key].token, &token));
         drop(current);
         assert!(waits.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_closed_route_cancels_only_its_own_web_searches() {
+        let waits = Arc::new(SearchWaits::default());
+        let register = |key, web_search| {
+            let token = Arc::new(CardWaitCancellation::default());
+            let registration = waits.register(key, token.clone(), web_search);
+            (token, registration)
+        };
+        let searches = [(1, 2, 3), (1, 2, 4), (1, 3, 3), (2, 2, 3)].map(|key| register(key, true));
+        let other_call = register((1, 2, 5), false);
+        let cancelled = || {
+            searches
+                .iter()
+                .map(|(token, _)| token.is_cancelled())
+                .collect::<Vec<_>>()
+        };
+        waits.close_route(Some(1), Some(2));
+        assert_eq!(cancelled(), [true, true, false, false]);
+        waits.close_route(Some(1), None);
+        assert_eq!(cancelled(), [true, true, true, false]);
+        waits.close_route(None, None);
+        assert_eq!(cancelled(), [true; 4]);
+        assert!(!other_call.0.is_cancelled());
     }
 }

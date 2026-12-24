@@ -1355,14 +1355,16 @@ fn facade_tool_reply_inner(
         (manifest::WEB_SEARCH_TOOL, _) => {
             // A missing or malformed pin does not invalidate a search. It
             // only means we cannot assume the runner's deadline covers a card
-            // wait.
+            // wait. A code program that Automations runs needs no pin: it uses
+            // the tool list Plexus served when it started, and its calls may
+            // take as long as the program has left.
             let current_pin = search_pin == tool_provider::SearchPin::Current;
             // Automations cancels flow calls after 30 s even with the current
             // pin. Cancelling a waiting call would withdraw the person's card.
-            let wait_for_spending_card = current_pin
-                && route_scope
-                    .as_ref()
-                    .is_none_or(|scope| scope.flow_id.is_none());
+            let flow = route_scope
+                .as_ref()
+                .is_some_and(|scope| scope.flow_id.is_some());
+            let wait_for_spending_card = !flow && (current_pin || code_program_call);
             // Pass every web-search argument to core's closed-schema validator;
             // undeclared identity-token fields were already refused at ingress.
             blocking_section(|| {
