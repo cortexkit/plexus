@@ -318,7 +318,8 @@ pub struct ActionBaseline {
     pub ask_first: Option<bool>,
     #[serde(default)]
     pub facade_only: bool,
-    /// Opt in to a temporary approval preview for this server-listed tool.
+    /// Accepted for packages that still set it, and without effect: every
+    /// server-listed tool's approval card carries a temporary preview.
     #[serde(
         default,
         deserialize_with = "present_bool",

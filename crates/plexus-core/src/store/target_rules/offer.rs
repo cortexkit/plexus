@@ -86,11 +86,23 @@ impl Declaration {
 pub(crate) struct RuleOffer<H = LocalRuleHolder> {
     pub holder: H,
     pub declaration_hash: String,
-    pub complete_preview: bool,
+    /// The action declares destinations, so a lasting choice names those.
+    #[serde(rename = "complete_preview")]
+    pub declares_targets: bool,
+    /// The heading over the arguments on the card. Stored because a tool's title
+    /// can change while the person reads, and the digest of a temporary preview
+    /// covers it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email_sender: Option<crate::email::Account>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paired_email_transient: Option<bool>,
+    /// Whether a paired computer's card carries a temporary preview.
+    #[serde(
+        default,
+        rename = "paired_email_transient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub paired_temporary: Option<bool>,
     /// The card exists because the service asked for a confirmation. Stored so
     /// that filing the card again says so again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -153,7 +165,7 @@ impl RuleOffer {
         if self.holder.agent_id().is_none() {
             return self;
         }
-        if self.complete_preview {
+        if self.declares_targets {
             self.add_target_choices(owner, connection, action, uncovered);
         } else {
             let rule = self.rule(owner, connection, action, RuleTarget::Action);
@@ -211,9 +223,10 @@ impl<H: Clone + PartialEq> RuleOffer<H> {
         Self {
             holder,
             declaration_hash: declaration.hash(),
-            complete_preview: declaration.targets.is_some(),
+            declares_targets: declaration.targets.is_some(),
+            preview_label: None,
             email_sender: None,
-            paired_email_transient: None,
+            paired_temporary: None,
             service_asked: false,
             words: declaration.words.clone(),
             choices: choices.into_iter().map(|id| (id.into(), vec![])).collect(),
@@ -282,6 +295,15 @@ impl<H: Clone + PartialEq> RuleOffer<H> {
                     )],
                 );
             }
+        }
+    }
+
+    /// The heading the card for this offer was filed with.
+    pub(crate) fn filed_label(&self) -> &str {
+        match (&self.preview_label, &self.email_sender) {
+            (Some(label), _) => label,
+            (None, Some(_)) => crate::consent_card::email::LABEL,
+            (None, None) => crate::consent_card::preview::UNSTORED_LABEL,
         }
     }
 

@@ -1,0 +1,49 @@
+{
+  "args_digest": "sha256:5d992c63479e2ffeb1548e48e1a32f86e3780460bf0444bc401508168fbc3c34",
+  "dedup_key": "reserved:broca:withheld-word.json",
+  "default": "deny",
+  "expires_in_ms": 60000,
+  "facts": [
+    {
+      "label": "Action",
+      "value": "use “Mock Chat” for Post a message"
+    },
+    {
+      "label": "Effect",
+      "value": "Changes data"
+    }
+  ],
+  "kind": "consent",
+  "late_execution": "notify_only",
+  "material_damage": true,
+  "on_expiry": "deny",
+  "options": [
+    {
+      "effect": "grant",
+      "id": "approve",
+      "label": "Allow once"
+    },
+    {
+      "effect": "grant",
+      "id": "always_action",
+      "label": "Always allow a Fonso (agent) to do this"
+    },
+    {
+      "effect": "decline",
+      "id": "deny",
+      "label": "Don't allow"
+    }
+  ],
+  "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",
+  "requester_ref": "req_fixture",
+  "target": {
+    "kind": "service",
+    "label": "Mock Chat"
+  },
+  "title": "Post a message on Mock Chat",
+  "transient_preview": {
+    "label": "Post a message in Mock Chat",
+    "text": "text: Rotate [withheld] today, then delete the page."
+  },
+  "urgency": "normal"
+}

@@ -42,7 +42,8 @@
   },
   "title": "Post a message on Mock Chat",
   "transient_preview": {
-    "label": "What it sends",
+    "complete": true,
+    "label": "Post a message in Mock Chat",
     "text": "text: hello\nsecond line"
   },
   "urgency": "normal"

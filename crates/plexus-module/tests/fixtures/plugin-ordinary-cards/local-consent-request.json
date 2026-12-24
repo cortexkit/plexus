@@ -35,7 +35,7 @@
     }
   ],
   "preview": {
-    "label": "Will send",
+    "label": "Post a message in Mock Chat",
     "text": "text: hello\nsecond line"
   },
   "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",

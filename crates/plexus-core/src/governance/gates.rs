@@ -1102,7 +1102,7 @@ where
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
             let mut offer = RuleOffer::once(holder.clone(), &declaration);
             offer.service_asked = request.service_asked;
-            let offer = if let Some((sender, _)) = &email {
+            let mut offer = if let Some((sender, _)) = &email {
                 offer.email_sender = Some(sender.clone());
                 if let Some(address) =
                     self.offered_email_rule(&connection, &request.args, &holder, sender)
@@ -1125,7 +1125,12 @@ where
                     winners.uncovered(&targets),
                 )
             };
-            if offer.complete_preview || email.is_some() {
+            if email.is_none() {
+                offer.preview_label = Some(self.preview_label(&connection.app_key, &action)?);
+            }
+            // A call that names destinations is refused when its whole text
+            // wouldn't fit a request, instead of being shown in part.
+            if offer.declares_targets || email.is_some() {
                 let service_label = self.service_label(&connection.app_key);
                 let action_label = action_label(&action, &request.action);
                 let preview_id = crate::storage::new_id("req");
@@ -1134,6 +1139,15 @@ where
                     .as_ref()
                     .map(|key| format!("{}:{key}", request.principal))
                     .unwrap_or_else(|| preview_id.clone());
+                let shown = match &email {
+                    Some((_, preview)) => preview.clone(),
+                    None => CardPreview::uncut(
+                        offer.filed_label(),
+                        &request.args,
+                        declaration.targets.as_deref().unwrap_or_default(),
+                    )
+                    .map_err(|_| Denial::StoreFailure)?,
+                };
                 let preview = ParkedApproval {
                     request_id: &preview_id,
                     dedup_key: &dedup_key,
@@ -1141,13 +1155,14 @@ where
                     service_label: &service_label,
                     risk: action.risk_shown(),
                     args: &request.args,
-                    complete_preview: true,
-                    args_digest: &args_hash,
-                    expires_in_ms: APPROVAL_TTL_MS,
+                    preview: &shown,
                     // Bound for the larger filing, even if Approvals falls
                     // back to a normal preview at filing time.
-                    transient_preview: email.as_ref().map(|(_, preview)| preview),
-                    email_preview: email.as_ref().map(|(_, preview)| preview),
+                    temporary_preview: email.is_some(),
+                    reads_complete: true,
+                    args_digest: &args_hash,
+                    expires_in_ms: APPROVAL_TTL_MS,
+                    email: email.is_some(),
                     email_scope: email
                         .as_ref()
                         .and_then(|_| self.local_email_scope(&request.connection_id)),

@@ -10,6 +10,7 @@ use crate::consent_card::{
 use crate::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
 use crate::test_scratch::Scratch;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ const MARKER: &str = "transient-preview-marker-6f1d0c";
 /// A fake Approvals: records filings and answers reads from a queue of
 /// outcomes (`approve`, `deny`, `expired`, `withdrawn`, `lost`, `pending`).
 struct Approvals {
-    advertised: bool,
+    advertised: AtomicBool,
     filed: Mutex<Vec<Value>>,
     outcomes: Mutex<VecDeque<&'static str>>,
 }
@@ -26,7 +27,7 @@ struct Approvals {
 impl Approvals {
     fn new(advertised: bool) -> Arc<Self> {
         Arc::new(Self {
-            advertised,
+            advertised: advertised.into(),
             filed: Mutex::default(),
             outcomes: Mutex::default(),
         })
@@ -68,7 +69,7 @@ fn record(filed: &Value, id: &str, outcome: &str) -> Value {
 
 impl ElicitationRoute for Approvals {
     fn supports_transient_preview(&self) -> bool {
-        self.advertised
+        self.advertised.load(Ordering::SeqCst)
     }
 
     fn call_scoped(
@@ -112,7 +113,8 @@ impl ScopeReader for LiveAgent {
     }
 }
 
-/// Keep the same destination override whether or not the tool opts in.
+/// Keep the same destination override whether or not the package still names the
+/// tool's preview, which once was how a tool opted in.
 fn server_listed(store: &PlexusStore, transient_preview: bool) {
     let mut baseline = json!({"name": "write_item", "risk": "write",
         "targets": [{"pointer": "/repo", "kind": "email"}],
@@ -252,17 +254,24 @@ fn assert_cleared(plugin: &Plugin, id: &str) {
 }
 
 #[test]
-fn an_opted_in_server_listed_call_files_its_arguments_as_a_transient_preview() {
-    let plugin = plugin();
-    let id = held(&plugin.engine, send("line one\nline two"));
-    let card = &plugin.approvals.filed()[0];
-    assert!(card.get("preview").is_none(), "{card}");
-    assert_eq!(
-        card["transient_preview"],
-        json!({"label": "What it sends",
-            "text": "repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: line one\nline two"})
-    );
-    assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(0));
+fn every_server_listed_call_files_its_arguments_as_a_transient_preview() {
+    for declared in [false, true] {
+        let plugin = plugin_with(true, Some(declared));
+        let id = held(&plugin.engine, send("line one\nline two"));
+        let card = &plugin.approvals.filed()[0];
+        assert!(card.get("preview").is_none(), "{card}");
+        assert_eq!(
+            card["transient_preview"],
+            json!({"label": "Write item in Plugin fixture",
+                "text": "repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: line one\nline two"})
+        );
+        assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(0));
+        assert_eq!(
+            settle(&plugin, &id, "approve").unwrap().transmission,
+            TransmissionState::Sent
+        );
+        assert_cleared(&plugin, &id);
+    }
 
     // A reviewed connector keeps today's stored preview.
     let reviewed = plugin_with(true, None);
@@ -274,44 +283,43 @@ fn an_opted_in_server_listed_call_files_its_arguments_as_a_transient_preview() {
 }
 
 #[test]
-fn an_undeclared_server_listed_call_files_an_ordinary_card() {
-    for advertised in [false, true] {
-        let plugin = plugin_with(advertised, Some(false));
-        let id = held(&plugin.engine, send("hello"));
+fn an_approvals_without_transient_previews_gets_an_ordinary_card_that_shows_everything() {
+    let message = format!("{}; the end", "word ".repeat(400));
+    for declared in [false, true] {
+        let plugin = plugin_with(false, Some(declared));
+        let id = held(&plugin.engine, send(&message));
         let filed = plugin.approvals.filed();
         assert_eq!(filed.len(), 1);
         assert!(filed[0].get("transient_preview").is_none(), "{filed:?}");
-        assert_eq!(filed[0]["preview"]["label"], "Will send");
+        assert_eq!(
+            filed[0]["preview"],
+            json!({"label": "Write item in Plugin fixture",
+                "text": format!("repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: {message}")})
+        );
         assert_eq!(stored(&plugin, &id).transient_preview_refiles, None);
 
+        // The card already filed stays the one that is answered.
+        plugin.approvals.advertised.store(true, Ordering::SeqCst);
         assert_eq!(
             settle(&plugin, &id, "approve").unwrap().transmission,
             TransmissionState::Sent
         );
-        assert_eq!(stored(&plugin, &id).args_snapshot["body"], "hello");
+        assert_eq!(stored(&plugin, &id).args_snapshot["body"], message);
     }
 }
 
 #[test]
-fn an_opted_in_server_listed_call_is_refused_unsent_when_approvals_lacks_transient_previews() {
-    let plugin = plugin_with(false, Some(true));
-    let result = plugin.engine.authorize(send(MARKER));
+fn a_tool_renamed_while_its_card_is_open_still_runs_when_approved() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    plugin.engine.store().sql_for_test(|conn| {
+        conn.execute("UPDATE catalog_actions SET title = 'Send it'", [])?;
+        Ok(())
+    });
     assert_eq!(
-        result,
-        Err(Denial::ConsentUnavailable {
-            action: "write_item".into()
-        })
+        settle(&plugin, &id, "approve").unwrap().transmission,
+        TransmissionState::Sent
     );
-    assert!(plugin.approvals.filed().is_empty());
-    assert_eq!(sent(&plugin), 0);
-    let rows = plugin
-        .engine
-        .store()
-        .list_action_requests("direct")
-        .unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].status, "cancelled");
-    assert_cleared(&plugin, &rows[0].request_id);
 }
 
 #[test]
@@ -375,21 +383,25 @@ fn an_approval_dispatches_only_with_the_digest_of_the_held_arguments_preview() {
 }
 
 #[test]
-fn a_credential_shaped_argument_is_withheld_and_the_digest_check_still_passes() {
+fn only_the_credential_is_withheld_and_the_digest_check_still_passes() {
     let plugin = plugin();
     let token = format!("ghp_{}", "Z".repeat(36));
-    let id = held(&plugin.engine, send(&token));
+    let message = format!("publish {token} everywhere");
+    let id = held(&plugin.engine, send(&message));
     let card = &plugin.approvals.filed()[0];
     assert_eq!(
         card["transient_preview"]["text"],
-        "repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: [withheld]"
+        "repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: publish [withheld] everywhere"
     );
     assert!(!card.to_string().contains(&token));
     assert_eq!(
         settle(&plugin, &id, "approve").unwrap().transmission,
         TransmissionState::Sent
     );
-    assert_eq!(plugin.engine.transport().requests()[0].args["body"], token);
+    assert_eq!(
+        plugin.engine.transport().requests()[0].args["body"],
+        message
+    );
 }
 
 #[test]
@@ -445,10 +457,10 @@ fn a_lost_preview_is_refiled_once_with_the_same_preview() {
 }
 
 #[test]
-fn a_lost_preview_cannot_refile_as_an_ordinary_card_after_opt_out() {
+fn a_lost_preview_cannot_refile_as_a_card_that_approvals_would_store() {
     let plugin = plugin();
     let id = held(&plugin.engine, send("hello"));
-    server_listed(plugin.engine.store(), false);
+    plugin.approvals.advertised.store(false, Ordering::SeqCst);
 
     assert_eq!(
         settle(&plugin, &id, "lost"),

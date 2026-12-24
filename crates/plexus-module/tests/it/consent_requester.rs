@@ -412,8 +412,12 @@ async fn cingulate_module_fixture() {
             // records only its digest.
             if let Some(preview) = record.as_object_mut().unwrap().remove("transient_preview") {
                 assert!(params.get("preview").is_none(), "{params}");
+                // The digest covers the heading and the text, not `complete`.
                 record["preview_digest"] = json!(plexus_core::jcs::sha256_hex(
-                    &plexus_core::jcs::canonicalize(&preview).unwrap()
+                    &plexus_core::jcs::canonicalize(
+                        &json!({"label": preview["label"], "text": preview["text"]})
+                    )
+                    .unwrap()
                 ));
             }
             record["elicitation_id"] = json!(id);
@@ -542,7 +546,7 @@ impl Fixture {
 
     async fn build(targeted: bool, plugin: Option<Plugin>) -> Self {
         let daemon = if plugin.as_ref().is_some_and(|p| p.advertised_preview) {
-            Daemon::providing(&["transient-preview/v1"]).await
+            Daemon::providing(&["transient-preview/v1", "transient-preview-once/v1"]).await
         } else {
             Daemon::new().await
         };
@@ -1196,16 +1200,20 @@ async fn a_late_answer_does_not_execute_until_the_agent_recalls() {
 
 /// Service Connections' own filings for server-listed plugin cards, pinned in
 /// `tests/fixtures/plugin-transient-preview-v1/` (see its README).
-fn plugin_preview_fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/plugin-transient-preview-v1")
-}
+const PLUGIN_PREVIEWS: &str = "plugin-transient-preview-v1";
 
-/// Compare `body` with the pinned filing `file`, or rewrite it and its
-/// checksum when `PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES` is set.
-fn pin_plugin_filing(file: &str, body: &Value) {
-    let bytes = format!("{}\n", serde_json::to_string_pretty(body).unwrap());
+/// Compare `body` with the filing `file` pinned in the fixture folder
+/// `folder`, or rewrite it and its checksum when
+/// `PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES` is set. The two members that
+/// differ between runs are replaced.
+fn pin_filing(folder: &str, file: &str, mut body: Value) {
+    body["requester_ref"] = json!("req_fixture");
+    body["expires_in_ms"] = json!(60000);
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&body).unwrap());
     let checksum = format!("{:x}  {file}", Sha256::digest(bytes.as_bytes()));
-    let root = plugin_preview_fixtures();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(folder);
     if std::env::var_os("PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES").is_some() {
         fs::write(root.join(file), &bytes).unwrap();
         let sums_path = root.join("SHA256SUMS");
@@ -1233,17 +1241,15 @@ async fn plugin_card_files_a_transient_preview_and_dispatches_its_approval() {
             .authorize(f.request("original", "hello\nsecond line")),
         Err(Denial::ActionRequestCreated { .. })
     ));
-    let mut body = f.ops(CONSENT_REQUEST)[0].clone();
+    let body = f.ops(CONSENT_REQUEST)[0].clone();
     assert!(body.get("preview").is_none(), "{body}");
     assert_eq!(
         body["transient_preview"],
-        json!({"label":"What it sends","text":"text: hello\nsecond line"})
+        json!({"label":"Post a message in Mock Chat","text":"text: hello\nsecond line","complete":true})
     );
     assert_eq!(body["requester_ref"], f.rows()[0].request_id);
     assert!(body["expires_in_ms"].as_i64().is_some_and(|ttl| ttl > 0));
-    body["requester_ref"] = json!("req_fixture");
-    body["expires_in_ms"] = json!(60000);
-    pin_plugin_filing("local-consent-request.json", &body);
+    pin_filing(PLUGIN_PREVIEWS, "local-consent-request.json", body);
 
     f.daemon.behavior(json!({"answer":"approve"}));
     let sent = f.call("recall", "hello\nsecond line").unwrap();
@@ -1254,12 +1260,93 @@ async fn plugin_card_files_a_transient_preview_and_dispatches_its_approval() {
     assert!(row.args_snapshot.is_null(), "{row:?}");
 }
 
+/// The cards the apps have to show, recorded for Approvals and the apps: see
+/// `tests/fixtures/approval-card-previews-v1/README.md`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn undeclared_plugin_write_files_an_ordinary_card_without_preview_capability() {
+async fn approval_card_previews_are_recorded_for_the_apps() {
+    let folder = "approval-card-previews-v1";
+    let long_line = format!(
+        "INSERT/**/INTO/**/orders/**/VALUES{};DROP/**/TABLE/**/orders",
+        "(1,'x'),".repeat(2_500)
+    );
+    let many_lines = (1..=1_780)
+        .map(|line| format!("Line {line} of a page that is nearly too long."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let cut = (1..=4_500)
+        .map(|line| format!("Line {line} of a page that is much too long."))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let withheld = format!("Rotate ghp_{} today, then delete the page.", "Z".repeat(36));
+    let whole = |body: &Value| body["transient_preview"]["complete"] == true;
+    let says_shown = |body: &Value| {
+        body["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("with the arguments shown?")
+    };
+
+    let f = Fixture::plugin(true).await;
+    for (index, (file, text, complete)) in [
+        ("short.json", "hello\nsecond line", true),
+        ("many-lines.json", many_lines.as_str(), true),
+        ("long-line.json", long_line.as_str(), true),
+        ("cut.json", cut.as_str(), false),
+        ("withheld-word.json", withheld.as_str(), false),
+        (
+            "unseen-characters.json",
+            "Pay \u{202e}001\u{202c} to\u{200b} Ada ❤\u{fe0f}",
+            true,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(matches!(
+            f.engine.authorize(f.request(file, text)),
+            Err(Denial::ActionRequestCreated { .. })
+        ));
+        let body = f.ops(CONSENT_REQUEST)[index].clone();
+        let shown = body["transient_preview"]["text"].as_str().unwrap();
+        assert!(shown.len() <= preview::TEXT_MAX_BYTES, "{file}");
+        assert_eq!(whole(&body), complete, "{file}");
+        assert_eq!(says_shown(&body), file != "cut.json", "{file}");
+        if file == "many-lines.json" {
+            assert!(
+                shown.len() > preview::TEXT_MAX_BYTES - 5_000,
+                "{}",
+                shown.len()
+            );
+        }
+        pin_filing(folder, file, body);
+    }
+    // The person who allows a card that shows a part allows the whole call.
+    f.daemon.behavior(json!({"answer":"approve"}));
+    let sent = f.call("cut.json", &cut).unwrap();
+    assert_eq!(sent.transmission, TransmissionState::Sent);
+    assert_eq!(f.engine.transport().requests()[0].args["text"], cut);
+
+    let reviewed = Fixture::new().await;
+    assert!(matches!(
+        reviewed
+            .engine
+            .authorize(reviewed.request("reviewed", "hello\nsecond line")),
+        Err(Denial::ActionRequestCreated { .. })
+    ));
+    let body = reviewed.ops(CONSENT_REQUEST)[0].clone();
+    assert_eq!(
+        body["preview"],
+        json!({"label":"Will send","text":"text: hello\nsecond line"})
+    );
+    pin_filing(folder, "reviewed-connection.json", body);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_plugin_write_files_an_ordinary_card_without_preview_capability() {
     let f = Fixture::build(
         false,
         Some(Plugin {
-            declared_preview: false,
+            declared_preview: true,
             advertised_preview: false,
         }),
     )
@@ -1287,19 +1374,6 @@ async fn undeclared_plugin_write_files_an_ordinary_card_without_preview_capabili
     let row = &f.rows()[0];
     assert_eq!(row.status, "consumed");
     assert_eq!(row.args_snapshot["text"], "hello\nsecond line");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn plugin_card_is_refused_unsent_when_cingulate_does_not_advertise_transient_previews() {
-    let f = Fixture::plugin(false).await;
-    let reply = f.call("original", "hello");
-    assert!(
-        matches!(reply, Err(Denial::ConsentUnavailable { .. })),
-        "{reply:?}"
-    );
-    assert!(f.ops(CONSENT_REQUEST).is_empty());
-    assert_eq!(f.sent(), 0);
-    assert!(f.rows()[0].args_snapshot.is_null());
 }
 
 /// Approvals' recorded requester replies, served byte for byte over the real
@@ -1348,9 +1422,11 @@ async fn transient_preview_samples_decode_through_the_requester_route() {
     };
     let digest_of = |file: &Value| {
         let filed = &file["params"]["transient_preview"];
-        TransientPreview {
-            label: "Draft",
+        CardPreview {
+            label: "Draft".into(),
             text: filed["text"].as_str().unwrap().into(),
+            cut: false,
+            withheld: false,
         }
         .digest()
         .unwrap()

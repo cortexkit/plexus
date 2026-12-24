@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::scope::CallScope;
-use crate::secret_input::{contains_secret_input, withhold_from_preview};
+use crate::secret_input::contains_secret_input;
 use crate::storage::{ActionRequestRecord, PlexusStore};
 
 pub const CONTROL_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -44,13 +44,6 @@ pub(crate) const OUTCOME_UNKNOWN: &str = "outcome_unknown";
 /// one the operator approved through the `requests` tool.
 pub const CONSENT_CARD_DECIDER_PREFIX: &str = "consent_card:";
 
-/// The longest preview text a card carries, in characters. The preview is a
-/// reminder of what will be sent, not a copy of it.
-const PREVIEW_TEXT_MAX_CHARS: usize = 600;
-/// The longest rendering of any one argument value in the preview.
-const PREVIEW_VALUE_MAX_CHARS: usize = 160;
-/// Shown in place of an argument whose name marks it as secret.
-const PREVIEW_WITHHELD: &str = "[withheld]";
 /// The longest card lifetime Cingulate accepts (24 hours).
 const MAX_EXPIRES_IN_MS: i64 = 86_400_000;
 
@@ -88,8 +81,8 @@ pub trait ElicitationRoute: Send + Sync {
     }
 
     /// Whether Approvals advertises `transient-preview/v1`. A route that cannot
-    /// tell answers false, so opted-in cards are refused rather than filed
-    /// with a preview Approvals would store.
+    /// tell answers false, so the card is filed with a preview every version of
+    /// Approvals can show.
     fn supports_transient_preview(&self) -> bool {
         false
     }
@@ -142,18 +135,20 @@ pub struct ParkedApproval<'a> {
     pub risk: &'a str,
     /// The arguments the action will be sent with.
     pub args: &'a Value,
-    /// Recipient-declaring sends require the entire text and every recipient,
-    /// not a bounded reminder. Their wire size is checked before parking.
-    pub complete_preview: bool,
+    /// What the card shows of those arguments.
+    pub preview: &'a CardPreview,
+    /// Filed as `transient_preview`, which Approvals drops when the card
+    /// settles, in place of a stored `preview`.
+    pub temporary_preview: bool,
+    /// Whether Approvals reads `complete` on a temporary preview.
+    pub reads_complete: bool,
     /// Plexus's JCS (RFC 8785) SHA-256 of those arguments, as stored on the
     /// request.
     pub args_digest: &'a str,
     /// How long the request has left before it expires.
     pub expires_in_ms: i64,
-    /// Filed as `transient_preview` in place of the stored `preview`, for
-    /// server-listed plugin tools that opt in to a temporary preview.
-    pub transient_preview: Option<&'a TransientPreview>,
-    pub(crate) email_preview: Option<&'a TransientPreview>,
+    /// The call sends an email, and `preview` shows that email.
+    pub(crate) email: bool,
     /// Local Gmail sends name their connection and computer for the apps. Other
     /// cards, and sends whose machine id is not known yet, leave this unset.
     pub(crate) email_scope: Option<email::EmailScope<'a>>,
@@ -162,8 +157,7 @@ pub struct ParkedApproval<'a> {
 /// The `consent.request` body for one call held for approval.
 ///
 /// Every field is built from what the user must judge: what will be done, on
-/// which service, with which arguments. No argument whose name marks it as
-/// secret is rendered, and the body as a whole never names a secret-looking
+/// which service, with which arguments. No credential is rendered, and the body as a whole never names a secret-looking
 /// key (`contains_secret_input` holds false for it).
 pub fn consent_request_body(parked: &ParkedApproval<'_>) -> Value {
     local_request_body(parked, local_options::once_options(), None)
@@ -185,10 +179,15 @@ fn local_request_body(
         ),
         _ => format!("It changes data in {}.", parked.service_label),
     };
+    let arguments = if parked.preview.cut {
+        "? Its arguments are too long to show in full."
+    } else {
+        " with the arguments shown?"
+    };
     let mut body = request_body(
         parked,
         &format!(
-            "Allow {} to run once on {} with the arguments shown? {consequence}",
+            "Allow {} to run once on {}{arguments} {consequence}",
             parked.action_label, parked.service_label
         ),
         options,
@@ -208,9 +207,9 @@ fn local_request_body(
 #[path = "consent_card/local_options.rs"]
 mod local_options;
 pub(crate) use local_options::{local_request_wire_bound, standing_rule_options};
-#[path = "consent_card/transient_preview.rs"]
-pub mod transient_preview;
-pub use transient_preview::TransientPreview;
+#[path = "consent_card/preview.rs"]
+pub mod preview;
+pub use preview::CardPreview;
 pub(crate) mod email;
 pub mod sign_in;
 
@@ -247,7 +246,6 @@ pub(crate) fn request_body(
         "requester_ref": parked.request_id,
         "dedup_key": parked.dedup_key,
         "args_digest": parked.args_digest,
-        "preview": {"label": "Will send", "text": if parked.complete_preview { complete_preview_text(parked.args) } else { preview_text(parked.args) }},
         "facts": [
             {"label": "Action", "value": parked.action_label},
             {"label": "Effect", "value": match parked.risk {
@@ -257,26 +255,38 @@ pub(crate) fn request_body(
             }},
         ],
     });
-    // Approvals refuses a filing that carries both members, and a temporary
-    // preview must never fall back to one Approvals would store.
-    if let Some(preview) = parked.transient_preview {
-        body["transient_preview"] = preview.to_wire();
-        body.as_object_mut()
-            .expect("card body object")
-            .remove("preview");
+    if parked.temporary_preview {
+        file_temporary_preview(&mut body, parked.preview, parked.reads_complete);
+    } else {
+        body["preview"] = parked.preview.to_wire();
     }
-    if let Some(preview) = parked.email_preview {
+    if parked.email {
         email::apply(
             &mut body,
             parked.args,
-            preview,
-            parked.transient_preview.is_some(),
+            parked.temporary_preview,
             parked
                 .email_scope
                 .map(|scope| (scope, parked.service_label)),
         );
     }
     body
+}
+
+/// Show `preview` on the card without letting Approvals store it. A filing that
+/// carries both kinds of preview is refused, so this replaces the other one.
+pub(crate) fn file_temporary_preview(
+    body: &mut Value,
+    preview: &CardPreview,
+    reads_complete: bool,
+) {
+    let mut member = preview.to_wire();
+    if reads_complete && preview.shows_everything() {
+        member["complete"] = Value::Bool(true);
+    }
+    let body = body.as_object_mut().expect("card body object");
+    body.remove("preview");
+    body.insert("transient_preview".into(), member);
 }
 
 /// The app display name shared by local and federated cards: the manifest's
@@ -292,57 +302,6 @@ pub(crate) fn service_label(store: &PlexusStore, app_key: &str) -> String {
         .unwrap_or_else(|| app_key.to_string())
 }
 
-/// A bounded, readable rendering of an action's arguments, one `name: value`
-/// line per top-level argument. An argument whose name marks it as secret,
-/// whose value holds such an argument, or whose value contains something
-/// shaped like a credential (a `ghp_` token, a JWT, ...), is shown as
-/// withheld; its value is never rendered. Long values are cut, and the whole text is capped at
-/// [`PREVIEW_TEXT_MAX_CHARS`].
-fn preview_text(args: &Value) -> String {
-    let text = match args {
-        Value::Object(object) if object.is_empty() => "(no arguments)".to_string(),
-        Value::Object(object) => object
-            .iter()
-            .map(|(key, value)| {
-                let rendered = if withhold_from_preview(key, value) {
-                    PREVIEW_WITHHELD.to_string()
-                } else {
-                    render_value(value)
-                };
-                format!("{key}: {rendered}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        other if withhold_from_preview("", other) => PREVIEW_WITHHELD.to_string(),
-        other => render_value(other),
-    };
-    truncate_chars_with_ellipsis(&text, PREVIEW_TEXT_MAX_CHARS)
-}
-
-/// The same secret filter as the ordinary preview, without truncating values.
-fn complete_preview_text(args: &Value) -> String {
-    match args {
-        Value::Object(object) if object.is_empty() => "(no arguments)".into(),
-        Value::Object(object) => object
-            .iter()
-            .map(|(key, value)| {
-                let rendered = if withhold_from_preview(key, value) {
-                    PREVIEW_WITHHELD.to_owned()
-                } else if let Value::String(text) = value {
-                    text.clone()
-                } else {
-                    value.to_string()
-                };
-                format!("{key}: {rendered}")
-            })
-            .collect::<Vec<_>>()
-            .join("\n"),
-        other if withhold_from_preview("", other) => PREVIEW_WITHHELD.into(),
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
 /// The card request has no string limit of its own. Its serialized size is
 /// bounded by the daemon's maximum frame body, including the method and params,
 /// JSON escaping, and card metadata, so the full request must be measured.
@@ -350,26 +309,6 @@ pub fn consent_request_wire_len(parked: &ParkedApproval<'_>) -> usize {
     serde_json::to_vec(&json!({"method": CONSENT_REQUEST, "params": consent_request_body(parked)}))
         .expect("consent body is serializable JSON")
         .len()
-}
-
-fn render_value(value: &Value) -> String {
-    let rendered = match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    };
-    truncate_chars_with_ellipsis(&rendered, PREVIEW_VALUE_MAX_CHARS)
-}
-
-/// Cut `text` to at most `max` characters, the ellipsis that marks a cut
-/// included, so a preview never exceeds the card's character budget.
-fn truncate_chars_with_ellipsis(text: &str, max: usize) -> String {
-    match crate::text::prefix_within_chars(text, max) {
-        (_, false) => text.to_string(),
-        (_, true) => {
-            let (kept, _) = crate::text::prefix_within_chars(text, max.saturating_sub(1));
-            format!("{kept}…")
-        }
-    }
 }
 
 /// The requester for approval cards. Held-call cards retain their original
@@ -817,24 +756,6 @@ pub(crate) fn execution_from_dispatch(
 mod tests {
     use super::*;
 
-    #[test]
-    fn preview_truncation_counts_the_ellipsis_inside_the_budget() {
-        let counted = "preview cut after a character count";
-        assert_eq!(
-            truncate_chars_with_ellipsis("aé😀b", 4),
-            "aé😀b",
-            "{counted}"
-        );
-        assert_eq!(truncate_chars_with_ellipsis("aé😀b", 3), "aé…", "{counted}");
-        assert_eq!(truncate_chars_with_ellipsis("aé😀b", 1), "…", "{counted}");
-        assert_eq!(truncate_chars_with_ellipsis("aé😀b", 0), "…", "{counted}");
-        assert_eq!(truncate_chars_with_ellipsis("", 0), "", "{counted}");
-        let long = "é".repeat(PREVIEW_VALUE_MAX_CHARS + 1);
-        let cut = truncate_chars_with_ellipsis(&long, PREVIEW_VALUE_MAX_CHARS);
-        assert_eq!(cut.chars().count(), PREVIEW_VALUE_MAX_CHARS, "{counted}");
-        assert!(cut.ends_with("é…"), "{counted}");
-    }
-
     fn report(
         transmission: crate::transport::TransmissionState,
         outcome: crate::governance::TransportOutcome,
@@ -1052,12 +973,21 @@ mod tests {
         assert_eq!(reply["state"], "answered");
     }
 
-    fn parked<'a>(args: &'a Value, risk: &'a str) -> ParkedApproval<'a> {
+    fn shown(args: &Value) -> CardPreview {
+        CardPreview::build(preview::LABEL, args, &[]).unwrap()
+    }
+
+    fn body(args: &Value, risk: &str) -> Value {
+        consent_request_body(&parked(args, &shown(args), risk))
+    }
+
+    fn parked<'a>(args: &'a Value, preview: &'a CardPreview, risk: &'a str) -> ParkedApproval<'a> {
         ParkedApproval {
-            transient_preview: None,
-            email_preview: None,
+            preview,
+            temporary_preview: false,
+            reads_complete: false,
+            email: false,
             email_scope: None,
-            complete_preview: false,
             request_id: "req-1",
             dedup_key: "reserved:broca:call-1",
             action_label: "Send message",
@@ -1078,7 +1008,7 @@ mod tests {
             "items": [{"client_secret": "sec-value-3"}],
             "text": "hello",
         });
-        let body = consent_request_body(&parked(&args, "write"));
+        let body = body(&args, "write");
         let rendered = body.to_string();
         for secret in ["tok-value-1", "pw-value-2", "sec-value-3"] {
             assert!(!rendered.contains(secret), "{secret} leaked: {rendered}");
@@ -1087,13 +1017,20 @@ mod tests {
         let text = body["preview"]["text"].as_str().unwrap();
         assert!(text.contains("channel: #general"), "{text}");
         assert!(text.contains("api_token: [withheld]"), "{text}");
-        assert!(text.contains("auth: [withheld]"), "{text}");
-        assert!(text.contains("items: [withheld]"), "{text}");
+        // What stands beside a secret stays readable.
+        assert!(
+            text.contains(r#"auth: {"password":"[withheld]"}"#),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#"items: [{"client_secret":"[withheld]"}]"#),
+            "{text}"
+        );
     }
 
-    /// A value shaped like a credential is withheld from the card even under
-    /// an innocent argument name, in both the bounded and the complete
-    /// preview. Hiding it costs nothing; the call itself is not refused for it.
+    /// A word shaped like a credential is withheld from the card even under an
+    /// innocent argument name, and only that word. The call itself is not
+    /// refused for it.
     #[test]
     fn a_token_shaped_value_under_an_innocent_name_never_reaches_the_card() {
         let token = format!("ghp_{}", "Z".repeat(36));
@@ -1101,16 +1038,12 @@ mod tests {
             "channel": "#general",
             "text": format!("use {token} for the deploy"),
         });
-        for complete_preview in [false, true] {
-            let mut card = parked(&args, "write");
-            card.complete_preview = complete_preview;
-            let body = consent_request_body(&card);
-            let rendered = body.to_string();
-            assert!(!rendered.contains(&token), "the token leaked: {rendered}");
-            let text = body["preview"]["text"].as_str().unwrap();
-            assert!(text.contains("text: [withheld]"), "{text}");
-            assert!(text.contains("channel: #general"), "{text}");
-        }
+        let body = body(&args, "write");
+        assert!(!body.to_string().contains(&token), "the token leaked");
+        assert_eq!(
+            body["preview"]["text"],
+            "channel: #general\ntext: use [withheld] for the deploy"
+        );
         assert!(
             !contains_secret_input(&args),
             "the call carrying it is not refused"
@@ -1118,24 +1051,74 @@ mod tests {
     }
 
     #[test]
-    fn the_preview_is_bounded() {
-        let args = json!({"body": "x".repeat(10_000), "more": "y".repeat(10_000),
-                          "a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6});
-        let text = preview_text(&args);
-        assert!(text.chars().count() <= PREVIEW_TEXT_MAX_CHARS, "{text}");
-        assert!(text.contains('…'));
+    fn the_card_shows_every_argument_to_its_last_character() {
+        let sql = format!("{}; DROP TABLE orders", "SELECT 1 ".repeat(40));
+        let long = "x".repeat(300);
+        let args = json!({"query": sql, "a": long, "b": long, "c": long,
+            "to": long, "visibility": "public"});
+        let body = body(&args, "write");
+        let text = body["preview"]["text"].as_str().unwrap();
+        for (name, value) in args.as_object().unwrap() {
+            let line = format!("{name}: {}", value.as_str().unwrap());
+            assert!(text.contains(&line), "{name} is not shown in full");
+        }
+        assert_eq!(
+            body["prompt"],
+            "Allow Send message to run once on Slack with the arguments shown? It changes data in Slack."
+        );
+    }
+
+    #[test]
+    fn a_card_that_shows_only_a_part_says_so() {
+        let args = json!({"body": "x".repeat(200_000)});
+        let preview = shown(&args);
+        let mut card = parked(&args, &preview, "write");
+        let ordinary = consent_request_body(&card);
+        let text = ordinary["preview"]["text"].as_str().unwrap();
+        assert_eq!(text.len(), preview::TEXT_MAX_BYTES);
+        assert!(text.starts_with("Showing the first 80 KiB of 196 KiB\n\nbody: x"));
+        assert_eq!(
+            ordinary["prompt"],
+            "Allow Send message to run once on Slack? Its arguments are too long to show in full. It changes data in Slack."
+        );
+
+        card.temporary_preview = true;
+        card.reads_complete = true;
+        let temporary = consent_request_body(&card);
+        assert!(temporary.get("preview").is_none());
+        assert_eq!(temporary["transient_preview"], ordinary["preview"]);
+    }
+
+    #[test]
+    fn only_a_temporary_preview_without_gaps_is_filed_as_complete() {
+        for (args, reads_complete, complete) in [
+            (json!({"body": "hello"}), true, Some(true)),
+            (json!({"body": "hello"}), false, None),
+            (json!({"body": "ckh_0123456789abcdef"}), true, None),
+        ] {
+            let preview = shown(&args);
+            let mut card = parked(&args, &preview, "write");
+            card.temporary_preview = true;
+            card.reads_complete = reads_complete;
+            let body = consent_request_body(&card);
+            let filed = body["transient_preview"].get("complete");
+            assert_eq!(filed.and_then(Value::as_bool), complete, "{args}");
+        }
     }
 
     #[test]
     fn gmail_scope_is_part_of_the_measured_wire_body() {
         let args = json!({"to": ["recipient@example.com"]});
-        let preview = TransientPreview {
-            label: "Email",
+        let preview = CardPreview {
+            label: "Email".into(),
             text: "From: sender@example.com\nTo: recipient@example.com\nSubject: \n\n".into(),
+            cut: false,
+            withheld: false,
         };
-        let mut unscoped = parked(&args, "write");
-        unscoped.transient_preview = Some(&preview);
-        unscoped.email_preview = Some(&preview);
+        let mut unscoped = parked(&args, &preview, "write");
+        unscoped.temporary_preview = true;
+        unscoped.reads_complete = true;
+        unscoped.email = true;
         let mut expected = consent_request_body(&unscoped);
         assert!(expected.get("scope").is_none());
 
@@ -1180,8 +1163,7 @@ mod tests {
     fn material_damage_follows_risk() {
         let args = json!({});
         for (risk, damage) in [("read", false), ("write", true), ("destructive", true)] {
-            let body = consent_request_body(&parked(&args, risk));
-            assert_eq!(body["material_damage"], damage, "{risk}");
+            assert_eq!(body(&args, risk)["material_damage"], damage, "{risk}");
         }
     }
 
@@ -1194,9 +1176,8 @@ mod tests {
             ("destructive", "Can delete data"),
             ("unrecognized", "Changes data"),
         ] {
-            let body = consent_request_body(&parked(&args, risk));
             assert_eq!(
-                body["facts"][1],
+                body(&args, risk)["facts"][1],
                 json!({"label":"Effect","value":effect}),
                 "{risk}"
             );
@@ -1206,7 +1187,7 @@ mod tests {
     #[test]
     fn identity_is_absent_from_the_body() {
         let args = json!({"text": "hello"});
-        let body = consent_request_body(&parked(&args, "write"));
+        let body = body(&args, "write");
         for field in [
             "principal",
             "subject",
@@ -1234,13 +1215,7 @@ mod tests {
                 !crate::secret_input::contains_secret_input(&args),
                 "ordinary key refused"
             );
-            for preview in [preview_text(&args), complete_preview_text(&args)] {
-                assert!(
-                    !preview.contains(value),
-                    "preview exposed a vault handle: {preview}"
-                );
-                assert!(preview.contains(PREVIEW_WITHHELD));
-            }
+            assert_eq!(shown(&args).text, format!("{key}: [withheld]"));
         }
         assert!(crate::secret_input::contains_secret_input(
             &json!({"credential_handle": "x"})

@@ -41,7 +41,7 @@
   ],
   "preview": {
     "label": "Will send",
-    "text": "text: hello\nto: abc@aab.com"
+    "text": "to: abc@aab.com\ntext: hello"
   },
   "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",
   "requester_ref": "req_fixture",

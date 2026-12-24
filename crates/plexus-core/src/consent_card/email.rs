@@ -1,19 +1,20 @@
 //! Gmail's complete send preview and the Approvals Send-once wire members.
 
-use super::{TransientPreview, OPTION_APPROVE, OPTION_DENY};
+use super::preview::{TEXT_MAX_BYTES, UNSEEN_NOTICE};
+use super::{CardPreview, OPTION_APPROVE, OPTION_DENY};
 use crate::email::Account;
 use crate::governance::Denial;
 use crate::manifest::TargetKind;
 use crate::storage::target_rules::ALWAYS_EXACT;
 use crate::targets::{Target, TargetScope};
-use crate::text::bounded_label;
+use crate::text::{bounded_label, show_unseen};
 use serde_json::{json, Value};
 
 pub(crate) const CAPABILITY: &str = "transient-preview-once/v1";
 /// Approvals advertises this when a single option of a card can require the
 /// person's check, so that "Send" on the same card stays one press.
 pub(crate) const OPTION_PRESENCE_CAPABILITY: &str = "option-presence/v1";
-const LABEL: &str = "Email";
+pub(crate) const LABEL: &str = "Email";
 const HEADERS: [(&str, &str); 3] = [("to", "To"), ("cc", "Cc"), ("bcc", "Bcc")];
 
 /// The opaque routing facts Approvals stores for a local Gmail send card.
@@ -28,12 +29,13 @@ pub(crate) struct EmailScope<'a> {
 /// The desktop and phone apps parse the first lines: `From`, `To`, `Cc`, `Bcc` and
 /// `Subject` in that order. `From`, `To` and `Subject` are always present; `Cc` and
 /// `Bcc` are left out when nobody is in them. Recipient lists are joined with `, `,
-/// and an empty line separates the subject from the body.
+/// and an empty line separates the subject from the body. The line that explains
+/// the codes for unseen characters therefore comes last.
 pub(crate) fn build(
     args: &Value,
     account: &Account,
     action: &str,
-) -> Result<(TransientPreview, Vec<Target>), Denial> {
+) -> Result<(CardPreview, Vec<Target>), Denial> {
     let invalid = |field| Denial::RecipientArgumentInvalid {
         pointer: format!("/{field}"),
     };
@@ -83,7 +85,11 @@ pub(crate) fn build(
     text.push_str(subject);
     text.push_str("\n\n");
     text.push_str(scalar("body")?);
-    let limit = super::transient_preview::TEXT_MAX_BYTES;
+    let shown = show_unseen(&text);
+    if shown != text {
+        text = format!("{shown}\n\n({UNSEEN_NOTICE})");
+    }
+    let limit = TEXT_MAX_BYTES;
     if text.len() > limit {
         return Err(Denial::ApprovalPreviewTooLong {
             action: action.into(),
@@ -93,7 +99,13 @@ pub(crate) fn build(
     }
     recipients.sort();
     recipients.dedup();
-    Ok((TransientPreview { label: LABEL, text }, recipients))
+    let preview = CardPreview {
+        label: LABEL.into(),
+        text,
+        cut: false,
+        withheld: false,
+    };
+    Ok((preview, recipients))
 }
 
 pub(super) fn choices(transient: bool) -> Value {
@@ -133,7 +145,6 @@ pub(crate) fn always_option(address: &str) -> Option<Value> {
 pub(crate) fn apply(
     body: &mut Value,
     args: &Value,
-    preview: &TransientPreview,
     transient: bool,
     local: Option<(EmailScope<'_>, &str)>,
 ) {
@@ -152,16 +163,6 @@ pub(crate) fn apply(
     }
     body["options"] = choices(transient);
     body["default"] = json!(OPTION_DENY);
-    let mut preview = preview.to_wire();
-    if transient {
-        preview["complete"] = json!(true);
-        body.as_object_mut()
-            .expect("card body object")
-            .remove("preview");
-        body["transient_preview"] = preview;
-    } else {
-        body["preview"] = preview;
-    }
     if args.get("includeSignature") == Some(&Value::Bool(false)) {
         body["facts"]
             .as_array_mut()
@@ -198,6 +199,25 @@ mod tests {
         assert_eq!(
             preview.text,
             "From: sender@example.com\nTo: one@example.com\nCc: two@example.com\nSubject: \n\n"
+        );
+    }
+
+    #[test]
+    fn unseen_characters_in_a_mail_are_shown_without_moving_its_header() {
+        let account = Account {
+            credential_id: "credential".into(),
+            account_id: "account".into(),
+            address: "sender@example.com".into(),
+        };
+        let args = json!({
+            "to": ["one@example.com"],
+            "subject": "Pay\u{2028}Cc: two@example.com",
+            "body": "Do\u{200b} it.\r\nBye",
+        });
+        let (preview, _) = build(&args, &account, "send_message").unwrap();
+        assert_eq!(
+            preview.text,
+            "From: sender@example.com\nTo: one@example.com\nSubject: Pay\\u2028Cc: two@example.com\n\nDo\\u200b it.\r\nBye\n\n(Characters that can't be seen are shown as codes, such as \\u202e.)"
         );
     }
 

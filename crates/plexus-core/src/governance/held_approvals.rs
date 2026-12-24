@@ -2,7 +2,9 @@
 
 use super::dispatch::DecisionRuleAudit;
 use super::*;
-use crate::consent_card::{preview_digest_matches, withdrawn_for_lost_preview, TransientPreview};
+use crate::consent_card::{
+    preview, preview_digest_matches, withdrawn_for_lost_preview, CardPreview,
+};
 use crate::storage::email_rules::ReviewedAccount;
 use crate::storage::target_rules::{LocalRuleHolder, TargetRuleMatches, ALWAYS_EXACT};
 use crate::targets::Target;
@@ -311,35 +313,39 @@ where
                     .map(|(preview, _)| preview)
             })
             .transpose()?;
-        let preview = if let Some(email) = &email {
-            cards
-                .supports_transient_preview_once()
-                .then(|| email.clone())
-        } else {
-            self.plugin_preview(&connection.app_key, &request.action, &request.args_snapshot)?
+        let is_email = email.is_some();
+        // Approvals keeps the card it has when the same call is filed again, so
+        // a request with a stored preview can't change to a temporary one.
+        let stored_preview =
+            request.elicitation_id.is_some() && request.transient_preview_refiles.is_none();
+        let temporary = !stored_preview
+            && if is_email {
+                cards.supports_transient_preview_once()
+            } else {
+                self.server_listed(&connection.app_key)? && cards.supports_transient_preview()
+            };
+        let preview = match email {
+            Some(email) => email,
+            None => self.call_preview(
+                &connection.app_key,
+                &request.action,
+                &request.args_snapshot,
+                offer.filed_label(),
+            )?,
         };
-        if preview.is_some() {
-            // Mark first: the cancellation below must clear the arguments too.
+        if temporary {
+            // Mark first: a cancellation below must clear the arguments too.
             self.store
                 .mark_transient_preview_request(&connection.principal, request_id)
                 .map_err(|_| Denial::StoreFailure)?;
-            if email.is_none() && !cards.supports_transient_preview() {
-                tracing::warn!(
-                    target: "consent",
-                    %request_id,
-                    "consent card was not filed: Approvals does not advertise transient-preview/v1"
-                );
-                return Err(self.refuse_unfiled_preview_card(&request));
-            }
         } else if request.transient_preview_refiles.is_some() {
-            // A package update must not turn a held temporary preview into
-            // a preview Approvals would store when the card is refiled.
+            // The person's first card promised that Approvals keeps no copy. An
+            // Approvals that has since lost the ability must not get one to store.
             return Err(self.refuse_unfiled_preview_card(&request));
         }
         // Approvals can change between the offer and this filing. An answer is
         // judged by the stored offer, so it must not allow more than the card.
-        if offer.email_rule().is_some() && !(preview.is_some() && cards.supports_option_presence())
-        {
+        if offer.email_rule().is_some() && !(temporary && cards.supports_option_presence()) {
             offer.choices.remove(ALWAYS_EXACT);
             self.store
                 .narrow_rule_offer(&connection.principal, request_id, &offer)
@@ -356,14 +362,15 @@ where
             service_label: &service_label,
             risk: action.risk_shown(),
             args: &request.args_snapshot,
-            complete_preview: offer.complete_preview,
+            preview: &preview,
+            temporary_preview: temporary,
+            reads_complete: cards.supports_transient_preview_once(),
             args_digest: &request.args_hash,
             expires_in_ms,
-            transient_preview: preview.as_ref(),
-            email_preview: email.as_ref(),
-            email_scope: email
-                .as_ref()
-                .and_then(|_| self.local_email_scope(&request.connection_id)),
+            email: is_email,
+            email_scope: is_email
+                .then(|| self.local_email_scope(&request.connection_id))
+                .flatten(),
         };
         if let Err(error) = cards.file(
             &self.store,
@@ -381,7 +388,7 @@ where
             );
             // A temporary preview has no operator fallback: without a card the
             // held arguments would wait in the store with nobody to show them.
-            if preview.is_some() && request.elicitation_id.is_none() {
+            if temporary && request.elicitation_id.is_none() {
                 return Err(self.refuse_unfiled_preview_card(&request));
             }
         }
@@ -422,31 +429,46 @@ where
         Some(address)
     }
 
-    /// Only opted-in tools require temporary-preview support from Approvals.
-    /// Other tools keep their ordinary card so older clients can still use it.
-    pub(super) fn plugin_preview(
-        &self,
-        app_key: &str,
-        action: &str,
-        args: &Value,
-    ) -> Result<Option<TransientPreview>, Denial> {
+    /// Whether the app's tools come from its server's own list. Nobody reviewed
+    /// what such a tool sends, so its card keeps the arguments out of what
+    /// Approvals stores.
+    pub(super) fn server_listed(&self, app_key: &str) -> Result<bool, Denial> {
         let manifest = self
             .store
             .cached_manifest(app_key)
             .map_err(|_| Denial::StoreFailure)?;
-        if manifest.tools != Some(crate::manifest::Tools::FromServer) {
-            return Ok(None);
-        }
-        let Some(baseline) = manifest
-            .actions_baseline
-            .iter()
-            .find(|baseline| baseline.name == action)
-            .filter(|baseline| baseline.transient_preview == Some(true))
-        else {
-            return Ok(None);
-        };
-        TransientPreview::build(args, baseline.targets.as_deref().unwrap_or_default())
-            .map(Some)
+        Ok(manifest.tools == Some(crate::manifest::Tools::FromServer))
+    }
+
+    /// The heading over the arguments on this action's card.
+    pub(super) fn preview_label(
+        &self,
+        app_key: &str,
+        action: &CatalogAction,
+    ) -> Result<String, Denial> {
+        Ok(if self.server_listed(app_key)? {
+            preview::tool_label(
+                &action_label(action, &action.name),
+                &self.service_label(app_key),
+            )
+        } else {
+            preview::LABEL.into()
+        })
+    }
+
+    /// What a card with the heading `label` shows of a call's arguments.
+    pub(super) fn call_preview(
+        &self,
+        app_key: &str,
+        action: &str,
+        args: &Value,
+        label: &str,
+    ) -> Result<CardPreview, Denial> {
+        let targets = self
+            .store
+            .target_declarations(app_key, action)
+            .map_err(|_| Denial::StoreFailure)?;
+        CardPreview::build(label, args, targets.as_deref().unwrap_or_default())
             .map_err(|_| Denial::StoreFailure)
     }
 
@@ -535,11 +557,8 @@ where
         id: &str,
         record: &Value,
     ) -> Option<Denial> {
-        let email_sender = request
-            .rule_offer
-            .as_ref()
-            .and_then(|offer| offer.email_sender.as_ref());
-        let preview = if let Some(sender) = email_sender {
+        let offer = request.rule_offer.as_ref();
+        let preview = if let Some(sender) = offer.and_then(|offer| offer.email_sender.as_ref()) {
             crate::consent_card::email::build(&request.args_snapshot, sender, &request.action)
                 .ok()
                 .map(|(preview, _)| preview)
@@ -548,14 +567,15 @@ where
                 .connection(&request.principal, &request.connection_id)
                 .ok()
                 .flatten()
-                .and_then(|connection| {
-                    self.plugin_preview(
+                .zip(offer)
+                .and_then(|(connection, offer)| {
+                    self.call_preview(
                         &connection.app_key,
                         &request.action,
                         &request.args_snapshot,
+                        offer.filed_label(),
                     )
                     .ok()
-                    .flatten()
                 })
         };
         let expected = preview.and_then(|preview| preview.digest().ok());

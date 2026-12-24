@@ -55,14 +55,15 @@ Use `"actions_baseline": []` if there are no overrides.
 These overrides cannot declare `input_schema`; the server supplies the schema.
 Without `tools`, discovery continues to hold undeclared tools for review.
 
-Set `"transient_preview": true` on a named tool's override to show the call's
-arguments as a temporary preview on its approval card, including for calls from
-paired computers. Approvals keeps that preview only while the card is pending.
-If Approvals does not advertise `transient-preview/v1`, the opted-in call is
-refused without being sent. Omit the field or set it to `false` to keep the
-ordinary approval card, which does not require that capability. The field is
-only allowed with `"tools": "from_server"` and does not change whether a call
-requires approval.
+An approval card shows everything the call sends, including for calls from
+paired computers: every argument in full, with `[withheld]` only in place of a
+credential, and characters that nobody could see written as codes. A text over
+80 KiB is cut, and the card says so. For a server-listed tool the card carries
+that text as a temporary preview, which Approvals keeps only while the card is
+pending. If Approvals does not advertise `transient-preview/v1`, the card
+carries the same text as an ordinary preview, which Approvals stores.
+`"transient_preview"` on a named tool's override once chose between the two. It
+is still accepted with `"tools": "from_server"` and changes nothing.
 
 A server-listed override can also declare these members. They are refused by
 field name on manifests without `"tools": "from_server"`. Agent Plugins declare

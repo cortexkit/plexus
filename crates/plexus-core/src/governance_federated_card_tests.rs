@@ -1,6 +1,6 @@
 use super::standing::{count, fixture, seed};
 use super::*;
-use crate::consent_card::{ElicitationCallError, ElicitationRoute};
+use crate::consent_card::{preview, CardPreview, ElicitationCallError, ElicitationRoute};
 use crate::scope::{ScopeDescription, ScopeReadError, ScopeStatus};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -625,7 +625,7 @@ fn worker_and_constructed_run_answers_are_single_use_and_never_mint() {
                 &connection,
                 &action,
                 &request.args,
-                false,
+                &CardPreview::build(preview::LABEL, &request.args, &[]).unwrap(),
             )
             .unwrap()
             .with_invoke_offer(

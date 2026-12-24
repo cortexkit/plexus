@@ -140,7 +140,7 @@ fn destructive_tool_card_preserves_standing_deny_but_not_allow() {
         &connection(),
         &action,
         &json!({}),
-        false,
+        &shown(&json!({})),
     )
     .unwrap()
     .with_invoke_offer(
@@ -195,7 +195,7 @@ fn invoke_bodies_pin_every_requester_member_for_each_claim_and_scope() {
                     &connection(),
                     &action(risk),
                     &json!({"query":"rust","limit":2}),
-                    false,
+                    &shown(&json!({"query":"rust","limit":2})),
                 )
                 .unwrap();
                 assert_eq!(
@@ -292,7 +292,7 @@ fn dedup_key_and_args_digest_match_independent_ascii_jcs_hashes() {
         &connection(),
         &action("read"),
         &json!({"query":"rust","limit":2}),
-        false,
+        &shown(&json!({"query":"rust","limit":2})),
     )
     .unwrap();
     // These digests were SHA-256 hashed independently from literal canonical
@@ -398,6 +398,10 @@ fn delimiter_bearing_callers_and_agent_run_kinds_do_not_alias() {
     assert_eq!(keys.len(), 14);
 }
 
+fn shown(args: &Value) -> CardPreview {
+    CardPreview::build(preview::LABEL, args, &[]).unwrap()
+}
+
 #[test]
 fn expiry_preview_and_other_requester_members_reuse_the_local_body() {
     let store = store();
@@ -405,50 +409,47 @@ fn expiry_preview_and_other_requester_members_reuse_the_local_body() {
     let route = filed_scope();
     let args = json!({"text":"x".repeat(1000),"password":"never shown"});
     for expiry in [-1, 1, 42_000, i64::MAX] {
-        for complete_preview in [false, true] {
-            let context = Context {
-                expires_in_ms: expiry,
-                ..context(&caller, &route)
-            };
-            let card = PreparedCard::invoke(
-                &store,
-                &context,
-                &connection(),
-                &action("write"),
-                &args,
-                complete_preview,
-            )
-            .unwrap();
-            let mut local = consent_request_body(&ParkedApproval {
-                request_id: &card.record.id,
-                dedup_key: card.body["dedup_key"].as_str().unwrap(),
-                action_label: "List items",
-                service_label: "mock",
-                risk: "write",
-                args: &args,
-                complete_preview,
-                args_digest: &card.record.binding.args_digest,
-                expires_in_ms: expiry,
-                transient_preview: None,
-                email_preview: None,
-                email_scope: None,
-            });
-            let mut federated = card.body.clone();
-            for key in ["prompt", "options", "default"] {
-                local.as_object_mut().unwrap().remove(key);
-                federated.as_object_mut().unwrap().remove(key);
-            }
-            assert_eq!(local, federated);
-            assert_eq!(card.body["expires_in_ms"], expiry.clamp(1, 86_400_000));
-            assert!(!card.body.to_string().contains("never shown"));
-            assert!(!crate::secret_input::contains_secret_input(&card.body));
-            if complete_preview {
-                assert!(card.body["preview"]["text"]
-                    .as_str()
-                    .unwrap()
-                    .contains(&"x".repeat(1000)));
-            }
+        let context = Context {
+            expires_in_ms: expiry,
+            ..context(&caller, &route)
+        };
+        let card = PreparedCard::invoke(
+            &store,
+            &context,
+            &connection(),
+            &action("write"),
+            &args,
+            &shown(&args),
+        )
+        .unwrap();
+        let mut local = consent_request_body(&ParkedApproval {
+            request_id: &card.record.id,
+            dedup_key: card.body["dedup_key"].as_str().unwrap(),
+            action_label: "List items",
+            service_label: "mock",
+            risk: "write",
+            args: &args,
+            preview: &shown(&args),
+            temporary_preview: false,
+            reads_complete: false,
+            args_digest: &card.record.binding.args_digest,
+            expires_in_ms: expiry,
+            email: false,
+            email_scope: None,
+        });
+        let mut federated = card.body.clone();
+        for key in ["prompt", "options", "default"] {
+            local.as_object_mut().unwrap().remove(key);
+            federated.as_object_mut().unwrap().remove(key);
         }
+        assert_eq!(local, federated);
+        assert_eq!(card.body["expires_in_ms"], expiry.clamp(1, 86_400_000));
+        assert!(!card.body.to_string().contains("never shown"));
+        assert!(!crate::secret_input::contains_secret_input(&card.body));
+        assert!(card.body["preview"]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&"x".repeat(1000)));
     }
 }
 
@@ -465,7 +466,7 @@ fn invalid_risk_peer_class_and_jcs_failure_cannot_construct_a_card() {
                 &connection(),
                 &action(risk),
                 &json!({}),
-                false
+                &shown(&json!({}))
             )
             .unwrap_err(),
             BuildError::UnsupportedRisk
@@ -495,11 +496,12 @@ fn local_request_body_keeps_legacy_members_and_sentence() {
         service_label: "Mock app",
         risk: "read",
         args: &json!({"limit":2,"query":"rust"}),
-        complete_preview: false,
+        preview: &shown(&json!({"limit":2,"query":"rust"})),
+        temporary_preview: false,
+        reads_complete: false,
         args_digest: ARGS_DIGEST,
         expires_in_ms: 42_000,
-        transient_preview: None,
-        email_preview: None,
+        email: false,
         email_scope: None,
     });
     assert_eq!(
@@ -531,7 +533,7 @@ fn untitled_action_uses_plain_words_and_safe_effect() {
         &connection(),
         &action,
         &json!({}),
-        false,
+        &shown(&json!({})),
     )
     .unwrap();
     assert_eq!(card.body["title"], "List items on mock");
@@ -559,7 +561,7 @@ fn missing_or_blank_action_title_falls_back_to_the_action_name() {
             &connection(),
             &action,
             &json!({}),
-            false,
+            &shown(&json!({})),
         )
         .unwrap();
         assert_eq!(card.body["title"], "List items on mock");
@@ -585,7 +587,7 @@ fn reviewed_action_title_is_not_reworded() {
         &connection(),
         &action,
         &json!({}),
-        false,
+        &shown(&json!({})),
     )
     .unwrap();
     assert_eq!(card.body["title"], "reviewed_title.v2 on mock");
@@ -626,7 +628,7 @@ fn app_display_name_uses_the_local_manifest_name_and_blank_name_fallback() {
             &connection(),
             &action("read"),
             &json!({}),
-            false,
+            &shown(&json!({})),
         )
         .unwrap();
         assert_eq!(

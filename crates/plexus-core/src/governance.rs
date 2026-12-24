@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::consent_card::{
-    execution_from_dispatch, ConsentCards, ParkedApproval, APPROVED_NOT_EXECUTED,
+    execution_from_dispatch, CardPreview, ConsentCards, ParkedApproval, APPROVED_NOT_EXECUTED,
     CONSENT_CARD_DECIDER_PREFIX,
 };
 use crate::credentials::{

@@ -1,5 +1,6 @@
-//! An opted-in paired-computer card carries a temporary preview and binds
-//! approval to its digest. Other plugin tools keep the ordinary card.
+//! A paired computer's card for a server-listed tool carries a temporary preview
+//! and binds approval to its digest. Without that ability in Approvals it is an
+//! ordinary card that shows as much.
 
 use super::*;
 
@@ -60,28 +61,61 @@ fn lose_preview(requester: &Requester, index: usize) {
 
 #[test]
 fn a_paired_plugin_card_files_the_call_arguments_as_a_transient_preview() {
-    let (engine, _db, requester) = plugin_setup(true, true);
-    pending(&engine, req(None));
-    let filed = card(&requester, 0);
-    assert!(filed.get("preview").is_none(), "{filed}");
-    assert_eq!(
-        filed["filed_transient_preview"],
-        json!({"label": "What it sends", "text": "repo: o/r"})
-    );
-    requester.answer(0, "answered", Some("allow_once"));
-    sent(&engine, req(None));
-    assert_eq!(engine.transport().requests().len(), 1);
+    for declared in [false, true] {
+        let (engine, _db, requester) = plugin_setup(true, declared);
+        pending(&engine, req(None));
+        let filed = card(&requester, 0);
+        assert!(filed.get("preview").is_none(), "{filed}");
+        assert_eq!(
+            filed["filed_transient_preview"],
+            json!({"label": "Write item in mock", "text": "repo: o/r"})
+        );
+        requester.answer(0, "answered", Some("allow_once"));
+        sent(&engine, req(None));
+        assert_eq!(engine.transport().requests().len(), 1);
 
-    let mut sent = requester.filed.lock().unwrap()[0].clone();
-    assert!(sent["requester_ref"]
-        .as_str()
-        .is_some_and(|id| id.starts_with("fedcard")));
-    sent["requester_ref"] = json!("fedcard_fixture");
-    pin_paired_filing(&sent);
+        let mut sent = requester.filed.lock().unwrap()[0].clone();
+        assert!(sent["requester_ref"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("fedcard")));
+        sent["requester_ref"] = json!("fedcard_fixture");
+        pin_paired_filing(&sent);
+    }
 }
 
 #[test]
-fn an_undeclared_paired_plugin_write_files_an_ordinary_card() {
+fn a_paired_tool_renamed_while_its_card_is_open_still_runs_when_approved() {
+    let (engine, db, requester) = plugin_setup(true, false);
+    pending(&engine, req(None));
+    db.execute_batch("UPDATE catalog_actions SET title='Send it'")
+        .unwrap();
+    requester.answer(0, "answered", Some("allow_once"));
+    sent(&engine, req(None));
+    assert_eq!(requester.cards.lock().unwrap().len(), 1);
+}
+
+/// Approvals can be away when the call arrives and back when it is repeated. The
+/// record of the first try must not decide what kind of card the second files.
+#[test]
+fn a_paired_card_never_filed_follows_what_approvals_can_show_now() {
+    let (engine, _db, requester) = plugin_setup(false, false);
+    *requester.fail.lock().unwrap() = Some("consent.request".into());
+    assert_eq!(
+        run(&engine, req(None)).unwrap_err().reason_code(),
+        "consent_unavailable"
+    );
+    *requester.fail.lock().unwrap() = None;
+    requester
+        .supports_transient_preview
+        .store(true, Ordering::SeqCst);
+    pending(&engine, req(None));
+    assert!(card(&requester, 0).get("filed_transient_preview").is_some());
+    requester.answer(0, "answered", Some("allow_once"));
+    sent(&engine, req(None));
+}
+
+#[test]
+fn an_approvals_without_transient_previews_gets_an_ordinary_paired_card() {
     let (engine, db, requester) = plugin_setup(false, false);
     db.execute_batch(
         r#"UPDATE catalog_actions SET risk='write',ask_first=1;
@@ -135,16 +169,21 @@ fn pin_paired_filing(body: &Value) {
         .any(|line| line == checksum));
 }
 
+/// The first card kept the arguments out of what Approvals stores, so the second
+/// one must as well.
 #[test]
-fn a_paired_plugin_card_is_refused_unsent_without_the_capability() {
-    let (engine, _db, requester) = plugin_setup(false, true);
+fn a_lost_paired_preview_is_not_refiled_as_a_card_that_approvals_would_store() {
+    let (engine, _db, requester) = plugin_setup(true, true);
+    pending(&engine, req(None));
+    lose_preview(&requester, 0);
+    requester
+        .supports_transient_preview
+        .store(false, Ordering::SeqCst);
     assert_eq!(
-        run(&engine, req(None)).unwrap_err(),
-        Denial::ConsentUnavailable {
-            action: "write_item".into()
-        }
+        run_briefly(&engine, req(None)).unwrap_err().reason_code(),
+        "consent_unavailable"
     );
-    assert!(requester.cards.lock().unwrap().is_empty());
+    assert_eq!(requester.cards.lock().unwrap().len(), 1);
     assert!(engine.transport().requests().is_empty());
 }
 

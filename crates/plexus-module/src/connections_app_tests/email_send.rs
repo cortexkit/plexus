@@ -493,9 +493,11 @@ fn assert_cingulate_contract(card: &Value, source: &str) {
         for field in ["label", "text"] {
             assert!(card["transient_preview"][field].is_string());
         }
-        let sampled_preview = plexus_core::consent_card::TransientPreview {
-            label: "Email",
+        let sampled_preview = plexus_core::consent_card::CardPreview {
+            label: "Email".into(),
             text: preview["text"].as_str().unwrap().into(),
+            cut: false,
+            withheld: false,
         };
         assert_eq!(sampled_preview.label, preview["label"].as_str().unwrap());
         assert_eq!(

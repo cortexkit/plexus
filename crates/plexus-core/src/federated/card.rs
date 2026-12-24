@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::FederatedCaller;
-use crate::consent_card::{request_body, service_label, ParkedApproval, TransientPreview};
+use crate::consent_card::{
+    file_temporary_preview, preview, request_body, service_label, CardPreview, ParkedApproval,
+};
 use crate::jcs::{self, JcsError};
 use crate::scope::CallScope;
 use crate::storage::target_rules::{Declaration, PairedRuleHolder, PairedRuleOffer};
@@ -245,11 +247,12 @@ impl PreparedCard {
     /// File the call's own arguments as a temporary preview in place of the
     /// stored one. Approvals keeps the text only while the card is pending, so
     /// nothing a paired computer sent stays in its history.
-    pub(crate) fn with_transient_preview(mut self, preview: &TransientPreview) -> Self {
-        if let Some(body) = self.body.as_object_mut() {
-            body.remove("preview");
-            body.insert("transient_preview".into(), preview.to_wire());
-        }
+    pub(crate) fn with_temporary_preview(
+        mut self,
+        preview: &CardPreview,
+        reads_complete: bool,
+    ) -> Self {
+        file_temporary_preview(&mut self.body, preview, reads_complete);
         self
     }
 
@@ -261,7 +264,7 @@ impl PreparedCard {
         connection: &ConnectionRecord,
         action: &CatalogAction,
         args: &Value,
-        complete_preview: bool,
+        preview: &CardPreview,
     ) -> Result<Self, BuildError> {
         let scope = match action.risk.as_str() {
             "read" => Scope::Read,
@@ -290,7 +293,7 @@ impl PreparedCard {
                 schema_hash: Some(&action.schema_hash),
                 prompt: &prompt,
                 args,
-                complete_preview,
+                preview,
             },
         )
     }
@@ -319,7 +322,7 @@ impl PreparedCard {
                 schema_hash: None,
                 prompt,
                 args,
-                complete_preview: false,
+                preview: &CardPreview::build(preview::LABEL, args, &[])?,
             },
         )
     }
@@ -366,11 +369,12 @@ impl PreparedCard {
                 service_label: input.service_label,
                 risk: input.risk_shown,
                 args: input.args,
-                complete_preview: input.complete_preview,
+                preview: input.preview,
+                temporary_preview: false,
+                reads_complete: false,
                 args_digest: &record.binding.args_digest,
                 expires_in_ms: context.expires_in_ms,
-                transient_preview: None,
-                email_preview: None,
+                email: false,
                 email_scope: None,
             },
             input.prompt,
@@ -409,7 +413,7 @@ struct Inputs<'a> {
     schema_hash: Option<&'a str>,
     prompt: &'a str,
     args: &'a Value,
-    complete_preview: bool,
+    preview: &'a CardPreview,
 }
 
 #[cfg(test)]
