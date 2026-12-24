@@ -295,7 +295,7 @@ async fn several_plugin_samples_are_recorded() {
     assert_eq!(
         reply["result"]["refusals"],
         json!([ALPHA, BETA].map(|package| json!({"package":package,
-            "reason":"card_picks_too_many_options: Update fewer plugins at once."})))
+            "reason":"card_picks_too_many_options: Choose fewer plugins at once."})))
     );
     record("over_the_limit", Shared, &next, &reply);
 
@@ -308,7 +308,7 @@ async fn several_plugin_samples_are_recorded() {
     assert_eq!(
         reply["result"]["refusals"],
         json!([ALPHA, BETA, GAMMA].map(|package| json!({"package":package,
-            "reason":"card_picks_too_many_options: Update fewer plugins at once."})))
+            "reason":"card_picks_too_many_options: Choose fewer plugins at once."})))
     );
     record("over_the_limit_split", Split, &next, &reply);
 
@@ -706,7 +706,7 @@ async fn an_approved_card_that_grew_past_the_limit_does_not_stop_the_activation(
             let refused = check_with(&later_store, &signed, &fleet, members.clone()).await;
             assert_eq!(
                 refused["result"]["refusals"][0]["reason"],
-                "card_picks_too_many_options: Update fewer plugins at once.",
+                "card_picks_too_many_options: Choose fewer plugins at once.",
                 "{case}: {members}"
             );
         }
@@ -745,7 +745,7 @@ async fn a_card_never_has_more_than_16_sections() {
     );
     assert_eq!(
         refused["result"]["refusals"][16]["reason"],
-        "card_picks_too_many_options: Update fewer plugins at once."
+        "card_picks_too_many_options: Choose fewer plugins at once."
     );
 }
 

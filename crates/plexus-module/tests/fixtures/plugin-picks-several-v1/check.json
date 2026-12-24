@@ -993,11 +993,11 @@
         "refusals": [
           {
             "package": "@example/plugin-alpha",
-            "reason": "card_picks_too_many_options: Update fewer plugins at once."
+            "reason": "card_picks_too_many_options: Choose fewer plugins at once."
           },
           {
             "package": "@example/plugin-beta",
-            "reason": "card_picks_too_many_options: Update fewer plugins at once."
+            "reason": "card_picks_too_many_options: Choose fewer plugins at once."
           }
         ]
       }
@@ -1053,15 +1053,15 @@
         "refusals": [
           {
             "package": "@example/plugin-alpha",
-            "reason": "card_picks_too_many_options: Update fewer plugins at once."
+            "reason": "card_picks_too_many_options: Choose fewer plugins at once."
           },
           {
             "package": "@example/plugin-beta",
-            "reason": "card_picks_too_many_options: Update fewer plugins at once."
+            "reason": "card_picks_too_many_options: Choose fewer plugins at once."
           },
           {
             "package": "@example/plugin-gamma",
-            "reason": "card_picks_too_many_options: Update fewer plugins at once."
+            "reason": "card_picks_too_many_options: Choose fewer plugins at once."
           }
         ]
       }

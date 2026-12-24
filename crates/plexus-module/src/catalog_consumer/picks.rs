@@ -542,7 +542,7 @@ pub(super) async fn offer(
     }
 
     let options = pick_options(&agents);
-    let too_large = || Refusal::new(TOO_MANY_OPTIONS, "Update fewer plugins at once.");
+    let too_large = || Refusal::new(TOO_MANY_OPTIONS, "Choose fewer plugins at once.");
     if questions.len() > MAX_CARD_SECTIONS || questions.len() * options.len() > MAX_CARD_OPTIONS {
         return Err(too_large());
     }
