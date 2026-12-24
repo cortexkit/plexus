@@ -21,7 +21,10 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use wire::{ActiveStatus, BindingsProposal, Failure, Notice, Proposal, Remedy, RepositoryAnswer};
+use wire::{
+    ActiveStatus, BindingsProposal, Failure, GroupsProposal, GroupsStatus, Notice, Proposal,
+    Remedy, RepositoryAnswer,
+};
 
 pub const DISCOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
@@ -90,6 +93,10 @@ pub struct Progress {
     stopped_agents: BTreeMap<String, i64>,
     stopped: bool,
     ask_again_soon: bool,
+    /// The vault is too old for `manifest.propose_groups`, so it isn't asked
+    /// again until this module's next start.
+    groups_unsupported: bool,
+    groups_status: Option<GroupsStatus>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -936,7 +943,56 @@ impl ApprovalPass<'_> {
                 Err(failure) => self.proposal_failed(&handle, &requested, &failure)?,
             }
         }
+        self.propose_groups();
         Ok(())
+    }
+
+    /// Let the vault ask the person once, for all its bots together, for the
+    /// permission groups that are newer than the permissions they gave. The
+    /// vault knows which those are, so this only gives it the occasion.
+    fn propose_groups(&mut self) {
+        const METHOD: &str = "manifest.propose_groups";
+        if self.progress.groups_unsupported || !self.grants_mode() {
+            return;
+        }
+        let reply = self
+            .vault
+            .manifest_call(METHOD, json!({}))
+            .map_err(|_| Failure::Transport("vault_unavailable".into()))
+            .and_then(GroupsProposal::decode);
+        let failures = format!("{METHOD}:");
+        match reply {
+            Ok(None) => self.progress.groups_unsupported = true,
+            Ok(Some(proposal)) => {
+                self.progress
+                    .logged
+                    .retain(|logged| !logged.starts_with(&failures));
+                let before = self.progress.groups_status.replace(proposal.status);
+                if before.unwrap_or(GroupsStatus::None) != proposal.status {
+                    tracing::info!(
+                        target: "governance",
+                        status = proposal.status.label(),
+                        card_id = proposal.card_id.as_deref().unwrap_or_default(),
+                        rows = proposal.rows,
+                        "the vault's card for new bot permission groups changed"
+                    );
+                }
+            }
+            Err(failure) => {
+                self.progress.ask_again_soon |= failure.ends_by_itself();
+                if self
+                    .progress
+                    .logged
+                    .insert(format!("{failures}{}", failure.code()))
+                {
+                    tracing::warn!(
+                        target: "governance",
+                        refusal_code = %failure.code(),
+                        "the vault couldn't look for new bot permission groups"
+                    );
+                }
+            }
+        }
     }
 
     /// The complete list for one bot: every repository its App can see that has
@@ -1110,12 +1166,7 @@ impl ApprovalPass<'_> {
             }
             return Ok(());
         }
-        let transient = match failure {
-            Failure::InvalidReply => false,
-            // By class, not by code: the vault may add codes.
-            Failure::Domain(refusal) => refusal.class == "transient",
-            Failure::Transport(_) => failure.remedy() == Remedy::Retry,
-        };
+        let transient = failure.ends_by_itself();
         self.progress.ask_again_soon |= transient;
         self.log_once(
             format!("propose:{}:{}", handle.app_handle_id, failure.code()),

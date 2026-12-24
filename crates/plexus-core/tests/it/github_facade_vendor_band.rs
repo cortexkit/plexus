@@ -21,6 +21,7 @@ mod read_back;
 mod regressions;
 mod review_threads;
 mod v22;
+mod workflow_runs;
 
 struct Token;
 fn policy_token() -> FixedHandleReadToken {

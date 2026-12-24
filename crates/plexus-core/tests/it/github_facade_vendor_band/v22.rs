@@ -33,8 +33,9 @@ impl Run {
     }
 
     pub(super) fn with_headers(responses: Vec<(u16, Value)>, headers: &'static str) -> Self {
-        let (scratch, store, _, _, scope) = setup(
-            "v22",
+        Self::with_grants(
+            responses,
+            headers,
             &[
                 ("create_issue", "write"),
                 ("add_issue_comment", "write"),
@@ -57,7 +58,16 @@ impl Run {
                 ("enqueue_pull_request", "write"),
                 ("dequeue_pull_request", "write"),
             ],
-        );
+        )
+    }
+
+    /// As [`Self::with_headers`], for a bot that holds only `grants`.
+    pub(super) fn with_grants(
+        responses: Vec<(u16, Value)>,
+        headers: &'static str,
+        grants: &[(&str, &str)],
+    ) -> Self {
+        let (scratch, store, _, _, scope) = setup("v22", grants);
         let sent = Arc::new(Mutex::new(Vec::new()));
         let capture = sent.clone();
         let (endpoint, server) = validation_http::FixedRequestServer::start(
@@ -113,6 +123,18 @@ impl Run {
             server,
             _scratch: scratch,
         }
+    }
+
+    /// Take every action but `create_issue` from the bot and its carrier, as
+    /// on a bot that was set up before the others existed.
+    pub(super) fn keep_only_issue_creation(&self) {
+        Connection::open(self._scratch.path())
+            .unwrap()
+            .execute(
+                "UPDATE grants SET action_selectors='[\"create_issue\"]'",
+                [],
+            )
+            .unwrap();
     }
 
     pub(super) fn call(&self, request: &Value) -> Value {

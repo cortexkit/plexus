@@ -74,11 +74,14 @@ pub(super) fn dispatch(outcome: TransportOutcome) -> Result<Value, String> {
             Err("handle_credential_rejected".into())
         }
         TransportOutcome::VendorFailed { code, message } => {
-            if code == "http_422" {
+            // GitHub refuses a workflow run request with 403 or 409 where other
+            // writes get 422. Only a projection the transport made itself has
+            // this form, so no vendor text gets through.
+            if let Some(status @ ("403" | "409" | "422")) = code.strip_prefix("http_") {
                 let errors = super::validation::diagnostic_errors(&message);
                 if !errors.is_empty() {
                     return Err(format!(
-                        "vendor_rejected{{status: 422, errors: {}}}",
+                        "vendor_rejected{{status: {status}, errors: {}}}",
                         serde_json::to_string(&errors).expect("validation errors are JSON")
                     ));
                 }

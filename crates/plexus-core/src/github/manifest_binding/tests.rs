@@ -275,6 +275,8 @@ struct Vault {
     agent_replies: Mutex<BTreeMap<String, Value>>,
     repository_replies: Mutex<BTreeMap<String, Value>>,
     list: one_card::ListVault,
+    /// The answer to `manifest.propose_groups`. A vault without one is old.
+    groups: Mutex<Option<Result<Value, CkcredRouteError>>>,
     status: Mutex<Value>,
 }
 impl Vault {
@@ -285,6 +287,7 @@ impl Vault {
             agent_replies: Mutex::new(BTreeMap::new()),
             repository_replies: Mutex::new(BTreeMap::new()),
             list: Default::default(),
+            groups: Mutex::default(),
             status: Mutex::new(sample("active_status.not_ready")),
         }
     }
@@ -321,6 +324,11 @@ impl CkcredRoutePeer for Vault {
         }
         if method == "manifest.propose_bindings" {
             return self.list.answer(&params);
+        }
+        if method == "manifest.propose_groups" {
+            assert_eq!(params, json!({}));
+            let groups = self.groups.lock().unwrap().clone();
+            return groups.unwrap_or_else(|| Ok(json!({"code":"unknown_method"})));
         }
         Ok(if method == "manifest.propose_binding" {
             if let Some(reply) = self

@@ -2714,18 +2714,34 @@ fn review_thread_pr_number_query_changes_no_reviewed_schema_or_status() {
 
 #[test]
 fn merge_queue_catalog_additions_preserve_existing_hashes_and_statuses() {
-    const ADDED: [&str; 3] = [
+    github_catalog_additions_preserve_existing_hashes_and_statuses(&[
         "github.pull_request.queue_state.get",
         "enqueue_pull_request",
         "dequeue_pull_request",
-    ];
+    ]);
+}
+
+#[test]
+fn workflow_run_catalog_additions_preserve_existing_hashes_and_statuses() {
+    github_catalog_additions_preserve_existing_hashes_and_statuses(&[
+        "cancel_workflow_run",
+        "rerun_workflow_run",
+        "rerun_failed_workflow_jobs",
+        "rerun_workflow_job",
+        "dispatch_workflow",
+    ]);
+}
+
+/// Deploying a catalog with `added` leaves every other row of a connection as
+/// it was, and gives the new ones to connections old and new.
+fn github_catalog_additions_preserve_existing_hashes_and_statuses(added: &[&str]) {
     let deployed_source = include_str!("../../../catalog/github_rest.jsonc");
     let mut earlier: Value =
         serde_json::from_str(&subc_jsonc::jsonc_to_json(deployed_source).unwrap()).unwrap();
     let actions = earlier["actions_baseline"].as_array_mut().unwrap();
     let count = actions.len();
-    actions.retain(|action| !ADDED.contains(&action["name"].as_str().unwrap()));
-    assert_eq!(count - actions.len(), ADDED.len());
+    actions.retain(|action| !added.contains(&action["name"].as_str().unwrap()));
+    assert_eq!(count - actions.len(), added.len());
     let before = Scratch::directory("queue-catalog-before");
     let after = Scratch::directory("queue-catalog-after");
     let directory = Scratch::directory("queue-catalog-store");
@@ -2736,7 +2752,7 @@ fn merge_queue_catalog_additions_preserve_existing_hashes_and_statuses() {
     let app = &apps[0];
     assert_eq!(app.key, "github_rest");
     assert_eq!(
-        app.seeded.len() + ADDED.len(),
+        app.seeded.len() + added.len(),
         app.seeded_after_deploy.len()
     );
     for original in &app.seeded {
@@ -2758,16 +2774,14 @@ fn merge_queue_catalog_additions_preserve_existing_hashes_and_statuses() {
             assert!(current.quarantine_reason.is_none(), "{}", current.name);
         }
     }
-    for action in ADDED {
-        let row = app
-            .seeded_after_deploy
-            .iter()
-            .find(|row| row.name == action)
-            .unwrap();
-        assert_eq!(row.status, "active", "{action}");
-        assert!(row.quarantine_reason.is_none(), "{action}");
+    for action in added {
+        for rows in [&app.after_deploy, &app.seeded_after_deploy] {
+            let row = rows.iter().find(|row| row.name == *action).unwrap();
+            assert_eq!(row.status, "active", "{action}");
+            assert!(row.quarantine_reason.is_none(), "{action}");
+        }
     }
-    std::eprintln!("{} existing GitHub action schemas, hashes and active statuses unchanged through real boot ingest and connection seeding; 3 new actions active", app.seeded.len());
+    std::eprintln!("{} existing GitHub action schemas, hashes and active statuses unchanged through real boot ingest and connection seeding; {} new actions active", app.seeded.len(), added.len());
 }
 
 /// Removing `defaults.rate_limit` from the shipped catalog leaves every

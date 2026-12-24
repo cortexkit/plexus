@@ -247,7 +247,7 @@ fn pick(body: &Value, fields: &[(&str, &str)]) -> Value {
             continue;
         };
         let typed = match source {
-            "id" | "number" => value.is_u64(),
+            "id" | "number" | "workflow_run_id" => value.is_u64(),
             "draft" | "isDraft" | "isInMergeQueue" => value.is_boolean(),
             // GitHub sends null for an issue closed or reopened without a reason.
             "state_reason" => value.is_string() || value.is_null(),
@@ -377,8 +377,26 @@ pub(crate) fn projection(kind: &str, legs: &[(&str, Value)], issue_read: Option<
                 ],
             ),
         },
+        kind if effects::is_workflow_run_kind(kind) => last.clone(),
         _ => pick(last, URL_AND_ID),
     }
+}
+
+/// What a caller learns about a run request GitHub took. It has only accepted
+/// it: the run is cancelled or started later. A start names its run when
+/// GitHub does.
+fn accepted_run(kind: &str, body: &Value) -> Value {
+    let mut accepted = json!({"accepted":true});
+    if kind == "github.actions.workflow.dispatch" {
+        let named = pick(
+            body,
+            &[("workflow_run_id", "run_id"), ("html_url", "html_url")],
+        );
+        for (field, value) in named.as_object().into_iter().flatten() {
+            accepted[field] = value.clone();
+        }
+    }
+    accepted
 }
 
 /// Stop a scoped request before a write because its scope no longer holds.
@@ -696,6 +714,9 @@ fn write_response(
     value: Value,
     args: &Value,
 ) -> Result<Value, String> {
+    if effects::is_workflow_run_kind(kind) {
+        return Ok(accepted_run(kind, &value));
+    }
     if queue_kind(kind) || thread_kind(kind) {
         if let Err(code) = graphql_errors(kind, action, login, repository, &value) {
             return Err(if value.get("data").is_some_and(|data| !data.is_null()) {

@@ -1537,8 +1537,12 @@ fn classify_response_with_privacy(
         // Do not infer revocation from response text: that vendor-specific guess
         // would make this credential-health boundary unreliable.
         let mut result = TransportResponse::vendor_error(&format!("http_{status}"));
-        if github_facade && status == 422 {
-            let errors = crate::github::facade::validation::errors(&text);
+        if github_facade && matches!(status, 403 | 409 | 422) {
+            use crate::github::facade::validation;
+            let mut errors = validation::run_errors(path, status, &text);
+            if status == 422 && errors.is_empty() {
+                errors = validation::errors(&text);
+            }
             if !errors.is_empty() {
                 // Only the closed structured projection travels in this internal diagnostic.
                 result.error_message = Some(serde_json::json!({"errors": errors}).to_string());

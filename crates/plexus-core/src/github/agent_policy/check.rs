@@ -3,7 +3,7 @@ use super::model::{
 };
 use super::suffix::is_suffix_get;
 use crate::github::facade::effects::{
-    effects_for_kind, optional_effect, reads_for_kind, REQUEST_KINDS,
+    effects_for_kind, optional_effect, reads_for_kind, vocabulary_kind, REQUEST_KINDS,
 };
 use crate::manifest::{ActionBaseline, HttpMethod, HttpOperation};
 use serde::Serialize;
@@ -41,7 +41,7 @@ pub fn check_github(policy: &AgentPolicy, catalog: &[ActionBaseline]) -> Checked
 pub(super) fn check_rule_set(rules: &RuleSet, catalog: &[ActionBaseline]) -> CheckedGitHub {
     let catalog: BTreeMap<_, _> = catalog
         .iter()
-        .filter_map(|action| Some((action.name.as_str(), action.http.as_ref()?)))
+        .filter_map(|action| Some((vocabulary_kind(&action.name), action.http.as_ref()?)))
         .collect();
     let kinds: BTreeMap<_, _> = rules.kinds.iter().map(|k| (k.kind.as_str(), k)).collect();
     let mut checked = CheckedGitHub::default();
@@ -156,15 +156,18 @@ fn paths_match(catalog: &str, policy: &str) -> bool {
     };
     let mut policy = policy.split('/');
     catalog.split('/').all(|segment| {
+        let named = policy.next();
         let typed = match segment {
+            // The vault may name these by type or by GitHub's parameter name.
+            "{run_id}" | "{job_id}" | "{workflow_id}" if named == Some(segment) => segment,
             "{owner}" | "{repo}" => segment,
             "{issue_number}" | "{pull_number}" | "{stack_number}" => "{number}",
-            "{comment_id}" | "{job_id}" => "{id}",
-            "{label}" => "{name}",
+            "{comment_id}" | "{job_id}" | "{run_id}" => "{id}",
+            "{label}" | "{workflow_id}" => "{name}",
             literal if !literal.contains(['{', '}']) => literal,
             _ => return false,
         };
-        policy.next() == Some(typed)
+        named == Some(typed)
     }) && policy.next().is_none()
 }
 
@@ -235,7 +238,7 @@ fn check_action(
     let effects = effects_for_kind(name);
     if action.legs.len() != effects.len()
         || action.legs.iter().zip(effects).any(|(leg, &effect)| {
-            leg.kind != effect || leg.optional != optional_effect(name, effect)
+            leg.kind != vocabulary_kind(effect) || leg.optional != optional_effect(name, effect)
         })
     {
         return Some("policy_legs_mismatch");
