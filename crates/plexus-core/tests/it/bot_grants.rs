@@ -207,6 +207,7 @@ fn recorded_replies_about_a_bots_repositories_are_read_as_the_vault_means_them()
         ("every-repository-status", "card-5 pending already_bound declined not_installed archived bound_to_other_agent repository_pending_other_agent"),
         ("nothing-left-to-ask", "none already_bound declined not_installed archived bound_to_other_agent repository_pending_other_agent"),
         ("approvals-has-not-taken-the-card", "not filed yet pending"),
+        ("repository-that-cards-cannot-name", "card-1 pending repository_unsupported pending"),
         ("refused-another-caller", "not answered: not_found"),
         ("refused-invalid-params", "not answered: invalid_params"),
         ("refused-not-found-in-policy-mode", "not answered: not_found"),
