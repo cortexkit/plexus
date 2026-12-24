@@ -1,0 +1,561 @@
+use super::super::policy_apply::tests::{apply, binding, ids, open, policy, store};
+use super::*;
+use crate::agent_registry::BotResidence;
+use crate::credentials::InstallationRepositories;
+use crate::github::agent_policy::bot_grants::ActiveBotGrants;
+use crate::github::control::{
+    AttestedApp, AttestedImport, ExistingAttestedApp, InstallationReader,
+};
+use crate::storage::target_rules::{NewTargetRule, RuleHolder, RuleOrigin, RuleTarget};
+use std::collections::BTreeSet;
+
+const AGENT: &str = "agent_0123456789abcdef";
+const FIRST: &str = "github-handle-first";
+
+struct Installed(bool);
+
+impl InstallationReader for Installed {
+    fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
+        match self.0 {
+            true => Ok(InstallationRepositories::selected(["org/one"])),
+            false => Err("installation_repositories_github_unavailable".into()),
+        }
+    }
+}
+
+fn app(slug: &str, app_id: i64) -> AttestedApp<'_> {
+    AttestedApp {
+        slug,
+        agent: AGENT,
+        app_id,
+    }
+}
+
+fn import(store: &PlexusStore, slug: &str, app_id: i64) {
+    let imported = app(slug, app_id).import(store, &Installed(true), 1, &|| true);
+    assert!(matches!(
+        imported,
+        Ok(AttestedImport::Imported { proven: true })
+    ));
+}
+
+fn bot(store: &PlexusStore) -> GithubHandle {
+    let handles = store.github_handles_for_agent(AGENT).unwrap();
+    assert_eq!(handles.len(), 1, "a Fonso has one bot at any time");
+    store
+        .github_handle_and_bindings(&handles[0].app_handle_id)
+        .unwrap()
+        .unwrap()
+        .0
+}
+
+fn try_replace(store: &PlexusStore, slug: &str, app_id: i64) -> Result<(), String> {
+    let old = bot(store);
+    match app(slug, app_id).replace(store, &Installed(true), 2, &|| true, &old)? {
+        AttestedImport::Imported { proven: true } => Ok(()),
+        _ => panic!("the new App is installed and wasn't there before"),
+    }
+}
+
+fn replace(store: &PlexusStore, slug: &str, app_id: i64) {
+    try_replace(store, slug, app_id).unwrap();
+    let new = bot(store);
+    assert_eq!((&*new.app_handle_id, new.app_id), (slug, app_id));
+}
+
+/// The person approved this repository for the Fonso's present bot, and the
+/// vault's list of bot permissions has it now.
+fn approve_cards(store: &PlexusStore, generation: u64, repository: &str) {
+    let slug = bot(store).app_handle_id;
+    let rules = policy(1, vec![binding(AGENT, &slug, &[repository])], None);
+    store
+        .observe_github_bot_grants(
+            &ActiveBotGrants::Grants {
+                generation,
+                bindings: rules.0.policy.bindings.clone(),
+            },
+            None,
+            &|_| BotResidence::Local,
+        )
+        .unwrap()
+        .unwrap();
+    let plan = apply(store, &rules);
+    assert!(
+        plan.agents.iter().all(|row| row.conflicts.is_empty()),
+        "{:?}",
+        plan.agents
+    );
+}
+
+fn live_grants(store: &PlexusStore, connection: &str) -> BTreeSet<String> {
+    store.sql_for_test(|conn| {
+        let ids = strings(
+            conn,
+            "SELECT grant_id FROM grants WHERE connection_id=?1",
+            [connection],
+        )?;
+        Ok(ids.into_iter().collect())
+    })
+}
+
+fn holds(store: &PlexusStore, connection: &str, module: &str, kind: &str) -> bool {
+    store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM grants WHERE connection_id=?1 AND grantee_principal=?2
+               AND authority_kind=?3 AND agent_id IS NULL)",
+            [connection, module, kind],
+            |row| row.get(0),
+        )
+    })
+}
+
+/// Every rule of the bot, by who it is for: (principal, action, effect).
+fn rules(store: &PlexusStore, connection: &str) -> BTreeSet<(String, String, String)> {
+    store.sql_for_test(|conn| {
+        conn.prepare(
+            "SELECT principal,action_selector,effect FROM policies WHERE connection_id=?1",
+        )?
+        .query_map([connection], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect()
+    })
+}
+
+fn has(rules: &BTreeSet<(String, String, String)>, rule: (&str, &str, &str)) -> bool {
+    rules.contains(&(rule.0.into(), rule.1.into(), rule.2.into()))
+}
+
+fn number(store: &PlexusStore, sql: &str) -> i64 {
+    store.sql_for_test(|conn| conn.query_row(sql, [], |row| row.get(0)))
+}
+
+const BINDING_GENERATION: &str =
+    "SELECT generation FROM github_repo_binding_generation WHERE singleton=1";
+
+#[test]
+fn the_new_bot_starts_with_nothing_of_the_old_one_and_survives_a_restart() {
+    for slug in ["second", "first"] {
+        let (dir, store) = store("replace-bot");
+        import(&store, "first", 1);
+        approve_cards(&store, 1, "org/one");
+        let old_grants = live_grants(&store, FIRST);
+        assert!(!ids(&store, AGENT).is_empty());
+        let before = number(&store, BINDING_GENERATION);
+
+        replace(&store, slug, 2);
+        let connection = format!("github-handle-{slug}");
+        assert!(number(&store, BINDING_GENERATION) > before);
+        assert_eq!(
+            number(&store, "SELECT count(*) FROM github_repo_binding"),
+            0
+        );
+        assert!(ids(&store, AGENT).is_empty());
+        let new_grants = live_grants(&store, &connection);
+        assert_eq!(new_grants.len(), 4, "{new_grants:?}");
+        assert!(new_grants.is_disjoint(&old_grants));
+        assert!(rules(&store, &connection).is_empty());
+        if slug != "first" {
+            assert!(live_grants(&store, FIRST).is_empty());
+            let old = store.connection("direct", FIRST).unwrap().unwrap();
+            assert_eq!(old.status, "disabled");
+            // The app lists no connection that is only kept for the records.
+            let overview = store.connections_overview(1, false).unwrap();
+            let overview = serde_json::to_string(&overview).unwrap();
+            assert!(overview.contains("second"), "{overview}");
+            assert!(!overview.contains(FIRST), "{overview}");
+        }
+        let audits = store.list_audit("direct").unwrap();
+        let audits: Vec<_> = audits
+            .iter()
+            .filter(|row| row.action.as_deref() == Some("replace_github_bot"))
+            .collect();
+        assert_eq!(audits.len(), 1);
+
+        // The same list again.
+        let new = bot(&store);
+        assert!(matches!(
+            app(slug, 2).existing(&store),
+            Ok(Some(ExistingAttestedApp::Enabled))
+        ));
+        assert!(matches!(
+            app(slug, 2).replace(&store, &Installed(true), 3, &|| true, &new),
+            Ok(AttestedImport::AlreadyImported)
+        ));
+        assert_eq!(live_grants(&store, &connection), new_grants);
+
+        // The person's approval gives the new App its own permissions, also where the
+        // bot's names are those of the old one.
+        approve_cards(&store, 2, "org/two");
+        let of_agent = ids(&store, AGENT);
+        assert!(!of_agent.is_empty());
+        assert!(has(
+            &rules(&store, &connection),
+            ("direct", "create_issue", "allow")
+        ));
+
+        // A start applies the revocation journal and seeds the defaults.
+        drop(store);
+        let store = open(&dir.join("store.db"));
+        store.ensure_default_grants().unwrap();
+        assert_eq!(ids(&store, AGENT), of_agent);
+        let mut expected = new_grants;
+        expected.extend(of_agent);
+        assert_eq!(live_grants(&store, &connection), expected);
+        // The Permissions page still finds the Automations default.
+        let defaults = store.github_bot_defaults().unwrap();
+        assert_eq!(defaults.len(), 1);
+        assert_eq!(defaults[0].connection_id, connection);
+    }
+}
+
+#[test]
+fn a_restored_database_does_not_bring_the_old_grants_back() {
+    for slug in ["second", "first"] {
+        let (dir, store) = store("replace-bot-restore");
+        import(&store, "first", 1);
+        approve_cards(&store, 1, "org/one");
+        let backup = dir.join("backup.db");
+        store
+            .inner
+            .with_conn(|conn| conn.execute("VACUUM INTO ?1", [backup.to_str().unwrap()]))
+            .unwrap();
+        replace(&store, slug, 2);
+        drop(store);
+
+        // The backup lies beside the journal, as a restored database does.
+        let restored = open(&backup);
+        assert_eq!(bot(&restored).app_id, 1, "the old rows are back");
+        assert!(live_grants(&restored, FIRST).is_empty());
+        restored.ensure_default_grants().unwrap();
+        assert!(live_grants(&restored, FIRST).is_empty());
+        // The next list replaces the bot again. The journal doesn't say who
+        // revoked the module permissions, but it wasn't the person.
+        replace(&restored, slug, 2);
+        assert_eq!(
+            live_grants(&restored, &format!("github-handle-{slug}")).len(),
+            4
+        );
+    }
+}
+
+#[test]
+fn what_the_person_restricted_stays_restricted_and_allows_are_not_carried() {
+    for slug in ["second", "first"] {
+        let (dir, store) = store("replace-bot-rules");
+        import(&store, "first", 1);
+        approve_cards(&store, 1, "org/one");
+        let set = |principal: &str, action: &str, effect: &str, until: Option<i64>| {
+            store
+                .set_policy(principal, FIRST, action, effect, until)
+                .unwrap();
+        };
+        let later = now_ms() + 3_600_000;
+        set("direct", "create_issue", "block", None);
+        set(AGENT, "edit_issue", "ask_first", None);
+        set("direct", "close_issue", "block", Some(later));
+        set("direct", "github.repo.get", "allow", None);
+        // Lifted again by the person.
+        set("direct", "reopen_issue", "block", None);
+        set("direct", "reopen_issue", "allow", None);
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO policies (policy_id,principal,connection_id,action_selector,effect,generation,updated_at_ms)
+                 VALUES ('github-import:first:module-policy:add_issue_labels','direct',?1,'add_issue_labels','ask_first',1,1)
+                 ON CONFLICT DO NOTHING",
+                [FIRST],
+            )
+        });
+        let rule = |effect, action: &str| NewTargetRule {
+            holder: RuleHolder::Agent(AGENT.into()),
+            action: action.into(),
+            target: RuleTarget::Action,
+            effect,
+            made_by: RuleOrigin::App,
+        };
+        for (effect, action) in [
+            (RuleEffect::Deny, "add_reaction"),
+            (RuleEffect::Allow, "github.issue.get"),
+        ] {
+            store
+                .add_target_rule("direct", FIRST, &rule(effect, action))
+                .unwrap();
+        }
+        assert!(store
+            .disable_catalog_action("direct", FIRST, "create_pull_request")
+            .unwrap());
+        // Automations and the scheduled reads were switched off for this bot.
+        for (module, kind) in [("reserved:basal", "invoke"), ("direct", "poll")] {
+            let grant: String = store.sql_for_test(|conn| {
+                conn.query_row(
+                    "SELECT grant_id FROM grants WHERE connection_id=?1 AND grantee_principal=?2
+                       AND authority_kind=?3 AND agent_id IS NULL",
+                    [FIRST, module, kind],
+                    |row| row.get(0),
+                )
+            });
+            assert!(store.revoke_grant("direct", &grant).unwrap());
+        }
+
+        let check = |store: &PlexusStore, connection: &str| {
+            let rules = rules(store, connection);
+            assert!(has(&rules, ("direct", "create_issue", "block")));
+            assert!(has(&rules, (AGENT, "edit_issue", "ask_first")));
+            assert!(has(&rules, ("direct", "close_issue", "block")));
+            assert!(!has(&rules, ("direct", "github.repo.get", "allow")));
+            assert!(!has(&rules, ("direct", "reopen_issue", "block")));
+            assert!(!has(&rules, ("direct", "add_issue_labels", "ask_first")));
+            let live = store
+                .list_target_rules("direct", None)
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.connection_id, row.rule.action, row.rule.effect))
+                .collect::<Vec<_>>();
+            assert_eq!(
+                live,
+                [(
+                    connection.to_owned(),
+                    "add_reaction".into(),
+                    RuleEffect::Deny
+                )]
+            );
+            let off = store
+                .catalog_action("direct", connection, "create_pull_request")
+                .unwrap()
+                .unwrap();
+            assert_eq!(off.status, "disabled");
+            let on = store
+                .catalog_action("direct", connection, "create_issue")
+                .unwrap()
+                .unwrap();
+            assert_eq!(on.status, "active");
+            for (module, kind, held) in [
+                ("reserved:aft", "invoke", true),
+                ("reserved:prefrontal", "invoke", true),
+                ("reserved:basal", "invoke", false),
+                ("direct", "poll", false),
+            ] {
+                assert_eq!(holds(store, connection, module, kind), held, "{module}");
+            }
+        };
+        replace(&store, slug, 2);
+        let connection = format!("github-handle-{slug}");
+        check(&store, &connection);
+        assert!(rules(&store, &connection)
+            .iter()
+            .all(|(_, _, effect)| effect != "allow"));
+        let until: i64 = store.sql_for_test(|conn| {
+            conn.query_row(
+                "SELECT expires_at FROM policies WHERE connection_id=?1 AND action_selector='close_issue'",
+                [&connection],
+                |row| row.get(0),
+            )
+        });
+        assert_eq!(until, later);
+        let audits = store.list_audit("direct").unwrap();
+        let summary = audits
+            .iter()
+            .find(|row| row.action.as_deref() == Some("replace_github_bot"))
+            .and_then(|row| row.args_redaction_summary.clone())
+            .unwrap();
+        assert_eq!(
+            summary,
+            format!(
+                "replaced first (App 1) with {slug} (App 2); carried rules: 4; \
+                 actions kept off: create_pull_request; \
+                 module permissions kept revoked: direct poll, reserved:basal invoke"
+            )
+        );
+
+        // Neither new permissions, nor a start, nor one more App lift them.
+        approve_cards(&store, 2, "org/two");
+        check(&store, &connection);
+        drop(store);
+        let store = open(&dir.join("store.db"));
+        store.ensure_default_grants().unwrap();
+        check(&store, &connection);
+        replace(&store, "third", 3);
+        check(&store, "github-handle-third");
+    }
+}
+
+/// A rule for all actions counts less than one that names the action, and the
+/// cards write such rules.
+#[test]
+fn a_block_of_all_actions_also_holds_against_the_cards_of_the_new_app() {
+    let (_dir, store) = store("replace-bot-wildcard");
+    import(&store, "first", 1);
+    store.set_policy(AGENT, FIRST, "*", "block", None).unwrap();
+    replace(&store, "second", 2);
+    approve_cards(&store, 1, "org/one");
+    let rules = rules(&store, "github-handle-second");
+    assert!(has(&rules, (AGENT, "*", "block")));
+    assert!(has(&rules, (AGENT, "create_issue", "block")));
+    assert!(!rules
+        .iter()
+        .any(|(principal, _, effect)| principal == AGENT && effect == "allow"));
+}
+
+/// A move revokes a bot's grants, too, and a bot can arrive without its key.
+#[test]
+fn a_module_permission_that_a_move_revoked_comes_with_the_new_app() {
+    let (_dir, store) = store("replace-bot-moved");
+    import(&store, "first", 1);
+    for grant in live_grants(&store, FIRST) {
+        store
+            .inner
+            .with_conn_fenced(|conn| {
+                store.revoke_grant_on_conn(conn, "direct", &grant, MOVE_ACTOR, None)
+            })
+            .unwrap();
+    }
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO agent_moves(cut_id,agent_id,side,step,refs,app_handle_id)
+             VALUES ('cut-1',?1,'receiver','activated','[]','first')",
+            [AGENT],
+        )
+    });
+    replace(&store, "first", 2);
+    assert_eq!(live_grants(&store, FIRST).len(), 4);
+}
+
+#[test]
+fn a_slug_can_come_back_and_no_generation_is_used_twice() {
+    let (_dir, store) = store("replace-bot-slug");
+    import(&store, "first", 1);
+    let mut seen = BTreeSet::from([bot(&store).credential_generation]);
+    let mut last = 0;
+    for (slug, app_id) in [("second", 2), ("first", 3), ("first", 4)] {
+        replace(&store, slug, app_id);
+        let handle = bot(&store);
+        if slug == "first" {
+            assert!(seen.insert(handle.credential_generation));
+            let generation = store
+                .connection("direct", FIRST)
+                .unwrap()
+                .unwrap()
+                .generation;
+            assert!(generation > last);
+            last = generation;
+        }
+        let connection = store
+            .connection("direct", &handle.connection_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(connection.status, "active");
+        assert_eq!(live_grants(&store, &handle.connection_id).len(), 4);
+    }
+}
+
+#[test]
+fn nothing_changes_while_the_fonso_moves_or_a_request_is_on_its_way() {
+    let (dir, store) = store("replace-bot-refused");
+    import(&store, "first", 1);
+    let journal = dir.join(crate::grant_journal::NAME);
+    let state = || {
+        (
+            live_grants(&store, FIRST),
+            std::fs::read(&journal).unwrap(),
+            number(&store, "SELECT count(*) FROM audit_journal"),
+        )
+    };
+    let before = state();
+    for (side, step, handle, code) in [
+        ("receiver", "imported", None, "agent_moving"),
+        ("source", "prepared", None, "agent_moving"),
+        ("source", "released", Some("first"), "agent_moved"),
+    ] {
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO agent_moves(cut_id,agent_id,side,step,refs,app_handle_id)
+                 VALUES ('cut-1',?1,?2,?3,'[]',?4)",
+                params![AGENT, side, step, handle],
+            )
+        });
+        assert_eq!(
+            try_replace(&store, "second", 2).unwrap_err(),
+            code,
+            "{step}"
+        );
+        store.sql_for_test(|conn| conn.execute("DELETE FROM agent_moves", []));
+        assert_eq!(state(), before, "{step}");
+    }
+    {
+        let _admission = store.admit_github_dispatch("direct", FIRST).unwrap();
+        assert_eq!(try_replace(&store, "second", 2).unwrap_err(), IN_FLIGHT);
+        assert_eq!(state(), before);
+    }
+    // The bot is another one than the list was compared with.
+    let mut stale = bot(&store);
+    stale.app_id = 77;
+    let refused = app("second", 2).replace(&store, &Installed(true), 2, &|| true, &stale);
+    assert_eq!(refused.err().unwrap(), CHANGED);
+    assert_eq!(state(), before);
+
+    // An App that isn't installed yet is imported as not proven.
+    let old = bot(&store);
+    let imported = app("second", 2).replace(&store, &Installed(false), 2, &|| true, &old);
+    assert!(matches!(
+        imported,
+        Ok(AttestedImport::Imported { proven: false })
+    ));
+    assert_eq!(bot(&store).status, "disabled");
+}
+
+#[test]
+fn watches_and_open_approvals_dont_stay_with_the_old_bot() {
+    for slug in ["second", "first"] {
+        let (_dir, store) = store("replace-bot-watches");
+        import(&store, "first", 1);
+        store
+            .insert_connection(
+                "direct",
+                "conn-github",
+                "github",
+                "active",
+                &serde_json::json!({}),
+            )
+            .unwrap();
+        store.sql_for_test(|conn| {
+            for (id, connection) in [("own-key", "conn-github"), ("old-bot", FIRST)] {
+                conn.execute(
+                    "INSERT INTO trigger_subscriptions (subscription_id,principal,connection_id,action,
+                        cadence_s,cursor_kind,cursor_state,fixed_args,schema_hash,status,generation,created_at_ms)
+                     VALUES (?1,'direct',?2,'list_issues',300,'ordered_timestamp','{}',
+                        '{\"owner\":\"org\",\"repo\":\"one\"}','hash','active',0,1)",
+                    [id, connection],
+                )?;
+            }
+            for (id, connection, status) in [
+                ("asked", FIRST, "pending"),
+                ("allowed", FIRST, "approved"),
+                ("elsewhere", "conn-github", "pending"),
+            ] {
+                conn.execute(
+                    "INSERT INTO action_requests (request_id,principal,connection_id,action,args_snapshot,
+                        args_hash,schema_hash,requester,status,expires_at,created_at_ms,agent_id)
+                     VALUES (?1,'direct',?2,'create_issue','{}','h','s','reserved:aft',?3,?4,1,?5)",
+                    params![id, connection, status, i64::MAX, AGENT],
+                )?;
+            }
+            Ok(())
+        });
+        replace(&store, slug, 2);
+        let column =
+            |sql: &str| -> Vec<String> { store.sql_for_test(|conn| strings(conn, sql, [])) };
+        assert_eq!(
+            column("SELECT subscription_id FROM trigger_subscriptions WHERE status='active'"),
+            ["own-key"]
+        );
+        // The other computers of the person learn it.
+        assert_eq!(
+            column("SELECT status FROM trigger_subscriptions WHERE subscription_id='old-bot'"),
+            ["retired"]
+        );
+        assert_eq!(
+            column("SELECT request_id FROM action_requests WHERE status='denied' ORDER BY 1"),
+            ["allowed", "asked"]
+        );
+    }
+}

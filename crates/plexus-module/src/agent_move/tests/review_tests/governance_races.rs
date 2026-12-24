@@ -81,6 +81,47 @@ async fn a_policy_change_during_final_residence_lookup_stops_a_minted_write() {
     assert!(transport.requests().is_empty());
 }
 
+struct Installed;
+
+impl plexus_core::github::control::InstallationReader for Installed {
+    fn repositories(
+        &self,
+        _: &str,
+    ) -> Result<plexus_core::credentials::InstallationRepositories, String> {
+        Ok(plexus_core::credentials::InstallationRepositories::selected(["o/x"]))
+    }
+}
+
+/// The write has its token when the vault's list replaces the bot. With the same
+/// slug the new bot even has the old one's connection and handle id, and with a
+/// new card the same repository.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_of_a_replaced_bot_is_refused_before_it_is_sent() {
+    use plexus_core::github::control::{AttestedApp, AttestedImport};
+    for slug in ["app-new", "app-x"] {
+        let (state, store, transport, _scratch) = bot_write_fixture("allow");
+        let reply = edit_during_minted_write(state, || {
+            let (old, _) = store.github_handle_and_bindings("app-x").unwrap().unwrap();
+            let app = AttestedApp {
+                slug,
+                agent: AGENT,
+                app_id: 2,
+            };
+            let imported = app.replace(&store, &Installed, 2, &|| true, &old);
+            assert!(matches!(
+                imported,
+                Ok(AttestedImport::Imported { proven: true })
+            ));
+            store.bind_github_repo("o/x", slug).unwrap();
+        })
+        .await;
+        assert_eq!(reply["result"]["status"], "refused", "{reply}");
+        assert!(transport.requests().is_empty(), "{slug}");
+        let (new, bound) = store.github_handle_and_bindings(slug).unwrap().unwrap();
+        assert_eq!((new.app_id, bound), (2, vec!["o/x".to_owned()]));
+    }
+}
+
 async fn edit_during_minted_write(
     mut state: Arc<crate::ModuleState>,
     edit: impl FnOnce(),

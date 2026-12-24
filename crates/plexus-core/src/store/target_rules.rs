@@ -534,7 +534,7 @@ pub(crate) fn add_target_rule_on_conn(
     add_target_rule_on_conn_as(tx, owner, connection, rule, now, owner_rule_actor(owner))
 }
 
-fn add_target_rule_on_conn_as(
+pub(super) fn add_target_rule_on_conn_as(
     tx: &Transaction<'_>,
     owner: &str,
     connection: &str,
@@ -924,7 +924,7 @@ fn read_rule(row: &Row<'_>) -> rusqlite::Result<TargetRule> {
     })
 }
 
-fn live_rules_on_conn(
+pub(super) fn live_rules_on_conn(
     conn: &Connection,
     owner: &str,
     connection: Option<&str>,

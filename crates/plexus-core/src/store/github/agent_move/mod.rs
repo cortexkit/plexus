@@ -18,6 +18,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+pub(in crate::storage) use document::{remove_bot, BotKey, MOVE_ACTOR};
 pub use document::{Document, DocumentError, FORMAT};
 
 type Decision<T> = Result<T, ErrorBody>;

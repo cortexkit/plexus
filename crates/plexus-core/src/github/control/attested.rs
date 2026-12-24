@@ -3,7 +3,10 @@ use super::{
     InstallationReader, InventoryHandle, AGENT_NOT_LOCAL, WRITES,
 };
 use crate::github::credential::app_reference;
-use crate::storage::{github_store::GithubImportRow, PlexusStore};
+use crate::storage::{
+    github_store::{GithubHandle, GithubImportRow},
+    PlexusStore,
+};
 
 const REPROBE_INTERVAL_MS: i64 = 15 * 60 * 1000;
 
@@ -83,6 +86,36 @@ impl AttestedApp<'_> {
         now: i64,
         lives_here: &dyn Fn() -> bool,
     ) -> Result<AttestedImport, String> {
+        self.import_over(store, reader, now, lives_here, None)
+    }
+
+    /// Import this App in place of the Fonso's present bot `old`. The caller has
+    /// proved that the old GitHub App is gone and that this is the Fonso's only
+    /// one. Removing the old bot and importing the new one is one transaction.
+    /// What the person had restricted on the old bot stays restricted.
+    ///
+    /// Refuses with `write_in_flight` while a request of the old bot is on its
+    /// way, and with `bot_changed` if `old` is not the Fonso's bot any more.
+    /// Neither lasts, so the caller tries again after either.
+    pub fn replace(
+        &self,
+        store: &PlexusStore,
+        reader: &dyn InstallationReader,
+        now: i64,
+        lives_here: &dyn Fn() -> bool,
+        old: &GithubHandle,
+    ) -> Result<AttestedImport, String> {
+        self.import_over(store, reader, now, lives_here, Some(old))
+    }
+
+    fn import_over(
+        &self,
+        store: &PlexusStore,
+        reader: &dyn InstallationReader,
+        now: i64,
+        lives_here: &dyn Fn() -> bool,
+        replaces: Option<&GithubHandle>,
+    ) -> Result<AttestedImport, String> {
         if !lives_here() {
             return Err(AGENT_NOT_LOCAL.into());
         }
@@ -108,6 +141,7 @@ impl AttestedApp<'_> {
                     policies: Vec::new(),
                 },
                 (!proven).then(|| now.saturating_add(REPROBE_INTERVAL_MS)),
+                replaces,
             )
             .map_err(|_| "import_store_failed")??;
         if created {

@@ -398,8 +398,15 @@ fn plan_granted(
     handle: &GithubHandle,
     wanted: &Wanted<'_>,
 ) {
+    // Only a bot that replaced one with the same slug has another credential
+    // generation than the first. The old bot's grant is revoked under the plain
+    // id, and that says nothing about the new App.
+    let bot = match handle.credential_generation {
+        0 => String::new(),
+        generation => format!(":bot{generation}"),
+    };
     let id = format!(
-        "policy:github:{}:{}:grants",
+        "policy:github:{}:{}{bot}:grants",
         row.agent, handle.connection_id
     );
     let grants = || {

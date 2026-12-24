@@ -23,6 +23,7 @@ mod attested_probe;
 mod invoke_grant;
 pub(super) mod policy_apply;
 mod read_grant;
+mod replace_bot;
 pub use read_grant::GithubHandleReadGrant;
 
 enum GithubBindingSelector<'a> {
@@ -876,7 +877,10 @@ fn expire_attempted_receipt(
         .as_str()
         .unwrap_or(crate::github::AFT_PRINCIPAL);
     let (principal, connection_id): (String, String) = tx.query_row(
-        "SELECT connection_principal,connection_id FROM github_app_handle WHERE app_handle_id=?1",
+        // A replaced bot has no handle row any more, but its connection stays.
+        "SELECT connection_principal,connection_id FROM github_app_handle WHERE app_handle_id=?1
+         UNION ALL SELECT principal,connection_id FROM connections
+         WHERE principal='direct' AND connection_id='github-handle-' || ?1 LIMIT 1",
         [handle], |r| Ok((r.get(0)?, r.get(1)?)),
     ).optional()?.unwrap_or_else(|| {
         tracing::error!(
@@ -1877,11 +1881,29 @@ impl PlexusStore {
         &self,
         row: &GithubImportRow,
         next_probe_at_ms: Option<i64>,
+        replaces: Option<&GithubHandle>,
     ) -> Result<Result<bool, String>, StoreError> {
+        // Held until the transaction ends. A request that was admitted to
+        // GitHub before this is still counted, and one that is admitted later
+        // checks its authority against the new bot's rows.
+        let dispatches = replaces.map(|_| {
+            self.github_move_dispatches
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+        if dispatches
+            .as_ref()
+            .is_some_and(|dispatches| dispatches.contains_key(&row.handle.agent_id))
+        {
+            return Ok(Err(replace_bot::IN_FLIGHT.into()));
+        }
         self.import_github_handles_inner(
             std::slice::from_ref(row),
             false,
-            Some(AttestedImport { next_probe_at_ms }),
+            Some(AttestedImport {
+                next_probe_at_ms,
+                replaces,
+            }),
         )
     }
 
@@ -1897,7 +1919,7 @@ impl PlexusStore {
         &self,
         rows: &[GithubImportRow],
         dry_run: bool,
-        attested: Option<AttestedImport>,
+        attested: Option<AttestedImport<'_>>,
     ) -> Result<Result<bool, String>, StoreError> {
         let refusal = std::sync::Mutex::new(None::<String>);
         let result = self.inner.with_overview_write(|conn| {
@@ -1906,6 +1928,7 @@ impl PlexusStore {
                 *refusal.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(code);
                 Err(rusqlite::Error::QueryReturnedNoRows)
             };
+            let replaces = attested.and_then(|source| source.replaces);
             let mut planned = std::collections::BTreeMap::new();
             for row in rows {
                 // The caller checked where the Fonso lives before this
@@ -1921,10 +1944,17 @@ impl PlexusStore {
                         if existing.app_id == handle.app_id && existing.agent == handle.agent_id {
                             return Ok(false);
                         }
-                        return refuse("handle_identity_conflict".into());
+                        if replaces.is_none() || existing.agent != handle.agent_id {
+                            return refuse("handle_identity_conflict".into());
+                        }
                     }
                 }
-                let conflict: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM github_app_handle WHERE app_handle_id=?1 OR agent_id=?2 OR credential_reference=?3)
+                if let Some(old) = replaces {
+                    if let Some(code) = replace_bot::obstacle(tx, old, &row.handle)? {
+                        return refuse(code.into());
+                    }
+                }
+                let conflict: bool = replaces.is_none() && tx.query_row("SELECT EXISTS(SELECT 1 FROM github_app_handle WHERE app_handle_id=?1 OR agent_id=?2 OR credential_reference=?3)
                     OR EXISTS(SELECT 1 FROM connections WHERE principal=?4 AND connection_id=?5)
                     OR EXISTS(SELECT 1 FROM grants WHERE principal=?4 AND grant_id LIKE ?6)",
                     params![row.handle.app_handle_id,row.handle.agent_id,row.handle.credential_reference,row.handle.connection_principal,row.handle.connection_id,
@@ -1956,6 +1986,22 @@ impl PlexusStore {
             if dry_run { return Ok(false); }
             for row in rows {
                 let handle = &row.handle;
+                // The revocation journal revokes the old bot's grants again at
+                // every start, by id. A bot with the same slug must therefore
+                // not get the ids of an earlier one.
+                let replacement = replaces.map(|_| crate::storage::new_id("replacement"));
+                let id_prefix = match &replacement {
+                    Some(id) => format!("github-import:{}:{id}", handle.app_handle_id),
+                    None => format!("github-import:{}", handle.app_handle_id),
+                };
+                let mut taken = None;
+                let mut reused = None;
+                if let Some(old) = replaces {
+                    let handle_generation: i64 = tx.query_row("SELECT app_handle_generation FROM github_app_handle WHERE app_handle_id=?1",
+                        [&old.app_handle_id], |row| row.get(0))?;
+                    taken = Some(replace_bot::take_away(self, tx, old)?);
+                    reused = replace_bot::reuse_connection(self, tx, old, handle_generation, handle)?;
+                }
                 let additional = if attested.is_some() {
                     crate::github::control::VAULT_APP_IMPORT_ADDITIONAL_CARRIERS
                 } else {
@@ -1979,9 +2025,13 @@ impl PlexusStore {
                 let filter = serde_json::json!({"values":{},"write_enabling":[]}).to_string();
                 let now = now_ms();
                 tx.execute("INSERT INTO connections (principal,connection_id,app_key,status,resource_filters,created_at_ms,updated_at_ms,ceiling_risk,ceiling_selectors)
-                    VALUES (?1,?2,'github_rest','active',?3,?4,?4,'write',?5)",
+                    VALUES (?1,?2,'github_rest','active',?3,?4,?4,'write',?5)
+                    ON CONFLICT(principal,connection_id) DO UPDATE SET app_key=excluded.app_key,status=excluded.status,
+                        resource_filters=excluded.resource_filters,health_state='{}',generation=?6,
+                        created_at_ms=excluded.created_at_ms,updated_at_ms=excluded.updated_at_ms,
+                        ceiling_risk=excluded.ceiling_risk,ceiling_selectors=excluded.ceiling_selectors",
                     params![handle.connection_principal,handle.connection_id,filter,now,
-                         serde_json::to_string(&ceiling).map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?])?;
+                         serde_json::to_string(&ceiling).map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?, reused])?;
                 // The ticket-connection seeder reads the reviewed manifest and
                 // writes catalog rows on this same fenced connection.
                 if super::seed_catalog_from_manifest_on_conn(tx, &handle.connection_principal,
@@ -1989,11 +2039,12 @@ impl PlexusStore {
                     return Err(rusqlite::Error::QueryReturnedNoRows);
                 }
                 tx.execute("INSERT INTO github_app_handle (app_handle_id,agent_id,app_id,installation_id,credential_reference,
-                    credential_generation,status,proven_at,connection_principal,connection_id)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                    credential_generation,status,proven_at,connection_principal,connection_id,app_handle_generation)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
                     params![handle.app_handle_id,handle.agent_id,handle.app_id,handle.installation_id,
-                        handle.credential_reference,handle.credential_generation,handle.status,
-                        attested.and(handle.proven_at),handle.connection_principal,handle.connection_id])?;
+                        handle.credential_reference,reused.unwrap_or(handle.credential_generation),handle.status,
+                        attested.and(handle.proven_at),handle.connection_principal,handle.connection_id,
+                        reused.unwrap_or(1)])?;
                 if let Some(next_probe_at_ms) = attested.and_then(|source| source.next_probe_at_ms) {
                     tx.execute("INSERT INTO github_attested_probe (app_handle_id,next_probe_at_ms) VALUES (?1,?2)",
                         params![handle.app_handle_id, next_probe_at_ms])?;
@@ -2003,7 +2054,7 @@ impl PlexusStore {
                         params![crate::github::canonical_repository(repository),handle.app_handle_id])?;
                 }
                 rewrite_filters(tx, &handle.app_handle_id)?;
-                super::default_github::seed_imported_bot(tx, handle)?;
+                super::default_github::seed_imported_bot(tx, handle, replacement.as_deref())?;
                 let carriers = [
                     ("aft", crate::github::AFT_PRINCIPAL, "invoke", "write", row.module_actions.iter().map(String::as_str).collect::<Vec<_>>()),
                     // Use the same grant ID as grants already issued to reserved:prefrontal.
@@ -2014,14 +2065,14 @@ impl PlexusStore {
                 for (suffix, principal, kind, risk, selectors) in carriers {
                     tx.execute("INSERT INTO grants (grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,authority_kind,expires_at,generation,created_at_ms)
                          VALUES (?1,?2,?3,?4,?5,?6,?7,NULL,1,?8)",
-                         params![format!("github-import:{}:{suffix}",handle.app_handle_id),handle.connection_principal,
+                         params![format!("{id_prefix}:{suffix}"),handle.connection_principal,
                              handle.connection_id,principal,risk,
                              serde_json::to_string(&selectors).map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?,kind,now])?;
                 }
                 for (index, grant) in row.grants.iter().enumerate() {
                     tx.execute("INSERT INTO grants (grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,authority_kind,expires_at,generation,created_at_ms,agent_id)
                         VALUES (?1,?2,?3,?8,?4,?5,'invoke',NULL,1,?6,?7)",
-                        params![format!("github-import:{}:agent:{index}:{}",handle.app_handle_id,grant.provenance),
+                        params![format!("{id_prefix}:agent:{index}:{}",grant.provenance),
                             handle.connection_principal,handle.connection_id,
                             if grant.action.starts_with("github.") {"read"} else {"write"},
                             serde_json::json!([grant.action]).to_string(),now,handle.agent_id,
@@ -2037,13 +2088,17 @@ impl PlexusStore {
                         ("module", handle.connection_principal.as_str())
                     };
                     insert_policy_on_conn(tx, &crate::storage::PolicyInput {
-                        policy_id: format!("github-import:{}:{scope}-policy:{}", handle.app_handle_id, policy.action),
+                        policy_id: format!("{id_prefix}:{scope}-policy:{}", policy.action),
                         principal: owner.to_owned(),
                         connection_id: handle.connection_id.clone(),
                         action_selector: policy.action.clone(),
                         effect: policy.effect.clone(),
                         expires_at: None,
                     })?;
+                }
+                if let (Some(old), Some(restrictions), Some(id)) = (replaces, &taken, &replacement) {
+                    let kept = restrictions.apply(self, tx, old, handle, id)?;
+                    replace_bot::audit(tx, old, handle, &kept)?;
                 }
             }
             Ok(true)
@@ -2996,8 +3051,10 @@ impl PlexusStore {
 }
 
 #[derive(Clone, Copy)]
-struct AttestedImport {
+struct AttestedImport<'a> {
     next_probe_at_ms: Option<i64>,
+    /// The Fonso's bot whose GitHub App is gone, when the import replaces it.
+    replaces: Option<&'a GithubHandle>,
 }
 
 fn github_handle_identity_on_conn(

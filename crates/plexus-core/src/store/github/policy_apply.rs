@@ -432,16 +432,18 @@ fn reconcile_owner_policies(
            AND action_selector NOT IN (SELECT value FROM json_each(?3))",
         params![target.principal, target.connection, encode(&writes)?],
     )?;
-    // Only automatic import from the vault creates this poll grant ID.
+    // Only automatic import from the vault creates this poll grant ID. One that
+    // replaced a bot has a part of its own in the middle.
     // Import grants many selectors to calling modules, but the signed agent
     // policy decides which of those writes may proceed without approval.
     let vault_imported: bool = conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM grants WHERE principal=?1 AND connection_id=?2
-           AND grant_id=?3 AND authority_kind='poll' AND agent_id IS NULL)",
+           AND (grant_id=?3 OR grant_id GLOB ?4) AND authority_kind='poll' AND agent_id IS NULL)",
         params![
             target.principal,
             target.connection,
-            format!("github-import:{handle}:poll")
+            format!("github-import:{handle}:poll"),
+            format!("github-import:{handle}:replacement_*:poll")
         ],
         |row| row.get(0),
     )?;
@@ -466,4 +468,4 @@ fn encode(value: &impl serde::Serialize) -> rusqlite::Result<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
