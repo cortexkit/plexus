@@ -370,7 +370,7 @@ fn json_type_name(value: &Value) -> &'static str {
 /// failure since the last success, and it answered the question for the
 /// repository itself with 403 or 404. An outage or a broken connection gives no
 /// such answer.
-const UNREADABLE_REPOSITORY: &str = "(s.consecutive_vendor_failures > 0
+pub(super) const UNREADABLE_REPOSITORY: &str = "(s.consecutive_vendor_failures > 0
     AND s.outside_github_watch = 0 AND json_valid(s.fixed_args)
     AND EXISTS (SELECT 1 FROM connections c WHERE c.principal = s.principal
         AND c.connection_id = s.connection_id AND c.app_key IN ('github','github_actions'))
@@ -1231,13 +1231,17 @@ impl PlexusStore {
     /// cadence to invent when there is no work. Watches of a repository the key
     /// can't read are no such work either: their polls fail until the person
     /// chooses the repository for the key, which says nothing about the scheduler.
+    /// The same holds for a watch that failed so often that it is read only once
+    /// an hour. Health names both in a sentence of their own.
     pub fn active_subscription_schedule(&self) -> Result<Option<(u64, u64)>, StoreError> {
         let (count, max_cadence_s): (i64, Option<i64>) = self.inner.with_read(|conn| {
             conn.query_row(
                 &format!(
                     "SELECT COUNT(*), MAX(s.cadence_s)
                        FROM trigger_subscriptions s
-                      WHERE s.status = 'active' AND NOT {UNREADABLE_REPOSITORY}"
+                      WHERE s.status = 'active' AND NOT {UNREADABLE_REPOSITORY}
+                        AND NOT {}",
+                    github_key_auto::FAILING_WATCH
                 ),
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),

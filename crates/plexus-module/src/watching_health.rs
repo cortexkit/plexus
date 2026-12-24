@@ -27,6 +27,18 @@ pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
             .map_err(|error| error.to_string()),
     );
     put(
+        "failingWatches",
+        store
+            .failing_watches()
+            .map(|watches| {
+                watches
+                    .iter()
+                    .map(|(action, repository)| json!({"action": action, "repository": repository}))
+                    .collect()
+            })
+            .map_err(|error| error.to_string()),
+    );
+    put(
         "heldTools",
         store
             .held_own_tools()
@@ -48,8 +60,44 @@ pub(crate) fn notes(metrics: &Value) -> Vec<String> {
             "the GitHub key can't read {names}, so nothing there is watched"
         ));
     }
+    notes.extend(failing_watches(&metrics["failingWatches"]));
     notes.extend(held_tools(&metrics["heldTools"]));
     notes
+}
+
+/// What a watch with this action reports.
+fn subject(action: &str) -> &'static str {
+    match action {
+        "list_issues" => "issues",
+        "list_pull_requests" => "pull requests",
+        "get_latest_release" => "releases",
+        "list_workflow_runs" => "builds",
+        _ => "something",
+    }
+}
+
+/// One sentence per kind of notice that is missing.
+fn failing_watches(watches: &Value) -> Vec<String> {
+    let mut failing = std::collections::BTreeMap::<&str, Vec<&Value>>::new();
+    for watch in watches.as_array().into_iter().flatten() {
+        if let Some(action) = watch["action"].as_str() {
+            failing
+                .entry(subject(action))
+                .or_default()
+                .push(&watch["repository"]);
+        }
+    }
+    failing
+        .into_iter()
+        .filter_map(|(what, repositories)| {
+            let names = names(&json!(repositories))?;
+            Some(format!(
+                "reading {what} of {names} at GitHub keeps failing, so there are no notices \
+                 about them; it is tried again every hour, and if it stays like this, the GitHub \
+                 key may lack a permission"
+            ))
+        })
+        .collect()
 }
 
 /// One sentence per service, naming what a person misses. The tool names stand
@@ -87,15 +135,11 @@ fn held_tools(tools: &Value) -> Vec<String> {
 }
 
 fn github_loss(tools: &[&str]) -> String {
-    let mut lost: Vec<_> = [
-        ("list_issues", "issues"),
-        ("list_pull_requests", "pull requests"),
-        ("get_latest_release", "releases"),
-    ]
-    .into_iter()
-    .filter(|(tool, _)| tools.contains(tool))
-    .map(|(_, what)| what)
-    .collect();
+    let mut lost: Vec<_> = ["list_issues", "list_pull_requests", "get_latest_release"]
+        .into_iter()
+        .filter(|tool| tools.contains(tool))
+        .map(subject)
+        .collect();
     let Some(last) = lost.pop() else {
         return "notices don't say who changed something".into();
     };
@@ -133,6 +177,20 @@ mod tests {
         assert_eq!(
             notes(&json!({"unreadableRepositories":["a/1","a/2","a/3","a/4","a/5","a/6","a/7"]})),
             ["the GitHub key can't read a/1, a/2, a/3, a/4, a/5 and 2 more, so nothing there is watched"]
+        );
+    }
+
+    #[test]
+    fn failing_reads_are_named_by_what_is_missing() {
+        let watch =
+            |action: &str, repository: &str| json!({"action":action,"repository":repository});
+        assert_eq!(
+            notes(&json!({"failingWatches":[
+                watch("list_pull_requests", "a/1"), watch("list_pull_requests", "a/2"),
+            ]})),
+            ["reading pull requests of a/1, a/2 at GitHub keeps failing, so there are no notices \
+              about them; it is tried again every hour, and if it stays like this, the GitHub key \
+              may lack a permission"]
         );
     }
 

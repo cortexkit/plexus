@@ -231,11 +231,11 @@ impl Reconciler {
             );
         }
         if state.runtime.watch_github.held() {
-            if let Err(error) = state.store().retry_refused_repositories(now) {
+            if let Err(error) = state.store().retry_stopped_watches(now) {
                 tracing::warn!(
                     target: "catalog",
                     %error,
-                    "repositories the GitHub key could not read could not be looked at again yet"
+                    "GitHub watches that failed too often could not be looked at again yet"
                 );
             }
         }

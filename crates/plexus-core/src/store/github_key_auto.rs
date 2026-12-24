@@ -300,17 +300,62 @@ fn retry_watches(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// How long a repository that GitHub refused is left alone before one more look.
-const REFUSED_RETRY_MS: i64 = 3_600_000;
+/// How long a watch that failed too often is left alone before one more look.
+const STOPPED_RETRY_MS: i64 = 3_600_000;
+
+/// The connection of watch `s` was made for the key and is in use.
+macro_rules! served_watch {
+    () => {
+        "s.principal='direct' AND EXISTS (SELECT 1 FROM github_key_connections k JOIN connections c
+            ON c.principal=s.principal AND c.connection_id=k.connection_id
+            WHERE k.connection_id=s.connection_id AND k.state='live'
+              AND c.status IN ('active','degraded'))"
+    };
+}
 
 /// A suspended watch `s` on a connection made for the key and in use, where
-/// only GitHub's refusals stopped it.
-const REFUSED_WATCH: &str = "s.principal='direct' AND s.status='suspended'
-    AND s.suspended_reason=?1 AND s.outside_github_watch=0
-    AND EXISTS (SELECT 1 FROM github_key_connections k JOIN connections c
-        ON c.principal=s.principal AND c.connection_id=k.connection_id
-        WHERE k.connection_id=s.connection_id AND k.state='live'
-          AND c.status IN ('active','degraded'))";
+/// only failed reads stopped it.
+const STOPPED_WATCH: &str = concat!(
+    served_watch!(),
+    " AND s.status='suspended' AND s.suspended_reason=?1"
+);
+
+/// The same for a repository of the person, where GitHub's refusal of the
+/// repository itself is what stopped it.
+const REFUSED_WATCH: &str = concat!(
+    served_watch!(),
+    " AND s.status='suspended' AND s.suspended_reason=?1 AND s.outside_github_watch=0"
+);
+
+/// A watch `s` that is stopped, or that one more failed read stops. It is read
+/// once an hour, and between two such reads it is one or the other.
+pub(super) const FAILING_WATCH: &str = concat!(
+    "(",
+    served_watch!(),
+    " AND (s.status='active' AND s.consecutive_vendor_failures>=4
+          OR s.status='suspended' AND s.suspended_reason='circuit_breaker_vendor_failures'))"
+);
+const _: () = assert!(crate::scheduler::CIRCUIT_BREAKER_FAILURES == 5);
+
+/// Poll the watch once. One more failure suspends it again.
+fn look_again(conn: &Connection, watch: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE trigger_subscriptions SET status='active', suspended_reason=NULL,
+            last_polled_at_ms=NULL, consecutive_vendor_failures=?2, generation=generation+1
+         WHERE subscription_id=?1",
+        (watch, crate::scheduler::CIRCUIT_BREAKER_FAILURES - 1),
+    )?;
+    // Every suspension records a gap from the last success until then. Keep the
+    // first and let the next one replace the last, or they would pile up hourly.
+    conn.execute(
+        "DELETE FROM trigger_events WHERE subscription_id=?1 AND kind='gap'
+           AND gap_reason=?2 AND acked_at_ms IS NULL AND rowid>(
+             SELECT min(rowid) FROM trigger_events WHERE subscription_id=?1
+               AND kind='gap' AND gap_reason=?2)",
+        (watch, CIRCUIT_BREAKER_SUSPENSION_REASON),
+    )?;
+    Ok(())
+}
 
 const WATCHED_REPOSITORY: &str = "lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))";
 
@@ -336,12 +381,13 @@ pub(super) fn resume_readable(conn: &Connection, repository: &str) -> rusqlite::
 }
 
 impl PlexusStore {
-    /// Look once more at repositories that GitHub refused an hour or longer ago:
-    /// the person can add a repository to the key they already have, and nothing
-    /// tells us. One watch of each repository gets a single poll. One more
-    /// refusal suspends it again; an answer resumes the others as well. Only the
+    /// Look once more at what failed too often an hour or longer ago. The person
+    /// can add a repository or a permission to the key they already have, and an
+    /// outage ends, and nothing tells us. Of a repository that GitHub refuses one
+    /// watch gets a single poll, and an answer resumes the others as well. Where
+    /// the repository itself can be read, each watch gets its own. Only the
     /// computer that watches GitHub may call this.
-    pub fn retry_refused_repositories(&self, now: i64) -> Result<(), StoreError> {
+    pub fn retry_stopped_watches(&self, now: i64) -> Result<(), StoreError> {
         // A workflow-run poll reserves the most requests, so an issue or
         // pull-request watch asks when the repository has one.
         let due = format!(
@@ -350,20 +396,39 @@ impl PlexusStore {
              WHERE {REFUSED_WATCH} AND r.refused_at_ms<=?2
              ORDER BY s.action='list_workflow_runs' DESC, s.subscription_id DESC"
         );
-        let before = now.saturating_sub(REFUSED_RETRY_MS);
+        let failed = format!(
+            "SELECT s.subscription_id FROM trigger_subscriptions s
+             WHERE {STOPPED_WATCH} AND COALESCE(s.last_polled_at_ms,0)<=?2
+               AND (s.outside_github_watch=1 OR NOT EXISTS (SELECT 1 FROM github_repo_id_cache r
+                   WHERE r.repo={WATCHED_REPOSITORY} AND r.refused_at_ms IS NOT NULL))"
+        );
+        let before = now.saturating_sub(STOPPED_RETRY_MS);
         let candidates = |conn: &Connection| {
             // The last one of a repository wins.
-            conn.prepare(&due)?
+            let refused = conn
+                .prepare(&due)?
                 .query_map((CIRCUIT_BREAKER_SUSPENSION_REASON, before), |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })?
-                .collect::<rusqlite::Result<std::collections::BTreeMap<String, String>>>()
+                .collect::<rusqlite::Result<std::collections::BTreeMap<String, String>>>()?;
+            let failed = conn
+                .prepare(&failed)?
+                .query_map((CIRCUIT_BREAKER_SUSPENSION_REASON, before), |row| {
+                    row.get(0)
+                })?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok((refused, failed))
         };
-        if self.inner.with_read(candidates)?.is_empty() {
+        let (refused, failed) = self.inner.with_read(candidates)?;
+        if refused.is_empty() && failed.is_empty() {
             return Ok(());
         }
         self.inner.with_conn_fenced(|conn| {
-            for (repository, watch) in candidates(conn)? {
+            let (refused, failed) = candidates(conn)?;
+            for watch in &failed {
+                look_again(conn, watch)?;
+            }
+            for (repository, watch) in refused {
                 // Counts as a refusal until GitHub says otherwise. The repository
                 // stays named in health, and the next look is an hour away even
                 // if this one gets no answer.
@@ -371,25 +436,25 @@ impl PlexusStore {
                     "UPDATE github_repo_id_cache SET refused_at_ms=?2 WHERE repo=?1",
                     (&repository, now),
                 )?;
-                conn.execute(
-                    "UPDATE trigger_subscriptions SET status='active', suspended_reason=NULL,
-                        last_polled_at_ms=NULL, consecutive_vendor_failures=?2,
-                        generation=generation+1
-                     WHERE subscription_id=?1",
-                    (&watch, crate::scheduler::CIRCUIT_BREAKER_FAILURES - 1),
-                )?;
-                // Every suspension records a gap from the last success until
-                // then. Keep the first and let the next one replace the last, or
-                // they would pile up hourly.
-                conn.execute(
-                    "DELETE FROM trigger_events WHERE subscription_id=?1 AND kind='gap'
-                       AND gap_reason=?2 AND acked_at_ms IS NULL AND rowid>(
-                         SELECT min(rowid) FROM trigger_events WHERE subscription_id=?1
-                           AND kind='gap' AND gap_reason=?2)",
-                    (&watch, CIRCUIT_BREAKER_SUSPENSION_REASON),
-                )?;
+                look_again(conn, &watch)?;
             }
             Ok(())
+        })
+    }
+
+    /// What is read only once an hour because it failed too often, as the
+    /// action and the repository. Repositories that the key can't read at all
+    /// are in [`Self::unreadable_repositories`] instead.
+    pub fn failing_watches(&self) -> Result<Vec<(String, String)>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(&format!(
+                "SELECT DISTINCT s.action, {WATCHED_REPOSITORY} FROM trigger_subscriptions s
+                 WHERE {FAILING_WATCH} AND json_valid(s.fixed_args)
+                   AND NOT {} ORDER BY 1,2",
+                subscriptions_store::UNREADABLE_REPOSITORY
+            ))?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
         })
     }
 

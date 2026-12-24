@@ -451,6 +451,71 @@ fn a_removal_is_journaled_with_the_removal() {
     assert!(!journal.contains("lg_github-key:conn-github-comments"));
 }
 
+/// An outage, or a key without the permission for pull requests, stops a watch
+/// although the repository itself can be read. That gets another look too.
+#[test]
+fn a_watch_that_failed_too_often_is_named_and_looked_at_every_hour() {
+    const HOUR: i64 = 3_600_000;
+    let db = Scratch::database("github-key-failed-reads");
+    let store = set_up(&db);
+    pass(&store, &owned("owner", "repo"));
+    let now = now_ms();
+    store
+        .record_repo_id_resolution("owner/repo", Some(7), now)
+        .unwrap();
+    let prs = store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .into_iter()
+        .find(|watch| watch.action == "list_pull_requests")
+        .unwrap()
+        .subscription_id;
+    let fail = |at: i64| {
+        store.record_poll_attempt(OWNER, &prs, at).unwrap();
+        store.record_vendor_failure(OWNER, &prs).unwrap();
+    };
+    let named = || store.failing_watches().unwrap();
+    for _ in 0..3 {
+        fail(now);
+        assert!(named().is_empty());
+    }
+    let expected = [("list_pull_requests".to_owned(), "owner/repo".to_owned())];
+    fail(now);
+    assert_eq!(named(), expected);
+    fail(now);
+    store
+        .suspend(OWNER, &prs, CIRCUIT_BREAKER_SUSPENSION_REASON)
+        .unwrap();
+    assert_eq!(named(), expected);
+    // The two others go on, and only they say whether the scheduler works.
+    assert_eq!(
+        store.active_subscription_schedule().unwrap(),
+        Some((2, 300))
+    );
+
+    let watch = || store.subscription(OWNER, &prs).unwrap().unwrap();
+    store.retry_stopped_watches(now + HOUR - 1).unwrap();
+    assert_eq!(watch().status, "suspended");
+    store.retry_stopped_watches(now + HOUR).unwrap();
+    let again = watch();
+    assert_eq!(again.status, "active");
+    assert_eq!(again.last_polled_at_ms, None, "due at once");
+    assert_eq!(again.consecutive_vendor_failures, 4, "for a single read");
+    assert_eq!(named(), expected, "until it works");
+    assert_eq!(
+        store.active_subscription_schedule().unwrap(),
+        Some((2, 300))
+    );
+
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE trigger_subscriptions SET consecutive_vendor_failures=0",
+            [],
+        )
+    });
+    assert!(named().is_empty());
+}
+
 /// One more look is for the key's own watches that GitHub's refusals stopped,
 /// an hour after the last one.
 #[test]
@@ -501,17 +566,15 @@ fn only_the_keys_refused_watches_get_another_try_and_only_after_an_hour() {
             .map(|watch| (watch.subscription_id, watch.consecutive_vendor_failures))
             .collect::<Vec<_>>()
     };
-    store.retry_refused_repositories(now + HOUR - 1).unwrap();
+    store.retry_stopped_watches(now + HOUR - 1).unwrap();
     assert_eq!(active(), []);
-    store.retry_refused_repositories(now + HOUR).unwrap();
+    store.retry_stopped_watches(now + HOUR).unwrap();
     assert_eq!(active(), [(id("list_issues").clone(), 4)]);
     // Without an answer, the next look is still an hour away.
     store
         .suspend(OWNER, id("list_issues"), CIRCUIT_BREAKER_SUSPENSION_REASON)
         .unwrap();
-    store
-        .retry_refused_repositories(now + 2 * HOUR - 1)
-        .unwrap();
+    store.retry_stopped_watches(now + 2 * HOUR - 1).unwrap();
     assert_eq!(active(), []);
 
     // A webhook that names the repository says nothing about the key.
