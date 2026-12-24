@@ -195,6 +195,13 @@ pub(super) fn spawn_background_tasks(
     let (bot_package_shutdown, bot_package_stop) = mpsc::channel::<()>(1);
     let bot_package_task = crate::github_bot_package::spawn(Arc::clone(&state), bot_package_stop);
 
+    let (fleet_guard_shutdown, fleet_guard_stop) = mpsc::channel::<()>(1);
+    let fleet_guard_task = crate::fleet_guard::carrier::spawn(
+        Arc::clone(&state),
+        connection_file.to_path_buf(),
+        fleet_guard_stop,
+    );
+
     BackgroundTasks {
         shutdown: vec![
             watch_lease_shutdown,
@@ -213,6 +220,7 @@ pub(super) fn spawn_background_tasks(
             access_shutdown,
             policy_shutdown,
             bot_package_shutdown,
+            fleet_guard_shutdown,
         ],
         tasks: vec![
             ("watch.github lease", watch_lease_task, TASK_SHUTDOWN_GRACE),
@@ -235,6 +243,7 @@ pub(super) fn spawn_background_tasks(
             ("access requests", access_task, BUS_SHUTDOWN_GRACE),
             ("agent policy watch", policy_task, TASK_SHUTDOWN_GRACE),
             ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),
+            ("shared permissions", fleet_guard_task, TASK_SHUTDOWN_GRACE),
         ],
         legs: [(SCHEDULER_TASK, scheduler_legs), (PROBE_TASK, probe_legs)],
     }
@@ -698,7 +707,9 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
                     metrics[key] = value.clone();
                 }
             }
-            for note in crate::watching_health::notes(metrics) {
+            let mut notes = crate::watching_health::notes(metrics);
+            notes.extend(crate::fleet_guard::health_notes(metrics));
+            for note in notes {
                 match detail {
                     Some(detail) => {
                         detail.push_str("; ");
@@ -731,6 +742,7 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
 pub(super) fn refresh_store_health(state: &ModuleState, principals: &[String]) {
     let mut metrics = json!({});
     crate::watching_health::read(state.store(), &mut metrics);
+    crate::fleet_guard::read_health(state, &mut metrics);
     {
         let mut cached = state
             .health

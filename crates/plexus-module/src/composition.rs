@@ -218,6 +218,7 @@ impl Transport for VendorTransportRouter {
 
 pub struct ModuleRuntime {
     pub(crate) machine_id: Option<String>,
+    pub(crate) fleet_guard: crate::fleet_guard::Shared,
     pub(crate) federated_admission: crate::federated::Admission,
     pub(crate) catalog_consumer_connection_file: Option<std::path::PathBuf>,
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
@@ -397,6 +398,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer,
             machine_id: None,
+            fleet_guard: Default::default(),
             probe_waits,
             watch_github,
             bot_skips: Default::default(),
@@ -487,6 +489,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer: None,
             machine_id: None,
+            fleet_guard: Default::default(),
             probe_waits,
             watch_github: Arc::new(crate::role_lease::RoleLease::test_admitted()),
             bot_skips: Default::default(),
@@ -576,6 +579,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer: None,
             machine_id: None,
+            fleet_guard: Default::default(),
             probe_waits,
             watch_github: Arc::new(crate::role_lease::RoleLease::test_admitted()),
             bot_skips: Default::default(),

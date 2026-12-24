@@ -18,6 +18,7 @@ const BLOB_RECORDS: &str = include_str!("../../tests/fixtures/catalog-generation
 mod agent_plugins;
 mod google_plugins;
 mod google_slack_recordings;
+mod reach;
 mod replaces_v1;
 mod review_v2;
 mod review_v3_2;

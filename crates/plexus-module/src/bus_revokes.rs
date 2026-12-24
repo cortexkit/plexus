@@ -5,8 +5,14 @@ use std::{sync::Arc, time::Duration};
 use cortexkit_bus_client::{BusClient, EventItem, EventReader};
 use cortexkit_bus_naming::AccountNames;
 use plexus_core::{
-    permissions::{apply_durable_revoke, DurableRevokeOutcome, GrantRevokeDrain},
-    storage::now_ms,
+    permissions::{
+        apply_durable_fleet_revoke, apply_durable_revoke, DurableRevokeOutcome, FleetRevokeRequest,
+        GrantRevokeDrain,
+    },
+    storage::{
+        fleet_guard::{is_shared_row, FleetRevokeRef},
+        now_ms,
+    },
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +31,31 @@ pub(super) struct Revoke {
     /// accepted this revoke. Any other value, or none, removes no denial.
     #[serde(default)]
     check: Option<String>,
+    /// Present when the person chose "On all computers".
+    #[serde(default)]
+    fleet: Option<FleetTarget>,
+}
+
+/// One exact signed permission. The row on the page can already stand for
+/// another one by now.
+#[derive(Deserialize)]
+struct FleetTarget {
+    scope: String,
+    grant_id: String,
+    row_key: String,
+}
+
+impl FleetTarget {
+    /// The shared permissions of this module are access to plugins. A rule or
+    /// a paired computer's permission is never one, so its removal goes the
+    /// usual way, with the device check for a denial.
+    fn applies_to(row_id: &str) -> bool {
+        row_id.starts_with("plx_")
+    }
+
+    fn valid(&self) -> bool {
+        self.scope == "all_computers" && is_shared_row(&self.grant_id, &self.row_key)
+    }
 }
 
 #[derive(Serialize)]
@@ -33,6 +64,9 @@ pub(super) struct Confirmation {
     grant_id: String,
     outcome: DurableRevokeOutcome,
     applied_at_ms: i64,
+    /// The record that removes the permission on the other computers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fleet_revoke: Option<FleetRevokeRef>,
 }
 
 pub(super) struct RevokeTask {
@@ -131,6 +165,15 @@ pub(super) async fn apply_next(
         tracing::warn!(target: "bus", "dropping a grant revoke addressed to another module");
         return event.term().await.map_err(|_| "terminate");
     }
+    // Removing the row only here would look to the person as if it were gone
+    // everywhere.
+    if revoke.fleet.as_ref().is_some_and(|fleet| !fleet.valid()) {
+        tracing::warn!(
+            target: "bus",
+            "dropping a removal on all computers that names no shared permission"
+        );
+        return event.term().await.map_err(|_| "terminate");
+    }
     let confirm = apply_revoke(state, revoke).await?;
     let body = serde_json::to_vec(&confirm).map_err(|_| "encode confirmation")?;
     // Each delivery gets its own confirmation, even when a prior attempt
@@ -165,20 +208,42 @@ pub(super) async fn apply_revoke(
     let device_checked = revoke.check.as_deref() == Some("device");
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let outcome = apply_durable_revoke(
-            state.store(),
-            &revoke.grant_id,
-            revoke.requested_at_ms,
-            now_ms(),
-            device_checked,
-            |changes, recovery| crate::permissions::publish_changes(&state, changes, recovery),
-        )
+        let publish = |changes, recovery| {
+            crate::permissions::publish_changes(&state, changes, recovery);
+        };
+        let fleet = revoke
+            .fleet
+            .as_ref()
+            .filter(|_| FleetTarget::applies_to(&revoke.grant_id));
+        let (outcome, fleet_revoke) = match fleet {
+            Some(fleet) => apply_durable_fleet_revoke(
+                state.store(),
+                &FleetRevokeRequest {
+                    revoke_id: &revoke.revoke_id,
+                    row_id: &revoke.grant_id,
+                    fleet_grant_id: &fleet.grant_id,
+                    row_key: &fleet.row_key,
+                },
+                now_ms(),
+                publish,
+            ),
+            None => apply_durable_revoke(
+                state.store(),
+                &revoke.grant_id,
+                revoke.requested_at_ms,
+                now_ms(),
+                device_checked,
+                publish,
+            )
+            .map(|outcome| (outcome, None)),
+        }
         .map_err(|_| "apply")?;
         Ok::<_, &'static str>(Confirmation {
             revoke_id: revoke.revoke_id,
             grant_id: revoke.grant_id,
             outcome,
             applied_at_ms: now_ms(),
+            fleet_revoke,
         })
     })
     .await
