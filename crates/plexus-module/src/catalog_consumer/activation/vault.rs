@@ -332,8 +332,8 @@ fn active_credentials(reply: &Value) -> Result<ActiveCredentials<'_>, &'static s
             return Err(INVALID_LIST);
         }
         // Only an active record can be used now. The others are signed out or
-        // damaged, or in a state that a later vault adds, and say nothing
-        // about the rest of the list.
+        // damaged, or in a state that a later version of the vault adds, and
+        // say nothing about the rest of the list.
         if row["state"].as_str().ok_or(INVALID_LIST)? != "active" {
             continue;
         }

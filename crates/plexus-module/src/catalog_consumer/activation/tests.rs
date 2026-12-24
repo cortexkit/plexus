@@ -1014,9 +1014,9 @@ async fn api_key_never_binds_personal_server_keys_to_plugins() {
     );
 }
 
-/// The vault marks a record it can't decrypt as damaged, and a later vault may
-/// have more states. Such a record is one the plugins can't use now. It says
-/// nothing about the others in the list.
+/// The vault marks a record it can't decrypt as damaged, and a later version of
+/// the vault may have more states. The plugins can't use such a record now, but
+/// it says nothing about the others in the list.
 #[tokio::test]
 async fn an_unusable_record_doesnt_stop_the_binding_of_the_others() {
     let id = "oauth:linear";
