@@ -59,8 +59,9 @@ release archives are not published until the native test suite passes there.
 ## Prerequisites
 
 - Rust 1.95 or newer, with `rustfmt` and `clippy`. The repository has no
-  `rust-toolchain` file; CI uses the current stable toolchain. 1.95 is the
-  minimum the locked Wasmtime release requires.
+  `rust-toolchain` file; CI uses the version named as `RUST_TOOLCHAIN` in
+  `.github/workflows/ci.yml`. 1.95 is the minimum the locked Wasmtime release
+  requires.
 - Python 3.11 or newer, for the operator-script tests the gate runs.
 - `nats-server` 2.15.0 on `PATH`, the version CI installs. One bus test starts
   a real JetStream server and fails without it. Release archives are at

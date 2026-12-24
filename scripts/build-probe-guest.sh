@@ -26,8 +26,8 @@ case "${1:-}" in
   *) echo "usage: scripts/build-probe-guest.sh [--check]" >&2; exit 2 ;;
 esac
 if [ "$#" -gt 1 ]; then echo "build-probe-guest: unexpected arguments" >&2; exit 2; fi
-# Only the embedded guest is compiler-pinned. The host workspace deliberately
-# tracks stable, but byte comparison needs the compiler used for this asset.
+# The host workspace may move to a newer compiler on its own (RUST_TOOLCHAIN in
+# ci.yml), but byte comparison needs the compiler used for this asset.
 export RUSTUP_TOOLCHAIN=1.99.0
 if [ "$(rustc --version)" != 'rustc 1.99.0 (b940084d7 2026-09-28)' ]; then
   echo "build-probe-guest: requires Rust 1.99.0 (b940084d7 2026-09-28)" >&2

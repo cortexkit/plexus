@@ -21,6 +21,10 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
+  # The compiler for everything but the probe guest. A new Rust release can
+  # bring lints and license entries that fail an unchanged commit, so it comes
+  # in with a commit of its own. release.yml and vendor-plugins.yml name the same.
+  RUST_TOOLCHAIN: '1.100.1'
   CARGO_TERM_COLOR: always
   # GitHub-hosted runners have little free disk, and a full workspace test
   # build with debug info can run out of space. Debug info is most of the
@@ -100,8 +104,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable action
         with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
 
       - name: Rust compiler identity
@@ -194,7 +199,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable action
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: Rust compiler identity
         id: rust-identity
         shell: bash
@@ -236,7 +243,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable action
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: Rust compiler identity
         id: rust-identity
         run: echo "version=$(rustc -Vv | shasum -a 256 | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"

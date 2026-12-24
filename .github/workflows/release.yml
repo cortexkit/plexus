@@ -38,7 +38,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
 
       - name: Compare the tag against the plexus-module crate version
         id: source
@@ -134,7 +134,7 @@ jobs:
           ref: ${{ needs.verify.outputs.revision }}
           persist-credentials: false
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'

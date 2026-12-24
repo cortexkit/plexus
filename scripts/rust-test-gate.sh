@@ -48,23 +48,23 @@ if [ "$mode" = --ci ]; then
   export NATS_SERVER_INSTALL_DIR="$repo_root/target/prepush-tools/bin"
   mkdir -p "$RUSTUP_HOME" "$NATS_SERVER_INSTALL_DIR"
   export PATH="$NATS_SERVER_INSTALL_DIR:$PATH"
-  run_phase "stable host toolchain with clippy and rustfmt" \
-    rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
-  export RUSTUP_TOOLCHAIN=stable
-  export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
-  # Read the CI pins rather than maintaining a second version/digest pair.
-  phase="read CI NATS pins"
+  # Read the CI pins rather than maintaining a second set of versions.
+  phase="read CI pins"
   pins="$(python3 - <<'PY'
 import importlib.util
 spec = importlib.util.spec_from_file_location("gates", "scripts/lib/workflow-gates.py")
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 env = module.parse_workflow(".github/workflows/ci.yml")["env"]
-for name in ("NATS_SERVER_VERSION", "NATS_SERVER_LINUX_AMD64_SHA256"):
+for name in ("RUST_TOOLCHAIN", "NATS_SERVER_VERSION", "NATS_SERVER_LINUX_AMD64_SHA256"):
     print(name + "=" + env[name])
 PY
   )"
   while IFS='=' read -r name value; do export "$name=$value"; done <<< "$pins"
+  run_phase "CI-pinned host toolchain with clippy and rustfmt" \
+    rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt --no-self-update
+  export RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN"
+  export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
   run_phase "install CI-pinned nats-server" bash scripts/install-nats-server.sh
 
   # CI runs conformance even after the Rust gate fails, and the guest job is

@@ -41,8 +41,10 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable action
         if: ${{ !inputs.dry_run }}
+        with:
+          toolchain: '1.100.1'
       - name: Print proposed updates
         if: inputs.dry_run
         run: python3 scripts/plugins/propose-upstream.py --dry-run
