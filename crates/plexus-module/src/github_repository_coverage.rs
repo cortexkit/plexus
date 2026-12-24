@@ -163,7 +163,7 @@ pub(super) fn for_app(runtime: &ModuleRuntime, asked: &[String]) -> Result<Value
     let registry = runtime.repository_registry.as_deref();
     let claims = registry
         .filter(|_| names.iter().any(|(_, name)| name.is_some()))
-        .and_then(|registry| RepositoryClaims::read(registry));
+        .and_then(RepositoryClaims::read);
     let watching = runtime.store.github_watching()?;
     let elsewhere = runtime.watch_github.held_elsewhere();
     let row = |(asked, name): &(&String, Option<String>)| {
