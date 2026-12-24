@@ -160,9 +160,14 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
     {
         response["error"]["field"] = json!(plexus_core::text::refusal_echo(field));
     }
+    if let plexus_core::Denial::EmailArgumentMisleading { field, problem } = denial {
+        response["error"]["field"] = json!(field);
+        response["error"]["message"] = json!(problem.advice(field));
+    }
     if matches!(
         denial,
         plexus_core::Denial::EmailArgumentUnsupported { .. }
+            | plexus_core::Denial::EmailArgumentMisleading { .. }
             | plexus_core::Denial::ActionUnavailable { .. }
             | plexus_core::Denial::EmailSenderUnverified
     ) {

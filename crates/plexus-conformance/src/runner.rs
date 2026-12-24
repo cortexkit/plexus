@@ -1546,6 +1546,7 @@ fn verify_denial_audit(
         Denial::Catalog(_)
         | Denial::ArgumentUndeclared { .. }
         | Denial::EmailArgumentUnsupported { .. }
+        | Denial::EmailArgumentMisleading { .. }
         | Denial::ActionUnavailable { .. } => "catalog",
         Denial::RecipientArgumentInvalid { .. } => "recipients",
         Denial::ApprovalPreviewTooLong { .. } => "policy",

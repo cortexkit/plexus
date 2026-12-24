@@ -53,6 +53,26 @@ pub fn short_title(title: Option<&str>) -> Option<&str> {
     })
 }
 
+/// Whether a reader can't see `ch`, or sees the text around it in another order
+/// than it has: text-direction characters, line and paragraph separators, and
+/// characters without a shape of their own, such as zero-width ones, the soft
+/// hyphen and tags. Variation selectors aren't among them, because emoji and
+/// some Japanese names are written with them.
+pub fn is_hidden(ch: char) -> bool {
+    matches!(ch,
+        '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+        | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{1bca0}'..='\u{1bca3}' | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e00ff}' | '\u{e01f0}'..='\u{e0fff}')
+}
+
+/// Whether `ch` only chooses a variant of the character before it. An address
+/// with one looks the same as the address without it.
+pub fn is_variation_selector(ch: char) -> bool {
+    matches!(ch,
+        '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
 /// A nonblank, single-line operator label. Strip characters that can split
 /// or reorder the line before measuring it in Unicode scalar values.
 pub fn bounded_label(text: &str, max_chars: usize) -> Option<String> {

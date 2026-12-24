@@ -6,6 +6,40 @@ use crate::targets::{RuleValueError, TargetScope};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+/// The longest name that may stand before a recipient's address. A longer one
+/// can push the address out of the person's sight.
+pub const NAME_CHARS: usize = 80;
+
+/// Why the person couldn't judge a recipient or subject by reading the card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MisleadingText {
+    Hidden(char),
+    LongName,
+    LineBreak,
+}
+
+impl MisleadingText {
+    /// What to change in the argument `field`. The argument's own text is
+    /// never repeated: a hidden character is given by its number.
+    pub fn advice(self, field: &str) -> String {
+        match self {
+            Self::Hidden(ch) => format!(
+                "`{field}` contains U+{:04X}, a character that can't be seen or that changes the \
+                 reading direction, so the person couldn't check the recipient. Remove it, or give \
+                 only the address.",
+                u32::from(ch)
+            ),
+            Self::LongName => format!(
+                "A name in `{field}` is longer than {NAME_CHARS} characters. Shorten it, or give \
+                 only the address."
+            ),
+            Self::LineBreak => {
+                format!("`{field}` must be a single line. Remove the line break.")
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Account {
