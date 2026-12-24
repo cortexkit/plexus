@@ -1013,7 +1013,8 @@ fn new_rules_restore_neither_a_block_nor_a_removed_carrier_grant() {
             .revoke_grant("direct", "github-import:app-fixture:aft")
             .unwrap());
     };
-    let cases: [(&str, &dyn Fn(&PlexusStore)); 3] = [
+    type Case<'a> = (&'a str, &'a dyn Fn(&PlexusStore));
+    let cases: [Case<'_>; 3] = [
         ("agent-block", &block("agent-fixture")),
         ("owner-block", &block("direct")),
         ("no-carrier", &remove_carrier),
