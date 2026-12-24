@@ -801,50 +801,63 @@ impl Close {
     }
 }
 
+/// A program's search and a chat's both end when `close` takes their route.
+async fn assert_close_withdraws_the_card(close: Close) {
+    for program in [true, false] {
+        let label = format!("{close:?}, program: {program}");
+        let h = Harness::with_clock(true, [], false);
+        let mut response = if program {
+            h.bind(basal(), Some(program_stamp()), Some(CallMode::Codemode))
+                .await;
+            h.start_bound(None).await
+        } else {
+            h.bind(aft(), None, None).await;
+            h.start_bound(Some(WEB_SEARCH_PIN)).await
+        };
+        tokio::time::timeout(
+            crate::bounded::HANG_GUARD,
+            h.tracker.verdict_changed.notified(),
+        )
+        .await
+        .expect("first pending");
+        // Another route's close, or an earlier epoch's, ends nothing here.
+        h.goodbye(OTHER_CHANNEL, EPOCH).await;
+        h.goodbye(BOUND_CHANNEL, EPOCH - 1).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), response.recv())
+                .await
+                .is_err(),
+            "{label}"
+        );
+        close.run(&h).await;
+        let reply = receive(response).await;
+        assert_eq!(code(&reply), "cancelled", "{label}: {reply}");
+        assert_eq!(reply["error"]["transmission"], "not_sent");
+        let request_id = h.tracker.verdicts()[0].1["request_id"].clone();
+        assert_eq!(
+            h.tracker.calls_to("budget.withdraw"),
+            [json!({"request_id":request_id})],
+            "{label}"
+        );
+        assert!(h.rows().is_empty(), "{label}");
+        assert_eq!(h.fixture.requests(), 0, "{label}");
+        assert_eq!(h.usage_reports(), 0, "{label}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_closed_route_withdraws_the_card_of_a_waiting_search() {
-    for close in [Close::Goodbye, Close::Replaced, Close::ConnectionLost] {
-        for program in [true, false] {
-            let label = format!("{close:?}, program: {program}");
-            let h = Harness::with_clock(true, [], false);
-            let mut response = if program {
-                h.bind(basal(), Some(program_stamp()), Some(CallMode::Codemode))
-                    .await;
-                h.start_bound(None).await
-            } else {
-                h.bind(aft(), None, None).await;
-                h.start_bound(Some(WEB_SEARCH_PIN)).await
-            };
-            tokio::time::timeout(
-                crate::bounded::HANG_GUARD,
-                h.tracker.verdict_changed.notified(),
-            )
-            .await
-            .expect("first pending");
-            // Another route's close, or an earlier epoch's, ends nothing here.
-            h.goodbye(OTHER_CHANNEL, EPOCH).await;
-            h.goodbye(BOUND_CHANNEL, EPOCH - 1).await;
-            assert!(
-                tokio::time::timeout(Duration::from_millis(20), response.recv())
-                    .await
-                    .is_err(),
-                "{label}"
-            );
-            close.run(&h).await;
-            let reply = receive(response).await;
-            assert_eq!(code(&reply), "cancelled", "{label}: {reply}");
-            assert_eq!(reply["error"]["transmission"], "not_sent");
-            let request_id = h.tracker.verdicts()[0].1["request_id"].clone();
-            assert_eq!(
-                h.tracker.calls_to("budget.withdraw"),
-                [json!({"request_id":request_id})],
-                "{label}"
-            );
-            assert!(h.rows().is_empty(), "{label}");
-            assert_eq!(h.fixture.requests(), 0, "{label}");
-            assert_eq!(h.usage_reports(), 0, "{label}");
-        }
-    }
+    assert_close_withdraws_the_card(Close::Goodbye).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_route_withdraws_the_card_of_a_waiting_search() {
+    assert_close_withdraws_the_card(Close::Replaced).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_connection_withdraws_the_card_of_a_waiting_search() {
+    assert_close_withdraws_the_card(Close::ConnectionLost).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
