@@ -1,0 +1,314 @@
+//! Permissions that a person signed in front of Plexus: on the card that installs a plugin, or
+//! at the switch on its page.
+//!
+//! They go through the guard like a delivered record, in the transaction of the installation or
+//! of the switch, so that they count at once. The same record also comes from Connected Devices,
+//! and then changes nothing.
+
+use super::*;
+use crate::fleet_guard::{PluginDescription, SignedGrant};
+use crate::storage::catalog_plugins::is_local_plugin;
+
+/// One signed permission from the answer to an install card.
+pub struct SignedAnswer {
+    pub container: Vec<u8>,
+    /// The plugins of its question that are being installed or updated now.
+    pub packages: BTreeSet<String>,
+}
+
+/// What an answer says about shared permissions, beside the ticked Fonsos.
+pub struct InstallAnswer<'a> {
+    pub signed: Vec<SignedAnswer>,
+    /// Every Fonso that could be ticked, by plugin.
+    pub offered: BTreeMap<String, BTreeSet<String>>,
+    /// When the question was drawn up. A permission from later isn't part of its answer.
+    pub asked_at_ms: i64,
+    pub moment: FleetMoment<'a>,
+}
+
+/// The records with an answer taken in, before anything is given or taken away.
+pub(in crate::storage) struct TakenIn {
+    document: Document,
+    /// Fonso and plugin of each row that a record of the answer speaks about. It decides
+    /// whether they get access, also when it doesn't count yet or not any more.
+    covered: BTreeSet<(String, String)>,
+}
+
+impl TakenIn {
+    pub(in crate::storage) fn covers(&self, agent_id: &str, package: &str) -> bool {
+        self.covered
+            .contains(&(agent_id.to_owned(), package.to_owned()))
+    }
+}
+
+/// Why a signed permission for the switch wasn't taken. Nothing of it is kept then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrantRefused {
+    /// It isn't exactly this permission, for this computer and its group.
+    Invalid,
+    NotInstalled,
+    /// What was signed doesn't count here, or no longer: the plugin was updated, or a person
+    /// took the permission away since.
+    Changed,
+    /// Connected Devices hasn't given the key of the device that signed.
+    SignerUnknown,
+    /// This computer hasn't caught up with its group yet.
+    CatchingUp,
+    Full,
+}
+
+impl PlexusStore {
+    /// Take in the signed permissions of an install card. The plugins are installed already.
+    /// A record that can't be taken is logged and never stops the installation.
+    pub(in crate::storage) fn take_signed_answer_on_conn(
+        &self,
+        conn: &Connection,
+        answer: &InstallAnswer<'_>,
+    ) -> rusqlite::Result<Option<TakenIn>> {
+        let mut document = match Document::read(conn) {
+            Ok(document) => document,
+            Err(error) if is_unreadable(&error) => {
+                tracing::error!(
+                    target: "governance",
+                    %error,
+                    "shared permissions can't be read; an install card's answer counts only here"
+                );
+                return Ok(None);
+            }
+            Err(error) => return Err(error),
+        };
+        let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+        let mut covered = BTreeSet::new();
+        for signed in &answer.signed {
+            let Some(grant) = SignedGrant::read(&signed.container).filter(|grant| {
+                grant
+                    .pairs
+                    .iter()
+                    .any(|(_, package)| signed.packages.contains(package))
+            }) else {
+                tracing::warn!(
+                    target: "governance",
+                    "a signed permission of an install card isn't about its plugins; it is ignored"
+                );
+                continue;
+            };
+            let step = guard.record_deliver(
+                &document.state,
+                &signed.container,
+                &document.env(answer.moment),
+            );
+            let step = match step {
+                Ok(step) => step,
+                Err(refusal) => {
+                    tracing::warn!(
+                        target: "governance",
+                        grant_id = %grant.id,
+                        refusal_code = refusal.code(),
+                        "a signed permission of an install card was refused; it doesn't count"
+                    );
+                    // Nobody could check this record's signer either. The guard keeps only the
+                    // first of two such records with one id, and that was another one.
+                    if refusal == Refusal::RecordUnsettled {
+                        covered.extend(grant.pairs);
+                    }
+                    continue;
+                }
+            };
+            if let Some(waiting) = step
+                .answers
+                .iter()
+                .find(|answer| answer.record_id == grant.id && answer.state == AnswerState::Waiting)
+            {
+                tracing::warn!(
+                    target: "governance",
+                    grant_id = %grant.id,
+                    detail = %waiting.reason.as_deref().unwrap_or_default(),
+                    "a signed permission of an install card can't be checked yet; its Fonsos wait"
+                );
+            }
+            if let Some(state) = step.state {
+                document.state = state;
+            }
+            covered.extend(grant.pairs);
+        }
+        Ok(Some(TakenIn { document, covered }))
+    }
+
+    /// Let the records with the answer count, once the installation has given its own grants.
+    ///
+    /// `unticked` are the Fonsos, by plugin, that the person could have ticked and didn't. One
+    /// that a shared permission already lets use the plugin loses it on this computer: the
+    /// question was about this installation.
+    pub(in crate::storage) fn follow_signed_answer_on_conn(
+        &self,
+        conn: &Connection,
+        taken: TakenIn,
+        unticked: &BTreeMap<String, BTreeSet<String>>,
+        answer: &InstallAnswer<'_>,
+    ) -> rusqlite::Result<Followed> {
+        let moment = answer.moment;
+        let mut document = taken.document;
+        let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+        let in_effect = guard
+            .recheck(&document.state, &document.env(moment))
+            .in_effect
+            .unwrap_or_default();
+        let mut leaving = BTreeMap::<String, BTreeSet<String>>::new();
+        for pair in allowed_pairs(in_effect, guard.rules()) {
+            if !pair.paused
+                && pair.granted_at_ms(guard.rules()) <= answer.asked_at_ms
+                && unticked
+                    .get(&pair.package)
+                    .is_some_and(|agents| agents.contains(&pair.agent_id))
+            {
+                leaving
+                    .entry(pair.package)
+                    .or_default()
+                    .insert(pair.agent_id);
+            }
+        }
+        for (package, agents) in &leaving {
+            document.remove(conn, &guard, agents, package, Scope::ThisComputer, moment)?;
+        }
+        let step = guard.recheck(&document.state, &document.env(moment));
+        let (_, followed) =
+            self.apply_step_on_conn(conn, &mut document, guard.rules(), step, true, moment)?;
+        Ok(followed)
+    }
+
+    /// Take in the permission that a person signed at the switch on a plugin's page. It's taken
+    /// whole or not at all: a refusal leaves the store as it was.
+    pub fn fleet_take_grant(
+        &self,
+        container: &[u8],
+        agent_id: &str,
+        package: &str,
+        moment: FleetMoment<'_>,
+    ) -> Result<Result<FleetStep, GrantRefused>, StoreError> {
+        let Some(grant) = SignedGrant::read(container).filter(|grant| {
+            !is_local_plugin(package)
+                && !grant.others
+                && grant.pairs == [(agent_id.to_owned(), package.to_owned())]
+        }) else {
+            return Ok(Err(GrantRefused::Invalid));
+        };
+        self.fleet_write(|conn| {
+            let mut document = Document::read(conn)?;
+            if document.fleet_id.as_ref() != Some(&grant.fleet_id)
+                || !document
+                    .machine_id
+                    .as_ref()
+                    .is_some_and(|here| grant.computers.contains(here))
+            {
+                return Ok(Err(GrantRefused::Invalid));
+            }
+            let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+            if !guard.rules().installed.contains_key(package) {
+                return Ok(Err(GrantRefused::NotInstalled));
+            }
+            let delivered = guard.record_deliver(&document.state, container, &document.env(moment));
+            let step = match delivered {
+                Ok(step) => step,
+                Err(Refusal::StateFull) => return Ok(Err(GrantRefused::Full)),
+                Err(Refusal::RecordUnsettled) => return Ok(Err(GrantRefused::SignerUnknown)),
+                Err(refusal) => {
+                    tracing::warn!(
+                        target: "governance",
+                        grant_id = %grant.id,
+                        refusal_code = refusal.code(),
+                        "a signed permission for a plugin was refused"
+                    );
+                    return Ok(Err(GrantRefused::Invalid));
+                }
+            };
+            let outcome = step
+                .answers
+                .iter()
+                .find(|answer| answer.record_id == grant.id);
+            if outcome.is_some_and(|answer| answer.state == AnswerState::Waiting) {
+                return Ok(Err(GrantRefused::SignerUnknown));
+            }
+            let in_effect = step.in_effect.clone().unwrap_or_default();
+            let counts = allowed_pairs(in_effect, guard.rules())
+                .into_iter()
+                .find(|pair| {
+                    pair.agent_id == agent_id
+                        && pair.package == package
+                        && pair.grants.iter().any(|(id, _)| *id == grant.id)
+                });
+            match counts {
+                Some(pair) if pair.paused => return Ok(Err(GrantRefused::CatchingUp)),
+                Some(_) if !retired_on_conn(conn)?.contains(agent_id) => {}
+                _ => {
+                    let never = outcome.is_some_and(|answer| {
+                        matches!(
+                            answer.reason.as_deref(),
+                            Some("row_unsupported" | "display_mismatch" | "signer_removed")
+                        )
+                    });
+                    return Ok(Err(if never {
+                        GrantRefused::Invalid
+                    } else {
+                        GrantRefused::Changed
+                    }));
+                }
+            }
+            let applied =
+                self.apply_step_on_conn(conn, &mut document, guard.rules(), step, false, moment)?;
+            Ok(Ok(document.stepped(&guard, applied, moment)))
+        })
+    }
+
+    /// The group and the id of this computer, as the records know them, when a record that is
+    /// signed now would count here at once. Not while this computer has to catch up first.
+    pub fn fleet_place_here(&self, now: i64) -> Result<Option<(String, String)>, StoreError> {
+        self.inner.with_read(|conn| {
+            let document = Document::read(conn)?;
+            let moment = FleetMoment {
+                keys: None,
+                now_ms: now,
+            };
+            let paused = Guard::new(AnyRow).paused(&document.state, &document.env(moment));
+            Ok(document
+                .fleet_id
+                .zip(document.machine_id)
+                .filter(|_| !paused))
+        })
+    }
+
+    /// The Fonsos that shared permissions let use these plugins as soon as they're installed
+    /// here at exactly these versions, by package.
+    pub fn fleet_holders_of(
+        &self,
+        plugins: &[&PluginDescription],
+        now: i64,
+    ) -> Result<BTreeMap<String, BTreeSet<String>>, StoreError> {
+        let described = plugins
+            .iter()
+            .map(|plugin| (plugin.package().to_owned(), plugin.as_installed()))
+            .collect();
+        self.inner.with_read(|conn| {
+            let document = Document::read(conn)?;
+            let retired = retired_on_conn(conn)?;
+            let guard = Guard::new(PluginRules::new(described));
+            let moment = FleetMoment {
+                keys: None,
+                now_ms: now,
+            };
+            let in_effect = guard
+                .recheck(&document.state, &document.env(moment))
+                .in_effect
+                .unwrap_or_default();
+            let mut holders = BTreeMap::<String, BTreeSet<String>>::new();
+            for pair in allowed_pairs(in_effect, guard.rules()) {
+                if !pair.paused && !retired.contains(&pair.agent_id) {
+                    holders
+                        .entry(pair.package)
+                        .or_default()
+                        .insert(pair.agent_id);
+                }
+            }
+            Ok(holders)
+        })
+    }
+}

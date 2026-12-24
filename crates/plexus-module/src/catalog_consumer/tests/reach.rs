@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::catalog_consumer::{agent_plugin, body, connector_key};
+use plexus_core::fleet_guard::{new_record_id, offer_sections, PlaceForRecords, PluginDescription};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -36,6 +37,23 @@ fn the_digest_of_every_shipped_plugin_is_pinned() {
             &built.scopes,
         );
         digests.insert(name.to_owned(), digest.unwrap());
+        // The words of a permission have a limit, and a plugin with many tools that act
+        // without asking could exceed it. It would then never count on several computers.
+        let plugin = PluginDescription::new(
+            name,
+            name,
+            &built.manifest.manifest,
+            built.key_provider,
+            &built.scopes,
+        )
+        .unwrap();
+        let place = PlaceForRecords {
+            fleet_id: "fleet-example".into(),
+            computers: ["0".repeat(32)].into(),
+        };
+        let question = (vec![&plugin], vec!["agent_example"]);
+        let offer = offer_sections(&place, &[question], 1, &mut new_record_id);
+        assert!(offer.is_some(), "{name} can't be shared");
     }
     assert!(!digests.is_empty());
     let written = format!("{}\n", serde_json::to_string_pretty(&digests).unwrap());

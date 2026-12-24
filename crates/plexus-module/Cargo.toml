@@ -97,6 +97,8 @@ subc-config = "=0.2.15"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 plexus-module = { path = ".", features = ["test-support"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Builds what a person signs from an offer, as the apps and Approvals do.
+cingulate-grant = { workspace = true }
 # Sign records with made-up keys, in the versions that cortexkit-fleet-records uses.
 ed25519-dalek = "2.2"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }

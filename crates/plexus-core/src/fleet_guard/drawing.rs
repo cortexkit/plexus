@@ -1,0 +1,233 @@
+//! Draws up the permissions that a person can sign for several computers.
+//!
+//! Nothing here counts or is stored. A permission counts once a device has signed exactly these
+//! bytes and the guard has taken them in, like any other record. The words, the actions and the
+//! digest come from the same list with which [`super::PluginRules`] reads a permission back.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cingulate_grant::{permission_lines, render, GrantPayload, Name, Names, PickedGrant};
+use serde_json::{json, Value};
+
+use super::{plugin_actions, reach_digest, unasked_tools, InstalledPlugin, ISSUER};
+use crate::jcs::sha256_hex;
+use crate::manifest::AppManifest;
+
+/// What one record can hold: rows, so Fonsos times plugins.
+const MAX_ROWS: usize = 64;
+/// How many records one answer can sign, over all sections of a card.
+const MAX_CARD_RECORDS: usize = 32;
+/// How long a signed permission may take to reach the computers that it names.
+const DELIVER_WITHIN_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+
+/// The group that a new permission belongs to, and the computers on which it counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaceForRecords {
+    pub fleet_id: String,
+    /// This computer and those that are paired with it now, by machine id.
+    pub computers: BTreeSet<String>,
+}
+
+/// A plugin at one version, as a permission describes it.
+#[derive(Debug, Clone)]
+pub struct PluginDescription {
+    package: String,
+    title: String,
+    digest: String,
+    unasked: Vec<String>,
+}
+
+impl PluginDescription {
+    /// `None` for a server that the person added, because the same name can be another program
+    /// on another computer, and for a manifest whose reach has no digest.
+    pub fn new(
+        package: &str,
+        title: &str,
+        manifest: &AppManifest,
+        key_provider: Option<&str>,
+        scopes: &BTreeSet<String>,
+    ) -> Option<Self> {
+        if crate::storage::catalog_plugins::is_local_plugin(package) {
+            return None;
+        }
+        Some(Self {
+            package: package.to_owned(),
+            title: title.to_owned(),
+            digest: reach_digest(manifest, key_provider, scopes)?,
+            unasked: unasked_tools(manifest),
+        })
+    }
+
+    pub fn package(&self) -> &str {
+        &self.package
+    }
+
+    /// The plugin as if it were installed at exactly this version.
+    pub(crate) fn as_installed(&self) -> InstalledPlugin {
+        InstalledPlugin {
+            accepted: BTreeSet::from([self.digest.clone()]),
+            unasked: self.unasked.clone(),
+        }
+    }
+
+    fn access(&self) -> Value {
+        let actions: Vec<_> = plugin_actions(&self.unasked)
+            .into_iter()
+            .map(|action| {
+                json!({"id": action.id, "label": action.words,
+                       "effect": action.effect.as_str(), "definition_digest": self.digest})
+            })
+            .collect();
+        json!({"subject": {"kind": "package", "id": self.package}, "actions": actions})
+    }
+}
+
+/// The offer for one question: these Fonsos may each use all of these plugins.
+fn offer(
+    place: &PlaceForRecords,
+    plugins: &[&PluginDescription],
+    agents: &[&str],
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<(Value, PickedGrant)> {
+    // Cut so that a record fits even when the person ticks every Fonso in it.
+    let fonsos_in_one = MAX_ROWS / plugins.len().max(1);
+    if fonsos_in_one == 0 {
+        return None;
+    }
+    let records: Vec<_> = agents
+        .chunks(fonsos_in_one)
+        .map(|agents| {
+            let holders: serde_json::Map<_, _> = agents
+                .iter()
+                .map(|agent| {
+                    let holder = json!({"holder": {"kind": "agent", "agent_id": agent}});
+                    ((*agent).to_owned(), holder)
+                })
+                .collect();
+            json!({"grant_id": new_id(), "holders": holders})
+        })
+        .collect();
+    let subject_names: BTreeMap<_, _> = plugins
+        .iter()
+        .map(|plugin| (plugin.package.as_str(), plugin.title.as_str()))
+        .collect();
+    let access: Vec<_> = plugins.iter().map(|plugin| plugin.access()).collect();
+    let grant = json!({
+        "issuer": ISSUER,
+        "fleet_id": place.fleet_id,
+        "computers": place.computers,
+        "issued_at_ms": now_ms,
+        "deliver_until_ms": now_ms + DELIVER_WITHIN_MS,
+        "expires_at_ms": null,
+        "access": access,
+        "records": records,
+        "subject_names": subject_names,
+    });
+    // The same check that Approvals makes. It builds every record with all of its Fonsos.
+    match PickedGrant::decode(&grant) {
+        Ok(checked) => Some((grant, checked)),
+        Err(refusal) => {
+            tracing::warn!(
+                target: "governance",
+                refusal_code = refusal.code,
+                field = %refusal.field,
+                "a permission for several computers can't be drawn up; it counts on this one only"
+            );
+            None
+        }
+    }
+}
+
+/// What each question of a card lets a person sign, in the order of `questions`. Each one is
+/// the plugins it asks about and the ids of the Fonsos that can be ticked.
+///
+/// `None` when one of them can't be signed: a card either counts everywhere or only here.
+pub fn offer_sections(
+    place: &PlaceForRecords,
+    questions: &[(Vec<&PluginDescription>, Vec<&str>)],
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<Vec<Value>> {
+    let mut records = 0;
+    questions
+        .iter()
+        .map(|(plugins, agents)| {
+            let (grant, checked) = offer(place, plugins, agents, now_ms, new_id)?;
+            records += checked.options().count();
+            (records <= MAX_CARD_RECORDS).then_some(grant)
+        })
+        .collect()
+}
+
+/// One permission for the switch on a plugin's page, not signed yet.
+#[derive(Debug)]
+pub struct PreparedSwitch {
+    pub record: Vec<u8>,
+    pub payload: Vec<u8>,
+    pub card: Value,
+    /// One sentence for each row.
+    pub lines: Vec<String>,
+    /// `{machine id: {name?, name_source}}` for every computer that the permission names. One
+    /// without a known name has none here, and the app says "another computer".
+    pub computers: Value,
+}
+
+/// Draw up "‹agent› may use ‹plugin›" for all computers of `place`.
+pub fn prepare_switch(
+    place: &PlaceForRecords,
+    plugin: &PluginDescription,
+    agent_id: &str,
+    agent_name: &str,
+    computer_names: &BTreeMap<String, String>,
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<PreparedSwitch> {
+    let (_, checked) = offer(place, &[plugin], &[agent_id], now_ms, new_id)?;
+    let picked = checked.records(&[agent_id]).ok()?.pop()?;
+    let computers: Vec<_> = place.computers.iter().cloned().collect();
+    let payload = GrantPayload::decode(
+        &picked.payload,
+        cingulate_grant::RecordFacts {
+            id: &picked.grant_id,
+            computers: &computers,
+            payload_digest: &sha256_hex(&picked.payload),
+            issued_at_ms: now_ms,
+        },
+    )
+    .ok()?;
+    let named = |id: &str, name: &str, source: &str| {
+        let (name, source) = (name.to_owned(), source.to_owned());
+        BTreeMap::from([(id.to_owned(), Name { name, source })])
+    };
+    let names = Names {
+        agents: named(agent_id, agent_name, "directory"),
+        subjects: named(&plugin.package, &plugin.title, "guard"),
+        computers: computer_names
+            .iter()
+            .flat_map(|(id, name)| named(id, name, "paired"))
+            .collect(),
+        ..Names::default()
+    };
+    let card = render(&payload, &names);
+    let computers = card
+        .computers
+        .iter()
+        .map(|computer| {
+            let id = computer.machine_id.clone();
+            let mut name = json!({"name_source": computer.name_source});
+            // The library puts a short id in the place of an unknown name.
+            if computer_names.contains_key(&id) {
+                name["name"] = json!(computer.name);
+            }
+            (id, name)
+        })
+        .collect();
+    Some(PreparedSwitch {
+        lines: permission_lines(&payload, &names),
+        card: serde_json::to_value(card).ok()?,
+        computers: Value::Object(computers),
+        record: picked.record,
+        payload: picked.payload,
+    })
+}

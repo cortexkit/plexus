@@ -23,6 +23,7 @@ use crate::{blocking_section, ModuleState};
 pub(crate) const KEYBOOK_WATCH: &str = "callosum.fleet_keybook_watch";
 pub(crate) const RESULT_REPORT: &str = "callosum.fleet_result_report";
 pub(crate) const REVOKE_SIGN: &str = "callosum.fleet_revoke_sign";
+pub(super) const COMPUTERS_READ: &str = "callosum.computers_read";
 pub(crate) const RESYNC: &str = "callosum.fleet_resync";
 
 const CALL_BOUND: Duration = Duration::from_secs(10);
@@ -82,6 +83,16 @@ fn options() -> CallOptions {
         route_retry_deadline: CALL_BOUND,
         ..Default::default()
     }
+}
+
+/// One question, asked once.
+pub(super) async fn ask(
+    connection_file: &Path,
+    method: &'static str,
+    params: Value,
+) -> Result<Value, Failure> {
+    let connection_file = connection_file.to_owned();
+    Daemon { connection_file }.call(method, params).await
 }
 
 async fn connect(connection_file: &Path) -> Option<SubcConsumer> {

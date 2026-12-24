@@ -43,6 +43,7 @@ cortexkit-store = { workspace = true }
 cortexkit-store-types = { workspace = true }
 cortexkit-tls = { workspace = true }
 cortexkit-fleet-guard = { workspace = true }
+cingulate-grant = { workspace = true }
 # rustls-tls-no-provider enables reqwest's rustls transport without bundling a root
 # list or selecting ring; cortexkit-tls supplies roots and tls::install_provider
 # selects aws-lc-rs. http2 stays off. system-proxy stays off, too: cortexkit-tls

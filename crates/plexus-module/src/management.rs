@@ -56,6 +56,7 @@ pub(super) async fn handle_management_request(
             | manifest::GITHUB_BIND_OP
             | manifest::GITHUB_UNBIND_OP
             | plugin_access::GRANT
+            | plugin_access::PREPARE
             | relay::STATUS_OP
     ) {
         // THE LAST SILENT GATE, and the one that actually bit: a consumer sent
@@ -106,7 +107,7 @@ pub(super) async fn handle_management_request(
         )
         .await;
     };
-    let admitted = if method == plugin_access::GRANT {
+    let admitted = if plugin_access::is_grant_method(method) {
         plugin_access::admits_grant(&binding)
     } else {
         matches!(binding.principal, Principal::Direct)
@@ -140,19 +141,25 @@ pub(super) async fn handle_management_request(
         }
         return send_tool_response(writer, version, channel, epoch, correlation, response).await;
     }
-    if method == plugin_access::GRANT {
+    if plugin_access::is_grant_method(method) {
         #[cfg(test)]
         if let Some(fleet) = state.runtime.plugin_access_fleet.as_ref() {
-            let response =
-                plugin_access::grant(state, route, writer, route_bindings, params, fleet).await?;
+            let response = if method == plugin_access::PREPARE {
+                plugin_access::prepare_grant(state, params, fleet).await?
+            } else {
+                plugin_access::grant(state, route, writer, route_bindings, params, fleet).await?
+            };
             return send_tool_response(writer, version, channel, epoch, correlation, response)
                 .await;
         }
         let fleet = catalog_consumer::EntorhinalFleet(
             state.runtime.catalog_consumer_connection_file.as_deref(),
         );
-        let response =
-            plugin_access::grant(state, route, writer, route_bindings, params, &fleet).await?;
+        let response = if method == plugin_access::PREPARE {
+            plugin_access::prepare_grant(state, params, &fleet).await?
+        } else {
+            plugin_access::grant(state, route, writer, route_bindings, params, &fleet).await?
+        };
         return send_tool_response(writer, version, channel, epoch, correlation, response).await;
     }
     let principal_key = principal::principal_key(&principal);

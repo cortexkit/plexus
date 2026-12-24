@@ -4,22 +4,37 @@ use super::carrier::{Carrier, Failure, RESULT_REPORT, RESYNC, REVOKE_SIGN};
 use super::Book;
 use super::*;
 use crate::bounded::recv_within;
+use crate::plugin_access::tests::FixtureFleet;
 use crate::{handle_control_request, handle_frame, wire, RouteBindings, Scratch};
+use plexus_core::consent_card::{ElicitationCallError, ElicitationRoute};
 use plexus_core::storage::catalog_plugins::{
     PluginAccessState, PluginCapability, PluginPackageAccess, ReviewedPlugin,
 };
-use plexus_core::PlexusStore;
+use plexus_core::{ConsentCards, PlexusStore};
 use samples::*;
+use std::time::Duration;
 use subc_protocol::session::ModuleControlRequest;
 use subc_protocol::{BindIdentity, Frame, FrameType, Principal, RouteTarget};
 use tokio::sync::mpsc;
 
 #[path = "../../../plexus-core/tests/support/fleet_records.rs"]
-mod samples;
+pub(crate) mod samples;
 
-const PACKAGE: &str = "@example/plugin-notes";
+pub(crate) const PACKAGE: &str = "@example/plugin-notes";
 const A: &str = "agent_example";
-const NOW: u64 = 1_800_000_000_000;
+pub(crate) const NOW: u64 = 1_800_000_000_000;
+
+/// The plugin at a version of its own, for a server at another address.
+pub(crate) fn plugin_at(version: &str, url: &str) -> ReviewedPlugin {
+    let mut manifest = plugin().manifest.json;
+    manifest["transport"]["url"] = json!(url);
+    ReviewedPlugin {
+        version: version.into(),
+        manifest_sha256: format!("manifest-{version}"),
+        manifest: plexus_core::ingest_value(manifest).unwrap(),
+        ..plugin()
+    }
+}
 
 fn plugin() -> ReviewedPlugin {
     ReviewedPlugin {
@@ -44,7 +59,11 @@ fn plugin() -> ReviewedPlugin {
     }
 }
 
-fn install(store: &PlexusStore) {
+pub(crate) fn install(store: &PlexusStore) {
+    install_version(store, plugin());
+}
+
+pub(crate) fn install_version(store: &PlexusStore, plugin: ReviewedPlugin) {
     let access = PluginPackageAccess {
         capability: PluginCapability {
             tag: "plugin:example.notes/v1".into(),
@@ -57,8 +76,8 @@ fn install(store: &PlexusStore) {
     };
     store
         .apply_catalog_plugins_with_access(
-            "1",
-            &[plugin()],
+            &plugin.version.clone(),
+            &[plugin],
             &Default::default(),
             &BTreeMap::from([(PACKAGE.to_owned(), access)]),
         )
@@ -81,7 +100,7 @@ fn grant_at(number: u64, now: u64) -> GrantSpec {
     )
 }
 
-fn key_book() -> Value {
+pub(crate) fn key_book() -> Value {
     let key = public_key(&phone());
     json!({
         "box_id": HERE,
@@ -123,7 +142,7 @@ fn ready(label: &str) -> (Scratch, Arc<ModuleState>) {
     (scratch, state)
 }
 
-fn set_time(state: &ModuleState, now: u64) {
+pub(crate) fn set_time(state: &ModuleState, now: u64) {
     *state.runtime.fleet_guard.fixed_time.lock().unwrap() = Some(now as i64);
 }
 
@@ -135,11 +154,11 @@ fn done() -> Value {
     json!({"result": {}})
 }
 
-fn call(state: &ModuleState, method: &str, params: Value) -> Value {
+pub(crate) fn call(state: &ModuleState, method: &str, params: Value) -> Value {
     serve(state, Some(&json!({"method": method, "params": params})))
 }
 
-fn container(record: &[u8]) -> Value {
+pub(crate) fn container(record: &[u8]) -> Value {
     json!({"container_b64url": URL_SAFE_NO_PAD.encode(record)})
 }
 
@@ -149,6 +168,192 @@ fn has_access(state: &ModuleState) -> bool {
         .catalog_plugin_access_state(A, PACKAGE)
         .unwrap()
         == PluginAccessState::Granted
+}
+
+/// Approvals, as far as Plexus asks it about permissions for several computers.
+pub(crate) struct Approvals {
+    pub(crate) takes_grants: bool,
+    /// `None` when it doesn't answer.
+    pub(crate) card_check: Option<Value>,
+}
+
+/// Plexus's route to them.
+pub(crate) struct ToApprovals(Mutex<Approvals>);
+
+impl ToApprovals {
+    pub(crate) fn now(&self) -> std::sync::MutexGuard<'_, Approvals> {
+        self.0.lock().unwrap()
+    }
+}
+
+impl ElicitationRoute for ToApprovals {
+    fn module_provides(&self, module_id: &str, capability: &str) -> bool {
+        module_id == "cingulate" && capability == "option-grant/v1" && self.now().takes_grants
+    }
+
+    fn call_unscoped(
+        &self,
+        operation: &str,
+        params: Value,
+        _: Duration,
+    ) -> Result<Value, ElicitationCallError> {
+        assert_eq!((operation, params), ("consent.card_check", json!({})));
+        let reply = self.now().card_check.clone();
+        reply.ok_or(ElicitationCallError::OutcomeUnknown)
+    }
+
+    fn call_scoped(
+        &self,
+        _: &plexus_core::scope::CallScope,
+        operation: &str,
+        _: Value,
+        _: Duration,
+    ) -> Result<Value, ElicitationCallError> {
+        panic!("{operation} belongs on Plexus's own route");
+    }
+}
+
+/// A computer that is caught up in a group with one other, where the person signs with a check.
+/// Permissions for several computers are offered only after [`Self::writing`] turned that on.
+pub(crate) struct SharingRig {
+    pub(crate) state: Arc<ModuleState>,
+    pub(crate) approvals: Arc<ToApprovals>,
+    _scratch: Scratch,
+}
+
+impl SharingRig {
+    pub(crate) fn new(label: &str, fonsos: Value) -> Self {
+        let (scratch, mut state) = module(label);
+        let approvals = Arc::new(ToApprovals(Mutex::new(Approvals {
+            takes_grants: true,
+            card_check: Some(json!({"card_check": "tap_and_check"})),
+        })));
+        let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
+        runtime.engine = runtime
+            .engine
+            .clone()
+            .with_consent_cards(Arc::new(ConsentCards::new(approvals.clone())));
+        runtime.plugin_access_fleet = Some(FixtureFleet::listing(fonsos));
+        opened(&state).unwrap();
+        let rig = Self {
+            state,
+            approvals,
+            _scratch: scratch,
+        };
+        rig.key_book(|_| {});
+        let shared = &rig.state.runtime.fleet_guard;
+        shared.all_records_wanted.store(false, Ordering::Release);
+        assert_eq!(call(&rig.state, RECORDS_CAUGHT_UP, caught_up_now()), done());
+        rig
+    }
+
+    /// The same with permissions for several computers turned on.
+    pub(crate) fn writing(label: &str, fonsos: Value) -> Self {
+        let rig = Self::new(label, fonsos);
+        rig.state.runtime.fleet_guard.writes.turn_on();
+        rig
+    }
+
+    /// Everything that is dated or numbered comes out the same each time.
+    pub(crate) fn for_samples(&self) {
+        set_time(&self.state, NOW);
+        *self.state.runtime.fleet_guard.fixed_ids.lock().unwrap() = Some(0);
+        *self
+            .state
+            .runtime
+            .fleet_guard
+            .computer_names
+            .lock()
+            .unwrap() = Some(json!({
+            "self": {"machine_id": HERE, "fingerprint": "f0".repeat(16), "name": "Studio"},
+            "computers": [{"machine_id": ELSEWHERE, "fingerprint": "f1".repeat(16),
+                           "name": "Laptop"}],
+        }));
+    }
+
+    pub(crate) fn key_book(&self, change: impl FnOnce(&mut Value)) {
+        let mut book = key_book();
+        // The last one left the group. Its keys stay for the removals it signed.
+        for (id, paired) in [(ELSEWHERE.to_owned(), true), (id(0xc), false)] {
+            let mut row = json!({"box_id": id, "public_keys_b64url": []});
+            if paired {
+                row["paired"] = json!(true);
+            }
+            book["computers"].as_array_mut().unwrap().push(row);
+        }
+        change(&mut book);
+        follow_key_book(&self.state, Book::parse(&book).unwrap()).unwrap();
+    }
+
+    /// The key book once it also has the device that was a stranger.
+    pub(crate) fn meet_the_stranger(&self) {
+        let key = public_key(&stranger());
+        self.key_book(|book| {
+            book["devices"].as_array_mut().unwrap().push(json!({
+                "fingerprint": cortexkit_fleet_guard::cortexkit_fleet_records::fingerprint(&key),
+                "public_key_b64url": URL_SAFE_NO_PAD.encode(&key),
+                "registered_at_ms": 1,
+            }));
+        });
+    }
+
+    pub(crate) fn deliver(&self, record: &[u8]) {
+        let reply = call(&self.state, RECORD_DELIVER, container(record));
+        assert_eq!(reply, done());
+    }
+
+    pub(crate) fn records_held(&self) -> usize {
+        let reply = call(&self.state, RECORDS_HELD, json!({}));
+        reply["result"]["containers_b64url"]
+            .as_array()
+            .unwrap()
+            .len()
+    }
+
+    /// The removals that this computer still has to send, each with the computers it's for.
+    pub(crate) fn removals(&self) -> Vec<Value> {
+        let removals = self.state.store().fleet_removals_to_sign().unwrap();
+        removals
+            .iter()
+            .map(|(_, removal)| {
+                let record: Value = serde_json::from_slice(&removal.record).unwrap();
+                record["computers"].clone()
+            })
+            .collect()
+    }
+
+    pub(crate) fn may_use(&self, agent: &str, package: &str) -> bool {
+        self.state
+            .store()
+            .catalog_plugin_access_state(agent, package)
+            .unwrap()
+            == PluginAccessState::Granted
+    }
+
+    /// Whether the access list says that this access counts on several computers.
+    pub(crate) fn is_shared(&self, agent: &str, package: &str) -> bool {
+        let list = self.state.store().catalog_plugin_access_list(agent);
+        list.unwrap()
+            .iter()
+            .any(|row| row.package == package && row.shared)
+    }
+}
+
+/// What a device signs for these ticks, one container for each record.
+pub(crate) fn signed_with(
+    grant: &Value,
+    ticked: &[&str],
+    key: &p256::ecdsa::SigningKey,
+) -> Vec<Vec<u8>> {
+    cingulate_grant::picked(grant, ticked)
+        .unwrap()
+        .iter()
+        .map(|picked| sign_drawn(&picked.record, &picked.payload, key))
+        .collect()
+}
+
+pub(crate) fn signed(grant: &Value, ticked: &[&str]) -> Vec<Vec<u8>> {
+    signed_with(grant, ticked, &phone())
 }
 
 /// Connected Devices as Plexus sees it. It takes everything that it isn't told to refuse.
@@ -214,6 +419,20 @@ fn only_an_explicit_null_means_no_group() {
         book.remove("box_id");
     };
     assert_eq!(read(&without), (CurrentFleet::NotSaid, None));
+    let mut book = key_book();
+    let rows = [
+        ("paired", json!(true)),
+        ("left", json!(false)),
+        ("odd", json!("yes")),
+    ];
+    for (id, paired) in rows {
+        let row = json!({"box_id": id, "public_keys_b64url": [], "paired": paired});
+        book["computers"].as_array_mut().unwrap().push(row);
+    }
+    assert_eq!(
+        Book::parse(&book).unwrap().paired,
+        ["paired".to_owned()].into()
+    );
     assert!(Book::parse(&json!({"error": {"code": "fed_not_ready"}})).is_none());
 }
 
@@ -265,6 +484,36 @@ fn recorded_key_books_are_read_as_they_are_meant() {
     );
 }
 
+/// What Connected Devices recorded from its own handler as the answer to Plexus.
+#[test]
+fn a_computer_without_a_name_stays_without_one() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/callosum-computers-read-v1.4/cases.json"
+    );
+    let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
+    let cases = recorded["cases"].as_array().unwrap();
+    let case = cases.iter().find(|case| case["name"] == "plexus").unwrap();
+    assert_eq!(case["request"]["method"], carrier::COMPUTERS_READ);
+    let ids = ["1", "2", "3", "4"].map(|digit| digit.repeat(32));
+    let names = |reply: &Value, asked: &[String]| {
+        writing::names_in(reply, &asked.iter().cloned().collect())
+            .into_iter()
+            .collect::<Vec<_>>()
+    };
+    let named = |n: usize, name: &str| (ids[n].clone(), name.to_owned());
+    // This computer is in the reply, but nobody has named it.
+    assert_eq!(case["reply"]["self"]["machine_id"], ids[0].as_str());
+    assert_eq!(
+        names(&case["reply"], &ids),
+        [named(1, "computer 02"), named(2, "computer 03")]
+    );
+    // Only the computers of the permission are named.
+    assert_eq!(names(&case["reply"], &ids[..2]), [named(1, "computer 02")]);
+    let refused = json!({"code": "fed_not_authorized", "message": "not for you"});
+    assert!(names(&refused, &ids).is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_answer_waits_until_connected_devices_takes_it() {
     let (_scratch, state) = ready("fleet-answers");
@@ -305,7 +554,7 @@ async fn until(what: &str, ready: impl FnMut() -> bool) {
     assert!(held, "{what}");
 }
 
-fn call_step(state: &ModuleState) {
+pub(crate) fn call_step(state: &ModuleState) {
     step(state, FleetCall::Recheck).unwrap().unwrap();
 }
 

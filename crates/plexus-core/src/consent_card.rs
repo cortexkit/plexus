@@ -20,6 +20,12 @@ pub const CONSENT_REQUEST: &str = "consent.request";
 const EVERYDAY_CARD_CAPABILITY: &str = "card-check-setting/v1";
 /// What Approvals declares once `target.id` may name the service's plugin.
 const TARGET_ID_CAPABILITY: &str = "card-target-id/v1";
+/// What Approvals declares once an ordinary card may carry permissions that a person signs for
+/// several computers.
+const OPTION_GRANT_CAPABILITY: &str = "option-grant/v1";
+const CARD_CHECK: &str = "consent.card_check";
+/// An installation waits for this answer, so it can't take long.
+const CARD_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 /// The longest `target.id` that Approvals takes.
 const TARGET_ID_BYTES: usize = 214;
 pub const CONSENT_GET: &str = "consent.get";
@@ -645,6 +651,19 @@ impl ConsentCards {
         if let Some(package) = package {
             body["target"]["id"] = Value::String(package);
         }
+    }
+
+    /// Whether a person signs with "Verify it's you" now, and Approvals takes what they sign.
+    ///
+    /// The person can change it at any time, so nothing of the answer is kept. Where a tap is
+    /// enough, no device can sign yet. Every other answer, or none, means no.
+    pub fn takes_checked_grants(&self) -> bool {
+        self.route
+            .module_provides("cingulate", OPTION_GRANT_CAPABILITY)
+            && self
+                .route
+                .call_unscoped(CARD_CHECK, serde_json::json!({}), CARD_CHECK_TIMEOUT)
+                .is_ok_and(|reply| reply["card_check"] == "tap_and_check")
     }
 
     fn add_card_check(&self, body: &mut Value) {

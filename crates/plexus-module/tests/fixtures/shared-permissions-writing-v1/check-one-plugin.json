@@ -1,0 +1,124 @@
+{
+  "reply": {
+    "result": {
+      "card_picks": {
+        "sections": [
+          {
+            "grant": {
+              "access": [
+                {
+                  "actions": [
+                    {
+                      "definition_digest": "ec6758870d591168c6c10c6987bdbeb44d1dbe68f873a8205e6279c36ff615a4",
+                      "effect": "change",
+                      "id": "plugin.change",
+                      "label": "Change things after asking you"
+                    },
+                    {
+                      "definition_digest": "ec6758870d591168c6c10c6987bdbeb44d1dbe68f873a8205e6279c36ff615a4",
+                      "effect": "read",
+                      "id": "plugin.read",
+                      "label": "Read"
+                    }
+                  ],
+                  "subject": {
+                    "id": "@example/plugin-alpha",
+                    "kind": "package"
+                  }
+                }
+              ],
+              "computers": [
+                "0000000000000000000000000000000a",
+                "0000000000000000000000000000000b"
+              ],
+              "deliver_until_ms": 1800604800000,
+              "expires_at_ms": null,
+              "fleet_id": "fleet-example",
+              "issued_at_ms": 1800000000000,
+              "issuer": "plexus",
+              "records": [
+                {
+                  "grant_id": "00000000000000000000000000000001",
+                  "holders": {
+                    "agent_0000000000000001": {
+                      "holder": {
+                        "agent_id": "agent_0000000000000001",
+                        "kind": "agent"
+                      }
+                    },
+                    "agent_0000000000000002": {
+                      "holder": {
+                        "agent_id": "agent_0000000000000002",
+                        "kind": "agent"
+                      }
+                    }
+                  }
+                }
+              ],
+              "subject_names": {
+                "@example/plugin-alpha": "Alpha (@example)"
+              }
+            },
+            "key": "alfonsos",
+            "kind": "alfonso",
+            "label": "Which Fonsos may use Alpha (@example)?",
+            "max": 2,
+            "min": 0,
+            "options": [
+              {
+                "id": "agent_0000000000000001",
+                "label": "Ada"
+              },
+              {
+                "id": "agent_0000000000000002",
+                "label": "Grace"
+              }
+            ]
+          }
+        ]
+      },
+      "card_section": "Alpha\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "facts": [
+        {
+          "choices": [],
+          "connector": {
+            "name": "Alpha",
+            "tools": "from_server",
+            "url": "https://mcp.linear.app/mcp"
+          },
+          "needs": [],
+          "package": "@example/plugin-alpha",
+          "update": null,
+          "version": "1.0.0",
+          "warnings": [
+            "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+          ]
+        }
+      ],
+      "ok": true,
+      "picks_digest": "cf7bb4e177c99f1867f78898d3a63ae52697f608be60918560f332bbac02462f"
+    }
+  },
+  "request": {
+    "method": "catalog_consumer.check",
+    "params": {
+      "accepts": [
+        "picks.note",
+        "picks.preselected",
+        "picks.packages",
+        "picks.grant"
+      ],
+      "packages": [
+        {
+          "archive_sha256": "19efc2296dc1d7a7a6059e915901653fe6802067a00baf57c0b8d3d8bd47f50f",
+          "kind": "plugin",
+          "manifest_sha256": "ec213dc05f1057da22f701933e995611f068bf7a02bad61859f6e4cb012fddf4",
+          "name": "@example/plugin-alpha",
+          "version": "1.0.0"
+        }
+      ],
+      "plan_id": "plan-several",
+      "review": "compact/v2"
+    }
+  }
+}

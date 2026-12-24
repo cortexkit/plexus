@@ -125,6 +125,7 @@ pub(super) fn execute(
                 &reply,
                 facts.server_tools_fingerprint.as_deref(),
                 facts.stopped_rules_fingerprint.as_deref(),
+                facts.shared_access_fingerprint.as_deref(),
                 left_out
             )?);
             Ok(reply)
@@ -311,6 +312,7 @@ fn digest(
     reply: &Value,
     tools_fingerprint: Option<&str>,
     stopped_rules_fingerprint: Option<&str>,
+    shared_access_fingerprint: Option<&str>,
     left_out: Option<Value>,
 ) -> Result<String, ErrorBody> {
     let mut structure = reply.clone();
@@ -327,6 +329,9 @@ fn digest(
     }
     if let Some(fingerprint) = stopped_rules_fingerprint {
         structure["stopped_rules_fingerprint"] = json!(fingerprint);
+    }
+    if let Some(fingerprint) = shared_access_fingerprint {
+        structure["shared_access_fingerprint"] = json!(fingerprint);
     }
     if let Some(left_out) = left_out {
         structure["server_tools_left_out"] = left_out;
@@ -390,10 +395,10 @@ mod tests {
         let expected = jcs_sha256(&structure).unwrap();
         reply["digest"] = json!(expected);
         reply["search"][0]["used_this_month"] = json!(2);
-        assert_eq!(digest(&reply, None, None, None).unwrap(), expected);
+        assert_eq!(digest(&reply, None, None, None, None).unwrap(), expected);
         reply["search"][0]["used_this_month"] = json!(3);
-        assert_eq!(digest(&reply, None, None, None).unwrap(), expected);
+        assert_eq!(digest(&reply, None, None, None, None).unwrap(), expected);
         reply["search"][0]["monthly_limit"] = json!(6);
-        assert_ne!(digest(&reply, None, None, None).unwrap(), expected);
+        assert_ne!(digest(&reply, None, None, None, None).unwrap(), expected);
     }
 }

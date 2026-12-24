@@ -101,6 +101,23 @@ pub(in crate::storage) fn record_agents_on_conn(
     Ok(Grants::read(conn, connection_id, false)?.record_agents())
 }
 
+/// Every plugin and Fonso whose access comes from a record.
+pub(in crate::storage) fn shared_pairs_on_conn(
+    conn: &Connection,
+) -> rusqlite::Result<BTreeSet<(String, String)>> {
+    let mut query = conn.prepare_cached(
+        "SELECT i.package, g.agent_id FROM grants g
+         JOIN catalog_plugin_installs i ON i.connection_id=g.connection_id
+         JOIN plugin_grant_sources s ON s.grant_id=g.grant_id
+         WHERE g.principal=?1 AND g.grantee_principal=?2 AND g.authority_kind='invoke'
+           AND g.agent_id IS NOT NULL AND s.source_kind=?3",
+    )?;
+    let pairs = query.query_map((OWNER, PLUGIN_CARRIER, FLEET_RECORD), |row| {
+        Ok((row.get(0)?, row.get(1)?))
+    })?;
+    pairs.collect()
+}
+
 impl Grants {
     fn record_agents(&self) -> BTreeSet<String> {
         self.0

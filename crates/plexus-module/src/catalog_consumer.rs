@@ -9,7 +9,7 @@ mod picks;
 mod review;
 pub(super) mod skills;
 pub(super) mod uses;
-pub(super) use picks::{card_fleet_labels, picked_names, EntorhinalFleet, Fleet};
+pub(super) use picks::{card_fleet_labels, picked_names, plugin_title, EntorhinalFleet, Fleet};
 
 use crate::{
     replies::{blocking_section, send_tool_response, tool_error},
@@ -21,7 +21,6 @@ use plexus_core::PlexusStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::time::Duration;
 use subc_protocol::{Frame, Principal};
 use tokio::sync::mpsc;
@@ -31,6 +30,9 @@ pub(super) const CHECK_REPLACES_CAPABILITY: &str = "ck-catalog-consumer-check-re
 pub(super) const SERVICE: &str = "catalog-consumer";
 pub(super) const CHECK: &str = "catalog_consumer.check";
 pub(super) const PREFETCH: &str = "catalog_consumer.prefetch";
+
+/// Asking Approvals takes up to five seconds and reading the Fonsos three.
+const TIME_FOR_GRANTS: Duration = Duration::from_secs(10);
 
 pub(super) fn is_caller(principal: Option<&Principal>) -> bool {
     matches!(principal, Some(Principal::Reserved { module_id }) if module_id == "entorhinal")
@@ -43,15 +45,7 @@ pub(super) async fn serve(
 ) -> Result<(), ModuleError> {
     let response = match serde_json::from_slice::<Value>(&frame.body) {
         Ok(body) if body.get("name").is_none() => match body["method"].as_str() {
-            Some(method @ (CHECK | PREFETCH)) => {
-                run(
-                    method,
-                    &body["params"],
-                    state.store(),
-                    state.runtime.catalog_consumer_connection_file.as_deref(),
-                )
-                .await
-            }
+            Some(method @ (CHECK | PREFETCH)) => run(method, &body["params"], state).await,
             _ => service_refusal(),
         },
         _ => service_refusal(),
@@ -71,21 +65,11 @@ fn service_refusal() -> Value {
     tool_error("unknown_method", "the catalog-consumer service only serves catalog_consumer.check and catalog_consumer.prefetch")
 }
 
-async fn run(
-    method: &str,
-    params: &Value,
-    store: &PlexusStore,
-    connection_file: Option<&Path>,
-) -> Value {
+async fn run(method: &str, params: &Value, state: &ModuleState) -> Value {
+    let connection_file = state.runtime.catalog_consumer_connection_file.as_deref();
     let peer = blobs::Entorhinal::new(connection_file);
-    dispatch(
-        method,
-        params,
-        &peer,
-        store,
-        &picks::EntorhinalFleet(connection_file),
-    )
-    .await
+    let fleet = picks::ModuleFleet(state);
+    dispatch(method, params, &peer, state.store(), &fleet).await
 }
 
 #[derive(Debug)]
@@ -160,6 +144,9 @@ struct Accepts {
     picks_preselected: bool,
     /// One pick section may ask about several packages and name them all.
     picks_packages: bool,
+    /// A pick section may carry the permissions that its answer signs for
+    /// several computers.
+    picks_grant: bool,
 }
 
 /// Which kind of check this is.
@@ -200,6 +187,7 @@ fn decode_accepts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<A
         picks_note: accepts("picks.note"),
         picks_preselected: accepts("picks.preselected"),
         picks_packages: accepts("picks.packages"),
+        picks_grant: accepts("picks.grant"),
     })
 }
 
@@ -509,9 +497,15 @@ async fn review_packages(
             reply["result"]["needs"] = Value::Array(needs);
         }
         if !candidates.is_empty() {
+            // Without the time to ask Approvals, the answer counts here only. An
+            // installation never fails for it.
+            let place = (accepts.picks_grant
+                && tokio::time::Instant::now() + TIME_FOR_GRANTS < deadline)
+                .then(|| fleet.place_for_records())
+                .flatten();
             match tokio::time::timeout_at(
                 deadline,
-                picks::offer(&candidates, section_packages, store, fleet, accepts),
+                picks::offer(&candidates, section_packages, store, fleet, accepts, place),
             )
             .await
             .unwrap_or_else(|_| Err(picks::fleet_unavailable()))

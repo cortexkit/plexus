@@ -1,0 +1,192 @@
+//! Offering a permission that a person signs once for all of their computers.
+//!
+//! `plexus_core::fleet_guard` draws the records up. This file says whether there is any point in
+//! offering one now, and takes the signed one from the switch on a plugin's page.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use cortexkit_store::StoreError;
+use plexus_core::fleet_guard::PlaceForRecords;
+use plexus_core::storage::fleet_guard::{CurrentFleet, FleetStep, GrantRefused};
+use serde_json::{json, Value};
+
+use super::{carrier, run_step, Book};
+use crate::{blocking_section, ModuleState};
+
+/// Whether Plexus offers permissions for several computers at all.
+///
+/// Turn it on only once every program that reads these records runs on people's computers. That
+/// includes a Connected Devices that lets Plexus call `callosum.computers_read`: with an older
+/// one a person would sign for "Unknown computer" instead of a name.
+const WRITES_SHARED_PERMISSIONS: bool = false;
+
+/// The most computers that one record can name.
+const MAX_COMPUTERS: usize = 64;
+const NAMES_BOUND: Duration = Duration::from_secs(3);
+
+/// The constant above, where tests can turn it on.
+pub(crate) struct Switch(AtomicBool);
+
+impl Default for Switch {
+    fn default() -> Self {
+        Self(AtomicBool::new(WRITES_SHARED_PERMISSIONS))
+    }
+}
+
+impl Switch {
+    pub(crate) fn is_on(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn turn_on(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The group that the last key book named, with the computers in it that are paired here.
+#[derive(Clone)]
+pub(super) struct Group {
+    here: String,
+    place: PlaceForRecords,
+}
+
+impl Group {
+    /// `None` when the book doesn't name a group or doesn't say which computer this is.
+    pub(super) fn of(book: &Book) -> Option<Self> {
+        let CurrentFleet::Is(fleet_id) = &book.fleet else {
+            return None;
+        };
+        let here = book.box_id.clone()?;
+        let mut computers = book.paired.clone();
+        computers.insert(here.clone());
+        Some(Self {
+            here,
+            place: PlaceForRecords {
+                fleet_id: fleet_id.clone(),
+                computers,
+            },
+        })
+    }
+}
+
+impl super::Shared {
+    /// Whether a person's yes can be offered for several computers at all.
+    pub(crate) fn writes(&self) -> bool {
+        self.writes.is_on()
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn new_record_id(&self) -> String {
+        plexus_core::fleet_guard::new_record_id()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_record_id(&self) -> String {
+        match &mut *self.fixed_ids.lock().unwrap() {
+            Some(last) => {
+                *last += 1;
+                format!("{last:032x}")
+            }
+            None => plexus_core::fleet_guard::new_record_id(),
+        }
+    }
+}
+
+/// The group and the computers for which a person can sign now, or `None` when a permission can
+/// only be for this computer.
+///
+/// It asks Approvals each time, for up to five seconds, and keeps nothing.
+pub(crate) fn place(state: &ModuleState) -> Option<PlaceForRecords> {
+    let shared = &state.runtime.fleet_guard;
+    if !shared.writes() {
+        return None;
+    }
+    let group = shared.group.lock().unwrap().clone()?;
+    if group.place.computers.len() > MAX_COMPUTERS {
+        return None;
+    }
+    // A record for another group than the one that the store follows wouldn't count, and while
+    // this computer has to catch up with its group nothing new does either.
+    let known = match blocking_section(|| state.store().fleet_place_here(shared.now_ms())) {
+        Ok(known) => known?,
+        Err(error) => {
+            tracing::warn!(
+                target: "governance",
+                %error,
+                "shared permissions could not be read; a new one counts on this computer only"
+            );
+            return None;
+        }
+    };
+    if known != (group.place.fleet_id.clone(), group.here) {
+        return None;
+    }
+    let approvals = state.runtime.engine.consent_card_client()?;
+    blocking_section(|| approvals.takes_checked_grants()).then_some(group.place)
+}
+
+/// The names of these computers, as far as Connected Devices knows and tells them.
+pub(crate) async fn computer_names(
+    state: &ModuleState,
+    computers: &BTreeSet<String>,
+) -> BTreeMap<String, String> {
+    let reply = tokio::time::timeout(NAMES_BOUND, computers_read(state, computers)).await;
+    match reply {
+        Ok(Some(reply)) => names_in(&reply, computers),
+        _ => BTreeMap::new(),
+    }
+}
+
+/// A computer without a name isn't in the result. An id is never put in its place.
+pub(super) fn names_in(reply: &Value, computers: &BTreeSet<String>) -> BTreeMap<String, String> {
+    std::iter::once(&reply["self"])
+        .chain(reply["computers"].as_array().into_iter().flatten())
+        .filter_map(|computer| {
+            let id = computer["machine_id"].as_str()?;
+            let name = computer["name"].as_str()?.trim();
+            (computers.contains(id) && !name.is_empty()).then(|| (id.to_owned(), name.to_owned()))
+        })
+        .collect()
+}
+
+async fn computers_read(state: &ModuleState, computers: &BTreeSet<String>) -> Option<Value> {
+    #[cfg(test)]
+    if let Some(reply) = state
+        .runtime
+        .fleet_guard
+        .computer_names
+        .lock()
+        .unwrap()
+        .clone()
+    {
+        return Some(reply);
+    }
+    let connection_file = state.runtime.catalog_consumer_connection_file.as_deref()?;
+    let params = json!({"machine_ids": computers});
+    match carrier::ask(connection_file, carrier::COMPUTERS_READ, params).await {
+        Ok(reply) => Some(reply),
+        Err(failure) => {
+            tracing::info!(
+                target: "governance",
+                detail = ?failure,
+                "Connected Devices didn't name the computers for a shared permission"
+            );
+            None
+        }
+    }
+}
+
+/// Take in the permission that a person signed at the switch on a plugin's page.
+pub(crate) fn take_grant(
+    state: &ModuleState,
+    container: &[u8],
+    agent_id: &str,
+    package: &str,
+) -> Result<Result<FleetStep, GrantRefused>, StoreError> {
+    run_step(state, |store, moment| {
+        store.fleet_take_grant(container, agent_id, package, moment)
+    })
+}

@@ -1049,6 +1049,7 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             crate::plugin_access::GET,
             crate::plugin_access::LIST,
             crate::plugin_access::GRANT,
+            crate::plugin_access::PREPARE,
             crate::plugin_access::REVOKE,
             "fleet.record_deliver",
             "fleet.records_held",

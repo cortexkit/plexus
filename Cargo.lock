@@ -24,6 +24,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aft-secret-rules"
+version = "0.74.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acfe820d343ae4551eb9ba7444811cdb92a0695a8ab76abb9836dd4e77f01fef"
+dependencies = [
+ "idna",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -446,7 +458,22 @@ version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fa346e3139d181f2e4a484e4c34fb965a3da7362c80ec577f2a0532c999af77c"
 dependencies = [
- "aft-secret-rules",
+ "aft-secret-rules 0.63.6",
+ "hex",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "cingulate-grant"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a86b567e4c83743a1dbb16fb47b5a5963d1137701e75f7698a65ec964318ca8d"
+dependencies = [
+ "aft-secret-rules 0.74.1",
+ "cortexkit-fleet-records",
  "hex",
  "serde",
  "serde_jcs",
@@ -651,7 +678,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "de88099dcd1bdbe972a6bf98e3902a392a3d470115380aa13c60ac4f4311d750"
 dependencies = [
  "base64 0.22.1",
- "cingulate-grant",
+ "cingulate-grant 0.4.1",
  "cortexkit-fleet-records",
  "serde",
  "serde_json",
@@ -2507,6 +2534,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
+ "cingulate-grant 0.6.0",
  "cortexkit-agent-identity",
  "cortexkit-fleet-guard",
  "cortexkit-lease",
@@ -2557,6 +2585,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "chrono",
+ "cingulate-grant 0.6.0",
  "cortexkit-bus-client",
  "cortexkit-bus-inmemory",
  "cortexkit-bus-naming",

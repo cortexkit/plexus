@@ -4,6 +4,7 @@ use super::catalog_store::{
     hold_tools_for_url_change, retire_manifest_on_conn, seed_catalog_plugin_from_manifest_on_conn,
     upsert_manifest_on_conn,
 };
+use super::fleet_guard::InstallAnswer;
 use super::*;
 use crate::manifest::{AppManifest, AuthMode, IngestedManifest, Tools, TransportKind};
 use rusqlite::{params, Connection};
@@ -18,7 +19,7 @@ mod skills;
 use access::records::{accept_reach_on_conn, forget_reach_on_conn};
 pub(super) use access::records::{
     described_plugins_on_conn, follow_records_on_conn, package_for_row_on_conn,
-    record_agents_on_conn, Followed, Wanted, WantedPairs,
+    record_agents_on_conn, shared_pairs_on_conn, Followed, Wanted, WantedPairs,
 };
 pub(super) use access::{agents_with_access_on_conn, RecoveryFence};
 use access::{
@@ -502,6 +503,25 @@ impl PlexusStore {
         access: &BTreeMap<String, PluginPackageAccess>,
         skills: &BTreeMap<String, PluginSkillIndex>,
     ) -> Result<CatalogPluginApply, StoreError> {
+        self.apply_catalog_plugins_with_answer(
+            generation, reviewed, unchanged, access, skills, None,
+        )
+    }
+
+    /// Apply a target view together with what the person signed on its card, in one write: a
+    /// permission for several computers counts here from the moment the plugin is installed.
+    ///
+    /// A ticked Fonso that a signed permission speaks about never gets one for this computer
+    /// beside it, even if the signed one can't be checked yet or was removed since.
+    pub fn apply_catalog_plugins_with_answer(
+        &self,
+        generation: &str,
+        reviewed: &[ReviewedPlugin],
+        unchanged: &BTreeSet<&str>,
+        access: &BTreeMap<String, PluginPackageAccess>,
+        skills: &BTreeMap<String, PluginSkillIndex>,
+        answer: Option<&InstallAnswer<'_>>,
+    ) -> Result<CatalogPluginApply, StoreError> {
         if reviewed.iter().any(|row| is_local_plugin(&row.package))
             || unchanged.iter().any(|package| is_local_plugin(package))
         {
@@ -518,7 +538,7 @@ impl PlexusStore {
                 "catalog plugins cannot use the local MCP adapter".into(),
             ));
         }
-        let applied = self.plugin_write(true, |conn| {
+        let applied = self.fleet_install_write(|conn| {
             let installed = installs_on_conn(conn)?;
             check_claims(conn, &installed, reviewed, unchanged, access)?;
             let journal = JournalIds::read(self)?;
@@ -532,6 +552,9 @@ impl PlexusStore {
             let mut before = PairInstances::new();
             let mut plans = Vec::new();
             let mut removals = Vec::new();
+            // Plugins with an answer, by the place of their plan, and whether the answer also
+            // says who may not use them. An update that keeps access asks only about more.
+            let mut answered = Vec::new();
             for plugin in reviewed {
                 let prior = installed.iter().find(|row| row.package == plugin.package);
                 if prior.is_some_and(|row| row.manifest_sha256 == plugin.manifest_sha256) {
@@ -564,6 +587,7 @@ impl PlexusStore {
                 let next = &plugin.manifest.manifest;
                 let served = Served::new(next);
                 let mut still_accepted = None;
+                let mut keeps_access = false;
                 if let (Some(prior), Some(old_manifest)) = (prior, old_manifest.as_ref()) {
                     let preserve = preserves_plugin_authority(
                         old_manifest,
@@ -573,6 +597,7 @@ impl PlexusStore {
                         &prior.scopes,
                         &plugin.scopes,
                     );
+                    keeps_access = preserve;
                     if preserve {
                         still_accepted = crate::fleet_guard::reach_digest(
                             old_manifest,
@@ -599,20 +624,40 @@ impl PlexusStore {
                     .as_deref(),
                 )?;
                 if let Some(picks) = reviewed_access.and_then(|row| row.picks.as_ref()) {
-                    let served = served.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
-                    for agent in &picks.agent_ids {
-                        plan.pair(
-                            &guard,
-                            served,
-                            now,
-                            Source::InstallReview(&picks.review_id),
-                            agent,
-                        )?;
-                    }
+                    let served = served.ok_or(rusqlite::Error::InvalidQuery)?;
+                    answered.push((plans.len(), &plugin.package, picks, served, !keeps_access));
                 }
                 plans.push((plugin.manifest.manifest.key.clone(), plan));
                 packages.insert(id.clone(), plugin.package.clone());
                 changed_connections.push(id);
+            }
+            let taken = match answer {
+                Some(answer) if !answered.is_empty() => self
+                    .take_signed_answer_on_conn(conn, answer)?
+                    .zip(Some(answer)),
+                _ => None,
+            };
+            let mut unticked = BTreeMap::new();
+            for (plan, package, picks, served, names_everyone) in answered {
+                for agent in &picks.agent_ids {
+                    if taken
+                        .as_ref()
+                        .is_some_and(|(taken, _)| taken.covers(agent, package))
+                    {
+                        continue;
+                    }
+                    plans[plan].1.pair(
+                        &guard,
+                        &served,
+                        now,
+                        Source::InstallReview(&picks.review_id),
+                        agent,
+                    )?;
+                }
+                let offered = answer.and_then(|answer| answer.offered.get(package));
+                if let Some(offered) = offered.filter(|_| names_everyone) {
+                    unticked.insert(package.clone(), offered - &picks.agent_ids);
+                }
             }
             for prior in &installed {
                 if is_local_plugin(&prior.package)
@@ -659,14 +704,25 @@ impl PlexusStore {
                 self.remove_plugin_on_conn(conn, prior, true, now)
                     .map_err(|error| plugin_error(&prior.package, error))?;
             }
+            let mut pair_changes_elsewhere = Vec::new();
+            if let Some((taken, answer)) = taken {
+                // Last, when the grants above are written: a Fonso that has access from both
+                // then has it from the record, so that a removal elsewhere reaches it.
+                let followed = self.follow_signed_answer_on_conn(conn, taken, &unticked, answer)?;
+                pair_changes_elsewhere = followed.pair_changes;
+                pair_changes_elsewhere
+                    .retain(|change| !packages.values().any(|name| *name == change.package));
+            }
             let after = current_pairs(conn, packages.values(), now)?;
             // A removed install keeps the name it had; a kept one reports its
             // name after this apply.
             let mut names = labels(&installed);
             names.extend(labels_on_conn(conn, packages.values())?);
+            let mut pair_changes = pair_changes(&before, &after, &names);
+            pair_changes.extend(pair_changes_elsewhere);
             Ok(CatalogPluginApply {
                 changed_connections,
-                pair_changes: pair_changes(&before, &after, &names),
+                pair_changes,
                 // Retained grants need an invalidation too: the package's pins changed.
                 skill_agents: before
                     .keys()

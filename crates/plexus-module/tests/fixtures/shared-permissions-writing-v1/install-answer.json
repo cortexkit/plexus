@@ -1,0 +1,70 @@
+{
+  "access_after_the_installation": [
+    {
+      "agent_id": "agent_0000000000000001",
+      "package": "@example/plugin-alpha",
+      "shared": true,
+      "state": "granted"
+    },
+    {
+      "agent_id": "agent_0000000000000001",
+      "package": "@example/plugin-beta",
+      "shared": true,
+      "state": "granted"
+    },
+    {
+      "agent_id": "agent_0000000000000002",
+      "package": "@example/plugin-alpha",
+      "shared": false,
+      "state": "none"
+    },
+    {
+      "agent_id": "agent_0000000000000002",
+      "package": "@example/plugin-beta",
+      "shared": false,
+      "state": "none"
+    }
+  ],
+  "card_status": {
+    "reply": {
+      "result": {
+        "card_id": "card-two",
+        "grant_containers": [
+          {
+            "container_b64url": "eyJyZWNvcmQiOnsiY29tcHV0ZXJzIjpbIjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBhIiwiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGIiXSwiZGVsaXZlcl91bnRpbF9tcyI6MTgwMDYwNDgwMDAwMCwiZmxlZXRfaWQiOiJmbGVldC1leGFtcGxlIiwiaWQiOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMiIsImlzc3VlZF9hdF9tcyI6MTgwMDAwMDAwMDAwMCwiaXNzdWVyIjoicGxleHVzIiwia2luZCI6ImZsZWV0LWdyYW50L3YxIiwicGF5bG9hZF9kaWdlc3QiOiI2M2Q3NTZkZGY4ODMwMTNlNDVmMzhkZTFkMmViZWRhYjBkNzA3ZDA1MWI4OGMyNTk5YTFhYjU5OTQ1OGM4ZjAwIn0sInNpZ25lciI6eyJrZXkiOiJkZXZpY2UiLCJmaW5nZXJwcmludCI6ImM4ZjE5M2U2NzhlNzYyZjljNGIyOGZjOWUxMWE2ZTQzZDVjZDc5MmQyZTFlMzc2ZTU2YjgwYTc2ZjIyNzQ0YWMifSwic2lnbmF0dXJlIjoiTUVVQ0lRQ2pDa3M4a0ZjS1B1a0k2TGdFRUtPRTdmUmZWNlVweUFVZGpTVkpxM3JJcndJZ2RyUTRrNlI2cTlCVFBUSTlvU1YyVWZmZHRxTEE5dmREbUswdmE4UTFjSkEiLCJwYXlsb2FkIjoiZXlKamIyMXdkWFJsY25NaU9sc2lNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TUdFaUxDSXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3WWlKZExDSmtaV05wYzJsdmJpSTZJblZ6WlNJc0ltVjRjR2x5WlhOZllYUmZiWE1pT201MWJHd3NJbWR5WVc1MFgybGtJam9pTURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01ESWlMQ0pwYzNOMVpYSWlPaUp3YkdWNGRYTWlMQ0pyYVc1a0lqb2laM0poYm5RdGNHRjViRzloWkM5Mk1TSXNJbkpsY0d4aFkyVnpJanBiWFN3aWNtOTNjeUk2VzNzaVlXTjBhVzl1Y3lJNlczc2laR1ZtYVc1cGRHbHZibDlrYVdkbGMzUWlPaUpsWXpZM05UZzROekJrTlRreE1UWTRZelpqTVRCak5qazROMkprWW1WaU5EUmtNV1JpWlRZNFpqZzNNMkU0TWpBMVpUWXlOemxqTXpabVpqWXhOV0UwSWl3aVpXWm1aV04wSWpvaVkyaGhibWRsSWl3aWFXUWlPaUp3YkhWbmFXNHVZMmhoYm1kbElpd2liR0ZpWld3aU9pSkRhR0Z1WjJVZ2RHaHBibWR6SUdGbWRHVnlJR0Z6YTJsdVp5QjViM1VpZlN4N0ltUmxabWx1YVhScGIyNWZaR2xuWlhOMElqb2laV00yTnpVNE9EY3daRFU1TVRFMk9HTTJZekV3WXpZNU9EZGlaR0psWWpRMFpERmtZbVUyT0dZNE56TmhPREl3TldVMk1qYzVZek0yWm1ZMk1UVmhOQ0lzSW1WbVptVmpkQ0k2SW5KbFlXUWlMQ0pwWkNJNkluQnNkV2RwYmk1eVpXRmtJaXdpYkdGaVpXd2lPaUpTWldGa0luMWRMQ0pvYjJ4a1pYSWlPbnNpWVdkbGJuUmZhV1FpT2lKaFoyVnVkRjh3TURBd01EQXdNREF3TURBd01EQXhJaXdpYTJsdVpDSTZJbUZuWlc1MEluMHNJbk4xWW1wbFkzUWlPbnNpYVdRaU9pSkFaWGhoYlhCc1pTOXdiSFZuYVc0dFlXeHdhR0VpTENKcmFXNWtJam9pY0dGamEyRm5aU0o5ZlN4N0ltRmpkR2x2Ym5NaU9sdDdJbVJsWm1sdWFYUnBiMjVmWkdsblpYTjBJam9pWldNMk56VTRPRGN3WkRVNU1URTJPR00yWXpFd1l6WTVPRGRpWkdKbFlqUTBaREZrWW1VMk9HWTROek5oT0RJd05XVTJNamM1WXpNMlptWTJNVFZoTkNJc0ltVm1abVZqZENJNkltTm9ZVzVuWlNJc0ltbGtJam9pY0d4MVoybHVMbU5vWVc1blpTSXNJbXhoWW1Wc0lqb2lRMmhoYm1kbElIUm9hVzVuY3lCaFpuUmxjaUJoYzJ0cGJtY2dlVzkxSW4wc2V5SmtaV1pwYm1sMGFXOXVYMlJwWjJWemRDSTZJbVZqTmpjMU9EZzNNR1ExT1RFeE5qaGpObU14TUdNMk9UZzNZbVJpWldJME5HUXhaR0psTmpobU9EY3pZVGd5TURWbE5qSTNPV016Tm1abU5qRTFZVFFpTENKbFptWmxZM1FpT2lKeVpXRmtJaXdpYVdRaU9pSndiSFZuYVc0dWNtVmhaQ0lzSW14aFltVnNJam9pVW1WaFpDSjlYU3dpYUc5c1pHVnlJanA3SW1GblpXNTBYMmxrSWpvaVlXZGxiblJmTURBd01EQXdNREF3TURBd01EQXdNU0lzSW10cGJtUWlPaUpoWjJWdWRDSjlMQ0p6ZFdKcVpXTjBJanA3SW1sa0lqb2lRR1Y0WVcxd2JHVXZjR3gxWjJsdUxXSmxkR0VpTENKcmFXNWtJam9pY0dGamEyRm5aU0o5ZlYxOSJ9",
+            "grant_id": "00000000000000000000000000000002",
+            "section": "alfonsos"
+          }
+        ],
+        "picks_digest": "8c900d87f2ac8844ad3d5c17d55b63d5c6af1050a24ca49be8353f592a8d32f1",
+        "selections": {
+          "plexus": {
+            "alfonsos": [
+              "agent_0000000000000001"
+            ]
+          }
+        },
+        "state": "approved"
+      }
+    },
+    "request": {
+      "method": "catalog.card_status",
+      "params": {
+        "card_id": "card-two"
+      }
+    }
+  },
+  "signed_record": {
+    "computers": [
+      "0000000000000000000000000000000a",
+      "0000000000000000000000000000000b"
+    ],
+    "deliver_until_ms": 1800604800000,
+    "fleet_id": "fleet-example",
+    "id": "00000000000000000000000000000002",
+    "issued_at_ms": 1800000000000,
+    "issuer": "plexus",
+    "kind": "fleet-grant/v1",
+    "payload_digest": "63d756ddf883013e45f38de1d2ebedab0d707d051b88c2599a1ab599458c8f00"
+  }
+}

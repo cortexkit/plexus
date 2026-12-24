@@ -3,17 +3,27 @@
 //! `cortexkit-fleet-guard` checks the signed records and works out which of them count. It
 //! asks the [`Rules`] here whether a record makes sense on this computer: whether it speaks
 //! about a plugin that is installed, in Plexus's own words, and about what that plugin can
-//! do today. The store applies the outcome in `store/fleet_guard.rs`.
+//! do today. The store applies the outcome in `store/fleet_guard.rs`, and `drawing.rs` draws up
+//! the permissions that Plexus offers a person to sign.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use cortexkit_fleet_guard::cingulate_grant::{Action, Effect, Holder, Row, SubjectKind};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use cortexkit_fleet_guard::cingulate_grant::{
+    Action, Effect, GrantPayload, Holder, RecordFacts, Row, SubjectKind,
+};
+use cortexkit_fleet_guard::cortexkit_fleet_records::{Computers, Record};
 use cortexkit_fleet_guard::{Grant, Review, Rules};
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::manifest::{ActionBaseline, AppManifest, AuthMode, Risk, TargetDeclaration, Tools};
+
+mod drawing;
+pub use drawing::{
+    offer_sections, prepare_switch, PlaceForRecords, PluginDescription, PreparedSwitch,
+};
 
 /// The name under which Plexus issues and enforces signed records.
 pub const ISSUER: &str = "plexus";
@@ -22,14 +32,45 @@ pub const READ: &str = "plugin.read";
 pub const CHANGE: &str = "plugin.change";
 pub const CHANGE_UNASKED: &str = "plugin.change_unasked";
 
-/// Every wording these two actions ever had, the current one first. A person signs the words
-/// they saw, so a wording must stay here for as long as a signed record can carry it. A computer
-/// that doesn't know a wording refuses the record for good, so add a new one a version before
-/// anything writes it.
+/// Every wording these two actions ever had. Plexus writes the first one. A person signs the
+/// words they saw, so a wording must stay here for as long as a signed record can carry it. A
+/// computer that doesn't know a wording refuses the record for good, so add a new one at the
+/// end, and move it to the front a version later.
 const READ_WORDS: &[&str] = &["Read"];
 const CHANGE_WORDS: &[&str] = &["Change things after asking you"];
 const UNASKED_HEAD: &str = "Use ";
 const UNASKED_TAIL: &str = " without asking you";
+
+/// One of the things that a permission for a plugin lets a Fonso do.
+struct PluginAction {
+    id: &'static str,
+    /// What the person reads. The current wording: an older one still counts when it comes back.
+    words: String,
+    effect: Effect,
+}
+
+/// Everything that a plugin with these unasked tools can do. A permission is drawn up from
+/// this list, and one that comes back is compared with it. Sorted by id, as in a signed row.
+fn plugin_actions(unasked: &[String]) -> Vec<PluginAction> {
+    let mut actions = vec![PluginAction {
+        id: CHANGE,
+        words: CHANGE_WORDS[0].to_owned(),
+        effect: Effect::Change,
+    }];
+    if !unasked.is_empty() {
+        actions.push(PluginAction {
+            id: CHANGE_UNASKED,
+            words: unasked_words(unasked),
+            effect: Effect::Change,
+        });
+    }
+    actions.push(PluginAction {
+        id: READ,
+        words: READ_WORDS[0].to_owned(),
+        effect: Effect::Read,
+    });
+    actions
+}
 
 fn unasked_words(tools: &[String]) -> String {
     let tools = crate::permissions::joined(tools);
@@ -198,6 +239,18 @@ pub fn reach_digest(
     hash.strip_prefix("sha256:").map(str::to_owned)
 }
 
+/// The tools that change things without asking, sorted.
+fn unasked_tools(manifest: &AppManifest) -> Vec<String> {
+    let mut unasked: Vec<_> = manifest
+        .actions_baseline
+        .iter()
+        .filter(|action| action.permits_unprompted_server_write())
+        .map(|action| action.name.clone())
+        .collect();
+    unasked.sort();
+    unasked
+}
+
 /// An installed plugin as a signed permission has to describe it.
 pub(crate) struct InstalledPlugin {
     /// The digests that count here: the plugin's own, and those from before updates that
@@ -209,40 +262,38 @@ pub(crate) struct InstalledPlugin {
 
 impl InstalledPlugin {
     pub(crate) fn new(manifest: &AppManifest, accepted: BTreeSet<String>) -> Self {
-        let mut unasked: Vec<_> = manifest
-            .actions_baseline
-            .iter()
-            .filter(|action| action.permits_unprompted_server_write())
-            .map(|action| action.name.clone())
-            .collect();
-        unasked.sort();
-        Self { accepted, unasked }
+        Self {
+            accepted,
+            unasked: unasked_tools(manifest),
+        }
     }
 
     /// The ids of all actions of this plugin, sorted like those of a signed row.
     pub(crate) fn action_ids(&self) -> BTreeSet<&'static str> {
-        let mut ids = BTreeSet::from([READ, CHANGE]);
-        if !self.unasked.is_empty() {
-            ids.insert(CHANGE_UNASKED);
-        }
-        ids
+        plugin_actions(&self.unasked)
+            .iter()
+            .map(|action| action.id)
+            .collect()
     }
 
-    /// Whether these are all actions of the plugin, with a digest that counts here.
+    /// Whether these are all actions of the plugin, with a digest that counts here. The caller
+    /// has checked that each is in words that Plexus used at some time.
     fn describes(&self, actions: &[Action]) -> bool {
         let Some(first) = actions.first() else {
             return false;
         };
-        let ids: BTreeSet<_> = actions.iter().map(|action| action.id.as_str()).collect();
-        ids == self.action_ids()
-            && self.accepted.contains(&first.definition_digest)
-            && actions
-                .iter()
-                .all(|action| action.definition_digest == first.definition_digest)
-            && actions
-                .iter()
-                .filter(|action| action.id == CHANGE_UNASKED)
-                .all(|action| action.label == unasked_words(&self.unasked))
+        let ours = plugin_actions(&self.unasked);
+        self.accepted.contains(&first.definition_digest)
+            && actions.len() == ours.len()
+            && ours.iter().all(|ours| {
+                actions.iter().any(|action| {
+                    action.id == ours.id
+                        && action.effect == ours.effect
+                        && action.definition_digest == first.definition_digest
+                        // Only these words name the tools.
+                        && (ours.id != CHANGE_UNASKED || action.label == ours.words)
+                })
+            })
     }
 }
 
@@ -360,6 +411,73 @@ fn in_our_words(action: &Action) -> bool {
         CHANGE => CHANGE_WORDS.contains(&label) && action.effect == Effect::Change,
         CHANGE_UNASKED => is_unasked_words(label) && action.effect == Effect::Change,
         _ => false,
+    }
+}
+
+/// A fresh id for a record, 32 lowercase hex characters.
+pub fn new_record_id() -> String {
+    let mut bytes = [0; 16];
+    // Someone who can guess an id could make a record under it first.
+    getrandom::fill(&mut bytes).expect("the system random source can't be read");
+    hex::encode(bytes)
+}
+
+/// A signed permission, read without checking its signature. Only the guard says whether it
+/// counts; this says what it's about.
+pub(crate) struct SignedGrant {
+    pub(crate) id: String,
+    pub(crate) fleet_id: String,
+    pub(crate) computers: Vec<String>,
+    /// The Fonso and the plugin of each row.
+    pub(crate) pairs: Vec<(String, String)>,
+    /// Whether some row isn't about a Fonso and a plugin.
+    pub(crate) others: bool,
+}
+
+impl SignedGrant {
+    pub(crate) fn read(container: &[u8]) -> Option<Self> {
+        let container: Value = serde_json::from_slice(container).ok()?;
+        // The guard refuses a record that isn't in its canonical form, so nothing is lost here.
+        let record = crate::jcs::canonicalize(&container["record"]).ok()?;
+        let Ok(Record::Grant(record)) = Record::decode(&record) else {
+            return None;
+        };
+        let Computers::Listed(computers) = record.computers else {
+            return None;
+        };
+        let payload = URL_SAFE_NO_PAD
+            .decode(container["payload"].as_str()?)
+            .ok()?;
+        let payload = GrantPayload::decode(
+            &payload,
+            RecordFacts {
+                id: &record.id,
+                computers: &computers,
+                payload_digest: &record.payload_digest,
+                issued_at_ms: i64::try_from(record.issued_at_ms).ok()?,
+            },
+        )
+        .ok()?;
+        if record.issuer != ISSUER || payload.issuer() != ISSUER {
+            return None;
+        }
+        let pairs: Vec<_> = payload
+            .rows()
+            .iter()
+            .filter_map(|row| match row.holder() {
+                Holder::Agent { agent_id, .. } if row.subject().kind == SubjectKind::Package => {
+                    Some((agent_id.clone(), row.subject().id.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        Some(Self {
+            others: pairs.len() != payload.rows().len(),
+            pairs,
+            id: record.id,
+            fleet_id: record.fleet_id,
+            computers,
+        })
     }
 }
 

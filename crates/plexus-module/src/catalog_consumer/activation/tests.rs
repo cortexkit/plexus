@@ -28,7 +28,10 @@ pub(crate) async fn apply_pins_for_test(
     pins: Vec<Value>,
 ) {
     let generation = serde_json::from_value(generation("installed", "active", 100, pins)).unwrap();
-    apply(store, peer, &generation, None, true).await.unwrap();
+    let events = |_: &[PluginPairChange]| {};
+    apply(store, peer, &generation, None, true, &events)
+        .await
+        .unwrap();
 }
 
 pub(crate) async fn reconcile_skills_for_test(

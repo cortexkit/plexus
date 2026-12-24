@@ -80,6 +80,8 @@ pub(super) fn labels_on_conn<'a>(
 pub struct PluginAccessEntry {
     pub package: String,
     pub state: PluginAccessState,
+    /// The access comes from a permission that a person signed for several computers.
+    pub shared: bool,
     pub tag: Option<String>,
     pub title: Option<String>,
     /// The matching Permissions row, even if a partial grant leaves access off.
@@ -896,14 +898,17 @@ impl PlexusStore {
         }
         // The connections overview shows how many agents each plugin is granted
         // to, so any write that moves a granted pair must wake its watchers,
-        // even when the write is not otherwise an overview change.
+        // even when the write is not otherwise an overview change. So must one
+        // that only changes whether the access counts on several computers.
         let result = self.inner.with_conn_fenced(|conn| {
             let rows_before = conn.total_changes();
             let pairs_before = installed_pairs_on_conn(conn, now_ms())?;
+            let shared_before = records::shared_pairs_on_conn(conn)?;
             let value = work(conn)?;
             access_requests::follow_grants_on_conn(conn)?;
             let changed = (changes_overview && conn.total_changes() != rows_before)
-                || installed_pairs_on_conn(conn, now_ms())? != pairs_before;
+                || installed_pairs_on_conn(conn, now_ms())? != pairs_before
+                || records::shared_pairs_on_conn(conn)? != shared_before;
             Ok((value, changed))
         });
         // A write that began recovery hid its plugin's grants from readers
@@ -1039,6 +1044,9 @@ impl PlexusStore {
                     } else {
                         PluginAccessState::None
                     };
+                    let shared = state == PluginAccessState::Granted
+                        && records::record_agents_on_conn(conn, &install.connection_id)?
+                            .contains(agent_id);
                     let permission_id = permission_ids
                         .remove(&install.connection_id)
                         .filter(|_| !self.catalog_plugin_awaiting_recovery(&install.connection_id));
@@ -1049,6 +1057,7 @@ impl PlexusStore {
                             .filter(|_| is_local_plugin(&install.package)),
                         package: install.package,
                         state,
+                        shared,
                         permission_id,
                     })
                 })

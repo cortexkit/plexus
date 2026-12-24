@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "result": {
+      "plugins": [
+        {
+          "package": "@example/plugin-notes",
+          "permission_id": "plx_13b3dc60d49db635439ed49a",
+          "shared": true,
+          "state": "granted",
+          "tag": "plugin:example.notes/v1"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "plugin_access.list",
+    "params": {
+      "agent_id": "agent_0000000000000001"
+    }
+  }
+}

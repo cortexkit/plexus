@@ -635,6 +635,7 @@ pub(super) async fn handle_tool_request_with_reply_guard(
                     | plugin_access::GET
                     | plugin_access::LIST
                     | plugin_access::GRANT
+                    | plugin_access::PREPARE
                     | plugin_access::REVOKE
                     | plugin_skills::LIST
                     | plugin_skills::READ
@@ -740,7 +741,7 @@ pub(super) async fn handle_tool_request_with_reply_guard(
             .await;
     }
     if let Some(method) = method {
-        if method == plugin_access::GRANT
+        if plugin_access::is_grant_method(method)
             && route_bindings
                 .binding(channel, epoch)?
                 .as_ref()

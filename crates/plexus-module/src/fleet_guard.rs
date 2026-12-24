@@ -7,7 +7,7 @@
 //! file admits the caller, keeps the key book in memory, and remembers what still has to be
 //! sent. `carrier` does the sending.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -17,6 +17,7 @@ use cortexkit_fleet_guard::{Answer, Class, PageLimit, Refusal};
 use cortexkit_store::StoreError;
 use plexus_core::storage::fleet_guard::{CurrentFleet, FleetCall, FleetMoment, FleetStep};
 use plexus_core::storage::now_ms;
+use plexus_core::PlexusStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Notify;
@@ -24,6 +25,7 @@ use tokio::sync::Notify;
 use crate::{blocking_section, plugin_access, tool_error, ModuleState};
 
 pub(crate) mod carrier;
+pub(crate) mod writing;
 
 pub(crate) const RECORD_DELIVER: &str = "fleet.record_deliver";
 pub(crate) const RECORDS_HELD: &str = "fleet.records_held";
@@ -63,6 +65,9 @@ impl KeyBook for Keys {
 /// What the key book says beside the keys.
 pub(crate) struct Book {
     pub(crate) keys: Keys,
+    /// The computers that are paired with this one now. The book also keeps the keys of others,
+    /// for the removals they signed, and a new permission must not name those.
+    pub(crate) paired: BTreeSet<String>,
     pub(crate) fleet: CurrentFleet,
     pub(crate) box_id: Option<String>,
 }
@@ -86,6 +91,8 @@ impl Book {
         struct Computer {
             box_id: String,
             public_keys_b64url: Vec<String>,
+            #[serde(default)]
+            paired: Option<Value>,
         }
 
         let wire = Wire::deserialize(book).ok()?;
@@ -103,6 +110,12 @@ impl Book {
                 Some((device.fingerprint, key))
             })
             .collect();
+        let paired = wire
+            .computers
+            .iter()
+            .filter(|computer| computer.paired == Some(Value::Bool(true)))
+            .map(|computer| computer.box_id.clone())
+            .collect();
         let computers = wire
             .computers
             .into_iter()
@@ -117,6 +130,7 @@ impl Book {
             .collect();
         Some(Self {
             keys: Keys { devices, computers },
+            paired,
             fleet: current_fleet(book),
             box_id: book["box_id"]
                 .as_str()
@@ -151,6 +165,8 @@ pub(crate) struct Shared {
     /// the place of a newer one.
     steps: Mutex<()>,
     keys: Mutex<Option<Arc<Keys>>>,
+    writes: writing::Switch,
+    group: Mutex<Option<writing::Group>>,
     answers: Mutex<BTreeMap<String, Unheard>>,
     /// Every record has to be delivered again before the catch-up can be trusted.
     all_records_wanted: AtomicBool,
@@ -159,6 +175,12 @@ pub(crate) struct Shared {
     /// Records are dated, so samples made of them need a clock that stands still.
     #[cfg(test)]
     fixed_time: Mutex<Option<i64>>,
+    /// The ids of new records count up from here in samples.
+    #[cfg(test)]
+    fixed_ids: Mutex<Option<u64>>,
+    /// What Connected Devices would say about the computers' names.
+    #[cfg(test)]
+    computer_names: Mutex<Option<Value>>,
     /// Counts the reports of this process.
     reports: AtomicU64,
     /// There may be something to send.
@@ -179,13 +201,18 @@ impl Shared {
     }
 
     #[cfg(not(test))]
-    fn now_ms(&self) -> i64 {
+    pub(crate) fn now_ms(&self) -> i64 {
         now_ms()
     }
 
     #[cfg(test)]
-    fn now_ms(&self) -> i64 {
+    pub(crate) fn now_ms(&self) -> i64 {
         self.fixed_time.lock().unwrap().unwrap_or_else(now_ms)
+    }
+
+    /// The keys that a signature is checked with now.
+    pub(crate) fn keys(&self) -> Option<Arc<Keys>> {
+        self.keys.lock().unwrap().clone()
     }
 
     fn unheard(&self) -> Vec<Answer> {
@@ -238,12 +265,19 @@ pub(crate) fn step(
     state: &ModuleState,
     call: FleetCall<'_>,
 ) -> Result<Result<FleetStep, Refusal>, StoreError> {
+    run_step(state, |store, moment| store.fleet_step(call, moment))
+}
+
+fn run_step<E>(
+    state: &ModuleState,
+    work: impl FnOnce(&PlexusStore, FleetMoment<'_>) -> Result<Result<FleetStep, E>, StoreError>,
+) -> Result<Result<FleetStep, E>, StoreError> {
     let shared = &state.runtime.fleet_guard;
     let _one_at_a_time = shared.steps.lock().unwrap();
-    let keys = shared.keys.lock().unwrap().clone();
+    let keys = shared.keys();
     let result = plugin_access::run_write(state, |store| {
-        store.fleet_step(
-            call,
+        work(
+            store,
             FleetMoment {
                 keys: keys.as_deref().map(|keys| keys as &dyn KeyBook),
                 now_ms: shared.now_ms(),
@@ -265,6 +299,7 @@ pub(crate) fn opened(state: &ModuleState) -> Result<(), StoreError> {
 
 /// Take over a new key book.
 pub(crate) fn follow_key_book(state: &ModuleState, book: Book) -> Result<(), StoreError> {
+    *state.runtime.fleet_guard.group.lock().unwrap() = writing::Group::of(&book);
     *state.runtime.fleet_guard.keys.lock().unwrap() = Some(Arc::new(book.keys));
     let machine_id = book.box_id.or_else(|| state.runtime.machine_id.clone());
     step(
@@ -429,4 +464,4 @@ pub(crate) fn health_notes(metrics: &Value) -> Vec<String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
