@@ -30,7 +30,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -638,12 +637,12 @@ dependencies = [
 [[package]]
 name = "cortexkit-fleet-guard"
 version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de88099dcd1bdbe972a6bf98e3902a392a3d470115380aa13c60ac4f4311d750"
 dependencies = [
  "base64 0.22.1",
  "cingulate-grant",
  "cortexkit-fleet-records",
- "ed25519-dalek",
- "p256",
  "serde",
  "serde_json",
  "sha2",
@@ -651,9 +650,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-fleet-records"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46f42a338e48f2b76a5127dfe8f75ec7772f82a4bcc90c34d609a76c62081503"
+checksum = "3d6ca9e45ae8d9a56b2378f61fe914a3de1c6e8017714a0b1353527f5382424a"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -3762,7 +3761,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
