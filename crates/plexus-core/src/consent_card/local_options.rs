@@ -64,7 +64,7 @@ fn offered_choices_body(
         offer.words.is_none().then_some(fallback),
     );
     // An email card replaces the options above with its own.
-    if parked.email && parked.temporary_preview {
+    if parked.email {
         if let Some(always) = offer
             .email_rule()
             .and_then(|(_, _, address)| super::email::always_option(address))

@@ -81,8 +81,8 @@ pub trait ElicitationRoute: Send + Sync {
     }
 
     /// Whether Approvals advertises `transient-preview/v1`. A route that cannot
-    /// tell answers false, so the card is filed with a preview every version of
-    /// Approvals can show.
+    /// tell answers false, so a call whose text Approvals must not store is
+    /// refused instead of filed.
     fn supports_transient_preview(&self) -> bool {
         false
     }
@@ -138,7 +138,7 @@ pub struct ParkedApproval<'a> {
     /// What the card shows of those arguments.
     pub preview: &'a CardPreview,
     /// Filed as `transient_preview`, which Approvals drops when the card
-    /// settles, in place of a stored `preview`.
+    /// settles, in place of a stored `preview`. A mail is always filed so.
     pub temporary_preview: bool,
     /// Whether Approvals reads `complete` on a temporary preview.
     pub reads_complete: bool,
@@ -269,7 +269,6 @@ pub(crate) fn request_body(
         email::apply(
             &mut body,
             parked.args,
-            parked.temporary_preview,
             parked
                 .email_scope
                 .map(|scope| (scope, parked.service_label)),
@@ -584,6 +583,18 @@ impl ConsentCards {
 
     pub(crate) fn supports_option_presence(&self) -> bool {
         self.route.supports_option_presence()
+    }
+
+    /// The capability Approvals lacks now to show a text without storing it, or
+    /// None when a card with a temporary preview can be filed. "Send" on a mail
+    /// card counts once, which takes a capability of its own.
+    pub(crate) fn missing_for_temporary_preview(&self, email: bool) -> Option<&'static str> {
+        let (supported, capability) = if email {
+            (self.supports_transient_preview_once(), email::CAPABILITY)
+        } else {
+            (self.supports_transient_preview(), preview::CAPABILITY)
+        };
+        (!supported).then_some(capability)
     }
 
     pub fn get(&self, scope: &CallScope, id: &str) -> Result<Value, ElicitationCallError> {

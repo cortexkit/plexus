@@ -23,7 +23,7 @@ fn mail(to: &str, subject: &str) -> Value {
     json!({"to":[to], "subject":subject, "body":"Hello."})
 }
 
-fn paired_request(args: Value) -> AuthorizationRequest {
+pub(super) fn paired_request(args: Value) -> AuthorizationRequest {
     let attributes = subc_protocol::scope::FederatedAttributes::new(
         subc_protocol::scope::FederatedPeerClass::Computer,
         "a".repeat(32),
@@ -187,21 +187,14 @@ fn a_card_that_misses_one_condition_is_the_card_without_the_option() {
             "{case}: the stored offer must match the card"
         );
     }
-    // A computer without an id, and an ordinary stored preview.
-    for (case, f, plain) in [
-        (
-            "unknown computer",
-            able_to_offer(Fixture::new_with_computer(true, "pending", None)),
-            Fixture::new_with_computer(true, "pending", None),
+    assert_eq!(
+        filed_card(
+            &able_to_offer(Fixture::new_with_computer(true, "pending", None)),
+            one()
         ),
-        (
-            "stored preview",
-            able_to_offer(Fixture::new(false, "pending")),
-            Fixture::new(false, "pending"),
-        ),
-    ] {
-        assert_eq!(filed_card(&f, one()), filed_card(&plain, one()), "{case}");
-    }
+        filed_card(&Fixture::new_with_computer(true, "pending", None), one()),
+        "a computer without an id"
+    );
     // A rule belongs to one Fonso (agent), so a call without an agent id
     // can't offer one.
     let nobody = |f: &Fixture| {

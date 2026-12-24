@@ -47,7 +47,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         let reads_complete = cards.supports_transient_preview_once();
         // A mail send brings its own preview, which shows the mail.
         let (label, preview, temporary) = match email {
-            Some((_, preview)) => (None, preview.clone(), reads_complete),
+            Some((_, preview)) => (None, preview.clone(), true),
             None => {
                 let label = self
                     .preview_label(&connection.app_key, action)
@@ -58,8 +58,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                 let server_listed = self
                     .server_listed(&connection.app_key)
                     .map_err(|_| unavailable())?;
-                let temporary = server_listed && cards.supports_transient_preview();
-                (Some(label), preview, temporary)
+                (Some(label), preview, server_listed)
             }
         };
         let mut prepared = PreparedCard::invoke(
@@ -96,7 +95,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                     crate::jcs::jcs_sha256(&json!([prepared.body["dedup_key"], sender]))
                         .map_err(|_| unavailable())?
                 );
-            crate::consent_card::email::apply(&mut prepared.body, &request.args, temporary, None);
+            crate::consent_card::email::apply(&mut prepared.body, &request.args, None);
         }
         let action_label = action_label(action, &action.name);
         self.collect_federated_card(
@@ -129,8 +128,9 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         if let Some(held_request_id) = held_request_id {
             *held_request_id = Some(record.id.clone());
         }
-        // Approvals was away when this record was made, so its card was never
-        // filed. File it with the kind of preview Approvals can show now.
+        // The record's card was never filed, for example because Approvals was
+        // away, and the app's tools have come to be, or stopped being, its
+        // server's own list since. The card follows what the app is now.
         if record.card_ref.is_none() && temporary(&record) != temporary(&prepared.record) {
             let offer = record.rule_offer.as_mut().ok_or_else(unavailable)?;
             offer.paired_temporary = temporary(&prepared.record);
@@ -206,6 +206,22 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         let client = self.consent_cards.as_ref().ok_or_else(unavailable)?;
         if record.card_ref.is_none() {
             if temporary(record) != temporary(&prepared.record) {
+                return Err(unavailable());
+            }
+            let email = record
+                .rule_offer
+                .as_ref()
+                .is_some_and(|offer| offer.email_sender.is_some());
+            if let Some(missing) = client
+                .missing_for_temporary_preview(email)
+                .filter(|_| temporary(record) == Some(true))
+            {
+                tracing::warn!(
+                    target: "consent",
+                    record_id = %record.id,
+                    missing_capability = %missing,
+                    "paired computer's consent card was not filed: Approvals can't show its text without storing it"
+                );
                 return Err(unavailable());
             }
             let mut body = prepared.body.clone();

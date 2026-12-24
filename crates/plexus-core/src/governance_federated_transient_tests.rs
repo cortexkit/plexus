@@ -1,6 +1,6 @@
 //! A paired computer's card for a server-listed tool carries a temporary preview
-//! and binds approval to its digest. Without that ability in Approvals it is an
-//! ordinary card that shows as much.
+//! and binds approval to its digest. Without that ability in Approvals the call
+//! is refused and no card is filed.
 
 use super::*;
 
@@ -9,6 +9,15 @@ fn plugin_setup(
     declared: bool,
 ) -> (Engine, rusqlite::Connection, Arc<Requester>) {
     let (engine, db, requester, _) = setup();
+    list_from_server(&engine, declared);
+    requester
+        .supports_transient_preview
+        .store(advertised, Ordering::SeqCst);
+    (engine, db, requester)
+}
+
+/// Make the fixture's connection one whose tools come from its server's list.
+fn list_from_server(engine: &Engine, declared: bool) {
     let manifest = engine
         .store()
         .parsed_manifest(crate::storage::CATALOG_PRINCIPAL, "mock")
@@ -30,10 +39,6 @@ fn plugin_setup(
             &crate::ingest_value(manifest).unwrap(),
         )
         .unwrap();
-    requester
-        .supports_transient_preview
-        .store(advertised, Ordering::SeqCst);
-    (engine, db, requester)
 }
 
 fn card(requester: &Requester, index: usize) -> Value {
@@ -94,17 +99,19 @@ fn a_paired_tool_renamed_while_its_card_is_open_still_runs_when_approved() {
     assert_eq!(requester.cards.lock().unwrap().len(), 1);
 }
 
-/// Approvals can be away when the call arrives and back when it is repeated. The
-/// record of the first try must not decide what kind of card the second files.
+/// Filing can fail after the record of the call was made. When the connection's
+/// tools come from the server's own list by the time the call is repeated, the
+/// card must carry a temporary preview although the record says otherwise.
 #[test]
-fn a_paired_card_never_filed_follows_what_approvals_can_show_now() {
-    let (engine, _db, requester) = plugin_setup(false, false);
+fn a_paired_card_never_filed_follows_what_the_connection_is_now() {
+    let (engine, _db, requester, _) = setup();
     *requester.fail.lock().unwrap() = Some("consent.request".into());
     assert_eq!(
         run(&engine, req(None)).unwrap_err().reason_code(),
         "consent_unavailable"
     );
     *requester.fail.lock().unwrap() = None;
+    list_from_server(&engine, false);
     requester
         .supports_transient_preview
         .store(true, Ordering::SeqCst);
@@ -115,30 +122,55 @@ fn a_paired_card_never_filed_follows_what_approvals_can_show_now() {
 }
 
 #[test]
-fn an_approvals_without_transient_previews_gets_an_ordinary_paired_card() {
+fn a_paired_plugin_call_is_refused_when_approvals_has_no_temporary_previews() {
     let (engine, db, requester) = plugin_setup(false, false);
-    db.execute_batch(
-        r#"UPDATE catalog_actions SET risk='write',ask_first=1;
-           UPDATE connections SET resource_filters='{"write_enabling":["repo"]}'"#,
-    )
-    .unwrap();
-    pending(&engine, req(None));
-    let mut body = requester.filed.lock().unwrap()[0].clone();
-    assert!(body.get("transient_preview").is_none(), "{body}");
-    assert!(body["requester_ref"]
-        .as_str()
-        .is_some_and(|id| id.starts_with("fedcard")));
-    body["requester_ref"] = json!("fedcard_fixture");
+    let mut result = None;
+    let logs = crate::test_log_capture::capture_logs(|| {
+        result = Some(run(&engine, req(None)));
+    });
     assert_eq!(
-        format!("{}\n", serde_json::to_string_pretty(&body).unwrap()),
-        include_str!(
-            "../../plexus-module/tests/fixtures/plugin-ordinary-cards/paired-consent-request.json"
-        )
+        result.unwrap().unwrap_err().reason_code(),
+        "consent_unavailable"
     );
+    assert_eq!(logs.lines().count(), 1, "{logs}");
+    assert!(
+        logs.contains("missing_capability=transient-preview/v1"),
+        "{logs}"
+    );
+    assert!(requester.filed.lock().unwrap().is_empty());
+    assert!(engine.transport().requests().is_empty());
+    // A paired call's arguments are never held: its record has their digest.
+    let kept: String = db
+        .query_row(
+            "SELECT concat_ws(' ', args_digest, filed_scope_json, offered_rules_json)
+             FROM federated_card_records",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!kept.contains("o/r"), "{kept}");
 
+    // The same call works again once Approvals has the ability.
+    requester
+        .supports_transient_preview
+        .store(true, Ordering::SeqCst);
+    pending(&engine, req(None));
     requester.answer(0, "answered", Some("allow_once"));
     sent(&engine, req(None));
-    assert_eq!(engine.transport().requests().len(), 1);
+}
+
+/// A card that was filed keeps its answer, whatever Approvals advertises when
+/// the caller comes back for it.
+#[test]
+fn an_answered_paired_card_counts_after_approvals_stops_advertising_the_ability() {
+    let (engine, _db, requester) = plugin_setup(true, false);
+    pending(&engine, req(None));
+    requester.answer(0, "answered", Some("allow_once"));
+    requester
+        .supports_transient_preview
+        .store(false, Ordering::SeqCst);
+    sent(&engine, req(None));
+    assert_eq!(requester.cards.lock().unwrap().len(), 1);
 }
 
 /// Pin the paired card's `consent.request` params beside the local one in

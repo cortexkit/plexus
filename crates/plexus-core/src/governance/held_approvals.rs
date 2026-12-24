@@ -314,16 +314,9 @@ where
             })
             .transpose()?;
         let is_email = email.is_some();
-        // Approvals keeps the card it has when the same call is filed again, so
-        // a request with a stored preview can't change to a temporary one.
-        let stored_preview =
-            request.elicitation_id.is_some() && request.transient_preview_refiles.is_none();
-        let temporary = !stored_preview
-            && if is_email {
-                cards.supports_transient_preview_once()
-            } else {
-                self.server_listed(&connection.app_key)? && cards.supports_transient_preview()
-            };
+        // Approvals must not store a mail, nor the arguments of a tool that
+        // nobody reviewed.
+        let temporary = is_email || self.server_listed(&connection.app_key)?;
         let preview = match email {
             Some(email) => email,
             None => self.call_preview(
@@ -338,14 +331,23 @@ where
             self.store
                 .mark_transient_preview_request(&connection.principal, request_id)
                 .map_err(|_| Denial::StoreFailure)?;
+            if let Some(missing) = cards.missing_for_temporary_preview(is_email) {
+                tracing::warn!(
+                    target: "consent",
+                    %request_id,
+                    missing_capability = %missing,
+                    "consent card was not filed: Approvals can't show its text without storing it"
+                );
+                return Err(self.refuse_unfiled_preview_card(&request));
+            }
         } else if request.transient_preview_refiles.is_some() {
             // The person's first card promised that Approvals keeps no copy. An
-            // Approvals that has since lost the ability must not get one to store.
+            // app whose tools have been reviewed since must not break that.
             return Err(self.refuse_unfiled_preview_card(&request));
         }
         // Approvals can change between the offer and this filing. An answer is
         // judged by the stored offer, so it must not allow more than the card.
-        if offer.email_rule().is_some() && !(temporary && cards.supports_option_presence()) {
+        if offer.email_rule().is_some() && !cards.supports_option_presence() {
             offer.choices.remove(ALWAYS_EXACT);
             self.store
                 .narrow_rule_offer(&connection.principal, request_id, &offer)
@@ -417,7 +419,7 @@ where
         }
         let address = crate::consent_card::email::sole_recipient(args)?;
         crate::consent_card::email::always_option(&address)?;
-        if !cards.supports_transient_preview_once() || !cards.supports_option_presence() {
+        if !cards.supports_option_presence() {
             return None;
         }
         let sign_ins = self.credential_source.email_sign_ins().ok()?;
@@ -472,8 +474,8 @@ where
             .map_err(|_| Denial::StoreFailure)
     }
 
-    /// End a held plugin call whose card could not be filed with a temporary
-    /// preview. Nothing was sent; the request is cancelled so its arguments are
+    /// End a held call whose card had to carry a temporary preview and could not
+    /// be filed. Nothing was sent; the request is cancelled so its arguments are
     /// cleared, never left for an operator to approve without the preview.
     fn refuse_unfiled_preview_card(&self, request: &ActionRequestRecord) -> Denial {
         if let Err(error) = self.store.settle_consent_request(

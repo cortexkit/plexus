@@ -298,7 +298,7 @@ fn gmail_shows_the_whole_email_and_send_sends_it_exactly_once() {
     let [card] = &google.cards()[..] else {
         panic!("expected one card: {:?}", google.cards());
     };
-    assert_send_card(card, true);
+    assert_send_card(card);
     assert_eq!(google.ran(), [(ACTION.to_owned(), sent())]);
     // Google's question got one answer: the same call again, and nothing more.
     let [first, answered] = &google.calls()[..] else {

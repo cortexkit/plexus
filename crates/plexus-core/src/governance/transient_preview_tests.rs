@@ -282,30 +282,57 @@ fn every_server_listed_call_files_its_arguments_as_a_transient_preview() {
     assert_eq!(stored(&reviewed, &id).transient_preview_refiles, None);
 }
 
+/// An ordinary preview is stored by Approvals, so it can't stand in for the
+/// temporary one: the call is refused and its text leaves the store too.
 #[test]
-fn an_approvals_without_transient_previews_gets_an_ordinary_card_that_shows_everything() {
-    let message = format!("{}; the end", "word ".repeat(400));
+fn a_server_listed_call_is_refused_when_approvals_has_no_temporary_previews() {
     for declared in [false, true] {
         let plugin = plugin_with(false, Some(declared));
-        let id = held(&plugin.engine, send(&message));
-        let filed = plugin.approvals.filed();
-        assert_eq!(filed.len(), 1);
-        assert!(filed[0].get("transient_preview").is_none(), "{filed:?}");
+        let mut result = None;
+        let logs = crate::test_log_capture::capture_logs(|| {
+            result = Some(plugin.engine.authorize(send(MARKER)));
+        });
         assert_eq!(
-            filed[0]["preview"],
-            json!({"label": "Write item in Plugin fixture",
-                "text": format!("repo: [\"bob@aab.com\"]\nagent_id: agent-a\nbody: {message}")})
+            result.unwrap().unwrap_err(),
+            Denial::ConsentUnavailable {
+                action: "write_item".into()
+            }
         );
-        assert_eq!(stored(&plugin, &id).transient_preview_refiles, None);
+        assert_eq!(logs.lines().count(), 1, "{logs}");
+        assert!(
+            logs.contains("missing_capability=transient-preview/v1"),
+            "{logs}"
+        );
+        assert!(!logs.contains(MARKER), "{logs}");
+        assert!(plugin.approvals.filed().is_empty());
+        assert_eq!(sent(&plugin), 0);
+        let rows = plugin
+            .engine
+            .store()
+            .list_action_requests("direct")
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status, "cancelled");
+        assert_cleared(&plugin, &rows[0].request_id);
+        assert!(!database_holds(&plugin, MARKER));
 
-        // The card already filed stays the one that is answered.
+        // The same call works again once Approvals has the ability.
         plugin.approvals.advertised.store(true, Ordering::SeqCst);
+        let id = held(&plugin.engine, send(MARKER));
         assert_eq!(
             settle(&plugin, &id, "approve").unwrap().transmission,
             TransmissionState::Sent
         );
-        assert_eq!(stored(&plugin, &id).args_snapshot["body"], message);
     }
+
+    // The arguments of a reviewed connector may be stored, so its card needs
+    // no such ability.
+    let reviewed = plugin_with(false, None);
+    held(&reviewed.engine, send("hello"));
+    assert_eq!(
+        reviewed.approvals.filed()[0]["preview"]["label"],
+        "Will send"
+    );
 }
 
 #[test]
@@ -535,6 +562,22 @@ fn a_lost_preview_cannot_refile_as_a_card_that_approvals_would_store() {
     assert_eq!(plugin.approvals.filed().len(), 1);
     assert_eq!(sent(&plugin), 0);
     assert_eq!(stored(&plugin, &id).status, "cancelled");
+    assert_cleared(&plugin, &id);
+}
+
+#[test]
+fn a_lost_preview_is_not_refiled_for_approvals_to_store_once_the_tools_are_reviewed() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    manifest_with(plugin.engine.store(), true, "Mail fixture", |_| {});
+
+    assert_eq!(
+        settle(&plugin, &id, "lost"),
+        Err(Denial::ConsentUnavailable {
+            action: "write_item".into()
+        })
+    );
+    assert_eq!(plugin.approvals.filed().len(), 1);
     assert_cleared(&plugin, &id);
 }
 

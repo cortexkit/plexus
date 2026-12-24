@@ -60,10 +60,12 @@ paired computers: every argument in full, with `[withheld]` only in place of a
 credential, and characters that nobody could see written as codes. A text over
 80 KiB is cut, and the card says so. For a server-listed tool the card carries
 that text as a temporary preview, which Approvals keeps only while the card is
-pending. If Approvals does not advertise `transient-preview/v1`, the card
-carries the same text as an ordinary preview, which Approvals stores.
-`"transient_preview"` on a named tool's override once chose between the two. It
-is still accepted with `"tools": "from_server"` and changes nothing.
+pending. A mail goes on its card the same way. If Approvals does not advertise
+the capability for that (`transient-preview/v1`, for a mail
+`transient-preview-once/v1`), the call is refused `consent_unavailable`: no card
+is filed and nothing is sent. `"transient_preview"` on a named tool's override
+once chose the temporary preview. It is still accepted with
+`"tools": "from_server"` and changes nothing.
 
 A server-listed override can also declare these members. They are refused by
 field name on manifests without `"tools": "from_server"`. Agent Plugins declare
