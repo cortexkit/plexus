@@ -158,6 +158,39 @@ struct Accepts {
     picks_note: bool,
     /// The pick section may name the options that start ticked.
     picks_preselected: bool,
+    /// One pick section may ask about several packages and name them all.
+    picks_packages: bool,
+}
+
+/// Which kind of check this is.
+#[derive(Clone, Copy)]
+struct CheckMode {
+    compact: bool,
+    accepts: Accepts,
+    activating: bool,
+}
+
+/// Whether Entorhinal makes this check to activate a set on a computer, after
+/// the approval. Only that check skips `module_off`. A check behind a card that
+/// a Fonso proposed can look the same in everything else.
+fn is_activation_check(params: &Value) -> bool {
+    params.get("review").is_none()
+        && params.get("agent_id").is_none()
+        && params["skip_codes"]
+            .as_array()
+            .is_some_and(|codes| codes.iter().any(|code| code == "module_off"))
+}
+
+/// How the pick sections of a reply say which packages they are about.
+#[derive(Clone, Copy)]
+enum SectionPackages {
+    /// Not at all. The consent card's reader refuses members it doesn't know,
+    /// and a check of one package needs no name.
+    Unnamed,
+    /// Each section names its one package.
+    One,
+    /// A section can also name several.
+    Several,
 }
 
 fn decode_accepts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Accepts, D::Error> {
@@ -166,6 +199,7 @@ fn decode_accepts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<A
     Ok(Accepts {
         picks_note: accepts("picks.note"),
         picks_preselected: accepts("picks.preselected"),
+        picks_packages: accepts("picks.packages"),
     })
 }
 
@@ -257,7 +291,12 @@ async fn dispatch(
     // Only the compact review reads these pick section members; the consent
     // card refuses them whatever the request lists.
     let accepts = if compact { accepts } else { Accepts::default() };
-    check_packages(&packages, deadline, peer, store, fleet, compact, accepts).await
+    let mode = CheckMode {
+        compact,
+        accepts,
+        activating: is_activation_check(params),
+    };
+    check_packages(&packages, deadline, peer, store, fleet, mode).await
 }
 
 fn finish_check<'a>(
@@ -294,9 +333,9 @@ async fn check_packages(
     peer: &impl blobs::CatalogPeer,
     store: &PlexusStore,
     fleet: &impl picks::Fleet,
-    compact: bool,
-    accepts: Accepts,
+    mode: CheckMode,
 ) -> Value {
+    let compact = mode.compact;
     let installed = blocking_section(|| {
         let records = store
             .catalog_plugin_installs()
@@ -308,10 +347,7 @@ async fn check_packages(
         Ok(installed) => installed,
         Err(error) => return finish_check(Err(error), packages.iter(), compact),
     };
-    let reply = review_packages(
-        packages, installed, deadline, peer, store, fleet, compact, accepts,
-    )
-    .await;
+    let reply = review_packages(packages, installed, deadline, peer, store, fleet, mode).await;
     finish_check(
         reply,
         packages
@@ -321,7 +357,6 @@ async fn check_packages(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn review_packages(
     entries: &[CheckPackage],
     InstalledPlugins {
@@ -332,8 +367,11 @@ async fn review_packages(
     peer: &impl blobs::CatalogPeer,
     store: &PlexusStore,
     fleet: &impl picks::Fleet,
-    compact: bool,
-    accepts: Accepts,
+    CheckMode {
+        compact,
+        accepts,
+        activating,
+    }: CheckMode,
 ) -> Result<Value, Refusal> {
     let mut sections = Vec::new();
     let mut needs = Vec::new();
@@ -454,6 +492,17 @@ async fn review_packages(
             candidates.push((package, connector, install));
         }
     }
+    // Entorhinal refuses a compact review of several packages when a section
+    // doesn't name its own. Packages sent as `present` don't count.
+    let checked = entries
+        .iter()
+        .filter(|entry| entry.status != PackageStatus::Present)
+        .count();
+    let section_packages = match (compact && checked > 1, accepts.picks_packages) {
+        (false, _) => SectionPackages::Unnamed,
+        (true, false) => SectionPackages::One,
+        (true, true) => SectionPackages::Several,
+    };
     if refusals.is_empty() {
         let mut reply = json!({"result": {"ok": true, "card_section": sections.join("\n\n")}});
         if !needs.is_empty() {
@@ -462,7 +511,7 @@ async fn review_packages(
         if !candidates.is_empty() {
             match tokio::time::timeout_at(
                 deadline,
-                picks::offer(&candidates, store, fleet, accepts),
+                picks::offer(&candidates, section_packages, store, fleet, accepts),
             )
             .await
             .unwrap_or_else(|_| Err(picks::fleet_unavailable()))
@@ -472,6 +521,11 @@ async fn review_packages(
                     reply["result"]["picks_digest"] = json!(offer.digest);
                 }
                 Ok(None) => {}
+                // The card was approved already and nobody reads these picks,
+                // but too many of them would stop the activation. An approved
+                // card can grow past the limit: another computer has other
+                // holders and so more questions, or a Fonso was hired since.
+                Err(error) if activating && error.code == picks::TOO_MANY_OPTIONS => {}
                 Err(error) => {
                     // The question is about the card as a whole, so every plugin
                     // on it is refused for the same reason.

@@ -1,4 +1,4 @@
-use super::{blobs::CatalogPeer, Accepts, Package, Refusal, ReviewedConnector};
+use super::{blobs::CatalogPeer, Accepts, Package, Refusal, ReviewedConnector, SectionPackages};
 use crate::blocking_section;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use plexus_core::jcs::{canonicalize, sha256_hex};
@@ -17,9 +17,11 @@ use subc_protocol::BindIdentity;
 
 const FLEET_IDENTITY: &str = "agent.fleet_identity";
 pub(super) const CARD_STATUS: &str = "catalog.card_status";
+pub(super) const TOO_MANY_OPTIONS: &str = "card_picks_too_many_options";
 /// Entorhinal's limits for one consumer's part of a card. The options are
-/// counted over all sections together.
+/// counted over all sections together, the bytes over all of `card_picks`.
 const MAX_CARD_OPTIONS: usize = 500;
+const MAX_CARD_BYTES: usize = 256 * 1024;
 const MAX_CARD_SECTIONS: usize = 16;
 const MAX_CARD_LABEL_BYTES: usize = 200;
 /// How many plugins a question names before it only counts the others.
@@ -270,33 +272,24 @@ fn pick_id(id: &str) -> bool {
 /// A new or changed plugin on the card, with its present install.
 pub(super) type Candidate<'a> = (&'a Package, ReviewedConnector, Option<&'a Install>);
 
-/// The plugins that one question asks about.
-#[derive(Default)]
-struct Asked {
-    titles: Vec<String>,
-    packages: BTreeMap<String, String>,
+/// The plugins that one question asks about, by title.
+type Asked<'a> = Vec<(String, &'a Package)>;
+
+/// The question with as many names as fit the label, so that a long list is
+/// never cut in the middle of the sentence.
+fn question_label(titles: &[&str], question: impl Fn(&str) -> String) -> String {
+    (1..=titles.len().min(MAX_NAMED_PLUGINS))
+        .rev()
+        .map(|named| question(&names(titles, named)))
+        .find(|label| super::card_label(label).len() <= MAX_CARD_LABEL_BYTES)
+        .unwrap_or_else(|| question(&names(titles, 1)))
 }
 
-impl Asked {
-    fn add(&mut self, title: String, package: &Package) {
-        self.titles.push(title);
-        self.packages
-            .insert(package.name.clone(), package.manifest_sha256.clone());
-    }
-
-    /// The question with as many names as fit the label, so that a long list is
-    /// never cut in the middle of the sentence.
-    fn label(&self, question: impl Fn(&str) -> String) -> String {
-        (1..=self.titles.len().min(MAX_NAMED_PLUGINS))
-            .rev()
-            .map(|named| question(&names(&self.titles, named)))
-            .find(|label| super::card_label(label).len() <= MAX_CARD_LABEL_BYTES)
-            .unwrap_or_else(|| question(&names(&self.titles, 1)))
-    }
-}
-
-fn names(titles: &[String], named: usize) -> String {
-    let mut parts = titles[..named].to_vec();
+fn names(titles: &[&str], named: usize) -> String {
+    let mut parts: Vec<_> = titles[..named]
+        .iter()
+        .map(|title| (*title).to_owned())
+        .collect();
     if titles.len() > named {
         parts.push(format!("{} more", titles.len() - named));
     }
@@ -319,15 +312,34 @@ fn title(package: &Package, connector: &ReviewedConnector) -> String {
 }
 
 /// One question of the card, before its options are drawn.
-struct Question {
+struct Question<'a> {
     label: String,
     note: Option<&'static str>,
     ticked: BTreeSet<String>,
-    packages: BTreeMap<String, String>,
+    packages: Vec<&'a Package>,
 }
 
-impl Question {
-    fn section(self, key: String, options: &[Value]) -> (Value, PluginPickSection) {
+impl<'a> Question<'a> {
+    fn new(
+        asked: &[(String, &'a Package)],
+        ticked: BTreeSet<String>,
+        label: impl Fn(&str) -> String,
+    ) -> Self {
+        let titles: Vec<_> = asked.iter().map(|(title, _)| title.as_str()).collect();
+        Self {
+            label: question_label(&titles, label),
+            note: None,
+            ticked,
+            packages: asked.iter().map(|(_, package)| *package).collect(),
+        }
+    }
+
+    fn section(
+        self,
+        key: String,
+        options: &[Value],
+        name_packages: bool,
+    ) -> (Value, PluginPickSection) {
         let option_ids = options
             .iter()
             .filter_map(|option| option["id"].as_str().map(str::to_owned))
@@ -349,13 +361,44 @@ impl Question {
         if !preselected.is_empty() {
             section["preselected"] = json!(preselected);
         }
+        if name_packages {
+            if let [package] = self.packages[..] {
+                section["package"] = json!(package.name);
+                section["version"] = json!(package.version());
+            } else {
+                section["packages"] = self
+                    .packages
+                    .iter()
+                    .map(|package| json!({"package":package.name,"version":package.version()}))
+                    .collect();
+            }
+        }
         let stored = PluginPickSection {
             key,
             option_ids,
-            packages: self.packages,
+            packages: self
+                .packages
+                .into_iter()
+                .map(|package| (package.name.clone(), package.manifest_sha256.clone()))
+                .collect(),
         };
         (section, stored)
     }
+}
+
+/// The digest that Entorhinal computes for these sections and returns with the
+/// answer. It leaves out the members that only say which packages a section is
+/// about, so any other digest would never match an approval.
+fn picks_digest(sections: &[Value]) -> Result<String, Refusal> {
+    let mut sections = sections.to_vec();
+    for section in sections.iter_mut().filter_map(Value::as_object_mut) {
+        for member in ["package", "version", "packages"] {
+            section.remove(member);
+        }
+    }
+    canonicalize(&json!({"sections":sections}))
+        .map(|bytes| sha256_hex(&bytes))
+        .map_err(|_| fleet_unavailable())
 }
 
 fn section_key(index: usize) -> String {
@@ -370,13 +413,22 @@ fn section_key(index: usize) -> String {
 /// plugins together, then one for the updates that end access, for each set of
 /// present holders. An update that keeps access asks only when it is alone,
 /// because nobody loses anything without that answer.
+///
+/// Where each section has to name exactly one package, every plugin gets a
+/// question of its own instead.
 pub(super) async fn offer(
     candidates: &[Candidate<'_>],
+    section_packages: SectionPackages,
     store: &PlexusStore,
     fleet: &impl Fleet,
     accepts: Accepts,
 ) -> Result<Option<Offer>, Refusal> {
-    let mut new = Asked::default();
+    let mut candidates: Vec<_> = candidates.iter().collect();
+    // Two sections can look the same when two plugins have the same title. A
+    // fixed order keeps the same plugins under the same keys, so that an older
+    // answer can't give one plugin the Fonsos of the other.
+    candidates.sort_by(|(a, ..), (b, ..)| a.name.cmp(&b.name));
+    let mut new = Asked::new();
     let mut ending = Vec::new();
     let mut keeping = None;
     // The pairs the store reports as granted and compares before and after
@@ -387,10 +439,10 @@ pub(super) async fn offer(
     } else {
         BTreeSet::new()
     };
-    for (package, connector, prior) in candidates {
+    for &(package, connector, prior) in &candidates {
         let title = title(package, connector);
         let Some(prior) = prior else {
-            new.add(title, package);
+            new.push((title, *package));
             continue;
         };
         let old = blocking_section(|| store.cached_manifest(&prior.key))
@@ -413,7 +465,7 @@ pub(super) async fn offer(
             keeping = Some((title, *package, holders));
         }
     }
-    if new.titles.is_empty() && ending.is_empty() && keeping.is_none() {
+    if new.is_empty() && ending.is_empty() && keeping.is_none() {
         return Ok(None);
     }
 
@@ -423,7 +475,7 @@ pub(super) async fn offer(
     }
     if agents.len() > MAX_CARD_OPTIONS {
         return Err(Refusal::new(
-            "card_picks_too_many_options",
+            TOO_MANY_OPTIONS,
             "the Fonso fleet exceeds the 500-option limit for an install card",
         ));
     }
@@ -433,40 +485,37 @@ pub(super) async fn offer(
     }
 
     let mut questions = Vec::new();
-    if !new.titles.is_empty() {
-        questions.push(Question {
-            label: new.label(|names| format!("Which Fonsos may use {names}?")),
-            note: None,
-            ticked: BTreeSet::new(),
-            packages: new.packages,
-        });
-    }
+    // Without the shared form, each plugin is a group of its own.
+    let shared = !matches!(section_packages, SectionPackages::One);
+    let together = if shared { new.len().max(1) } else { 1 };
+    questions.extend(new.chunks(together).map(|asked| {
+        Question::new(asked, BTreeSet::new(), |names| {
+            format!("Which Fonsos may use {names}?")
+        })
+    }));
     // Compare the holders that the card can show: a removed Fonso that still
     // has a grant must not split one question into two that look the same.
     let mut by_holders = Vec::<(BTreeSet<String>, Asked)>::new();
     for (title, package, holders) in ending {
         let holders = &holders & &fleet_ids;
-        let index = by_holders
-            .iter()
-            .position(|(same, _)| *same == holders)
-            .unwrap_or_else(|| {
-                by_holders.push((holders, Asked::default()));
-                by_holders.len() - 1
-            });
-        by_holders[index].1.add(title, package);
+        match by_holders
+            .iter_mut()
+            .find(|(same, _)| shared && *same == holders)
+        {
+            Some((_, asked)) => asked.push((title, package)),
+            None => by_holders.push((holders, vec![(title, package)])),
+        }
     }
-    questions.extend(by_holders.into_iter().map(|(holders, asked)| Question {
-        label: asked.label(|names| {
-            format!("Which Fonsos may use {names} after this update? Access ends for anyone not picked.")
-        }),
-        note: None,
+    questions.extend(by_holders.into_iter().map(|(holders, asked)| {
         // The person picks again, starting from the Fonsos that have access.
-        ticked: if accepts.picks_preselected {
+        let ticked = if accepts.picks_preselected {
             holders
         } else {
             BTreeSet::new()
-        },
-        packages: asked.packages,
+        };
+        Question::new(&asked, ticked, |names| {
+            format!("Which Fonsos may use {names} after this update? Access ends for anyone not picked.")
+        })
     }));
     if let Some((title, package, holders)) = keeping {
         // This update keeps every current grant, so offer only the Fonsos
@@ -488,26 +537,31 @@ pub(super) async fn offer(
             label,
             note,
             ticked: BTreeSet::new(),
-            packages: [(package.name.clone(), package.manifest_sha256.clone())].into(),
+            packages: vec![package],
         });
     }
 
     let options = pick_options(&agents);
+    let too_large = || Refusal::new(TOO_MANY_OPTIONS, "Update fewer plugins at once.");
     if questions.len() > MAX_CARD_SECTIONS || questions.len() * options.len() > MAX_CARD_OPTIONS {
-        return Err(Refusal::new(
-            "card_picks_too_many_options",
-            "Update fewer plugins at once.",
-        ));
+        return Err(too_large());
     }
+    let name_packages = !matches!(section_packages, SectionPackages::Unnamed);
     let (drawn, stored): (Vec<_>, Vec<_>) = questions
         .into_iter()
         .enumerate()
-        .map(|(index, question)| question.section(section_key(index), &options))
+        .map(|(index, question)| question.section(section_key(index), &options, name_packages))
         .unzip();
-    // The sections hold every member the person sees, so the picks digest
-    // covers all of them.
+    let digest = picks_digest(&drawn)?;
     let card_picks = json!({"sections":drawn});
-    let digest = sha256_hex(&canonicalize(&card_picks).map_err(|_| fleet_unavailable())?);
+    // Only very long names in several sections get here.
+    if canonicalize(&card_picks)
+        .map_err(|_| fleet_unavailable())?
+        .len()
+        > MAX_CARD_BYTES
+    {
+        return Err(too_large());
+    }
     blocking_section(|| {
         store.save_catalog_plugin_pick_offer(&PluginPickOffer {
             picks_digest: digest.clone(),
@@ -657,13 +711,6 @@ pub(super) fn approved(
 mod question_tests {
     use super::*;
 
-    fn asked(titles: &[&str]) -> Asked {
-        Asked {
-            titles: titles.iter().map(|title| (*title).into()).collect(),
-            ..Asked::default()
-        }
-    }
-
     #[test]
     fn a_question_names_three_plugins_and_counts_the_rest() {
         for (titles, expected) in [
@@ -674,7 +721,7 @@ mod question_tests {
             (&["A", "B", "C", "D", "E"], "Use A, B, C and 2 more?"),
         ] {
             assert_eq!(
-                asked(titles).label(|names| format!("Use {names}?")),
+                question_label(titles, |names| format!("Use {names}?")),
                 expected
             );
         }
@@ -685,12 +732,58 @@ mod question_tests {
         let long = ["A", "B", "C", "D"].map(|title| title.repeat(60));
         let long = long.each_ref().map(String::as_str);
         let warning = " after this update? Access ends for anyone not picked.";
-        let label = asked(&long).label(|names| format!("Which Fonsos may use {names}{warning}"));
+        let label = question_label(&long, |names| {
+            format!("Which Fonsos may use {names}{warning}")
+        });
         assert_eq!(
             label,
             format!("Which Fonsos may use {} and 3 more{warning}", long[0])
         );
         assert_eq!(pick_label(&label), label);
+    }
+
+    /// Entorhinal's own digest of its recorded picks, and the same picks with
+    /// the members it leaves out.
+    #[test]
+    fn the_digest_is_the_one_entorhinal_computes() {
+        let find = |body: &str, case: &str| {
+            let cases: Vec<Value> = serde_json::from_str(body).unwrap();
+            cases
+                .into_iter()
+                .find(|entry| entry["case"] == case)
+                .unwrap()
+        };
+        let review = find(
+            include_str!("../../tests/fixtures/plugin-access-v1/entorhinal/reviews.json"),
+            "review-changed",
+        );
+        let status = find(
+            include_str!(
+                "../../tests/fixtures/plugin-access-v1/entorhinal/install-target-reviews.json"
+            ),
+            "approved",
+        );
+        let status: Value = serde_json::from_str(status["reply_bytes"].as_str().unwrap()).unwrap();
+        let mut sections = review["error"]["detail"]["picks"]["sections"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            status["result"]["picks_digest"],
+            picks_digest(&sections).unwrap()
+        );
+        sections[0]["package"] = json!("@example/plugin-test");
+        sections[0]["version"] = json!("1.0.0");
+        sections[0]["packages"] = json!([]);
+        assert_eq!(
+            status["result"]["picks_digest"],
+            picks_digest(&sections).unwrap()
+        );
+        sections[0]["note"] = json!("Anything else counts.");
+        assert_ne!(
+            status["result"]["picks_digest"],
+            picks_digest(&sections).unwrap()
+        );
     }
 
     #[test]
