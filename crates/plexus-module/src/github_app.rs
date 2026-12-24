@@ -107,11 +107,24 @@ pub(crate) struct SignInNews {
     replaced: u64,
 }
 
-/// Wait until the sign-in that an open connection uses is replaced or gone.
-pub(crate) async fn replaced(news: &mut watch::Receiver<SignInNews>) {
-    let before = news.borrow().replaced;
-    if news.wait_for(|news| news.replaced != before).await.is_err() {
-        std::future::pending::<()>().await;
+/// Tells an open connection when the sign-in it uses is replaced or gone. Make
+/// it before reading the sign-in, so that no change in between is lost.
+pub(crate) struct SignInUse {
+    news: watch::Receiver<SignInNews>,
+    replaced_before: u64,
+}
+
+impl SignInUse {
+    pub(crate) async fn replaced(&mut self) {
+        let before = self.replaced_before;
+        let gone = self
+            .news
+            .wait_for(|news| news.replaced != before)
+            .await
+            .is_err();
+        if gone {
+            std::future::pending::<()>().await;
+        }
     }
 }
 
@@ -139,6 +152,15 @@ impl GithubApp {
 
     pub(crate) fn sign_in_news(&self, sign_in: SignIn) -> watch::Receiver<SignInNews> {
         self.news[sign_in as usize].subscribe()
+    }
+
+    pub(crate) fn sign_in_use(&self, sign_in: SignIn) -> SignInUse {
+        let news = self.sign_in_news(sign_in);
+        let replaced_before = news.borrow().replaced;
+        SignInUse {
+            news,
+            replaced_before,
+        }
     }
 
     /// Follow the vault's list of what this module may use.

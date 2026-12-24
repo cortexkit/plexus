@@ -1045,3 +1045,33 @@ fn the_poller_repair_map_is_read_from_its_accounting_field() {
     );
     assert!(credential_repair_from_poll_accounting(&json!({})).is_empty());
 }
+
+/// GitHub's keys end after a year. A computer that hears of the repositories
+/// through CortexKit's app has to stay healthy then, or it couldn't take the
+/// watching role again.
+#[test]
+fn a_github_key_that_ran_out_is_no_failure_while_the_app_goes_on() {
+    let repair = BTreeMap::from([(
+        "direct/conn-github".to_string(),
+        "credential_auth_required".to_string(),
+    )]);
+    let health = HealthState::new().with_credential_repair_source(move || repair.clone());
+    health.stamp_heartbeat();
+    assert_eq!(status_of(&health.report()), HealthStatus::Degraded);
+
+    *health.github_app.lock().unwrap() = crate::watching_health::AppHealth {
+        metrics: json!({"status": "connected"}),
+        key: plexus_core::storage::github_app::KeyShare {
+            connections: ["direct/conn-github".to_string()].into(),
+            waits: false,
+            only_by_key: Vec::new(),
+        },
+    };
+    let report = health.report();
+    assert_eq!(status_of(&report), HealthStatus::Ok);
+    let detail = detail_of(&report).unwrap();
+    assert!(
+        detail.starts_with("the GitHub key needs a new sign-in"),
+        "{detail}"
+    );
+}

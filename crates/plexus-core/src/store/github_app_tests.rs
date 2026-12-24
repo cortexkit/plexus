@@ -419,6 +419,7 @@ fn polling_what_the_app_brought_is_no_missed_event() {
     poll(&store);
     let headers = EventHeaders {
         repo: "org/repo".into(),
+        project: Some("polled".into()),
         ..Default::default()
     };
     let mut missed = Vec::new();
@@ -883,6 +884,43 @@ fn only_a_watch_that_somebody_polls_needs_a_key() {
     assert!(!store.github_watches_need_key(1).unwrap());
     share(body(false));
     assert!(store.github_watches_need_key(1).unwrap());
+}
+
+/// What a person misses while their key needs a new sign-in and the app goes on.
+#[test]
+fn a_refused_keys_share_is_what_the_app_does_not_bring() {
+    let store = watching();
+    poll(&store);
+    assert!(store.polls_github().unwrap());
+    assert_eq!(store.github_key_share().unwrap(), KeyShare::default());
+    store
+        .inner
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE connections SET credential_binding=?1",
+                [encode_reference_binding("apikey:github").unwrap()],
+            )?;
+            conn.execute(
+                "UPDATE trigger_subscriptions SET fixed_args='{\"owner\":\"org\",\"repo\":\"Only-Key\"}'
+                 WHERE action='list_issues'",
+                [],
+            )
+        })
+        .unwrap();
+    let share = store.github_key_share().unwrap();
+    assert_eq!(share.connections.len(), 4);
+    assert!(share.connections.contains("direct/conn-github"));
+    assert_eq!(share.only_by_key, ["org/only-key"]);
+    assert!(!share.waits);
+    assert!(store.active_subscription_schedule().unwrap().is_some());
+
+    sql(&store, "UPDATE connections SET status='auth_required'");
+    assert!(store.github_key_share().unwrap().waits);
+    assert!(!store.polls_github().unwrap());
+    // Their polls can't complete, and that is no stuck scheduler.
+    assert_eq!(store.active_subscription_schedule().unwrap(), None);
+    store.clear_github_app().unwrap();
+    assert!(store.active_subscription_schedule().unwrap().is_some());
 }
 
 /// The relay's recorded and documented events about the app's repositories.

@@ -5,8 +5,12 @@
 //! computer take the GitHub watching role, so one repository with a problem
 //! would end the watching of all the others.
 
-use plexus_core::storage::{github_app::AppSignIn, PlexusStore};
+use plexus_core::storage::{
+    github_app::{AppSignIn, KeyShare},
+    PlexusStore,
+};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 /// How many names a sentence lists before it only counts.
 const NAMED: usize = 5;
@@ -61,8 +65,46 @@ pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
 }
 
 /// What CortexKit's GitHub app contributes on this computer, read together with
-/// the metrics above. Null without a sign-in for its relay.
-pub(crate) fn read_app(store: &PlexusStore) -> Result<Value, cortexkit_store::StoreError> {
+/// the metrics above.
+#[derive(Clone, Default)]
+pub(crate) struct AppHealth {
+    /// `metrics.watchGithub.app`. Null without a sign-in for the app's relay.
+    pub(crate) metrics: Value,
+    pub(crate) key: KeyShare,
+}
+
+impl AppHealth {
+    /// GitHub refuses the person's key, or `repairs` names one of its
+    /// connections, and the app goes on without it.
+    pub(crate) fn refused_key_note(&self, repairs: &BTreeMap<String, String>) -> Option<String> {
+        let refused = self.key.waits
+            || self
+                .key
+                .connections
+                .iter()
+                .any(|connection| repairs.contains_key(connection));
+        if !refused || self.metrics["status"] != AppSignIn::Connected.as_str() {
+            return None;
+        }
+        let missing = names(&json!(self.key.only_by_key))
+            .map(|names| format!("nothing is heard from {names}, and "))
+            .unwrap_or_default();
+        Some(format!(
+            "the GitHub key needs a new sign-in under \"Sign-ins & keys\"; until then {missing}\
+             Fonsos can't read the log of a failed build; notices through CortexKit's GitHub app \
+             go on"
+        ))
+    }
+}
+
+pub(crate) fn read_app(store: &PlexusStore) -> Result<AppHealth, cortexkit_store::StoreError> {
+    Ok(AppHealth {
+        metrics: app_metrics(store)?,
+        key: store.github_key_share()?,
+    })
+}
+
+fn app_metrics(store: &PlexusStore) -> Result<Value, cortexkit_store::StoreError> {
     let state = store.github_app_list_state()?;
     let Some(status) = store
         .github_app_sign_in()
@@ -262,6 +304,36 @@ mod tests {
                 "a sentence about a bot",
             ]
         );
+    }
+
+    #[test]
+    fn a_key_that_ran_out_is_named_beside_the_app() {
+        let mut app = AppHealth {
+            metrics: json!({"status": "connected"}),
+            key: KeyShare {
+                connections: ["direct/conn-github".into()].into(),
+                waits: false,
+                only_by_key: vec!["org/other".into()],
+            },
+        };
+        let none = BTreeMap::new();
+        assert_eq!(app.refused_key_note(&none), None);
+        let refused = BTreeMap::from([(
+            "direct/conn-github".to_owned(),
+            "credential_auth_required".to_owned(),
+        )]);
+        let note = app.refused_key_note(&refused).unwrap();
+        assert_eq!(
+            note,
+            "the GitHub key needs a new sign-in under \"Sign-ins & keys\"; until then nothing is \
+             heard from org/other, and Fonsos can't read the log of a failed build; notices \
+             through CortexKit's GitHub app go on"
+        );
+        app.key.waits = true;
+        assert_eq!(app.refused_key_note(&none), Some(note));
+        // Without the app nothing goes on, so the key stays a failure.
+        app.metrics["status"] = json!("needs_sign_in");
+        assert_eq!(app.refused_key_note(&refused), None);
     }
 
     #[test]

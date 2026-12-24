@@ -700,6 +700,7 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
                 .github_app
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .metrics
                 .clone();
             if watcher.held() && summary.is_none() {
                 *summary = crate::watching_health::app_summary(&watch_github["app"]);

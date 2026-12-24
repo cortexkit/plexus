@@ -58,7 +58,7 @@ Good to know:
 - **How fast:** with a key, Service Connections asks GitHub every few minutes, and for new releases every half hour. The app brings each of them within seconds.
 - **One key** covers one person or one organization.
 - **Builds:** you hear about GitHub Actions. Such a key can't see other build services.
-- **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself.
+- **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself. Until then, notices still come through the app if you connected it.
 - **Several computers:** one of them watches GitHub for all of them, also for projects whose folder is only on another one.
 - **To stop polling with the key,** remove it. If you removed only one of the GitHub connections and want it back, remove the key and add it again.
 

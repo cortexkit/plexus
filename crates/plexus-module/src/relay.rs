@@ -1,6 +1,6 @@
 //! GitHub's hosted webhook stream. Polling remains the reconciliation mechanism.
 use crate::{
-    github_app::{self, GithubApp, SignIn, SignInNews},
+    github_app::{GithubApp, SignIn, SignInUse},
     role_lease::RoleLease,
     ModuleState,
 };
@@ -950,8 +950,17 @@ async fn consume<S: AsyncRead + AsyncWrite + Unpin>(
     status: &Status,
     watcher: &RoleLease,
 ) -> Failure {
-    let news = status.app().sign_in_news(SignIn::PublicApp);
-    consume_source(Source::Github, socket, store, status, watcher, false, news).await
+    let sign_in = status.app().sign_in_use(SignIn::PublicApp);
+    consume_source(
+        Source::Github,
+        socket,
+        store,
+        status,
+        watcher,
+        false,
+        sign_in,
+    )
+    .await
 }
 
 async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
@@ -961,7 +970,7 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
     status: &Status,
     watcher: &RoleLease,
     fleet: bool,
-    mut sign_in: tokio::sync::watch::Receiver<SignInNews>,
+    mut sign_in: SignInUse,
 ) -> Failure {
     let mut stream = None;
     let mut next = 0;
@@ -974,7 +983,7 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
             _ = tokio::time::sleep_until(received_at + RECEIVE_DEADLINE) => return Failure::Reconnecting,
             _ = async { let _ = claim.wait_for(|held| !*held).await; } => return Failure::NotHome,
             // The next connection reads the sign-in again, or finds that it is gone.
-            _ = github_app::replaced(&mut sign_in) => return Failure::Reconnecting,
+            _ = sign_in.replaced() => return Failure::Reconnecting,
             _ = ping.tick() => { if !matches!(tokio::time::timeout_at(received_at + RECEIVE_DEADLINE, socket.send(Message::Ping(Vec::new().into()))).await, Ok(Ok(()))) { return Failure::Reconnecting; } continue; }
             message = socket.next() => message,
         };
@@ -1333,11 +1342,8 @@ async fn run_connections(
             // that stood by.
             status.app().read_list();
         }
-        // What comes after this line isn't in the credential read below.
-        let news = {
-            sign_in.borrow_and_update();
-            sign_in.clone()
-        };
+        sign_in.borrow_and_update();
+        let sign_in_use = status.app().sign_in_use(source.sign_in());
         let provider = credentials.clone();
         let credential =
             tokio::task::spawn_blocking(move || provider.get_by_id(source.credential())).await;
@@ -1407,7 +1413,16 @@ async fn run_connections(
                     .await
                     .map_err(|_| Failure::Reconnecting)??;
             Ok::<_, Failure>(
-                consume_source(source, socket, store.clone(), status, &watcher, fleet, news).await,
+                consume_source(
+                    source,
+                    socket,
+                    store.clone(),
+                    status,
+                    &watcher,
+                    fleet,
+                    sign_in_use,
+                )
+                .await,
             )
         }
         .await

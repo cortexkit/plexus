@@ -67,6 +67,17 @@ pub struct AppListState {
     pub error: Option<(String, i64)>,
 }
 
+/// What depends on the person's GitHub key beside the app.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeyShare {
+    /// Every connection that uses the key, as `owner/connection`.
+    pub connections: BTreeSet<String>,
+    /// One of them waits until the person signs in again.
+    pub waits: bool,
+    /// Repositories that the key watches and the app doesn't.
+    pub only_by_key: Vec<String>,
+}
+
 /// What `connections.overview` says about the app.
 #[derive(Debug, serde::Serialize)]
 pub(super) struct AppOverview {
@@ -80,6 +91,14 @@ struct AppCounts {
     repositories: i64,
     watched: i64,
 }
+
+/// A watch `s` that nobody can poll until the person renews the key, while the
+/// app goes on. The scheduler waits for it on purpose, so it isn't stuck.
+pub(super) const WAITS_BESIDE_THE_APP: &str = "(EXISTS (SELECT 1 FROM github_app_state
+        WHERE read_at_ms IS NOT NULL)
+    AND EXISTS (SELECT 1 FROM connections c WHERE c.principal=s.principal
+        AND c.connection_id=s.connection_id AND c.status='auth_required'
+        AND c.app_key IN ('github','github_actions')))";
 
 /// SQL for a repository, named by the column `$name`, that has an active
 /// watch of its own on a connection that works.
@@ -475,13 +494,48 @@ impl PlexusStore {
         self.inner.with_read(list_state)
     }
 
-    /// Whether anything at GitHub is polled with a key.
+    /// What the person loses while GitHub refuses their key and the app goes on.
+    pub fn github_key_share(&self) -> Result<KeyShare, StoreError> {
+        let binding = encode_reference_binding(github_key_auto::CREDENTIAL_ID)
+            .map_err(|error| StoreError::Backend(error.to_string()))?;
+        self.inner.with_read(|conn| {
+            let mut share = KeyShare::default();
+            let mut connections = conn.prepare(
+                "SELECT principal || '/' || connection_id, status='auth_required' FROM connections
+                 WHERE credential_binding=?1 AND app_key IN ('github','github_actions')
+                   AND status NOT IN ('revoked','disabled')",
+            )?;
+            let rows = connections.query_map([&binding], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            for row in rows {
+                let (connection, waits): (String, bool) = row?;
+                share.connections.insert(connection);
+                share.waits |= waits;
+            }
+            share.only_by_key = conn
+                .prepare(
+                    "SELECT DISTINCT lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo')) AS name
+                     FROM trigger_subscriptions s JOIN connections c
+                       ON c.principal=s.principal AND c.connection_id=s.connection_id
+                     WHERE s.status='active' AND json_valid(s.fixed_args) AND c.credential_binding=?1
+                       AND c.app_key IN ('github','github_actions') AND name IS NOT NULL
+                       AND NOT EXISTS (SELECT 1 FROM github_app_watches w
+                           WHERE lower(w.repository)=lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo')))
+                     ORDER BY 1",
+                )?
+                .query_map([&binding], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(share)
+        })
+    }
+
+    /// Whether anything at GitHub is polled with a key that works.
     pub fn polls_github(&self) -> Result<bool, StoreError> {
         self.inner.with_read(|conn| {
             conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions s JOIN connections c
                     ON c.principal=s.principal AND c.connection_id=s.connection_id
-                    WHERE s.status='active' AND c.app_key IN ('github','github_actions'))",
+                    WHERE s.status='active' AND c.status IN ('active','degraded')
+                      AND c.app_key IN ('github','github_actions'))",
                 [],
                 |row| row.get(0),
             )

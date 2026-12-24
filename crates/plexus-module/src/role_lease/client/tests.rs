@@ -1558,6 +1558,40 @@ async fn a_computer_with_only_the_app_waits_while_another_one_needs_its_key() {
     assert_eq!(refusal(&mut app, &app_store).await, no_keys);
 }
 
+/// GitHub's keys end after a year. Nobody can poll with a refused key, but the
+/// app's notices go on, although the key's watches are still there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_app_goes_on_when_the_key_needs_a_new_sign_in() {
+    let store = Arc::new(crate::test_support::open_memory_store("lease-key-refused"));
+    let watch = json!({"kind": "subscription", "subscription_id": "one", "status": "active",
+        "principal": "direct", "connection_id": "conn-github", "action": "list_issues",
+        "cadence_s": 300, "cursor_kind": "ordered_timestamp", "cursor_state": {},
+        "schema_hash": "hash", "created_at_ms": 1, "outside": false,
+        "fixed_args": {"owner": "org", "repo": "repo"}});
+    store
+        .observe_fleet_watch("s.one", 1, &watch.to_string())
+        .unwrap();
+    let credentials = Arc::new(StubCredentialSource::default());
+    let key = OPERATOR_GITHUB.as_bytes();
+    let relay = RELAY_GITHUB.as_bytes();
+    let mut computer = eligibility(&credentials, &store);
+    let no_keys = Some(("github_keys_unavailable", false));
+
+    credentials.set_error(key, CredentialError::AuthRequired);
+    assert_eq!(refusal(&mut computer, &store).await, no_keys);
+    credentials.set_success(relay, b"relay".to_vec(), None, 1);
+    assert_eq!(refusal(&mut computer, &store).await, None);
+
+    // Neither a missing key nor a vault that gives no answer is a refused one.
+    let missing = CredentialError::Permanent(PermanentCredentialError::NotFound);
+    credentials.set_error(key, missing);
+    assert_eq!(refusal(&mut computer, &store).await, no_keys);
+    let locked = CredentialError::Transient(TransientCredentialError::VaultLocked);
+    credentials.set_error(key, locked);
+    credentials.set_success(b"relay:github-apps", b"relay".to_vec(), None, 1);
+    assert!(refusal(&mut computer, &store).await.is_some());
+}
+
 /// The vault can sync a sign-in to a computer that is already running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_sign_in_that_arrives_later_is_noticed_without_waiting() {

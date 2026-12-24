@@ -77,6 +77,10 @@ of CortexKit's GitHub app (`relay:github`), and then needs no connections or pol
 grants. It asks only while no active watch, in the shared list or its own, needs a
 key, because it couldn't go on with that watch. A watch made for a key that this
 computer saw leave the vault doesn't count: it ends when somebody holds the role.
+When the key is there but needs a new sign-in, no computer can poll with it, so the
+app is enough even though the key's watches are still active. The known limit is two
+computers with different keys under `apikey:github`: the one with the refused key
+can then take the role from the other one.
 
 [Provisioning](../rollout/github-watch-provisioning.md) sets the connections up on another
 computer. A computer that doesn't qualify never opens the lease route; health
