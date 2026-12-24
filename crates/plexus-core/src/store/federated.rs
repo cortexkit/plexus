@@ -1,6 +1,5 @@
 use super::*;
 use crate::federated_journal::{self, Deletion};
-use crate::governance::Denial;
 
 #[path = "federated_cards.rs"]
 pub(crate) mod cards;
@@ -240,9 +239,7 @@ impl PlexusStore {
                     check.include_card_allows,
                 )?;
                 if live.first_deny().is_some() {
-                    return Ok(Err(Denial::Policy(
-                        crate::governance::PolicyDenial::TargetDenied,
-                    )));
+                    return Ok(Err(live));
                 }
                 if !live.covers_call() {
                     return Ok(Ok((row, None)));
@@ -432,7 +429,8 @@ pub(crate) struct FederatedStandingRow {
     pub effect: crate::federated::matcher::Effect,
 }
 
-type FederatedInvokeReservation = Result<(Option<FederatedStandingRow>, Option<String>), Denial>;
+type FederatedInvokeReservation =
+    Result<(Option<FederatedStandingRow>, Option<String>), super::target_rules::TargetRuleMatches>;
 
 pub(crate) fn matching_row_on_conn(
     conn: &rusqlite::Connection,

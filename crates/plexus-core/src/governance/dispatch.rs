@@ -208,6 +208,7 @@ where
                             reservation,
                             denial.reason_code(),
                             &handle.fingerprint(),
+                            None,
                         );
                         // A transient vault failure is worth retrying: this
                         // runs before the claim, so the approval behind the
@@ -268,11 +269,7 @@ where
         code: &str,
         message: &str,
     ) -> DispatchOutcome {
-        let mut outcome = self.deny_before_transmit(reservation, code.to_string());
-        if let TransportOutcome::NotSent { message: text, .. } = &mut outcome.outcome {
-            *text = message.to_string();
-        }
-        outcome
+        self.deny_before_transmit_with_message(reservation, code.into(), message, None)
     }
 
     fn check_dispatch_plugin_recovery(
@@ -518,11 +515,12 @@ where
         expired: bool,
     ) -> DispatchOutcome {
         match loss {
-            crate::storage::AuthorityLoss::TargetDenied => {
-                return self.refuse_before_transmit(
+            crate::storage::AuthorityLoss::TargetDenied(rule_id) => {
+                return self.deny_before_transmit_with_message(
                     reservation,
-                    TARGET_DENIED_CODE,
-                    "a standing rule forbids this target",
+                    TARGET_DENIED_CODE.into(),
+                    TARGET_DENIED_MESSAGE,
+                    Some(rule_id),
                 );
             }
             crate::storage::AuthorityLoss::FederatedDenied => {
@@ -591,14 +589,34 @@ where
         reservation: &Reservation,
         code: String,
     ) -> DispatchOutcome {
+        self.deny_before_transmit_with_message(
+            reservation,
+            code,
+            "authority changed before transmission",
+            None,
+        )
+    }
+
+    fn deny_before_transmit_with_message(
+        &self,
+        reservation: &Reservation,
+        code: String,
+        message: &str,
+        rule_id: Option<String>,
+    ) -> DispatchOutcome {
         self.abandon_unsent_reservation(reservation);
-        self.audit_dispatch_denial(reservation, &code);
+        self.audit_dispatch_denial_with_fingerprint(
+            reservation,
+            &code,
+            &reservation.credential_fingerprint,
+            rule_id,
+        );
         self.maybe_report_decision_outcome(
             reservation,
             DispatchOutcome::not_sent(
                 reservation,
                 code.clone(),
-                "authority changed before transmission".into(),
+                message.into(),
                 Retryability::Terminal,
             ),
             OutcomeTerminal::Refused { reason: code },
@@ -1080,6 +1098,7 @@ where
             reservation,
             reason,
             &reservation.credential_fingerprint,
+            None,
         );
     }
 
@@ -1088,8 +1107,9 @@ where
         reservation: &Reservation,
         reason: &str,
         credential_fingerprint: &str,
+        rule_id: Option<String>,
     ) {
-        if let Err(error) = self.append_reservation_audit(
+        if let Err(error) = self.append_reservation_audit_with_rules(
             reservation,
             &AuditRecord {
                 risk: Some(risk_str(reservation.risk).to_string()),
@@ -1099,6 +1119,10 @@ where
                 credential_fingerprint: Some(credential_fingerprint.to_string()),
                 attempt_no: Some(1),
                 ..AuditRecord::for_reservation(reservation, "deny", reason, "dispatch")
+            },
+            RuleAudit {
+                rule_id: rule_id.as_deref(),
+                held_request_id: None,
             },
             None,
         ) {

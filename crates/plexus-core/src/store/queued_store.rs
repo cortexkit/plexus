@@ -11,6 +11,7 @@ pub(super) struct SqliteStore {
     sqlite: cortexkit_store::SqliteStore,
     writers: WriterQueue,
     pub(super) overview_changes: tokio::sync::watch::Sender<super::OverviewChanges>,
+    target_rules_changed: Arc<AtomicBool>,
     fleet_work_queued: Arc<AtomicBool>,
     pub(super) fleet_work: tokio::sync::Notify,
     pub(super) local_only_watches: AtomicUsize,
@@ -22,6 +23,7 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
         sqlite: cortexkit_store::open_sqlite(descriptor)?,
         writers: WriterQueue::default(),
         overview_changes: tokio::sync::watch::Sender::new(super::OverviewChanges::default()),
+        target_rules_changed: Default::default(),
         fleet_work_queued: Default::default(),
         fleet_work: Default::default(),
         local_only_watches: Default::default(),
@@ -60,19 +62,27 @@ impl SqliteStore {
         if self.fleet_work_queued.swap(false, Ordering::Relaxed) && result.is_ok() {
             self.fleet_work.notify_one();
         }
+        if self.target_rules_changed.swap(false, Ordering::Relaxed) && result.is_ok() {
+            self.mark_overview_structure();
+        }
         result.map(after)
     }
 
-    /// Connection-local triggers observe every enqueue, including writes made
-    /// by persistent SQLite triggers. Signal only after the writer commits.
+    /// Connection-local triggers observe changes even inside a larger write,
+    /// such as when a card answer adds standing rules. Signal only after commit.
     pub(super) fn watch_committed_changes(&self) -> Result<(), StoreError> {
         let queued = self.fleet_work_queued.clone();
+        let target_rules = self.target_rules_changed.clone();
         // The function and TEMP triggers belong only to the writer connection.
         // Registering them doesn't need a fence on the persistent database.
         self.sqlite.with_conn(|conn| {
             conn.create_scalar_function(
                 "plexus_note_fleet_work", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8,
                 move |_| { queued.store(true, Ordering::Relaxed); Ok(0) },
+            )?;
+            conn.create_scalar_function(
+                "plexus_note_target_rules", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+                move |_| { target_rules.store(true, Ordering::Relaxed); Ok(0) },
             )?;
             conn.execute_batch(
                 "CREATE TEMP TRIGGER plexus_watch_edit_queued AFTER INSERT ON main.fleet_watch_edits
@@ -83,7 +93,16 @@ impl SqliteStore {
                     WHEN OLD.hub_phase=0 AND NEW.hub_phase<>0
                       AND EXISTS (SELECT 1 FROM fleet_watch_cursors)
                       AND NOT EXISTS (SELECT 1 FROM event_outbox WHERE hub_phase=0)
-                    BEGIN SELECT plexus_note_fleet_work(); END;",
+                     BEGIN SELECT plexus_note_fleet_work(); END;
+                 CREATE TEMP TRIGGER plexus_watch_rule_added AFTER INSERT ON main.target_rules
+                     WHEN NEW.owner='direct' AND NEW.revoked_at_ms IS NULL
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_rule_revoked AFTER UPDATE OF revoked_at_ms ON main.target_rules
+                     WHEN NEW.owner='direct' AND (OLD.revoked_at_ms IS NULL) <> (NEW.revoked_at_ms IS NULL)
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_rule_deleted AFTER DELETE ON main.target_rules
+                     WHEN OLD.owner='direct' AND OLD.revoked_at_ms IS NULL
+                     BEGIN SELECT plexus_note_target_rules(); END;",
             )?;
             Ok(())
         })?;

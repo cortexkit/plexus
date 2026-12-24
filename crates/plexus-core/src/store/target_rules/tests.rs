@@ -362,7 +362,7 @@ fn winner(id: &str, effect: RuleEffect) -> Option<RuleMatch> {
 }
 
 #[test]
-fn precedence_compares_scope_then_action_then_holder_and_deny_only_breaks_ties() {
+fn denies_win_before_comparing_scope_action_and_holder() {
     let (_scratch, store) = open();
     store.sql_for_test(|conn| conn.execute_batch(
         "INSERT INTO target_rules VALUES
@@ -381,7 +381,8 @@ fn precedence_compares_scope_then_action_then_holder_and_deny_only_breaks_ties()
     };
     assert_eq!(
         match_bob(),
-        TargetRuleMatches::Targets(vec![winner("plxr_2", RuleEffect::Allow)])
+        // A named-action allow must not override a prohibition for all actions.
+        TargetRuleMatches::Targets(vec![winner("plxr_1", RuleEffect::Deny)])
     );
     store.sql_for_test(|conn| conn.execute_batch(
         "INSERT INTO target_rules VALUES
@@ -418,6 +419,104 @@ fn precedence_compares_scope_then_action_then_holder_and_deny_only_breaks_ties()
             .unwrap(),
         TargetRuleMatches::Action(winner("plxr_4", RuleEffect::Allow))
     );
+    for deny in ["plxr_8", "plxr_1", "plxr_3"] {
+        assert_eq!(
+            store.revoke_target_rule(OWNER, deny).unwrap(),
+            RevokeRuleOutcome::Applied
+        );
+    }
+    assert_eq!(
+        match_bob(),
+        TargetRuleMatches::Targets(vec![winner("plxr_0", RuleEffect::Allow)])
+    );
+}
+
+#[test]
+fn deny_wins_on_overlap_but_only_complete_coverage_stops_an_allow() {
+    let (_scratch, store) = open();
+    let exact = email_rule(
+        agent("alf"),
+        ACTION,
+        TargetScope::Exact,
+        BOB,
+        RuleEffect::Allow,
+    );
+    let domain = email_rule(
+        agent("alf"),
+        ACTION,
+        TargetScope::Domain,
+        "aab.com",
+        RuleEffect::Allow,
+    );
+    let whole = NewTargetRule {
+        target: RuleTarget::Action,
+        ..exact.clone()
+    };
+    let wildcard = NewTargetRule {
+        action: "*".into(),
+        ..exact.clone()
+    };
+    let any = NewTargetRule {
+        holder: RuleHolder::AnyLocal,
+        ..exact.clone()
+    };
+    for (narrow, wide) in [
+        (&exact, &domain),
+        (&domain, &whole),
+        (&exact, &wildcard),
+        (&exact, &any),
+    ] {
+        for (allow, deny, completely) in [(narrow, wide, true), (wide, narrow, false)] {
+            let deny = NewTargetRule {
+                effect: RuleEffect::Deny,
+                ..deny.clone()
+            };
+            let allow_id = apply(&store, OWNER, allow);
+            let deny_id = apply(&store, OWNER, &deny);
+            let after_deny = store
+                .match_target_rules(OWNER, CONNECTION, ACTION, &agent("alf"), &[bob()])
+                .unwrap();
+            assert_eq!(
+                after_deny,
+                TargetRuleMatches::Targets(vec![winner(&deny_id, RuleEffect::Deny)]),
+                "{allow:?} against {deny:?}"
+            );
+            assert_eq!(
+                store
+                    .covering_target_deny(OWNER, CONNECTION, allow)
+                    .unwrap()
+                    .map(|row| row.rule_id),
+                completely.then_some(deny_id.clone()),
+                "{allow:?} against {deny:?}",
+            );
+            if wide.holder == RuleHolder::AnyLocal && !completely {
+                assert_eq!(
+                    store
+                        .match_target_rules(OWNER, CONNECTION, ACTION, &agent("other"), &[bob()])
+                        .unwrap(),
+                    TargetRuleMatches::Targets(vec![winner(&allow_id, RuleEffect::Allow)])
+                );
+            }
+            assert_eq!(
+                store.revoke_target_rule(OWNER, &deny_id).unwrap(),
+                RevokeRuleOutcome::Applied
+            );
+            assert_eq!(
+                store
+                    .match_target_rules(OWNER, CONNECTION, ACTION, &agent("alf"), &[bob()])
+                    .unwrap(),
+                TargetRuleMatches::Targets(vec![winner(&allow_id, RuleEffect::Allow)])
+            );
+            assert!(store
+                .covering_target_deny(OWNER, CONNECTION, allow)
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                store.revoke_target_rule(OWNER, &allow_id).unwrap(),
+                RevokeRuleOutcome::Applied
+            );
+        }
+    }
 }
 
 #[test]
@@ -481,15 +580,17 @@ fn holders_match_only_their_own_calls_and_paired_identity_uses_all_six_fields() 
             .match_target_rules(OWNER, CONNECTION, ACTION, holder, &[bob()])
             .unwrap()
     };
-    for (holder, id) in [
-        (agent("alf"), "plxr_1"),
-        (RuleHolder::Module, "plxr_2"),
-        (agent("bob"), "plxr_3"),
-        (paired(), "plxr_5"),
+    // The local action deny wins even over an exact allow, but cannot apply
+    // to the module or paired caller.
+    for (holder, id, effect) in [
+        (agent("alf"), "plxr_4", RuleEffect::Deny),
+        (RuleHolder::Module, "plxr_2", RuleEffect::Allow),
+        (agent("bob"), "plxr_4", RuleEffect::Deny),
+        (paired(), "plxr_5", RuleEffect::Allow),
     ] {
         assert_eq!(
             find(&holder),
-            TargetRuleMatches::Targets(vec![winner(id, RuleEffect::Allow)])
+            TargetRuleMatches::Targets(vec![winner(id, effect)])
         );
     }
     for field in 0..6 {

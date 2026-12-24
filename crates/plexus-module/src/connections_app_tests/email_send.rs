@@ -1090,7 +1090,7 @@ fn legacy_request_approval_cannot_send_without_the_complete_card() {
 }
 
 #[test]
-fn standing_email_rules_cover_each_recipient_and_block_wins_a_specificity_tie() {
+fn standing_email_rules_cover_each_recipient_and_a_domain_block_beats_an_exact_allow() {
     for recipients in [
         Recipients::Exact(TO.into()),
         Recipients::Domain("example.com".into()),
@@ -1121,12 +1121,16 @@ fn standing_email_rules_cover_each_recipient_and_block_wins_a_specificity_tie() 
             RuleEffect::Allow,
         );
         f.add(
-            &Recipients::Exact("outsider@elsewhere.com".into()),
+            // A saved exception cannot bypass a prohibition for that domain.
+            &Recipients::Domain("elsewhere.com".into()),
             RuleEffect::Deny,
         );
+        let denied = f.authorize(mixed).unwrap_err();
+        assert_eq!(denied.reason_code(), "target_denied");
+        let reply = crate::replies::denial_response(&denied);
         assert_eq!(
-            f.authorize(mixed).unwrap_err().reason_code(),
-            "target_denied"
+            reply["error"]["message"],
+            "The person has forbidden this call. Do not try another way or ask again."
         );
         assert_eq!(f.cards.filed.lock().unwrap().len(), cards);
         // A replaced sign-in no longer matches even an explicit anyone allow.
@@ -1136,6 +1140,35 @@ fn standing_email_rules_cover_each_recipient_and_block_wins_a_specificity_tie() 
             Err(Denial::ActionRequestCreated { .. })
         ));
     }
+}
+
+#[test]
+fn a_more_specific_account_block_is_audited_instead_of_a_generic_deny() {
+    let f = Fixture::new(true, "pending");
+    f.add(&Recipients::Exact(TO.into()), RuleEffect::Allow);
+    let block = f.add(&Recipients::Exact(TO.into()), RuleEffect::Deny);
+    generic_rule(
+        &f,
+        RuleHolder::AnyLocal,
+        "*",
+        RuleTarget::Action,
+        RuleEffect::Deny,
+    );
+
+    assert_eq!(
+        f.authorize(json!({"to":[TO]})).unwrap_err().reason_code(),
+        "target_denied"
+    );
+    let conn = rusqlite::Connection::open(f.scratch.path()).unwrap();
+    let audited: String = conn
+        .query_row(
+            "SELECT rule_id FROM audit_journal WHERE reason_code='target_denied'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(audited, block.rule_id);
+    assert!(f.cards.filed.lock().unwrap().is_empty());
 }
 
 #[test]

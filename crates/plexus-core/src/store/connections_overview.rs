@@ -27,6 +27,8 @@ pub struct ConnectionsOverview {
     pub month_starts_again_ms: i64,
     #[serde(skip)]
     pub server_tools_fingerprint: Option<String>,
+    #[serde(skip)]
+    pub stopped_rules_fingerprint: Option<String>,
     /// The adapter servers that a local connection already uses, read in the
     /// same transaction as the rows.
     #[serde(skip)]
@@ -175,6 +177,7 @@ impl PlexusStore {
                     search,
                     month_starts_again_ms,
                     server_tools_fingerprint: server_tools_fingerprint(conn)?,
+                    stopped_rules_fingerprint: stopped_rules_fingerprint(conn)?,
                     added_local_servers: added_local_servers(conn)?,
                 },
                 counts,
@@ -246,6 +249,15 @@ fn added_local_servers(conn: &Connection) -> rusqlite::Result<std::collections::
         .query_map([super::catalog_plugins::OWNER], |row| row.get(0))?
         .collect();
     servers
+}
+
+fn stopped_rules_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    use super::target_rules::{live_rules_on_conn, stopped_rule_ids};
+    let rules = live_rules_on_conn(conn, "direct", None, None)?;
+    let stopped = stopped_rule_ids(rules.iter());
+    (!stopped.is_empty())
+        .then(|| super::jcs_sqlite_hash(&serde_json::json!(stopped)))
+        .transpose()
 }
 
 fn server_tools_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {

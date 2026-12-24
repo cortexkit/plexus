@@ -275,6 +275,7 @@ impl crate::storage::PlexusStore {
         input: &super::FederatedReservationInput<'_>,
         expected: &Record,
         answer: super::commit::Answer,
+        denied_by: &mut Option<crate::storage::target_rules::TargetRuleMatches>,
     ) -> Result<
         Result<(Option<super::FederatedStandingRow>, String), crate::governance::Denial>,
         cortexkit_store::StoreError,
@@ -328,7 +329,7 @@ impl crate::storage::PlexusStore {
                 let Some(offer) = record.rule_offer.as_ref() else { return Ok(Err(unavailable())); };
                 if let Err(denial) = super::commit::validate_invoke_grant_on_conn(tx, &record, &super::commit::InvokeGrant {
                     offer, args: input.args, snapshot: input.snapshot,
-                }, input.now)? {
+                }, input.now, denied_by)? {
                     super::commit::retire_refused_grant(tx, &record, &denial)?;
                     return Ok(Err(denial));
                 }

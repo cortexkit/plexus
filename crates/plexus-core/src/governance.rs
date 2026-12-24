@@ -197,6 +197,8 @@ pub struct AuthorizationRequest {
 /// Authority claimed by an interactive call an agent or operator made.
 pub const AUTHORITY_INVOKE: &str = "invoke";
 const TARGET_DENIED_CODE: &str = "target_denied";
+pub const TARGET_DENIED_MESSAGE: &str =
+    "The person has forbidden this call. Do not try another way or ask again.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestStatus {
@@ -2316,7 +2318,7 @@ where
     /// Inspect grant and policy authority for a proposed flow, without authorizing
     /// or reserving a call. The proposed scope is never persisted as a daemon stamp.
     /// This is only a grant- and policy-level projection: it does not check
-    /// arguments, recipients, resource filters, credentials or severity. An
+    /// arguments, standing rules, resource filters, credentials or severity. An
     /// `allow` here is not permission to dispatch; execution runs every gate.
     pub fn would_ask(
         &self,
