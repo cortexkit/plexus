@@ -285,16 +285,23 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     rig.pass(false, 0).await;
     assert_eq!(rig.fact(0), "Manage Projects & Teams");
     pin("card-hidden-tool-one-left.json", filed(&rig.approvals));
+    // PLEX has what it asked for, and only ALF still waits.
+    let told = rig.published();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["agent_id"], PLEX);
+    assert_eq!(told[0]["permissions"], json!(["Triage Issues"]));
+    assert_eq!(told[0]["cause"], "access_added");
+    pin("event-hidden-tool-added.json", sentry_event(&told[0]));
     rig.sign_in_with(&["update_issue", "create_alert_rule"]);
     rig.pass(false, 0).await;
     assert_eq!(rig.approvals.states(), ["withdrawn"]);
     assert_eq!(rig.approvals.cards()[0]["withdrawn_reason"], "access_added");
     let told = rig.published();
-    assert_eq!(told.len(), 2, "{told:?}");
-    assert_eq!(told[0]["permissions"], json!(["Manage Projects & Teams"]));
-    assert_eq!(told[1]["permissions"], json!(["Triage Issues"]));
-    assert_eq!(told[1]["cause"], "access_added");
-    pin("event-hidden-tool-added.json", sentry_event(&told[1]));
+    assert_eq!(told.last().unwrap()["agent_id"], ALF, "{told:?}");
+    assert_eq!(
+        told.last().unwrap()["permissions"],
+        json!(["Manage Projects & Teams"])
+    );
 
     // An ordinary tool now, which asks before it changes data like any other.
     let catalog = rig.catalog(PLEX).await;

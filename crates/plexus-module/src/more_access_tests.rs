@@ -833,11 +833,21 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     assert_eq!(rig.approvals.states(), ["pending"], "the same card");
     assert_eq!(rig.published(), [] as [Value; 0]);
 
-    // ALF meets the same refusal, so both are told in the end.
+    // ALF meets the same refusal and one more, so PLEX is through first.
     rig.needs("search", &["zones:read", "dns:read"]);
     assert_eq!(rig.refused(ALF, SEARCH).await, "filed");
     rig.pass(false, 0).await;
     pin("card-extended.json", filed(&rig.approvals));
+    rig.sign_in(&["account:read", "user:read", "workers:write", "zones:read"]);
+    rig.pass(false, 0).await;
+    let first = rig.published();
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0]["agent_id"], PLEX);
+    assert_eq!(first[0]["permissions"], json!(["zones:read"]));
+    assert_eq!(first[0]["cause"], "access_added");
+    assert_eq!(first[0]["state"], "granted");
+    pin("event-access-added.json", event(&first[0]));
+    assert_eq!(rig.approvals.states(), ["pending"], "ALF still waits");
 
     rig.sign_in(&[
         "account:read",
@@ -850,18 +860,10 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     assert_eq!(rig.approvals.states(), ["withdrawn"]);
     pin("card-closed-access-added.json", closed(&rig.approvals));
     let told = rig.published();
-    assert_eq!(told.len(), 2, "{told:?}");
-    for (body, (agent, permissions)) in told.iter().zip([
-        (ALF, json!(["dns:read", "zones:read"])),
-        (PLEX, json!(["zones:read"])),
-    ]) {
-        assert_eq!(body["agent_id"], agent);
-        assert_eq!(body["cause"], "access_added");
-        assert_eq!(body["permissions"], permissions);
-        assert_eq!(body["state"], "granted");
-    }
-    assert_eq!(told[0]["request_id"], told[1]["request_id"]);
-    pin("event-access-added.json", event(&told[1]));
+    let told = told.last().unwrap();
+    assert_eq!(told["agent_id"], ALF);
+    assert_eq!(told["permissions"], json!(["dns:read", "zones:read"]));
+    assert_ne!(told["request_id"], first[0]["request_id"]);
     assert_eq!(rig.overview_row().get("needs_access"), None);
     let done = rig.call(PLEX, EXECUTE).await;
     assert_eq!(done["isError"], false, "{done}");
@@ -991,13 +993,18 @@ async fn two_fonsos_and_two_permissions_share_one_card() {
         .unwrap()
         .starts_with("PLEX wants to use “Execute”, and ALF wants to use “Search” in Cloudflare. "));
     assert_eq!(rig.approvals.calls(CONSENT_REQUEST).len(), 1);
-    // Only one of the two was ticked: the card stays and names the other.
+    // Only one of the two was ticked: the card stays and names the other
+    // permission and the Fonso who waits for it.
     rig.sign_in(&["account:read", "user:read", "workers:write"]);
     rig.pass(false, 0).await;
     let filing = filed(&rig.approvals);
     assert_eq!(filing["params"]["facts"][0]["value"], "dns:read");
+    let prompt = filing["params"]["prompt"].as_str().unwrap();
+    assert!(prompt.contains("yet. ALF wants to use “Search” in Cloudflare. "));
     assert_eq!(rig.approvals.states(), ["pending"]);
-    assert_eq!(rig.published(), [] as [Value; 0]);
+    let told = rig.published();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0]["agent_id"], PLEX);
 }
 
 /// The vault's recorded listings, each for a request that is open.

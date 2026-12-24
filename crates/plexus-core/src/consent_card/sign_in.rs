@@ -349,6 +349,7 @@ mod tests {
                     grant_instance: "instance".into(),
                     tool: (*tool).into(),
                     permissions: BTreeSet::new(),
+                    notice_id: "access-1".into(),
                 })
                 .collect(),
             service: "Cloudflare".into(),

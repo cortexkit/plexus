@@ -341,6 +341,57 @@ fn not_now_counts_for_the_tools_that_the_card_named() {
     assert_eq!(want(&store, "ada", "a", 100 + DAY), AccessAnswer::Asked);
 }
 
+/// Who waits for nothing any more is told at once: neither the card nor a
+/// later "Not now" is about them.
+#[test]
+fn a_fonso_whose_part_is_there_leaves_the_open_request() {
+    let (_scratch, store) = store("access-part");
+    let askers = |request: &AccessRequest| -> Vec<String> {
+        let askers = request.askers.iter();
+        askers.map(|asker| asker.agent_id.clone()).collect()
+    };
+    // Ada and Eve wait for permissions, Bob for a tool, Eve for both.
+    ask(&store, "ada", &["p"], 1);
+    want(&store, "bob", "a", 1);
+    ask(&store, "eve", &["p", "q"], 1);
+    want(&store, "eve", "b", 1);
+    let request = file(&store, "el_1");
+    assert_eq!(askers(&request), ["ada", "bob", "eve"]);
+
+    store
+        .access_signed_in(&request.request_id, 11, Some(&set(&["p"])), 2)
+        .unwrap();
+    assert_eq!(askers(&open(&store).unwrap()), ["bob", "eve"]);
+    assert_eq!(notices(&store), [("ada".into(), true, set(&["p"]))]);
+    assert_eq!(askers(&listed(&store, 11, &["a"]).unwrap()), ["eve"]);
+
+    // Ada comes back with a new need, which is told apart from the first one.
+    ask(&store, "ada", &["q"], 3);
+    let request = open(&store).unwrap();
+    assert_eq!(askers(&request), ["eve", "ada"]);
+    store
+        .access_declined(&request.request_id, false, 4)
+        .unwrap();
+    let mut told = store.access_notices(1).unwrap();
+    told.sort_by_key(|notice| (notice.agent_id.clone(), !notice.added));
+    let said: Vec<_> = told
+        .iter()
+        .map(|notice| (notice.agent_id.as_str(), notice.added, &notice.permissions))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("ada", true, &set(&["p"])),
+            ("ada", false, &set(&["q"])),
+            ("bob", true, &set(&["Choice a"])),
+            // She got "p", so that wasn't declined.
+            ("eve", false, &set(&["Choice b", "q"])),
+        ]
+    );
+    let ids: BTreeSet<_> = told.iter().map(|notice| &notice.request_id).collect();
+    assert_eq!(ids.len(), 4);
+}
+
 /// Another account's list says nothing about the request.
 #[test]
 fn only_a_list_of_the_same_account_decides() {
@@ -491,7 +542,7 @@ fn a_notice_nobody_can_take_ends_after_a_week() {
         .unwrap();
     let notice = store.access_notices(99 + 7 * DAY).unwrap().remove(0);
     assert_eq!(notice.package, "@local/plugin-cloudflare");
-    assert_eq!(notice.request_id, request.request_id);
+    assert_eq!(notice.request_id, request.askers[0].notice_id);
     assert_eq!(store.access_notices(100 + 7 * DAY).unwrap(), []);
     store.access_notice_done(&notice, 101).unwrap();
     assert_eq!(store.access_notices(101).unwrap(), []);

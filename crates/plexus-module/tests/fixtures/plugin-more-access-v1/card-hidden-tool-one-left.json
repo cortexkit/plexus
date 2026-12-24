@@ -34,7 +34,7 @@
         "label": "Don't ask again"
       }
     ],
-    "prompt": "You signed in at Sentry, but “Manage Projects & Teams” isn't ticked there yet. PLEX wants to use “Update issue”, and ALF wants to use “Create alert rule” in Sentry. You decide on Sentry's own page, and only there a permission is added.",
+    "prompt": "You signed in at Sentry, but “Manage Projects & Teams” isn't ticked there yet. ALF wants to use “Create alert rule” in Sentry. You decide on Sentry's own page, and only there a permission is added.",
     "scope": {
       "connection_id": "plugin-cortexkit__sentry"
     },

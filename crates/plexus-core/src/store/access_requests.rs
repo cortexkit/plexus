@@ -101,6 +101,9 @@ pub struct AccessAsker {
     pub tool: String,
     /// What this Fonso was refused for, as [`lacking`] names it.
     pub permissions: Names,
+    /// The id that its one notice carries. A Fonso can leave an open request
+    /// and come back to it with a new need, so this isn't the request's id.
+    pub notice_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +152,7 @@ pub struct AccessCardClosing {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessNotice {
+    /// [`AccessAsker::notice_id`], under the name that the event has for it.
     pub request_id: String,
     pub agent_id: String,
     pub package: String,
@@ -273,7 +277,7 @@ fn sign_in_on_conn(
 
 fn askers_on_conn(conn: &Connection, request_id: &str) -> rusqlite::Result<Vec<AccessAsker>> {
     conn.prepare(
-        "SELECT agent_id, grant_instance, tool, permissions FROM access_request_askers
+        "SELECT agent_id, grant_instance, tool, permissions, notice_id FROM access_request_askers
          WHERE request_id=?1 ORDER BY rowid",
     )?
     .query_map([request_id], |row| {
@@ -282,6 +286,7 @@ fn askers_on_conn(conn: &Connection, request_id: &str) -> rusqlite::Result<Vec<A
             grant_instance: row.get(1)?,
             tool: row.get(2)?,
             permissions: names(row.get(3)?)?,
+            notice_id: row.get(4)?,
         })
     })?
     .collect()
@@ -341,23 +346,67 @@ fn notify_on_conn(
     added: bool,
     now: i64,
 ) -> rusqlite::Result<()> {
+    let lacking = request.lacking();
     for asker in &request.askers {
+        // What the person allowed before they declined isn't declined.
+        let left = &asker.permissions & &lacking;
+        let permissions = if added || left.is_empty() {
+            &asker.permissions
+        } else {
+            &left
+        };
+        notify_asker_on_conn(conn, request, asker, added, permissions, now)?;
+    }
+    Ok(())
+}
+
+/// A part of what the request is about is there now, and `left` isn't. A Fonso
+/// that waits for nothing in `left` is told at once and leaves the request: the
+/// card must not name it any more, and a later "Not now" isn't about it.
+fn settle_askers_on_conn(
+    conn: &Connection,
+    request: &AccessRequest,
+    left: &Names,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let before = request.lacking();
+    for asker in &request.askers {
+        let waited_for = &asker.permissions & &before;
+        if waited_for.is_empty() || !waited_for.is_disjoint(left) {
+            continue;
+        }
+        notify_asker_on_conn(conn, request, asker, true, &asker.permissions, now)?;
         conn.execute(
-            "INSERT INTO access_notices(request_id, agent_id, package, grant_instance, added,
+            "DELETE FROM access_request_askers WHERE request_id=?1 AND agent_id=?2",
+            (&request.request_id, &asker.agent_id),
+        )?;
+    }
+    Ok(())
+}
+
+fn notify_asker_on_conn(
+    conn: &Connection,
+    request: &AccessRequest,
+    asker: &AccessAsker,
+    added: bool,
+    permissions: &Names,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO access_notices(request_id, agent_id, package, grant_instance, added,
                  permissions, created_at_ms)
              SELECT ?1,?2,package,?3,?4,?5,?6 FROM catalog_plugin_installs WHERE connection_id=?7
              ON CONFLICT DO NOTHING",
-            params![
-                request.request_id,
-                asker.agent_id,
-                asker.grant_instance,
-                added,
-                json(&asker.permissions),
-                now,
-                request.connection_id
-            ],
-        )?;
-    }
+        params![
+            asker.notice_id,
+            asker.agent_id,
+            asker.grant_instance,
+            added,
+            json(permissions),
+            now,
+            request.connection_id
+        ],
+    )?;
     Ok(())
 }
 
@@ -605,6 +654,8 @@ impl PlexusStore {
                 notify_on_conn(conn, &request, true, now)?;
                 return end_on_conn(conn, &request, CardEnd::Added, now);
             }
+            let left = lacking(&missing, request.wanted.values());
+            settle_askers_on_conn(conn, &request, &left, now)?;
             conn.execute(
                 "UPDATE access_requests SET signed_in_at_ms=?2, missing=?3, signed_in_without=?4,
                      revision=revision+?5 WHERE request_id=?1",
@@ -694,7 +745,7 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             conn.prepare(
                 "SELECT request_id, agent_id, package, grant_instance, added, permissions
-                 FROM access_notices WHERE created_at_ms>?1 ORDER BY created_at_ms, request_id, agent_id",
+                 FROM access_notices WHERE created_at_ms>?1 ORDER BY created_at_ms, rowid",
             )?
             .query_map([now - NOTICE_LIFETIME_MS], |row| {
                 Ok(AccessNotice {
@@ -789,6 +840,8 @@ pub(super) fn tools_listed_on_conn(
     if !newer && wanted == request.wanted {
         return Ok(());
     }
+    let left = lacking(&request.missing, wanted.values());
+    settle_askers_on_conn(conn, &request, &left, now)?;
     conn.execute(
         "UPDATE access_requests SET wanted=?2, wanted_signed_in_at_ms=?3, listed_without=?4,
              revision=revision+1 WHERE request_id=?1",
@@ -820,8 +873,9 @@ fn put_asker_on_conn(
     permissions: &Names,
 ) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO access_request_askers(request_id, agent_id, grant_instance, tool, permissions)
-         VALUES (?1,?2,?3,?4,?5)
+        "INSERT INTO access_request_askers(request_id, agent_id, grant_instance, tool, permissions,
+             notice_id)
+         VALUES (?1,?2,?3,?4,?5,?6)
          ON CONFLICT DO UPDATE SET grant_instance=excluded.grant_instance, tool=excluded.tool,
              permissions=excluded.permissions",
         params![
@@ -829,7 +883,8 @@ fn put_asker_on_conn(
             ask.agent_id,
             ask.grant_instance,
             ask.tool,
-            json(permissions)
+            json(permissions),
+            new_id("access")
         ],
     )?;
     Ok(())

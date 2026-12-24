@@ -44,7 +44,7 @@ pub(crate) struct UnlistedTool {
     /// What the person chooses on the service's sign-in page, in the page's
     /// words. One inner list is enough, and all its entries are needed
     /// together, in the order of the page. Empty if the page has no known
-    /// choice; then `scopes` alone says what is missing.
+    /// choice; then `scopes` alone says what the sign-in lacks.
     pub(crate) allow: Vec<Vec<String>>,
     /// The OAuth permissions that the new sign-in asks for, at least one.
     /// Where `allow` has choices, these alone don't make the tool appear.

@@ -1867,6 +1867,7 @@ CREATE TABLE access_request_askers (
     grant_instance TEXT NOT NULL,
     tool TEXT NOT NULL,
     permissions TEXT NOT NULL,
+    notice_id TEXT NOT NULL,
     PRIMARY KEY (request_id, agent_id)
 );
 CREATE TABLE access_asks_off (
