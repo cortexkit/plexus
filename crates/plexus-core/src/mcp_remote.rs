@@ -521,6 +521,7 @@ impl McpRemoteTransport {
         if let Ok(mut entries) = self.entries.lock() {
             entries.remove(connection_id);
         }
+        self.eras.forget_connection(connection_id);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -814,6 +815,11 @@ impl McpRemoteTransport {
         });
         let reply = self.post_json(state, config, &initialize, credential, WireMode::Legacy)?;
         if !is_successful_rpc(&reply) {
+            if modern::looks_legacy(&reply) {
+                // The server doesn't know the old protocol's first request
+                // either, so what made us choose that protocol was wrong.
+                self.eras.forget(&state.connection_id, &config.endpoint);
+            }
             return Ok(Some(reply));
         }
         state.protocol_version = match reply.body["result"].get("protocolVersion") {
@@ -822,7 +828,10 @@ impl McpRemoteTransport {
             Some(Value::String(version)) if version == MCP_PROTOCOL_VERSION_JUNE => {
                 MCP_PROTOCOL_VERSION_JUNE
             }
-            Some(_) => return Err(AttemptError::Local(McpRemoteError::UnsupportedProtocol)),
+            Some(_) => {
+                self.eras.forget(&state.connection_id, &config.endpoint);
+                return Err(AttemptError::Local(McpRemoteError::UnsupportedProtocol));
+            }
         };
         // Adopt the session before sending anything else. Servers that use
         // sessions reject every subsequent request without this header, and
@@ -2178,6 +2187,10 @@ mod tests;
 #[cfg(test)]
 #[path = "mcp_remote/approval_tests.rs"]
 mod approval_tests;
+
+#[cfg(test)]
+#[path = "mcp_remote/modern_tests.rs"]
+mod modern_tests;
 
 #[cfg(test)]
 #[path = "mcp_remote_transport_integration_tests.rs"]
