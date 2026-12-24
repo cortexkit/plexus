@@ -275,22 +275,23 @@ impl RestConnectionEntry {
         if let Some(client) = &self.download_client {
             return Ok(client.clone());
         }
-        let download_client = crate::http_support::client_builder()
+        // Keep the production builder's settings on the test client too, including
+        // its redirect policy. reqwest ignores `add_root_certificate` with
+        // preconfigured TLS, so a fixture root selects a test builder that puts it
+        // in the TLS config's root store.
+        #[cfg(test)]
+        let builder = config.test_root_certificate.as_deref().map_or_else(
+            crate::http_support::client_builder,
+            crate::http_support::client_builder_with_test_root,
+        );
+        #[cfg(not(test))]
+        let builder = crate::http_support::client_builder();
+        let download_client = builder
             .user_agent(crate::http_support::USER_AGENT)
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout.min(Duration::from_secs(30)))
             .pool_idle_timeout(config.pooled_connection_idle_limit)
             .redirect(reqwest::redirect::Policy::none());
-        // The TLS fixture adds trust to the real client builder rather than
-        // replacing the client and accidentally masking its redirect policy.
-        #[cfg(test)]
-        let download_client = if let Some(cert) = &config.test_root_certificate {
-            download_client.add_root_certificate(
-                reqwest::Certificate::from_der(cert).map_err(|_| RestError::Configuration)?,
-            )
-        } else {
-            download_client
-        };
         let client = download_client
             .build()
             .map_err(|_| RestError::Configuration)?;

@@ -21,7 +21,7 @@ use tokio::{
     sync::mpsc,
 };
 use tokio_tungstenite::{
-    connect_async_with_config,
+    connect_async_tls_with_config,
     tungstenite::{
         self,
         client::IntoClientRequest,
@@ -29,7 +29,7 @@ use tokio_tungstenite::{
         protocol::{frame::coding::CloseCode, CloseFrame},
         Message,
     },
-    MaybeTlsStream, WebSocketStream,
+    Connector, MaybeTlsStream, WebSocketStream,
 };
 use zeroize::Zeroizing;
 
@@ -838,8 +838,16 @@ async fn dial(url: &str, credential: &[u8], watcher: &Arc<RoleLease>) -> Result<
     header.set_sensitive(true);
     request.headers_mut().insert("Authorization", header);
     plexus_core::tls::install_provider();
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .expect("install_provider installed the default crypto provider");
+    // client_config starts with no ALPN, matching tokio-tungstenite's previous
+    // default rustls config: the WebSocket upgrade is HTTP/1.1 without ALPN.
+    let tls = cortexkit_tls::client_config(provider)
+        .expect("the aws-lc-rs provider supports the default TLS protocol versions");
+    let connector = Connector::Rustls(Arc::new(tls));
     // Do not format transport errors: peer replies may echo the Authorization header.
-    let connect = connect_async_with_config(
+    let connect = connect_async_tls_with_config(
         request,
         Some(
             tungstenite::protocol::WebSocketConfig::default()
@@ -847,6 +855,7 @@ async fn dial(url: &str, credential: &[u8], watcher: &Arc<RoleLease>) -> Result<
                 .max_frame_size(Some(1_048_576)),
         ),
         false,
+        Some(connector),
     );
     let started = tokio::time::Instant::now();
     let leg = watcher.begin_act().map_err(|()| Failure::NotHome)?;
@@ -1420,3 +1429,7 @@ fn credential_recheck_delay(next: &mut Duration) -> Duration {
 #[cfg(test)]
 #[path = "relay_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "relay_tls_tests.rs"]
+mod tls_tests;

@@ -22,7 +22,39 @@ use crate::transport::{Retryability, TransmissionState, TransportResponse};
 
 pub(crate) fn client_builder() -> reqwest::blocking::ClientBuilder {
     crate::tls::install_provider();
-    reqwest::blocking::Client::builder()
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .expect("install_provider installed the default crypto provider");
+    let mut tls = cortexkit_tls::client_config(provider)
+        .expect("the aws-lc-rs provider supports the default TLS protocol versions");
+    // `use_preconfigured_tls` keeps this config's ALPN untouched, and cortexkit-tls
+    // starts with none. reqwest here is built without `http2` (Cargo.toml), so its
+    // own builder offers only `http/1.1`; keep that exact offer.
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    reqwest::blocking::Client::builder().use_preconfigured_tls(tls)
+}
+
+/// Test-only builder for a local TLS fixture whose root is not on the computer's
+/// list. reqwest ignores `add_root_certificate` with preconfigured TLS, so the
+/// fixture root goes into the TLS config's root store instead. Only this one root
+/// is trusted; production clients always come from `client_builder`.
+#[cfg(test)]
+pub(crate) fn client_builder_with_test_root(cert_der: &[u8]) -> reqwest::blocking::ClientBuilder {
+    crate::tls::install_provider();
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .expect("install_provider installed the default crypto provider");
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(rustls::pki_types::CertificateDer::from(cert_der.to_vec()))
+        .expect("test root certificate parses");
+    let mut tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("the aws-lc-rs provider supports the default TLS protocol versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+    reqwest::blocking::Client::builder().use_preconfigured_tls(tls)
 }
 
 /// Connect phase budget shared by the HTTP vendor transports.
@@ -1384,6 +1416,10 @@ mod tests {
 #[cfg(test)]
 #[path = "transport_bounds_tests.rs"]
 mod transport_bounds_tests;
+
+#[cfg(test)]
+#[path = "http_support_tls_tests.rs"]
+mod tls_tests;
 
 #[cfg(test)]
 mod binding_tests {

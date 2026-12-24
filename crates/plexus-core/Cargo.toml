@@ -41,7 +41,11 @@ rusqlite = { workspace = true, features = ["functions"] }
 rustix = { version = "1", features = ["process"], optional = true }
 cortexkit-store = { workspace = true }
 cortexkit-store-types = { workspace = true }
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-webpki-roots-no-provider"] }
+cortexkit-tls = { workspace = true }
+# rustls-tls-no-provider enables reqwest's rustls transport without bundling a root
+# list or selecting ring; cortexkit-tls supplies roots and tls::install_provider
+# selects aws-lc-rs. http2 and system-proxy stay off, as before.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-no-provider"] }
 email_address = { version = "=0.2.10", default-features = false }
 idna = "=1.1.0"
 # Embedded Public Suffix List (ICANN and private): https://publicsuffix.org/list/
