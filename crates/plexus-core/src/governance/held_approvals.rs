@@ -627,13 +627,17 @@ where
     /// Approvals withdraws a pending card whose temporary preview it lost in a
     /// restart. File the same call once more while its approval window is
     /// open, and wait for the new card. Answers None when the call already had
-    /// its one refiling or the window has closed, so the withdrawal ends it.
+    /// its one refiling, the window has closed or the session that made the call
+    /// has ended, so the withdrawal ends it.
     fn refile_lost_preview(
         &self,
         request: &ActionRequestRecord,
         scope: &CallScope,
         deadline: std::time::Instant,
     ) -> Option<Result<DispatchOutcome, Denial>> {
+        if !self.raised_by_live_session(request) {
+            return None;
+        }
         let claimed = self
             .store
             .claim_transient_preview_refile(&request.principal, &request.request_id, self.now_ms())
@@ -852,6 +856,17 @@ where
                 let lost_preview = request.transient_preview_refiles.is_some()
                     && withdrawn_for_lost_preview(&record);
                 if lost_preview {
+                    // Nobody waits for this call any more. Keep the request, so
+                    // that repeating the call while it lives files it again.
+                    if request.transient_preview_refiles == Some(0)
+                        && request.expires_at > self.now_ms()
+                        && !self.caller_still_waits(deadline)
+                    {
+                        return Err(Denial::ConsentRefused {
+                            code: "consent_withdrawn",
+                            elicitation_id: id.to_string(),
+                        });
+                    }
                     if let Some(result) = self.refile_lost_preview(&request, scope, deadline) {
                         return result;
                     }

@@ -98,17 +98,17 @@ impl ElicitationRoute for Approvals {
     }
 }
 
-struct LiveAgent;
+struct Agent(ScopeStatus);
 
-impl ScopeReader for LiveAgent {
+impl ScopeReader for Agent {
     fn describe(&self, _: &str, _: &str) -> Result<ScopeDescription, ScopeReadError> {
         Ok(ScopeDescription {
             parent: None,
             expires_at_ms: None,
-            status: ScopeStatus::Live,
+            status: self.0,
             owner_synced: true,
             owner_configured: true,
-            live: Some(agent_scope("agent-a", true)),
+            live: (self.0 == ScopeStatus::Live).then(|| agent_scope("agent-a", true)),
         })
     }
 }
@@ -161,7 +161,7 @@ fn plugin_with(advertised: bool, server_preview: Option<bool>) -> Plugin {
         .set_response(crate::MockResponse::Success(json!({"id": "sent"})));
     let approvals = Approvals::new(advertised);
     let engine = engine
-        .with_scope_reader(Arc::new(LiveAgent))
+        .with_scope_reader(Arc::new(Agent(ScopeStatus::Live)))
         .with_consent_cards(Arc::new(ConsentCards::new(approvals.clone())));
     Plugin {
         engine,
@@ -454,6 +454,70 @@ fn a_lost_preview_is_refiled_once_with_the_same_preview() {
     assert_eq!(row.elicitation_id.as_deref(), Some("card-2"));
     assert_eq!(row.transient_preview_refiles, Some(1));
     assert_cleared(&plugin, &id);
+}
+
+/// Every filing rings the person's phone. A call nobody waits for stays quiet,
+/// and repeating it while the request lives asks again.
+#[test]
+fn a_card_lost_after_the_caller_gave_up_is_filed_again_only_for_a_repeat() {
+    let mut plugin = plugin();
+    let waits = Arc::new(AtomicBool::new(false));
+    let caller = waits.clone();
+    plugin.engine = plugin
+        .engine
+        .clone()
+        .with_caller_waits(Arc::new(move || caller.load(Ordering::SeqCst)));
+    let id = held(&plugin.engine, send("hello"));
+    let unheard = Err(Denial::ConsentRefused {
+        code: "consent_withdrawn",
+        elicitation_id: "card-1".into(),
+    });
+    assert_eq!(settle(&plugin, &id, "lost"), unheard);
+
+    // The caller is there, but its time is up.
+    waits.store(true, Ordering::SeqCst);
+    let row = stored(&plugin, &id);
+    let lost = record(&plugin.approvals.filed()[0], "card-1", "lost");
+    assert_eq!(
+        plugin.engine.finish_consent_until(
+            row,
+            &agent_scope("agent-a", false),
+            lost,
+            std::time::Instant::now(),
+        ),
+        unheard
+    );
+    assert_eq!(plugin.approvals.filed().len(), 1);
+    assert_eq!(stored(&plugin, &id).status, "pending");
+
+    plugin.approvals.then(&["approve"]);
+    assert_eq!(
+        settle(&plugin, &id, "lost").unwrap().transmission,
+        TransmissionState::Sent
+    );
+    assert_eq!(plugin.approvals.filed().len(), 2);
+}
+
+#[test]
+fn a_card_lost_after_its_session_ended_is_not_filed_again() {
+    for status in [ScopeStatus::Ended, ScopeStatus::NotLive] {
+        let mut plugin = plugin();
+        let id = held(&plugin.engine, send("hello"));
+        plugin.engine = plugin
+            .engine
+            .clone()
+            .with_scope_reader(Arc::new(Agent(status)));
+        assert_eq!(
+            settle(&plugin, &id, "lost"),
+            Err(Denial::ConsentRefused {
+                code: "consent_withdrawn",
+                elicitation_id: "card-1".into()
+            })
+        );
+        assert_eq!(plugin.approvals.filed().len(), 1);
+        assert_eq!(sent(&plugin), 0);
+        assert_cleared(&plugin, &id);
+    }
 }
 
 #[test]

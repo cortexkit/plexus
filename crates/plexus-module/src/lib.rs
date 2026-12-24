@@ -98,6 +98,8 @@ mod github_read_tool;
 mod github_watch_admin;
 pub mod health;
 mod hub_events;
+#[cfg(test)]
+mod lost_card_tests;
 pub mod manifest;
 pub mod operator_confirmation;
 pub mod principal;

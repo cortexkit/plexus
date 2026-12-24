@@ -10,7 +10,8 @@ use std::time::Instant;
 pub(crate) struct RequestBudget {
     pub(crate) deadline: Instant,
     /// Set when the caller sends CANCEL for this request. A web search's card
-    /// wait and a flow's plugin read stop on it; other calls ignore it.
+    /// wait and a flow's plugin read stop on it. Another held call goes on, but
+    /// doesn't file a card again that Approvals lost.
     pub(crate) cancel: Option<Arc<CardWaitCancellation>>,
     expired: std::sync::atomic::AtomicBool,
 }
@@ -39,6 +40,19 @@ impl RequestBudget {
             cancel: Some(Arc::default()),
             expired: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+    /// Whether the caller can still receive this request's reply on `route`.
+    pub(crate) fn caller_waits(
+        &self,
+        routes: &crate::RouteBindings,
+        (channel, epoch): (u16, u32),
+    ) -> bool {
+        !self.expired()
+            && !self
+                .cancel
+                .as_ref()
+                .is_some_and(|token| token.is_cancelled())
+            && matches!(routes.binding(channel, epoch), Ok(Some(_)))
     }
     pub(crate) fn expired(&self) -> bool {
         self.expired.load(std::sync::atomic::Ordering::Relaxed) || Instant::now() >= self.deadline

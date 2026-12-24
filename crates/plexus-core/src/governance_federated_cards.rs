@@ -161,14 +161,19 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             let reply =
                 self.file_and_read_federated_card(request, &prepared, &mut record, action)?;
             // Approvals lost this card's temporary preview in a restart. Refile
-            // the same call once while its approval window is still open;
-            // otherwise the withdrawal below ends the call unsent.
+            // the same call once while its approval window is still open and
+            // somebody still waits for it; otherwise the withdrawal below ends
+            // the call unsent.
             if preview_digest.is_some()
                 && crate::consent_card::withdrawn_for_lost_preview(&reply)
-                && std::time::Instant::now() < deadline
+                && self.caller_still_waits(deadline)
                 && reply["expires_at_ms"]
                     .as_i64()
                     .is_some_and(|expires| expires > self.now_ms())
+                && request
+                    .federated_caller
+                    .as_ref()
+                    .is_some_and(|caller| self.federated_live(caller).is_ok())
             {
                 let card_ref = record.card_ref.clone().ok_or_else(unavailable)?;
                 if self

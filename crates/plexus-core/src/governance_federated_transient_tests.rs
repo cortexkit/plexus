@@ -247,6 +247,33 @@ fn a_paired_card_whose_preview_was_lost_is_refiled_once() {
 }
 
 #[test]
+fn a_paired_card_nobody_waits_for_is_not_refiled() {
+    for gave_up in [true, false] {
+        let (engine, _db, requester) = plugin_setup(true, true);
+        pending(&engine, req(None));
+        lose_preview(&requester, 0);
+        let engine = if gave_up {
+            engine.with_caller_waits(Arc::new(|| false))
+        } else {
+            // The pairing ends while the lost card is read.
+            let reader = Arc::new(Reader {
+                status: Mutex::new(ScopeStatus::Live),
+                calls: AtomicUsize::new(0),
+                unsynced: false.into(),
+            });
+            let ended = reader.clone();
+            *requester.before_read.lock().unwrap() = Some(Box::new(move || {
+                *ended.status.lock().unwrap() = ScopeStatus::Ended;
+            }));
+            engine.with_scope_reader(reader)
+        };
+        assert!(run_briefly(&engine, req(None)).is_err());
+        assert_eq!(requester.cards.lock().unwrap().len(), 1, "{gave_up}");
+        assert!(engine.transport().requests().is_empty());
+    }
+}
+
+#[test]
 fn a_paired_card_lost_after_its_window_closed_is_not_refiled() {
     let (engine, _db, requester) = plugin_setup(true, true);
     pending(&engine, req(None));

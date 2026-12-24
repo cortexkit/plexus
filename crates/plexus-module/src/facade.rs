@@ -1247,6 +1247,8 @@ fn facade_tool_reply_inner(
             // runs before sending may contact the vendor, so it never runs for
             // a caller the engine refused.
             let guard_budget = budget.clone();
+            let waits_budget = budget.clone();
+            let waits_routes = Arc::clone(route_bindings);
             let engine = state
                 .runtime
                 .engine
@@ -1255,6 +1257,9 @@ fn facade_tool_reply_inner(
                     guard_budget
                         .expired()
                         .then_some(plexus_core::Denial::RequestDeadlineExceeded)
+                }))
+                .with_caller_waits(Arc::new(move || {
+                    waits_budget.caller_waits(&waits_routes, (channel, epoch))
                 }));
             blocking_section(|| {
                 match state

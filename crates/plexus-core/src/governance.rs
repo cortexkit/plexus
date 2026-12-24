@@ -1776,6 +1776,9 @@ where
     /// Asked with the connection an act would use; answers the denial when the
     /// act must not start or be sent now.
     dispatch_guard: Option<DispatchGuard>,
+    /// Whether the caller of the call this engine runs still waits for its
+    /// reply; see [`Self::with_caller_waits`].
+    caller_waits: Option<CallerWaits>,
     github_agent_registry: Option<Arc<dyn crate::agent_registry::AgentRegistry>>,
     grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
@@ -1809,6 +1812,9 @@ pub type FreshnessCheck = Arc<dyn Fn(&Reservation) -> Result<(), (String, String
 /// a GitHub watch call on a computer that doesn't hold the `watch.github` role,
 /// and any call whose caller has already run out of time.
 pub type DispatchGuard = Arc<dyn Fn(&str) -> Option<Denial> + Send + Sync>;
+
+/// Answers whether the caller of one call still waits for its reply.
+pub type CallerWaits = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The code for a poll or relay call stopped because this computer doesn't
 /// hold the `watch.github` role.
@@ -1853,6 +1859,7 @@ where
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
             dispatch_guard: self.dispatch_guard.clone(),
+            caller_waits: self.caller_waits.clone(),
             github_agent_registry: self.github_agent_registry.clone(),
             grant_revoke_gate: self.grant_revoke_gate.clone(),
             connector_usage_owner: self.connector_usage_owner.clone(),
@@ -1883,6 +1890,7 @@ where
             safety_settings: Default::default(),
             consent_wait_hook: None,
             dispatch_guard: None,
+            caller_waits: None,
             github_agent_registry: None,
             grant_revoke_gate: None,
             connector_usage_owner: None,
@@ -1956,6 +1964,19 @@ where
     pub fn with_dispatch_guard(mut self, guard: DispatchGuard) -> Self {
         self.dispatch_guard = Some(guard);
         self
+    }
+
+    /// Ask `waits` before a card that Approvals lost is filed again. Every
+    /// filing rings the person's phone, so it must not happen for a call that
+    /// was cancelled or whose route is gone.
+    pub fn with_caller_waits(mut self, waits: CallerWaits) -> Self {
+        self.caller_waits = Some(waits);
+        self
+    }
+
+    fn caller_still_waits(&self, deadline: std::time::Instant) -> bool {
+        std::time::Instant::now() < deadline
+            && self.caller_waits.as_ref().is_none_or(|waits| waits())
     }
 
     pub fn with_github_agent_registry(
