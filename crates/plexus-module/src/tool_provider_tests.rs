@@ -161,6 +161,32 @@ fn only_search_tools_declare_a_version_wherever_the_catalog_serves_them() {
     assert_eq!(versioned, search);
 }
 
+#[test]
+fn a_changed_search_definition_needs_a_higher_version() {
+    let mut tools: Vec<_> = catalog_tools(&advertised_tools())
+        .into_iter()
+        .filter(|tool| matches!(tool.name.as_str(), WEB_SEARCH_TOOL | CODE_SEARCH_TOOL))
+        .collect();
+    assert_eq!(tools.len(), 2);
+    for tool in &mut tools {
+        tool.version = None;
+    }
+    let digest = generation(&tools);
+    assert!(
+        digest == SEARCH_TOOL_DEFINITIONS,
+        "\nWhat the catalog says about `web_search` or `github_code_search` has changed. \
+         Running chats only fetch it if the version is higher than {SEARCH_TOOL_VERSION}.\n\
+         1. Raise SEARCH_TOOL_VERSION in tool_provider.rs, unless you already did for this change:\n\
+         \x20  - the middle number for a changed text, a new optional argument, or a removed \
+         argument or value;\n\
+         \x20  - the first number if a remaining argument means or accepts something else \
+         (another name or type, now required), or if you aren't sure. Every search from a \
+         running chat is then refused;\n\
+         \x20  - the last number if neither a caller nor a model sees the change.\n\
+         2. Then set SEARCH_TOOL_DEFINITIONS below it to:\n   \"{digest}\"\n"
+    );
+}
+
 /// A chat that started before the search tools had a version keeps sending the
 /// unversioned pin. Its searches are treated like those of a chat with the
 /// version that definition became.

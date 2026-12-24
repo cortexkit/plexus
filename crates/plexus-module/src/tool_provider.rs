@@ -1507,6 +1507,13 @@ fn facade_catalog() -> &'static (Vec<CatalogTool>, String) {
 ///   refused with `tool_major_changed`.
 pub(crate) const SEARCH_TOOL_VERSION: ToolVersion = ToolVersion::new(1, 0, 0);
 
+/// The digest of what the catalog says about both search tools at
+/// [`SEARCH_TOOL_VERSION`], without the version itself. It makes a test fail
+/// when a definition changes. Raise the version first, then update this line.
+#[cfg(test)]
+const SEARCH_TOOL_DEFINITIONS: &str =
+    "sha256:493ad4c89dcceda50f946ca831c357a7b3da0a7c7bdf2c6a7040137ef9560271";
+
 /// The unversioned (`tp1:`) pins that releases served before the search tools
 /// declared a version, each with the version its definition counts as. Chats
 /// that started back then still send them, and a paid search must keep waiting
