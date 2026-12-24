@@ -411,7 +411,14 @@ fn a_fonso_that_loses_the_plugin_leaves_the_open_request() {
         ("the Permissions list", |store, agent, _| {
             store
                 .write_permission_rows(|conn| {
-                    store.revoke_catalog_plugin_access_on(conn, agent, PACKAGE, None, "test")
+                    store.revoke_catalog_plugin_access_on(
+                        conn,
+                        agent,
+                        PACKAGE,
+                        None,
+                        "test",
+                        cortexkit_fleet_guard::Scope::ThisComputer,
+                    )
                 })
                 .unwrap();
         }),

@@ -42,6 +42,7 @@ pub mod event_key;
 pub mod federated;
 mod federated_journal;
 pub mod fingerprint;
+pub mod fleet_guard;
 pub mod github;
 pub mod github_identity;
 pub mod github_watch;

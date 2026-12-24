@@ -38,9 +38,12 @@ use cortexkit_store::StoreError;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use cortexkit_fleet_guard::Scope;
+
 use crate::storage::catalog_plugins::{
     Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
 };
+use crate::storage::fleet_guard::{FleetRevokeRef, FleetRow};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::target_rules::{
     RevokeRuleOutcome, RuleDisplayDate, RuleEffect, RuleHolder, RuleOrigin, RuleTarget, TargetRule,
@@ -300,6 +303,8 @@ pub struct PluginAccessRow {
     title: String,
     granted_at_ms: i64,
     expires_at_ms: Option<i64>,
+    /// The permission for several computers that this row comes from.
+    fleet: Option<FleetRow>,
 }
 
 impl PluginAccessRow {
@@ -316,6 +321,9 @@ impl PluginAccessRow {
         });
         if let Some(expires_at_ms) = self.expires_at_ms {
             wire["expires_at_ms"] = json!(expires_at_ms);
+        }
+        if let Some(fleet) = &self.fleet {
+            wire["fleet"] = json!(fleet);
         }
         wire
     }
@@ -381,6 +389,7 @@ fn plugin_rows(
                 title: title.clone(),
                 granted_at_ms: grant.created_at_ms,
                 expires_at_ms: grant.expires_at,
+                fleet: None,
             });
         row.granted_at_ms = row.granted_at_ms.max(grant.created_at_ms);
         row.expires_at_ms = match (row.expires_at_ms, grant.expires_at) {
@@ -507,7 +516,7 @@ impl ListedRow {
 }
 
 /// "a", "a and b", "a, b and c".
-fn joined(items: &[String]) -> String {
+pub(crate) fn joined(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [only] => only.clone(),
@@ -578,7 +587,16 @@ pub fn list(
     agent_id: Option<&str>,
     now: i64,
 ) -> Result<Vec<ListedRow>, StoreError> {
-    store.read_permission_rows(|conn| list_on_conn(store, conn, agent_id, now))
+    store.read_permission_rows(|conn| {
+        let mut rows = list_on_conn(store, conn, agent_id, now)?;
+        let mut shared = store.fleet_rows_on_conn(conn, now)?;
+        for row in &mut rows {
+            if let ListedRow::PluginAccess(row) = row {
+                row.fleet = shared.remove(&(row.agent_id.clone(), row.package.clone()));
+            }
+        }
+        Ok(rows)
+    })
 }
 
 /// The revocable plugin row ids for one agent, keyed by connection id.
@@ -1217,7 +1235,28 @@ pub fn apply_durable_revoke(
             .into_iter()
             .find(|row| row.id() == id)
         else {
-            return Ok((Outcome::NotFound, Vec::new(), Vec::new()));
+            // A paused permission isn't listed, but it comes back once this
+            // computer has caught up. A removal that waited must reach it.
+            let is_row = |agent: &str, connection: &str| {
+                agent_row_id(agent, connection, PLUGIN_ACCESS_SCOPE) == id
+            };
+            let Some(pair) = store.paused_pair_on_conn(conn, now, is_row)? else {
+                return Ok((Outcome::NotFound, Vec::new(), Vec::new()));
+            };
+            if pair.granted_at_ms > requested_at {
+                return Ok((Outcome::KeptRegranted, Vec::new(), Vec::new()));
+            }
+            let changes = store
+                .revoke_catalog_plugin_access_on(
+                    conn,
+                    &pair.agent_id,
+                    &pair.package,
+                    None,
+                    CALLER,
+                    Scope::ThisComputer,
+                )?
+                .map_or_else(Vec::new, |result| result.pair_changes);
+            return Ok((Outcome::Revoked, Vec::new(), changes));
         };
         if row.granted_at_ms() > requested_at {
             return Ok((Outcome::KeptRegranted, Vec::new(), Vec::new()));
@@ -1246,6 +1285,7 @@ pub fn apply_durable_revoke(
                 &row.package,
                 Some(&row.connection_id),
                 CALLER,
+                Scope::ThisComputer,
             )?
             else {
                 return Ok((Outcome::NotFound, Vec::new(), Vec::new()));
@@ -1308,6 +1348,58 @@ pub fn apply_durable_revoke(
         audit_grant_revocation(store, CALLER, &grant, agent.as_deref(), id);
     }
     Ok(outcome)
+}
+
+/// Apply a removal on all computers that Cingulate accepted. It names one exact signed
+/// permission, which is never given twice, so it's not compared with the time of a row.
+pub fn apply_durable_fleet_revoke(
+    store: &PlexusStore,
+    request: &FleetRevokeRequest<'_>,
+    now: i64,
+    mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
+) -> Result<(DurableRevokeOutcome, Option<FleetRevokeRef>), StoreError> {
+    if let Some(recovered) = store.recover_pending_catalog_plugin_grants()? {
+        on_plugin_changes(recovered, true);
+    }
+    let applied = match store.apply_fleet_revoke(
+        request.revoke_id,
+        request.fleet_grant_id,
+        request.row_key,
+        now,
+    ) {
+        Ok(applied) => applied,
+        Err(error) => {
+            recover_plugin_revoke(store, &mut on_plugin_changes);
+            return Err(error);
+        }
+    };
+    if !applied.pair_changes.is_empty() {
+        on_plugin_changes(applied.pair_changes, false);
+    }
+    for (grant, connection_id, agent) in applied.revoked_grants {
+        let grant = HeldGrant {
+            principal: PLUGIN_OWNER.into(),
+            grant_id: grant,
+            connection_id,
+        };
+        audit_grant_revocation(
+            store,
+            "reserved:cingulate",
+            &grant,
+            agent.as_deref(),
+            request.row_id,
+        );
+    }
+    Ok((applied.outcome, applied.record))
+}
+
+/// What Cingulate's request names.
+pub struct FleetRevokeRequest<'a> {
+    pub revoke_id: &'a str,
+    /// The row of the Permissions page.
+    pub row_id: &'a str,
+    pub fleet_grant_id: &'a str,
+    pub row_key: &'a str,
 }
 
 fn rule_revoke_actor(caller: &str) -> AuditActor<'_> {
@@ -1456,6 +1548,7 @@ fn revoke_plugin_row(
         &row.package,
         Some(&row.connection_id),
         caller,
+        Scope::ThisComputer,
     ) {
         Ok(Some(result)) => result,
         Ok(None) => return Ok(RevokeOutcome::NotFound),

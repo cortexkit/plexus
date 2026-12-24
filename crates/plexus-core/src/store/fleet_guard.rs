@@ -1,0 +1,950 @@
+//! Permissions that a person signed for several computers, as this computer keeps them.
+//!
+//! The document in `fleet_guard` is what counts. Each step reads it, lets
+//! `cortexkit-fleet-guard` decide, and saves the new document together with the grants
+//! worked out from it, in one transaction. Only then is the mark file written, and only after
+//! that may the caller answer. Everything that can change the document takes the same lock,
+//! also a person's removals, so that the mark file never falls behind a step that others
+//! have already seen.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use cortexkit_fleet_guard::cingulate_grant::{valid_row_key, Holder};
+use cortexkit_fleet_guard::cortexkit_fleet_records::{fingerprint, KeyBook, Record};
+use cortexkit_fleet_guard::{
+    Answer, AnswerState, Cancel, Env, Guard, InEffect, Mark, Page, PageLimit, Refusal,
+    RemovalToSign, Rules, Scope, State, Step, MARK_FILE,
+};
+
+use super::catalog_plugins::{
+    described_plugins_on_conn, follow_records_on_conn, package_for_row_on_conn,
+    record_agents_on_conn, Followed, PluginPairChange, Wanted, WantedPairs,
+};
+use super::*;
+use crate::fleet_guard::{AnyRow, PluginRules};
+use crate::permissions::DurableRevokeOutcome;
+
+/// The most grants that one removal record can name.
+const MAX_CANCELS: usize = 64;
+
+/// The file beside the store that tells a restored store from the one that was here last.
+///
+/// It holds a value that changes with every removal. A `store.db` from a backup is older than
+/// the file, so the two differ then, and what the records allow pauses until this computer
+/// has heard of all removals again.
+#[derive(Default)]
+pub(super) struct MarkFile {
+    path: Option<PathBuf>,
+    /// One step at a time, from reading the document to writing the file.
+    steps: Mutex<Steps>,
+}
+
+#[derive(Default)]
+struct Steps {
+    /// Until the first step has compared the file with the document, the file must stay as it
+    /// is: a new one would hide that the store is older.
+    compared: bool,
+    written: Option<Mark>,
+}
+
+impl MarkFile {
+    pub(super) fn beside(journal: Option<&Path>) -> Self {
+        Self {
+            path: journal.map(|journal| journal.with_file_name(MARK_FILE)),
+            steps: Mutex::default(),
+        }
+    }
+
+    /// A missing or damaged file counts the same: nothing is known about the last step.
+    fn read(&self) -> Option<Mark> {
+        Mark::parse(&std::fs::read_to_string(self.path.as_ref()?).ok()?)
+    }
+
+    fn write(&self, mark: &Mark) -> std::io::Result<()> {
+        use std::io::Write as _;
+
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let temporary = path.with_extension("mark.tmp");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(mark.as_str().as_bytes())?;
+        // Before the file gets its name, so that no backup can catch it without the mark.
+        #[cfg(target_os = "macos")]
+        leave_out_of_time_machine(&file)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)?;
+        // Persists the new name as well.
+        crate::grant_journal::ensure(path)
+    }
+}
+
+/// Time Machine leaves out what carries this attribute. If it saved the file, a restore would
+/// bring back the file and the old store together, and the two would match.
+#[cfg(target_os = "macos")]
+fn leave_out_of_time_machine(file: &std::fs::File) -> std::io::Result<()> {
+    // The string "com.apple.backupd" as a binary property list, as `tmutil addexclusion`
+    // writes it.
+    const VALUE: &[u8] = b"bplist00\x5f\x10\x11com.apple.backupd\
+        \x08\0\0\0\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x1c";
+    rustix::fs::fsetxattr(
+        file,
+        "com.apple.metadata:com_apple_backup_excludeItem",
+        VALUE,
+        rustix::fs::XattrFlags::empty(),
+    )
+    .map_err(Into::into)
+}
+
+/// What Connected Devices says about the group that this computer belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CurrentFleet {
+    /// It didn't say, so the last known group stays.
+    NotSaid,
+    None,
+    Is(String),
+}
+
+/// What a caller knows about this moment.
+#[derive(Clone, Copy)]
+pub struct FleetMoment<'a> {
+    /// The trusted keys, or `None` while Connected Devices hasn't given them.
+    pub keys: Option<&'a dyn KeyBook>,
+    pub now_ms: i64,
+}
+
+pub enum FleetCall<'a> {
+    /// The first one after a start. `machine_id` is the id that the daemon gave this computer.
+    Opened {
+        machine_id: Option<&'a str>,
+    },
+    Deliver {
+        container: &'a [u8],
+    },
+    CaughtUp {
+        through: u64,
+        fleet_id: Option<&'a str>,
+    },
+    /// Something around the records changed: plugins, retired Fonsos, keys, or time.
+    Recheck,
+    /// Connected Devices sent its key book, which also names the group and this computer.
+    KeyBook {
+        fleet: &'a CurrentFleet,
+        machine_id: Option<&'a str>,
+    },
+    /// Connected Devices has taken an answer over.
+    Answered {
+        answer: &'a Answer,
+    },
+    /// Connected Devices has taken an own removal over for signing.
+    Signed {
+        revoke_id: &'a str,
+    },
+}
+
+/// What a step leaves to do once it's saved.
+#[derive(Debug, Default)]
+pub struct FleetStep {
+    /// The answers that Connected Devices should hear.
+    pub answers: Vec<Answer>,
+    pub pair_changes: Vec<PluginPairChange>,
+    /// When a recheck is due because of time alone.
+    pub next_change_ms: Option<i64>,
+    /// What the records allow is paused until this computer has caught up with its group.
+    pub paused: bool,
+    /// Connected Devices has to deliver all records again: this store may be older than what
+    /// it believes to have delivered, or the group is another one.
+    pub all_records_wanted: bool,
+    pub fleet_changed: bool,
+    pub in_fleet: bool,
+}
+
+/// Names a removal record, for the confirmation to the Permissions page.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FleetRevokeRef {
+    pub id: String,
+    pub digest: String,
+}
+
+/// A shared permission behind a row of the Permissions page.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct FleetRow {
+    pub grant_id: String,
+    pub record_digest: String,
+    pub row_key: String,
+    pub computers: Vec<String>,
+}
+
+struct Document {
+    state: State,
+    fleet_id: Option<String>,
+    machine_id: Option<String>,
+}
+
+fn backend(error: impl std::fmt::Display) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(error.to_string().into())
+}
+
+fn random(bytes: &mut [u8]) {
+    // Someone who can guess an id could make a record under it first.
+    getrandom::fill(bytes).expect("the system random source can't be read");
+}
+
+impl Document {
+    fn read(conn: &Connection) -> rusqlite::Result<Self> {
+        let row: Option<(String, Option<String>, Option<String>)> = conn
+            .query_row(
+                "SELECT state_json, fleet_id, machine_id FROM fleet_guard",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((state, fleet_id, machine_id)) = row else {
+            return Ok(Self {
+                state: State::default(),
+                fleet_id: None,
+                machine_id: None,
+            });
+        };
+        Ok(Self {
+            state: serde_json::from_str(&state).map_err(backend)?,
+            fleet_id,
+            machine_id,
+        })
+    }
+
+    fn save(&self, conn: &Connection) -> rusqlite::Result<()> {
+        conn.execute(
+            "INSERT INTO fleet_guard (only_row, state_json, fleet_id, machine_id)
+             VALUES (1, ?1, ?2, ?3)
+             ON CONFLICT(only_row) DO UPDATE SET state_json=excluded.state_json,
+                 fleet_id=excluded.fleet_id, machine_id=excluded.machine_id",
+            (
+                serde_json::to_string(&self.state).map_err(backend)?,
+                &self.fleet_id,
+                &self.machine_id,
+            ),
+        )?;
+        Ok(())
+    }
+
+    fn env<'a>(&'a self, moment: FleetMoment<'a>) -> Env<'a> {
+        Env::new(
+            self.fleet_id.as_deref(),
+            // No record names a computer without an id, so nothing counts then.
+            self.machine_id.as_deref().unwrap_or_default(),
+            moment.keys,
+            u64::try_from(moment.now_ms).unwrap_or_default(),
+        )
+    }
+
+    fn in_effect(&self, rules: impl Rules, moment: FleetMoment<'_>) -> InEffect {
+        Guard::new(rules)
+            .recheck(&self.state, &self.env(moment))
+            .in_effect
+            .unwrap_or_default()
+    }
+
+    /// Every grant that gives these Fonsos something of this plugin on any computer, with the
+    /// key of its row. That includes grants that count only elsewhere, and paused ones.
+    fn grants_of(
+        &self,
+        conn: &Connection,
+        agent_ids: &BTreeSet<String>,
+        package: &str,
+        moment: FleetMoment<'_>,
+    ) -> rusqlite::Result<BTreeSet<(String, String)>> {
+        let here = self.in_effect(PluginRules::new(described_plugins_on_conn(conn)?), moment);
+        // A grant that doesn't count here can replace one that does, so neither of the two
+        // answers holds all of them.
+        let anywhere = self.in_effect(AnyRow, moment);
+        Ok(here
+            .rows
+            .into_iter()
+            .chain(anywhere.rows)
+            .filter(|row| {
+                matches!(&row.holder, Holder::Agent { agent_id, .. } if agent_ids.contains(agent_id))
+                    && row.subject.id == package
+                    && row.resource.is_none()
+            })
+            .flat_map(|row| {
+                let row_key = row.row_key;
+                row.grants
+                    .into_iter()
+                    .map(move |grant| (grant.id, row_key.clone()))
+            })
+            .collect())
+    }
+
+    /// Whether another grant took this one's place. It's asked for what each record would be
+    /// answered with, because the guard tells that only about records it still has to report.
+    fn is_replaced(&self, rules: PluginRules, grant_id: &str, moment: FleetMoment<'_>) -> bool {
+        Guard::new(rules)
+            .opened(&self.state, None, &self.env(moment), &mut random)
+            .answers
+            .iter()
+            .any(|answer| answer.record_id == grant_id && answer.state == AnswerState::Superseded)
+    }
+}
+
+/// One Fonso and one plugin that the records allow, and by which grants.
+struct AllowedPair {
+    agent_id: String,
+    package: String,
+    row_key: String,
+    grants: Vec<(String, String)>,
+    paused: bool,
+}
+
+impl AllowedPair {
+    /// When the person signed the newest of the grants.
+    fn granted_at_ms(&self, rules: &PluginRules) -> i64 {
+        self.grants
+            .iter()
+            .filter_map(|(id, _)| rules.seen(id))
+            .map(|grant| i64::try_from(grant.issued_at_ms).unwrap_or(i64::MAX))
+            .max()
+            .unwrap_or_default()
+    }
+}
+
+/// The pairs of the rows that count here now. A record can hold rows of several plugins, and
+/// those of a plugin that isn't installed as they describe it are in effect all the same: the
+/// guard can't tell. They're left out here, and count once their plugin fits. A person can take away a single action on another
+/// computer, but a plugin has no smaller unit of access here, so all of them are needed.
+fn allowed_pairs(in_effect: InEffect, rules: &PluginRules) -> Vec<AllowedPair> {
+    let mut pairs = BTreeMap::<(String, String), (AllowedPair, BTreeSet<String>)>::new();
+    for row in in_effect.rows {
+        let Holder::Agent { agent_id, .. } = row.holder else {
+            continue;
+        };
+        let grants: Vec<_> = row
+            .grants
+            .into_iter()
+            .filter(|grant| rules.counts_here(&grant.id, &row.row_key))
+            .map(|grant| (grant.id, grant.digest))
+            .collect();
+        if grants.is_empty() {
+            continue;
+        }
+        let (pair, actions) = pairs
+            .entry((row.subject.id.clone(), agent_id.clone()))
+            .or_insert_with(|| {
+                (
+                    AllowedPair {
+                        agent_id,
+                        package: row.subject.id,
+                        row_key: row.row_key,
+                        grants: Vec::new(),
+                        paused: row.paused,
+                    },
+                    BTreeSet::new(),
+                )
+            });
+        actions.extend(row.actions.into_iter().map(|action| action.id));
+        pair.grants.extend(grants);
+    }
+    pairs
+        .into_values()
+        .filter(|(pair, actions)| {
+            rules
+                .installed
+                .get(&pair.package)
+                .is_some_and(|plugin| plugin.action_ids().iter().all(|id| actions.contains(*id)))
+        })
+        .map(|(mut pair, _)| {
+            pair.grants.sort();
+            pair.grants.dedup();
+            pair
+        })
+        .collect()
+}
+
+impl PlexusStore {
+    /// Wakes the task that rechecks the records, after a plugin or a Fonso changed.
+    pub fn wake_fleet_recheck(&self) {
+        self.fleet_recheck.notify_one();
+    }
+
+    pub async fn fleet_recheck_due(&self) {
+        self.fleet_recheck.notified().await;
+    }
+
+    /// Run one write that can change the document, and write the mark file after it.
+    pub(crate) fn fleet_write<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        let mut steps = self.fleet_mark.steps.lock().expect("fleet guard lock");
+        self.fleet_write_locked(&mut steps, work)
+    }
+
+    fn fleet_write_locked<T>(
+        &self,
+        steps: &mut Steps,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        let (value, mark) = self.plugin_write(false, |conn| {
+            let value = work(conn)?;
+            // A document that can't be read hasn't been changed either.
+            let mark = Document::read(conn).ok().and_then(|doc| doc.state.mark());
+            Ok((value, mark))
+        })?;
+        if let Some(mark) =
+            mark.filter(|mark| steps.compared && steps.written.as_ref() != Some(mark))
+        {
+            match self.fleet_mark.write(&mark) {
+                Ok(()) => steps.written = Some(mark),
+                // The next start then finds an older mark and pauses. That's the safe side.
+                Err(error) => tracing::warn!(
+                    target: "governance",
+                    %error,
+                    "the mark of shared permissions could not be written"
+                ),
+            }
+        }
+        Ok(value)
+    }
+
+    /// Run one step of the guard. An inner refusal changed nothing.
+    pub fn fleet_step(
+        &self,
+        call: FleetCall<'_>,
+        moment: FleetMoment<'_>,
+    ) -> Result<Result<FleetStep, Refusal>, StoreError> {
+        let mut steps = self.fleet_mark.steps.lock().expect("fleet guard lock");
+        let mark = match call {
+            FleetCall::Opened { .. } => {
+                let mark = self.fleet_mark.read();
+                steps.compared = true;
+                mark
+            }
+            _ => None,
+        };
+        self.fleet_write_locked(&mut steps, |conn| {
+            let mut document = match Document::read(conn) {
+                Ok(document) => document,
+                Err(error) if matches!(call, FleetCall::Opened { .. }) => {
+                    // Written by a later version, or damaged. What it allows can't be checked
+                    // any more, so it ends here. The document stays for whoever can read it.
+                    tracing::error!(
+                        target: "governance",
+                        %error,
+                        "shared permissions can't be read; access that came from them is off"
+                    );
+                    let ended =
+                        follow_records_on_conn(self, conn, &WantedPairs::new(), moment.now_ms)?;
+                    return Ok(Ok(FleetStep {
+                        pair_changes: ended.pair_changes,
+                        ..FleetStep::default()
+                    }));
+                }
+                Err(error) => return Err(error),
+            };
+            let known = (document.fleet_id.clone(), document.machine_id.clone());
+            match &call {
+                FleetCall::Opened { machine_id } => {
+                    if let Some(id) = machine_id {
+                        document.machine_id = Some((*id).to_owned());
+                    }
+                }
+                FleetCall::KeyBook { fleet, machine_id } => {
+                    match fleet {
+                        CurrentFleet::NotSaid => {}
+                        CurrentFleet::None => document.fleet_id = None,
+                        CurrentFleet::Is(id) => document.fleet_id = Some(id.clone()),
+                    }
+                    if let Some(id) = machine_id {
+                        document.machine_id = Some((*id).to_owned());
+                    }
+                }
+                _ => {}
+            }
+            let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+            let env = document.env(moment);
+            let step = match &call {
+                FleetCall::Opened { .. } => {
+                    guard.opened(&document.state, mark.as_ref(), &env, &mut random)
+                }
+                FleetCall::Deliver { container } => {
+                    match guard.record_deliver(&document.state, container, &env) {
+                        Ok(step) => step,
+                        Err(refusal) => return Ok(Err(refusal)),
+                    }
+                }
+                FleetCall::CaughtUp { through, fleet_id } => {
+                    match guard.records_caught_up(&document.state, *through, *fleet_id, &env) {
+                        Ok(step) => step,
+                        Err(refusal) => return Ok(Err(refusal)),
+                    }
+                }
+                FleetCall::Recheck | FleetCall::KeyBook { .. } => {
+                    guard.recheck(&document.state, &env)
+                }
+                FleetCall::Answered { answer } => guard.answered(&document.state, answer),
+                FleetCall::Signed { revoke_id } => {
+                    guard.signed(&document.state, &(*revoke_id).to_owned())
+                }
+            };
+            let fleet_changed = known.0 != document.fleet_id;
+            let identity_changed = fleet_changed || known.1 != document.machine_id;
+            // The same comparison with which the guard paused.
+            let restored = matches!(call, FleetCall::Opened { .. })
+                && (mark.is_none() || document.state.mark() != mark);
+            let applied = self.apply_step_on_conn(
+                conn,
+                &mut document,
+                guard.rules(),
+                step,
+                identity_changed,
+                moment,
+            )?;
+            let env = document.env(moment);
+            let paused = guard.paused(&document.state, &env);
+            Ok(Ok(FleetStep {
+                next_change_ms: guard
+                    .next_expiry(&document.state, &env)
+                    .and_then(|at| i64::try_from(at).ok()),
+                paused,
+                all_records_wanted: restored || (fleet_changed && paused),
+                fleet_changed,
+                in_fleet: document.fleet_id.is_some(),
+                answers: applied.0,
+                pair_changes: applied.1.pair_changes,
+            }))
+        })
+    }
+
+    /// Save what a step decided, and the grants that follow from it.
+    fn apply_step_on_conn<T>(
+        &self,
+        conn: &Connection,
+        document: &mut Document,
+        rules: &PluginRules,
+        step: Step<T>,
+        save_anyway: bool,
+        moment: FleetMoment<'_>,
+    ) -> rusqlite::Result<(Vec<Answer>, Followed)> {
+        let save = step.state.is_some() || save_anyway;
+        if let Some(state) = step.state {
+            document.state = state;
+        }
+        if save {
+            document.save(conn)?;
+        }
+        let applied = match step.in_effect {
+            Some(in_effect) => {
+                let retired = retired_on_conn(conn)?;
+                let mut wanted = WantedPairs::new();
+                for pair in allowed_pairs(in_effect, rules) {
+                    if pair.paused || retired.contains(&pair.agent_id) {
+                        continue;
+                    }
+                    let granted_at_ms = pair.granted_at_ms(rules);
+                    let (record_id, _) = pair
+                        .grants
+                        .into_iter()
+                        .next()
+                        .expect("a row in effect names a grant");
+                    wanted.entry(pair.package).or_default().insert(
+                        pair.agent_id,
+                        Wanted {
+                            record_id,
+                            granted_at_ms,
+                        },
+                    );
+                }
+                follow_records_on_conn(self, conn, &wanted, moment.now_ms)?
+            }
+            None => Followed::default(),
+        };
+        Ok((step.answers, applied))
+    }
+
+    /// Take a plugin away from these Fonsos in the records, in the caller's write and after
+    /// the caller removed their grants here. Nothing is recorded when no record gives this
+    /// access, or when this computer is in no group.
+    pub(super) fn remove_from_records_on_conn(
+        &self,
+        conn: &Connection,
+        agent_ids: &BTreeSet<String>,
+        package: &str,
+        reach: Scope,
+        now: i64,
+    ) -> rusqlite::Result<Vec<PluginPairChange>> {
+        let moment = FleetMoment {
+            keys: None,
+            now_ms: now,
+        };
+        let mut document = match Document::read(conn) {
+            Ok(document) => document,
+            Err(error) => {
+                // A person's removal has to work on this computer at least.
+                tracing::error!(
+                    target: "governance",
+                    %error,
+                    "shared permissions can't be read; a removal counts only on this computer"
+                );
+                return Ok(Vec::new());
+            }
+        };
+        if document.fleet_id.is_none() {
+            return Ok(Vec::new());
+        }
+        let named: Vec<_> = document
+            .grants_of(conn, agent_ids, package, moment)?
+            .into_iter()
+            .collect();
+        let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+        let mut last = None;
+        for cancels in named.chunks(MAX_CANCELS) {
+            let cancels = cancels
+                .iter()
+                .map(|(grant_id, row_key)| cancel(grant_id, row_key))
+                .collect();
+            let step = guard
+                .remove(
+                    &document.state,
+                    cancels,
+                    reach,
+                    &document.env(moment),
+                    &mut random,
+                )
+                .map_err(backend)?;
+            if let Some(state) = &step.state {
+                document.state = state.clone();
+            }
+            last = Some(step);
+        }
+        let Some(step) = last else {
+            return Ok(Vec::new());
+        };
+        let (_, applied) =
+            self.apply_step_on_conn(conn, &mut document, guard.rules(), step, false, moment)?;
+        // The next step sends the removal and what became of the grants.
+        self.wake_fleet_recheck();
+        Ok(applied.pair_changes)
+    }
+
+    /// The same for every Fonso that has the plugin on this connection from a record.
+    pub(super) fn remove_records_of_connection_on_conn(
+        &self,
+        conn: &Connection,
+        connection_id: &str,
+        package: &str,
+        now: i64,
+    ) -> rusqlite::Result<Vec<PluginPairChange>> {
+        let agents = record_agents_on_conn(conn, connection_id)?;
+        self.remove_from_records_on_conn(conn, &agents, package, Scope::ThisComputer, now)
+    }
+
+    /// Remove exactly one shared permission on all computers, as the Permissions page asked.
+    ///
+    /// It also works for a grant that doesn't count here any more, for example because the
+    /// person removed it on this computer before. A repeated request gets the same record.
+    /// Without a group there's nobody to tell and nothing from records that could count.
+    pub(crate) fn apply_fleet_revoke(
+        &self,
+        revoke_id: &str,
+        grant_id: &str,
+        row_key: &str,
+        now: i64,
+    ) -> Result<FleetRevokeApplied, StoreError> {
+        let moment = FleetMoment {
+            keys: None,
+            now_ms: now,
+        };
+        self.fleet_write(|conn| {
+            let known = conn
+                .query_row(
+                    "SELECT record_id, record_digest FROM fleet_revoke_requests WHERE revoke_id=?1",
+                    [revoke_id],
+                    |row| {
+                        Ok(FleetRevokeRef {
+                            id: row.get(0)?,
+                            digest: row.get(1)?,
+                        })
+                    },
+                )
+                .optional()?;
+            if known.is_some() {
+                return Ok(FleetRevokeApplied {
+                    record: known,
+                    ..FleetRevokeApplied::not_found()
+                });
+            }
+            let mut document = Document::read(conn)?;
+            let rules =
+                || Ok::<_, rusqlite::Error>(PluginRules::new(described_plugins_on_conn(conn)?));
+            // Another grant under the same row of the page isn't the one that was reviewed,
+            // and removing the older one would take the newer one with it.
+            if document.fleet_id.is_none() || document.is_replaced(rules()?, grant_id, moment) {
+                return Ok(FleetRevokeApplied::not_found());
+            }
+            let guard = Guard::new(rules()?);
+            let in_effect = guard
+                .recheck(&document.state, &document.env(moment))
+                .in_effect
+                .unwrap_or_default();
+            let counted = allowed_pairs(in_effect, guard.rules()).iter().any(|pair| {
+                pair.row_key == row_key && pair.grants.iter().any(|(id, _)| id == grant_id)
+            });
+            let step = guard
+                .remove(
+                    &document.state,
+                    vec![cancel(grant_id, row_key)],
+                    Scope::Fleet,
+                    &document.env(moment),
+                    &mut random,
+                )
+                .map_err(backend)?;
+            let id = step.reply.clone();
+            let (_, applied) =
+                self.apply_step_on_conn(conn, &mut document, guard.rules(), step, false, moment)?;
+            let record = guard
+                .removals_to_sign(&document.state, &document.env(moment))
+                .into_iter()
+                .find(|removal| removal.id == id)
+                .map(|removal| FleetRevokeRef {
+                    id,
+                    digest: fingerprint(&removal.record),
+                })
+                .ok_or_else(|| backend("a new removal is missing from its own state"))?;
+            conn.execute(
+                "INSERT INTO fleet_revoke_requests (revoke_id, record_id, record_digest)
+                 VALUES (?1, ?2, ?3)",
+                (revoke_id, &record.id, &record.digest),
+            )?;
+            self.wake_fleet_recheck();
+            Ok(FleetRevokeApplied {
+                outcome: if counted {
+                    DurableRevokeOutcome::Revoked
+                } else {
+                    DurableRevokeOutcome::NotFound
+                },
+                record: Some(record),
+                revoked_grants: applied.revoked_grants,
+                pair_changes: applied.pair_changes,
+            })
+        })
+    }
+
+    /// The Fonso and the plugin behind an access row that the page still shows, although the
+    /// records are paused and the row isn't listed now.
+    pub(crate) fn paused_pair_on_conn(
+        &self,
+        conn: &Connection,
+        now: i64,
+        is_row: impl Fn(&str, &str) -> bool,
+    ) -> rusqlite::Result<Option<PausedPair>> {
+        let Ok(document) = Document::read(conn) else {
+            return Ok(None);
+        };
+        let moment = FleetMoment {
+            keys: None,
+            now_ms: now,
+        };
+        let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+        let in_effect = guard
+            .recheck(&document.state, &document.env(moment))
+            .in_effect
+            .unwrap_or_default();
+        for pair in allowed_pairs(in_effect, guard.rules()) {
+            if !pair.paused {
+                continue;
+            }
+            let Some((package, _)) =
+                package_for_row_on_conn(conn, |connection| is_row(&pair.agent_id, connection))?
+            else {
+                continue;
+            };
+            if package == pair.package {
+                return Ok(Some(PausedPair {
+                    granted_at_ms: pair.granted_at_ms(guard.rules()),
+                    agent_id: pair.agent_id,
+                    package,
+                }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The shared permission behind each pair of a Fonso and a package that has one. Of
+    /// several, the one with the smallest id is named.
+    pub(crate) fn fleet_rows_on_conn(
+        &self,
+        conn: &Connection,
+        now: i64,
+    ) -> rusqlite::Result<BTreeMap<(String, String), FleetRow>> {
+        // Without the document the rows are still listed, and can be removed here.
+        let Ok(document) = Document::read(conn) else {
+            return Ok(BTreeMap::new());
+        };
+        let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+        let moment = FleetMoment {
+            keys: None,
+            now_ms: now,
+        };
+        let in_effect = guard
+            .recheck(&document.state, &document.env(moment))
+            .in_effect
+            .unwrap_or_default();
+        Ok(allowed_pairs(in_effect, guard.rules())
+            .into_iter()
+            .filter(|pair| !pair.paused)
+            .filter_map(|pair| {
+                let (grant_id, record_digest) = pair.grants.into_iter().next()?;
+                let computers = guard.rules().seen(&grant_id)?.computers;
+                Some((
+                    (pair.agent_id, pair.package),
+                    FleetRow {
+                        grant_id,
+                        record_digest,
+                        row_key: pair.row_key,
+                        computers,
+                    },
+                ))
+            })
+            .collect())
+    }
+
+    /// One page of the records that this computer can hand back.
+    pub fn fleet_records_held(
+        &self,
+        cursor: Option<&str>,
+        limit: PageLimit,
+        now: i64,
+    ) -> Result<Result<Page, Refusal>, StoreError> {
+        self.inner.with_read(|conn| {
+            let document = Document::read(conn)?;
+            let env = document.env(FleetMoment {
+                keys: None,
+                now_ms: now,
+            });
+            Ok(Guard::new(AnyRow).records_held(&document.state, cursor, limit, &env))
+        })
+    }
+
+    /// This computer's removals that nobody has taken over for signing yet, oldest first,
+    /// each with the time at which the person made it.
+    pub fn fleet_removals_to_sign(&self) -> Result<Vec<(i64, RemovalToSign)>, StoreError> {
+        self.inner.with_read(|conn| {
+            let document = Document::read(conn)?;
+            let env = document.env(FleetMoment {
+                keys: None,
+                now_ms: 0,
+            });
+            let mut removals: Vec<_> = Guard::new(AnyRow)
+                .removals_to_sign(&document.state, &env)
+                .into_iter()
+                .map(|removal| {
+                    let made_at = match Record::decode(&removal.record) {
+                        Ok(Record::Revoke(revoke)) => {
+                            i64::try_from(revoke.issued_at_ms).unwrap_or(i64::MAX)
+                        }
+                        _ => 0,
+                    };
+                    (made_at, removal)
+                })
+                .collect();
+            removals.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
+            Ok(removals)
+        })
+    }
+
+    /// Whether Agents and Projects called this Fonso retired, as far as shared permissions
+    /// have to know it: a record can still give a retired Fonso access.
+    pub fn fleet_retired_agents(&self) -> Result<BTreeSet<String>, StoreError> {
+        self.inner.with_read(retired_on_conn)
+    }
+
+    /// Returns whether this is news.
+    pub fn set_fleet_agent_retired(
+        &self,
+        agent_id: &str,
+        retired: bool,
+    ) -> Result<bool, StoreError> {
+        let changed = self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                if retired {
+                    "INSERT OR IGNORE INTO fleet_retired_agents (agent_id) VALUES (?1)"
+                } else {
+                    "DELETE FROM fleet_retired_agents WHERE agent_id=?1"
+                },
+                [agent_id],
+            )
+            .map(|rows| rows != 0)
+        })?;
+        if changed {
+            self.wake_fleet_recheck();
+        }
+        Ok(changed)
+    }
+}
+
+/// What a removal on all computers did.
+pub(crate) struct FleetRevokeApplied {
+    pub outcome: DurableRevokeOutcome,
+    pub record: Option<FleetRevokeRef>,
+    /// Grant id, connection and agent.
+    pub revoked_grants: Vec<(String, String, Option<String>)>,
+    pub pair_changes: Vec<PluginPairChange>,
+}
+
+impl FleetRevokeApplied {
+    fn not_found() -> Self {
+        Self {
+            outcome: DurableRevokeOutcome::NotFound,
+            record: None,
+            revoked_grants: Vec::new(),
+            pair_changes: Vec::new(),
+        }
+    }
+}
+
+/// A pair that a paused record gives.
+pub(crate) struct PausedPair {
+    pub agent_id: String,
+    pub package: String,
+    pub granted_at_ms: i64,
+}
+
+/// Whether a request names a shared permission in the form that records use.
+pub fn is_shared_row(grant_id: &str, row_key: &str) -> bool {
+    grant_id.len() == 32
+        && grant_id
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && valid_row_key(row_key)
+}
+
+fn cancel(grant_id: &str, row_key: &str) -> Cancel {
+    Cancel::Grant {
+        grant_id: grant_id.to_owned(),
+        row_key: Some(row_key.to_owned()),
+        action_id: None,
+    }
+}
+
+fn retired_on_conn(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    let mut query = conn.prepare("SELECT agent_id FROM fleet_retired_agents")?;
+    let agents = query.query_map([], |row| row.get(0))?;
+    agents.collect()
+}
+
+#[cfg(test)]
+#[path = "../../tests/support/fleet_records.rs"]
+pub(crate) mod samples;
+#[cfg(test)]
+#[path = "fleet_guard_tests.rs"]
+mod tests;

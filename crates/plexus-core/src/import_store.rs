@@ -36,6 +36,12 @@ const TABLES: &[&str] = &[
     "email_rules",
     "grants",
     "plugin_grant_sources",
+    // Shared permissions travel with the grants worked out from them. The mark
+    // file isn't imported, so they pause until this computer has caught up.
+    "fleet_guard",
+    "plugin_accepted_reach",
+    "fleet_retired_agents",
+    "fleet_revoke_requests",
     "label_grants",
     "label_grant_revocations",
     "policies",

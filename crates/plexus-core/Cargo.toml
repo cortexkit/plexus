@@ -62,6 +62,10 @@ subc-os = { workspace = true }
 tokio = { workspace = true }
 plexus-probe = { path = "../plexus-probe" }
 
+# Sets the attribute that keeps one file out of Time Machine.
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
 cortexkit-lease = "=0.1.14"
 
@@ -72,4 +76,7 @@ jsonschema = { version = "0.60.0", default-features = false }
 plexus-core = { path = ".", features = ["test-support"] }
 # Independent oracle for exhaustive tests of the hand-written ISO-8601 parser.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# Sign records with made-up keys, in the versions that cortexkit-fleet-records uses.
+ed25519-dalek = "2.2"
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }

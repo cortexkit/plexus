@@ -15,6 +15,11 @@ mod access;
 mod added;
 #[path = "catalog_plugins/skills.rs"]
 mod skills;
+use access::records::{accept_reach_on_conn, forget_reach_on_conn};
+pub(super) use access::records::{
+    described_plugins_on_conn, follow_records_on_conn, package_for_row_on_conn,
+    record_agents_on_conn, Followed, Wanted, WantedPairs,
+};
 pub(super) use access::{agents_with_access_on_conn, RecoveryFence};
 use access::{
     current_pairs, labels, labels_on_conn, pair_changes, GrantPlan, Grants, Guard, JournalIds,
@@ -494,7 +499,7 @@ impl PlexusStore {
                 "catalog plugins cannot use the local MCP adapter".into(),
             ));
         }
-        self.plugin_write(true, |conn| {
+        let applied = self.plugin_write(true, |conn| {
             let installed = installs_on_conn(conn)?;
             check_claims(conn, &installed, reviewed, unchanged, access)?;
             let journal = JournalIds::read(self)?;
@@ -539,6 +544,7 @@ impl PlexusStore {
                 let mut plan = GrantPlan::new(&id, grants);
                 let next = &plugin.manifest.manifest;
                 let served = Served::new(next);
+                let mut still_accepted = None;
                 if let (Some(prior), Some(old_manifest)) = (prior, old_manifest.as_ref()) {
                     let preserve = preserves_plugin_authority(
                         old_manifest,
@@ -548,6 +554,13 @@ impl PlexusStore {
                         &prior.scopes,
                         &plugin.scopes,
                     );
+                    if preserve {
+                        still_accepted = crate::fleet_guard::reach_digest(
+                            old_manifest,
+                            prior.key_provider.as_deref(),
+                            &prior.scopes,
+                        );
+                    }
                     plan.upgrade(
                         &guard,
                         old_served.as_ref().filter(|_| preserve),
@@ -555,6 +568,17 @@ impl PlexusStore {
                         now,
                     )?;
                 }
+                accept_reach_on_conn(
+                    conn,
+                    &plugin.package,
+                    still_accepted.as_deref(),
+                    crate::fleet_guard::reach_digest(
+                        next,
+                        plugin.key_provider.as_deref(),
+                        &plugin.scopes,
+                    )
+                    .as_deref(),
+                )?;
                 if let Some(picks) = reviewed_access.and_then(|row| row.picks.as_ref()) {
                     let served = served.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
                     for agent in &picks.agent_ids {
@@ -631,7 +655,12 @@ impl PlexusStore {
                     .map(|(_, agent)| agent.clone())
                     .collect(),
             })
-        })
+        })?;
+        if !applied.changed_connections.is_empty() {
+            // A signed permission can speak about what is installed now.
+            self.wake_fleet_recheck();
+        }
+        Ok(applied)
     }
 
     fn remove_plugin_on_conn(
@@ -669,6 +698,7 @@ impl PlexusStore {
             return Ok(());
         }
         retire_manifest_on_conn(conn, CATALOG_PRINCIPAL, &prior.key)?;
+        forget_reach_on_conn(conn, &prior.package)?;
         conn.execute(
             "DELETE FROM catalog_plugin_installs WHERE package=?1",
             [&prior.package],

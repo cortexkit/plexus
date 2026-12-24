@@ -1,0 +1,250 @@
+//! Signed permission records to try the reader on.
+//!
+//! Every key, id and name is made up. The keys are fixed, and both signature schemes give the
+//! same signature for the same bytes, so a sample made from here never changes by itself.
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+
+use cortexkit_fleet_guard::cingulate_grant::{
+    Action, Decision, Effect, GrantInput, GrantPayload, Holder, RowInput, Subject, SubjectKind,
+};
+use cortexkit_fleet_guard::cortexkit_fleet_records::{
+    encode_container, fingerprint, signing_input, Cancel, Computers, DeviceKey,
+    Grant as GrantRecord, KeyBook, Record, Revoke, Signer,
+};
+use ed25519_dalek::Signer as _;
+use p256::ecdsa::{Signature, SigningKey};
+
+pub const HERE: &str = "0000000000000000000000000000000a";
+pub const ELSEWHERE: &str = "0000000000000000000000000000000b";
+pub const FLEET: &str = "fleet-example";
+const DAY_MS: u64 = 86_400_000;
+
+/// Another id for every number, in the form that records need.
+pub fn id(number: u64) -> String {
+    format!("{number:032x}")
+}
+
+pub fn phone() -> SigningKey {
+    SigningKey::from_slice(&[7; 32]).unwrap()
+}
+
+/// A phone that no key book knows.
+pub fn stranger() -> SigningKey {
+    SigningKey::from_slice(&[8; 32]).unwrap()
+}
+
+fn computer_key() -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&[9; 32])
+}
+
+pub fn public_key(key: &SigningKey) -> Vec<u8> {
+    key.verifying_key()
+        .to_encoded_point(false)
+        .as_bytes()
+        .to_vec()
+}
+
+pub fn computer_public_key() -> [u8; 32] {
+    computer_key().verifying_key().to_bytes()
+}
+
+#[derive(Clone, Default)]
+pub struct Book(BTreeMap<String, DeviceKey>);
+
+impl Book {
+    pub fn new() -> Self {
+        let mut book = Self::default();
+        book.register(&phone());
+        book
+    }
+
+    pub fn register(&mut self, key: &SigningKey) {
+        let public_key = public_key(key);
+        self.0.insert(
+            fingerprint(&public_key),
+            DeviceKey {
+                public_key,
+                registered_at_ms: 1,
+                removed_after: None,
+            },
+        );
+    }
+}
+
+impl KeyBook for Book {
+    fn device(&self, fingerprint: &str) -> Option<DeviceKey> {
+        self.0.get(fingerprint).cloned()
+    }
+
+    fn computer(&self, box_id: &str) -> Vec<[u8; 32]> {
+        if box_id == HERE {
+            vec![computer_public_key()]
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+fn action(id: &str, label: &str, effect: Effect, digest: &str) -> Action {
+    Action {
+        id: id.into(),
+        definition_digest: digest.into(),
+        label: label.into(),
+        effect,
+    }
+}
+
+/// "‹agent› may use ‹package›", for a plugin that asks before each change.
+pub fn may_use(agent_id: &str, package: &str, digest: &str) -> RowInput {
+    RowInput {
+        holder: Holder::Agent {
+            agent_id: agent_id.into(),
+            workers: None,
+        },
+        subject: Subject {
+            kind: SubjectKind::Package,
+            id: package.into(),
+            destination: None,
+        },
+        resource: None,
+        actions: vec![
+            action("plugin.read", "Read", Effect::Read, digest),
+            action(
+                "plugin.change",
+                "Change things after asking you",
+                Effect::Change,
+                digest,
+            ),
+        ],
+        groups: Vec::new(),
+        methods: None,
+    }
+}
+
+/// The same for a plugin with tools that change things without asking.
+pub fn may_use_unasked(agent_id: &str, package: &str, digest: &str, label: &str) -> RowInput {
+    let mut row = may_use(agent_id, package, digest);
+    row.actions.push(action(
+        "plugin.change_unasked",
+        label,
+        Effect::Change,
+        digest,
+    ));
+    row
+}
+
+/// A grant for two computers; every member can be changed before it's signed.
+#[derive(Clone)]
+pub struct GrantSpec {
+    pub number: u64,
+    pub rows: Vec<RowInput>,
+    pub issued_at_ms: u64,
+    pub replaces: Vec<String>,
+    pub expires_at_ms: Option<i64>,
+}
+
+impl GrantSpec {
+    pub fn new(number: u64, rows: Vec<RowInput>, issued_at_ms: u64) -> Self {
+        Self {
+            number,
+            rows,
+            issued_at_ms,
+            replaces: Vec::new(),
+            expires_at_ms: None,
+        }
+    }
+
+    pub fn replacing(mut self, number: u64) -> Self {
+        self.replaces.push(id(number));
+        self
+    }
+
+    fn parts(&self) -> (Record, Vec<u8>) {
+        let computers = vec![HERE.to_owned(), ELSEWHERE.to_owned()];
+        let payload = GrantPayload::encode(
+            GrantInput {
+                grant_id: id(self.number),
+                issuer: "plexus".into(),
+                decision: Decision::Use,
+                rows: self.rows.clone(),
+                computers: computers.clone(),
+                expires_at_ms: self.expires_at_ms,
+                replaces: self.replaces.clone(),
+            },
+            i64::try_from(self.issued_at_ms).unwrap(),
+        )
+        .unwrap();
+        let record = Record::Grant(GrantRecord {
+            id: id(self.number),
+            fleet_id: FLEET.into(),
+            issuer: "plexus".into(),
+            computers: Computers::Listed(computers),
+            payload_digest: payload.payload_digest(),
+            issued_at_ms: self.issued_at_ms,
+            deliver_until_ms: self.issued_at_ms + 7 * DAY_MS,
+        });
+        (record, payload.canonical_bytes().to_vec())
+    }
+
+    pub fn digest(&self) -> String {
+        self.parts().0.canonical_digest().unwrap()
+    }
+
+    pub fn sign(&self) -> Vec<u8> {
+        self.sign_with(&phone())
+    }
+
+    pub fn sign_with(&self, key: &SigningKey) -> Vec<u8> {
+        let (record, payload) = self.parts();
+        by_device(&record, key, Some(&payload))
+    }
+}
+
+fn by_device(record: &Record, key: &SigningKey, payload: Option<&[u8]>) -> Vec<u8> {
+    let signer = Signer::Device {
+        fingerprint: fingerprint(&public_key(key)),
+    };
+    let signature: Signature = key.sign(&signing_input(record, &signer));
+    encode_container(record, &signer, signature.to_der().as_bytes(), payload).unwrap()
+}
+
+/// A removal of whole grants on all computers, made by the person's phone.
+pub fn removal(number: u64, grants: &[u64], issued_at_ms: u64) -> Vec<u8> {
+    let record = Record::Revoke(Revoke {
+        id: id(number),
+        fleet_id: FLEET.into(),
+        issuer: "plexus".into(),
+        computers: Computers::Fleet,
+        cancels: grants
+            .iter()
+            .map(|&grant| Cancel::Grant {
+                grant_id: id(grant),
+                row_key: None,
+                action_id: None,
+            })
+            .collect(),
+        issued_at_ms,
+    });
+    by_device(&record, &phone(), None)
+}
+
+/// Signs a removal that this computer made, the way Connected Devices does.
+pub fn by_computer(record: &[u8]) -> Vec<u8> {
+    let Ok(Record::Revoke(revoke)) = Record::decode(record) else {
+        panic!("not a removal");
+    };
+    let signer = Signer::Computer {
+        box_id: HERE.into(),
+    };
+    revoke
+        .sign_with(&signer, |text| {
+            Ok::<_, std::convert::Infallible>(computer_key().sign(text).to_bytes())
+        })
+        .unwrap()
+}
+
+pub fn row_key(agent_id: &str, package: &str) -> String {
+    format!("agent:{agent_id}|package:{package}|*")
+}

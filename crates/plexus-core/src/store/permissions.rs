@@ -167,8 +167,9 @@ impl PlexusStore {
         // One Permissions row can stand for several grants, and such a row can
         // be a plugin-access pick. Take the same exclusive store write that
         // plugin installs and direct plugin revokes take, so neither can
-        // change the row between the time check and the revoke.
-        self.plugin_write(false, work)
+        // change the row between the time check and the revoke. The row can also
+        // come from a signed record, which the same write then has to remove.
+        self.fleet_write(work)
     }
 
     pub(crate) fn apply_rule_revoke(
