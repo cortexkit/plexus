@@ -7,12 +7,16 @@ use sha2::{Digest, Sha256};
 
 const GRANTS: &[(&str, &str)] = &[
     ("cancel_workflow_run", "write"),
+    ("force_cancel_workflow_run", "write"),
     ("rerun_workflow_run", "write"),
     ("rerun_failed_workflow_jobs", "write"),
     ("rerun_workflow_job", "write"),
     ("dispatch_workflow", "write"),
+    ("github.actions.run.get", "read"),
+    ("github.actions.job.get", "read"),
 ];
 const RUN: &str = "/repos/org/repo/actions/runs/123";
+const JOB: &str = "/repos/org/repo/actions/jobs/456";
 const DISPATCH: &str = "/repos/org/repo/actions/workflows/ci.yml/dispatches";
 const RUN_URL: &str = "https://github.com/org/repo/actions/runs/789";
 
@@ -34,8 +38,69 @@ fn cancel() -> Value {
     request("run cancel", json!({"run_id":123}), Value::Null)
 }
 
+fn force_cancel() -> Value {
+    request("run cancel", json!({"run_id":123}), json!({"force":true}))
+}
+
 fn rerun(body: Value) -> Value {
     request("run rerun", json!({"run_id":123}), body)
+}
+
+fn rerun_job() -> Value {
+    request("run rerun", json!({"job_id":456}), Value::Null)
+}
+
+/// GitHub's answer to a read of the run, whose code comes from `head`.
+fn run_from(head: Value) -> (u16, Value) {
+    (
+        200,
+        json!({"id":123, "name":"CI", "status":"completed",
+            "repository":{"full_name":"org/repo"}, "head_repository":head}),
+    )
+}
+
+fn own_run() -> (u16, Value) {
+    run_from(json!({"full_name":"org/repo"}))
+}
+
+fn fork_run() -> (u16, Value) {
+    run_from(json!({"full_name":"contributor/repo", "fork":true}))
+}
+
+fn job() -> (u16, Value) {
+    (
+        200,
+        json!({"id":456, "run_id":123, "name":"test", "status":"completed"}),
+    )
+}
+
+/// The answers GitHub gives in turn to `request`: those to the reads that have
+/// to come first, for a run of the repository itself, and then `answer`.
+fn answers(request: &Value, answer: (u16, Value)) -> Vec<(u16, Value)> {
+    let mut answers = Vec::new();
+    if request["action"] == "run rerun" {
+        if !request["target"]["job_id"].is_null() {
+            answers.push(job());
+        }
+        answers.push(own_run());
+    }
+    answers.push(answer);
+    answers
+}
+
+/// The calls of the reads in [`answers`], in the form [`Run::wire`] gives.
+fn reads(request: &Value) -> Vec<(String, Value)> {
+    let mut paths = Vec::new();
+    if request["action"] == "run rerun" {
+        if !request["target"]["job_id"].is_null() {
+            paths.push(JOB);
+        }
+        paths.push(RUN);
+    }
+    paths
+        .into_iter()
+        .map(|path| (format!("GET {path} HTTP/1.1"), Value::Null))
+        .collect()
 }
 
 fn start() -> Value {
@@ -65,6 +130,14 @@ fn accepted() -> Vec<Accepted> {
             cancel(),
             (202, json!({})),
             format!("{RUN}/cancel"),
+            json!({}),
+            plain(),
+        ),
+        (
+            "run-cancel-force",
+            force_cancel(),
+            (202, json!({})),
+            format!("{RUN}/force-cancel"),
             json!({}),
             plain(),
         ),
@@ -102,9 +175,9 @@ fn accepted() -> Vec<Accepted> {
         ),
         (
             "run-rerun-job",
-            request("run rerun", json!({"job_id":456}), Value::Null),
+            rerun_job(),
             (201, json!({})),
-            "/repos/org/repo/actions/jobs/456/rerun".into(),
+            format!("{JOB}/rerun"),
             json!({}),
             plain(),
         ),
@@ -112,7 +185,7 @@ fn accepted() -> Vec<Accepted> {
             "run-rerun-job-debug",
             request("run rerun", json!({"job_id":456}), json!({"debug":true})),
             (201, json!({})),
-            "/repos/org/repo/actions/jobs/456/rerun".into(),
+            format!("{JOB}/rerun"),
             debug(),
             plain(),
         ),
@@ -156,6 +229,13 @@ fn vendor_refusals() -> Vec<VendorRefusal> {
         (
             "github-run-already-completed",
             cancel(),
+            409,
+            "Cannot cancel a workflow run that is completed.",
+            run("run_already_completed"),
+        ),
+        (
+            "github-run-already-completed-force",
+            force_cancel(),
             409,
             "Cannot cancel a workflow run that is completed.",
             run("run_already_completed"),
@@ -219,6 +299,42 @@ fn vendor_refusals() -> Vec<VendorRefusal> {
     ]
 }
 
+/// The name of a request that a read stops, the request, and GitHub's answers to
+/// its reads.
+type StoppedByRead = (&'static str, Value, Vec<(u16, Value)>);
+
+/// Repeats that are refused because the read of the run doesn't show that the
+/// run's code comes from the repository itself.
+fn from_a_fork() -> Vec<StoppedByRead> {
+    vec![
+        ("run-rerun-from-fork", rerun(Value::Null), vec![fork_run()]),
+        (
+            "run-rerun-failed-from-fork",
+            rerun(json!({"failed":true})),
+            vec![fork_run()],
+        ),
+        (
+            "run-rerun-job-from-fork",
+            rerun_job(),
+            vec![job(), fork_run()],
+        ),
+        (
+            "run-rerun-fork-deleted",
+            rerun(Value::Null),
+            vec![run_from(Value::Null)],
+        ),
+    ]
+}
+
+/// GitHub's answer when the read of a run fails and a later one may work.
+fn failed_read() -> StoppedByRead {
+    (
+        "run-rerun-read-failed",
+        rerun(Value::Null),
+        vec![(500, Value::Null)],
+    )
+}
+
 /// Requests refused before anything is claimed or sent, by the field the
 /// refusal names. [`oversized_inputs`] is one more, left out of the samples
 /// for its size.
@@ -255,6 +371,11 @@ fn malformed() -> Vec<(&'static str, Value, &'static str)> {
             "run-cancel-with-body",
             request("run cancel", json!({"run_id":123}), json!({"failed":false})),
             "failed",
+        ),
+        (
+            "run-cancel-force-not-boolean",
+            request("run cancel", json!({"run_id":123}), json!({"force":"true"})),
+            "force",
         ),
         (
             "run-cancel-job",
@@ -383,16 +504,17 @@ fn sample(name: &str, request: &Value, answers: &[(u16, Value)], run: &Run) -> V
 }
 
 #[test]
-fn each_run_request_makes_one_call_and_replays_its_answer() {
+fn each_run_request_writes_once_and_replays_its_answer() {
     for (name, request, answer, path, body, result) in accepted() {
-        let run = run_with(std::slice::from_ref(&answer));
+        let run = run_with(&answers(&request, answer));
         let first = run.call(&request);
         assert_eq!(
             first["result"],
             json!({"status":"completed", "result":result}),
             "{name}: {first}"
         );
-        let sent = [(format!("POST {path} HTTP/1.1"), body)];
+        let mut sent = reads(&request);
+        sent.push((format!("POST {path} HTTP/1.1"), body));
         assert_eq!(run.wire(), sent, "{name}");
         assert_eq!(run.call(&request)["result"], first["result"], "{name}");
         assert_eq!(run.wire(), sent, "{name}: a nonce must send only once");
@@ -438,14 +560,14 @@ fn a_workflow_file_name_is_one_encoded_path_segment() {
 /// second spelling finds the first one's receipt.
 #[test]
 fn a_flag_that_is_off_equals_one_left_out() {
-    let run = run_with(&[(201, json!({}))]);
+    let run = run_with(&[own_run(), (201, json!({}))]);
     let first = run.call(&rerun(json!({"failed":false, "debug":false})));
     assert_eq!(first["result"]["status"], "completed", "{first}");
     for body in [Value::Null, json!({}), json!({"debug":false})] {
         assert_eq!(run.call(&rerun(body))["result"], first["result"]);
     }
     assert_eq!(
-        run.wire(),
+        run.wire()[1..],
         [(format!("POST {RUN}/rerun HTTP/1.1"), json!({}))]
     );
     let other = run.call(&rerun(json!({"debug":true})));
@@ -454,12 +576,27 @@ fn a_flag_that_is_off_equals_one_left_out() {
 }
 
 #[test]
+fn a_cancel_that_is_not_forced_is_the_ordinary_one() {
+    let run = run_with(&[(202, json!({}))]);
+    let unforced = request("run cancel", json!({"run_id":123}), json!({"force":false}));
+    let first = run.call(&unforced);
+    assert_eq!(first["result"]["status"], "completed", "{first}");
+    assert_eq!(run.call(&cancel())["result"], first["result"]);
+    assert_eq!(
+        run.wire(),
+        [(format!("POST {RUN}/cancel HTTP/1.1"), json!({}))]
+    );
+    let forced = run.call(&force_cancel());
+    assert_eq!(forced["result"]["refusal_code"], "nonce_payload_mismatch");
+    run.server.join().unwrap();
+}
+
+#[test]
 fn githubs_refusals_give_a_reason_from_the_closed_list() {
     for (name, request, status, message, reason) in vendor_refusals() {
-        let run = run_with(&[(
-            status,
-            json!({"message":message, "status":status.to_string()}),
-        )]);
+        let answer = json!({"message":message, "status":status.to_string()});
+        let answers = answers(&request, (status, answer));
+        let run = run_with(&answers);
         let reply = run.call(&request);
         let code = match reason {
             Some((resource, reason)) => format!(
@@ -471,7 +608,118 @@ fn githubs_refusals_give_a_reason_from_the_closed_list() {
         assert_eq!(reply["result"]["retry_same_nonce"], false, "{name}");
         assert!(!reply.to_string().contains(message), "{name}: {reply}");
         assert_eq!(run.call(&request)["result"], reply["result"], "{name}");
-        assert_eq!(run.wire().len(), 1, "{name}");
+        assert_eq!(run.wire().len(), answers.len(), "{name}");
+        run.server.join().unwrap();
+    }
+}
+
+#[test]
+fn a_run_whose_code_comes_from_a_fork_is_never_repeated() {
+    let mut without_head = own_run();
+    without_head
+        .1
+        .as_object_mut()
+        .unwrap()
+        .remove("head_repository");
+    let mut other_run = own_run();
+    other_run.1["id"] = json!(124);
+    let mut other_repository = own_run();
+    other_repository.1["repository"]["full_name"] = json!("org/other");
+    let unclear = [
+        ("no head repository", without_head),
+        ("another run", other_run),
+        ("another repository", other_repository),
+        ("no run at all", (200, json!({}))),
+    ]
+    .map(|(name, answer)| (name, rerun(Value::Null), vec![answer]));
+    for (name, request, answers) in from_a_fork().into_iter().chain(unclear) {
+        let run = run_with(&answers);
+        let first = run.call(&request);
+        assert_eq!(
+            first["result"],
+            json!({"status":"refused", "refusal_code":"run_from_a_fork",
+                "code":"run_from_a_fork", "transmission":"not_sent",
+                "retryable":false, "retry_same_nonce":false,
+                "detail":{"message":"This run's code comes from a fork, so a bot can't repeat it. A person has to repeat it on GitHub."}}),
+            "{name}: {first}"
+        );
+        assert_eq!(run.call(&request)["result"], first["result"], "{name}");
+        assert_eq!(run.wire(), reads(&request), "{name}: only the reads");
+        run.server.join().unwrap();
+    }
+}
+
+#[test]
+fn the_repository_of_a_run_is_compared_without_case() {
+    let mut answer = run_from(json!({"full_name":"ORG/Repo"}));
+    answer.1["repository"]["full_name"] = json!("Org/Repo");
+    let run = run_with(&[answer, (201, json!({}))]);
+    let reply = run.call(&rerun(Value::Null));
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    run.server.join().unwrap();
+}
+
+/// Not knowing where the code comes from isn't the same as knowing that it
+/// comes from a fork. The refusal says what failed, and the same nonce may read
+/// again and then write.
+#[test]
+fn a_failed_read_of_the_run_sends_no_write_and_may_be_tried_again() {
+    const UNKNOWN: &str = "pre_dispatch_read_incomplete{reason: transport_unknown}";
+    const INVALID: &str = "pre_dispatch_read_incomplete{reason: invalid_response}";
+    let mut other_job = job();
+    other_job.1["id"] = json!(457);
+    let mut job_without_run = job();
+    job_without_run.1.as_object_mut().unwrap().remove("run_id");
+    let gone = || (404, json!({"message":"Not Found"}));
+    let hidden = || {
+        (
+            403,
+            json!({"message":"Resource not accessible by integration"}),
+        )
+    };
+    let run_reads = [
+        ("500", (500, Value::Null), UNKNOWN),
+        ("404", gone(), "vendor_rejected{status: 404}"),
+        ("403", hidden(), "vendor_rejected{status: 403}"),
+    ];
+    let job_reads = [
+        ("job 404", gone(), "vendor_rejected{status: 404}"),
+        ("job 403", hidden(), "vendor_rejected{status: 403}"),
+        ("another job", other_job, INVALID),
+        ("job without a run", job_without_run, INVALID),
+    ];
+    let cases = run_reads
+        .into_iter()
+        .flat_map(|(name, answer, code)| {
+            [
+                (name, rerun(Value::Null), vec![answer.clone()], code),
+                (name, rerun_job(), vec![job(), answer], code),
+            ]
+        })
+        .chain(
+            job_reads
+                .into_iter()
+                .map(|(name, answer, code)| (name, rerun_job(), vec![answer], code)),
+        );
+    for (name, request, failed, code) in cases {
+        let mut all = failed.clone();
+        all.extend(answers(&request, (201, json!({}))));
+        let run = run_with(&all);
+        let first = run.call(&request);
+        assert_eq!(
+            first["result"],
+            json!({"status":"refused", "refusal_code":code,
+                "transmission":"not_sent", "retry_same_nonce":true}),
+            "{name}: {first}"
+        );
+        assert_eq!(
+            run.wire(),
+            reads(&request)[..failed.len()],
+            "{name}: only reads"
+        );
+        let retry = run.call(&request);
+        assert_eq!(retry["result"]["status"], "completed", "{name}: {retry}");
+        assert_eq!(run.wire().len(), all.len(), "{name}");
         run.server.join().unwrap();
     }
 }
@@ -500,11 +748,12 @@ fn a_malformed_run_request_is_refused_by_field_and_never_sent() {
 #[test]
 fn an_unknown_outcome_stays_unknown_and_is_not_sent_again() {
     for (_, request, ..) in accepted() {
-        let run = run_with(&[(500, Value::Null)]);
+        let answers = answers(&request, (500, Value::Null));
+        let run = run_with(&answers);
         let first = run.call(&request);
         assert_eq!(first["result"], json!({"status":"outcome_unknown"}));
         assert_eq!(run.call(&request)["result"], first["result"]);
-        assert_eq!(run.wire().len(), 1, "{request}");
+        assert_eq!(run.wire().len(), answers.len(), "{request}");
         run.server.join().unwrap();
     }
 }
@@ -538,16 +787,19 @@ const REGENERATE: &str = "PLEXUS_REGENERATE_BOT_RUN_SAMPLES";
 fn the_samples_for_the_gh_shim_are_the_facades_real_replies() {
     let mut samples = Vec::new();
     for (name, request, answer, ..) in accepted() {
-        let answers = [answer];
+        let answers = answers(&request, answer);
         let run = run_with(&answers);
         samples.push(sample(name, &request, &answers, &run));
         run.server.join().unwrap();
     }
     for (name, request, status, message, _) in vendor_refusals() {
-        let answers = [(
-            status,
-            json!({"message":message, "status":status.to_string()}),
-        )];
+        let answer = json!({"message":message, "status":status.to_string()});
+        let answers = answers(&request, (status, answer));
+        let run = run_with(&answers);
+        samples.push(sample(name, &request, &answers, &run));
+        run.server.join().unwrap();
+    }
+    for (name, request, answers) in from_a_fork().into_iter().chain([failed_read()]) {
         let run = run_with(&answers);
         samples.push(sample(name, &request, &answers, &run));
         run.server.join().unwrap();

@@ -269,6 +269,10 @@ fn ownership_matches(
     matching: &BTreeSet<&str>,
 ) -> bool {
     use OwnershipCheck::*;
+    let reads = reads_for_kind(action).unwrap_or_default();
+    let reads_served = reads
+        .iter()
+        .all(|read| matching.contains(read) && kinds[*read].class == Class::Read);
     let enforced = match action {
         "comment_edit" => OwnComment,
         "comment_edit_last" => OwnLastComment,
@@ -278,12 +282,11 @@ fn ownership_matches(
         "stack_unstack" => OwnStackPullRequests,
         "resolve_thread" => OwnThreadPullRequest,
         "unresolve_thread" => ThreadInRepository,
-        _ => return kind.ownership.is_none(),
+        _ => return kind.ownership.is_none() && reads_served,
     };
     let Some(ownership) = &kind.ownership else {
         return false;
     };
-    let reads = reads_for_kind(action).unwrap_or_default();
     let expected_reads = match (enforced, ownership.check) {
         // Selecting the App's latest comment also proves the selected comment
         // belongs to the App. The weaker policy check needs only the item read.
@@ -291,8 +294,5 @@ fn ownership_matches(
         (actual, floor) if actual == floor => reads,
         _ => return false,
     };
-    ownership.reads == expected_reads
-        && reads
-            .iter()
-            .all(|read| matching.contains(read) && kinds[*read].class == Class::Read)
+    ownership.reads == expected_reads && reads_served
 }

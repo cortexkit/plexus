@@ -29,11 +29,11 @@
   // Issue-comment reactions are a third path again and are not declared either;
   // add_issue_comment below writes comments, it does not react to them.
   //
-  // The bot job log reads, github.actions.job.get and github.actions.job_log
-  // below, need the "Actions: read" permission on each bot's GitHub App. An
-  // App without it gets 403, which plexus returns as vendor_error with status
-  // 403: a permission refusal, never reported to the vault as a broken
-  // credential.
+  // The reads of runs and jobs, github.actions.run.get, github.actions.job.get
+  // and github.actions.job_log below, need the "Actions: read" permission on
+  // each bot's GitHub App. An App without it gets 403, which plexus returns to
+  // the read tools as vendor_error with status 403: a permission refusal, never
+  // reported to the vault as a broken credential.
   //
   // PILOT APP CANNOT MERGE, AND THAT IS EXPECTED RATHER THAN BROKEN. The App
   // backing this connection is minted with issues:write, pull_requests:write,
@@ -312,6 +312,25 @@
       }
     },
     {
+      // Repeating a run reads it first, because a bot may not repeat a run whose
+      // code comes from a fork. Needs Actions: read on the App.
+      // https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run
+      "name": "github.actions.run.get",
+      "risk": "read", "ask_first": false,
+      "http": {
+        "method": "GET",
+        "path": "/repos/{owner}/{repo}/actions/runs/{run_id}",
+        "args_schema": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "owner": {"type": "string"}, "repo": {"type": "string"},
+            "run_id": {"type": "integer", "minimum": 1}
+          },
+          "required": ["owner", "repo", "run_id"]
+        }
+      }
+    },
+    {
       // A byte range of a finished job's log, with the bot's installation
       // token. GitHub answers with a one-minute signed storage URL; the log is
       // fetched from it with a new request that carries no credential, as the
@@ -498,13 +517,28 @@
       }
     },
     {
-      // The five writes on workflow runs need "Actions: write" on the App.
-      // GitHub answers each with "accepted", before the run changes. Force
-      // cancel, approving, deleting and enabling are deliberately not declared.
+      // The six writes on workflow runs need "Actions: write" on the App.
+      // GitHub answers each with "accepted", before the run changes. Approving,
+      // deleting and enabling are deliberately not declared.
       // https://docs.github.com/en/rest/actions/workflow-runs#cancel-a-workflow-run
       "name":"cancel_workflow_run", "risk":"write", "facade_only":true,
       "http": {
         "method":"POST", "path":"/repos/{owner}/{repo}/actions/runs/{run_id}/cancel",
+        "args_schema": {
+          "type":"object", "additionalProperties":false,
+          "properties":{"owner":{"type":"string"}, "repo":{"type":"string"}, "run_id":{"type":"integer", "minimum":1}},
+          "required":["owner", "repo", "run_id"]
+        }
+      }
+    },
+    {
+      // Only for a run that the ordinary cancel above doesn't stop. That one
+      // comes first because a forced cancel also skips the steps the run would
+      // still do to clean up, such as those with an always() condition.
+      // https://docs.github.com/en/rest/actions/workflow-runs#force-cancel-a-workflow-run
+      "name":"force_cancel_workflow_run", "risk":"write", "facade_only":true,
+      "http": {
+        "method":"POST", "path":"/repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel",
         "args_schema": {
           "type":"object", "additionalProperties":false,
           "properties":{"owner":{"type":"string"}, "repo":{"type":"string"}, "run_id":{"type":"integer", "minimum":1}},

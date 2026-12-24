@@ -224,6 +224,19 @@ fn with_imported_bot(label: &str, onboard: impl FnOnce(&PlexusStore)) -> Importe
             {"id":123,"user":bot}
         ])),
     );
+    transport.set_response_for_method(
+        "github.actions.job.get",
+        "",
+        MockResponse::Success(json!({"status":200, "body":{"id":456, "run_id":123}})),
+    );
+    let repository = json!({"full_name":"org/repo"});
+    transport.set_response_for_method(
+        "github.actions.run.get",
+        "",
+        MockResponse::Success(
+            json!({"id":123, "repository":repository, "head_repository":repository}),
+        ),
+    );
     let engine = GovernanceEngine::new(
         store.clone(),
         Arc::new(
@@ -780,23 +793,33 @@ fn a_bot_first_bound_by_the_vaults_grants_can_write() {
     assert_eq!(actions(&calls), ["create_issue"]);
 }
 
-const RUN_WRITES: [&str; 5] = [
+const RUN_WRITES: [&str; 6] = [
     "cancel_workflow_run",
+    "force_cancel_workflow_run",
     "rerun_workflow_run",
     "rerun_failed_workflow_jobs",
     "rerun_workflow_job",
     "dispatch_workflow",
 ];
 
+/// The reads that go before a repeated run or job. A bot imported before the run
+/// requests existed has neither.
+const RUN_READS: [&str; 2] = ["github.actions.job.get", "github.actions.run.get"];
+
 /// Each request on a workflow run with the vault's name for it and GitHub's
 /// path as the vault writes it.
-fn run_requests() -> [(&'static str, &'static str, Value); 5] {
+fn run_requests() -> [(&'static str, &'static str, Value); 6] {
     let request = |action: &str, target: Value, body: Value| json!({"action":action, "repository":"org/repo", "target":target, "body":body});
     [
         (
             "github.actions.run.cancel",
             "runs/{run_id}/cancel",
             request("run cancel", json!({"run_id":123}), json!({})),
+        ),
+        (
+            "github.actions.run.force_cancel",
+            "runs/{run_id}/force-cancel",
+            request("run cancel", json!({"run_id":123}), json!({"force":true})),
         ),
         (
             "github.actions.run.rerun",
@@ -830,7 +853,26 @@ fn rules_with_run_requests() -> (
     plexus_core::github::agent_policy::ActivePolicy,
     plexus_core::github::agent_policy::CheckedGitHub,
 ) {
+    run_rules(true)
+}
+
+fn run_rules(
+    run_read: bool,
+) -> (
+    plexus_core::github::agent_policy::ActivePolicy,
+    plexus_core::github::agent_policy::CheckedGitHub,
+) {
     signed_policy_with(1, &["comment", "issue_create"], json!([]), |rules| {
+        // The older rules this starts from already have the read of a job.
+        if run_read {
+            rules["kinds"].as_array_mut().unwrap().push(json!({
+                "kind":"github.actions.run.get", "class":"read", "approval":"none",
+                "identity":"agent", "consent":null, "ownership":null,
+                "credential":{"github_permissions":{"actions":"read"}},
+                "requests":[{"rest":{"host":"api.github.com", "method":"GET",
+                    "path":"/repos/{owner}/{repo}/actions/runs/{id}"}}]
+            }));
+        }
         for (kind, path, _) in run_requests() {
             rules["kinds"].as_array_mut().unwrap().push(json!({
                 "kind":kind, "class":"speech", "approval":"none", "identity":"agent",
@@ -860,7 +902,7 @@ impl plexus_core::github::credential::GithubPolicyTokens for AskedKeys {
         _: &str,
         _: &Value,
     ) -> Result<ResolvedCredential, plexus_core::github::credential::BotCredentialFailure> {
-        unreachable!("a run request reads nothing")
+        unreachable!("a run request asks for a key by its kind")
     }
     fn prepare(
         &self,
@@ -881,7 +923,7 @@ impl plexus_core::github::credential::GithubPolicyTokens for AskedKeys {
         _: &Value,
         _: Option<&plexus_core::github::vocabulary::ActionBinding>,
     ) -> Result<ResolvedCredential, plexus_core::github::credential::RepoGetFailure> {
-        unreachable!("a run request reads nothing")
+        unreachable!("a run request asks for a key by its kind")
     }
     fn bind_repo_get_suffix(
         &self,
@@ -889,14 +931,14 @@ impl plexus_core::github::credential::GithubPolicyTokens for AskedKeys {
         _: &Value,
         _: Option<&str>,
     ) -> Result<plexus_core::github::vocabulary::ActionBinding, &'static str> {
-        unreachable!("a run request reads nothing")
+        unreachable!("a run request asks for a key by its kind")
     }
     fn record_leg(&self) {}
 }
 
-/// Take the run writes from every stored grant and ceiling: the bot then looks
+/// Take the run writes and their reads from every stored grant and ceiling: the bot then looks
 /// as it does when it was imported before they existed.
-fn forget_run_writes(fixture: &Imported) {
+fn forget_run_requests(fixture: &Imported) {
     let db = rusqlite::Connection::open(fixture._scratch.path()).unwrap();
     for (table, column) in [
         ("grants", "action_selectors"),
@@ -907,7 +949,7 @@ fn forget_run_writes(fixture: &Imported) {
                 "UPDATE {table} SET {column}=(SELECT json_group_array(value) FROM json_each({column})
                     WHERE value NOT IN (SELECT value FROM json_each(?1)))"
             ),
-            [json!(RUN_WRITES).to_string()],
+            [json!([&RUN_WRITES[..], &RUN_READS[..]].concat()).to_string()],
         )
         .unwrap();
     }
@@ -943,7 +985,7 @@ fn an_existing_bot_gets_the_run_requests_with_the_rules_that_define_them() {
             }
             bind_by_the_vaults_grants(store);
         });
-        forget_run_writes(&fixture);
+        forget_run_requests(&fixture);
         for reply in send_every_run_request(&fixture, "before") {
             assert_eq!(
                 reply["result"],
@@ -969,10 +1011,36 @@ fn an_existing_bot_gets_the_run_requests_with_the_rules_that_define_them() {
         }
         let sent: Vec<_> = fixture.transport.requests();
         let sent: Vec<_> = sent.iter().map(|call| call.action.as_str()).collect();
-        assert_eq!(sent, RUN_WRITES, "{label}");
+        assert_eq!(
+            sent,
+            [
+                "cancel_workflow_run",
+                "force_cancel_workflow_run",
+                "github.actions.run.get",
+                "rerun_workflow_run",
+                "github.actions.run.get",
+                "rerun_failed_workflow_jobs",
+                "github.actions.job.get",
+                "github.actions.run.get",
+                "rerun_workflow_job",
+                "dispatch_workflow",
+            ],
+            "{label}"
+        );
         assert_eq!(
             *keys.0.lock().unwrap(),
-            run_requests().map(|(kind, ..)| kind.to_owned()),
+            [
+                "github.actions.run.cancel",
+                "github.actions.run.force_cancel",
+                "github.actions.run.get",
+                "github.actions.run.rerun",
+                "github.actions.run.get",
+                "github.actions.run.rerun_failed",
+                "github.actions.job.get",
+                "github.actions.run.get",
+                "github.actions.job.rerun",
+                "github.actions.workflow.dispatch",
+            ],
             "the vault is asked with its own names"
         );
         // Nothing else grew: AFT may carry no write the import didn't name.
@@ -989,6 +1057,24 @@ fn an_existing_bot_gets_the_run_requests_with_the_rules_that_define_them() {
             vault_imported
         );
     }
+}
+
+/// Rules that don't serve the read of a run don't give a bot the repeats
+/// either: it could send none of them, because the read has to come first.
+#[test]
+fn rules_without_the_read_of_a_run_serve_no_repeats() {
+    let served = |run_read| {
+        let mut served = run_rules(run_read).1.served;
+        served.retain(|action| action.starts_with("github.actions."));
+        served
+    };
+    let starts_and_stops = [
+        "github.actions.run.cancel",
+        "github.actions.run.force_cancel",
+        "github.actions.workflow.dispatch",
+    ];
+    assert_eq!(served(false), starts_and_stops);
+    assert_eq!(served(true).len(), RUN_WRITES.len());
 }
 
 /// What the person or the operator took away stays away.
@@ -1024,7 +1110,7 @@ fn new_rules_restore_neither_a_block_nor_a_removed_carrier_grant() {
             import_new_app(store);
             bind_by_the_vaults_grants(store);
         });
-        forget_run_writes(&fixture);
+        forget_run_requests(&fixture);
         narrow(&fixture.store);
         let (active, checked) = rules_with_run_requests();
         fixture

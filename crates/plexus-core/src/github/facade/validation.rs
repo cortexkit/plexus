@@ -103,7 +103,7 @@ pub(crate) fn run_errors(path: &str, status: u16, body: &str) -> Vec<Value> {
         && segments.next().is_some()
         && matches!(
             segments.next(),
-            Some("cancel" | "rerun" | "rerun-failed-jobs" | "dispatches")
+            Some("cancel" | "force-cancel" | "rerun" | "rerun-failed-jobs" | "dispatches")
         )
         && segments.next().is_none();
     if !run_request {
@@ -307,6 +307,12 @@ mod tests {
         for (path, status, message, reason) in [
             (
                 run("cancel"),
+                409,
+                "Cannot cancel a workflow run that is completed.",
+                "run_already_completed",
+            ),
+            (
+                run("force-cancel"),
                 409,
                 "Cannot cancel a workflow run that is completed.",
                 "run_already_completed",
