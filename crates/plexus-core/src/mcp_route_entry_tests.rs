@@ -438,26 +438,31 @@ fn a_connection_without_a_readable_reviewed_digest_is_not_sent() {
 
 #[test]
 fn the_catalog_says_whether_the_adapter_takes_expect_digest() {
-    let modules = json!([
-        {"module_id": "mcp-stdio-adapter", "state": "running",
+    let catalog = |entries: Value| serde_json::from_value::<Vec<CatalogEntry>>(entries).unwrap();
+    let modules = catalog(json!([
+        {"module_id": "mcp-stdio-adapter", "roles": [], "control_ops": [], "state": "running",
          "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}},
-        {"module_id": "other", "state": "running",
+        {"module_id": "other", "roles": [], "control_ops": [], "state": "running",
          "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}
-    ]);
+    ]));
     assert!(catalog_advertises(
         &modules,
         "mcp-stdio-adapter",
         EXPECT_DIGEST_CAPABILITY
     ));
-    let older = json!([{"module_id": "mcp-stdio-adapter", "state": "running",
-        "capabilities": {"provides": []}}]);
+    let older = catalog(
+        json!([{"module_id": "mcp-stdio-adapter", "roles": [], "control_ops": [], "state": "running",
+        "capabilities": {"provides": []}}]),
+    );
     assert!(!catalog_advertises(
         &older,
         "mcp-stdio-adapter",
         EXPECT_DIGEST_CAPABILITY
     ));
-    let stopped = json!([{"module_id": "mcp-stdio-adapter", "state": "stopped",
-        "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}]);
+    let stopped = catalog(
+        json!([{"module_id": "mcp-stdio-adapter", "roles": [], "control_ops": [], "state": "stopped",
+        "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}]),
+    );
     assert!(!catalog_advertises(
         &stopped,
         "mcp-stdio-adapter",

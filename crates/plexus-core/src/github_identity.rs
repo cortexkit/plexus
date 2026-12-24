@@ -5,9 +5,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde::Deserialize;
 use serde_json::Value;
-
-pub use crate::subc_catalog::catalog_entry_present;
+use subc_client_rs::CatalogEntry;
 
 /// Errors raised while carrying a prefrontal request over the subc route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -608,7 +608,7 @@ fn cingulate_provides(modules: &Value, capability: &str) -> bool {
 
 fn module_provides(modules: &Value, module_id: &str, capability: &str) -> bool {
     modules.as_array().into_iter().flatten().any(|entry| {
-        catalog_entry_present(entry)
+        CatalogEntry::deserialize(entry).is_ok_and(|entry| entry.is_present())
             && entry["module_id"] == module_id
             && entry["nonce_verified"] == true
             && entry
@@ -745,21 +745,30 @@ mod tests {
 
     #[test]
     fn catalog_entries_count_as_present_until_a_terminal_or_unknown_state() {
-        assert!(catalog_entry_present(&serde_json::json!({})));
+        let entry = |state: Value| {
+            serde_json::json!({
+                "module_id": "sample", "roles": [], "control_ops": [], "state": state
+            })
+        };
+        let is_present =
+            |entry: &Value| CatalogEntry::deserialize(entry).is_ok_and(|entry| entry.is_present());
+        let mut without_state = entry(Value::Null);
+        without_state.as_object_mut().unwrap().remove("state");
+        assert!(is_present(&without_state));
         for state in ["running", "starting", "restarting"] {
-            assert!(
-                catalog_entry_present(&serde_json::json!({"state": state})),
-                "{state}"
-            );
+            assert!(is_present(&entry(serde_json::json!(state))), "{state}");
         }
         for state in ["stopped", "failed", "disabled", "hibernating"] {
-            assert!(
-                !catalog_entry_present(&serde_json::json!({"state": state})),
-                "{state}"
-            );
+            assert!(!is_present(&entry(serde_json::json!(state))), "{state}");
         }
-        assert!(!catalog_entry_present(&serde_json::json!({"state": null})));
-        assert!(!catalog_entry_present(&serde_json::json!({"state": 1})));
+        // CatalogEntry decodes explicit `"state": null` into `None`, the same
+        // value as an omitted `state`, and `CatalogEntry::is_present` treats
+        // `None` as present because older daemons omit `state` and list only
+        // connected modules. Plexus's old predicate treated `null` as absent.
+        // Real daemons omit `state` (and typed entries serialize `None` with
+        // the field omitted), so nothing live changes.
+        assert!(is_present(&entry(Value::Null)));
+        assert!(!is_present(&entry(serde_json::json!(1))));
     }
 
     #[test]
@@ -767,6 +776,8 @@ mod tests {
         let entry = |state: Option<&str>| {
             let mut entry = serde_json::json!({
                 "module_id": "cingulate",
+                "roles": [],
+                "control_ops": [],
                 "nonce_verified": true,
                 "capabilities": {"provides": ["consent-card-picks/v1"]},
             });
@@ -795,6 +806,8 @@ mod tests {
         let entry = |state: Option<&str>, verified: bool, provides: &[&str]| {
             let mut entry = serde_json::json!({
                 "module_id": "cingulate",
+                "roles": [],
+                "control_ops": [],
                 "nonce_verified": verified,
                 "capabilities": {"provides": provides},
             });
@@ -825,6 +838,8 @@ mod tests {
         let reads = |state: &str, provides: &[&str]| {
             cingulate_supports_option_presence(&serde_json::json!([{
                 "module_id": "cingulate",
+                "roles": [],
+                "control_ops": [],
                 "nonce_verified": true,
                 "state": state,
                 "capabilities": {"provides": provides},

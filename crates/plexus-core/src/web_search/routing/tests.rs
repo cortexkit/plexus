@@ -254,7 +254,7 @@ fn reports_pair_each_status_with_its_legacy_outcome() {
 #[test]
 fn the_catalog_must_list_exactly_one_verified_routing_provider() {
     let entry = |module: &str, verified: bool, provides: &[&str]| {
-        json!({"module_id": module, "nonce_verified": verified,
+        json!({"module_id": module, "roles": [], "control_ops": [], "nonce_verified": verified,
             "capabilities": {"provides": provides}})
     };
     let routing = entry("striatum", true, &["routing/v1"]);
@@ -279,7 +279,7 @@ fn the_catalog_must_list_exactly_one_verified_routing_provider() {
 #[test]
 fn terminal_and_unknown_routing_entries_count_as_absent() {
     let entry = |module: &str, state: Option<&str>| {
-        let mut entry = json!({"module_id": module, "nonce_verified": true,
+        let mut entry = json!({"module_id": module, "roles": [], "control_ops": [], "nonce_verified": true,
             "capabilities": {"provides": ["routing/v1"]}});
         if let Some(state) = state {
             entry["state"] = json!(state);
@@ -336,7 +336,7 @@ fn select_replies_name_a_route_or_say_why_not() {
 #[test]
 fn a_discovery_names_what_the_catalog_held() {
     let entry = |module: &str| {
-        json!({"module_id": module, "nonce_verified": true,
+        json!({"module_id": module, "roles": [], "control_ops": [], "nonce_verified": true,
             "capabilities": {"provides": ["routing/v1"]}})
     };
     let found = Discovery::of(Some(&json!([entry("striatum")])), 7);

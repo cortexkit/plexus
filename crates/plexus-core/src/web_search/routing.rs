@@ -16,7 +16,9 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
+use subc_client_rs::CatalogEntry;
 
 use crate::scope::CallScope;
 
@@ -511,7 +513,7 @@ pub(crate) fn catalog_owner_entry<'a>(
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|entry| crate::github_identity::catalog_entry_present(entry))
+        .filter(|entry| CatalogEntry::deserialize(*entry).is_ok_and(|entry| entry.is_present()))
         .filter(|entry| entry.get("nonce_verified").and_then(Value::as_bool) == Some(true))
         .filter(|entry| {
             entry
