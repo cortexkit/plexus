@@ -1,12 +1,15 @@
 {
   "method": "consent.request",
   "params": {
+    "asked_by": {
+      "agent_id": "agent_plex"
+    },
     "dedup_key": "access:plugin-cortexkit__google_gmail",
     "default": "not_now",
     "facts": [
       {
         "label": "Missing",
-        "value": "“Read and change your email, and send email” and “See and change your email settings and filters”"
+        "value": "Read and change your email, and send email\nSee and change your email settings and filters"
       },
       {
         "label": "Counts for",
@@ -15,6 +18,10 @@
       {
         "label": "On that page",
         "value": "Tick the box for each permission; Google may not do it by itself"
+      },
+      {
+        "label": "Also waiting",
+        "value": "ALF"
       }
     ],
     "kind": "consent",
@@ -34,7 +41,7 @@
         "label": "Don't ask again"
       }
     ],
-    "prompt": "PLEX wants to use “Send message”, and ALF wants to use “Search threads” in Gmail. Your Google sign-in doesn't allow that yet. You decide on Google's own page, and only there a permission is added.",
+    "prompt": "PLEX wants to use “Send message” in Gmail. Your Google sign-in doesn't allow that yet. You decide on Google's own page, and only there a permission is added.",
     "scope": {
       "connection_id": "plugin-cortexkit__google_gmail"
     },
@@ -48,6 +55,7 @@
       ]
     },
     "target": {
+      "id": "@cortexkit/plugin-google-gmail",
       "kind": "service",
       "label": "Gmail"
     },

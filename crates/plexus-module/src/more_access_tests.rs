@@ -42,6 +42,16 @@ const ALF: &str = "agent_alf";
 const EXECUTE: &str = "cloudflare_execute";
 const SEARCH: &str = "cloudflare_search";
 const EVERYDAY: &str = "card-check-setting/v1";
+const TARGET_ID: &str = "card-target-id/v1";
+/// All that the newest Approvals and Agent Coordination declare.
+const DECLARED: &[&str] = &[
+    CAPABILITY,
+    HOSTED_CAPABILITY,
+    ASKED_BY_CAPABILITY,
+    EVERYDAY,
+    TARGET_ID,
+    NOTICES_CAPABILITY,
+];
 
 fn fixtures(folder: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -84,6 +94,19 @@ impl CkcredRoutePeer for Vault {
 /// checks them against every refusal that Approvals recorded.
 fn filing_refusal(filing: &Value) -> Option<String> {
     let sign_in = &filing["sign_in"];
+    if let Some(asked_by) = filing.get("asked_by") {
+        if sign_in.is_null() {
+            return Some("asked_by is only for a card with sign_in".into());
+        }
+        let members = asked_by.as_object().map_or(0, |object| object.len());
+        let Some(agent) = asked_by["agent_id"].as_str().filter(|_| members == 1) else {
+            return Some("asked_by must be an object with exactly agent_id, a string".into());
+        };
+        let allowed = |byte: u8| byte.is_ascii_alphanumeric() || b"_-".contains(&byte);
+        if !(1..=128).contains(&agent.len()) || !agent.bytes().all(allowed) {
+            return Some("asked_by.agent_id must be 1 to 128 letters, digits, _ or -".into());
+        }
+    }
     if filing["kind"] != "consent" {
         return Some("sign_in requires consent kind".into());
     }
@@ -114,17 +137,29 @@ fn filing_refusal(filing: &Value) -> Option<String> {
     if options.iter().any(|option| option["effect"] != "decline") {
         return Some("sign_in requires every options[].effect to be decline".into());
     }
-    let members = ["id", "label", "provider", "resource", "scopes"];
+    let text = |member: &str| sign_in[member].as_str().unwrap_or_default();
+    // The vault knows where a sign-in at Google or Slack lives.
+    let hosted = ["google-workspace", "slack"].contains(&text("provider"));
+    if hosted && sign_in.get("resource").is_some() {
+        return Some("sign_in.resource is only for provider mcp".into());
+    }
+    let (members, refusal): (&[&str], _) = if hosted {
+        (
+            &["id", "label", "provider", "scopes"],
+            "sign_in must be an object with exactly label, provider, id and scopes, plus resource for mcp",
+        )
+    } else {
+        (
+            &["id", "label", "provider", "resource", "scopes"],
+            "sign_in must be an object with exactly label, provider, id, resource and scopes",
+        )
+    };
     if !sign_in
         .as_object()
-        .is_some_and(|object| object.keys().map(String::as_str).eq(members))
+        .is_some_and(|object| object.keys().eq(members))
     {
-        return Some(
-            "sign_in must be an object with exactly label, provider, id, resource and scopes"
-                .into(),
-        );
+        return Some(refusal.into());
     }
-    let text = |member: &str| sign_in[member].as_str().unwrap_or_default();
     let label = text("label");
     if label.trim().is_empty() || label.chars().count() > 64 || label.contains(char::is_control) {
         return Some(
@@ -132,17 +167,25 @@ fn filing_refusal(filing: &Value) -> Option<String> {
                 .into(),
         );
     }
-    if text("provider") != "mcp" {
+    if !hosted && text("provider") != "mcp" {
         return Some("sign_in.provider must be mcp".into());
     }
     let id = text("id");
-    if !id.starts_with("oauth:mcp:")
-        || id.len() > 200
-        || !id.bytes().all(|byte| byte.is_ascii_graphic())
-    {
-        return Some("sign_in.id must start with oauth:mcp: and be at most 200 printable ASCII characters without space".into());
+    let own = format!("oauth:{}", text("provider"));
+    let label = id.strip_prefix(&own);
+    let form = if hosted {
+        label.is_some_and(|rest| rest.is_empty() || (rest.starts_with(':') && rest.len() > 1))
+    } else {
+        id.starts_with("oauth:mcp:")
+    };
+    if !form || id.len() > 200 || !id.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Some(if hosted {
+            format!("sign_in.id must be {own} or {own}:<label> with a nonempty label, at most 200 printable ASCII characters without space")
+        } else {
+            "sign_in.id must start with oauth:mcp: and be at most 200 printable ASCII characters without space".into()
+        });
     }
-    let resource = text("resource");
+    let resource = if hosted { RESOURCE } else { text("resource") };
     let host = resource
         .strip_prefix("https://")
         .map(|rest| rest.split(['/', '?']).next().unwrap_or_default());
@@ -156,8 +199,11 @@ fn filing_refusal(filing: &Value) -> Option<String> {
     let scopes: Option<Vec<&str>> = sign_in["scopes"]
         .as_array()
         .and_then(|scopes| scopes.iter().map(Value::as_str).collect());
-    let Some(scopes) = scopes.filter(|scopes| (1..=512).contains(&scopes.len())) else {
-        return Some("sign_in.scopes must be an array of 1 to 512 strings".into());
+    let most = if hosted { 64 } else { 512 };
+    let Some(scopes) = scopes.filter(|scopes| (1..=most).contains(&scopes.len())) else {
+        return Some(format!(
+            "sign_in.scopes must be an array of 1 to {most} strings"
+        ));
     };
     let token = |scope: &&str| {
         (1..=256).contains(&scope.len())
@@ -175,34 +221,6 @@ fn filing_refusal(filing: &Value) -> Option<String> {
     }
     (scopes.iter().map(|scope| scope.len()).sum::<usize>() > 16_384)
         .then(|| "sign_in.scopes must be at most 16384 bytes together".into())
-}
-
-/// Approvals' rules for a sign-in at Google or Slack, as its owner stated them:
-/// no recorded sample of `consent-sign-in/v2` exists yet. The other members of
-/// the filing follow the rules of the first form.
-fn hosted_filing_refusal(filing: &Value) -> Option<String> {
-    let sign_in = &filing["sign_in"];
-    let members = ["id", "label", "provider", "scopes"];
-    if !sign_in
-        .as_object()
-        .is_some_and(|object| object.keys().map(String::as_str).eq(members))
-    {
-        return Some("sign_in has other members than label, provider, id and scopes".into());
-    }
-    let id = sign_in["id"].as_str().unwrap_or_default();
-    let own = format!("oauth:{}", sign_in["provider"].as_str().unwrap());
-    let label = id.strip_prefix(&own);
-    if !label.is_some_and(|rest| rest.is_empty() || (rest.starts_with(':') && rest.len() > 1)) {
-        return Some("sign_in.id must be oauth:<provider> or oauth:<provider>:<label>".into());
-    }
-    if sign_in["scopes"].as_array()?.len() > 64 {
-        return Some("sign_in.scopes must have at most 64 entries".into());
-    }
-    let mut first_form = filing.clone();
-    first_form["sign_in"]["provider"] = json!("mcp");
-    first_form["sign_in"]["id"] = json!("oauth:mcp:example");
-    first_form["sign_in"]["resource"] = json!(RESOURCE);
-    filing_refusal(&first_form)
 }
 
 #[derive(Default)]
@@ -298,11 +316,10 @@ impl ElicitationRoute for Approvals {
 
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
         let desk = self.0.lock().unwrap();
-        let of_approvals = [CAPABILITY, HOSTED_CAPABILITY, ASKED_BY_CAPABILITY, EVERYDAY];
-        let module = if of_approvals.contains(&capability) {
-            "cingulate"
-        } else {
+        let module = if capability == NOTICES_CAPABILITY {
             "prefrontal"
+        } else {
+            "cingulate"
         };
         module_id == module && !desk.away && desk.capabilities.contains(capability)
     }
@@ -319,17 +336,17 @@ impl ElicitationRoute for Approvals {
         }
         desk.calls.push((operation.into(), params.clone()));
         if operation == CONSENT_REQUEST {
-            let (needed, refusal) = if params["sign_in"]["provider"] == "mcp" {
-                (CAPABILITY, filing_refusal(&params))
+            let needed = if params["sign_in"]["provider"] == "mcp" {
+                CAPABILITY
             } else {
-                (HOSTED_CAPABILITY, hosted_filing_refusal(&params))
+                HOSTED_CAPABILITY
             };
             assert!(desk.capabilities.contains(needed), "{needed}");
             assert_eq!(
                 params.get("asked_by").is_some(),
                 desk.capabilities.contains(ASKED_BY_CAPABILITY)
             );
-            if let Some(message) = refusal {
+            if let Some(message) = filing_refusal(&params) {
                 return refuse("elicitation_invalid_request", &message);
             }
             let same = |card: &&mut Value| {
@@ -583,7 +600,7 @@ impl Rig {
             },
         );
         let approvals = Arc::new(Approvals::default());
-        approvals.declare(&[CAPABILITY, ASKED_BY_CAPABILITY, NOTICES_CAPABILITY]);
+        approvals.declare(DECLARED);
         let vault = Arc::new(Vault(Mutex::new(Value::Null)));
         let scratch = Scratch::database("more-access");
         let path = scratch.to_str().unwrap().to_owned();
@@ -811,30 +828,48 @@ fn closed(approvals: &Approvals) -> Value {
 /// it takes.
 #[test]
 fn the_stand_in_keeps_approvals_recorded_rules() {
-    let refusals = sample("consent-sign-in-v1", "refusals.json");
-    let mut checked = 0;
-    for (name, case) in refusals.as_object().unwrap() {
-        if case["route"] == "requester" {
-            assert_eq!(
-                filing_refusal(&case["params"]).as_deref(),
-                case["reply"]["error"]["message"].as_str(),
-                "{name}"
-            );
-            checked += 1;
+    for (set, least) in [
+        ("consent-sign-in-v1", 19),
+        ("consent-sign-in-v2", 34),
+        ("consent-sign-in-asked-by-v1", 9),
+    ] {
+        let refusals = sample(set, "refusals.json");
+        let mut checked = 0;
+        for (name, case) in refusals.as_object().unwrap() {
+            if case["route"] == "requester" {
+                assert_eq!(
+                    filing_refusal(&case["params"]).as_deref(),
+                    case["reply"]["error"]["message"].as_str(),
+                    "{set} {name}"
+                );
+                checked += 1;
+            }
         }
+        assert!(checked >= least, "{set}: {checked}");
     }
-    assert!(checked >= 19, "{checked}");
-    let changed = sample("consent-sign-in-v1", "change-in-place.json");
-    for filing in ["first_file", "second_file"] {
-        assert_eq!(filing_refusal(&changed[filing]["params"]), None);
+    for (set, file, filing) in [
+        ("consent-sign-in-v1", "change-in-place.json", "first_file"),
+        ("consent-sign-in-v1", "change-in-place.json", "second_file"),
+        ("consent-sign-in-v2", "change-in-place.json", "first_file"),
+        ("consent-sign-in-v2", "change-in-place.json", "second_file"),
+        ("consent-sign-in-v2", "slack-labelled.json", "file"),
+        ("consent-sign-in-asked-by-v1", "filed.json", "file"),
+        (
+            "consent-sign-in-asked-by-v1",
+            "passed-on.json",
+            "first_file",
+        ),
+    ] {
+        let recorded = sample(set, file);
+        let params = &recorded[filing]["params"];
+        assert!(params["sign_in"].is_object(), "{set} {file} {filing}");
+        assert_eq!(filing_refusal(params), None, "{set} {file} {filing}");
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     let mut rig = Rig::new("more_access_saved_without_the_new_scope");
-    rig.approvals
-        .declare(&[CAPABILITY, NOTICES_CAPABILITY, EVERYDAY]);
     rig.needs("execute", &["zones:read"]);
     assert_eq!(rig.overview_row()["ask_for_access"], true);
 
@@ -860,6 +895,10 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     assert!(card["params"].get("everyday").is_none());
     assert!(card["params"].get("require_presence").is_none());
     assert_eq!(card["params"]["title"], "Cloudflare needs more access");
+    assert_eq!(
+        card["params"]["target"],
+        json!({"kind": "service", "label": "Cloudflare", "id": "@cortexkit/plugin-cloudflare"})
+    );
     assert_eq!(
         card["params"]["dedup_key"],
         "access:plugin-cortexkit__cloudflare"

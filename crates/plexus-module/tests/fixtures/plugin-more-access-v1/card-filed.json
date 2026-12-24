@@ -1,6 +1,9 @@
 {
   "method": "consent.request",
   "params": {
+    "asked_by": {
+      "agent_id": "agent_plex"
+    },
     "dedup_key": "access:plugin-cortexkit__cloudflare",
     "default": "not_now",
     "facts": [
@@ -51,6 +54,7 @@
       ]
     },
     "target": {
+      "id": "@cortexkit/plugin-cloudflare",
       "kind": "service",
       "label": "Cloudflare"
     },

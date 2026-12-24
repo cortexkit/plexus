@@ -1,0 +1,547 @@
+{
+  "agent_id_empty": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": {
+        "agent_id": ""
+      },
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by.agent_id must be 1 to 128 letters, digits, _ or -"
+      }
+    },
+    "route": "requester"
+  },
+  "agent_id_is_a_number": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": {
+        "agent_id": 7
+      },
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by must be an object with exactly agent_id, a string"
+      }
+    },
+    "route": "requester"
+  },
+  "agent_id_too_long": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": {
+        "agent_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by.agent_id must be 1 to 128 letters, digits, _ or -"
+      }
+    },
+    "route": "requester"
+  },
+  "agent_id_with_space": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": {
+        "agent_id": "agent one"
+      },
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by.agent_id must be 1 to 128 letters, digits, _ or -"
+      }
+    },
+    "route": "requester"
+  },
+  "no_agent_id": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": {},
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by must be an object with exactly agent_id, a string"
+      }
+    },
+    "route": "requester"
+  },
+  "null": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": null,
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by must be an object with exactly agent_id, a string"
+      }
+    },
+    "route": "requester"
+  },
+  "only_the_id": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": "agent_5a3e000000000001",
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by must be an object with exactly agent_id, a string"
+      }
+    },
+    "route": "requester"
+  },
+  "unknown_member": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": {
+        "agent_id": "agent_5a3e000000000001",
+        "name": "Cedar"
+      },
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by must be an object with exactly agent_id, a string"
+      }
+    },
+    "route": "requester"
+  },
+  "without_sign_in": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": {
+        "agent_id": "agent_5a3e000000000001"
+      },
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "asked_by is only for a card with sign_in"
+      }
+    },
+    "route": "requester"
+  }
+}

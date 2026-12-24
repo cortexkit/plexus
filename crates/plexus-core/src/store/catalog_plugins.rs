@@ -428,6 +428,25 @@ impl PlexusStore {
         })
     }
 
+    /// The Catalog's name of the plugin that this connection belongs to. `None`
+    /// for a server that the person added, for a connection without a plugin,
+    /// and when the store can't be read: a card only takes the logo from it.
+    pub fn catalog_package_of(&self, connection_id: &str) -> Option<String> {
+        let package: Option<String> = self
+            .inner
+            .with_read(|conn| {
+                conn.query_row(
+                    "SELECT package FROM catalog_plugin_installs WHERE connection_id=?1",
+                    [connection_id],
+                    |row| row.get(0),
+                )
+                .optional()
+            })
+            .ok()
+            .flatten();
+        package.filter(|package| !is_local_plugin(package))
+    }
+
     pub fn catalog_plugin_key_taken(&self, package: &str, key: &str) -> Result<bool, StoreError> {
         self.inner.with_read(|conn| {
             conn.query_row(

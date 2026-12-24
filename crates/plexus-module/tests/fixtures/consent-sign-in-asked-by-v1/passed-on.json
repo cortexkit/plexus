@@ -1,0 +1,452 @@
+{
+  "first_file": {
+    "method": "consent.request",
+    "params": {
+      "asked_by": {
+        "agent_id": "agent_5a3e000000000001"
+      },
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "result": {
+        "elicitation_id": "el_1"
+      }
+    },
+    "route": "requester"
+  },
+  "steps": [
+    {
+      "file": {
+        "method": "consent.request",
+        "params": {
+          "asked_by": {
+            "agent_id": "agent_5a3e000000000002"
+          },
+          "dedup_key": "sign-in:oauth:google-workspace",
+          "default": "not_now",
+          "facts": [
+            {
+              "label": "Missing",
+              "value": "gmail.modify"
+            },
+            {
+              "label": "Counts for",
+              "value": "Every Fonso that may use this service"
+            }
+          ],
+          "kind": "consent",
+          "late_execution": "notify_only",
+          "material_damage": false,
+          "on_expiry": "deny",
+          "options": [
+            {
+              "effect": "decline",
+              "id": "not_now",
+              "label": "Not now"
+            },
+            {
+              "detail": "Fonsos then see only the tools that this sign-in allows.",
+              "effect": "decline",
+              "id": "dont_ask",
+              "label": "Don't ask again"
+            }
+          ],
+          "prompt": "Birch wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+          "scope": {
+            "operation": "service.sign_in"
+          },
+          "sign_in": {
+            "id": "oauth:google-workspace",
+            "label": "Add permission…",
+            "provider": "google-workspace",
+            "scopes": [
+              "https://www.googleapis.com/auth/gmail.modify"
+            ]
+          },
+          "target": {
+            "kind": "service",
+            "label": "Gmail"
+          },
+          "title": "Gmail needs more access",
+          "urgency": "normal"
+        },
+        "reply": {
+          "result": {
+            "elicitation_id": "el_1"
+          }
+        },
+        "route": "requester"
+      },
+      "phone_get": {
+        "method": "consent.get",
+        "params": {
+          "elicitationId": "el_1"
+        },
+        "reply": {
+          "result": {
+            "createdAtMs": 10000,
+            "dedupKey": "sign-in:oauth:google-workspace",
+            "default": "not_now",
+            "elicitationId": "el_1",
+            "facts": [
+              {
+                "label": "Missing",
+                "value": "gmail.modify"
+              },
+              {
+                "label": "Counts for",
+                "value": "Every Fonso that may use this service"
+              }
+            ],
+            "kind": "consent",
+            "lateExecution": "notify_only",
+            "materialDamage": false,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "decline",
+                "id": "not_now",
+                "label": "Not now"
+              },
+              {
+                "detail": "Fonsos then see only the tools that this sign-in allows.",
+                "effect": "decline",
+                "id": "dont_ask",
+                "label": "Don't ask again"
+              }
+            ],
+            "prompt": "Birch wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "service.sign_in"
+            },
+            "signIn": {
+              "id": "oauth:google-workspace",
+              "label": "Add permission…",
+              "provider": "google-workspace",
+              "scopes": [
+                "https://www.googleapis.com/auth/gmail.modify"
+              ]
+            },
+            "state": "pending",
+            "subject": {
+              "agentId": "agent_5a3e000000000002",
+              "headAgentId": "agent_5a3e000000000002",
+              "label": "Birch"
+            },
+            "target": {
+              "kind": "service",
+              "label": "Gmail"
+            },
+            "title": "Gmail needs more access",
+            "urgency": "normal"
+          }
+        },
+        "route": "phone"
+      },
+      "watch_item": {
+        "card": {
+          "createdAtMs": 10000,
+          "dedupKey": "sign-in:oauth:google-workspace",
+          "default": "not_now",
+          "elicitationId": "el_1",
+          "facts": [
+            {
+              "label": "Missing",
+              "value": "gmail.modify"
+            },
+            {
+              "label": "Counts for",
+              "value": "Every Fonso that may use this service"
+            }
+          ],
+          "kind": "consent",
+          "lateExecution": "notify_only",
+          "materialDamage": false,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "decline",
+              "id": "not_now",
+              "label": "Not now"
+            },
+            {
+              "detail": "Fonsos then see only the tools that this sign-in allows.",
+              "effect": "decline",
+              "id": "dont_ask",
+              "label": "Don't ask again"
+            }
+          ],
+          "prompt": "Birch wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "operation": "service.sign_in"
+          },
+          "signIn": {
+            "id": "oauth:google-workspace",
+            "label": "Add permission…",
+            "provider": "google-workspace",
+            "scopes": [
+              "https://www.googleapis.com/auth/gmail.modify"
+            ]
+          },
+          "state": "pending",
+          "subject": {
+            "agentId": "agent_5a3e000000000002",
+            "headAgentId": "agent_5a3e000000000002",
+            "label": "Birch"
+          },
+          "target": {
+            "kind": "service",
+            "label": "Gmail"
+          },
+          "title": "Gmail needs more access",
+          "urgency": "normal"
+        },
+        "cursor": {
+          "instance": "0123456789abcdef0123456789abcdef",
+          "version": 2
+        },
+        "type": "changed"
+      }
+    },
+    {
+      "file": {
+        "method": "consent.request",
+        "params": {
+          "dedup_key": "sign-in:oauth:google-workspace",
+          "default": "not_now",
+          "facts": [
+            {
+              "label": "Missing",
+              "value": "gmail.modify"
+            },
+            {
+              "label": "Counts for",
+              "value": "Every Fonso that may use this service"
+            }
+          ],
+          "kind": "consent",
+          "late_execution": "notify_only",
+          "material_damage": false,
+          "on_expiry": "deny",
+          "options": [
+            {
+              "effect": "decline",
+              "id": "not_now",
+              "label": "Not now"
+            },
+            {
+              "detail": "Fonsos then see only the tools that this sign-in allows.",
+              "effect": "decline",
+              "id": "dont_ask",
+              "label": "Don't ask again"
+            }
+          ],
+          "prompt": "Two Fonsos want to use “Send email”. The Google sign-in doesn't allow it yet.",
+          "scope": {
+            "operation": "service.sign_in"
+          },
+          "sign_in": {
+            "id": "oauth:google-workspace",
+            "label": "Add permission…",
+            "provider": "google-workspace",
+            "scopes": [
+              "https://www.googleapis.com/auth/gmail.modify"
+            ]
+          },
+          "target": {
+            "kind": "service",
+            "label": "Gmail"
+          },
+          "title": "Gmail needs more access",
+          "urgency": "normal"
+        },
+        "reply": {
+          "result": {
+            "elicitation_id": "el_1"
+          }
+        },
+        "route": "requester"
+      },
+      "phone_get": {
+        "method": "consent.get",
+        "params": {
+          "elicitationId": "el_1"
+        },
+        "reply": {
+          "result": {
+            "createdAtMs": 10000,
+            "dedupKey": "sign-in:oauth:google-workspace",
+            "default": "not_now",
+            "elicitationId": "el_1",
+            "facts": [
+              {
+                "label": "Missing",
+                "value": "gmail.modify"
+              },
+              {
+                "label": "Counts for",
+                "value": "Every Fonso that may use this service"
+              }
+            ],
+            "kind": "consent",
+            "lateExecution": "notify_only",
+            "materialDamage": false,
+            "onExpiry": "deny",
+            "options": [
+              {
+                "effect": "decline",
+                "id": "not_now",
+                "label": "Not now"
+              },
+              {
+                "detail": "Fonsos then see only the tools that this sign-in allows.",
+                "effect": "decline",
+                "id": "dont_ask",
+                "label": "Don't ask again"
+              }
+            ],
+            "prompt": "Two Fonsos want to use “Send email”. The Google sign-in doesn't allow it yet.",
+            "requesterLabel": "reserved:plexus",
+            "requesterName": "Service Connections",
+            "scope": {
+              "operation": "service.sign_in"
+            },
+            "signIn": {
+              "id": "oauth:google-workspace",
+              "label": "Add permission…",
+              "provider": "google-workspace",
+              "scopes": [
+                "https://www.googleapis.com/auth/gmail.modify"
+              ]
+            },
+            "state": "pending",
+            "subject": {
+              "label": "Service Connections"
+            },
+            "target": {
+              "kind": "service",
+              "label": "Gmail"
+            },
+            "title": "Gmail needs more access",
+            "urgency": "normal"
+          }
+        },
+        "route": "phone"
+      },
+      "watch_item": {
+        "card": {
+          "createdAtMs": 10000,
+          "dedupKey": "sign-in:oauth:google-workspace",
+          "default": "not_now",
+          "elicitationId": "el_1",
+          "facts": [
+            {
+              "label": "Missing",
+              "value": "gmail.modify"
+            },
+            {
+              "label": "Counts for",
+              "value": "Every Fonso that may use this service"
+            }
+          ],
+          "kind": "consent",
+          "lateExecution": "notify_only",
+          "materialDamage": false,
+          "onExpiry": "deny",
+          "options": [
+            {
+              "effect": "decline",
+              "id": "not_now",
+              "label": "Not now"
+            },
+            {
+              "detail": "Fonsos then see only the tools that this sign-in allows.",
+              "effect": "decline",
+              "id": "dont_ask",
+              "label": "Don't ask again"
+            }
+          ],
+          "prompt": "Two Fonsos want to use “Send email”. The Google sign-in doesn't allow it yet.",
+          "requesterLabel": "reserved:plexus",
+          "requesterName": "Service Connections",
+          "scope": {
+            "operation": "service.sign_in"
+          },
+          "signIn": {
+            "id": "oauth:google-workspace",
+            "label": "Add permission…",
+            "provider": "google-workspace",
+            "scopes": [
+              "https://www.googleapis.com/auth/gmail.modify"
+            ]
+          },
+          "state": "pending",
+          "subject": {
+            "label": "Service Connections"
+          },
+          "target": {
+            "kind": "service",
+            "label": "Gmail"
+          },
+          "title": "Gmail needs more access",
+          "urgency": "normal"
+        },
+        "cursor": {
+          "instance": "0123456789abcdef0123456789abcdef",
+          "version": 3
+        },
+        "type": "changed"
+      }
+    }
+  ]
+}

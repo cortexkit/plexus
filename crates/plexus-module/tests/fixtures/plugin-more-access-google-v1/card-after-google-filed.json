@@ -1,6 +1,9 @@
 {
   "method": "consent.request",
   "params": {
+    "asked_by": {
+      "agent_id": "agent_plex"
+    },
     "dedup_key": "access:plugin-cortexkit__google_gmail",
     "default": "not_now",
     "facts": [
@@ -47,6 +50,7 @@
       ]
     },
     "target": {
+      "id": "@cortexkit/plugin-google-gmail",
       "kind": "service",
       "label": "Gmail"
     },

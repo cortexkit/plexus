@@ -408,7 +408,11 @@ impl ConsentCards {
     }
 
     /// File the request's card, or change the one that is open.
-    pub fn file_sign_in(&self, request: &AccessRequest) -> Result<String, ElicitationCallError> {
+    pub fn file_sign_in(
+        &self,
+        store: &PlexusStore,
+        request: &AccessRequest,
+    ) -> Result<String, ElicitationCallError> {
         let agents: Vec<_> = request
             .askers
             .iter()
@@ -421,11 +425,11 @@ impl ConsentCards {
             .map(|lookup| lookup(&agents))
             .unwrap_or_default();
         let names_asker = self.route.module_provides("cingulate", ASKED_BY_CAPABILITY);
-        let reply = self.route.call_unscoped(
-            CONSENT_REQUEST,
-            request_body(request, &labels, names_asker),
-            CONTROL_RPC_TIMEOUT,
-        )?;
+        let mut body = request_body(request, &labels, names_asker);
+        self.add_logo(&mut body, store, &request.connection_id);
+        let reply = self
+            .route
+            .call_unscoped(CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
         reply["elicitation_id"]
             .as_str()
             .filter(|id| !id.is_empty())

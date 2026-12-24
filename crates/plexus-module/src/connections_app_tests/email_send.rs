@@ -108,7 +108,8 @@ struct Cards {
 
 impl ElicitationRoute for Cards {
     fn module_provides(&self, module: &str, capability: &str) -> bool {
-        module == "cingulate" && capability == "card-check-setting/v1"
+        module == "cingulate"
+            && ["card-check-setting/v1", "card-target-id/v1"].contains(&capability)
     }
 
     fn supports_option_presence(&self) -> bool {
@@ -770,7 +771,11 @@ fn a_changed_send_tool_loses_its_email_allow_rules() {
         send(args()),
         Err(Denial::ActionRequestCreated { .. })
     ));
-    assert_send_card(&f.cards.filed.lock().unwrap()[0]);
+    {
+        let filed = f.cards.filed.lock().unwrap();
+        assert_send_card(&filed[0]);
+        assert_eq!(filed[0]["target"]["id"], "@cortexkit/plugin-gmail");
+    }
     assert_eq!(
         f.store().email_rule_revoked(OWNER, &block.rule_id).unwrap(),
         Some(false)

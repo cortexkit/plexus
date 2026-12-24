@@ -374,7 +374,14 @@ where
                 .then(|| self.local_email_scope(&request.connection_id))
                 .flatten(),
         };
-        if let Err(error) = cards.file(&self.store, &connection.principal, scope, &parked, &offer) {
+        if let Err(error) = cards.file(
+            &self.store,
+            &connection.principal,
+            &connection.connection_id,
+            scope,
+            &parked,
+            &offer,
+        ) {
             tracing::warn!(
                 target: "consent",
                 %request_id,

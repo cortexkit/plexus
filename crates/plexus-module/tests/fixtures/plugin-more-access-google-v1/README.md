@@ -8,11 +8,8 @@ per line in the fact "Missing". `asked_by` is there as in that set.
 Everything else, such as the closing, the answers and the notices to Fonsos, is
 as in that set.
 
-Recorded from Service Connections' real handlers. No recorded sample of
-`consent-sign-in/v2` existed yet, so the stand-in for Approvals takes a `sign_in`
-with exactly these members: `label`, `provider` (`google-workspace` or `slack`),
-`id` (`oauth:<provider>` or `oauth:<provider>:<label>`) and `scopes` (at most 64).
-For the rest it applies the recorded rules of `consent-sign-in/v1`. The vault's row is that of
+Recorded from Service Connections' real handlers. The stand-in for Approvals
+applies the rules of its recorded samples (`../consent-sign-in-v2`). The vault's row is that of
 `../google-workspace-identity-v1`; the one for Slack is derived from it. All
 accounts are synthetic.
 

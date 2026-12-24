@@ -90,6 +90,8 @@ fn adding_refuses_an_entry_that_is_not_the_reviewed_one() {
     };
     assert!(record.reviewed());
     assert_eq!(record.reviewed_digest, reviewed);
+    // The person's own server has no entry in the Catalog, so no logo either.
+    assert_eq!(store.catalog_package_of(ID), None);
 }
 
 #[test]

@@ -1,0 +1,27 @@
+{
+  "reply": {
+    "body": {
+      "repositories": [
+        {
+          "covered": true,
+          "repository": "example-org/alpha"
+        },
+        {
+          "covered": false,
+          "reason": "repository_not_chosen",
+          "repository": "example-org/beta"
+        }
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.coverage",
+    "params": {
+      "repositories": [
+        "example-org/alpha",
+        "example-org/beta"
+      ]
+    }
+  }
+}

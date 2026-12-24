@@ -25,6 +25,7 @@ const SEARCH_DIGEST: &str = "2cbf0e03742c6c3162ab574e191fa1bdaeebd8d1c9099263ae4
 const SEARCH_ACTION: &str = "github.issue.search";
 const SECOND_REPO: &str = "org/second";
 const COMMENT_DIGEST: &str = "050bff41fb2c09da3e0554b5d32d0de0c3b865a568cfaea81eba4a20d079619c";
+const RUN_CANCEL_DIGEST: &str = "80243775ec75afd5373fa4d6c42600c4d56a314309bd244f9dc820c543fcf34b";
 const REPO_DIGEST: &str = "a287d5850f77faa962b925b23092270ded62651ea4d76c24c558427b5680fe9e";
 const ISSUE_DIGEST: &str = "f1b5b722c455cee2c8a00420c04c6bbe34751fb3545ba470f3a6721d8293d0fb";
 const ISSUE_EDIT_DIGEST: &str = "8a937a0a3e88ad4f638fdd2b5fb81893d94250ea045d2531f2066d6011195e33";
@@ -445,16 +446,19 @@ async fn bot_grants_switch_and_revoke_notices_reread_and_move_binding_generation
 /// bot that already holds the action gets a refusal that names the reason, and
 /// the vault isn't asked for a key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_run_request_no_carried_vocabulary_defines_is_unsupported_not_transient() {
+async fn a_run_request_names_its_own_permission_to_the_vault() {
     let f = Fixture::with_policy_and_actions(false, ready(1), &["cancel_workflow_run"]);
     *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
     assert!(refresh(&f.state, f.vault.as_ref()));
     grants_token(&f);
     let request = json!({"action":"run cancel","repository":REPO,"target":{"run_id":123}});
     let reply = f.write("run-cancel", request).await;
-    assert_digest_write_refusal(&reply);
-    assert!(f.vault.calls().is_empty(), "{:?}", f.vault.calls());
-    assert!(f.transport.requests().is_empty());
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    let calls = f.vault.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].1["action"], "github.actions.run.cancel");
+    assert_eq!(calls[0].1["action_digest"], RUN_CANCEL_DIGEST);
+    assert_eq!(f.transport.requests().len(), 1);
 }
 
 async fn grants_comment(f: &Fixture, nonce: &str) -> Value {

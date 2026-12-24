@@ -1,0 +1,2983 @@
+{
+  "agent_scope": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_requester_refused",
+        "message": "file a card with sign_in from the module's own route, without an agent's scope"
+      }
+    },
+    "route": "requester_on_agent_scope"
+  },
+  "google_workspace_65_scopes": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "scope000",
+          "scope001",
+          "scope002",
+          "scope003",
+          "scope004",
+          "scope005",
+          "scope006",
+          "scope007",
+          "scope008",
+          "scope009",
+          "scope010",
+          "scope011",
+          "scope012",
+          "scope013",
+          "scope014",
+          "scope015",
+          "scope016",
+          "scope017",
+          "scope018",
+          "scope019",
+          "scope020",
+          "scope021",
+          "scope022",
+          "scope023",
+          "scope024",
+          "scope025",
+          "scope026",
+          "scope027",
+          "scope028",
+          "scope029",
+          "scope030",
+          "scope031",
+          "scope032",
+          "scope033",
+          "scope034",
+          "scope035",
+          "scope036",
+          "scope037",
+          "scope038",
+          "scope039",
+          "scope040",
+          "scope041",
+          "scope042",
+          "scope043",
+          "scope044",
+          "scope045",
+          "scope046",
+          "scope047",
+          "scope048",
+          "scope049",
+          "scope050",
+          "scope051",
+          "scope052",
+          "scope053",
+          "scope054",
+          "scope055",
+          "scope056",
+          "scope057",
+          "scope058",
+          "scope059",
+          "scope060",
+          "scope061",
+          "scope062",
+          "scope063",
+          "scope064"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes must be an array of 1 to 64 strings"
+      }
+    },
+    "route": "requester"
+  },
+  "google_workspace_id_empty_label": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace:",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must be oauth:google-workspace or oauth:google-workspace:<label> with a nonempty label, at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "google_workspace_id_of_slack": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:slack",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must be oauth:google-workspace or oauth:google-workspace:<label> with a nonempty label, at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "google_workspace_id_suffix": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspacex",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must be oauth:google-workspace or oauth:google-workspace:<label> with a nonempty label, at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "google_workspace_id_with_space": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace:two words",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must be oauth:google-workspace or oauth:google-workspace:<label> with a nonempty label, at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "google_workspace_no_scopes": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": []
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes must be an array of 1 to 64 strings"
+      }
+    },
+    "route": "requester"
+  },
+  "google_workspace_resource_null": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "resource": null,
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.resource is only for provider mcp"
+      }
+    },
+    "route": "requester"
+  },
+  "google_workspace_scope_with_space": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "gmail modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes entries must be 1 to 256 characters of RFC 6749's scope-token"
+      }
+    },
+    "route": "requester"
+  },
+  "google_workspace_with_resource": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "resource": "https://mail.google.com/mail",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.resource is only for provider mcp"
+      }
+    },
+    "route": "requester"
+  },
+  "label": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "……………………………………………………………………………………………………………………………………………………………………………",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.label must be 1 to 64 characters, nonblank and without control characters"
+      }
+    },
+    "route": "requester"
+  },
+  "mcp_513_scopes": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "scope000",
+          "scope001",
+          "scope002",
+          "scope003",
+          "scope004",
+          "scope005",
+          "scope006",
+          "scope007",
+          "scope008",
+          "scope009",
+          "scope010",
+          "scope011",
+          "scope012",
+          "scope013",
+          "scope014",
+          "scope015",
+          "scope016",
+          "scope017",
+          "scope018",
+          "scope019",
+          "scope020",
+          "scope021",
+          "scope022",
+          "scope023",
+          "scope024",
+          "scope025",
+          "scope026",
+          "scope027",
+          "scope028",
+          "scope029",
+          "scope030",
+          "scope031",
+          "scope032",
+          "scope033",
+          "scope034",
+          "scope035",
+          "scope036",
+          "scope037",
+          "scope038",
+          "scope039",
+          "scope040",
+          "scope041",
+          "scope042",
+          "scope043",
+          "scope044",
+          "scope045",
+          "scope046",
+          "scope047",
+          "scope048",
+          "scope049",
+          "scope050",
+          "scope051",
+          "scope052",
+          "scope053",
+          "scope054",
+          "scope055",
+          "scope056",
+          "scope057",
+          "scope058",
+          "scope059",
+          "scope060",
+          "scope061",
+          "scope062",
+          "scope063",
+          "scope064",
+          "scope065",
+          "scope066",
+          "scope067",
+          "scope068",
+          "scope069",
+          "scope070",
+          "scope071",
+          "scope072",
+          "scope073",
+          "scope074",
+          "scope075",
+          "scope076",
+          "scope077",
+          "scope078",
+          "scope079",
+          "scope080",
+          "scope081",
+          "scope082",
+          "scope083",
+          "scope084",
+          "scope085",
+          "scope086",
+          "scope087",
+          "scope088",
+          "scope089",
+          "scope090",
+          "scope091",
+          "scope092",
+          "scope093",
+          "scope094",
+          "scope095",
+          "scope096",
+          "scope097",
+          "scope098",
+          "scope099",
+          "scope100",
+          "scope101",
+          "scope102",
+          "scope103",
+          "scope104",
+          "scope105",
+          "scope106",
+          "scope107",
+          "scope108",
+          "scope109",
+          "scope110",
+          "scope111",
+          "scope112",
+          "scope113",
+          "scope114",
+          "scope115",
+          "scope116",
+          "scope117",
+          "scope118",
+          "scope119",
+          "scope120",
+          "scope121",
+          "scope122",
+          "scope123",
+          "scope124",
+          "scope125",
+          "scope126",
+          "scope127",
+          "scope128",
+          "scope129",
+          "scope130",
+          "scope131",
+          "scope132",
+          "scope133",
+          "scope134",
+          "scope135",
+          "scope136",
+          "scope137",
+          "scope138",
+          "scope139",
+          "scope140",
+          "scope141",
+          "scope142",
+          "scope143",
+          "scope144",
+          "scope145",
+          "scope146",
+          "scope147",
+          "scope148",
+          "scope149",
+          "scope150",
+          "scope151",
+          "scope152",
+          "scope153",
+          "scope154",
+          "scope155",
+          "scope156",
+          "scope157",
+          "scope158",
+          "scope159",
+          "scope160",
+          "scope161",
+          "scope162",
+          "scope163",
+          "scope164",
+          "scope165",
+          "scope166",
+          "scope167",
+          "scope168",
+          "scope169",
+          "scope170",
+          "scope171",
+          "scope172",
+          "scope173",
+          "scope174",
+          "scope175",
+          "scope176",
+          "scope177",
+          "scope178",
+          "scope179",
+          "scope180",
+          "scope181",
+          "scope182",
+          "scope183",
+          "scope184",
+          "scope185",
+          "scope186",
+          "scope187",
+          "scope188",
+          "scope189",
+          "scope190",
+          "scope191",
+          "scope192",
+          "scope193",
+          "scope194",
+          "scope195",
+          "scope196",
+          "scope197",
+          "scope198",
+          "scope199",
+          "scope200",
+          "scope201",
+          "scope202",
+          "scope203",
+          "scope204",
+          "scope205",
+          "scope206",
+          "scope207",
+          "scope208",
+          "scope209",
+          "scope210",
+          "scope211",
+          "scope212",
+          "scope213",
+          "scope214",
+          "scope215",
+          "scope216",
+          "scope217",
+          "scope218",
+          "scope219",
+          "scope220",
+          "scope221",
+          "scope222",
+          "scope223",
+          "scope224",
+          "scope225",
+          "scope226",
+          "scope227",
+          "scope228",
+          "scope229",
+          "scope230",
+          "scope231",
+          "scope232",
+          "scope233",
+          "scope234",
+          "scope235",
+          "scope236",
+          "scope237",
+          "scope238",
+          "scope239",
+          "scope240",
+          "scope241",
+          "scope242",
+          "scope243",
+          "scope244",
+          "scope245",
+          "scope246",
+          "scope247",
+          "scope248",
+          "scope249",
+          "scope250",
+          "scope251",
+          "scope252",
+          "scope253",
+          "scope254",
+          "scope255",
+          "scope256",
+          "scope257",
+          "scope258",
+          "scope259",
+          "scope260",
+          "scope261",
+          "scope262",
+          "scope263",
+          "scope264",
+          "scope265",
+          "scope266",
+          "scope267",
+          "scope268",
+          "scope269",
+          "scope270",
+          "scope271",
+          "scope272",
+          "scope273",
+          "scope274",
+          "scope275",
+          "scope276",
+          "scope277",
+          "scope278",
+          "scope279",
+          "scope280",
+          "scope281",
+          "scope282",
+          "scope283",
+          "scope284",
+          "scope285",
+          "scope286",
+          "scope287",
+          "scope288",
+          "scope289",
+          "scope290",
+          "scope291",
+          "scope292",
+          "scope293",
+          "scope294",
+          "scope295",
+          "scope296",
+          "scope297",
+          "scope298",
+          "scope299",
+          "scope300",
+          "scope301",
+          "scope302",
+          "scope303",
+          "scope304",
+          "scope305",
+          "scope306",
+          "scope307",
+          "scope308",
+          "scope309",
+          "scope310",
+          "scope311",
+          "scope312",
+          "scope313",
+          "scope314",
+          "scope315",
+          "scope316",
+          "scope317",
+          "scope318",
+          "scope319",
+          "scope320",
+          "scope321",
+          "scope322",
+          "scope323",
+          "scope324",
+          "scope325",
+          "scope326",
+          "scope327",
+          "scope328",
+          "scope329",
+          "scope330",
+          "scope331",
+          "scope332",
+          "scope333",
+          "scope334",
+          "scope335",
+          "scope336",
+          "scope337",
+          "scope338",
+          "scope339",
+          "scope340",
+          "scope341",
+          "scope342",
+          "scope343",
+          "scope344",
+          "scope345",
+          "scope346",
+          "scope347",
+          "scope348",
+          "scope349",
+          "scope350",
+          "scope351",
+          "scope352",
+          "scope353",
+          "scope354",
+          "scope355",
+          "scope356",
+          "scope357",
+          "scope358",
+          "scope359",
+          "scope360",
+          "scope361",
+          "scope362",
+          "scope363",
+          "scope364",
+          "scope365",
+          "scope366",
+          "scope367",
+          "scope368",
+          "scope369",
+          "scope370",
+          "scope371",
+          "scope372",
+          "scope373",
+          "scope374",
+          "scope375",
+          "scope376",
+          "scope377",
+          "scope378",
+          "scope379",
+          "scope380",
+          "scope381",
+          "scope382",
+          "scope383",
+          "scope384",
+          "scope385",
+          "scope386",
+          "scope387",
+          "scope388",
+          "scope389",
+          "scope390",
+          "scope391",
+          "scope392",
+          "scope393",
+          "scope394",
+          "scope395",
+          "scope396",
+          "scope397",
+          "scope398",
+          "scope399",
+          "scope400",
+          "scope401",
+          "scope402",
+          "scope403",
+          "scope404",
+          "scope405",
+          "scope406",
+          "scope407",
+          "scope408",
+          "scope409",
+          "scope410",
+          "scope411",
+          "scope412",
+          "scope413",
+          "scope414",
+          "scope415",
+          "scope416",
+          "scope417",
+          "scope418",
+          "scope419",
+          "scope420",
+          "scope421",
+          "scope422",
+          "scope423",
+          "scope424",
+          "scope425",
+          "scope426",
+          "scope427",
+          "scope428",
+          "scope429",
+          "scope430",
+          "scope431",
+          "scope432",
+          "scope433",
+          "scope434",
+          "scope435",
+          "scope436",
+          "scope437",
+          "scope438",
+          "scope439",
+          "scope440",
+          "scope441",
+          "scope442",
+          "scope443",
+          "scope444",
+          "scope445",
+          "scope446",
+          "scope447",
+          "scope448",
+          "scope449",
+          "scope450",
+          "scope451",
+          "scope452",
+          "scope453",
+          "scope454",
+          "scope455",
+          "scope456",
+          "scope457",
+          "scope458",
+          "scope459",
+          "scope460",
+          "scope461",
+          "scope462",
+          "scope463",
+          "scope464",
+          "scope465",
+          "scope466",
+          "scope467",
+          "scope468",
+          "scope469",
+          "scope470",
+          "scope471",
+          "scope472",
+          "scope473",
+          "scope474",
+          "scope475",
+          "scope476",
+          "scope477",
+          "scope478",
+          "scope479",
+          "scope480",
+          "scope481",
+          "scope482",
+          "scope483",
+          "scope484",
+          "scope485",
+          "scope486",
+          "scope487",
+          "scope488",
+          "scope489",
+          "scope490",
+          "scope491",
+          "scope492",
+          "scope493",
+          "scope494",
+          "scope495",
+          "scope496",
+          "scope497",
+          "scope498",
+          "scope499",
+          "scope500",
+          "scope501",
+          "scope502",
+          "scope503",
+          "scope504",
+          "scope505",
+          "scope506",
+          "scope507",
+          "scope508",
+          "scope509",
+          "scope510",
+          "scope511",
+          "scope512"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes must be an array of 1 to 512 strings"
+      }
+    },
+    "route": "requester"
+  },
+  "mcp_id_of_google_workspace": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must start with oauth:mcp: and be at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "mcp_id_without_prefix": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "mcp.cloudflare.com",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must start with oauth:mcp: and be at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "mcp_without_resource": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in must be an object with exactly label, provider, id, resource and scopes"
+      }
+    },
+    "route": "requester"
+  },
+  "missing_label": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in must be an object with exactly label, provider, id and scopes, plus resource for mcp"
+      }
+    },
+    "route": "requester"
+  },
+  "option_that_allows": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "grant",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in requires every options[].effect to be decline"
+      }
+    },
+    "route": "requester"
+  },
+  "other_kind": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "package",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in requires consent kind"
+      }
+    },
+    "route": "requester"
+  },
+  "other_requester": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_requester_refused",
+        "message": "requester direct may not file sign_in"
+      }
+    },
+    "route": "direct"
+  },
+  "paired_computer_scope": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:slack:acme",
+        "label": "Add permission…",
+        "provider": "slack",
+        "scopes": [
+          "chat:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_requester_refused",
+        "message": "file a card with sign_in from the module's own route, without an agent's scope"
+      }
+    },
+    "route": "requester_on_paired_computer_scope"
+  },
+  "slack_65_scopes": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:slack:acme",
+        "label": "Add permission…",
+        "provider": "slack",
+        "scopes": [
+          "scope000",
+          "scope001",
+          "scope002",
+          "scope003",
+          "scope004",
+          "scope005",
+          "scope006",
+          "scope007",
+          "scope008",
+          "scope009",
+          "scope010",
+          "scope011",
+          "scope012",
+          "scope013",
+          "scope014",
+          "scope015",
+          "scope016",
+          "scope017",
+          "scope018",
+          "scope019",
+          "scope020",
+          "scope021",
+          "scope022",
+          "scope023",
+          "scope024",
+          "scope025",
+          "scope026",
+          "scope027",
+          "scope028",
+          "scope029",
+          "scope030",
+          "scope031",
+          "scope032",
+          "scope033",
+          "scope034",
+          "scope035",
+          "scope036",
+          "scope037",
+          "scope038",
+          "scope039",
+          "scope040",
+          "scope041",
+          "scope042",
+          "scope043",
+          "scope044",
+          "scope045",
+          "scope046",
+          "scope047",
+          "scope048",
+          "scope049",
+          "scope050",
+          "scope051",
+          "scope052",
+          "scope053",
+          "scope054",
+          "scope055",
+          "scope056",
+          "scope057",
+          "scope058",
+          "scope059",
+          "scope060",
+          "scope061",
+          "scope062",
+          "scope063",
+          "scope064"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes must be an array of 1 to 64 strings"
+      }
+    },
+    "route": "requester"
+  },
+  "slack_id_empty_label": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:slack:",
+        "label": "Add permission…",
+        "provider": "slack",
+        "scopes": [
+          "chat:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must be oauth:slack or oauth:slack:<label> with a nonempty label, at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "slack_id_of_google_workspace": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "slack",
+        "scopes": [
+          "chat:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must be oauth:slack or oauth:slack:<label> with a nonempty label, at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "slack_id_suffix": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:slackx",
+        "label": "Add permission…",
+        "provider": "slack",
+        "scopes": [
+          "chat:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must be oauth:slack or oauth:slack:<label> with a nonempty label, at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "slack_id_too_long": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:slack:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "Add permission…",
+        "provider": "slack",
+        "scopes": [
+          "chat:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.id must be oauth:slack or oauth:slack:<label> with a nonempty label, at most 200 printable ASCII characters without space"
+      }
+    },
+    "route": "requester"
+  },
+  "slack_missing_id": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "label": "Add permission…",
+        "provider": "slack",
+        "scopes": [
+          "chat:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in must be an object with exactly label, provider, id and scopes, plus resource for mcp"
+      }
+    },
+    "route": "requester"
+  },
+  "slack_repeated_scope": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:slack:acme",
+        "label": "Add permission…",
+        "provider": "slack",
+        "scopes": [
+          "chat:write",
+          "chat:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.scopes entries must be different"
+      }
+    },
+    "route": "requester"
+  },
+  "slack_with_resource": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:slack:acme",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "chat:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to post a message. The Slack sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:slack:acme",
+        "label": "Add permission…",
+        "provider": "slack",
+        "resource": "https://slack.com/api",
+        "scopes": [
+          "chat:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Slack"
+      },
+      "title": "Slack needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.resource is only for provider mcp"
+      }
+    },
+    "route": "requester"
+  },
+  "unknown_member": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "replace": true,
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in must be an object with exactly label, provider, id and scopes, plus resource for mcp"
+      }
+    },
+    "route": "requester"
+  },
+  "unknown_provider": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:mcp:mcp.cloudflare.com-08594bff",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "workers:write"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Execute”. The sign-in at Cloudflare doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:mcp.cloudflare.com-08594bff",
+        "label": "Add access…",
+        "provider": "github",
+        "resource": "https://mcp.cloudflare.com/mcp",
+        "scopes": [
+          "account:read",
+          "user:read",
+          "workers:read",
+          "workers:write"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cloudflare"
+      },
+      "title": "Cloudflare needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in.provider must be mcp"
+      }
+    },
+    "route": "requester"
+  },
+  "with_applies_to": {
+    "method": "consent.request",
+    "params": {
+      "applies_to": "every_computer",
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with applies_to"
+      }
+    },
+    "route": "requester"
+  },
+  "with_card_picks": {
+    "method": "consent.request",
+    "params": {
+      "card_picks": {
+        "sections": []
+      },
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with card_picks"
+      }
+    },
+    "route": "requester"
+  },
+  "with_option_require_presence": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again",
+          "require_presence": true
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with options[].require_presence"
+      }
+    },
+    "route": "requester"
+  },
+  "with_picks_digest": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "picks_digest": "sample",
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with picks_digest"
+      }
+    },
+    "route": "requester"
+  },
+  "with_preview_digest": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "preview_digest": "sample",
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with preview_digest"
+      }
+    },
+    "route": "requester"
+  },
+  "with_require_presence": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "require_presence": true,
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with require_presence"
+      }
+    },
+    "route": "requester"
+  },
+  "with_transient_preview": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "sign-in:oauth:google-workspace",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "gmail.modify"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use this service"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "Fonsos then see only the tools that this sign-in allows.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+      "scope": {
+        "operation": "service.sign_in"
+      },
+      "sign_in": {
+        "id": "oauth:google-workspace",
+        "label": "Add permission…",
+        "provider": "google-workspace",
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.modify"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Gmail"
+      },
+      "title": "Gmail needs more access",
+      "transient_preview": {
+        "label": "Draft",
+        "text": "Hi"
+      },
+      "urgency": "normal"
+    },
+    "reply": {
+      "error": {
+        "code": "elicitation_invalid_request",
+        "message": "sign_in cannot be combined with transient_preview"
+      }
+    },
+    "route": "requester"
+  },
+  "withdraw_reason_without_sign_in": {
+    "file": {
+      "method": "consent.request",
+      "params": {
+        "default": "deny",
+        "expires_in_ms": 60000,
+        "kind": "consent",
+        "late_execution": "execute",
+        "material_damage": true,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "grant",
+            "id": "allow_once",
+            "label": "Allow once"
+          },
+          {
+            "effect": "decline",
+            "id": "deny",
+            "label": "Not now"
+          }
+        ],
+        "prompt": "Allow interaction with this app?",
+        "scope": {
+          "app": "com.apple.TextEdit"
+        },
+        "target": {
+          "kind": "app",
+          "label": "TextEdit"
+        },
+        "title": "Allow app access",
+        "urgency": "normal"
+      },
+      "reply": {
+        "result": {
+          "elicitation_id": "el_2"
+        }
+      },
+      "route": "direct"
+    },
+    "withdraw": {
+      "method": "consent.withdraw",
+      "params": {
+        "elicitation_id": "el_2",
+        "reason": "access_added"
+      },
+      "reply": {
+        "error": {
+          "code": "elicitation_invalid_request",
+          "message": "elicitation_invalid_request: reason access_added requires a card with sign_in"
+        }
+      },
+      "route": "direct"
+    }
+  },
+  "withdraw_with_another_reason": {
+    "file": {
+      "method": "consent.request",
+      "params": {
+        "dedup_key": "sign-in:oauth:google-workspace",
+        "default": "not_now",
+        "facts": [
+          {
+            "label": "Missing",
+            "value": "gmail.modify"
+          },
+          {
+            "label": "Counts for",
+            "value": "Every Fonso that may use this service"
+          }
+        ],
+        "kind": "consent",
+        "late_execution": "notify_only",
+        "material_damage": false,
+        "on_expiry": "deny",
+        "options": [
+          {
+            "effect": "decline",
+            "id": "not_now",
+            "label": "Not now"
+          },
+          {
+            "detail": "Fonsos then see only the tools that this sign-in allows.",
+            "effect": "decline",
+            "id": "dont_ask",
+            "label": "Don't ask again"
+          }
+        ],
+        "prompt": "Cedar wants to use “Send email”. The Google sign-in doesn't allow it yet.",
+        "scope": {
+          "operation": "service.sign_in"
+        },
+        "sign_in": {
+          "id": "oauth:google-workspace",
+          "label": "Add permission…",
+          "provider": "google-workspace",
+          "scopes": [
+            "https://www.googleapis.com/auth/gmail.modify"
+          ]
+        },
+        "target": {
+          "kind": "service",
+          "label": "Gmail"
+        },
+        "title": "Gmail needs more access",
+        "urgency": "normal"
+      },
+      "reply": {
+        "result": {
+          "elicitation_id": "el_1"
+        }
+      },
+      "route": "requester"
+    },
+    "withdraw": {
+      "method": "consent.withdraw",
+      "params": {
+        "elicitation_id": "el_1",
+        "reason": "preview_unavailable"
+      },
+      "reply": {
+        "error": {
+          "code": "elicitation_invalid_request",
+          "message": "elicitation_invalid_request: reason must be access_added or omitted"
+        }
+      },
+      "route": "requester"
+    }
+  }
+}

@@ -1170,7 +1170,8 @@ fn manifest_declares_the_module_and_display_names() {
 }
 
 /// The vault reads exactly this shape. Anything wider would hand Plexus records
-/// it has no use for, above all the private keys of the Fonsos' bots.
+/// it has no use for, above all the private keys of the Fonsos' bots. The two
+/// exact names are the credentials of the webhook relay.
 #[test]
 fn declares_only_the_vault_groups_plexus_reads() {
     let manifest = serde_json::to_value(build("plexus")).unwrap();
@@ -1179,7 +1180,9 @@ fn declares_only_the_vault_groups_plexus_reads() {
         json!({"v":1,"grants":[
             {"category":"connector","operation":"read"},
             {"category":"connector","operation":"list"},
-            {"category":"web-search","operation":"read"}
+            {"category":"web-search","operation":"read"},
+            {"exact":"relay:github","operation":"read"},
+            {"exact":"relay:github-apps","operation":"read"}
         ]})
     );
     assert!(!manifest.to_string().contains("github-app-native"));

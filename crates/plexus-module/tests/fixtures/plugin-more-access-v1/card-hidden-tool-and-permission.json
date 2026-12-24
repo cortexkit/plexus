@@ -1,12 +1,15 @@
 {
   "method": "consent.request",
   "params": {
+    "asked_by": {
+      "agent_id": "agent_plex"
+    },
     "dedup_key": "access:plugin-cortexkit__sentry",
     "default": "not_now",
     "facts": [
       {
         "label": "Missing",
-        "value": "team:read and “Triage Issues”"
+        "value": "Triage Issues\nteam:read"
       },
       {
         "label": "Counts for",
@@ -51,6 +54,7 @@
       ]
     },
     "target": {
+      "id": "@cortexkit/plugin-sentry",
       "kind": "service",
       "label": "Sentry"
     },

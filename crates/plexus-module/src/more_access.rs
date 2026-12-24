@@ -723,7 +723,7 @@ impl Follow {
             self.wait(key, now);
             return Ok(());
         }
-        match cards.file_sign_in(request) {
+        match cards.file_sign_in(store, request) {
             Ok(card_id) => store.access_card_sent(request, &card_id, now),
             Err(error) => {
                 self.failed(key, "file", &error, now);

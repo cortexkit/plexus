@@ -135,6 +135,7 @@ pub(crate) fn local_request_wire_bound(parked: &ParkedApproval<'_>, offer: &Rule
     }
     // The fallback member takes more bytes than `"everyday":true`.
     body["require_presence"] = Value::Bool(true);
+    body["target"]["id"] = Value::String("x".repeat(TARGET_ID_BYTES));
     serde_json::to_vec(&json!({"method": CONSENT_REQUEST, "params": body}))
         .expect("consent body is serializable JSON")
         .len()

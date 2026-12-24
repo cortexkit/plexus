@@ -18,6 +18,10 @@ pub const CONTROL_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 
 pub const CONSENT_REQUEST: &str = "consent.request";
 const EVERYDAY_CARD_CAPABILITY: &str = "card-check-setting/v1";
+/// What Approvals declares once `target.id` may name the service's plugin.
+const TARGET_ID_CAPABILITY: &str = "card-target-id/v1";
+/// The longest `target.id` that Approvals takes.
+const TARGET_ID_BYTES: usize = 214;
 pub const CONSENT_GET: &str = "consent.get";
 pub const CONSENT_AWAIT: &str = "consent.await";
 pub const CONSENT_DETACH: &str = "consent.detach";
@@ -540,6 +544,7 @@ impl ConsentCards {
         &self,
         store: &PlexusStore,
         principal: &str,
+        connection_id: &str,
         scope: &CallScope,
         parked: &ParkedApproval<'_>,
         offer: &crate::storage::target_rules::RuleOffer,
@@ -556,6 +561,7 @@ impl ConsentCards {
             });
         }
         self.add_card_check(&mut body);
+        self.add_logo(&mut body, store, connection_id);
         let reply = self
             .route
             .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
@@ -623,6 +629,22 @@ impl ConsentCards {
             .filter(|id| !id.is_empty())
             .map(str::to_owned)
             .ok_or(ElicitationCallError::Transport)
+    }
+
+    /// Name the plugin, so that an app can show its logo. It's the full name
+    /// from the Catalog: another publisher's plugin may be called the same, and
+    /// must not come with a known service's logo.
+    fn add_logo(&self, body: &mut Value, store: &PlexusStore, connection_id: &str) {
+        let package = store
+            .catalog_package_of(connection_id)
+            .filter(|package| package.len() <= TARGET_ID_BYTES)
+            .filter(|_| {
+                self.route
+                    .module_provides("cingulate", TARGET_ID_CAPABILITY)
+            });
+        if let Some(package) = package {
+            body["target"]["id"] = Value::String(package);
+        }
     }
 
     fn add_card_check(&self, body: &mut Value) {
@@ -1197,7 +1219,9 @@ mod tests {
             crate::storage::target_rules::LocalRuleHolder::Module,
             &crate::storage::target_rules::Declaration::default(),
         );
+        // The longest members that filing may still add.
         expected["require_presence"] = json!(true);
+        expected["target"]["id"] = json!("x".repeat(TARGET_ID_BYTES));
         assert_eq!(
             local_request_wire_bound(&scoped, &offer),
             wire_len(expected)

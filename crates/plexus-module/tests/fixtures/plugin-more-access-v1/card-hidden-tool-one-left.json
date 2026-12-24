@@ -1,6 +1,9 @@
 {
   "method": "consent.request",
   "params": {
+    "asked_by": {
+      "agent_id": "agent_alf"
+    },
     "dedup_key": "access:plugin-cortexkit__sentry",
     "default": "not_now",
     "facts": [
@@ -50,6 +53,7 @@
       ]
     },
     "target": {
+      "id": "@cortexkit/plugin-sentry",
       "kind": "service",
       "label": "Sentry"
     },

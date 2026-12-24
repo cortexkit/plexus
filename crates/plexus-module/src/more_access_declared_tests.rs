@@ -151,17 +151,13 @@ impl Rig {
     /// from a card.
     fn google(scopes: &[&str]) -> Self {
         let rig = Self::google_without_cards(scopes);
-        rig.approvals.declare(&[
-            CAPABILITY,
-            HOSTED_CAPABILITY,
-            ASKED_BY_CAPABILITY,
-            NOTICES_CAPABILITY,
-        ]);
+        rig.approvals.declare(DECLARED);
         rig
     }
 
     fn google_without_cards(scopes: &[&str]) -> Self {
         let mut rig = Self::without_plugin(google_listing(scopes));
+        rig.approvals.declare(&[CAPABILITY, NOTICES_CAPABILITY]);
         rig.connection = GMAIL;
         rig.service.lock().unwrap().listed = set(&["search_threads", "send_message"]);
         add(rig.state.store(), &CALENDAR_PLUGIN);
@@ -410,7 +406,7 @@ async fn a_call_without_permission_at_google_brings_the_card() {
     assert_eq!(
         params["facts"],
         json!([
-            {"label":"Missing","value":"“Read and change your email, and send email” and “See and change your email settings and filters”"},
+            {"label":"Missing","value":"Read and change your email, and send email\nSee and change your email settings and filters"},
             {"label":"Counts for","value":"Every Fonso that may use Gmail"},
             {"label":"On that page","value":"Tick the box for each permission; Google may not do it by itself"},
         ])
