@@ -138,7 +138,8 @@ async fn sampled_phone_routes_keep_the_plugin_switch_limits() {
 
 #[tokio::test]
 async fn paired_app_can_list_grant_and_revoke() {
-    let store = Arc::new(test_support::open_memory_store("paired-app-plugin-switch"));
+    let path = Scratch::database("paired-app-plugin-switch");
+    let store = Arc::new(test_support::open_file_store(&path));
     install(&store, "v1", true);
     let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
     let app = samples()
@@ -187,6 +188,7 @@ async fn paired_app_can_list_grant_and_revoke() {
     revoke.answer(prompt, None);
     let revoked = revoke.reply().await;
     assert_eq!(revoked, json!({"result":{"state":"none"}}));
+    assert_eq!(revoked_by(&path, A), ["reserved:callosum"]);
     assert_eq!(call(list_request).reply().await, listed);
     assert_eq!(call(revoke_request.clone()).reply().await, revoked);
     pin(

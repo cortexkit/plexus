@@ -103,6 +103,7 @@ async fn confirm_revoke(method: &str, summary: &str) {
         .iter()
         .any(|row| row.1.as_deref() == Some(A)));
     assert_eq!(take(&notices), [notice(A, "none", &a)]);
+    assert_eq!(revoked_by(&path, A), ["direct"], "{method}");
     assert_eq!(
         Call::start(&state, &direct, body.clone()).reply().await,
         absent
@@ -112,7 +113,26 @@ async fn confirm_revoke(method: &str, summary: &str) {
         approve(&state, &direct, A, "Let Ada use Notion workspace").await;
         assert_eq!(Call::start(&state, &cingulate, body).reply().await, revoked);
         assert!(live_grant_rows(&path).is_empty());
+        assert_eq!(revoked_by(&path, A), ["direct", "reserved:cingulate"]);
     }
+}
+
+#[tokio::test]
+async fn prefrontals_own_plugin_revoke_is_recorded_as_prefrontals() {
+    let path = Scratch::database("prefrontal-revoke-record");
+    let store = Arc::new(test_support::open_file_store(&path));
+    install(&store, "v1", true);
+    let (state, _, _) = module(store, FixtureFleet(Ok(fleet())));
+    let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+    approve(&state, &direct, A, "Let Ada use Notion workspace").await;
+    let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
+    assert_eq!(
+        Call::start(&state, &service, request(REVOKE, A))
+            .reply()
+            .await,
+        state_reply(PluginAccessState::None)
+    );
+    assert_eq!(revoked_by(&path, A), ["reserved:prefrontal"]);
 }
 
 #[tokio::test]
