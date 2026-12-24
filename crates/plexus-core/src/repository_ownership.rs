@@ -226,8 +226,15 @@ fn reconcile_with_budget(
     let mut resolved = BTreeMap::new();
     let mut projects = Projects::new(registry);
     for ((owner, repo), watches) in repos {
-        let resolution = projects.resolve(&owner, &repo);
-        resolved.insert((owner.clone(), repo.clone()), resolution.clone());
+        let repository = format!("{owner}/{repo}");
+        let (resolution, elsewhere) = projects.resolve(&owner, &repo);
+        resolved.insert(
+            (owner.clone(), repo.clone()),
+            (resolution.clone(), elsewhere),
+        );
+        if let RemoteResolution::Found(project) = &resolution {
+            store.note_repository_place(&repository, project, elsewhere)?;
+        }
         if resolution == RemoteResolution::Unavailable {
             report.unanswered = true;
             report.stopped_at = Some((owner, repo));
@@ -266,23 +273,32 @@ fn reconcile_with_budget(
                 RemoteResolution::None | RemoteResolution::Ambiguous
             );
             // Without a project, nothing is left that a watch made for the
-            // person's key rests on. Such a watch was made on this computer,
-            // so a project that is gone from the list altogether counts too.
-            // So does one that no computer has a checkout of this repository
-            // for any more.
-            let gone = unowned
-                && match folder {
-                    Some(ProjectFolder::Here | ProjectFolder::Unlisted) => true,
-                    Some(ProjectFolder::Elsewhere { shares_listed }) => shares_listed,
-                    Some(ProjectFolder::Unread) | None => false,
-                };
+            // person's key rests on. A folder that was here decides that at
+            // once. What another computer had, or a project that this one
+            // never saw, is only gone when nobody has reported it for days.
+            let gone = match (unowned, folder, watch.project_id.as_deref()) {
+                (true, Some(folder), Some(project))
+                    if folder
+                        != (ProjectFolder::Elsewhere {
+                            shares_listed: false,
+                        }) =>
+                {
+                    store.repository_is_gone(
+                        &repository,
+                        project,
+                        folder == ProjectFolder::Here,
+                        now_ms,
+                    )?
+                }
+                _ => false,
+            };
             if gone && store.end_key_made_watch(watch)? {
                 report.changed += 1;
                 continue;
             }
             let target = match &resolution {
                 RemoteResolution::Found(project) => Some(Some(project.as_str())),
-                _ if folder == Some(ProjectFolder::Here) => Some(None),
+                _ if gone && folder == Some(ProjectFolder::Here) => Some(None),
                 _ => None,
             };
             if let Some(target) = target {
@@ -330,12 +346,17 @@ fn reconcile_with_budget(
                         report.contested.push(format!("{owner}/{repo}"));
                         continue;
                     }
-                    let resolution = resolved
+                    let (resolution, elsewhere) = resolved
                         .get(&(owner.clone(), repo.clone()))
                         .cloned()
                         .unwrap_or_else(|| projects.resolve(&owner, &repo));
                     match resolution {
                         RemoteResolution::Found(project) if claimants.contains(&project) => {
+                            store.note_repository_place(
+                                &format!("{owner}/{repo}"),
+                                &project,
+                                elsewhere,
+                            )?;
                             report.created += store.create_repository_watches(
                                 &owner, &repo, &project, consent, now_ms,
                             )?;
@@ -429,27 +450,29 @@ impl<'a> Projects<'a> {
             .as_ref()
     }
 
-    /// The project a repository belongs to. `resolve_remote` answers only for
-    /// the folders on this computer, so for one without a folder here the
-    /// project list says whose checkout another computer has.
-    fn resolve(&mut self, owner: &str, repo: &str) -> RemoteResolution {
+    /// The project a repository belongs to, and whether only another computer
+    /// has a checkout of it. `resolve_remote` answers only for the folders on
+    /// this computer, so for one without a folder here the project list says
+    /// whose checkout another computer has.
+    fn resolve(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
         let here = self.registry.resolve_remote(owner, repo);
         if here != RemoteResolution::None {
-            return here;
+            return (here, false);
         }
         let Some(listed) = self.listed() else {
-            return RemoteResolution::None;
+            return (RemoteResolution::None, false);
         };
         let mut owners = listed
             .projects
             .iter()
             .filter(|project| shared_repositories(project).any(|shared| shared == (owner, repo)))
             .map(|project| &project.project_id);
-        match (owners.next(), owners.next()) {
+        let resolution = match (owners.next(), owners.next()) {
             (Some(project), None) => RemoteResolution::Found(project.clone()),
             (Some(_), Some(_)) => RemoteResolution::Ambiguous,
             (None, _) => RemoteResolution::None,
-        }
+        };
+        (resolution, true)
     }
 }
 

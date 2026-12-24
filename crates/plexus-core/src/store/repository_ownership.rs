@@ -183,6 +183,14 @@ impl PlexusStore {
                 rusqlite::params![watch.principal, watch.id, watch.project_id, watch.source],
             )?;
             if ended != 0 {
+                conn.execute(
+                    "DELETE FROM watched_repository_places
+                     WHERE repository=lower(?1) AND project_id=?2
+                       AND NOT EXISTS (SELECT 1 FROM trigger_subscriptions s
+                           WHERE s.made_for_key=1 AND s.status<>'retired' AND s.project_id=?2
+                             AND lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))=lower(?1))",
+                    rusqlite::params![format!("{}/{}", watch.owner, watch.repo), watch.project_id],
+                )?;
                 ownership_audit(
                     conn,
                     &watch.principal,
@@ -194,6 +202,77 @@ impl PlexusStore {
             }
             Ok(ended != 0)
         })
+    }
+
+    /// Remember that the project has this repository, on this computer or only
+    /// on another one.
+    pub(crate) fn note_repository_place(
+        &self,
+        repository: &str,
+        project: &str,
+        elsewhere: bool,
+    ) -> Result<(), StoreError> {
+        let known = self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM watched_repository_places
+                 WHERE repository=lower(?1) AND project_id=?2 AND elsewhere=?3
+                   AND missing_since_ms IS NULL)",
+                (repository, project, elsewhere),
+                |row| row.get(0),
+            )
+        })?;
+        if known {
+            return Ok(());
+        }
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "INSERT INTO watched_repository_places(repository,project_id,elsewhere)
+                 VALUES (lower(?1),?2,?3) ON CONFLICT(repository,project_id) DO UPDATE SET
+                    elsewhere=excluded.elsewhere, missing_since_ms=NULL",
+                (repository, project, elsewhere),
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Whether the project has lost this repository for good. Its folder on this
+    /// computer decides that at once. `folder_here` says whether the project has
+    /// one here now. Another computer that is off, or whose list this one is
+    /// still waiting for, looks the same as one that removed its folder, so the
+    /// first such look only starts the clock.
+    pub(crate) fn repository_is_gone(
+        &self,
+        repository: &str,
+        project: &str,
+        folder_here: bool,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let place: Option<(bool, Option<i64>)> = self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT elsewhere, missing_since_ms FROM watched_repository_places
+                 WHERE repository=lower(?1) AND project_id=?2",
+                [repository, project],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+        })?;
+        match place {
+            Some((false, _)) => Ok(true),
+            None if folder_here => Ok(true),
+            Some((true, Some(since))) => Ok(now.saturating_sub(since) >= MISSING_ELSEWHERE_MS),
+            None | Some((true, None)) => {
+                self.inner.with_conn_fenced(|conn| {
+                    conn.execute(
+                        "INSERT INTO watched_repository_places
+                            (repository,project_id,elsewhere,missing_since_ms)
+                         VALUES (lower(?1),?2,1,?3) ON CONFLICT(repository,project_id) DO UPDATE
+                            SET missing_since_ms=excluded.missing_since_ms",
+                        (repository, project, now),
+                    )
+                })?;
+                Ok(false)
+            }
+        }
     }
 
     pub(crate) fn repository_watches(&self) -> Result<Vec<RepositoryWatch>, StoreError> {
@@ -590,6 +669,10 @@ impl PlexusStore {
         })
     }
 }
+
+/// How long a repository that only another computer had must be missing before
+/// its watches end.
+const MISSING_ELSEWHERE_MS: i64 = 3 * 86_400_000;
 
 /// Few releases happen, and none needs an answer within minutes.
 const RELEASE_CADENCE_S: i64 = 1800;

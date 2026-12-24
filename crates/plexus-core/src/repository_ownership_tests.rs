@@ -1236,11 +1236,15 @@ fn a_checkout_on_another_computer_counts_as_the_projects_own() {
     let report = reconcile(&store, &registry, crate::now_ms()).unwrap();
     assert_eq!((report.created, report.changed), (0, 0));
 
-    // The other computer dropped its folder of the bot's repository.
+    // The other computer dropped its folder of the bot's repository. That looks
+    // the same as one that hasn't reported yet, so the label waits three days.
     show(1);
     assert_eq!(of_atlas(), ["octo/atlas"]);
-    reconcile(&store, &registry, crate::now_ms()).unwrap();
-    assert_eq!(labels(), label(None));
+    let missing = crate::now_ms();
+    for (days, expected) in [(0, Some("pj-atlas")), (2, Some("pj-atlas")), (3, None)] {
+        reconcile(&store, &registry, missing + days * 86_400_000).unwrap();
+        assert_eq!(labels(), label(expected), "day {days}");
+    }
 }
 
 #[test]

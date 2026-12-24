@@ -113,8 +113,8 @@ const TABLES: &[&str] = &[
     "github_key_setups",
     "github_key_connections",
     "github_key_watches",
-    // Since when a watched repository has been missing from its project.
-    "repository_absences",
+    // Which computer had a watched repository, and since when it is missing.
+    "watched_repository_places",
     // The answer cursor from when plexus read card answers from prefrontal.
     // Nothing reads or advances it now (Cingulate answers each held call
     // directly), but the table stays because migrations are additive, so an

@@ -325,7 +325,8 @@ fn a_repository_that_only_another_computer_has_is_watched_until_the_project_lose
     assert_eq!(pass(&store, &elsewhere(None)).created, 0);
     assert_eq!(pass(&store, &elsewhere(Some(&["owner/repo"]))).created, 4);
     assert_eq!(watches(&store), all);
-    // A folder of the project with another repository changes nothing about it.
+    // The project also gets a folder on this computer, with another repository.
+    // The watches of the first one stay.
     pass(
         &store,
         &Registry {
@@ -340,8 +341,38 @@ fn a_repository_that_only_another_computer_has_is_watched_until_the_project_lose
     // A registry that doesn't say which repositories others have ends nothing.
     pass(&store, &elsewhere(None));
     assert_eq!(watches(&store), all);
-    pass(&store, &elsewhere(Some(&[])));
+
+    // The other computer is off, and this one waits for a new list of what it
+    // has, for example after the hub moved. For a while nobody reports it.
+    const DAY: i64 = 86_400_000;
+    let subscriptions = || store.list_subscriptions(OWNER, None, None).unwrap();
+    let before = subscriptions();
+    let start = now_ms();
+    let look = |days: i64, registry: &Registry| {
+        reconcile(&store, registry, start + days * DAY).unwrap();
+    };
+    let gone = elsewhere(Some(&[]));
+    look(0, &gone);
+    look(2, &gone);
+    assert_eq!(subscriptions(), before, "the same watches, where they were");
+    // The project itself can be missing from such a list as well.
+    look(2, &Registry::default());
+    assert_eq!(subscriptions(), before);
+    look(2, &elsewhere(Some(&["owner/repo"])));
+    // It was reported again, so the days count anew.
+    look(4, &gone);
+    look(6, &gone);
+    assert_eq!(subscriptions(), before);
+    look(7, &gone);
     assert!(watches(&store).is_empty());
+    let places: i64 = store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM watched_repository_places WHERE repository='owner/repo'",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(places, 0);
 }
 
 /// Whichever computer watches GitHub ends what no project needs any more, also

@@ -12,12 +12,15 @@ ALTER TABLE event_outbox ADD COLUMN from_hub INTEGER NOT NULL DEFAULT 0;
 -- stays as it is for an older program on this store.
 ALTER TABLE trigger_subscriptions ADD COLUMN made_for_key INTEGER NOT NULL DEFAULT 0;
 
--- Since when the project of a watch hasn't had the watch's repository, as far as
--- the computers that reported can tell. The watch ends only after some days.
-CREATE TABLE repository_absences (
+-- Where the hourly pass last found a watched repository in its project: in a
+-- folder on this computer, or only on another one. Another computer can be off
+-- and unreported for a while, so its repository counts as gone only when it has
+-- been missing for some days.
+CREATE TABLE watched_repository_places (
     repository TEXT NOT NULL,
     project_id TEXT NOT NULL,
-    since_ms INTEGER NOT NULL,
+    elsewhere INTEGER NOT NULL CHECK(elsewhere IN (0, 1)),
+    missing_since_ms INTEGER,
     PRIMARY KEY (repository, project_id)
 );
 
