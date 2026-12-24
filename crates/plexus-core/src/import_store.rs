@@ -29,6 +29,7 @@ const TABLES: &[&str] = &[
     "connections",
     "catalog_plugin_installs",
     "catalog_plugin_pick_offers",
+    "catalog_plugin_pick_offer_packages",
     "catalog_plugin_retired_tool_names",
     "connection_labels",
     "target_rules",

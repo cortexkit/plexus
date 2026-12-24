@@ -556,6 +556,7 @@ async fn apply(
                 )
                 .map_err(|error| plugin_error(&plugin.package, error))?;
         }
+        let mut ignored = Vec::new();
         let skipped = match status {
             Some(Ok(status)) => match picks::approved(
                 generation
@@ -564,20 +565,22 @@ async fn apply(
                     .expect("status requires a card id"),
                 status,
                 store,
-                |offer| {
+                |package, manifest_sha256| {
                     reviewed.iter().any(|plugin| {
-                        plugin.package == offer.package
-                            && plugin.manifest_sha256 == offer.manifest_sha256
+                        plugin.package == package && plugin.manifest_sha256 == manifest_sha256
                     })
                 },
             )
             .map_err(store_failure)?
             {
-                Ok((package, picks)) => {
-                    access
-                        .get_mut(&package)
-                        .expect("reviewed package has access metadata")
-                        .picks = Some(picks);
+                Ok(approved) => {
+                    for (package, picks) in approved.picks {
+                        access
+                            .get_mut(&package)
+                            .expect("reviewed package has access metadata")
+                            .picks = Some(picks);
+                    }
+                    ignored = approved.ignored;
                     None
                 }
                 Err(reason) => Some(reason),
@@ -600,6 +603,15 @@ async fn apply(
                 generation_id = %generation.generation_id,
                 detail = %reason,
                 "plugin picks ignored"
+            );
+        }
+        for (package, reason) in ignored {
+            tracing::info!(
+                target: "catalog",
+                generation_id = %generation.generation_id,
+                package = %package,
+                detail = %reason,
+                "plugin picks ignored for one plugin"
             );
         }
         Ok(applied)

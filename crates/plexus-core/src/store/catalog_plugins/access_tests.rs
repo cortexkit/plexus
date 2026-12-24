@@ -995,38 +995,159 @@ fn migration_81_preserves_legacy_capabilities_and_is_idempotent() {
     assert_eq!(current.capability_guide, install.capability_guide);
 }
 
+fn pick_offer(digest: &str, sections: &[(&str, &[(&str, &str)])], at: i64) -> PluginPickOffer {
+    PluginPickOffer {
+        picks_digest: digest.into(),
+        sections: sections
+            .iter()
+            .map(|(key, packages)| PluginPickSection {
+                key: (*key).into(),
+                option_ids: BTreeSet::from(["A".into(), "B".into()]),
+                packages: packages
+                    .iter()
+                    .map(|(package, manifest)| ((*package).into(), (*manifest).into()))
+                    .collect(),
+            })
+            .collect(),
+        created_at_ms: at,
+    }
+}
+
 #[test]
-fn pick_digest_rebinds_only_after_expiry() {
+fn one_pick_digest_holds_an_offer_for_each_set_of_versions_and_each_expires_alone() {
     let f = Fixture::new();
-    let mut offer = PluginPickOffer {
-        picks_digest: "shared-digest".into(),
-        package: PACKAGE.into(),
-        manifest_sha256: "v1".into(),
-        option_ids: BTreeSet::from(["A".into()]),
-        created_at_ms: now_ms(),
-    };
-    assert!(f.store.save_catalog_plugin_pick_offer(&offer).unwrap());
-    let replacement = PluginPickOffer {
-        manifest_sha256: "v2".into(),
-        picks_digest: offer.picks_digest.clone(),
-        package: offer.package.clone(),
-        option_ids: offer.option_ids.clone(),
-        created_at_ms: offer.created_at_ms,
-    };
-    assert!(!f
-        .store
-        .save_catalog_plugin_pick_offer(&replacement)
-        .unwrap());
-    offer.created_at_ms -= super::PICK_OFFER_LIFETIME_MS + 1;
-    assert!(f.store.save_catalog_plugin_pick_offer(&offer).unwrap());
-    assert!(f
-        .store
-        .save_catalog_plugin_pick_offer(&replacement)
-        .unwrap());
-    assert_eq!(
-        f.store.catalog_plugin_pick_offer("shared-digest").unwrap(),
-        Some(replacement)
+    let now = now_ms();
+    let offers = || f.store.catalog_plugin_pick_offers("shared-digest").unwrap();
+    let v1 = pick_offer(
+        "shared-digest",
+        &[("alfonsos", &[(PACKAGE, "v1")])],
+        now - 2,
     );
+    let v2 = pick_offer(
+        "shared-digest",
+        &[("alfonsos", &[(PACKAGE, "v2")])],
+        now - 1,
+    );
+    f.store.save_catalog_plugin_pick_offer(&v1).unwrap();
+    f.store.save_catalog_plugin_pick_offer(&v2).unwrap();
+    assert_eq!(offers(), [v2.clone(), v1.clone()]);
+
+    let renewed = PluginPickOffer {
+        created_at_ms: now,
+        ..v1.clone()
+    };
+    f.store.save_catalog_plugin_pick_offer(&renewed).unwrap();
+    assert_eq!(offers(), [renewed.clone(), v2.clone()]);
+
+    let expired = PluginPickOffer {
+        created_at_ms: now - super::PICK_OFFER_LIFETIME_MS - 1,
+        ..v2
+    };
+    f.store.save_catalog_plugin_pick_offer(&expired).unwrap();
+    assert_eq!(offers(), [renewed]);
+    f.store.prune_catalog_plugin_pick_offers().unwrap();
+    let rows: i64 = f.store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM catalog_plugin_pick_offer_packages",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(rows, 1);
+}
+
+#[test]
+fn an_apply_uses_up_one_plugin_of_an_offer_and_leaves_the_others() {
+    let f = Fixture::new();
+    let offer = pick_offer(
+        "shared-digest",
+        &[
+            (
+                "alfonsos",
+                &[(PACKAGE, "v1"), ("@cortexkit/plugin-beta", "b1")],
+            ),
+            ("alfonsos-2", &[("@cortexkit/plugin-gamma", "g1")]),
+            // Ten sorts after two.
+            ("alfonsos-10", &[("@cortexkit/plugin-delta", "d1")]),
+        ],
+        now_ms(),
+    );
+    f.store.save_catalog_plugin_pick_offer(&offer).unwrap();
+    f.apply("install", "v1", false, &["A"]);
+    let mut left = offer.clone();
+    left.sections[0].packages.remove(PACKAGE);
+    assert_eq!(
+        f.store.catalog_plugin_pick_offers("shared-digest").unwrap(),
+        [left]
+    );
+}
+
+#[test]
+fn an_offer_from_the_older_table_is_read_and_used_up() {
+    let f = Fixture::new();
+    let now = now_ms();
+    f.store.sql_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO catalog_plugin_pick_offers
+                 (picks_digest, package, manifest_sha256, option_ids, created_at_ms)
+             VALUES ('older-digest', ?1, 'v1', '[\"A\",\"B\"]', ?2)",
+            (PACKAGE, now),
+        )
+    });
+    let read = || f.store.catalog_plugin_pick_offers("older-digest").unwrap();
+    let older = pick_offer("older-digest", &[("alfonsos", &[(PACKAGE, "v1")])], now);
+    assert_eq!(read(), [older]);
+    let newer = pick_offer("older-digest", &[("alfonsos", &[(PACKAGE, "v2")])], now);
+    f.store.save_catalog_plugin_pick_offer(&newer).unwrap();
+    assert_eq!(
+        read().len(),
+        2,
+        "an offer of an older build stays beside new ones"
+    );
+    f.apply("install", "v1", false, &["A"]);
+    assert_eq!(read(), []);
+}
+
+#[test]
+fn the_oldest_unused_offer_of_a_digest_goes_when_there_are_too_many() {
+    let f = Fixture::new();
+    let now = now_ms();
+    let save = |package: &str, manifest: &str, at| {
+        f.store
+            .save_catalog_plugin_pick_offer(&pick_offer(
+                "shared-digest",
+                &[("alfonsos", &[(package, manifest)])],
+                at,
+            ))
+            .unwrap();
+    };
+    save(PACKAGE, "v1", now - 100);
+    f.apply("install", "v1", false, &[]);
+    for version in 0..32 {
+        save(
+            "@cortexkit/plugin-beta",
+            &format!("b{version}"),
+            now - 50 + version,
+        );
+    }
+    let kept: Vec<String> = f
+        .store
+        .catalog_plugin_pick_offers("shared-digest")
+        .unwrap()
+        .into_iter()
+        .map(|offer| offer.sections[0].packages["@cortexkit/plugin-beta"].clone())
+        .collect();
+    // The used offer counts towards the 32 and stays.
+    let expected: Vec<_> = (1..32).rev().map(|version| format!("b{version}")).collect();
+    assert_eq!(kept, expected);
+    let rows: i64 = f.store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM catalog_plugin_pick_offer_packages",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(rows, 32);
 }
 
 #[test]
@@ -1034,20 +1155,14 @@ fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
     let f = Fixture::new();
     f.apply("install", "v1", false, &["A"]);
     f.apply("narrow", "v2", true, &[]);
-    let offer = PluginPickOffer {
-        picks_digest: "next-digest".into(),
-        package: PACKAGE.into(),
-        manifest_sha256: "v3".into(),
-        option_ids: BTreeSet::from(["A".into(), "B".into()]),
-        created_at_ms: now_ms(),
-    };
+    let offer = pick_offer("next-digest", &[("alfonsos", &[(PACKAGE, "v3")])], now_ms());
     f.store.save_catalog_plugin_pick_offer(&offer).unwrap();
     drop(f.store);
     let dest = Scratch::database("plugin-access-transfer");
     let tables = crate::import_store::import_store(&f.path, &dest).unwrap();
     for (name, count) in [
         ("catalog_plugin_installs", 1),
-        ("catalog_plugin_pick_offers", 1),
+        ("catalog_plugin_pick_offer_packages", 1),
         ("catalog_plugin_retired_tool_names", 1),
         ("plugin_grant_sources", 4),
     ] {
@@ -1062,8 +1177,8 @@ fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
     }
     let store = PlexusStore::open(&plexus_store_descriptor(dest.to_str().unwrap())).unwrap();
     assert_eq!(
-        store.catalog_plugin_pick_offer("next-digest").unwrap(),
-        Some(offer)
+        store.catalog_plugin_pick_offers("next-digest").unwrap(),
+        [offer]
     );
     let install = &store.catalog_plugin_installs().unwrap()[0];
     assert_eq!(install.capability_guide.as_deref(), Some("Guide"));
