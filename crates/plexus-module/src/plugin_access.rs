@@ -1499,7 +1499,7 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    /// Who the stored revocations of one Fonso's grants name, oldest first.
+    /// Who the stored revocations of one agent's grants name, oldest first.
     fn revoked_by(path: &std::path::Path, agent: &str) -> Vec<String> {
         let db = rusqlite::Connection::open(path).unwrap();
         let mut query = db

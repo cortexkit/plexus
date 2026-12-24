@@ -1112,7 +1112,7 @@ fn delete_policy(
 /// Delete a connection, with every row keyed by it except its audit rows and
 /// grant revocation snapshots, which age out through audit retention.
 ///
-/// It only takes away, so it needs no step-up. It refuses while a grant made
+/// It only takes away, so nobody has to verify it. It refuses while a grant made
 /// for this connection is live: revoking those grants is the explicit act that
 /// cuts a consumer off. Permissions that modules hold through a label, such as
 /// the built-in search users' on a search provider, don't stop it and end with
