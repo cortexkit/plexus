@@ -12,6 +12,9 @@ pub const GITHUB_PR_REVIEW_COMMENT_CREATED: &str = "github_pr_review_comment_cre
 pub const GITHUB_RELEASE_PUBLISHED: &str = "github_release_published";
 pub const GITHUB_CI_JOB_FAILED: &str = "github_ci_job_failed";
 pub const GITHUB_CI_JOB_COMPLETED: &str = "github_ci_job_completed";
+/// The conclusion of a job that never ran, because its condition wasn't met. It
+/// is neither stored nor announced.
+pub const SKIPPED_JOB: &str = "skipped";
 pub const GITHUB_CI_RUN_COMPLETED: &str = "github_ci_run_completed";
 pub const PLUGIN_ACCESS_CHANGED: &str = "plugin_access_changed";
 pub const PLUGIN_SKILLS_CHANGED: &str = "plugin_skills_changed";
@@ -86,7 +89,7 @@ pub const PUBLISHED_EVENTS: &[PublishedEvent] = &[
     PublishedEvent {
         name: GITHUB_CI_JOB_COMPLETED,
         headers: &["repo", "project", "pr", "branch", "conclusion"],
-        summary: "A GitHub test job finishes.",
+        summary: "A GitHub test job finishes (skipped jobs aren't reported).",
     },
     PublishedEvent {
         name: GITHUB_CI_RUN_COMPLETED,

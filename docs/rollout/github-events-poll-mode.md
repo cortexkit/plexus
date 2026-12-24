@@ -401,7 +401,7 @@ quota sum is at most 600, and all notices have subject
 - `github_pr_changed`
 - `github_release_published`
 - `github_ci_job_failed`
-- `github_ci_job_completed`
+- `github_ci_job_completed` (never for a job that GitHub skipped)
 - `github_ci_run_completed`
 
 Require at least the failing-probe notices below, a healthy observer connection,

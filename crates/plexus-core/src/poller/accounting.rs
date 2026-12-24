@@ -19,18 +19,20 @@ pub enum DropReason {
     UnchangedBoundaryReplay,
     AlreadyDelivered,
     CarriedOverJob,
+    SkippedJob,
     OutsideWatchFiltered,
     DuplicateWithinPoll,
 }
 
 impl DropReason {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::OlderThanWatermark,
         Self::InitialBaseline,
         Self::UnchangedObservation,
         Self::UnchangedBoundaryReplay,
         Self::AlreadyDelivered,
         Self::CarriedOverJob,
+        Self::SkippedJob,
         Self::OutsideWatchFiltered,
         Self::DuplicateWithinPoll,
     ];
@@ -43,8 +45,9 @@ impl DropReason {
             Self::UnchangedBoundaryReplay => 3,
             Self::AlreadyDelivered => 4,
             Self::CarriedOverJob => 5,
-            Self::OutsideWatchFiltered => 6,
-            Self::DuplicateWithinPoll => 7,
+            Self::SkippedJob => 6,
+            Self::OutsideWatchFiltered => 7,
+            Self::DuplicateWithinPoll => 8,
         }
     }
 
@@ -56,6 +59,7 @@ impl DropReason {
             Self::UnchangedBoundaryReplay => "unchangedBoundaryReplay",
             Self::AlreadyDelivered => "alreadyDelivered",
             Self::CarriedOverJob => "carriedOverJob",
+            Self::SkippedJob => "skippedJob",
             Self::OutsideWatchFiltered => "outsideWatchFiltered",
             Self::DuplicateWithinPoll => "duplicateWithinPoll",
         }
@@ -423,7 +427,7 @@ mod tests {
             counters.snapshot(),
             json!({
                 "itemsExamined": 6, "eventsInserted": 1, "identityViolations": 1,
-                "droppedByReason": {"olderThanWatermark": 0, "initialBaseline": 0, "unchangedObservation": 0, "unchangedBoundaryReplay": 0, "alreadyDelivered": 4, "carriedOverJob": 0, "outsideWatchFiltered": 0, "duplicateWithinPoll": 0},
+                "droppedByReason": {"olderThanWatermark": 0, "initialBaseline": 0, "unchangedObservation": 0, "unchangedBoundaryReplay": 0, "alreadyDelivered": 4, "carriedOverJob": 0, "skippedJob": 0, "outsideWatchFiltered": 0, "duplicateWithinPoll": 0},
                 "lateRowsBySubscription": {},
                 "credentialNeedsRepairByConnection": {}
             })

@@ -262,6 +262,7 @@ pub enum DropReason {
     InvalidPayload,
     UnsupportedEvent,
     AlreadyDelivered,
+    SkippedJob,
     PrCommentReread,
     InvalidAppId,
     UnknownAppId,
@@ -286,6 +287,7 @@ impl DropReason {
             Self::InvalidPayload => "relay_drop_invalid_payload",
             Self::UnsupportedEvent => "relay_drop_unsupported_event",
             Self::AlreadyDelivered => "relay_drop_already_delivered",
+            Self::SkippedJob => "relay_drop_skipped_job",
             Self::PrCommentReread => "relay_drop_pr_comment_reread",
             Self::InvalidAppId => "relay_drop_invalid_app_id",
             Self::UnknownAppId => "relay_drop_unknown_app_id",
@@ -937,17 +939,11 @@ pub(super) fn poll_coverage_action(event_name: &str) -> Option<&'static str> {
     }
 }
 
-/// Startup failures have no run webhook, and skipped rerun jobs do not reliably have a job webhook.
+/// Startup failures have no run webhook.
 pub(super) fn github_sends_no_webhook(event: &KeyedPollEventInput<'_>) -> bool {
     event.identity.as_ref().is_some_and(|identity| {
-        let payload = event.event.payload;
-        (identity.event_name == crate::event_key::GITHUB_CI_RUN_COMPLETED
-            && payload["conclusion"] == "startup_failure")
-            || (identity.event_name == crate::event_key::GITHUB_CI_JOB_COMPLETED
-                && payload["conclusion"] == "skipped"
-                && payload["run"]["run_attempt"]
-                    .as_i64()
-                    .is_some_and(|attempt| attempt > 1))
+        identity.event_name == crate::event_key::GITHUB_CI_RUN_COMPLETED
+            && event.event.payload["conclusion"] == "startup_failure"
     })
 }
 
@@ -1011,13 +1007,14 @@ fn event_shape<I>(event: &Event<I>) -> Result<EventShape, DropReason> {
                 .and_then(Value::as_str)
                 == Some("completed") =>
         {
-            let failed = matches!(
-                event
-                    .body
-                    .pointer("/workflow_job/conclusion")
-                    .and_then(Value::as_str),
-                Some("failure" | "timed_out")
-            );
+            let conclusion = event
+                .body
+                .pointer("/workflow_job/conclusion")
+                .and_then(Value::as_str);
+            if conclusion == Some(SKIPPED_JOB) {
+                return Err(DropReason::SkippedJob);
+            }
+            let failed = matches!(conclusion, Some("failure" | "timed_out"));
             (
                 if failed {
                     GITHUB_CI_JOB_FAILED
@@ -2360,6 +2357,21 @@ mod tests {
                 .commit_relay_event("github", "stream", &event)
                 .unwrap();
         }
+        let mut skipped_job = capture("webhook_ci_job");
+        skipped_job["id"] = json!(114349743683_i64);
+        skipped_job["conclusion"] = json!("skipped");
+        let stored = stored_count(&store, "trigger_events");
+        assert_eq!(
+            store
+                .commit_relay_event_with_outcome(
+                    "github",
+                    "stream",
+                    &ci_webhook(9, "completed", "workflow_job", skipped_job, time),
+                )
+                .unwrap(),
+            CommitOutcome::Dropped(DropReason::SkippedJob)
+        );
+        assert_eq!(stored_count(&store, "trigger_events"), stored);
         const CACHED: &str = "a job webhook must carry its cached run's values";
         assert_eq!(
             run_fields(&envelope_for(&store, "ci-5")),

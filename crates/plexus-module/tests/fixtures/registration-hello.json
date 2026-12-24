@@ -1338,7 +1338,7 @@
           "conclusion"
         ],
         "name": "github_ci_job_completed",
-        "summary": "A GitHub test job finishes.",
+        "summary": "A GitHub test job finishes (skipped jobs aren't reported).",
         "version": 1
       },
       {
@@ -1543,7 +1543,7 @@
           "event_key"
         ],
         "name": "github_ci_job_completed",
-        "summary": "A GitHub test job finishes.",
+        "summary": "A GitHub test job finishes (skipped jobs aren't reported).",
         "version": 2
       },
       {
