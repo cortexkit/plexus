@@ -26,6 +26,10 @@ use super::*;
 use crate::fleet_guard::{AnyRow, PluginRules};
 use crate::permissions::DurableRevokeOutcome;
 
+#[path = "fleet_guard/signed.rs"]
+mod signed;
+pub use signed::{GrantRefused, InstallAnswer, SignedAnswer};
+
 /// The most grants that one removal record can name.
 const MAX_CANCELS: usize = 64;
 
@@ -292,6 +296,58 @@ impl Document {
             .collect())
     }
 
+    /// Take a plugin away from these Fonsos in the document. The caller saves it and works out
+    /// the grants. `None` when no record gives them anything.
+    fn remove(
+        &mut self,
+        conn: &Connection,
+        guard: &Guard<PluginRules>,
+        agent_ids: &BTreeSet<String>,
+        package: &str,
+        reach: Scope,
+        moment: FleetMoment<'_>,
+    ) -> rusqlite::Result<Option<Step<String>>> {
+        let named: Vec<_> = self
+            .grants_of(conn, agent_ids, package, moment)?
+            .into_iter()
+            .collect();
+        let mut last = None;
+        for cancels in named.chunks(MAX_CANCELS) {
+            let cancels = cancels
+                .iter()
+                .map(|(grant_id, row_key)| cancel(grant_id, row_key))
+                .collect();
+            let step = guard
+                .remove(&self.state, cancels, reach, &self.env(moment), &mut random)
+                .map_err(backend)?;
+            if let Some(state) = &step.state {
+                self.state = state.clone();
+            }
+            last = Some(step);
+        }
+        Ok(last)
+    }
+
+    /// What an applied step leaves to do. The caller knows whether the group changed.
+    fn stepped(
+        &self,
+        guard: &Guard<PluginRules>,
+        (answers, followed): (Vec<Answer>, Followed),
+        moment: FleetMoment<'_>,
+    ) -> FleetStep {
+        let env = self.env(moment);
+        FleetStep {
+            next_change_ms: guard
+                .next_expiry(&self.state, &env)
+                .and_then(|at| i64::try_from(at).ok()),
+            paused: guard.paused(&self.state, &env),
+            in_fleet: self.fleet_id.is_some(),
+            answers,
+            pair_changes: followed.pair_changes,
+            ..FleetStep::default()
+        }
+    }
+
     /// Whether another grant took this one's place. It's asked for what each record would be
     /// answered with, because the guard tells that only about records it still has to report.
     fn is_replaced(&self, rules: PluginRules, grant_id: &str, moment: FleetMoment<'_>) -> bool {
@@ -396,15 +452,25 @@ impl PlexusStore {
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
         let mut steps = self.fleet_mark.steps.lock().expect("fleet guard lock");
-        self.fleet_write_locked(&mut steps, work)
+        self.fleet_write_locked(&mut steps, false, work)
+    }
+
+    /// The same for a write that installs plugins, which the connections overview shows.
+    pub(super) fn fleet_install_write<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        let mut steps = self.fleet_mark.steps.lock().expect("fleet guard lock");
+        self.fleet_write_locked(&mut steps, true, work)
     }
 
     fn fleet_write_locked<T>(
         &self,
         steps: &mut Steps,
+        changes_overview: bool,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
-        let (value, mark) = self.plugin_write(false, |conn| {
+        let (value, mark) = self.plugin_write(changes_overview, |conn| {
             let value = work(conn)?;
             // A document that can't be read hasn't been changed either.
             let mark = Document::read(conn).ok().and_then(|doc| doc.state.mark());
@@ -441,7 +507,7 @@ impl PlexusStore {
             }
             _ => None,
         };
-        self.fleet_write_locked(&mut steps, |conn| {
+        self.fleet_write_locked(&mut steps, false, |conn| {
             let mut document = match Document::read(conn) {
                 Ok(document) => document,
                 Err(error) if matches!(call, FleetCall::Opened { .. }) && is_unreadable(&error) => {
@@ -517,18 +583,11 @@ impl PlexusStore {
                 identity_changed,
                 moment,
             )?;
-            let env = document.env(moment);
-            let paused = guard.paused(&document.state, &env);
+            let step = document.stepped(&guard, applied, moment);
             Ok(Ok(FleetStep {
-                next_change_ms: guard
-                    .next_expiry(&document.state, &env)
-                    .and_then(|at| i64::try_from(at).ok()),
-                paused,
-                all_records_wanted: restored || (fleet_changed && paused),
+                all_records_wanted: restored || (fleet_changed && step.paused),
                 fleet_changed,
-                in_fleet: document.fleet_id.is_some(),
-                answers: applied.0,
-                pair_changes: applied.1.pair_changes,
+                ..step
             }))
         })
     }
@@ -610,32 +669,8 @@ impl PlexusStore {
         if document.fleet_id.is_none() {
             return Ok(Vec::new());
         }
-        let named: Vec<_> = document
-            .grants_of(conn, agent_ids, package, moment)?
-            .into_iter()
-            .collect();
         let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
-        let mut last = None;
-        for cancels in named.chunks(MAX_CANCELS) {
-            let cancels = cancels
-                .iter()
-                .map(|(grant_id, row_key)| cancel(grant_id, row_key))
-                .collect();
-            let step = guard
-                .remove(
-                    &document.state,
-                    cancels,
-                    reach,
-                    &document.env(moment),
-                    &mut random,
-                )
-                .map_err(backend)?;
-            if let Some(state) = &step.state {
-                document.state = state.clone();
-            }
-            last = Some(step);
-        }
-        let Some(step) = last else {
+        let Some(step) = document.remove(conn, &guard, agent_ids, package, reach, moment)? else {
             return Ok(Vec::new());
         };
         let (_, applied) =

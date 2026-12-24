@@ -34,6 +34,10 @@ pub struct ConnectionsOverview {
     pub server_tools_fingerprint: Option<String>,
     #[serde(skip)]
     pub stopped_rules_fingerprint: Option<String>,
+    /// Which Fonsos have a plugin from a permission for several computers. The rows only count
+    /// Fonsos, but an app reads the access list again when the digest moves.
+    #[serde(skip)]
+    pub shared_access_fingerprint: Option<String>,
     /// The adapter servers that a local connection already uses, read in the
     /// same transaction as the rows.
     #[serde(skip)]
@@ -202,6 +206,7 @@ impl PlexusStore {
                     month_starts_again_ms,
                     server_tools_fingerprint: server_tools_fingerprint(conn)?,
                     stopped_rules_fingerprint: stopped_rules_fingerprint(conn)?,
+                    shared_access_fingerprint: shared_access_fingerprint(conn)?,
                     added_local_servers: added_local_servers(conn)?,
                 },
                 counts,
@@ -273,6 +278,13 @@ fn added_local_servers(conn: &Connection) -> rusqlite::Result<std::collections::
         .query_map([super::catalog_plugins::OWNER], |row| row.get(0))?
         .collect();
     servers
+}
+
+fn shared_access_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {
+    let shared = super::catalog_plugins::shared_pairs_on_conn(conn)?;
+    (!shared.is_empty())
+        .then(|| super::jcs_sqlite_hash(&serde_json::json!(shared)))
+        .transpose()
 }
 
 fn stopped_rules_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {

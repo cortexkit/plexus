@@ -1,11 +1,14 @@
 use super::{blobs::CatalogPeer, Accepts, Package, Refusal, ReviewedConnector, SectionPackages};
-use crate::blocking_section;
+use crate::{blocking_section, fleet_guard::writing, ModuleState};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use futures_util::{stream::FuturesUnordered, StreamExt};
+use plexus_core::fleet_guard::{new_record_id, offer_sections, PlaceForRecords, PluginDescription};
 use plexus_core::jcs::{canonicalize, sha256_hex};
 use plexus_core::storage::catalog_plugins::{
     preserves_plugin_authority, Install, InstallPicks, PluginPickOffer, PluginPickSection,
     FIRST_PICK_SECTION,
 };
+use plexus_core::storage::fleet_guard::SignedAnswer;
 use plexus_core::{now_ms, PlexusStore, SubcPrefrontalRoutePeer};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -27,8 +30,28 @@ const MAX_CARD_LABEL_BYTES: usize = 200;
 /// How many plugins a question names before it only counts the others.
 const MAX_NAMED_PLUGINS: usize = 3;
 
+/// The Fonsos that a question can name, and where its answer can count.
 pub(crate) trait Fleet: Sync {
     fn identity(&self) -> impl Future<Output = Result<Value, Refusal>> + Send;
+
+    /// Whether answers for several computers are offered at all.
+    fn writes_shared(&self) -> bool {
+        false
+    }
+
+    /// The computers for which the person can sign the answer now. `None` when it can only
+    /// count on this one.
+    fn place_for_records(&self) -> Option<PlaceForRecords> {
+        None
+    }
+
+    fn new_record_id(&self) -> String {
+        new_record_id()
+    }
+
+    fn now_ms(&self) -> i64 {
+        now_ms()
+    }
 
     fn display_name(&self, agent_id: &str) -> impl Future<Output = Result<String, Refusal>> + Send {
         async move {
@@ -39,6 +62,32 @@ pub(crate) trait Fleet: Sync {
                 .map(|agent| agent.label)
                 .ok_or_else(|| Refusal::new("unknown_agent", "the Fonso is not in the fleet"))
         }
+    }
+}
+
+/// What the running module knows for a check.
+pub(super) struct ModuleFleet<'a>(pub(super) &'a ModuleState);
+
+impl Fleet for ModuleFleet<'_> {
+    async fn identity(&self) -> Result<Value, Refusal> {
+        let connection_file = self.0.runtime.catalog_consumer_connection_file.as_deref();
+        EntorhinalFleet(connection_file).identity().await
+    }
+
+    fn writes_shared(&self) -> bool {
+        self.0.runtime.fleet_guard.writes()
+    }
+
+    fn place_for_records(&self) -> Option<PlaceForRecords> {
+        writing::place(self.0)
+    }
+
+    fn new_record_id(&self) -> String {
+        self.0.runtime.fleet_guard.new_record_id()
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.0.runtime.fleet_guard.now_ms()
     }
 }
 
@@ -304,11 +353,20 @@ fn names(titles: &[&str], named: usize) -> String {
 /// The title that a question names. Familiar display names from two publishers
 /// must not look like the same plugin.
 fn title(package: &Package, connector: &ReviewedConnector) -> String {
-    let title = &connector.capability.title;
-    match super::body::package_name_parts(&package.name) {
+    qualified_title(&package.name, &connector.capability.title)
+}
+
+fn qualified_title(package: &str, title: &str) -> String {
+    match super::body::package_name_parts(package) {
         Some((scope, _)) if scope != "cortexkit" => format!("{title} (@{scope})"),
-        _ => title.clone(),
+        _ => title.to_owned(),
     }
+}
+
+/// The name of a plugin beside a permission to sign, the same on a card and on
+/// the plugin's page.
+pub(crate) fn plugin_title(package: &str, title: &str) -> String {
+    pick_label(&qualified_title(package, title))
 }
 
 /// One question of the card, before its options are drawn.
@@ -388,11 +446,12 @@ impl<'a> Question<'a> {
 
 /// The digest that Entorhinal computes for these sections and returns with the
 /// answer. It leaves out the members that only say which packages a section is
-/// about, so any other digest would never match an approval.
+/// about, and the permissions to sign, whose ids and times differ at each check.
+/// Any other digest would never match an approval.
 fn picks_digest(sections: &[Value]) -> Result<String, Refusal> {
     let mut sections = sections.to_vec();
     for section in sections.iter_mut().filter_map(Value::as_object_mut) {
-        for member in ["package", "version", "packages"] {
+        for member in ["package", "version", "packages", "grant"] {
             section.remove(member);
         }
     }
@@ -409,9 +468,67 @@ fn section_key(index: usize) -> String {
     }
 }
 
+/// Plugins with the Fonsos that are ticked in advance for them, by title.
+type Ticked<'a> = Vec<(String, &'a Package, BTreeSet<String>)>;
+
+/// One question for each set of Fonsos that are ticked in advance, or one for
+/// each plugin where a section has to name exactly one.
+fn by_ticked(plugins: Ticked<'_>, shared: bool) -> Vec<(BTreeSet<String>, Asked<'_>)> {
+    let mut groups = Vec::<(BTreeSet<String>, Asked)>::new();
+    for (title, package, ticked) in plugins {
+        match groups
+            .iter_mut()
+            .find(|(same, _)| shared && *same == ticked)
+        {
+            Some((_, asked)) => asked.push((title, package)),
+            None => groups.push((ticked, vec![(title, package)])),
+        }
+    }
+    groups
+}
+
+/// What the person can sign with each question, or `None` when the answer can
+/// only count on this computer.
+fn offered_grants(
+    questions: &[Question<'_>],
+    options: &[Value],
+    described: &BTreeMap<&str, PluginDescription>,
+    place: &PlaceForRecords,
+    fleet: &impl Fleet,
+) -> Option<Vec<Value>> {
+    let agents: Vec<_> = options
+        .iter()
+        .filter_map(|option| option["id"].as_str())
+        .collect();
+    let questions = questions
+        .iter()
+        .map(|question| {
+            let plugins = question
+                .packages
+                .iter()
+                .map(|package| described.get(package.name.as_str()))
+                .collect::<Option<Vec<_>>>()?;
+            Some((plugins, agents.clone()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    offer_sections(place, &questions, fleet.now_ms(), &mut || {
+        fleet.new_record_id()
+    })
+}
+
+/// Take the permissions to sign out of a card's sections again. The answer then
+/// counts on this computer only, which is better than no answer at all.
+pub(super) fn without_grants(sections: &mut Value) {
+    for section in sections.as_array_mut().into_iter().flatten() {
+        if let Some(section) = section.as_object_mut() {
+            section.remove("grant");
+        }
+    }
+}
+
 /// Which Fonsos may use the plugins on the card: one question for all new
 /// plugins together, then one for the updates that end access, for each set of
-/// present holders. An update that keeps access asks only when it is alone,
+/// Fonsos that are ticked in advance. An update that keeps access asks only when it is alone,
 /// because nobody loses anything without that answer.
 ///
 /// Where each section has to name exactly one package, every plugin gets a
@@ -422,13 +539,14 @@ pub(super) async fn offer(
     store: &PlexusStore,
     fleet: &impl Fleet,
     accepts: Accepts,
+    place: Option<PlaceForRecords>,
 ) -> Result<Option<Offer>, Refusal> {
     let mut candidates: Vec<_> = candidates.iter().collect();
     // Two sections can look the same when two plugins have the same title. A
     // fixed order keeps the same plugins under the same keys, so that an older
     // answer can't give one plugin the Fonsos of the other.
     candidates.sort_by(|(a, ..), (b, ..)| a.name.cmp(&b.name));
-    let mut new = Asked::new();
+    let mut new = Ticked::new();
     let mut ending = Vec::new();
     let mut keeping = None;
     // The pairs the store reports as granted and compares before and after
@@ -439,10 +557,34 @@ pub(super) async fn offer(
     } else {
         BTreeSet::new()
     };
+    let mut described = BTreeMap::new();
+    if fleet.writes_shared() {
+        for (package, connector, _) in &candidates {
+            let description = PluginDescription::new(
+                &package.name,
+                &plugin_title(&package.name, &connector.capability.title),
+                &connector.manifest.manifest,
+                connector.key_provider.as_deref(),
+                &connector.scopes,
+            );
+            described.extend(description.map(|plugin| (package.name.as_str(), plugin)));
+        }
+    }
+    // A permission signed on another computer can already speak about exactly
+    // this version. It counts as soon as the version is installed here, so the
+    // person has to see it, and can take it away for this computer.
+    let mut shared_holders = if described.is_empty() {
+        BTreeMap::new()
+    } else {
+        let plugins: Vec<_> = described.values().collect();
+        blocking_section(|| store.fleet_holders_of(&plugins, fleet.now_ms()))
+            .map_err(super::claims::store_read_failure)?
+    };
     for &(package, connector, prior) in &candidates {
         let title = title(package, connector);
+        let shared_here = shared_holders.remove(&package.name).unwrap_or_default();
         let Some(prior) = prior else {
-            new.push((title, *package));
+            new.push((title, *package, shared_here));
             continue;
         };
         let old = blocking_section(|| store.cached_manifest(&prior.key))
@@ -460,7 +602,7 @@ pub(super) async fn offer(
             &prior.scopes,
             &connector.scopes,
         ) {
-            ending.push((title, *package, holders));
+            ending.push((title, *package, &holders | &shared_here));
         } else if candidates.len() == 1 {
             keeping = Some((title, *package, holders));
         }
@@ -484,32 +626,44 @@ pub(super) async fn offer(
         return Err(fleet_unavailable());
     }
 
-    let mut questions = Vec::new();
-    // Without the shared form, each plugin is a group of its own.
-    let shared = !matches!(section_packages, SectionPackages::One);
-    let together = if shared { new.len().max(1) } else { 1 };
-    questions.extend(new.chunks(together).map(|asked| {
-        Question::new(asked, BTreeSet::new(), |names| {
-            format!("Which Fonsos may use {names}?")
-        })
-    }));
-    // Compare the holders that the card can show: a removed Fonso that still
+    // Compare only the Fonsos that the card can show: a removed one that still
     // has a grant must not split one question into two that look the same.
-    let mut by_holders = Vec::<(BTreeSet<String>, Asked)>::new();
-    for (title, package, holders) in ending {
-        let holders = &holders & &fleet_ids;
-        match by_holders
-            .iter_mut()
-            .find(|(same, _)| shared && *same == holders)
-        {
-            Some((_, asked)) => asked.push((title, package)),
-            None => by_holders.push((holders, vec![(title, package)])),
+    for (.., ticked) in new.iter_mut().chain(&mut ending) {
+        *ticked = &*ticked & &fleet_ids;
+    }
+    if !accepts.picks_preselected {
+        // Questions about new plugins would look the same without their ticks.
+        for (.., ticked) in &mut new {
+            ticked.clear();
         }
     }
-    questions.extend(by_holders.into_iter().map(|(holders, asked)| {
+    // Without the shared form, each plugin is a group of its own.
+    let shared = !matches!(section_packages, SectionPackages::One);
+    let ending = by_ticked(ending, shared);
+    let too_many = |sections: usize| {
+        sections > MAX_CARD_SECTIONS || sections * agents.len() > MAX_CARD_OPTIONS
+    };
+    let mut new = by_ticked(new, shared);
+    if shared && new.len() > 1 && too_many(new.len() + ending.len()) {
+        // One question again, with those ticked who may use all of the plugins.
+        let everywhere = new.iter().map(|(ticked, _)| ticked.clone());
+        let ticked = everywhere.reduce(|a, b| &a & &b).unwrap_or_default();
+        let mut asked: Asked = new.into_iter().flat_map(|(_, asked)| asked).collect();
+        asked.sort_by(|(_, a), (_, b)| a.name.cmp(&b.name));
+        new = vec![(ticked, asked)];
+    }
+    let mut questions: Vec<_> = new
+        .into_iter()
+        .map(|(ticked, asked)| {
+            Question::new(&asked, ticked, |names| {
+                format!("Which Fonsos may use {names}?")
+            })
+        })
+        .collect();
+    questions.extend(ending.into_iter().map(|(ticked, asked)| {
         // The person picks again, starting from the Fonsos that have access.
         let ticked = if accepts.picks_preselected {
-            holders
+            ticked
         } else {
             BTreeSet::new()
         };
@@ -547,26 +701,35 @@ pub(super) async fn offer(
         return Err(too_large());
     }
     let name_packages = !matches!(section_packages, SectionPackages::Unnamed);
-    let (drawn, stored): (Vec<_>, Vec<_>) = questions
+    let grants =
+        place.and_then(|place| offered_grants(&questions, &options, &described, &place, fleet));
+    let (mut drawn, stored): (Vec<_>, Vec<_>) = questions
         .into_iter()
         .enumerate()
         .map(|(index, question)| question.section(section_key(index), &options, name_packages))
         .unzip();
     let digest = picks_digest(&drawn)?;
-    let card_picks = json!({"sections":drawn});
-    // Only very long names in several sections get here.
-    if canonicalize(&card_picks)
-        .map_err(|_| fleet_unavailable())?
-        .len()
-        > MAX_CARD_BYTES
-    {
-        return Err(too_large());
+    for (section, grant) in drawn.iter_mut().zip(grants.into_iter().flatten()) {
+        section["grant"] = grant;
+    }
+    let mut card_picks = json!({"sections":drawn});
+    let fits = |picks: &Value| {
+        canonicalize(picks)
+            .map(|bytes| bytes.len() <= MAX_CARD_BYTES)
+            .map_err(|_| fleet_unavailable())
+    };
+    if !fits(&card_picks)? {
+        without_grants(&mut card_picks["sections"]);
+        // Only very long names in several sections get here.
+        if !fits(&card_picks)? {
+            return Err(too_large());
+        }
     }
     blocking_section(|| {
         store.save_catalog_plugin_pick_offer(&PluginPickOffer {
             picks_digest: digest.clone(),
             sections: stored,
-            created_at_ms: now_ms(),
+            created_at_ms: fleet.now_ms(),
         })
     })
     .map_err(super::claims::store_read_failure)?;
@@ -627,6 +790,41 @@ pub(super) struct Approved {
     pub picks: BTreeMap<String, InstallPicks>,
     /// Offered plugins that get nothing from the answer, and why.
     pub ignored: Vec<(String, &'static str)>,
+    /// What the person signed for several computers.
+    pub signed: Vec<SignedAnswer>,
+    /// Every Fonso that could be ticked for a plugin.
+    pub offered: BTreeMap<String, BTreeSet<String>>,
+    pub asked_at_ms: i64,
+}
+
+/// The signed permissions of an answer. Only their content says what they are:
+/// the ids can be those of an earlier check of the same card.
+fn signed_answers(
+    status: &Value,
+    activated: &BTreeMap<String, BTreeSet<String>>,
+) -> Vec<SignedAnswer> {
+    let entries = status["grant_containers"].as_array().into_iter().flatten();
+    entries
+        .filter_map(|entry| {
+            let signed = entry["section"]
+                .as_str()
+                .and_then(|section| activated.get(section))
+                .zip(entry["container_b64url"].as_str())
+                .and_then(|(packages, container)| {
+                    Some(SignedAnswer {
+                        container: URL_SAFE_NO_PAD.decode(container).ok()?,
+                        packages: packages.clone(),
+                    })
+                });
+            if signed.is_none() {
+                tracing::warn!(
+                    target: "catalog",
+                    "a signed permission of an install card belongs to no plugin that is installed now; it is ignored"
+                );
+            }
+            signed
+        })
+        .collect()
 }
 
 /// `activates` tells whether a plugin is being installed or updated to exactly
@@ -680,7 +878,11 @@ pub(super) fn approved(
     }) {
         return Ok(Err("Fonso selection was not offered"));
     }
-    let mut approved = Approved::default();
+    let mut approved = Approved {
+        asked_at_ms: offer.created_at_ms,
+        ..Approved::default()
+    };
+    let mut activated = BTreeMap::<_, BTreeSet<_>>::new();
     for section in offer.sections {
         let picked = selections.get(&section.key);
         for (package, manifest) in section.packages {
@@ -690,6 +892,13 @@ pub(super) fn approved(
                     "offered package is not changed to the offered manifest",
                 ));
             } else if let Some(agent_ids) = picked {
+                activated
+                    .entry(section.key.clone())
+                    .or_default()
+                    .insert(package.clone());
+                approved
+                    .offered
+                    .insert(package.clone(), section.option_ids.clone());
                 approved.picks.insert(
                     package,
                     InstallPicks {
@@ -704,6 +913,7 @@ pub(super) fn approved(
             }
         }
     }
+    approved.signed = signed_answers(&status, &activated);
     Ok(Ok(approved))
 }
 
@@ -775,6 +985,7 @@ mod question_tests {
         sections[0]["package"] = json!("@example/plugin-test");
         sections[0]["version"] = json!("1.0.0");
         sections[0]["packages"] = json!([]);
+        sections[0]["grant"] = json!({"issuer": "plexus"});
         assert_eq!(
             status["result"]["picks_digest"],
             picks_digest(&sections).unwrap()

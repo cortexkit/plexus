@@ -519,10 +519,20 @@ fn row(change: &str, label: &str, before: Option<Value>, after: Option<Value>) -
     row
 }
 
-pub(super) fn enforce_size_limit(reply: Value, packages: &[&str]) -> Value {
-    let canonical = jcs::canonicalize(&reply).expect("catalog check replies are canonicalizable");
-    if canonical.len() <= MAX_REVIEW_BYTES {
+pub(super) fn enforce_size_limit(mut reply: Value, packages: &[&str]) -> Value {
+    let fits = |reply: &Value| {
+        let canonical =
+            jcs::canonicalize(reply).expect("catalog check replies are canonicalizable");
+        canonical.len() <= MAX_REVIEW_BYTES
+    };
+    if fits(&reply) {
         return reply;
+    }
+    if let Some(sections) = reply.pointer_mut("/result/card_picks/sections") {
+        super::picks::without_grants(sections);
+        if fits(&reply) {
+            return reply;
+        }
     }
     json!({"error":{"code":"review_too_large","detail":{"packages":packages}}})
 }

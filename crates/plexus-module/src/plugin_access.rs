@@ -2,19 +2,32 @@
 
 use super::*;
 use crate::catalog_consumer::Fleet;
+use crate::fleet_guard::writing;
 use crate::routes::RouteBinding;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use plexus_core::fleet_guard::{prepare_switch, PluginDescription};
 use plexus_core::storage::catalog_plugins::{
-    PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
+    Install, PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
     PluginPairChangeCause,
 };
+use plexus_core::storage::fleet_guard::GrantRefused;
 
 pub(crate) const GET: &str = "plugin_access.get";
 pub(crate) const LIST: &str = "plugin_access.list";
 pub(crate) const GRANT: &str = "plugin_access.grant";
+/// Draws up the permission that a person can sign instead of [`GRANT`] alone.
+pub(crate) const PREPARE: &str = "plugin_access.prepare";
 pub(crate) const REVOKE: &str = "plugin_access.revoke";
+
+const CONTAINER: &str = "container_b64url";
 
 pub(super) fn is_service_method(method: &str) -> bool {
     matches!(method, GET | LIST | REVOKE)
+}
+
+/// The two steps of giving access. Whoever may take one may take the other.
+pub(super) fn is_grant_method(method: &str) -> bool {
+    matches!(method, GRANT | PREPARE)
 }
 
 /// What a phone route may call. The list is open; granting needs a
@@ -25,7 +38,7 @@ pub(super) fn phone_serves(binding: &RouteBinding, method: Option<&str>) -> bool
     binding.phone_route
         && match method {
             Some(LIST) => true,
-            Some(GRANT) => phone_has_production_proof(binding),
+            Some(GRANT | PREPARE) => phone_has_production_proof(binding),
             _ => false,
         }
 }
@@ -40,7 +53,7 @@ pub(super) fn paired_app_serves(binding: &RouteBinding, method: Option<&str>) ->
     // the computer that hosts the plugin has no desktop app of its own.
     binding.connections_app
         && federated::is_callosum(Some(&binding.principal))
-        && matches!(method, Some(LIST | GRANT | REVOKE))
+        && matches!(method, Some(LIST | GRANT | PREPARE | REVOKE))
 }
 
 pub(super) fn admits_grant(binding: &RouteBinding) -> bool {
@@ -88,14 +101,23 @@ fn parse(params: &Value) -> Result<(&str, &str), Value> {
     Ok((required("agent_id")?, required("package")?))
 }
 
-/// A grant may also carry `server_digest`: for a local server it is the
-/// settings digest the person saw, and it is required.
-fn parse_grant(params: &Value) -> Result<(&str, &str, Option<&str>), Value> {
+struct GrantParams<'a> {
+    agent_id: &'a str,
+    package: &'a str,
+    /// For a local server, the settings digest the person saw. It's required there.
+    server_digest: Option<&'a str>,
+    /// The permission that the person signed for several computers.
+    container: Option<Vec<u8>>,
+}
+
+/// `signed` tells whether a signed permission may come with the call.
+fn parse_grant(params: &Value, signed: bool) -> Result<GrantParams<'_>, Value> {
     if let Some(fields) = params.as_object() {
-        if let Some(field) = fields
-            .keys()
-            .find(|field| !matches!(field.as_str(), "agent_id" | "package" | "server_digest"))
-        {
+        if let Some(field) = fields.keys().find(|field| match field.as_str() {
+            "agent_id" | "package" | "server_digest" => false,
+            CONTAINER => !signed,
+            _ => true,
+        }) {
             return Err(invalid(field, "unknown_field"));
         }
     } else if !params.is_null() {
@@ -108,12 +130,24 @@ fn parse_grant(params: &Value) -> Result<(&str, &str, Option<&str>), Value> {
             .filter(|v| !v.is_empty())
             .ok_or_else(|| invalid(field, "string_required"))
     };
-    let (agent_id, package) = (required("agent_id")?, required("package")?);
-    let digest = match params.get("server_digest") {
-        None => None,
-        Some(_) => Some(required("server_digest")?),
+    let optional = |field: &str| params.get(field).map(|_| required(field)).transpose();
+    let grant = GrantParams {
+        agent_id: required("agent_id")?,
+        package: required("package")?,
+        server_digest: optional("server_digest")?,
+        container: optional(CONTAINER)?
+            .map(|text| {
+                URL_SAFE_NO_PAD
+                    .decode(text)
+                    .map_err(|_| invalid(CONTAINER, "base64url_required"))
+            })
+            .transpose()?,
     };
-    Ok((agent_id, package, digest))
+    if grant.container.is_some() && grant.server_digest.is_some() {
+        // A server that the person added is never shared.
+        return Err(invalid("server_digest", "unknown_field"));
+    }
+    Ok(grant)
 }
 
 fn local_refusal(refusal: crate::local_mcp::LocalRefusal) -> Value {
@@ -154,6 +188,9 @@ fn list_reply(entries: &[PluginAccessEntry]) -> Value {
         let mut row = serde_json::Map::new();
         row.insert("package".into(), json!(entry.package));
         row.insert("state".into(), json!(state_name(entry.state)));
+        if entry.shared {
+            row.insert("shared".into(), json!(true));
+        }
         if let Some(tag) = &entry.tag {
             row.insert("tag".into(), json!(tag));
         }
@@ -309,6 +346,131 @@ pub(super) fn run_write<T>(
     result
 }
 
+/// The installed plugin, if its package was reviewed.
+fn reviewed_install(
+    state: &ModuleState,
+    package: &str,
+) -> Result<Option<Install>, cortexkit_store::StoreError> {
+    let installs = state.store().catalog_plugin_installs()?;
+    Ok(installs.into_iter().find(|install| {
+        install.package == package
+            && install.capability_tag.is_some()
+            && install.capability_title.is_some()
+    }))
+}
+
+/// Draw up "this Fonso may use this plugin" for all of the person's computers. It stores
+/// nothing: the permission exists once it's signed and comes back with [`GRANT`].
+pub(super) async fn prepare_grant(
+    state: &ModuleState,
+    params: &Value,
+    fleet: &impl Fleet,
+) -> Result<Value, ModuleError> {
+    let (agent_id, package) = match parse(params) {
+        Ok(fields) => fields,
+        Err(refusal) => return Ok(refusal),
+    };
+    let only_here = || json!({"result": {"records": [], "reason": "this_computer_only"}});
+    if plexus_core::storage::catalog_plugins::is_local_plugin(package) {
+        return Ok(only_here());
+    }
+    let Some(place) = writing::place(state) else {
+        return Ok(only_here());
+    };
+    let described = blocking_section(|| {
+        let Some(install) = reviewed_install(state, package)? else {
+            return Ok(None);
+        };
+        let title = install.capability_title.as_deref().unwrap_or_default();
+        let title = catalog_consumer::plugin_title(package, title);
+        let manifest = state.store().cached_manifest(&install.key)?;
+        let plugin = PluginDescription::new(
+            package,
+            &title,
+            &manifest,
+            install.key_provider.as_deref(),
+            &install.scopes,
+        );
+        Ok::<_, cortexkit_store::StoreError>(Some((title, plugin)))
+    });
+    let (title, plugin) = match described {
+        Ok(Some((title, Some(plugin)))) => (title, plugin),
+        Ok(Some((_, None))) => return Ok(only_here()),
+        Ok(None) => return Ok(not_installed()),
+        Err(error) => return Ok(store_failure(&error)),
+    };
+    let (name, computers) = tokio::join!(
+        fleet.display_name(agent_id),
+        writing::computer_names(state, &place.computers)
+    );
+    let name = match name {
+        Ok(name) => name,
+        Err(refusal) => return Ok(tool_error(refusal.code, &refusal.detail)),
+    };
+    let shared = &state.runtime.fleet_guard;
+    let prepared = prepare_switch(
+        &place,
+        &plugin,
+        agent_id,
+        &name,
+        &computers,
+        shared.now_ms(),
+        &mut || shared.new_record_id(),
+    );
+    let Some(prepared) = prepared else {
+        return Ok(only_here());
+    };
+    Ok(json!({"result": {
+        "records": [{
+            "record_b64url": URL_SAFE_NO_PAD.encode(prepared.record),
+            "payload_b64url": URL_SAFE_NO_PAD.encode(prepared.payload),
+            "card": prepared.card,
+            "lines": prepared.lines,
+            "signing": "check",
+        }],
+        "names": {agent_id: name},
+        "subject_names": {package: title},
+        "computers": prepared.computers,
+    }}))
+}
+
+/// A signed permission needs no second question: the signature is the person's yes.
+fn grant_signed(state: &ModuleState, agent_id: &str, package: &str, container: &[u8]) -> Value {
+    let refused = |code: &str, message: &str, retryable: bool| {
+        let mut reply = tool_error(code, message);
+        if retryable {
+            reply["error"]["retryable"] = json!(true);
+        }
+        reply
+    };
+    match writing::take_grant(state, container, agent_id, package) {
+        Ok(Ok(_)) => state_reply(PluginAccessState::Granted),
+        Ok(Err(GrantRefused::Invalid)) => invalid(CONTAINER, "not_this_permission"),
+        Ok(Err(GrantRefused::NotInstalled)) => not_installed(),
+        Ok(Err(GrantRefused::Changed)) => refused(
+            "grant_changed",
+            "what was signed doesn't count here any more; prepare it again and let the person read it",
+            false,
+        ),
+        Ok(Err(GrantRefused::SignerUnknown)) => refused(
+            "signer_unknown",
+            "this computer doesn't know the device that signed yet",
+            true,
+        ),
+        Ok(Err(GrantRefused::CatchingUp)) => refused(
+            "resync_pending",
+            "this computer is still catching up with the others",
+            true,
+        ),
+        Ok(Err(GrantRefused::Full)) => refused(
+            "state_full",
+            "there's no room for another shared permission now",
+            true,
+        ),
+        Err(error) => store_failure(&error),
+    }
+}
+
 pub(super) async fn grant(
     state: &ModuleState,
     route: RouteFrameContext,
@@ -317,21 +479,24 @@ pub(super) async fn grant(
     params: &Value,
     fleet: &impl Fleet,
 ) -> Result<Value, ModuleError> {
-    let (agent_id, package, server_digest) = match parse_grant(params) {
+    let signed = state.runtime.fleet_guard.writes();
+    let GrantParams {
+        agent_id,
+        package,
+        server_digest,
+        container,
+    } = match parse_grant(params, signed) {
         Ok(fields) => fields,
         Err(refusal) => return Ok(refusal),
     };
+    if let Some(container) = container {
+        return Ok(blocking_section(|| {
+            grant_signed(state, agent_id, package, &container)
+        }));
+    }
     let preparation = blocking_section(|| {
         recover(state)?;
-        let install = state
-            .store()
-            .catalog_plugin_installs()?
-            .into_iter()
-            .find(|install| {
-                install.package == package
-                    && install.capability_tag.is_some()
-                    && install.capability_title.is_some()
-            });
+        let install = reviewed_install(state, package)?;
         let access = match install {
             Some(_) => state
                 .store()

@@ -392,6 +392,7 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::plugin_access::GET.into(), kind: ManagementOperationKind::Query, description: Some("Read a Fonso's access to an installed plugin; reserved:prefrontal and Direct only".into()) },
                 ManagementOperation { name: crate::plugin_access::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List a Fonso's access to every installed plugin, sorted by package; available to Prefrontal, the local operator, paired desktops and phones".into()) },
                 ManagementOperation { name: crate::plugin_access::GRANT.into(), kind: ManagementOperationKind::Mutate, description: Some("Let a Fonso use an installed plugin after you verify it's you; available to the local operator, paired desktops and production phones".into()) },
+                ManagementOperation { name: crate::plugin_access::PREPARE.into(), kind: ManagementOperationKind::Query, description: Some("Draw up the permission to use an installed plugin on all of your computers, for you to sign; available to the local operator, paired desktops and production phones".into()) },
                 ManagementOperation { name: crate::plugin_access::REVOKE.into(), kind: ManagementOperationKind::Mutate, description: Some("Revoke a Fonso's access to an installed plugin; available to Prefrontal, the local operator and paired desktops".into()) },
                 ManagementOperation { name: crate::fleet_guard::RECORD_DELIVER.into(), kind: ManagementOperationKind::Mutate, description: Some("Take in one signed permission record for this computer; reserved:callosum only".into()) },
                 ManagementOperation { name: crate::fleet_guard::RECORDS_HELD.into(), kind: ManagementOperationKind::Query, description: Some("Read back the signed permission records held here, one page at a time; reserved:callosum only".into()) },
@@ -667,6 +668,12 @@ fn phone_operations() -> Vec<serde_json::Value> {
             &["phone", "app"],
             "Let a Fonso use a plugin",
             "You verify it's you before the Fonso gets access.",
+        ),
+        (
+            plugin_access::PREPARE,
+            &["phone", "app"],
+            "Show what you allow before a Fonso may use a plugin",
+            "The words, the plugin and the computers that you then confirm. Nothing changes yet.",
         ),
         (
             plugin_access::REVOKE,

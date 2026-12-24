@@ -669,6 +669,7 @@ fn a_partial_or_expiring_pair_does_not_count_and_mint_repairs_the_module_without
             .unwrap(),
         PluginGrantOutcome::Applied {
             state: PluginAccessState::Granted,
+            shared: false,
             ..
         }
     ));

@@ -256,7 +256,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         assert_eq!(operation["surface"], "management");
         let name = operation["name"].as_str().expect("operation has a name");
         let expected = match name {
-            LIST | GRANT => json!(["phone", "app"]),
+            LIST | GRANT | PREPARE => json!(["phone", "app"]),
             REVOKE => json!(["app"]),
             _ => json!(["phone"]),
         };
@@ -271,12 +271,13 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         }
     }
     declared_app.sort_unstable();
-    assert_eq!(declared_app, [GRANT, LIST, REVOKE]);
+    assert_eq!(declared_app, [GRANT, LIST, PREPARE, REVOKE]);
     declared_phone.sort_unstable();
     // The approved phone surface, spelled with the same constants the
     // admission functions match on so a rename cannot drift.
     let mut approved: Vec<&str> = vec![
         GRANT,
+        PREPARE,
         LIST,
         crate::connections_app::OVERVIEW,
         crate::connections_app::WATCH,
@@ -297,7 +298,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
     // Every candidate the phone could reach, admitted through the same
     // functions that gate the live routes: the plugin switch, the
     // Connections app surface and the operator-app methods.
-    let plugin_methods = [GET, LIST, GRANT, REVOKE];
+    let plugin_methods = [GET, LIST, GRANT, PREPARE, REVOKE];
     let connections_methods = [
         crate::connections_app::OVERVIEW,
         crate::connections_app::EMAIL_SENDERS,

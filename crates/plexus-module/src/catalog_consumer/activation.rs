@@ -7,12 +7,14 @@ use super::{
     claims::Claims,
     key_is_loaded, picks, skills, Package, Refusal,
 };
-use crate::{blocking_section, tool_provider::RevokedPlugins, ModuleState};
+use crate::{blocking_section, fleet_guard::Keys, tool_provider::RevokedPlugins, ModuleState};
+use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
 use plexus_core::storage::catalog_plugins::{
     is_local_plugin, CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin,
     OWNER,
 };
-use plexus_core::PlexusStore;
+use plexus_core::storage::fleet_guard::{FleetMoment, InstallAnswer};
+use plexus_core::{now_ms, PlexusStore};
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
 use std::{
@@ -47,6 +49,11 @@ pub(crate) trait PluginAccessSink: Send + Sync {
     fn revoked_plugins(&self, _revoked: &RevokedPlugins) {}
 
     fn reread_install(&self) {}
+
+    /// The keys that signed permissions are checked with, and the time.
+    fn signature_facts(&self) -> (Option<Arc<Keys>>, i64) {
+        (None, now_ms())
+    }
 }
 
 impl<F: Fn(&[PluginPairChange]) + Send + Sync> PluginAccessSink for F {
@@ -74,6 +81,11 @@ impl PluginAccessSink for ModuleState {
 
     fn reread_install(&self) {
         self.runtime.catalog_plugin_wakes.install.notify_one();
+    }
+
+    fn signature_facts(&self) -> (Option<Arc<Keys>>, i64) {
+        let shared = &self.runtime.fleet_guard;
+        (shared.keys(), shared.now_ms())
     }
 }
 
@@ -362,6 +374,7 @@ impl Activation {
                 &generation,
                 status,
                 active && !skip_active_removals,
+                events,
             )
             .await
             {
@@ -463,6 +476,7 @@ async fn apply(
     generation: &Generation,
     status: Option<Result<serde_json::Value, &'static str>>,
     retire_omitted: bool,
+    events: &impl PluginAccessSink,
 ) -> Result<CatalogPluginApply, Refusal> {
     let installed = blocking_section(|| store.catalog_plugin_installs()).map_err(store_failure)?;
     let mut seen = BTreeSet::new();
@@ -557,6 +571,8 @@ async fn apply(
                 .map_err(|error| plugin_error(&plugin.package, error))?;
         }
         let mut ignored = Vec::new();
+        let (keys, now_ms) = events.signature_facts();
+        let mut answer = None;
         let skipped = match status {
             Some(Ok(status)) => match picks::approved(
                 generation
@@ -581,6 +597,15 @@ async fn apply(
                             .picks = Some(picks);
                     }
                     ignored = approved.ignored;
+                    answer = Some(InstallAnswer {
+                        signed: approved.signed,
+                        offered: approved.offered,
+                        asked_at_ms: approved.asked_at_ms,
+                        moment: FleetMoment {
+                            keys: keys.as_deref().map(|keys| keys as &dyn KeyBook),
+                            now_ms,
+                        },
+                    });
                     None
                 }
                 Err(reason) => Some(reason),
@@ -589,12 +614,13 @@ async fn apply(
             None => None,
         };
         let applied = store
-            .apply_catalog_plugins_with_skills(
+            .apply_catalog_plugins_with_answer(
                 &generation.generation_id,
                 &reviewed,
                 &unchanged,
                 &access,
                 &skill_indexes,
+                answer.as_ref(),
             )
             .map_err(store_failure)?;
         if let Some(reason) = skipped {
