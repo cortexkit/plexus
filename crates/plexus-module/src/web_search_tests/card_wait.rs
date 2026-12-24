@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 const CHANNEL: u16 = 61;
 const OTHER_CHANNEL: u16 = 62;
 const EPOCH: u32 = 3;
+/// The channel that `call_mode_tests::bind_route` binds, at [`EPOCH`].
+const BOUND_CHANNEL: u16 = 17;
 const QUERY: &str = "recent public library opening times";
 
 const PENDING: &[u8] = include_bytes!("../../../plexus-core/tests/fixtures/cortexkit-role-budget-0.1.7/budget-v1/verdict-pending-before-filing.json");
@@ -264,6 +266,52 @@ impl Harness {
             .await
             .unwrap();
         rx
+    }
+
+    /// Bind [`BOUND_CHANNEL`] with a real `route.bind`, so the daemon's scope
+    /// stamp is read the way it is in service.
+    async fn bind(
+        &self,
+        principal: Principal,
+        scope: Option<subc_protocol::scope::ScopeStamp>,
+        mode: Option<CallMode>,
+    ) {
+        let reply =
+            crate::call_mode_tests::bind_route(&self.state, &self.routes, principal, scope, mode)
+                .await;
+        assert_eq!(reply.header.ty, FrameType::Response);
+    }
+
+    /// Search on [`BOUND_CHANNEL`] with exactly this pin, or none.
+    async fn start_bound(&self, pin: Option<&str>) -> mpsc::Receiver<Frame> {
+        let mut body = json!({"name":"web_search","arguments":{"query":QUERY}});
+        if let Some(pin) = pin {
+            body["schema_pin"] = json!(pin);
+        }
+        self.start_call(BOUND_CHANNEL, 10, body).await
+    }
+
+    async fn goodbye(&self, channel: u16, epoch: u32) {
+        let frame = Frame::build_with_version(
+            PROTOCOL_VERSION,
+            FrameType::Goodbye,
+            Flags::new(false, Priority::Interactive, false),
+            channel,
+            epoch,
+            0,
+            Vec::new(),
+        )
+        .unwrap();
+        let (writer, _) = mpsc::channel(1);
+        crate::tool_dispatch::handle_frame(frame, &writer, &self.state, &self.routes)
+            .await
+            .unwrap();
+    }
+
+    fn usage_reports(&self) -> i64 {
+        self.db()
+            .query_row("SELECT COUNT(*) FROM usage_outbox", [], |row| row.get(0))
+            .unwrap()
     }
 
     async fn search(&self, args: Value) -> Value {
@@ -644,6 +692,218 @@ async fn cancel_matches_the_full_coordinates_and_withdraws_even_if_already_close
     );
     assert!(h.rows().is_empty());
     assert_eq!(h.fixture.requests(), 0);
+}
+
+/// The scope stamp of a code program that Automations runs for one agent.
+fn program_stamp() -> subc_protocol::scope::ScopeStamp {
+    crate::call_mode_tests::code_program_stamp(AGENT)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_waits_for_the_answer_with_or_without_a_pin() {
+    for pin in [None, Some(WEB_SEARCH_PIN)] {
+        let h = Harness::new(
+            true,
+            [
+                Answer::Reply(PENDING),
+                Answer::Reply(PENDING),
+                Answer::Reply(ALLOW),
+            ],
+        );
+        h.bind(basal(), Some(program_stamp()), Some(CallMode::Codemode))
+            .await;
+        let reply = receive(h.start_bound(pin).await).await;
+        assert_eq!(reply["result"]["backend"], "exa", "{pin:?}: {reply}");
+        assert_eq!(h.tracker.verdicts().len(), 3);
+        h.tracker.assert_same_request_and_paced();
+        assert_eq!(h.fixture.requests(), 1);
+        assert_eq!(h.usage_reports(), 1);
+        assert!(h.rows().is_empty());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_without_a_pin_gets_the_persons_no() {
+    let h = Harness::new(true, [Answer::Reply(PENDING), Answer::Reply(REFUSE)]);
+    h.bind(basal(), Some(program_stamp()), Some(CallMode::Codemode))
+        .await;
+    let reply = receive(h.start_bound(None).await).await;
+    let verdict: Value = serde_json::from_slice(REFUSE).unwrap();
+    assert_eq!(code(&reply), "spend_limit_reached", "{reply}");
+    assert_eq!(reply["error"]["detail"], json!({"limit": verdict["limit"]}));
+    assert_eq!(h.tracker.verdicts().len(), 2);
+    assert_eq!(h.fixture.requests(), 0);
+    assert_eq!(h.usage_reports(), 0);
+    assert!(h.rows().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_an_authorized_program_that_automations_runs_waits_without_a_pin() {
+    let unauthorized = program_stamp().with_owner_authorized(false);
+    // Automations' own route is refused before a search is priced.
+    let h = Harness::new(true, []);
+    h.bind(
+        basal(),
+        Some(unauthorized.clone()),
+        Some(CallMode::Codemode),
+    )
+    .await;
+    let reply = receive(h.start_bound(None).await).await;
+    assert_eq!(code(&reply), "flow_scope_required", "{reply}");
+    assert!(h.tracker.verdicts().is_empty());
+
+    // Another module may search on such a stamp, but keeps the pin rule.
+    for stamp in [unauthorized, program_stamp()] {
+        let h = Harness::new(true, []);
+        h.bind(aft(), Some(stamp), Some(CallMode::Codemode)).await;
+        let reply = receive(h.start_bound(None).await).await;
+        assert_legacy_pending_refusal(&h, reply);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flow_with_a_run_id_and_the_current_pin_does_not_wait() {
+    for mode in [CallMode::Flow, CallMode::Codemode] {
+        let mut stamp = program_stamp();
+        stamp.attributes.flow_id = Some("flow-search".into());
+        let h = Harness::new(true, []);
+        h.bind(basal(), Some(stamp), Some(mode)).await;
+        let reply = receive(h.start_bound(Some(WEB_SEARCH_PIN)).await).await;
+        assert_legacy_pending_refusal(&h, reply);
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Close {
+    Goodbye,
+    Replaced,
+    ConnectionLost,
+}
+
+impl Close {
+    async fn run(self, h: &Harness) {
+        match self {
+            Self::Goodbye => h.goodbye(BOUND_CHANNEL, EPOCH).await,
+            Self::Replaced => h.bind(Principal::Direct, None, None).await,
+            Self::ConnectionLost => {
+                let (writer, _) = mpsc::channel(1);
+                crate::runtime_loop::dispatch_loop(
+                    &mut tokio::io::empty(),
+                    writer,
+                    h.state.clone(),
+                    h.routes.clone(),
+                    h.routes.control_replies.clone(),
+                )
+                .await
+                .unwrap();
+            }
+        }
+    }
+}
+
+/// A program's search and a chat's both end when `close` takes their route.
+async fn assert_close_withdraws_the_card(close: Close) {
+    for program in [true, false] {
+        let label = format!("{close:?}, program: {program}");
+        let h = Harness::with_clock(true, [], false);
+        let mut response = if program {
+            h.bind(basal(), Some(program_stamp()), Some(CallMode::Codemode))
+                .await;
+            h.start_bound(None).await
+        } else {
+            h.bind(aft(), None, None).await;
+            h.start_bound(Some(WEB_SEARCH_PIN)).await
+        };
+        tokio::time::timeout(
+            crate::bounded::HANG_GUARD,
+            h.tracker.verdict_changed.notified(),
+        )
+        .await
+        .expect("first pending");
+        // Another route's close, or an earlier epoch's, ends nothing here.
+        h.goodbye(OTHER_CHANNEL, EPOCH).await;
+        h.goodbye(BOUND_CHANNEL, EPOCH - 1).await;
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), response.recv())
+                .await
+                .is_err(),
+            "{label}"
+        );
+        close.run(&h).await;
+        let reply = receive(response).await;
+        assert_eq!(code(&reply), "cancelled", "{label}: {reply}");
+        assert_eq!(reply["error"]["transmission"], "not_sent");
+        let request_id = h.tracker.verdicts()[0].1["request_id"].clone();
+        assert_eq!(
+            h.tracker.calls_to("budget.withdraw"),
+            [json!({"request_id":request_id})],
+            "{label}"
+        );
+        assert!(h.rows().is_empty(), "{label}");
+        assert_eq!(h.fixture.requests(), 0, "{label}");
+        assert_eq!(h.usage_reports(), 0, "{label}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_closed_route_withdraws_the_card_of_a_waiting_search() {
+    assert_close_withdraws_the_card(Close::Goodbye).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_route_withdraws_the_card_of_a_waiting_search() {
+    assert_close_withdraws_the_card(Close::Replaced).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_connection_withdraws_the_card_of_a_waiting_search() {
+    assert_close_withdraws_the_card(Close::ConnectionLost).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_yes_that_arrives_as_the_route_closes_is_not_spent() {
+    let gate = Arc::new(Gate::default());
+    let h = Harness::new(
+        true,
+        [Answer::Reply(PENDING), Answer::Park(gate.clone(), ALLOW)],
+    );
+    h.bind(basal(), Some(program_stamp()), Some(CallMode::Codemode))
+        .await;
+    let response = h.start_bound(None).await;
+    tokio::time::timeout(crate::bounded::HANG_GUARD, gate.entered.notified())
+        .await
+        .expect("parked Tracker poll");
+    h.goodbye(BOUND_CHANNEL, EPOCH).await;
+    gate.release();
+    let reply = receive(response).await;
+    assert_eq!(code(&reply), "cancelled", "{reply}");
+    assert_eq!(
+        h.tracker.calls_to("budget.release"),
+        [json!({"hold_id":"example-hold"})]
+    );
+    assert_eq!(h.tracker.calls_to("budget.withdraw").len(), 1);
+    assert!(h.rows().is_empty());
+    assert_eq!(h.fixture.requests(), 0);
+    assert_eq!(h.usage_reports(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_search_already_sent_to_its_provider_outlives_its_route() {
+    let h = Harness::new(true, [Answer::Reply(PENDING), Answer::Reply(ALLOW)]);
+    let sent = h.fixture.transport.hold_action("search");
+    h.bind(basal(), Some(program_stamp()), Some(CallMode::Codemode))
+        .await;
+    let response = h.start_bound(None).await;
+    assert!(
+        tokio::task::block_in_place(|| sent.wait_entered(crate::bounded::HANG_GUARD)),
+        "the approved search was never sent"
+    );
+    h.goodbye(BOUND_CHANNEL, EPOCH).await;
+    sent.release(1);
+    let reply = receive(response).await;
+    assert_eq!(reply["result"]["backend"], "exa", "{reply}");
+    assert!(h.tracker.calls_to("budget.withdraw").is_empty());
+    assert_eq!(h.usage_reports(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

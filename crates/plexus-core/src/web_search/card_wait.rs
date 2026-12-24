@@ -27,8 +27,9 @@ const CARD_LIFETIME_MS: i64 = 24 * 60 * 60 * 1_000;
 #[cfg(test)]
 mod tests;
 
-/// Route-local cancellation of the synchronous card wait. Checking the flag
-/// under the same lock as the timed sleep prevents a missed CANCEL wakeup.
+/// Route-local cancellation of the synchronous card wait, by CANCEL or by the
+/// route closing. Checking the flag under the same lock as the timed sleep
+/// prevents a missed wakeup.
 #[derive(Default)]
 pub struct CardWaitCancellation {
     cancelled: Mutex<bool>,
@@ -90,7 +91,7 @@ pub struct SearchCall<'a> {
     pub federated_wait: Option<(bool, Instant)>,
     pub budget_attribution: Option<&'a budget::Attribution>,
     pub deadline: Instant,
-    /// The caller pinned a definition whose reply deadline covers the wait.
+    /// The caller's own deadline covers the wait for the person's answer.
     pub wait_for_spending_card: bool,
     pub cancellation: Option<Arc<CardWaitCancellation>>,
     /// Wire callers commit the handoff only once they can queue the reply.
