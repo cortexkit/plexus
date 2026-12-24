@@ -2243,9 +2243,6 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
     // Start the transport watchdog only once the database is ready.
     tokio::time::timeout(crate::bounded::HANG_GUARD, async {
             let data = Scratch::directory("real-v2-nats-data");
-            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-            let port = listener.local_addr().unwrap().port();
-            drop(listener);
             struct Server(std::process::Child);
             impl Drop for Server {
                 fn drop(&mut self) {
@@ -2269,24 +2266,32 @@ async fn real_nats_stream_stores_both_versions_with_distinct_transport_ids() {
                         "--addr",
                         "127.0.0.1",
                         "--port",
-                        &port.to_string(),
+                        "-1",
                         "--store_dir",
                     ])
+                    .arg(&*data)
+                    .arg("--ports_file_dir")
                     .arg(&*data)
                     .stdout(std::process::Stdio::null())
                     .stderr(std::process::Stdio::null())
                     .spawn()
                     .expect("nats-server must be installed for the JetStream regression test"),
             );
-            let url = format!("nats://127.0.0.1:{port}");
-            let client = tokio::time::timeout(crate::bounded::HANG_GUARD, async {
-                loop {
-                    if let Ok(client) = async_nats::connect(&url).await {
-                        break client;
-                    }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+            // The server takes a free port itself and names it in this file. A port
+            // chosen here could go to another test before the server has it.
+            let url = loop {
+                let named = std::fs::read_dir(&*data).unwrap().find_map(|entry| {
+                    let path = entry.unwrap().path();
+                    path.extension().filter(|kind| *kind == "ports")?;
+                    let file: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+                    file["nats"][0].as_str().map(str::to_owned)
+                });
+                if let Some(url) = named {
+                    break url;
                 }
-            }).await.expect("real JetStream server startup deadline: nats-server did not accept connections before the test hang guard expired");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            let client = async_nats::connect(&url).await.unwrap();
             let (connection, account) = test_connection(url).await;
             let context = async_nats::jetstream::new(client);
             let mut stream = context
