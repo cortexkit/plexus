@@ -46,7 +46,21 @@ fn answer(rules: PluginRules, spec: &GrantSpec) -> String {
     let step = Guard::new(rules)
         .record_deliver(&State::default(), &spec.sign(), &env)
         .unwrap();
-    let answer = &step.answers[0];
+    in_words(&step.answers[0])
+}
+
+/// What a later version answers that knows every kind of row, after this one had the grant.
+fn answer_after_update(rules: PluginRules, spec: &GrantSpec) -> String {
+    let book = Book::new();
+    let env = Env::new(Some(FLEET), HERE, Some(&book as &dyn KeyBook), NOW);
+    let old = Guard::new(rules)
+        .record_deliver(&State::default(), &spec.sign(), &env)
+        .unwrap();
+    let step = Guard::new(AnyRow).recheck(&old.state.unwrap(), &env);
+    in_words(&step.answers[0])
+}
+
+fn in_words(answer: &cortexkit_fleet_guard::Answer) -> String {
     let state = serde_json::to_value(answer.state).unwrap();
     match &answer.reason {
         Some(reason) => format!("{}: {reason}", state.as_str().unwrap()),
@@ -106,7 +120,11 @@ fn a_permission_has_to_describe_the_installed_plugin_in_plexus_words() {
         project_root: "/work/example".into(),
     };
     for rows in [vec![new_action], vec![resource], vec![project]] {
-        assert_eq!(ask(rows), "refused: row_unsupported");
+        assert_eq!(ask(rows.clone()), "refused: row_unsupported");
+        assert_eq!(
+            answer_after_update(installed(&plain), &grant(rows)),
+            "applied"
+        );
     }
     // A row about another plugin that isn't here waits, unless it can never count.
     let other = || may_use("agent_a", "@example/plugin-other", &own);
@@ -121,6 +139,7 @@ fn a_permission_has_to_describe_the_installed_plugin_in_plexus_words() {
         answer(installed(&plain), &ending),
         "refused: row_unsupported"
     );
+    assert_eq!(answer_after_update(installed(&plain), &ending), "applied");
 }
 
 #[test]

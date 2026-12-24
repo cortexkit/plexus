@@ -23,7 +23,9 @@ pub const CHANGE: &str = "plugin.change";
 pub const CHANGE_UNASKED: &str = "plugin.change_unasked";
 
 /// Every wording these two actions ever had, the current one first. A person signs the words
-/// they saw, so a wording must stay here for as long as a signed record can carry it.
+/// they saw, so a wording must stay here for as long as a signed record can carry it. A computer
+/// that doesn't know a wording refuses the record for good, so add a new one a version before
+/// anything writes it.
 const READ_WORDS: &[&str] = &["Read"];
 const CHANGE_WORDS: &[&str] = &["Change things after asking you"];
 const UNASKED_HEAD: &str = "Use ";
@@ -288,7 +290,9 @@ impl PluginRules {
                 .iter()
                 .all(|action| matches!(action.id.as_str(), READ | CHANGE | CHANGE_UNASKED))
         {
-            return Review::Never("row_unsupported");
+            // A later version may know this kind of row. A final refusal would still lose the
+            // person's permission here after the update.
+            return Review::NotYet("row_unsupported");
         }
         if !row.actions().iter().all(in_our_words) {
             return Review::Never("display_mismatch");
@@ -334,7 +338,7 @@ impl Rules for PluginRules {
             },
         );
         if payload.expires_at_ms().is_some() {
-            return Review::Never("row_unsupported");
+            return Review::NotYet("row_unsupported");
         }
         // One row that can never count refuses the whole grant: the person signed all of
         // them together. One that counts here is enough for the others to wait.
@@ -343,7 +347,7 @@ impl Rules for PluginRules {
         first(|review| matches!(review, Review::Never(_)))
             .or_else(|| first(|review| *review == Review::Known))
             .or_else(|| first(|_| true))
-            .unwrap_or(Review::Never("row_unsupported"))
+            .unwrap_or(Review::NotYet("row_unsupported"))
     }
 }
 
