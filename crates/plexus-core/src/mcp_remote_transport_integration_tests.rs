@@ -328,7 +328,10 @@ fn a_missing_connection_for_an_answer_leaves_the_call_unknown() {
             } else if wire.contains("notifications/initialized") {
                 notification_response()
             } else {
-                response(200, r#"{"id":1,"result":{}}"#, "")
+                let rpc: Value =
+                    serde_json::from_str(wire.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(rpc["method"], "initialize");
+                response(200, &json!({"id":rpc["id"],"result":{}}).to_string(), "")
             };
             socket.write_all(reply.as_bytes()).unwrap();
         }
