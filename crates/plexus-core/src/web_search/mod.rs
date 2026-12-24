@@ -233,7 +233,7 @@ impl WebSearchRefusal {
             let why = match refusal.as_ref() {
                 Self::RateLimited { .. } => " because the web search rate limit is reached",
                 Self::WebSearchUnavailable { providers }
-                    if matches!(providers.as_slice(), [skip] if skip.reason == SkipReason::Cooldown) =>
+                    if providers.len() == 1 && providers[0].reason == SkipReason::Cooldown =>
                 {
                     " because its provider is paused after a failed search"
                 }
