@@ -429,6 +429,22 @@ fn decide_action_request_on_conn(
     )? != 0)
 }
 
+/// How long after its request's expiry a claimed call's dispatch row may be
+/// written: the 60-second reservation plus the longest transport timeout, with
+/// room to spare.
+const ATTEMPT_WINDOW_MS: i64 = 10 * 60 * 1000;
+/// Allows for a small backward step of the wall clock.
+const ATTEMPT_CLOCK_SKEW_MS: i64 = 1000;
+
+/// The outcome of one attempt. This runs inside a write, and `request_id` has
+/// no index, so the owner's rows are read only for the time in which the
+/// request could be claimed and sent.
+const ATTEMPT_OUTCOME_SQL: &str =
+    "SELECT outcome FROM audit_journal INDEXED BY idx_audit_principal_ts
+     WHERE principal = ?1 AND ts BETWEEN ?3 AND ?4 AND request_id = ?2
+       AND gate = 'dispatch' AND outcome IS NOT NULL
+     ORDER BY journal_id LIMIT 1";
+
 impl PlexusStore {
     /// Recheck the exact authority a marked send already claimed, not a
     /// replacement grant that happens to match the same action.
@@ -775,9 +791,11 @@ impl PlexusStore {
                 Option<String>,
                 Option<String>,
                 Option<String>,
+                (i64, i64),
             )> = conn
                 .query_row(
-                    "SELECT principal, status, scope_outcome, claimed_request_id, settled_outcome
+                    "SELECT principal, status, scope_outcome, claimed_request_id, settled_outcome,
+                            created_at_ms, expires_at
                      FROM action_requests WHERE requester = ?1 AND (call_key = ?2 OR
                                  request_id IN (SELECT request_id FROM consent_call_keys WHERE requester = ?1 AND call_key = ?2))",
                     (requester, call_key),
@@ -788,12 +806,19 @@ impl PlexusStore {
                             row.get(2)?,
                             row.get(3)?,
                             row.get(4)?,
+                            (row.get(5)?, row.get(6)?),
                         ))
                     },
                 )
                 .optional()?;
-            let Some((principal, status, scope_outcome, claimed_request_id, settled_outcome)) =
-                current
+            let Some((
+                principal,
+                status,
+                scope_outcome,
+                claimed_request_id,
+                settled_outcome,
+                (created_at_ms, expires_at),
+            )) = current
             else {
                 return Ok(WithdrawAnswer::UnknownCall);
             };
@@ -811,11 +836,13 @@ impl PlexusStore {
                             (Some(settled), _) => settled,
                             (None, Some(attempt)) => conn
                                 .query_row(
-                                    "SELECT outcome FROM audit_journal
-                                     WHERE principal = ?1 AND request_id = ?2
-                                       AND gate = 'dispatch' AND outcome IS NOT NULL
-                                     ORDER BY journal_id LIMIT 1",
-                                    (principal.as_str(), attempt.as_str()),
+                                    ATTEMPT_OUTCOME_SQL,
+                                    (
+                                        principal.as_str(),
+                                        attempt.as_str(),
+                                        created_at_ms.saturating_sub(ATTEMPT_CLOCK_SKEW_MS),
+                                        expires_at.saturating_add(ATTEMPT_WINDOW_MS),
+                                    ),
                                     |row| row.get::<_, String>(0),
                                 )
                                 .optional()?
@@ -1892,5 +1919,29 @@ impl PlexusStore {
             )?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod attempt_outcome_tests {
+    use super::*;
+
+    /// Withdrawing a call looks its outcome up while it holds the only write
+    /// lock, so the lookup reads the request's own time span and nothing else.
+    #[test]
+    fn the_outcome_of_an_attempt_is_sought_by_time() {
+        let store = crate::test_scratch::open_store(&plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
+        .unwrap();
+        let plan: Vec<String> = store.sql_for_test(|conn| {
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {ATTEMPT_OUTCOME_SQL}"))?
+                .query_map(("p", "r", 1, 2), |row| row.get(3))?
+                .collect()
+        });
+        assert_eq!(
+            plan[0],
+            "SEARCH audit_journal USING INDEX idx_audit_principal_ts (principal=? AND ts>? AND ts<?)"
+        );
     }
 }

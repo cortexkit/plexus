@@ -280,8 +280,12 @@ fn encode_record(record: &LocalServerRecord) -> rusqlite::Result<String> {
 /// The connection key for a local server. The package is fixed by the
 /// adapter's server name; the key and connection id take a numeric suffix
 /// when a removed connection's id is still in the audit history.
-fn choose_local_key(conn: &Connection, server: &str) -> rusqlite::Result<String> {
-    let stem = format!("added__{}", server.replace('-', "_"));
+fn choose_local_key(
+    conn: &Connection,
+    server: &str,
+    audited: &AuditedIds,
+) -> rusqlite::Result<String> {
+    let stem = local_key_stem(server);
     for suffix in 1_u64.. {
         let key = if suffix == 1 {
             stem.clone()
@@ -292,16 +296,60 @@ fn choose_local_key(conn: &Connection, server: &str) -> rusqlite::Result<String>
         let taken: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM app_manifests WHERE key=?1)
                  OR EXISTS(SELECT 1 FROM connections WHERE connection_id=?2 OR app_key=?1)
-                 OR EXISTS(SELECT 1 FROM catalog_plugin_installs WHERE key=?1)
-                 OR EXISTS(SELECT 1 FROM audit_journal WHERE principal=?3 AND connection_id=?2)",
-            (&key, &id, OWNER),
+                 OR EXISTS(SELECT 1 FROM catalog_plugin_installs WHERE key=?1)",
+            (&key, &id),
             |r| r.get(0),
         )?;
-        if !taken {
+        if !taken && !audited.contains(conn, &id)? {
             return Ok(key);
         }
     }
     Err(rusqlite::Error::InvalidQuery)
+}
+
+fn local_key_stem(server: &str) -> String {
+    format!("added__{}", server.replace('-', "_"))
+}
+
+/// The connection ids with one name's stem that the audit history knows. The
+/// history has no index on the connection, so its rows are read before the
+/// write that adds the server, and the write reads only those added since.
+struct AuditedIds {
+    ids: BTreeSet<String>,
+    last_row: i64,
+}
+
+impl AuditedIds {
+    fn read(store: &PlexusStore, key_stem: &str) -> Result<Self, StoreError> {
+        store.inner.with_read(|conn| {
+            let last_row = conn.query_row(
+                "SELECT COALESCE(MAX(journal_id),0) FROM audit_journal",
+                [],
+                |row| row.get(0),
+            )?;
+            // A stem holds only letters, digits and underscores.
+            let ids = conn
+                .prepare(
+                    "SELECT DISTINCT connection_id FROM audit_journal
+                     WHERE principal=?1 AND connection_id GLOB ?2",
+                )?
+                .query_map((OWNER, format!("plugin-{key_stem}*")), |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            Ok(Self { ids, last_row })
+        })
+    }
+
+    fn contains(&self, conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+        if self.ids.contains(id) {
+            return Ok(true);
+        }
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM audit_journal
+             WHERE journal_id>?1 AND +principal=?2 AND connection_id=?3)",
+            (self.last_row, OWNER, id),
+            |row| row.get(0),
+        )
+    }
 }
 
 fn stem(name: &str) -> String {
@@ -323,6 +371,7 @@ fn stem(name: &str) -> String {
 fn choose_key(
     conn: &Connection,
     name: &str,
+    audited: &AuditedIds,
     tag_for_package: impl Fn(&str) -> Option<String>,
 ) -> rusqlite::Result<(String, String, String)> {
     let stem = stem(name);
@@ -339,11 +388,11 @@ fn choose_key(
         let taken: bool = conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM app_manifests WHERE key=?1)
                  OR EXISTS(SELECT 1 FROM connections WHERE connection_id=?2 OR app_key=?1)
-                 OR EXISTS(SELECT 1 FROM catalog_plugin_installs WHERE package=?3 OR capability_tag=?4)
-                 OR EXISTS(SELECT 1 FROM audit_journal WHERE principal=?5 AND connection_id=?2)",
-            (&key, &id, &package, &tag, OWNER), |r| r.get(0),
+                 OR EXISTS(SELECT 1 FROM catalog_plugin_installs WHERE package=?3 OR capability_tag=?4)",
+            (&key, &id, &package, &tag),
+            |r| r.get(0),
         )?;
-        if !taken {
+        if !taken && !audited.contains(conn, &id)? {
             return Ok((key, package, tag));
         }
     }
@@ -507,6 +556,7 @@ impl PlexusStore {
                 "local server entry names another server".into(),
             ));
         }
+        let audited = AuditedIds::read(self, &local_key_stem(manifest.server()))?;
         self.plugin_write(true, |conn| {
             if entry.server_digest != reviewed_digest {
                 return Ok(AddLocalMcpOutcome::ServerChanged);
@@ -517,7 +567,7 @@ impl PlexusStore {
             }
             let package = format!("@local/plugin-{}", manifest.server());
             let tag = tag_for_package(&package).ok_or(rusqlite::Error::InvalidQuery)?;
-            let key = choose_local_key(conn, manifest.server())?;
+            let key = choose_local_key(conn, manifest.server(), &audited)?;
             let mut document = manifest.0.json;
             document["key"] = json!(key);
             let manifest = ingest_added_local_value(document)
@@ -584,11 +634,12 @@ impl PlexusStore {
             .map(encode_reference_binding)
             .transpose()
             .map_err(StoreError::Backend)?;
+        let audited = AuditedIds::read(self, &format!("added__{}", stem(manifest.name())))?;
         self.plugin_write(true, |conn| {
             if let Some(id) = duplicate_on_conn(conn, manifest.url())? {
                 return Ok(AddMcpOutcome::Duplicate(id));
             }
-            let (key, package, tag) = choose_key(conn, manifest.name(), tag_for_package)?;
+            let (key, package, tag) = choose_key(conn, manifest.name(), &audited, tag_for_package)?;
             let mut document = manifest.0.json;
             document["key"] = json!(key);
             let manifest = ingest_value(document)
@@ -825,5 +876,44 @@ mod tests {
                 .map(|entry| entry.grant_id)
                 .collect();
         assert_eq!(live, journaled);
+    }
+
+    /// A removed server's connection id is never used again, because the
+    /// history still tells about it. Both halves count: what was there before
+    /// the write that adds the server, and what came after that read.
+    #[test]
+    fn an_id_in_the_audit_history_is_not_reused() {
+        let store = crate::test_scratch::open_store(&plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
+        .unwrap();
+        let note = |id: &str| {
+            store.sql_for_test(|conn| {
+                conn.execute(
+                    "INSERT INTO audit_journal(ts,principal,actor,acting_principal,connection_id,action,decision,reason_code)
+                     VALUES (1,?1,'direct','direct',?2,'delete_connection','allow','ok')",
+                    (OWNER, id),
+                )
+            })
+        };
+        note(ID);
+        let audited = AuditedIds::read(&store, KEY).unwrap();
+        note("plugin-added__teamdocs2");
+        let key = store.sql_for_test(|conn| {
+            choose_key(conn, "Team docs", &audited, |package| Some(package.into()))
+        });
+        assert_eq!(key.0, "added__teamdocs3");
+        let plan: Vec<String> = store.sql_for_test(|conn| {
+            conn.prepare(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM audit_journal
+                 WHERE journal_id>?1 AND +principal=?2 AND connection_id=?3",
+            )?
+            .query_map((1, OWNER, ID), |row| row.get(3))?
+            .collect()
+        });
+        assert_eq!(
+            plan,
+            ["SEARCH audit_journal USING INTEGER PRIMARY KEY (rowid>?)"]
+        );
     }
 }
