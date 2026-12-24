@@ -14,6 +14,7 @@ Approvals sends from `reserved:cingulate` (no second prompt), and every
 `grant-revoke/v1` event in `published` and `earlier_revoke` (a denial is removed
 only with `check: "device"`, otherwise it stays and is confirmed
 `check_required`). Service Connections never lists an `effect` other than
-`deny`, so the replay holds `plxr_hold` as a denial. It does not declare
-`grant-revoke-fleet/v1`, so Approvals never sends it the `fleet` member; the
-replay of the all-computers events checks only the `check` member.
+`deny`, so the replay holds `plxr_hold` as a denial. It
+declares `grant-revoke-fleet/v1` for access to plugins only, and never lists a
+denial with `fleet`. So the replay of the all-computers events, which name a
+denial, checks only the `check` member.

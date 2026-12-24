@@ -12,12 +12,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "aft-secret-rules"
+version = "0.63.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1b4e1fb48d7c9806f649c6606af253facd61fbae868b4232f4526e91d4c88a39"
+dependencies = [
+ "idna",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -429,6 +442,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cingulate-grant"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa346e3139d181f2e4a484e4c34fb965a3da7362c80ec577f2a0532c999af77c"
+dependencies = [
+ "aft-secret-rules",
+ "hex",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -609,10 +636,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortexkit-fleet-guard"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cingulate-grant",
+ "cortexkit-fleet-records",
+ "ed25519-dalek",
+ "p256",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "cortexkit-fleet-records"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c18837ce009d403748a6586653c475f91539a6c2d11b1642f71c499d576c1d6"
+checksum = "46f42a338e48f2b76a5127dfe8f75ec7772f82a4bcc90c34d609a76c62081503"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -2452,6 +2493,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "cortexkit-agent-identity",
+ "cortexkit-fleet-guard",
  "cortexkit-lease",
  "cortexkit-log",
  "cortexkit-project-identity",
@@ -2461,12 +2503,14 @@ dependencies = [
  "cortexkit-store",
  "cortexkit-store-types",
  "cortexkit-tls",
+ "ed25519-dalek",
  "email_address",
  "getrandom 0.3.4",
  "hex",
  "httpdate",
  "idna",
  "jsonschema",
+ "p256",
  "plexus-core",
  "plexus-probe",
  "psl",
@@ -2506,6 +2550,7 @@ dependencies = [
  "cortexkit-bus-trait",
  "cortexkit-doctor",
  "cortexkit-doctor-conformance",
+ "cortexkit-fleet-guard",
  "cortexkit-log",
  "cortexkit-role-agent-data",
  "cortexkit-role-tool-display",
@@ -2515,10 +2560,12 @@ dependencies = [
  "cortexkit-test-support",
  "cortexkit-tls",
  "data-encoding",
+ "ed25519-dalek",
  "futures-util",
  "getrandom 0.3.4",
  "hex",
  "nkeys",
+ "p256",
  "plexus-conformance",
  "plexus-core",
  "plexus-module",
@@ -3715,7 +3762,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

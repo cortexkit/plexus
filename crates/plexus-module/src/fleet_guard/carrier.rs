@@ -1,0 +1,346 @@
+//! What Plexus sends to Connected Devices, again and again until it's taken.
+//!
+//! Connected Devices can start after Plexus, stop, or be missing altogether. Nothing here
+//! waits for it: the shared permissions stay as they were last, and each try that fails makes
+//! the pause before the next one longer. A call from Connected Devices ends such a pause.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+
+use plexus_core::storage::fleet_guard::FleetCall;
+use plexus_core::storage::now_ms;
+use serde_json::{json, Value};
+use subc_client_rs::{CallError, CallOptions, SubcConsumer, SubscribeOptions};
+use subc_protocol::{BindIdentity, RouteTarget};
+use tokio::sync::mpsc;
+
+use super::{follow_key_book, step, Book};
+use crate::{blocking_section, ModuleState};
+
+pub(crate) const KEYBOOK_WATCH: &str = "callosum.fleet_keybook_watch";
+pub(crate) const RESULT_REPORT: &str = "callosum.fleet_result_report";
+pub(crate) const REVOKE_SIGN: &str = "callosum.fleet_revoke_sign";
+pub(crate) const RESYNC: &str = "callosum.fleet_resync";
+
+const CALL_BOUND: Duration = Duration::from_secs(10);
+const FIRST_PAUSE_MS: u64 = 1_000;
+const LONGEST_PAUSE_MS: u64 = 10 * 60 * 1_000;
+/// Look at the clock again after this long at the latest, because it can be set.
+const LONGEST_TIMER: Duration = Duration::from_secs(60 * 60);
+
+/// Why something wasn't taken.
+#[derive(Debug)]
+pub(crate) enum Failure {
+    /// Connected Devices answered with this code. The next thing can still be fine.
+    Refused(String),
+    /// No answer, so nothing else will get one now either.
+    Unanswered,
+}
+
+/// The way to Connected Devices, so that tests can stand in for it.
+pub(crate) trait Carrier: Sync {
+    fn call(
+        &self,
+        method: &'static str,
+        params: Value,
+    ) -> impl Future<Output = Result<Value, Failure>> + Send;
+
+    /// Gives each key book to `receive` until the watch ends. `true` when at least one came.
+    fn watch_key_book(
+        &self,
+        receive: &(dyn Fn(Value) + Send + Sync),
+    ) -> impl Future<Output = bool> + Send;
+}
+
+/// Opens a new connection for each use, so that a restarted daemon is found again.
+struct Daemon {
+    connection_file: PathBuf,
+}
+
+fn request(method: &str, params: &Value) -> Vec<u8> {
+    json!({"method": method, "params": params})
+        .to_string()
+        .into_bytes()
+}
+
+fn target() -> RouteTarget {
+    RouteTarget::ManagementSurface {
+        module_id: "callosum".into(),
+    }
+}
+
+fn identity() -> BindIdentity {
+    BindIdentity::new(crate::DEFAULT_MODULE_ID, "module")
+}
+
+fn options() -> CallOptions {
+    CallOptions {
+        timeout: CALL_BOUND,
+        route_retry_deadline: CALL_BOUND,
+        ..Default::default()
+    }
+}
+
+async fn connect(connection_file: &Path) -> Option<SubcConsumer> {
+    let connected = SubcConsumer::connect(connection_file, Default::default());
+    tokio::time::timeout(CALL_BOUND, connected).await.ok()?.ok()
+}
+
+impl Carrier for Daemon {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Failure> {
+        let consumer = connect(&self.connection_file)
+            .await
+            .ok_or(Failure::Unanswered)?;
+        let reply = consumer
+            .call(target(), identity(), request(method, &params), options())
+            .await
+            .map_err(|error| match error {
+                CallError::Module(body) => Failure::Refused(body.code),
+                _ => Failure::Unanswered,
+            })?;
+        serde_json::from_slice(&reply).map_err(|_| Failure::Refused("reply_malformed".into()))
+    }
+
+    async fn watch_key_book(&self, receive: &(dyn Fn(Value) + Send + Sync)) -> bool {
+        let Some(consumer) = connect(&self.connection_file).await else {
+            return false;
+        };
+        let Ok(route) = consumer.open_route(target(), identity(), options()).await else {
+            return false;
+        };
+        let mut received = false;
+        let subscribed = consumer.subscribe_route(
+            &route,
+            request(KEYBOOK_WATCH, &json!({})),
+            SubscribeOptions {
+                route_open_timeout: CALL_BOUND,
+                ..Default::default()
+            },
+        );
+        if let Ok(mut stream) = subscribed.await {
+            while let Some(book) = stream.events().recv().await {
+                if let Ok(book) = serde_json::from_slice(&book) {
+                    receive(book);
+                    received = true;
+                }
+            }
+        }
+        let closed = consumer.close_handle(&route, Default::default());
+        let _ = tokio::time::timeout(CALL_BOUND, closed).await;
+        received
+    }
+}
+
+/// A pause that doubles with every failure.
+struct Pause(u32);
+
+impl Pause {
+    fn reset(&mut self) {
+        self.0 = 0;
+    }
+
+    async fn wait(&mut self, state: &ModuleState) {
+        let pause = plexus_core::backoff::doubling_ms(FIRST_PAUSE_MS, self.0, 10, LONGEST_PAUSE_MS);
+        self.0 = self.0.saturating_add(1);
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_millis(pause)) => {}
+            () = state.runtime.fleet_guard.carrier_seen.notified() => {
+                self.reset();
+                // It may call many times in a row.
+                tokio::time::sleep(Duration::from_millis(FIRST_PAUSE_MS)).await;
+            }
+        }
+    }
+}
+
+/// Follow the key book. It also names the group, so the first one can end a pause.
+async fn follow_keys(state: &ModuleState, carrier: &impl Carrier) {
+    let mut pause = Pause(0);
+    loop {
+        let received = carrier
+            .watch_key_book(&|book| {
+                let Some(book) = Book::parse(&book) else {
+                    tracing::warn!(
+                        target: "governance",
+                        "the key book from Connected Devices can't be read; the last one stays"
+                    );
+                    return;
+                };
+                if let Err(error) = blocking_section(|| follow_key_book(state, book)) {
+                    tracing::warn!(
+                        target: "governance",
+                        %error,
+                        "shared permissions could not follow a new key book"
+                    );
+                }
+            })
+            .await;
+        if received {
+            pause.reset();
+        }
+        pause.wait(state).await;
+    }
+}
+
+/// Whether nothing is left to send.
+pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> bool {
+    let shared = &state.runtime.fleet_guard;
+    let mut done = true;
+    // Without a group there are no records to deliver.
+    if shared.all_records_wanted() && shared.in_fleet.load(Ordering::Acquire) {
+        match carrier.call(RESYNC, json!({})).await {
+            Ok(_) => shared.all_records_wanted.store(false, Ordering::Release),
+            Err(Failure::Unanswered) => return false,
+            Err(Failure::Refused(code)) => {
+                log_refusal(RESYNC, &code);
+                done = false;
+            }
+        }
+    }
+    let removals = match blocking_section(|| state.store().fleet_removals_to_sign()) {
+        Ok(removals) => removals,
+        Err(error) => {
+            tracing::warn!(
+                target: "governance",
+                %error,
+                "removals of shared permissions could not be read"
+            );
+            return false;
+        }
+    };
+    for (_, removal) in removals {
+        let Ok(record) = serde_json::from_slice::<Value>(&removal.record) else {
+            continue;
+        };
+        match carrier.call(REVOKE_SIGN, json!({"record": record})).await {
+            Ok(reply) if reply["queued"] == true && reply["record_id"] == removal.id.as_str() => {
+                let call = FleetCall::Signed {
+                    revoke_id: &removal.id,
+                };
+                done &= saved(blocking_section(|| step(state, call)));
+            }
+            Ok(_) => {
+                log_refusal(REVOKE_SIGN, "reply_malformed");
+                done = false;
+            }
+            Err(Failure::Unanswered) => return false,
+            Err(Failure::Refused(code)) => {
+                log_refusal(REVOKE_SIGN, &code);
+                done = false;
+            }
+        }
+    }
+    for answer in shared.unheard() {
+        let mut params = json!(answer);
+        params["seq"] = json!(shared.next_report());
+        match carrier.call(RESULT_REPORT, params).await {
+            Ok(reply) if reply["queued"] == true => {
+                let call = FleetCall::Answered { answer: &answer };
+                if saved(blocking_section(|| step(state, call))) {
+                    shared.heard(&answer);
+                } else {
+                    done = false;
+                }
+            }
+            Ok(_) => {
+                log_refusal(RESULT_REPORT, "reply_malformed");
+                done = false;
+            }
+            Err(Failure::Unanswered) => return false,
+            Err(Failure::Refused(code)) => {
+                log_refusal(RESULT_REPORT, &code);
+                done = false;
+            }
+        }
+    }
+    done
+}
+
+fn log_refusal(method: &str, code: &str) {
+    tracing::info!(
+        target: "governance",
+        %method,
+        refusal_code = %crate::replies::diagnostic_label(code),
+        "Connected Devices refused a call about shared permissions; it is tried again"
+    );
+}
+
+fn saved<T, E>(step: Result<Result<T, E>, cortexkit_store::StoreError>) -> bool {
+    match step {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::warn!(
+                target: "governance",
+                %error,
+                "could not save what Connected Devices took over"
+            );
+            false
+        }
+    }
+}
+
+async fn send(state: &ModuleState, carrier: &impl Carrier) {
+    let mut pause = Pause(0);
+    loop {
+        if send_all(state, carrier).await {
+            pause.reset();
+            state.runtime.fleet_guard.to_send.notified().await;
+        } else {
+            pause.wait(state).await;
+        }
+    }
+}
+
+/// Look at the records again when a plugin or a Fonso changed, and when a time has come.
+async fn recheck(state: &ModuleState) {
+    let shared = &state.runtime.fleet_guard;
+    loop {
+        let next = *shared.next_change_ms.lock().unwrap();
+        let due = match next {
+            Some(at) => {
+                let left = u64::try_from(at - now_ms()).unwrap_or_default();
+                Duration::from_millis(left).min(LONGEST_TIMER)
+            }
+            None => LONGEST_TIMER,
+        };
+        tokio::select! {
+            () = state.store().fleet_recheck_due() => {}
+            () = tokio::time::sleep(due) => {
+                if next.is_none_or(|at| at > now_ms()) {
+                    continue;
+                }
+            }
+            () = shared.timer.notified() => continue,
+        }
+        if let Err(error) = blocking_section(|| step(state, FleetCall::Recheck)) {
+            tracing::warn!(
+                target: "governance",
+                %error,
+                "shared permissions could not be looked at again"
+            );
+            // The reason to look is still there.
+            state.store().wake_fleet_recheck();
+            tokio::time::sleep(Duration::from_millis(FIRST_PAUSE_MS)).await;
+        }
+    }
+}
+
+pub(crate) async fn run(state: &ModuleState, carrier: &impl Carrier, mut stop: mpsc::Receiver<()>) {
+    tokio::select! {
+        _ = stop.recv() => {}
+        ((), (), ()) = async {
+            tokio::join!(follow_keys(state, carrier), send(state, carrier), recheck(state))
+        } => {}
+    }
+}
+
+pub(crate) fn spawn(
+    state: Arc<ModuleState>,
+    connection_file: PathBuf,
+    stop: mpsc::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move { run(&state, &Daemon { connection_file }, stop).await })
+}

@@ -150,6 +150,10 @@ pub(crate) fn role_declarations(
         "role-lease/v1".into(),
         serde_json::Map::from_iter([("roles".into(), json!(["watch.*"]))]),
     );
+    declarations.insert(
+        crate::fleet_guard::ROLE.into(),
+        serde_json::Map::from_iter([("kinds".into(), json!(crate::fleet_guard::KINDS))]),
+    );
     declarations
 }
 
@@ -279,7 +283,7 @@ pub fn build_with_launch_nonce_source(
         // Automations decides which programs may call them; this module still
         // checks every grant on each call.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string(), cortexkit_role_agent_data::PROVIDES.to_string()],
+         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), crate::fleet_guard::REVOKE_CAPABILITY.to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string(), cortexkit_role_agent_data::PROVIDES.to_string()],
         requires: vec![],
         must_never_reach: vec![],
     }))
@@ -389,6 +393,9 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::plugin_access::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List a Fonso's access to every installed plugin, sorted by package; available to Prefrontal, the local operator, paired desktops and phones".into()) },
                 ManagementOperation { name: crate::plugin_access::GRANT.into(), kind: ManagementOperationKind::Mutate, description: Some("Let a Fonso use an installed plugin after you verify it's you; available to the local operator, paired desktops and production phones".into()) },
                 ManagementOperation { name: crate::plugin_access::REVOKE.into(), kind: ManagementOperationKind::Mutate, description: Some("Revoke a Fonso's access to an installed plugin; available to Prefrontal, the local operator and paired desktops".into()) },
+                ManagementOperation { name: crate::fleet_guard::RECORD_DELIVER.into(), kind: ManagementOperationKind::Mutate, description: Some("Take in one signed permission record for this computer; reserved:callosum only".into()) },
+                ManagementOperation { name: crate::fleet_guard::RECORDS_HELD.into(), kind: ManagementOperationKind::Query, description: Some("Read back the signed permission records held here, one page at a time; reserved:callosum only".into()) },
+                ManagementOperation { name: crate::fleet_guard::RECORDS_CAUGHT_UP.into(), kind: ManagementOperationKind::Mutate, description: Some("Say that all signed permission records for this computer were delivered; reserved:callosum only".into()) },
                 ManagementOperation { name: crate::plugin_skills::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List verified skills from installed plugin packages the Fonso can use; reserved:prefrontal only".into()) },
                 ManagementOperation { name: crate::plugin_skills::READ.into(), kind: ManagementOperationKind::Query, description: Some("Read a pinned file from a skill in the current plugin skill inventory; reserved:prefrontal only".into()) },
                 ManagementOperation { name: crate::connections_app::OVERVIEW.into(), kind: ManagementOperationKind::Query, description: Some("Read connection health, bots and search usage for the operator app".into()) },

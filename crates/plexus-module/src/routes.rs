@@ -27,6 +27,9 @@ pub(super) struct RouteBinding {
     pub(super) peer_build: Option<String>,
     pub(super) connections_app: bool,
     pub(super) agent_data: bool,
+    /// Connected Devices' own route for signed permission records. It serves
+    /// those three operations and nothing else.
+    pub(super) fleet_guard: bool,
 }
 
 // Held approval calls live for up to 110 seconds and share this budget with
@@ -164,6 +167,7 @@ impl RouteBindings {
                 peer_build,
                 connections_app,
                 agent_data: false,
+                fleet_guard: false,
             },
         );
         Ok(())
@@ -192,6 +196,18 @@ impl RouteBindings {
             .get_mut(&(channel, epoch))
             .ok_or_else(|| ModuleError::Message("agent-data route bind was lost".into()))?;
         binding.agent_data = true;
+        Ok(())
+    }
+
+    pub(super) fn mark_fleet_guard(&self, channel: u16, epoch: u32) -> Result<(), ModuleError> {
+        let mut routes = self
+            .inner
+            .write()
+            .map_err(|_| ModuleError::Message("route binding state was poisoned".into()))?;
+        let binding = routes
+            .get_mut(&(channel, epoch))
+            .ok_or_else(|| ModuleError::Message("fleet guard route bind was lost".into()))?;
+        binding.fleet_guard = true;
         Ok(())
     }
 
@@ -314,11 +330,24 @@ pub(super) async fn handle_control_request(
                 .map_err(|error| ModuleError::Message(error.to_string()))?;
                 return send(writer, response).await;
             }
-            if !state.runtime.federated_admission.admits_scope(
-                &principal,
-                scope.as_ref(),
-                &identity.harness,
-            ) {
+            // Connected Devices calls for itself only to bring signed permission
+            // records. Such a route has no scope, because it carries nobody's
+            // call; everything it carries for others comes under a federated one.
+            let fleet_guard = federated::is_callosum(principal.as_ref())
+                && scope.is_none()
+                && call_mode
+                    .as_ref()
+                    .is_none_or(|mode| *mode == CallMode::Classic)
+                && matches!(target, subc_protocol::RouteTarget::ManagementSurface { .. })
+                && !federated::is_phone_harness(&identity.harness)
+                && !federated::is_app_harness(&identity.harness);
+            if !fleet_guard
+                && !state.runtime.federated_admission.admits_scope(
+                    &principal,
+                    scope.as_ref(),
+                    &identity.harness,
+                )
+            {
                 return send_principal_denied(
                     writer,
                     frame.header.ver,
@@ -474,6 +503,9 @@ pub(super) async fn handle_control_request(
                 Ok(()) => {
                     if agent_service {
                         route_bindings.mark_agent_data(route_channel, epoch)?;
+                    }
+                    if fleet_guard {
+                        route_bindings.mark_fleet_guard(route_channel, epoch)?;
                     }
                 }
                 Err(ModuleError::RouteCapacity) => {

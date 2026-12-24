@@ -147,6 +147,11 @@ pub(super) fn spawn(
                 check_cancelled()?;
                 let state = ModuleState { health, runtime };
 
+                // Before any call can be served: a restored store may still hold
+                // permissions that were removed since.
+                crate::fleet_guard::opened(&state)
+                    .map_err(|error| ModuleError::Message(format!("shared permissions: {error}")))?;
+
                 let discovery_started = Instant::now();
                 let principals = health_probe_principals(&state);
                 let discovery_elapsed = discovery_started.elapsed();

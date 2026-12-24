@@ -134,7 +134,11 @@ pub(super) async fn handle_frame(
             }
             // Classify federated frames as soon as the binding is known, before
             // capacity, deadline, identity validation or method/tool dispatch.
-            if federated_route && app_method.is_none() && operator_op.is_none() {
+            if federated_route
+                && !binding.fleet_guard
+                && app_method.is_none()
+                && operator_op.is_none()
+            {
                 let object = body.as_ref().and_then(Value::as_object);
                 if !object.is_some_and(|object| {
                     if binding.connections_app {
@@ -190,6 +194,31 @@ pub(super) async fn handle_frame(
                     let _permits = (permit, principal_permit);
                     if let Err(error) = agent_move::serve(&state, &writer, &frame).await {
                         tracing::warn!(target: "wire", %error, "could not send agent-data reply");
+                    }
+                });
+                return Ok(true);
+            }
+            if binding.fleet_guard {
+                let writer = writer.clone();
+                let state = Arc::clone(state);
+                tokio::spawn(async move {
+                    let _permits = (permit, principal_permit);
+                    let reply = blocking_section(|| fleet_guard::serve(&state, body.as_ref()));
+                    let sent = send_tool_response(
+                        &writer,
+                        frame.header.ver,
+                        frame.header.channel,
+                        frame.header.epoch,
+                        frame.header.corr,
+                        reply,
+                    )
+                    .await;
+                    if let Err(error) = sent {
+                        tracing::warn!(
+                            target: "wire",
+                            %error,
+                            "could not send a reply about shared permissions"
+                        );
                     }
                 });
                 return Ok(true);

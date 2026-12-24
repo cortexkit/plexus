@@ -1,8 +1,15 @@
 use super::*;
 use crate::grant_journal::{self, Revocation};
 use crate::manifest::Risk;
+use cortexkit_fleet_guard::Scope;
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
+
+#[path = "records.rs"]
+pub(in crate::storage) mod records;
+
+/// The source of a grant that comes from a permission signed for several computers.
+const FLEET_RECORD: &str = "fleet_record";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginAccessState {
@@ -79,6 +86,7 @@ pub struct PluginAccessEntry {
     pub permission_id: Option<String>,
 }
 
+#[derive(Default)]
 pub(crate) struct CheckedRevoke {
     pub(crate) revoked_grants: Vec<(String, Option<String>)>,
     pub(crate) pair_changes: Vec<PluginPairChange>,
@@ -111,11 +119,18 @@ struct PendingRecovery {
 }
 
 impl RecoveryFence {
+    /// Announce revocations of these plugins' grants. One write can do so more than once,
+    /// and what a pair was before the first time is what a recovery has to report.
     pub(super) fn begin(&self, packages: BTreeMap<String, String>, granted_before: PairInstances) {
-        *self.pending.lock().expect("plugin recovery lock") = Some(PendingRecovery {
-            packages,
-            granted_before,
+        let mut pending = self.pending.lock().expect("plugin recovery lock");
+        let pending = pending.get_or_insert_with(|| PendingRecovery {
+            packages: BTreeMap::new(),
+            granted_before: PairInstances::new(),
         });
+        pending.packages.extend(packages);
+        for (pair, instance) in granted_before {
+            pending.granted_before.entry(pair).or_insert(instance);
+        }
     }
 
     fn clear(&self) {
@@ -135,6 +150,12 @@ impl RecoveryFence {
 pub(super) enum Source<'a> {
     InstallReview(&'a str),
     GrantRequest(&'a str),
+    FleetRecord {
+        id: &'a str,
+        /// When the person signed. The grant counts as given then, not when this computer
+        /// worked it out, so that a removal asked for in between isn't taken for an older one.
+        granted_at_ms: i64,
+    },
 }
 
 impl<'a> Source<'a> {
@@ -142,6 +163,14 @@ impl<'a> Source<'a> {
         match self {
             Self::InstallReview(id) => ("install_review", id),
             Self::GrantRequest(id) => ("grant_request", id),
+            Self::FleetRecord { id, .. } => (FLEET_RECORD, id),
+        }
+    }
+
+    fn granted_at_ms(self) -> i64 {
+        match self {
+            Self::InstallReview(_) | Self::GrantRequest(_) => now_ms(),
+            Self::FleetRecord { granted_at_ms, .. } => granted_at_ms,
         }
     }
 }
@@ -157,6 +186,10 @@ impl RecordedSource {
         match self.kind.as_str() {
             "install_review" => Ok(Source::InstallReview(&self.id)),
             "grant_request" => Ok(Source::GrantRequest(&self.id)),
+            FLEET_RECORD => Ok(Source::FleetRecord {
+                id: &self.id,
+                granted_at_ms: now_ms(),
+            }),
             _ => Err(rusqlite::Error::InvalidQuery),
         }
     }
@@ -413,6 +446,7 @@ struct Mint {
     grant: Grant,
     source: RecordedSource,
     risk: Risk,
+    created_at_ms: i64,
 }
 
 impl Mint {
@@ -440,6 +474,7 @@ impl Mint {
             },
             source: source_row,
             risk: served.risk,
+            created_at_ms: source.granted_at_ms(),
         })
     }
 
@@ -461,7 +496,7 @@ impl Mint {
                 grant.agent_id,
                 risk,
                 selectors,
-                now_ms()
+                self.created_at_ms
             ],
         )?;
         conn.execute(
@@ -1247,7 +1282,8 @@ impl PlexusStore {
     }
 
     /// Revoke the agent's invoke grants, retaining the shared module grant
-    /// while another agent still holds a live invoke grant.
+    /// while another agent still holds a live invoke grant. A permission that
+    /// was given for several computers ends on all of them.
     pub fn revoke_catalog_plugin_access(
         &self,
         agent_id: &str,
@@ -1255,7 +1291,7 @@ impl PlexusStore {
         actor: &str,
     ) -> Result<Vec<PluginPairChange>, StoreError> {
         Ok(self
-            .revoke_catalog_plugin_access_checked(agent_id, package, None, actor)?
+            .revoke_catalog_plugin_access_checked(agent_id, package, None, actor, Scope::Fleet)?
             .map_or_else(Vec::new, |result| result.pair_changes))
     }
 
@@ -1268,14 +1304,16 @@ impl PlexusStore {
         package: &str,
         expected_connection: Option<&str>,
         actor: &str,
+        reach: Scope,
     ) -> Result<Option<CheckedRevoke>, StoreError> {
-        self.plugin_write(false, |conn| {
+        self.fleet_write(|conn| {
             self.revoke_catalog_plugin_access_on(
                 conn,
                 agent_id,
                 package,
                 expected_connection,
                 actor,
+                reach,
             )
         })
     }
@@ -1287,6 +1325,7 @@ impl PlexusStore {
         package: &str,
         expected_connection: Option<&str>,
         actor: &str,
+        reach: Scope,
     ) -> rusqlite::Result<Option<CheckedRevoke>> {
         let Some(install) = install_for_package(conn, package)? else {
             return Ok(None);
@@ -1300,28 +1339,35 @@ impl PlexusStore {
         let before = grants.pairs(package, served.as_ref(), now);
         let mut plan = GrantPlan::new(&install.connection_id, grants);
         plan.revoke_agent(agent_id, now);
-        if plan.revoked.is_empty() {
-            return Ok(Some(CheckedRevoke {
-                revoked_grants: Vec::new(),
-                pair_changes: Vec::new(),
-            }));
-        }
-        self.plugin_recovery
-            .begin(one_package(&install), before.clone());
-        plan.journal_and_revoke(self, conn, actor, now)?;
-        let after = current_pairs(conn, [&install.package], now)?;
-        Ok(Some(CheckedRevoke {
-            revoked_grants: plan
+        let mut result = CheckedRevoke::default();
+        if !plan.revoked.is_empty() {
+            self.plugin_recovery
+                .begin(one_package(&install), before.clone());
+            plan.journal_and_revoke(self, conn, actor, now)?;
+            let after = current_pairs(conn, [&install.package], now)?;
+            result.pair_changes = pair_changes(&before, &after, &labels([&install]));
+            result.revoked_grants = plan
                 .revoked
                 .into_iter()
                 .map(|grant| (grant.id, grant.agent_id))
-                .collect(),
-            pair_changes: pair_changes(&before, &after, &labels([&install])),
-        }))
+                .collect();
+        }
+        // Also when nothing was left to revoke here: a paused permission has no
+        // grants now, and would come back.
+        result.pair_changes.extend(self.remove_from_records_on_conn(
+            conn,
+            &BTreeSet::from([agent_id.to_owned()]),
+            package,
+            reach,
+            now,
+        )?);
+        Ok(Some(result))
     }
 
     /// Admin revocation of a single grant. `None` means the target is not a
     /// grant on a catalog plugin connection; the caller can use ordinary revoke.
+    /// Access that came from a record ends on this computer in the record too,
+    /// because the grant would otherwise be worked out from it again.
     pub fn revoke_catalog_plugin_grant_audited(
         &self,
         principal: &str,
@@ -1332,13 +1378,13 @@ impl PlexusStore {
         if principal != OWNER {
             return Ok(None);
         }
-        self.plugin_write(false, |conn| {
-            let package: Option<String> = conn.query_row(
-                "SELECT i.package FROM grants g JOIN catalog_plugin_installs i USING (connection_id)
+        self.fleet_write(|conn| {
+            let target: Option<(String, Option<String>)> = conn.query_row(
+                "SELECT i.package, g.agent_id FROM grants g JOIN catalog_plugin_installs i USING (connection_id)
                  WHERE g.principal=?1 AND g.grant_id=?2",
-                (principal, grant_id), |row| row.get(0),
+                (principal, grant_id), |row| Ok((row.get(0)?, row.get(1)?)),
             ).optional()?;
-            let Some(package) = package else {
+            let Some((package, agent_id)) = target else {
                 return Ok(None);
             };
             let Some(install) = install_for_package(conn, &package)? else {
@@ -1357,6 +1403,22 @@ impl PlexusStore {
             if revoke_on_conn(self, conn, grant_id, actor, now)? {
                 append_audit_for(conn, Some(audit), &summary)?;
             }
+            match agent_id {
+                Some(agent) => self.remove_from_records_on_conn(
+                    conn,
+                    &BTreeSet::from([agent]),
+                    &package,
+                    Scope::ThisComputer,
+                    now,
+                )?,
+                // Without the grant they share, no Fonso has access.
+                None => self.remove_records_of_connection_on_conn(
+                    conn,
+                    &install.connection_id,
+                    &package,
+                    now,
+                )?,
+            };
             let after = current_pairs(conn, [&package], now)?;
             Ok(Some(pair_changes(&before, &after, &labels([&install]))))
         })

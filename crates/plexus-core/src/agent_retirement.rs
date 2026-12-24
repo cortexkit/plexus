@@ -86,6 +86,10 @@ fn sweep_retired_agents_with_budget(
     let mut sweep = RetirementSweep::default();
     let mut agents = store.agents_holding_grants()?;
     agents.extend(store.github_handle_agents()?);
+    // A Fonso that was called retired by mistake holds no grants any more, so
+    // it has to be asked about for this reason alone.
+    let retired = store.fleet_retired_agents()?;
+    agents.extend(retired.iter().cloned());
     agents.sort();
     agents.dedup();
     if let Some(after) = resume_after {
@@ -93,7 +97,7 @@ fn sweep_retired_agents_with_budget(
         agents.rotate_left(start);
     }
     for (index, agent_id) in agents.iter().enumerate() {
-        match check_agent(store, registry, agent_id, &mut sweep) {
+        match check_agent(store, registry, agent_id, &retired, &mut sweep) {
             Ok(true) => {}
             Err(error) => {
                 sweep.revocation_failures += 1;
@@ -128,13 +132,25 @@ fn check_agent(
     store: &PlexusStore,
     registry: &dyn AgentRegistry,
     agent_id: &str,
+    retired: &std::collections::BTreeSet<String>,
     sweep: &mut RetirementSweep,
 ) -> Result<bool, StoreError> {
     match registry.lookup(agent_id) {
         AgentLookup::Unavailable => Ok(false),
-        AgentLookup::Known | AgentLookup::Unknown => Ok(true),
+        AgentLookup::Unknown => Ok(true),
+        AgentLookup::Known => {
+            if retired.contains(agent_id) {
+                store.set_fleet_agent_retired(agent_id, false)?;
+            }
+            Ok(true)
+        }
         AgentLookup::Retired => {
             sweep.agents_gone.push(agent_id.to_owned());
+            // First, so that a signed permission can't give back in between
+            // what is revoked here.
+            if !retired.contains(agent_id) {
+                store.set_fleet_agent_retired(agent_id, true)?;
+            }
             store.retire_github_agent(agent_id)?;
             revoke_agent(store, agent_id, sweep)?;
             Ok(true)

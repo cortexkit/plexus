@@ -275,6 +275,8 @@ pub mod relay;
 
 #[path = "store/event_outbox.rs"]
 pub mod event_outbox;
+#[path = "store/fleet_guard.rs"]
+pub mod fleet_guard;
 #[path = "store/fleet_watches.rs"]
 pub mod fleet_watches;
 #[path = "store/github_watch_provision.rs"]
@@ -411,6 +413,8 @@ pub struct PlexusStore {
     manifest_cache: std::sync::Mutex<ManifestCache>,
     grant_journal: Option<PathBuf>,
     plugin_recovery: catalog_plugins::RecoveryFence,
+    fleet_mark: fleet_guard::MarkFile,
+    fleet_recheck: tokio::sync::Notify,
     outbox_ready: tokio::sync::Notify,
     hub_events_ready: tokio::sync::Notify,
     pub(crate) usage_outbox: usage_outbox::Wake,
@@ -651,6 +655,8 @@ impl PlexusStore {
         store.watch_committed_changes()?;
         Ok(Self {
             inner: store,
+            fleet_mark: fleet_guard::MarkFile::beside(grant_journal.as_deref()),
+            fleet_recheck: tokio::sync::Notify::new(),
             grant_journal,
             plugin_recovery: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),

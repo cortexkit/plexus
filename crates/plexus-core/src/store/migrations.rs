@@ -2034,6 +2034,50 @@ CREATE TABLE github_app_watches (
 );
 ",
     },
+    // Permissions that a person signed once for several computers.
+    //
+    // `fleet_guard` has at most one row: the signed records as one document of
+    // `cortexkit-fleet-guard`, and the group and machine id this computer had
+    // last. The group is kept because Connected Devices can start after Plexus,
+    // and until it does nothing says that the group has changed. The grants that
+    // come from the records are ordinary rows in `grants`, worked out again from
+    // the document each time.
+    //
+    // `fleet_revoke_requests` holds which removal record answered a request from
+    // the Permissions page, because the same request can arrive again and has to
+    // name the same record.
+    Migration {
+        version: 108,
+        statements: "
+CREATE TABLE fleet_guard (
+    only_row INTEGER PRIMARY KEY NOT NULL DEFAULT 1 CHECK(only_row = 1),
+    state_json TEXT NOT NULL,
+    fleet_id TEXT,
+    machine_id TEXT
+);
+CREATE TABLE plugin_accepted_reach (
+    package TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY (package, digest)
+);
+CREATE TABLE fleet_retired_agents (
+    agent_id TEXT PRIMARY KEY NOT NULL
+);
+CREATE TABLE fleet_revoke_requests (
+    revoke_id TEXT PRIMARY KEY NOT NULL,
+    record_id TEXT NOT NULL,
+    record_digest TEXT NOT NULL
+);
+CREATE TABLE plugin_grant_sources_next (
+    grant_id TEXT NOT NULL PRIMARY KEY,
+    source_kind TEXT NOT NULL CHECK(source_kind IN ('install_review', 'grant_request', 'fleet_record')),
+    source_id TEXT NOT NULL
+);
+INSERT INTO plugin_grant_sources_next SELECT grant_id, source_kind, source_id FROM plugin_grant_sources;
+DROP TABLE plugin_grant_sources;
+ALTER TABLE plugin_grant_sources_next RENAME TO plugin_grant_sources;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

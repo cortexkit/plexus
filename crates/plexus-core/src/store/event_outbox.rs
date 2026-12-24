@@ -3261,6 +3261,8 @@ mod tests {
             inner,
             grant_journal: None,
             plugin_recovery: Default::default(),
+            fleet_mark: Default::default(),
+            fleet_recheck: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
             hub_events_ready: tokio::sync::Notify::new(),
             usage_outbox: Default::default(),

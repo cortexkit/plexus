@@ -22,6 +22,7 @@
         "operator-app/v1",
         "scope-workdir/v1",
         "grant-revoke/v1",
+        "grant-revoke-fleet/v1",
         "tool-views/v1",
         "doctor/v1",
         "tool-catalog-dynamic/v1",
@@ -3358,6 +3359,21 @@
             "name": "plugin_access.revoke"
           },
           {
+            "description": "Take in one signed permission record for this computer; reserved:callosum only",
+            "kind": "mutate",
+            "name": "fleet.record_deliver"
+          },
+          {
+            "description": "Read back the signed permission records held here, one page at a time; reserved:callosum only",
+            "kind": "query",
+            "name": "fleet.records_held"
+          },
+          {
+            "description": "Say that all signed permission records for this computer were delivered; reserved:callosum only",
+            "kind": "mutate",
+            "name": "fleet.records_caught_up"
+          },
+          {
             "description": "List verified skills from installed plugin packages the Fonso can use; reserved:prefrontal only",
             "kind": "query",
             "name": "plugin_skills.list"
@@ -3657,6 +3673,12 @@
     "ready": false,
     "registration_channel": true,
     "role_declarations": {
+      "fleet-guard/v1": {
+        "kinds": [
+          "fleet-grant/v1",
+          "fleet-revoke/v1"
+        ]
+      },
       "role-lease/v1": {
         "roles": [
           "watch.*"

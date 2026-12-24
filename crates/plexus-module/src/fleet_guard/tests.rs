@@ -1,0 +1,624 @@
+use std::sync::atomic::AtomicBool;
+
+use super::carrier::{Carrier, Failure, RESULT_REPORT, RESYNC, REVOKE_SIGN};
+use super::Book;
+use super::*;
+use crate::bounded::recv_within;
+use crate::{handle_control_request, handle_frame, wire, RouteBindings, Scratch};
+use plexus_core::storage::catalog_plugins::{
+    PluginAccessState, PluginCapability, PluginPackageAccess, ReviewedPlugin,
+};
+use plexus_core::PlexusStore;
+use samples::*;
+use subc_protocol::session::ModuleControlRequest;
+use subc_protocol::{BindIdentity, Frame, FrameType, Principal, RouteTarget};
+use tokio::sync::mpsc;
+
+#[path = "../../../plexus-core/tests/support/fleet_records.rs"]
+mod samples;
+
+const PACKAGE: &str = "@example/plugin-notes";
+const A: &str = "agent_example";
+const NOW: u64 = 1_800_000_000_000;
+
+fn plugin() -> ReviewedPlugin {
+    ReviewedPlugin {
+        package: PACKAGE.into(),
+        version: "1.0.0".into(),
+        manifest_sha256: "manifest".into(),
+        archive_sha256: "archive".into(),
+        key_provider: None,
+        scopes: ["notes.read".to_owned()].into(),
+        manifest: plexus_core::ingest_value(json!({
+            "schema_version": 1, "key": "example__notes", "name": "Notes", "description": "Notes",
+            "reuse_path": "mcp_direct", "reuse_rationale": "fixture", "tier": "S2",
+            "transport": {"kind": "mcp_remote", "url": "https://notes.example.com/mcp"},
+            "auth": {"mode": "oauth", "oauth": {"profile_id": "mcp"}},
+            "credential_bindings": [{"ref_role": "access_token", "placement": "header",
+                "key": "Authorization", "prefix": "Bearer ", "required": true}],
+            "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+            "tools": "from_server", "actions_baseline": [],
+            "defaults": {"ask_first_risk": ["write", "destructive"]}, "availability": "ga",
+        }))
+        .unwrap(),
+    }
+}
+
+fn install(store: &PlexusStore) {
+    let access = PluginPackageAccess {
+        capability: PluginCapability {
+            tag: "plugin:example.notes/v1".into(),
+            title: "Notes".into(),
+            summary: "Keeps notes.".into(),
+            guide: "Guide".into(),
+        },
+        tool_names: Default::default(),
+        picks: None,
+    };
+    store
+        .apply_catalog_plugins_with_access(
+            "1",
+            &[plugin()],
+            &Default::default(),
+            &BTreeMap::from([(PACKAGE.to_owned(), access)]),
+        )
+        .unwrap();
+}
+
+fn grant(number: u64) -> GrantSpec {
+    grant_at(number, NOW)
+}
+
+fn grant_at(number: u64, now: u64) -> GrantSpec {
+    let plugin = plugin();
+    let digest =
+        plexus_core::fleet_guard::reach_digest(&plugin.manifest.manifest, None, &plugin.scopes)
+            .unwrap();
+    GrantSpec::new(
+        number,
+        vec![may_use(A, PACKAGE, &digest)],
+        now - 1_000 + number,
+    )
+}
+
+fn key_book() -> Value {
+    let key = public_key(&phone());
+    json!({
+        "box_id": HERE,
+        "fleet_id": FLEET,
+        "devices": [{
+            "fingerprint": cortexkit_fleet_guard::cortexkit_fleet_records::fingerprint(&key),
+            "public_key_b64url": URL_SAFE_NO_PAD.encode(&key),
+            "registered_at_ms": 1,
+        }],
+        "computers": [{
+            "box_id": HERE,
+            "public_keys_b64url": [URL_SAFE_NO_PAD.encode(computer_public_key())],
+        }],
+    })
+}
+
+fn module(label: &str) -> (Scratch, Arc<ModuleState>) {
+    let scratch = Scratch::database(label);
+    let descriptor = plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy());
+    let store = plexus_core::test_scratch::open_store(&descriptor).unwrap();
+    let mut runtime = crate::runtime_for_test(Arc::new(store));
+    runtime.machine_id = Some(HERE.into());
+    let state = Arc::new(ModuleState {
+        health: Arc::new(crate::health::HealthState::new()),
+        runtime,
+    });
+    (scratch, state)
+}
+
+/// Started at a fixed time, with the key book, and caught up.
+fn ready(label: &str) -> (Scratch, Arc<ModuleState>) {
+    let (scratch, state) = module(label);
+    set_time(&state, NOW);
+    opened(&state).unwrap();
+    follow_key_book(&state, Book::parse(&key_book()).unwrap()).unwrap();
+    let shared = &state.runtime.fleet_guard;
+    shared.all_records_wanted.store(false, Ordering::Release);
+    assert_eq!(call(&state, RECORDS_CAUGHT_UP, caught_up_now()), done());
+    (scratch, state)
+}
+
+fn set_time(state: &ModuleState, now: u64) {
+    *state.runtime.fleet_guard.fixed_time.lock().unwrap() = Some(now as i64);
+}
+
+fn caught_up_now() -> Value {
+    json!({"through": 7, "fleet_id": FLEET})
+}
+
+fn done() -> Value {
+    json!({"result": {}})
+}
+
+fn call(state: &ModuleState, method: &str, params: Value) -> Value {
+    serve(state, Some(&json!({"method": method, "params": params})))
+}
+
+fn container(record: &[u8]) -> Value {
+    json!({"container_b64url": URL_SAFE_NO_PAD.encode(record)})
+}
+
+fn has_access(state: &ModuleState) -> bool {
+    state
+        .store()
+        .catalog_plugin_access_state(A, PACKAGE)
+        .unwrap()
+        == PluginAccessState::Granted
+}
+
+/// Connected Devices as Plexus sees it. It takes everything that it isn't told to refuse.
+#[derive(Default)]
+struct Fake {
+    down: AtomicBool,
+    refuses: Mutex<Option<&'static str>>,
+    calls: Mutex<Vec<(&'static str, Value)>>,
+    books: Mutex<Vec<Value>>,
+}
+
+impl Fake {
+    fn take_calls(&self) -> Vec<(&'static str, Value)> {
+        std::mem::take(&mut self.calls.lock().unwrap())
+    }
+}
+
+impl Carrier for Fake {
+    async fn call(&self, method: &'static str, params: Value) -> Result<Value, Failure> {
+        if self.down.load(Ordering::Relaxed) {
+            return Err(Failure::Unanswered);
+        }
+        let reply = match method {
+            RESYNC => json!({}),
+            REVOKE_SIGN => json!({"queued": true, "record_id": params["record"]["id"]}),
+            _ => json!({"queued": true}),
+        };
+        self.calls.lock().unwrap().push((method, params));
+        if *self.refuses.lock().unwrap() == Some(method) {
+            return Err(Failure::Refused("fed_not_ready".into()));
+        }
+        Ok(reply)
+    }
+
+    async fn watch_key_book(&self, receive: &(dyn Fn(Value) + Send + Sync)) -> bool {
+        for book in std::mem::take(&mut *self.books.lock().unwrap()) {
+            receive(book);
+        }
+        std::future::pending().await
+    }
+}
+
+#[test]
+fn only_an_explicit_null_means_no_group() {
+    let read = |change: &dyn Fn(&mut Value)| {
+        let mut book = key_book();
+        change(&mut book);
+        let book = Book::parse(&book).unwrap();
+        (book.fleet, book.box_id)
+    };
+    assert_eq!(
+        read(&|_| {}),
+        (CurrentFleet::Is(FLEET.into()), Some(HERE.to_owned()))
+    );
+    assert_eq!(
+        read(&|book| book["fleet_id"] = Value::Null).0,
+        CurrentFleet::None
+    );
+    // Today's version names neither, and a later one leaves out what it doesn't know yet.
+    let without = |book: &mut Value| {
+        let book = book.as_object_mut().unwrap();
+        book.remove("fleet_id");
+        book.remove("box_id");
+    };
+    assert_eq!(read(&without), (CurrentFleet::NotSaid, None));
+    assert!(Book::parse(&json!({"error": {"code": "fed_not_ready"}})).is_none());
+}
+
+/// The key books that Connected Devices recorded from its own handler.
+#[test]
+fn recorded_key_books_are_read_as_they_are_meant() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/callosum-tap-key-v1/key-book.json"
+    );
+    let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
+    let mut read = 0;
+    for set in ["cases", "computers", "fleets"] {
+        for case in recorded[set].as_array().unwrap() {
+            let Some(reply) = case.get("reply") else {
+                assert!(case["error"].is_object(), "{case}");
+                continue;
+            };
+            let book = Book::parse(reply).unwrap();
+            assert_eq!(book.box_id.as_deref(), reply["box_id"].as_str());
+            for device in reply["devices"].as_array().unwrap() {
+                let fingerprint = device["fingerprint"].as_str().unwrap();
+                assert!(book.keys.device(fingerprint).is_some(), "{case}");
+            }
+            // A key that signs without asking the person isn't taken for one that asks.
+            for device in reply["tap_devices"].as_array().into_iter().flatten() {
+                let fingerprint = device["fingerprint"].as_str().unwrap();
+                assert!(book.keys.device(fingerprint).is_none(), "{case}");
+            }
+            for computer in reply["computers"].as_array().unwrap() {
+                let keys = book.keys.computer(computer["box_id"].as_str().unwrap());
+                let sent = computer["public_keys_b64url"].as_array().unwrap();
+                assert_eq!(keys.len(), sent.len(), "{case}");
+            }
+            read += 1;
+        }
+    }
+    assert_eq!(read, 9);
+    let fleet = |name: &str| {
+        let fleets = recorded["fleets"].as_array().unwrap();
+        let case = fleets.iter().find(|case| case["name"] == name).unwrap();
+        Book::parse(&case["reply"]).unwrap().fleet
+    };
+    assert_eq!(fleet("the_vault_has_not_answered"), CurrentFleet::NotSaid);
+    assert_eq!(fleet("no_group"), CurrentFleet::None);
+    assert_eq!(
+        fleet("in_a_group"),
+        CurrentFleet::Is("fixture-fleet".into())
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_waits_until_connected_devices_takes_it() {
+    let (_scratch, state) = ready("fleet-answers");
+    install(state.store());
+    let fake = Fake::default();
+    fake.down.store(true, Ordering::Relaxed);
+    let grant = grant(1);
+    assert_eq!(
+        call(&state, RECORD_DELIVER, container(&grant.sign())),
+        done()
+    );
+    assert!(has_access(&state));
+    assert!(!carrier::send_all(&state, &fake).await);
+
+    fake.down.store(false, Ordering::Relaxed);
+    *fake.refuses.lock().unwrap() = Some(RESULT_REPORT);
+    assert!(!carrier::send_all(&state, &fake).await);
+    *fake.refuses.lock().unwrap() = None;
+    assert!(carrier::send_all(&state, &fake).await);
+    let report = |seq: u64| {
+        let params = json!({"record_id": id(1), "record_digest": grant.digest(),
+                            "state": "applied", "seq": seq});
+        (RESULT_REPORT, params)
+    };
+    assert_eq!(fake.take_calls(), [report(2), report(3)]);
+    // The number of the call that nobody answered isn't used again. The answer was taken
+    // over, so it isn't sent again until the record is delivered again.
+    call_step(&state);
+    assert!(carrier::send_all(&state, &fake).await);
+    assert_eq!(fake.take_calls(), []);
+    call(&state, RECORD_DELIVER, container(&grant.sign()));
+    assert!(carrier::send_all(&state, &fake).await);
+    assert_eq!(fake.take_calls(), [report(4)]);
+}
+
+async fn until(what: &str, ready: impl FnMut() -> bool) {
+    let held = crate::test_support::eventually(crate::bounded::HANG_GUARD, ready).await;
+    assert!(held, "{what}");
+}
+
+fn call_step(state: &ModuleState) {
+    step(state, FleetCall::Recheck).unwrap().unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_catch_up_counts_only_after_everything_was_asked_for_again() {
+    let (_scratch, state) = module("fleet-resync");
+    set_time(&state, NOW);
+    opened(&state).unwrap();
+    install(state.store());
+    let fake = Fake::default();
+    // Nobody is asked while the group isn't known.
+    assert!(carrier::send_all(&state, &fake).await);
+    assert_eq!(fake.take_calls(), []);
+
+    follow_key_book(&state, Book::parse(&key_book()).unwrap()).unwrap();
+    call(&state, RECORD_DELIVER, container(&grant(1).sign()));
+    let reply = call(&state, RECORDS_CAUGHT_UP, caught_up_now());
+    assert_eq!(reply["error"]["code"], "resync_pending");
+    assert!(!has_access(&state));
+
+    assert!(carrier::send_all(&state, &fake).await);
+    assert_eq!(fake.take_calls()[0], (RESYNC, json!({})));
+    assert_eq!(call(&state, RECORDS_CAUGHT_UP, caught_up_now()), done());
+    assert!(has_access(&state));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removal_is_sent_unchanged_until_it_is_taken() {
+    let (_scratch, state) = ready("fleet-removal");
+    install(state.store());
+    call(&state, RECORD_DELIVER, container(&grant(1).sign()));
+    let fake = Fake::default();
+    assert!(carrier::send_all(&state, &fake).await);
+    fake.take_calls();
+    state
+        .store()
+        .revoke_catalog_plugin_access(A, PACKAGE, "direct")
+        .unwrap();
+    *fake.refuses.lock().unwrap() = Some(REVOKE_SIGN);
+    assert!(!carrier::send_all(&state, &fake).await);
+    *fake.refuses.lock().unwrap() = None;
+    assert!(carrier::send_all(&state, &fake).await);
+    let calls = fake.take_calls();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0], calls[1]);
+    let (method, params) = &calls[0];
+    assert_eq!(*method, REVOKE_SIGN);
+    assert_eq!(params["record"]["computers"], "fleet");
+    assert_eq!(params["record"]["cancels"][0]["grant_id"], json!(id(1)));
+
+    call_step(&state);
+    assert!(carrier::send_all(&state, &fake).await);
+    let calls = fake.take_calls();
+    assert_eq!(calls.len(), 1, "the removal was taken: {calls:?}");
+    assert_eq!(calls[0].1["state"], "removed");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_installed_later_counts_without_anybody_asking() {
+    let (_scratch, state) = module("fleet-task");
+    opened(&state).unwrap();
+    let fake = Arc::new(Fake::default());
+    fake.books.lock().unwrap().push(key_book());
+    let (stop, stopped) = mpsc::channel(1);
+    let task = tokio::spawn({
+        let (state, fake) = (Arc::clone(&state), Arc::clone(&fake));
+        async move { carrier::run(&state, &*fake, stopped).await }
+    });
+    let shared = &state.runtime.fleet_guard;
+    until("the resync is taken", || {
+        shared.in_fleet.load(Ordering::Acquire) && !shared.all_records_wanted()
+    })
+    .await;
+    assert_eq!(call(&state, RECORDS_CAUGHT_UP, caught_up_now()), done());
+    let grant = grant_at(1, now_ms() as u64);
+    call(&state, RECORD_DELIVER, container(&grant.sign()));
+    assert!(!has_access(&state));
+    install(state.store());
+    until("the plugin can be used", || has_access(&state)).await;
+    drop(stop);
+    task.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_from_the_page_is_confirmed_with_its_removal_record() {
+    let (_scratch, state) = ready("fleet-bus-revoke");
+    install(state.store());
+    call(&state, RECORD_DELIVER, container(&grant(1).sign()));
+    let row =
+        plexus_core::permissions::list(state.store(), Some(A), NOW as i64).unwrap()[0].to_wire();
+    let event = json!({
+        "revoke_id": "revoke-example", "module": "plexus", "grant_id": row["id"],
+        "requested_at_ms": 1,
+        "fleet": {"scope": "all_computers", "grant_id": row["fleet"]["grant_id"],
+                  "row_key": row["fleet"]["row_key"]},
+    });
+    let apply = || async {
+        let revoke = serde_json::from_value(event.clone()).unwrap();
+        let confirmation = crate::bus_revokes::apply_revoke(&state, revoke)
+            .await
+            .unwrap();
+        serde_json::to_value(confirmation).unwrap()
+    };
+    let first = apply().await;
+    assert_eq!(first["outcome"], "revoked");
+    assert_eq!(first["fleet_revoke"]["id"].as_str().unwrap().len(), 32);
+    assert_eq!(first["fleet_revoke"]["digest"].as_str().unwrap().len(), 64);
+    assert!(!has_access(&state));
+    assert_eq!(apply().await["fleet_revoke"], first["fleet_revoke"]);
+}
+
+#[test]
+fn health_speaks_up_after_an_hour_and_only_then() {
+    let (_scratch, state) = ready("fleet-health");
+    install(state.store());
+    call(&state, RECORD_DELIVER, container(&grant(1).sign()));
+    let notes = |at: u64| {
+        set_time(&state, at);
+        let mut metrics = json!({});
+        read_health(&state, &mut metrics);
+        health_notes(&metrics)
+    };
+    let hour = OVERDUE_MS as u64;
+    assert!(notes(NOW + hour).is_empty());
+    assert_eq!(
+        notes(NOW + hour + 1),
+        [
+            "your other computers can't see which shared permissions count here, because \
+             Connected Devices hasn't passed it on for more than an hour; check that Connected \
+             Devices is running"
+        ]
+    );
+    // A person's removal is dated with the real clock.
+    state
+        .store()
+        .revoke_catalog_plugin_access(A, PACKAGE, "direct")
+        .unwrap();
+    let made_at = state.store().fleet_removals_to_sign().unwrap()[0].0 as u64;
+    assert_eq!(
+        notes(made_at + hour + 1)[0],
+        "a permission you removed may still count on your other computers, because Connected \
+         Devices hasn't passed the removal on for more than an hour; check that Connected \
+         Devices is running"
+    );
+    assert!(health_notes(&json!({})).is_empty());
+}
+
+async fn bind(
+    state: &Arc<ModuleState>,
+    principal: Principal,
+    harness: &str,
+    target: RouteTarget,
+) -> (Frame, Arc<RouteBindings>) {
+    let routes = Arc::new(RouteBindings::new());
+    let body = serde_json::to_vec(&ModuleControlRequest::RouteBind {
+        route_channel: 17,
+        epoch: 3,
+        target,
+        identity: BindIdentity::new(harness, "session"),
+        principal: Some(principal),
+        scope: None,
+        call_mode: None,
+        role_versions: None,
+        consumer_capabilities: None,
+        admission_facts: None,
+    })
+    .unwrap();
+    let frame = Frame::build(FrameType::Request, wire::control_flags(), 0, 0, 1, body).unwrap();
+    let (writer, mut replies) = mpsc::channel(1);
+    handle_control_request(frame, &writer, state, &routes)
+        .await
+        .unwrap();
+    let reply = recv_within(replies.recv(), crate::bounded::HANG_GUARD, "route bind").await;
+    (reply, routes)
+}
+
+fn surface() -> RouteTarget {
+    RouteTarget::ManagementSurface {
+        module_id: crate::DEFAULT_MODULE_ID.into(),
+    }
+}
+
+fn reserved(module_id: &str) -> Principal {
+    Principal::Reserved {
+        module_id: module_id.into(),
+    }
+}
+
+async fn ask(state: &Arc<ModuleState>, routes: &Arc<RouteBindings>, body: Value) -> Value {
+    let frame = Frame::build(
+        FrameType::Request,
+        wire::control_flags(),
+        17,
+        3,
+        9,
+        serde_json::to_vec(&body).unwrap(),
+    )
+    .unwrap();
+    let (writer, mut replies) = mpsc::channel(1);
+    handle_frame(frame, &writer, state, routes).await.unwrap();
+    let reply = recv_within(replies.recv(), crate::bounded::HANG_GUARD, "reply").await;
+    serde_json::from_slice(&reply.body).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_connected_devices_brings_records_and_it_can_do_nothing_else() {
+    let (_scratch, state) = ready("fleet-admission");
+    let (reply, routes) = bind(&state, reserved("callosum"), "callosum-fleet", surface()).await;
+    assert_eq!(reply.header.ty, FrameType::Response);
+    let held = json!({"method": RECORDS_HELD, "params": {}});
+    assert_eq!(
+        ask(&state, &routes, held.clone()).await,
+        json!({"result": {"containers_b64url": []}})
+    );
+    for body in [
+        json!({"method": "permissions.list"}),
+        json!({"method": "plugin_access.revoke", "params": {"agent_id": A, "package": PACKAGE}}),
+        json!({"method": "plexus.admin.grant", "params": {}}),
+        json!({"name": "invoke", "arguments": {"op": "call"}}),
+        json!({"name": "tool.catalog", "arguments": {}}),
+        json!([]),
+    ] {
+        let reply = ask(&state, &routes, body.clone()).await;
+        assert_eq!(
+            reply["error"]["code"], "caller_not_allowed",
+            "{body}: {reply}"
+        );
+    }
+    for principal in [
+        Principal::Direct,
+        reserved("cingulate"),
+        reserved("prefrontal"),
+    ] {
+        let (_, routes) = bind(&state, principal.clone(), "test", surface()).await;
+        let reply = ask(&state, &routes, held.clone()).await;
+        assert_eq!(
+            reply["error"]["code"], "unknown_method",
+            "{principal:?}: {reply}"
+        );
+    }
+    // Without a scope, what it carries for others stays refused.
+    let phone = format!("fed-phone:{HERE}");
+    for (harness, target) in [
+        (phone.as_str(), surface()),
+        (
+            "callosum-fleet",
+            RouteTarget::ToolProvider {
+                module_id: crate::DEFAULT_MODULE_ID.into(),
+            },
+        ),
+    ] {
+        let (reply, _) = bind(&state, reserved("callosum"), harness, target).await;
+        assert_eq!(reply.header.ty, FrameType::Error, "{harness}");
+    }
+}
+
+/// Everything Connected Devices exchanges with Plexus about a few records.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn samples_for_connected_devices_match_the_handlers() {
+    let (_scratch, state) = ready("fleet-samples");
+    install(state.store());
+    let fake = Fake::default();
+    let exchange = |method: &'static str, params: Value| {
+        let (state, fake) = (Arc::clone(&state), &fake);
+        async move {
+            let reply = call(&state, method, params.clone());
+            assert!(carrier::send_all(&state, fake).await);
+            let then: Vec<_> = fake
+                .take_calls()
+                .into_iter()
+                .map(|(method, params)| json!({"method": method, "params": params}))
+                .collect();
+            json!({"request": {"method": method, "params": params}, "reply": reply,
+                   "plexus_then_calls": then})
+        }
+    };
+    let held = |cursor: Option<&Value>, containers: usize| {
+        let params = cursor.map_or_else(|| json!({}), |cursor| json!({"cursor": cursor}));
+        let limit = PageLimit {
+            containers,
+            ..HELD_PAGE
+        };
+        let reply = super::held(&state, &params, limit).unwrap();
+        json!({"request": {"method": RECORDS_HELD, "params": params}, "reply": reply})
+    };
+    let mut recorded = vec![
+        ("keybook.json", key_book()),
+        ("records-held-empty.json", held(None, 64)),
+    ];
+    let grant = container(&grant(1).sign());
+    let revoke = container(&removal(90, &[1], NOW));
+    let stranger = container(&super::tests::grant(2).sign_with(&stranger()));
+    for (name, params) in [
+        ("record-deliver-grant.json", &grant),
+        ("record-deliver-repeat.json", &grant),
+        ("record-deliver-revoke.json", &revoke),
+        ("record-deliver-unknown-signer.json", &stranger),
+    ] {
+        recorded.push((name, exchange(RECORD_DELIVER, params.clone()).await));
+    }
+    recorded.push(("records-held-one-page.json", held(None, 64)));
+    let first = held(None, 2);
+    let second = held(Some(&first["reply"]["result"]["next_cursor"]), 2);
+    assert!(second["reply"]["result"].get("next_cursor").is_none());
+    recorded.push(("records-held-page-1.json", first));
+    recorded.push(("records-held-page-2.json", second));
+    recorded.push((
+        "records-caught-up.json",
+        exchange(RECORDS_CAUGHT_UP, caught_up_now()).await,
+    ));
+    crate::test_fixtures::check_captured_samples(
+        "fleet-guard-replies-v1",
+        "PLEXUS_REGENERATE_FLEET_GUARD_REPLIES",
+        recorded,
+    );
+}
