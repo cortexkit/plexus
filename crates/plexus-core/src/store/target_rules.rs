@@ -278,8 +278,7 @@ impl PlexusStore {
         connection: &str,
         rule: &NewTargetRule,
     ) -> Result<AddRuleOutcome, StoreError> {
-        self.inner
-            .with_conn_fenced(|tx| add_target_rule_on_conn(tx, owner, connection, rule, now_ms()))
+        self.add_target_rule_audited(owner, connection, rule, owner_rule_actor(owner))
     }
 
     /// Store the rule under the connection's owner and record the app that
@@ -291,8 +290,16 @@ impl PlexusStore {
         rule: &NewTargetRule,
         actor: AuditActor<'_>,
     ) -> Result<AddRuleOutcome, StoreError> {
+        let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|tx| {
-            add_target_rule_on_conn_as(tx, owner, connection, rule, now_ms(), actor)
+            let outcome = add_target_rule_on_conn_as(tx, owner, connection, rule, now_ms(), actor)?;
+            // Also when the rule was there already: a restored store can still
+            // hold one the person revoked, and adding it again makes it their
+            // last word.
+            if let AddRuleOutcome::Applied(id) | AddRuleOutcome::Unchanged(id) = &outcome {
+                restrictions::record_deny_rule(tx, journal.as_deref(), id, true)?;
+            }
+            Ok(outcome)
         })
     }
 
@@ -328,7 +335,7 @@ impl PlexusStore {
             .grant_journal
             .as_ref()
             .map(|path| path.with_file_name(rule_journal::NAME));
-        revoke_target_rule_on_conn(
+        let outcome = revoke_target_rule_on_conn(
             tx,
             owner,
             rule_id,
@@ -336,7 +343,12 @@ impl PlexusStore {
             journal.as_deref(),
             actor,
             reason,
-        )
+        )?;
+        if outcome == RevokeRuleOutcome::Applied {
+            let journal = self.restriction_journal();
+            restrictions::record_deny_rule(tx, journal.as_deref(), rule_id, false)?;
+        }
+        Ok(outcome)
     }
 
     /// Withdraw every standing permission that names exactly this tool, after
@@ -523,7 +535,9 @@ impl TargetRuleCheck {
     }
 }
 
-/// An approval can add its rules in the same transaction that settles the card.
+/// An approval can add its allow rules in the same transaction that settles the
+/// card. A deny rule must go through `PlexusStore::add_target_rule_audited`,
+/// which records it so that it survives the restore of an older database.
 pub(crate) fn add_target_rule_on_conn(
     tx: &Transaction<'_>,
     owner: &str,

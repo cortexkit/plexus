@@ -496,3 +496,45 @@ fn old_snapshots_cannot_revive_hand_grants_or_a_replaced_derived_id() {
     assert_eq!(apply(&restored, &narrowed).applied_version, Some(2));
     assert_eq!(ids(&restored, "agent-a"), v2);
 }
+
+/// The bot's signed permissions allow an action that an operator had blocked.
+/// The next start must not put the block back.
+#[test]
+fn a_block_the_applied_policy_lifted_does_not_return_at_the_next_start() {
+    let (dir, store) = store("policy-lifts-block");
+    hand_onboard(&store, "agent-a", "app-a", "org/one", &[]);
+    control::grant(
+        &store,
+        "direct",
+        "app-a",
+        &["create_issue".into()],
+        crate::github::AFT_PRINCIPAL,
+        "block",
+        false,
+    )
+    .unwrap();
+    let effect = |store: &PlexusStore, principal: &str| -> String {
+        store.sql_for_test(|conn| {
+            conn.query_row(
+                "SELECT effect FROM policies WHERE principal=?1 AND action_selector='create_issue'",
+                [principal],
+                |row| row.get(0),
+            )
+        })
+    };
+    assert_eq!(effect(&store, "agent-a"), "block");
+    store.set_github_policy_apply(true).unwrap();
+    let loaded = policy(
+        1,
+        vec![binding("agent-a", "app-a", &["org/one"])],
+        Some("issue_create"),
+    );
+    assert_eq!(apply(&store, &loaded).applied_version, Some(1));
+    assert_eq!(effect(&store, "agent-a"), "allow");
+    // Set by the operator for the connection, which the bot's policy leaves.
+    let direct = effect(&store, "direct");
+    drop(store);
+    let store = open(&dir.join("store.db"));
+    assert_eq!(effect(&store, "agent-a"), "allow");
+    assert_eq!(effect(&store, "direct"), direct);
+}

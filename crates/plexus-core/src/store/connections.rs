@@ -919,6 +919,10 @@ impl PlexusStore {
         if apply {
             self.note_github_key_removal(conn, principal, connection_id, now)?;
             self.delete_federated_connection_on_conn(conn, principal, connection_id, now)?;
+            restrictions::record(
+                self.restriction_journal().as_deref(),
+                &restrictions::policies_set_before_connection(conn, principal, connection_id)?,
+            )?;
             event_outbox::count_dropped(
                 conn,
                 "principal = ?1 AND connection_id = ?2",

@@ -136,12 +136,17 @@ impl PlexusStore {
         effect: RuleEffect,
         actor: AuditActor<'_>,
     ) -> Result<Result<Vec<EmailRule>, SaveEmailRulesError>, StoreError> {
+        let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|tx| {
             let scopes = match reviewed_actions(tx, owner, reviews, sign_ins)? {
                 Ok(scopes) => scopes,
                 Err(error) => return Ok(Err(error)),
             };
-            add_reviewed_rules(tx, owner, scopes, agent, recipients, effect, actor).map(Ok)
+            let rules = add_reviewed_rules(tx, owner, scopes, agent, recipients, effect, actor)?;
+            for rule in &rules {
+                restrictions::record_email_block(tx, journal.as_deref(), &rule.rule_id, true)?;
+            }
+            Ok(Ok(rules))
         })
     }
 
@@ -213,8 +218,12 @@ impl PlexusStore {
                 now,
             },
         )?;
-        // After a restore, only replay revocations that remove permission to
-        // send. Replaying a block removal could give an agent access again.
+        // This journal only takes permissions away again after a restore, so a
+        // revoked block goes to the one that keeps restrictions.
+        if applied {
+            let journal = self.restriction_journal();
+            restrictions::record_email_block(tx, journal.as_deref(), id, false)?;
+        }
         if let Some(path) = self
             .grant_journal
             .as_ref()

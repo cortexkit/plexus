@@ -658,6 +658,7 @@ mod server_tools;
 mod tool_changes;
 pub(super) use server_tools::hold_tools_for_url_change;
 pub(super) use server_tools::server_url;
+pub(super) use server_tools::write_tool_choice;
 pub(crate) use server_tools::{ServerObservation, CHANGED_TOOL_HOLD};
 pub use server_tools::{
     ServerToolAnswerShape, ServerToolRow, ServerToolsListing, ToolChoice, ToolChoiceLabel,

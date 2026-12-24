@@ -103,5 +103,7 @@ Rules live in `store.db`. Revoking an allow rule first appends a record to
 `rule-revocations.jsonl` beside the database. Plexus replays the journal at
 startup so restoring an older database with the journal cannot revive a revoked
 allow. Nightly backup captures the journal after the database, and offline
-store import carries and applies both source and destination revocations. Rule
-additions and deny-rule changes are not journaled.
+store import carries and applies both source and destination revocations. Added
+allow rules are not journaled. Deny rules are: adding and revoking one goes to
+`restrictions.jsonl` beside the database, so a restore of an older database
+can't drop a rule that is still in force.

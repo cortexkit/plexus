@@ -4,7 +4,8 @@ use crate::github::agent_policy::{
     ActivePolicy, AgentChange, ApplyPlan, CheckedGitHub, PolicyConflict,
 };
 use crate::grant_journal::{self, Revocation};
-use crate::storage::{ceiling_store, now_ms, parse_json_column, PolicyInput};
+use crate::restriction_journal::Entry;
+use crate::storage::{ceiling_store, now_ms, parse_json_column, restrictions, PolicyInput};
 use cortexkit_store::StoreError;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::BTreeSet;
@@ -109,8 +110,9 @@ impl PlexusStore {
                 grant_journal::apply_as(conn, entry, "direct")?;
             }
             let mut bindings_changed = false;
+            let mut lifted = Vec::new();
             for row in plan.agents.iter().filter(|row| row.target.is_some()) {
-                apply_agent(conn, row, &before, now)?;
+                apply_agent(conn, row, &before, now, &mut lifted)?;
                 if !grants_mode {
                     record_applied(conn, row, checked.0, now)?;
                 }
@@ -118,6 +120,7 @@ impl PlexusStore {
             }
             let mut remaining = plan_for_mode(conn, Some(checked), &read_view(conn)?, now)?;
             self.refuse_revoked_ids(conn, &mut remaining)?;
+            restrictions::record(self.restriction_journal().as_deref(), &lifted)?;
             Ok((remaining, bindings_changed))
         })?;
         if bindings_changed {
@@ -275,6 +278,7 @@ fn apply_agent(
     row: &AgentChange,
     before: &StoreView,
     now: i64,
+    lifted: &mut Vec<Entry>,
 ) -> rusqlite::Result<()> {
     let target = row.target.as_ref().expect("only apply eligible agents");
     let handle = row.handle.as_ref().expect("eligible agent has a handle");
@@ -350,6 +354,17 @@ fn apply_agent(
         {
             conn.execute("UPDATE policies SET effect='allow',expires_at=NULL,generation=generation+1,updated_at_ms=?3
                          WHERE principal=?1 AND policy_id=?2", params![row.agent, policy.id, now])?;
+            // The person allowed the action through the bot's permissions. The
+            // next start would otherwise put the earlier restriction back.
+            if policy.effect != "allow" {
+                lifted.push(restrictions::policy_entry(
+                    conn,
+                    &row.agent,
+                    &target.connection,
+                    action,
+                    None,
+                )?);
+            }
         } else {
             crate::storage::insert_policy_on_conn(
                 conn,
