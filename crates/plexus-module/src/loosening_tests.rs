@@ -272,7 +272,8 @@ async fn approving_a_held_call_always_asks_and_names_it() {
         approved.checks,
         [(
             "requests.approve".to_owned(),
-            "Let a program on this computer send email with Mailer".to_owned()
+            "Let a program on this computer send email with Mailer. It sends: team: core"
+                .to_owned()
         )]
     );
     assert_eq!(
@@ -294,7 +295,10 @@ async fn approving_a_held_call_always_asks_and_names_it() {
              scope_ref='worker', scope_epoch=1 WHERE status='pending'",
     );
     let refused = f.direct(approve(&id), DECLINED).await;
-    assert_eq!(refused.checks[0].1, "Let agent-plex send email with Mailer");
+    assert_eq!(
+        refused.checks[0].1,
+        "Let agent-plex send email with Mailer. It sends: team: core"
+    );
 
     let declared = manifest::build("plexus").confirm_operations.unwrap();
     assert!(!declared.iter().any(|op| [
@@ -303,6 +307,29 @@ async fn approving_a_held_call_always_asks_and_names_it() {
         "events.set_project"
     ]
     .contains(&op.as_str())));
+}
+
+#[test]
+fn the_sentence_for_a_held_call_shows_what_fits_and_says_when_it_is_cut() {
+    use crate::loosening::approve_summary;
+    assert_eq!(
+        approve_summary("Ada", "use “Notion” for Create page", ""),
+        "Let Ada use “Notion” for Create page"
+    );
+    let head = "Let Ada use “Notion” for Create page. It sends: ";
+    let fits = "é".repeat(200 - head.chars().count());
+    let whole = approve_summary("Ada", "use “Notion” for Create page", &fits);
+    assert_eq!(whole, format!("{head}{fits}"));
+    let cut = approve_summary("Ada", "use “Notion” for Create page", &format!("{fits}é"));
+    assert!(cut.starts_with(&format!("{head}é")) && cut.ends_with("é (shortened)"));
+    let widest = approve_summary(&"c".repeat(60), &"p".repeat(300), &"a ".repeat(500));
+    assert!(widest.contains(". It sends: a a a") && widest.ends_with("a (shortened)"));
+    for sentence in [whole, cut, widest] {
+        assert!(
+            operator_confirmation::valid_summary(&sentence),
+            "{sentence}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -7,6 +7,7 @@
 
 use super::*;
 use plexus_core::storage::{LiftedRestriction, LooseningWrite};
+use plexus_core::text::prefix_within_chars;
 use plexus_core::PolicyRecord;
 
 /// The operation names the daemon's checks carry for the facade calls. None is
@@ -95,6 +96,40 @@ fn call_phrase(store: &PlexusStore, owner: &str, connection_id: &str, action: &s
         .ok()
         .flatten()
         .unwrap_or_else(|| format!("use {connection_id} for {action}"))
+}
+
+/// What approving a held call does: who may do what, and as much of what the
+/// call sends as the daemon's length limit leaves room for.
+pub(super) fn approve_summary(caller: &str, phrase: &str, arguments: &str) -> String {
+    const SHORTENED: &str = " (shortened)";
+    let phrase = operator_confirmation::label(phrase, 90, "run this action");
+    if arguments.is_empty() {
+        return format!("Let {caller} {phrase}");
+    }
+    let head = format!("Let {caller} {phrase}. It sends: ");
+    let room = operator_confirmation::MAX_SUMMARY_CHARS - head.chars().count();
+    if !prefix_within_chars(arguments, room).1 {
+        return head + arguments;
+    }
+    let (kept, _) = prefix_within_chars(arguments, room - SHORTENED.len());
+    format!("{head}{}{SHORTENED}", kept.trim_end())
+}
+
+/// What a held call sends, on one line, as its approval card shows it.
+fn arguments_line(store: &PlexusStore, request: &plexus_core::ActionRequestRecord) -> String {
+    let targets = store
+        .connection(&request.principal, &request.connection_id)
+        .ok()
+        .flatten()
+        .and_then(|connection| {
+            store
+                .target_declarations(&connection.app_key, &request.action)
+                .ok()
+                .flatten()
+        })
+        .unwrap_or_default();
+    plexus_core::consent_card::preview::one_line(&request.args_snapshot, &targets)
+        .unwrap_or_else(|_| "arguments that can't be shown".into())
 }
 
 /// How the settings page says what a stored restriction does.
@@ -268,15 +303,15 @@ async fn approve(
         None => request.requester.trim_start_matches("reserved:").to_owned(),
     };
     let caller = operator_confirmation::label(&caller, 60, "this caller");
-    let phrase = blocking_section(|| {
-        call_phrase(
+    let summary = blocking_section(|| {
+        let phrase = call_phrase(
             state.store(),
             &request.principal,
             &request.connection_id,
             &request.action,
-        )
+        );
+        approve_summary(&caller, &phrase, &arguments_line(state.store(), &request))
     });
-    let summary = fit(&format!("Let {caller} "), &phrase, "");
     if let Some(refusal) = route.check_device(state, APPROVE, &summary).await? {
         return Ok(refusal);
     }
