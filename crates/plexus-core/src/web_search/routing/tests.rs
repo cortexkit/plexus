@@ -117,6 +117,15 @@ fn table_routes_follow_the_provider_table() {
             RouteRef::new("deepseek", "search"),
             RouteRef::new("kimi-for-coding", "search"),
             RouteRef::new("ollama-cloud", "web-search"),
+            RouteRef::new("kagi", "search"),
+            RouteRef::new("perplexity", "search"),
+            RouteRef::new("parallel", "search"),
+            RouteRef::new("tinyfish", "search"),
+            RouteRef::new("firecrawl", "search"),
+            RouteRef::new("jina", "search"),
+            RouteRef::new("synthetic", "search"),
+            RouteRef::new("zai-coding-plan", "search"),
+            RouteRef::new("searxng", "search"),
         ]
     );
 }

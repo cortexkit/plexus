@@ -13,6 +13,7 @@ mod firecrawl;
 mod jina;
 mod kagi;
 mod kimi;
+mod no_provider;
 mod ollama;
 mod outcomes;
 mod parallel;

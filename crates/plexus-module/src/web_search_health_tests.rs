@@ -134,7 +134,6 @@ fn add_owned_connection(
 async fn health_lists_every_routed_provider_with_its_route_presence_and_connections() {
     let fixture = Fixture::new("health-rows");
     add_owned_connection(&fixture, "other", "conn-exa-other", "exa_rest", json!({}));
-    // Connected, but with no routing catalog row, so never searched.
     add_owned_connection(&fixture, "direct", "conn-jina", "jina_rest", json!({}));
     // A stored order changes nothing and is not reported.
     order(&fixture, &["tavily", "exa"]);
@@ -143,9 +142,26 @@ async fn health_lists_every_routed_provider_with_its_route_presence_and_connecti
     assert!(health.get("order").is_none(), "{health}");
     assert_eq!(
         column(&health, "provider"),
-        ["exa", "exa", "tavily", "brave", "deepseek", "kimi", "ollama", "jina"]
-            .map(|name| json!(name)),
-        "every routed provider in table order, then connected unrouted ones: {health}"
+        [
+            "exa",
+            "exa",
+            "tavily",
+            "brave",
+            "deepseek",
+            "kimi",
+            "ollama",
+            "kagi",
+            "perplexity",
+            "parallel",
+            "tinyfish",
+            "firecrawl",
+            "jina",
+            "synthetic",
+            "zai",
+            "searxng"
+        ]
+        .map(|name| json!(name)),
+        "every routed provider in table order: {health}"
     );
     assert_eq!(
         column(&health, "connection_id"),
@@ -157,7 +173,15 @@ async fn health_lists_every_routed_provider_with_its_route_presence_and_connecti
             Value::Null,
             Value::Null,
             Value::Null,
-            json!("conn-jina")
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            Value::Null,
+            json!("conn-jina"),
+            Value::Null,
+            Value::Null,
+            Value::Null,
         ],
         "a provider with several connections gets one row per connection, across principals: {health}"
     );
@@ -177,10 +201,15 @@ async fn health_lists_every_routed_provider_with_its_route_presence_and_connecti
         provider_column(&health, "kimi", "route"),
         [json!({"provider": "kimi-for-coding", "model": "search"})]
     );
-    assert_eq!(provider_column(&health, "jina", "route"), [Value::Null]);
+    let connected: Vec<_> = column(&health, "provider")
+        .into_iter()
+        .zip(column(&health, "connection_present"))
+        .filter(|(_, present)| *present == json!(true))
+        .map(|(provider, _)| provider)
+        .collect();
     assert_eq!(
-        column(&health, "connection_present"),
-        [true, true, false, false, false, false, false, true].map(|present| json!(present)),
+        connected,
+        ["exa", "exa", "jina"].map(|name| json!(name)),
         "connection_present says whether the provider has a live connection"
     );
     assert!(
@@ -308,9 +337,18 @@ async fn health_reports_the_routing_look_and_the_declared_routes() {
         {"provider": "brave", "model": "web-search"},
         {"provider": "deepseek", "model": "search"},
         {"provider": "exa", "model": "search"},
+        {"provider": "firecrawl", "model": "search"},
+        {"provider": "jina", "model": "search"},
+        {"provider": "kagi", "model": "search"},
         {"provider": "kimi-for-coding", "model": "search"},
         {"provider": "ollama-cloud", "model": "web-search"},
+        {"provider": "parallel", "model": "search"},
+        {"provider": "perplexity", "model": "search"},
+        {"provider": "searxng", "model": "search"},
+        {"provider": "synthetic", "model": "search"},
         {"provider": "tavily", "model": "search"},
+        {"provider": "tinyfish", "model": "search"},
+        {"provider": "zai-coding-plan", "model": "search"},
     ]);
 
     // A module that could not open its daemon route has nothing to look over.

@@ -16,6 +16,7 @@ pub struct StubTool {
     pub name: String,
     pub input_schema: Value,
     pub(crate) inferred_schema: bool,
+    reply: Option<String>,
 }
 
 impl StubTool {
@@ -24,7 +25,14 @@ impl StubTool {
             name: name.into(),
             input_schema,
             inferred_schema: false,
+            reply: None,
         }
+    }
+
+    /// Answer calls with this text instead of the stub's own.
+    pub fn replying(mut self, text: impl Into<String>) -> Self {
+        self.reply = Some(text.into());
+        self
     }
 
     pub fn simple(name: impl Into<String>) -> Self {
@@ -147,13 +155,17 @@ fn response_for_request(request: &str, tools: &[StubTool]) -> String {
                 .pointer("/params/name")
                 .and_then(Value::as_str)
                 .unwrap_or("unknown");
-            if !tools.iter().any(|tool| tool.name == action) {
+            let Some(tool) = tools.iter().find(|tool| tool.name == action) else {
                 return http_json(200, &json!({"jsonrpc":"2.0", "id":id,"error":{"code":-32602,"message":"unknown tool"}}).to_string());
-            }
+            };
+            let text = tool
+                .reply
+                .clone()
+                .unwrap_or_else(|| format!("stub-ok:{action}"));
             rpc_result(
                 id,
                 json!({
-                    "content": [{"type": "text", "text": format!("stub-ok:{action}")}],
+                    "content": [{"type": "text", "text": text}],
                     "isError": false
                 }),
             )

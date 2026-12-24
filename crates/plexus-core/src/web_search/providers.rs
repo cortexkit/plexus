@@ -12,6 +12,8 @@ pub enum VaultCredential {
 pub struct ProviderName {
     /// The order name, which must equal `WebSearchBackend::name()`.
     pub name: &'static str,
+    /// The name a person knows the service by.
+    pub title: &'static str,
     pub app_key: &'static str,
     pub manifest: &'static str,
     pub action: &'static str,
@@ -24,9 +26,10 @@ pub struct ProviderName {
 }
 
 macro_rules! rest_provider {
-    ($name:literal) => {
+    ($name:literal, $title:literal) => {
         ProviderName {
             name: $name,
+            title: $title,
             app_key: concat!($name, "_rest"),
             manifest: concat!("catalog/", $name, "_rest.jsonc"),
             action: "search",
@@ -44,34 +47,35 @@ macro_rules! rest_provider {
 pub const PROVIDER_NAMES: &[ProviderName] = &[
     ProviderName {
         connection_id: "conn-exa-rest",
-        ..rest_provider!("exa")
+        ..rest_provider!("exa", "Exa")
     },
-    rest_provider!("tavily"),
-    rest_provider!("brave"),
-    rest_provider!("deepseek"),
-    rest_provider!("firecrawl"),
-    rest_provider!("jina"),
-    rest_provider!("kagi"),
+    rest_provider!("tavily", "Tavily"),
+    rest_provider!("brave", "Brave"),
+    rest_provider!("deepseek", "DeepSeek"),
+    rest_provider!("firecrawl", "Firecrawl"),
+    rest_provider!("jina", "Jina"),
+    rest_provider!("kagi", "Kagi"),
     ProviderName {
         // Search uses the Kimi Code Console key, not a Moonshot platform key.
         credential: VaultCredential::Required("apikey:kimi-for-coding"),
-        ..rest_provider!("kimi")
+        ..rest_provider!("kimi", "Kimi")
     },
     ProviderName {
         credential: VaultCredential::Required("apikey:ollama-cloud"),
-        ..rest_provider!("ollama")
+        ..rest_provider!("ollama", "Ollama")
     },
-    rest_provider!("parallel"),
-    rest_provider!("perplexity"),
-    rest_provider!("synthetic"),
-    rest_provider!("tinyfish"),
+    rest_provider!("parallel", "Parallel"),
+    rest_provider!("perplexity", "Perplexity"),
+    rest_provider!("synthetic", "Synthetic"),
+    rest_provider!("tinyfish", "TinyFish"),
     ProviderName {
         name: "searxng",
         credential: VaultCredential::Optional("apikey:searxng"),
-        ..rest_provider!("searxng")
+        ..rest_provider!("searxng", "SearXNG")
     },
     ProviderName {
         name: "zai",
+        title: "Z.AI",
         app_key: "zai",
         manifest: "catalog/zai.jsonc",
         // Runtime MCP action; the vendor overview calls it webSearchPrime.
@@ -98,7 +102,36 @@ pub const SEARCH_ROUTES: &[(&str, &str, &str)] = &[
     ("deepseek", "deepseek", "search"),
     ("kimi", "kimi-for-coding", "search"),
     ("ollama", "ollama-cloud", "web-search"),
+    ("kagi", "kagi", "search"),
+    ("perplexity", "perplexity", "search"),
+    ("parallel", "parallel", "search"),
+    ("tinyfish", "tinyfish", "search"),
+    ("firecrawl", "firecrawl", "search"),
+    ("jina", "jina", "search"),
+    ("synthetic", "synthetic", "search"),
+    ("zai", "zai-coding-plan", "search"),
+    ("searxng", "searxng", "search"),
 ];
+
+/// The names of the providers that web search uses once their API key is
+/// stored, as a person reads them: "Exa, Tavily or Brave". SearXNG isn't one
+/// of them, because it needs the address of the person's own server.
+pub fn searchable_titles() -> String {
+    let titles: Vec<_> = SEARCH_ROUTES
+        .iter()
+        .filter(|(name, _, _)| {
+            VAULT_SEARCH_PROVIDERS
+                .iter()
+                .any(|(_, provider)| provider == name)
+        })
+        .filter_map(|(name, _, _)| provider_named(name))
+        .map(|provider| provider.title)
+        .collect();
+    match titles.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => titles.concat(),
+    }
+}
 
 /// The routing route `(provider, model)` for one plexus provider name.
 pub fn search_route(name: &str) -> Option<(&'static str, &'static str)> {
@@ -177,13 +210,21 @@ mod tests {
                 ("deepseek", "deepseek", "search"),
                 ("kimi", "kimi-for-coding", "search"),
                 ("ollama", "ollama-cloud", "web-search"),
+                ("kagi", "kagi", "search"),
+                ("perplexity", "perplexity", "search"),
+                ("parallel", "parallel", "search"),
+                ("tinyfish", "tinyfish", "search"),
+                ("firecrawl", "firecrawl", "search"),
+                ("jina", "jina", "search"),
+                ("synthetic", "synthetic", "search"),
+                ("zai", "zai-coding-plan", "search"),
+                ("searxng", "searxng", "search"),
             ]
         );
         for (name, provider, model) in SEARCH_ROUTES {
             assert_eq!(search_route(name), Some((*provider, *model)));
             assert_eq!(provider_for_route(provider, model).unwrap().name, *name);
         }
-        assert_eq!(search_route("searxng"), None);
         assert!(provider_for_route("kimi", "search").is_none());
         assert!(provider_for_route("exa", "web-search").is_none());
     }
@@ -256,6 +297,7 @@ mod tests {
             provider_named("zai"),
             Some(&ProviderName {
                 name: "zai",
+                title: "Z.AI",
                 app_key: "zai",
                 manifest: "catalog/zai.jsonc",
                 action: "web_search_prime",

@@ -939,10 +939,20 @@ fn no_route_just_after_adding_a_route_is_routing_unavailable() {
     let now = Arc::new(AtomicI64::new(NOW));
     let service = routed_service(&router, &now);
     // Before any route was added, no_route means no provider could serve.
-    assert_eq!(
-        search(&service, &engine, "direct"),
-        Err(unavailable(&[("tavily", SkipReason::NotGranted)]))
-    );
+    let no_route = Err(WebSearchRefusal::NoRoute {
+        connected: vec!["Exa"],
+        providers: vec![
+            ProviderSkip {
+                provider: "tavily".into(),
+                reason: SkipReason::NotGranted,
+            },
+            ProviderSkip {
+                provider: "exa".into(),
+                reason: SkipReason::Unavailable,
+            },
+        ],
+    });
+    assert_eq!(search(&service, &engine, "direct"), no_route);
     service.note_routes_added();
     now.store(NOW + routing::DECLARATION_GRACE_MS - 1, Ordering::SeqCst);
     assert_eq!(
@@ -950,10 +960,7 @@ fn no_route_just_after_adding_a_route_is_routing_unavailable() {
         Err(WebSearchRefusal::RoutingUnavailable)
     );
     now.store(NOW + routing::DECLARATION_GRACE_MS, Ordering::SeqCst);
-    assert_eq!(
-        search(&service, &engine, "direct"),
-        Err(unavailable(&[("tavily", SkipReason::NotGranted)]))
-    );
+    assert_eq!(search(&service, &engine, "direct"), no_route);
     assert!(transport.requests().is_empty());
 }
 
@@ -987,4 +994,170 @@ fn an_answer_naming_a_route_plexus_did_not_offer_is_refused() {
         Err(WebSearchRefusal::RoutingUnavailable)
     );
     assert!(transport.requests().is_empty());
+}
+
+/// A computer whose model catalog is older than this program has no row for a
+/// provider that is connected here. Nobody was asked, so the reply must not say
+/// that a request failed.
+#[test]
+fn a_connected_provider_that_routing_does_not_know_is_named() {
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-no-row");
+    let router = router(&["exa"]);
+    router.set_mode(FakeMode::RefuseSelect("no_route".into()));
+    let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)));
+    let refusal = search(&service, &engine, "direct").unwrap_err();
+    assert_eq!(refusal.code(), "web_search_unavailable");
+    let error = refusal.to_wire()["error"].clone();
+    let text = error["message"].as_str().unwrap();
+    assert!(
+        text.starts_with(
+            "AI Model Routing can't choose the connected provider for web search yet (Exa). The \
+             person can update CortexKit with `ck upgrade`, or add another provider in Alfonso"
+        ),
+        "{text}"
+    );
+    assert!(error["detail"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"provider":"exa","reason":"unavailable"})));
+    assert!(transport.requests().is_empty());
+}
+
+/// The person's own server costs nothing per search, so it is always offered as
+/// free: next to a credit the Tracker reports, and when the Tracker is silent.
+#[test]
+fn an_own_search_server_is_always_offered_as_free() {
+    for (name, credits) in [
+        ("credits", Some("2")),
+        ("no credits", Some("0")),
+        ("silent", None),
+    ] {
+        let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-own");
+        add_connection(&engine, "private-search", "searxng", Some("direct"));
+        transport.set_response(MockResponse::Success(json!({"results":[]})));
+        let router = router(&["searxng"]);
+        let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
+            .with_chain_backend(Arc::new(SearxngRestBackend))
+            .with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(
+                false,
+                Arc::new(move |_| {
+                    let left = credits?;
+                    Some(
+                        serde_json::to_vec(&json!({"result": {
+                            "month":"2026-01", "time_zone":"UTC", "keys":[
+                                {"credential":"test:exa", "status":"active", "left":left}
+                            ]
+                        }}))
+                        .unwrap(),
+                    )
+                }),
+            ));
+        service.replace_vault_charge_metadata([("test:exa".into(), monthly_credit_metadata())]);
+        assert_eq!(
+            search(&service, &engine, "direct").unwrap().backend,
+            "searxng"
+        );
+        let select = &router.params("route.select")[0];
+        assert_eq!(
+            select["eligible_routes"],
+            json!([route("exa"), route("searxng")])
+        );
+        let free = if credits == Some("2") {
+            json!([route("exa"), route("searxng")])
+        } else {
+            json!([route("searxng")])
+        };
+        assert_eq!(select["allowance_left"], free, "{name}");
+    }
+}
+
+/// Follow a provider from routing's choice to the Tracker: the spending check,
+/// the usage report under the catalog's ids, and the monthly count.
+#[test]
+fn a_routed_search_is_checked_reported_and_counted_with_and_without_a_price() {
+    let hits = json!([{"url":"https://example.org", "title":"Report", "description":"Weather"}]);
+    for (name, price, estimate, reply) in [
+        (
+            "kagi",
+            Some(0.012),
+            Some(12_000_000),
+            json!({"data":{"search":hits}}),
+        ),
+        ("jina", None, None, json!({"data":hits})),
+    ] {
+        let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-followed");
+        add_connection(&engine, name, name, Some("direct"));
+        engine.store().set_web_search_allowance(name, 1).unwrap();
+        transport.set_response(MockResponse::Success(reply));
+        let router = router(&[name]);
+        struct Priced(Arc<FakeRouter>, Option<f64>);
+        impl RoutingPeer for Priced {
+            fn call(
+                &self,
+                method: &str,
+                params: Value,
+                scope: Option<&CallScope>,
+                timeout: Duration,
+            ) -> Result<Value, routing::RoutingCallError> {
+                let mut reply = self.0.call(method, params, scope, timeout)?;
+                if let ("route.select", Some(rate)) = (method, self.1) {
+                    reply["result"]["price"] =
+                        json!({"basis":"metered","rates":{"request.per_request":{"rate":rate}}});
+                }
+                Ok(reply)
+            }
+        }
+        let verdicts = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = verdicts.clone();
+        let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
+            .with_chain_backend(
+                super::super::super::registered_backend(providers::provider_named(name).unwrap())
+                    .unwrap(),
+            )
+            .with_router(Arc::new(Priced(router.clone(), price)))
+            .with_budget_peer(budget::CatalogBudgetPeer::stand_in_with_unpriced_for_test(
+                false,
+                true,
+                Arc::new(move |bytes| {
+                    captured
+                        .lock()
+                        .unwrap()
+                        .push(serde_json::from_slice(bytes).unwrap());
+                    Some(br#"{"result":{"decision":"allow"}}"#.to_vec())
+                }),
+            ));
+        assert_eq!(search(&service, &engine, "direct").unwrap().backend, name);
+
+        // Take them out: the next search records its own verdict.
+        let verdicts = std::mem::take(&mut *verdicts.lock().unwrap());
+        assert_eq!(verdicts.len(), 1, "{name}: an unknown price is checked too");
+        assert_eq!(verdicts[0]["method"], "budget.verdict");
+        assert_eq!(
+            verdicts[0]["params"].get("est_cost_nanos"),
+            estimate.map(|nanos| json!(nanos)).as_ref(),
+            "{name}"
+        );
+        let reports = engine.store().pending_usage(10).unwrap();
+        assert_eq!(reports.len(), 1, "{name}");
+        let report: Value = serde_json::from_str(&reports[0].params_json).unwrap();
+        assert_eq!(report["provider"], name);
+        assert_eq!(report["model"], "search");
+        assert_eq!(report["measurements"][0]["quantity_units"], 1);
+
+        // The one search of this month is used up, so the provider isn't offered.
+        let args = json!({"query":"second report"});
+        let _ = service.search(&engine, "direct", args.as_object().unwrap());
+        assert_eq!(
+            router.params("route.select")[1]["eligible_routes"],
+            json!([route("exa")]),
+            "{name}"
+        );
+        assert_eq!(
+            engine
+                .store()
+                .web_search_allowance_used(name, "direct", NOW)
+                .unwrap(),
+            1
+        );
+    }
 }

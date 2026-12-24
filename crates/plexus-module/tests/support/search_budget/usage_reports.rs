@@ -4,6 +4,7 @@
 //! `PLEXUS_REGENERATE_SEARCH_USAGE_REPORTS=1 cargo test --locked -p plexus-module --test conformance search_budget::usage_reports::`
 
 use super::*;
+use plexus_conformance::stub_server::{StubMcpServer, StubTool};
 use plexus_core::manifest::{ActionBaseline, HttpMethod, IngestedManifest};
 use plexus_core::web_search::providers::{
     provider_named, ProviderName, VaultCredential, SEARCH_ROUTES,
@@ -21,7 +22,22 @@ struct SearchCase {
     credential_id: &'static str,
     filename: String,
     connection_id: String,
-    _vendor: StubRestServer,
+    _vendor: Vendor,
+}
+
+#[allow(dead_code)] // Held so that the server stays up.
+enum Vendor {
+    Rest(StubRestServer),
+    Mcp(StubMcpServer),
+}
+
+/// The routes whose searches are reported. A search on the person's own
+/// server costs nothing and reports nothing.
+fn reported_routes() -> Vec<&'static (&'static str, &'static str, &'static str)> {
+    SEARCH_ROUTES
+        .iter()
+        .filter(|(name, _, _)| *name != "searxng")
+        .collect()
 }
 
 fn manifest(provider: &ProviderName) -> (String, String, IngestedManifest) {
@@ -49,6 +65,9 @@ fn search_reply(provider: &str) -> Value {
     match provider {
         "brave" => json!({"web":{"results":[item]}}),
         "kimi" => json!({"search_results":[item]}),
+        "kagi" => json!({"data":{"search":[item]}}),
+        "firecrawl" => json!({"success":true,"data":{"web":[item]}}),
+        "jina" => json!({"data":[item]}),
         _ => json!({"results":[item]}),
     }
 }
@@ -74,28 +93,51 @@ fn stub_route(action: &ActionBaseline, body: Value) -> StubRestRoute {
     StubRestRoute::new(method, path, 200, body)
 }
 
-fn prepare_cases(catalog: &Path) -> Vec<SearchCase> {
-    SEARCH_ROUTES
+fn rest_routes(
+    name: &str,
+    provider: &ProviderName,
+    manifest: &IngestedManifest,
+) -> Vec<StubRestRoute> {
+    manifest
+        .manifest
+        .actions_baseline
         .iter()
+        .filter(|action| action.name == provider.action || name == "exa")
+        .map(|action| {
+            let body = if action.name == provider.action {
+                search_reply(name)
+            } else {
+                json!({"results":[]})
+            };
+            stub_route(action, body)
+        })
+        .collect()
+}
+
+fn prepare_cases(catalog: &Path) -> Vec<SearchCase> {
+    reported_routes()
+        .into_iter()
         .map(|(name, route_provider, route_model)| {
             let provider = provider_named(name).unwrap();
             let (filename, source, manifest) = manifest(provider);
-            let routes = manifest
-                .manifest
-                .actions_baseline
-                .iter()
-                .filter(|action| action.name == provider.action || *name == "exa")
-                .map(|action| {
-                    let body = if action.name == provider.action {
-                        search_reply(name)
-                    } else {
-                        json!({"results":[]})
-                    };
-                    stub_route(action, body)
-                })
-                .collect();
-            let vendor = StubRestServer::start(routes, None).unwrap();
-            let endpoint = vendor.endpoint().to_owned();
+            let vendor = if *name == "zai" {
+                let schema = json!({
+                    "type":"object",
+                    "properties":{"search_query":{"type":"string"}},
+                    "required":["search_query"]
+                });
+                let tool =
+                    StubTool::new(provider.action, schema).replying(search_reply(name).to_string());
+                Vendor::Mcp(StubMcpServer::start(vec![tool]).unwrap())
+            } else {
+                Vendor::Rest(
+                    StubRestServer::start(rest_routes(name, provider, &manifest), None).unwrap(),
+                )
+            };
+            let endpoint = match &vendor {
+                Vendor::Rest(server) => server.endpoint().to_owned(),
+                Vendor::Mcp(server) => server.endpoint().to_owned(),
+            };
             fs::write(
                 catalog.join(filename),
                 source.replace(&manifest.manifest.transport.url, &endpoint),
@@ -299,10 +341,10 @@ fn pin_samples(samples: Vec<(String, Vec<u8>)>) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn usage_report_samples_cover_every_selectable_search_route() {
+async fn usage_report_samples_cover_every_reported_search_route() {
     let catalog = Scratch::directory("search-usage-report-catalog");
     let mut cases = prepare_cases(catalog.path());
-    assert_eq!(cases.len(), SEARCH_ROUTES.len());
+    assert_eq!(cases.len(), SEARCH_ROUTES.len() - 1);
     let (daemon, connection) = start_live_daemon_with_fixtures(
         catalog.path().to_path_buf(),
         NonceHandoff::Legacy,
@@ -413,7 +455,7 @@ async fn usage_report_samples_cover_every_selectable_search_route() {
         let bytes = normalized_usage(&tracker, filename, "exa", model, exa.credential_id, false);
         samples.push((filename.to_owned(), bytes));
     }
-    assert_eq!(samples.len(), SEARCH_ROUTES.len() + 2);
+    assert_eq!(samples.len(), cases.len() + 2);
     assert_eq!(tracker.calls("spend.event.ingest").len(), samples.len());
     pin_samples(samples);
 }

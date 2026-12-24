@@ -3631,6 +3631,18 @@
           },
           {
             "model": "search",
+            "provider": "firecrawl"
+          },
+          {
+            "model": "search",
+            "provider": "jina"
+          },
+          {
+            "model": "search",
+            "provider": "kagi"
+          },
+          {
+            "model": "search",
             "provider": "kimi-for-coding"
           },
           {
@@ -3639,7 +3651,31 @@
           },
           {
             "model": "search",
+            "provider": "parallel"
+          },
+          {
+            "model": "search",
+            "provider": "perplexity"
+          },
+          {
+            "model": "search",
+            "provider": "searxng"
+          },
+          {
+            "model": "search",
+            "provider": "synthetic"
+          },
+          {
+            "model": "search",
             "provider": "tavily"
+          },
+          {
+            "model": "search",
+            "provider": "tinyfish"
+          },
+          {
+            "model": "search",
+            "provider": "zai-coding-plan"
           }
         ]
       }
