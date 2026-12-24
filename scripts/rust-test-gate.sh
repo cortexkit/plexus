@@ -691,6 +691,11 @@ run_phase "cargo fmt (workspace members) -- --check" \
 
 run_phase "embedded probe guest notices" python3 scripts/check-guest-notices.py
 
+# Test scripts/train*.sh, scripts/watch-ci.sh and staging verification against
+# stubbed external tools. The runner fails if a test fails or it finds no tests.
+# They need no compiler, so the fast preflight runs them before a build waits.
+run_phase "operator script regression tests" python3 -B scripts/tests/run.py
+
 # Every log call must be one the doctor manifest lists. The fast preflight
 # compiles nothing, so there it runs only when the generator is already built.
 if [ "$mode" = --fast ]; then
@@ -699,10 +704,6 @@ if [ "$mode" = --fast ]; then
   exit 0
 fi
 run_phase "log sentences match the doctor manifest" bash scripts/log-manifest.sh
-
-# Test scripts/train*.sh, scripts/watch-ci.sh and staging verification against
-# stubbed external tools. The runner fails if a test fails or it finds no tests.
-run_phase "operator script regression tests" python3 -B scripts/tests/run.py
 
 # Clippy with warnings as errors, across all targets.
 # `--locked` makes a stale or absent Cargo.lock a FAILURE rather than a silent
