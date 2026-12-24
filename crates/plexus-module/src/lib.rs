@@ -106,6 +106,9 @@ mod lost_card_tests;
 pub mod manifest;
 pub mod operator_confirmation;
 pub mod principal;
+#[cfg(test)]
+#[path = "../../plexus-core/tests/support/proxies.rs"]
+mod proxies;
 pub use federated::FEDERATED_CALLERS_ENABLED;
 mod registration;
 pub mod relay;

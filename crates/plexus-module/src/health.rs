@@ -905,7 +905,7 @@ impl HealthState {
             ));
         }
         if let Some(message) = self.relay.degraded_message() {
-            failures.push(message.into());
+            failures.push(message.into_owned());
         }
         let hub = *self
             .github_hub_consumer
@@ -926,6 +926,7 @@ impl HealthState {
             HealthStatus::Degraded
         };
         failures.extend(key_note);
+        failures.extend(self.relay.unreachable_note());
         let detail = (!failures.is_empty()).then(|| failures.join("; "));
         // Null only when no pass has polled anything. A pass whose polls all
         // fail fast finishes in under a millisecond and legitimately measures

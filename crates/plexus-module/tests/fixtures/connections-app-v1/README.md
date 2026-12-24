@@ -55,6 +55,15 @@ recorded frames, not additional fields on the wire.
   an hour. The whole member is absent without a sign-in; a client must read an
   unknown `status` as one it doesn't know. A change of any of them changes the
   digest, so `connections.watch` reports it.
+- `overview-problems.json`: the body of `connections.overview {}` on a computer
+  whose proxy doesn't answer and whose network inspects connections. While a row
+  is `degraded` because its service couldn't be reached for one of these causes, it
+  has `problem: {code, text}`. `text` is finished: show it as it is. `code` is one of
+  `proxy_unreachable`, `proxy_sign_in`, `proxy_refused`, `certificate_untrusted`,
+  `certificate_expired` and `certificate_wrong_host`; for one you don't know, `text`
+  still counts. Every other row has no `problem`, also a degraded one with another
+  cause. It goes with the next health check that gets through. A problem that
+  comes, changes or goes changes the digest, so `connections.watch` reports it.
 - `phone-overview.json`: the bind, request and response for the same overview
   on a paired phone whose pairing carries `peer_build: production` (Connected
   Devices' proof that the phone runs a release build). Phone reads do not

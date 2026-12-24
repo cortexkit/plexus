@@ -5,6 +5,7 @@ use super::{
     granted_scopes::{split_scopes, Scopes},
     web_search_store as web_search, ConnectionRecord, PlexusStore, CATALOG_PRINCIPAL,
 };
+use crate::connect_problem::ConnectProblem;
 use crate::credentials::ConnectionCredentialBinding;
 use crate::scope_labels::scope_label;
 use crate::text::bounded_label;
@@ -59,6 +60,10 @@ struct ConnectionRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     account: Option<String>,
     state: String,
+    /// Why the service couldn't be reached at the last health check, while the
+    /// connection is degraded for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    problem: Option<ProblemRow>,
     /// How many agents the plugin is granted to; only on plugin installs.
     #[serde(skip_serializing_if = "Option::is_none")]
     enabled_for: Option<usize>,
@@ -77,6 +82,13 @@ struct ConnectionRow {
     /// The same permissions in the same order, for a person to read.
     #[serde(skip_serializing_if = "Option::is_none")]
     missing_access: Option<Vec<MissingAccess>>,
+}
+
+/// A client may know the `code`; the `text` is finished and can be shown as it is.
+#[derive(Serialize)]
+struct ProblemRow {
+    code: &'static str,
+    text: &'static str,
 }
 
 #[derive(Serialize)]
@@ -215,6 +227,41 @@ impl PlexusStore {
                 .map(|package| counts.get(package).copied().unwrap_or(0));
         }
         Ok(overview)
+    }
+
+    /// The connections that can't reach their service because of the computer's
+    /// proxy or the certificate, by the names of the overview.
+    pub fn connection_problems(&self) -> Result<Vec<(String, ConnectProblem)>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT c.app_key,
+                    CASE WHEN json_valid(m.manifest_json)
+                          AND json_type(m.manifest_json,'$.name')='text'
+                         THEN json_extract(m.manifest_json,'$.name') END,
+                    c.health_state
+                 FROM connections c
+                 LEFT JOIN app_manifests m ON m.principal = ?1 AND m.key = c.app_key
+                 WHERE c.status = 'degraded'
+                 ORDER BY c.principal, c.connection_id",
+            )?;
+            let mut found = Vec::new();
+            for row in statement.query_map([CATALOG_PRINCIPAL], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })? {
+                let (app_key, name, health) = row?;
+                if let Some(problem) = health_problem(&health) {
+                    let row = (connection_display_name(&app_key, name.as_deref()), problem);
+                    if !found.contains(&row) {
+                        found.push(row);
+                    }
+                }
+            }
+            Ok(found)
+        })
     }
 
     /// The Overview name and account, joined for display in a single label.
@@ -417,6 +464,14 @@ fn read_connections(
             .filter(|package| super::catalog_plugins::is_local_plugin(package))
             .map(|_| "added");
         let state: String = row.get(5)?;
+        let problem = (state == "degraded")
+            .then(|| row.get::<_, String>(10))
+            .transpose()?
+            .and_then(|health| health_problem(&health))
+            .map(|problem| ProblemRow {
+                code: problem.code(),
+                text: problem.text(),
+            });
         let kind: Option<String> = row.get(8)?;
         let local = if origin.is_some() && kind.as_deref() == Some("mcp_stdio") {
             local_server_facts(
@@ -465,6 +520,7 @@ fn read_connections(
             credential,
             account,
             state,
+            problem,
             enabled_for: None,
             tools,
             local,
@@ -474,6 +530,12 @@ fn read_connections(
         })
     })?;
     rows.collect()
+}
+
+/// The problem that a connection's stored health names.
+fn health_problem(health_state: &str) -> Option<ConnectProblem> {
+    let health: serde_json::Value = serde_json::from_str(health_state).ok()?;
+    ConnectProblem::from_code(health["problem"].as_str()?)
 }
 
 fn display_credential(binding: Option<Vec<u8>>) -> Option<String> {

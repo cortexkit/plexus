@@ -16,6 +16,7 @@ use reqwest::blocking::{Client, Response};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT};
 use serde_json::{json, Value};
 
+use crate::connect_problem::ConnectProblem;
 use crate::credentials::ResolvedCredential;
 use crate::http_support::{
     build_headers, classify_reqwest_error, credentialed_redirect_policy, duration_ms,
@@ -77,6 +78,8 @@ pub enum McpRemoteError {
     Configuration,
     GithubWatchNotHeld(String),
     Connection,
+    /// No connection, because of the computer's proxy or the certificate.
+    NoConnection(ConnectProblem),
     PoisonedLock,
     Timeout,
     OutcomeUnknown,
@@ -109,6 +112,9 @@ impl fmt::Display for McpRemoteError {
             Self::Configuration => formatter.write_str("MCP transport configuration is invalid"),
             Self::GithubWatchNotHeld(message) => formatter.write_str(message),
             Self::Connection => formatter.write_str("MCP connection failed"),
+            Self::NoConnection(problem) => {
+                write!(formatter, "MCP connection failed: {}", problem.cause())
+            }
             Self::PoisonedLock => formatter.write_str(POISONED_LOCK_MESSAGE),
             Self::Timeout => formatter.write_str("MCP request timed out"),
             Self::OutcomeUnknown => formatter.write_str("MCP vendor response was not definitive"),
@@ -1348,11 +1354,13 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
         McpCallError::Http(failure)
             if !matches!(
                 failure,
-                HttpAttemptFailure::Timeout | HttpAttemptFailure::Connect
+                HttpAttemptFailure::Timeout
+                    | HttpAttemptFailure::Connect
+                    | HttpAttemptFailure::NoConnection(_)
             ) =>
         {
-            // Total by construction (only Timeout and Connect have no
-            // diagnostic, and the guard excludes both), but this runs with
+            // Total by construction (the guard excludes the failures that
+            // have no diagnostic), but this runs with
             // the connection lock held, where a panic would poison it.
             failure
                 .outcome_unknown_response()
@@ -1364,6 +1372,7 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
             }
             McpRemoteError::Timeout => TransportResponse::timeout("MCP"),
             McpRemoteError::Connection => TransportResponse::transient_not_sent(),
+            McpRemoteError::NoConnection(problem) => TransportResponse::no_connection(problem),
             McpRemoteError::PoisonedLock => poisoned_lock_response(),
             McpRemoteError::Protocol => TransportResponse::unknown_with_error("mcp_protocol_error"),
             McpRemoteError::HeaderMirroring => {
@@ -1545,6 +1554,9 @@ impl McpCallError {
             Self::Remote(error) => error,
             Self::Http(HttpAttemptFailure::Timeout) => McpRemoteError::Timeout,
             Self::Http(HttpAttemptFailure::Connect) => McpRemoteError::Connection,
+            Self::Http(HttpAttemptFailure::NoConnection(problem)) => {
+                McpRemoteError::NoConnection(problem)
+            }
             Self::Http(_) => McpRemoteError::OutcomeUnknown,
             Self::ServerInputRequired(_) => McpRemoteError::Protocol,
         }
@@ -1875,9 +1887,17 @@ impl SseResponder<'_> {
             .leg_gate
             .enter(self.connection_id)
             .map_err(|_| AttemptError::Local(McpRemoteError::OutcomeUnknown))?;
-        let response =
-            self.transport
-                .send_leg(builder, leg.deadline(self.deadline), self.endpoint)?;
+        // For the same reason a missing connection for this answer, which the
+        // transport reports as not sent, says nothing about the original request.
+        let response = self
+            .transport
+            .send_leg(builder, leg.deadline(self.deadline), self.endpoint)
+            .map_err(|error| match error {
+                AttemptError::Http(
+                    HttpAttemptFailure::Connect | HttpAttemptFailure::NoConnection(_),
+                ) => AttemptError::Local(McpRemoteError::OutcomeUnknown),
+                other => other,
+            })?;
         if !response.status().is_success() {
             return Err(AttemptError::Local(McpRemoteError::Protocol));
         }

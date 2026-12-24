@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 mod added_mcp;
 mod app_ops;
+mod connection_problem;
 mod email_send;
 mod github_bot;
 mod local_mcp;
@@ -507,10 +508,14 @@ fn sample_frame(frame: &Frame) -> Value {
 const SERVER_URL: &str = "https://Mcp.example.com/team-a/";
 
 fn seed_server_listed(store: &PlexusStore) {
+    seed_server_listed_at(store, SERVER_URL);
+}
+
+fn seed_server_listed_at(store: &PlexusStore, url: &str) {
     let manifest = plexus_core::ingest_value(json!({
         "schema_version":1, "key":"ck__mcp", "name":"Demo MCP", "description":"Server-listed plugin fixture",
         "tier":"S2", "reuse_path":"mcp_direct", "reuse_rationale":"Local fixture",
-        "transport":{"kind":"mcp_remote", "url":SERVER_URL}, "auth":{"mode":"none"},
+        "transport":{"kind":"mcp_remote", "url":url}, "auth":{"mode":"none"},
         "credential_bindings":[], "resource_filters":{"required":[], "optional":[], "write_enabling":[]},
         "tools":"from_server", "actions_baseline":[], "defaults":{"ask_first_risk":["write"]},
         "availability":"ga",
@@ -1316,6 +1321,10 @@ async fn connections_app_samples() {
         (
             "overview-github-purposes.json",
             capture_github_purposes().await,
+        ),
+        (
+            "overview-problems.json",
+            connection_problem::capture().await,
         ),
         ("watch.json", watch),
         ("monthly-limit.json", capture_limits().await),

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::connect_problem::ConnectProblem;
 use crate::credentials::ResolvedCredential;
 #[cfg(test)]
 use crate::fingerprint;
@@ -487,6 +488,15 @@ impl TransportResponse {
             scope_challenge: None,
         }
     }
+
+    /// Like [`Self::transient_not_sent`], for a failure whose cause is known. Its
+    /// message is a fixed text of ours, so the caller may see it.
+    pub(crate) fn no_connection(problem: ConnectProblem) -> Self {
+        Self {
+            error_message: Some(problem.text().to_string()),
+            ..Self::transient_not_sent()
+        }
+    }
 }
 
 /// The caller's last look at whether a call may still go out. Answers `false`
@@ -574,6 +584,7 @@ pub enum MockResponse {
     TransientNotSent {
         message: String,
     },
+    NoConnection(ConnectProblem),
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -827,6 +838,7 @@ impl Transport for MockTransport {
             },
             MockResponse::OutcomeUnknown => TransportResponse::unknown(),
             MockResponse::TransientNotSent { .. } => TransportResponse::transient_not_sent(),
+            MockResponse::NoConnection(problem) => TransportResponse::no_connection(problem),
         }
     }
 }

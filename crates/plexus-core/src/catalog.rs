@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::connect_problem::ConnectProblem;
 use crate::credentials::{ConnectionCredentialBinding, CredentialSource};
 use crate::governance::Severity;
 use crate::jcs::jcs_sha256;
@@ -212,7 +213,7 @@ fn check_local_server_entry_inner(
         LocalServer::Record(recorded) => recorded,
         LocalServer::NotLocal => return Err(CatalogError::Manifest),
         LocalServer::Unreadable => {
-            mark_refresh_failed(store, principal, connection_id, None, None);
+            mark_refresh_failed(store, principal, connection_id, None, None, None);
             return Err(CatalogError::LocalServer("record_unreadable".into()));
         }
     };
@@ -224,6 +225,7 @@ fn check_local_server_entry_inner(
             connection_id,
             address.as_deref(),
             start_error,
+            None,
         );
     };
     let entry = match route.server_entry(&recorded.server) {
@@ -271,8 +273,12 @@ fn mark_refresh_failed(
     connection_id: &str,
     listing_address: Option<&str>,
     start_error: Option<(&str, Option<&str>)>,
+    problem: Option<ConnectProblem>,
 ) {
     let mut health = serde_json::json!({"reason": "catalog_refresh_failed"});
+    if let Some(problem) = problem {
+        health["problem"] = serde_json::json!(problem.code());
+    }
     if let Some((code, env_var)) = start_error {
         health["start_error"] = serde_json::json!(code);
         if let Some(name) = env_var {
@@ -379,13 +385,14 @@ impl CatalogReconciler {
         })?;
         let address =
             (manifest.tools == Some(Tools::FromServer)).then_some(manifest.transport.url.as_str());
-        let fail = || {
+        let fail = |problem| {
             mark_refresh_failed(
                 &self.store,
                 principal,
                 &connection.connection_id,
                 address,
                 None,
+                problem,
             )
         };
         let listed = {
@@ -396,12 +403,15 @@ impl CatalogReconciler {
         let discovered = match listed {
             Ok(discovered) => discovered,
             Err(error) => {
-                fail();
+                fail(match &error {
+                    McpRemoteError::NoConnection(problem) => Some(*problem),
+                    _ => None,
+                });
                 return Err(CatalogError::Transport(error));
             }
         };
         if let Err(error) = self.reconcile(principal, connection, manifest, &discovered) {
-            fail();
+            fail(None);
             return Err(error);
         }
         // Clear a previous refresh failure now that one has succeeded.
@@ -962,7 +972,14 @@ impl CatalogReconciler {
         };
         let address = record.tool_listing_address();
         let fail = |start_error| {
-            mark_refresh_failed(&self.store, principal, id, Some(&address), start_error);
+            mark_refresh_failed(
+                &self.store,
+                principal,
+                id,
+                Some(&address),
+                start_error,
+                None,
+            );
         };
         let listed = {
             let _watched = crate::poller::enter_watched_call(id, DISCOVERY_CALL);
@@ -1326,7 +1343,7 @@ impl CatalogReconciler {
     }
 
     fn mark_degraded_id(&self, principal: &str, connection_id: &str) {
-        mark_refresh_failed(&self.store, principal, connection_id, None, None);
+        mark_refresh_failed(&self.store, principal, connection_id, None, None, None);
     }
 
     fn staleness_bound(&self, manifest: &AppManifest, severity: Severity) -> Duration {

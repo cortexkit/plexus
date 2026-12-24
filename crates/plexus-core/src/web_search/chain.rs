@@ -1104,6 +1104,11 @@ impl WebSearchService {
                 if reached_vendor {
                     report = Some(outcome::attempt_status(&classified, &dispatched));
                 }
+                self.note_connection(
+                    name,
+                    &dispatched,
+                    (self.clock)().saturating_add(outcome::UNAVAILABLE_COOLDOWN_MS as i64),
+                );
                 let results = match classified {
                     outcome::Classified::Serve(results) => results,
                     outcome::Classified::Reject => {
@@ -1196,9 +1201,47 @@ impl WebSearchService {
         if let Some(refusal) = federated_gate_refusal {
             return Err(refusal);
         }
-        Err(WebSearchRefusal::WebSearchUnavailable {
-            providers: skipped.clone(),
-        })
+        Err(self.unavailable_providers(skipped.clone()))
+    }
+
+    /// Remember why this provider couldn't be reached, or that it was.
+    fn note_connection(&self, provider: &str, dispatched: &DispatchOutcome, until: i64) {
+        let mut problems = self
+            .chain_problems
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match facade::no_connection(dispatched) {
+            Some(problem) => {
+                problems.insert(provider.to_owned(), (problem, until));
+            }
+            None => {
+                problems.remove(provider);
+            }
+        }
+    }
+
+    /// The refusal when no provider could serve, with the cause that the caller
+    /// can pass on to the person, if one of them couldn't be reached.
+    fn unavailable_providers(&self, providers: Vec<ProviderSkip>) -> WebSearchRefusal {
+        let now = self.now_ms();
+        let problem = {
+            let problems = self
+                .chain_problems
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            providers
+                .iter()
+                .filter(|skip| {
+                    matches!(skip.reason, SkipReason::Unavailable | SkipReason::Cooldown)
+                })
+                .filter_map(|skip| problems.get(&skip.provider))
+                .find(|(_, until)| *until > now)
+                .map(|(problem, _)| *problem)
+        };
+        match problem {
+            Some(problem) => WebSearchRefusal::NoConnection { problem, providers },
+            None => WebSearchRefusal::WebSearchUnavailable { providers },
+        }
     }
 
     /// Run the approved request without routing or a cache read. Distinguish
@@ -1218,11 +1261,11 @@ impl WebSearchService {
         let unavailable = || WebSearchRefusal::BackendUnavailable {
             backend: name.clone(),
         };
-        let skipped = |reason| WebSearchRefusal::WebSearchUnavailable {
-            providers: vec![ProviderSkip {
+        let skipped = |reason| {
+            self.unavailable_providers(vec![ProviderSkip {
                 provider: name.clone(),
                 reason,
-            }],
+            }])
         };
         let try_later = |refusal, retry_after_ms| {
             Ok(ReviewedDispatch::TryLater {
@@ -1459,6 +1502,12 @@ impl WebSearchService {
                     );
                 }
             }
+            self.note_connection(
+                name,
+                &dispatched,
+                self.now_ms()
+                    .saturating_add(outcome::UNAVAILABLE_COOLDOWN_MS as i64),
+            );
             match classified {
                 outcome::Classified::Serve(results) => {
                     audit.chain.as_mut().unwrap().served_by = Some(name.clone());

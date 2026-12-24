@@ -16,10 +16,13 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue, LOCATION, RETRY_AFTER}
 use serde_json::Value;
 use zeroize::Zeroizing;
 
+use crate::connect_problem::ConnectProblem;
 use crate::credentials::ResolvedCredential;
 use crate::manifest::CredentialBinding;
 use crate::transport::{Retryability, TransmissionState, TransportResponse};
 
+/// The one builder for clients that reach services on the internet. Its clients
+/// trust the certificates of `cortexkit_tls` and take the computer's proxy.
 pub(crate) fn client_builder() -> reqwest::blocking::ClientBuilder {
     crate::tls::install_provider();
     let provider = rustls::crypto::CryptoProvider::get_default()
@@ -31,7 +34,34 @@ pub(crate) fn client_builder() -> reqwest::blocking::ClientBuilder {
     // starts with none. reqwest here is built without `http2` (Cargo.toml), so its
     // own builder offers only `http/1.1`; keep that exact offer.
     tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-    reqwest::blocking::Client::builder().use_preconfigured_tls(tls)
+    builder_through_proxy(tls)
+}
+
+/// reqwest asks `proxy_for` for each new connection, so a changed setting counts
+/// without a restart. Setting a proxy also keeps reqwest from reading the
+/// variables by its own rules.
+fn builder_through_proxy(tls: rustls::ClientConfig) -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder()
+        .use_preconfigured_tls(tls)
+        .proxy(reqwest::Proxy::custom(proxy_for))
+}
+
+/// The proxy that a connection to this address has to take, with its sign-in, so
+/// never log it. `None` means a direct connection, as to everything on this
+/// computer and in its own network.
+fn proxy_for(url: &reqwest::Url) -> Option<reqwest::Url> {
+    let proxy = cortexkit_tls::proxy::for_target(
+        url.scheme(),
+        url.host_str()?,
+        url.port_or_known_default()?,
+    )?;
+    Some(reqwest::Url::parse(&proxy.url()).unwrap_or_else(|_| {
+        // reqwest connects directly when it can't read a proxy's address, past
+        // what the network's owner has set. This address leads nowhere: no name
+        // server knows a name that ends in `.invalid`.
+        reqwest::Url::parse("http://unusable-proxy-setting.invalid")
+            .expect("a fixed address parses")
+    }))
 }
 
 /// Test-only builder for a local TLS fixture whose root is not on the computer's
@@ -54,7 +84,7 @@ pub(crate) fn client_builder_with_test_root(cert_der: &[u8]) -> reqwest::blockin
         .with_root_certificates(roots)
         .with_no_client_auth();
     tls.alpn_protocols = vec![b"http/1.1".to_vec()];
-    reqwest::blocking::Client::builder().use_preconfigured_tls(tls)
+    builder_through_proxy(tls)
 }
 
 /// Connect phase budget shared by the HTTP vendor transports.
@@ -164,6 +194,9 @@ pub(crate) enum HttpAttemptFailure {
     /// The connection failed before any request was written (refused,
     /// unreachable): definitively not sent.
     Connect,
+    /// The same, with a cause that the person can do something about: the
+    /// computer's proxy or the certificate. Definitively not sent.
+    NoConnection(ConnectProblem),
     /// Reqwest could not turn the configured endpoint and request data into a
     /// request.
     Build,
@@ -190,7 +223,7 @@ impl HttpAttemptFailure {
     /// this code and the fixed operator message.
     fn outcome_unknown_code(self) -> Option<&'static str> {
         Some(match self {
-            Self::Timeout | Self::Connect => return None,
+            Self::Timeout | Self::Connect | Self::NoConnection(_) => return None,
             Self::Build => "http_request_invalid",
             Self::Redirect => "http_redirect_failed",
             Self::Request | Self::Body => "http_request_failed",
@@ -220,8 +253,14 @@ impl HttpAttemptFailure {
 /// not-sent for a request that might have been written would be unsafe). A
 /// definitive connect failure such as connection-refused is not a timeout and
 /// still lands on `Connect`.
+///
+/// The computer's proxy is the exception, checked first: while it's asked for the
+/// connection nothing of the request has left, so that is not-sent even when it
+/// took too long.
 pub(crate) fn classify_reqwest_error(error: &reqwest::Error) -> HttpAttemptFailure {
-    if error.is_timeout() {
+    if let Some(problem) = connect_problem(error) {
+        HttpAttemptFailure::NoConnection(problem)
+    } else if error.is_timeout() {
         HttpAttemptFailure::Timeout
     } else if error.is_connect() {
         HttpAttemptFailure::Connect
@@ -242,6 +281,22 @@ pub(crate) fn classify_reqwest_error(error: &reqwest::Error) -> HttpAttemptFailu
     } else {
         HttpAttemptFailure::Unknown
     }
+}
+
+/// What kept a request from getting a connection, if it's the computer's proxy or
+/// the certificate.
+///
+/// A connection that took too long doesn't say whom it waited for. With a proxy
+/// in between that is the proxy, which answers only once it has reached the
+/// server.
+pub(crate) fn connect_problem(error: &reqwest::Error) -> Option<ConnectProblem> {
+    if !error.is_connect() {
+        return None;
+    }
+    ConnectProblem::of(error).or_else(|| {
+        (error.is_timeout() && error.url().is_some_and(|url| proxy_for(url).is_some()))
+            .then_some(ConnectProblem::ProxyUnreachable)
+    })
 }
 
 /// Operator-log state shared by the daemon's ordinary HTTP vendor transports.

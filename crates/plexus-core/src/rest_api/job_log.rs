@@ -12,15 +12,22 @@ pub(super) fn refused(code: &str) -> TransportResponse {
 }
 
 pub(super) fn storage_request_failed(
-    _error: reqwest::Error,
+    error: reqwest::Error,
     _config: &RestConfig,
 ) -> TransportResponse {
+    let problem = crate::http_support::connect_problem(&error);
     #[cfg(test)]
     if _config.test_root_certificate.is_some() {
         // Show the transport error only for the local TLS fixture, without its URL.
-        std::eprintln!("credentialless storage fixture: {:?}", _error.without_url());
+        std::eprintln!("credentialless storage fixture: {:?}", error.without_url());
     }
-    refused("job_log_download_failed")
+    let mut response = refused("job_log_download_failed");
+    if let Some(problem) = problem {
+        // The storage's host is another one than the API's, so a proxy can allow
+        // the one and refuse the other.
+        response.error_message = Some(problem.text().to_string());
+    }
+    response
 }
 
 pub(super) fn storage_failure(status: u16, _url: &reqwest::Url) -> TransportResponse {
@@ -396,7 +403,7 @@ fn download_range(
         .send()
     {
         Ok(response) => response,
-        Err(_) => return refused("job_log_download_failed"),
+        Err(error) => return storage_request_failed(error, config),
     };
     let status = response.status().as_u16();
     if (300..400).contains(&status) {
