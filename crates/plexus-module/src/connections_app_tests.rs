@@ -183,6 +183,19 @@ impl AppRoute {
         (reply.header.ty, self::body(&reply))
     }
 
+    /// Watch the overview from `digest` on. Dropping the receiver ends it.
+    pub(crate) async fn watch(&self, digest: &Value) -> mpsc::Receiver<Frame> {
+        let body = json!({"method":WATCH,"params":{"digest":digest}});
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let flags = wire::control_flags();
+        let frame = Frame::build(FrameType::Request, flags, 17, 3, 2, bytes).unwrap();
+        let (writer, frames) = mpsc::channel(16);
+        assert!(handle_frame(frame, &writer, &self.state, &self.routes)
+            .await
+            .unwrap());
+        frames
+    }
+
     pub(crate) async fn call(&self, method: &str, params: Value) -> (FrameType, Value) {
         self.send(17, 3, json!({"method":method,"params":params}))
             .await

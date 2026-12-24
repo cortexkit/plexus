@@ -713,6 +713,20 @@ where
             audit_before_matching(&denial, grant.as_ref());
             return Err(denial);
         }
+        if request.no_permission {
+            self.audit_authorization_decision(
+                &request,
+                &args_hash,
+                Some(&connection),
+                Some(&action),
+                grant.as_ref(),
+                "catalog",
+                "deny",
+                "needs_more_access",
+                None,
+            );
+            return Ok(None);
+        }
         // The service asked for a confirmation, so a call the policy lets run
         // by itself needs a card after all. Only `allow` changes, and only to
         // the stricter `ask_first`.

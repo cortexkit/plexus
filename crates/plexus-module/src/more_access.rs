@@ -12,6 +12,10 @@
 //! signed in and what the service granted then; for a tool the service's own
 //! list says it, which is read again after each such sign-in.
 //!
+//! A plugin can declare the permissions it needs. When its sign-in has none of
+//! them, no call to its tools can work, and none leaves this program or asks the
+//! person to approve it.
+//!
 //! Nothing of this is sent to a program that doesn't declare that it can take
 //! it: without such an Approvals nobody is asked, and notices wait for an
 //! Agent Coordination that knows them.
@@ -19,13 +23,17 @@
 use super::*;
 use crate::catalog_consumer::activation;
 use crate::plugin_unlisted_tools::{unlisted_tools, UnlistedTool};
-use plexus_core::consent_card::sign_in::{card_accepts, listed_scopes, SignInCardState};
+use plexus_core::consent_card::sign_in::{
+    card_accepts, hosted_card_accepts, listed_scopes, listed_words, SignInCardState,
+};
 use plexus_core::consent_card::{ConsentCards, ElicitationCallError};
 use plexus_core::scope_challenge::ScopeChallenge;
 use plexus_core::storage::access_requests::{
-    lacking, AccessAnswer, AccessAsk, AccessNotice, AccessRequest, PluginSignIn, WantedTool,
+    lacking, AccessAnswer, AccessAsk, AccessNotice, AccessRequest, CardSignIn, PluginSignIn,
+    WantedTool,
 };
 use plexus_core::storage::catalog_plugins::OWNER;
+use plexus_core::storage::granted_scopes::{split_scopes, Scopes};
 use plexus_core::storage::service_tool_lists::PersonSignIn;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -42,13 +50,36 @@ const NOTICE_PERMISSIONS: usize = 20;
 
 /// The vault's row for one sign-in, as far as it matters here.
 struct SignInRow {
-    general_mcp: bool,
+    /// The provider of an OAuth sign-in; empty for a key.
+    provider: String,
     retired: bool,
     resource: String,
     /// What the service granted; `None` when the vault doesn't know.
-    scopes: Option<BTreeSet<String>>,
+    scopes: Option<Scopes>,
     /// When a person's sign-in was saved. A token renewal doesn't change it.
     signed_in_at_ms: Option<i64>,
+}
+
+/// The permissions of one row of the vault's listing; `None` when it has none
+/// because the vault doesn't know them, or is too old to say.
+fn row_scopes(row: &Value) -> Option<Scopes> {
+    let scopes = row["scopes"].as_array()?.iter();
+    Some(
+        scopes
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// What a complete listing says about every sign-in that it knows a grant for.
+pub(crate) fn granted_scopes(listing: &Value) -> BTreeMap<String, Scopes> {
+    let rows = listing.pointer("/result/credentials");
+    rows.and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| Some((row["id"].as_str()?.to_owned(), row_scopes(row)?)))
+        .collect()
 }
 
 fn sign_in_row(listing: &Value, credential_id: &str) -> Option<SignInRow> {
@@ -58,17 +89,14 @@ fn sign_in_row(listing: &Value, credential_id: &str) -> Option<SignInRow> {
         .iter()
         .find(|row| row["id"] == credential_id)?;
     Some(SignInRow {
-        general_mcp: row["type"] == "oauth"
-            && row["provider"] == plexus_core::manifest::MCP_OAUTH_PROFILE,
+        provider: row["provider"]
+            .as_str()
+            .filter(|_| row["type"] == "oauth")
+            .unwrap_or_default()
+            .to_owned(),
         retired: row["state"] == "retired",
         resource: row["resource"].as_str().unwrap_or_default().to_owned(),
-        scopes: row["scopes"].as_array().map(|scopes| {
-            scopes
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        }),
+        scopes: row_scopes(row),
         signed_in_at_ms: row["signed_in_at_ms"].as_i64(),
     })
 }
@@ -108,9 +136,17 @@ pub(crate) fn refused(
         .credential_id
         .as_deref()
         .and_then(|id| read_sign_in(state, id));
-    let missing: BTreeSet<String> = match row.as_ref().and_then(|row| row.scopes.as_ref()) {
-        Some(granted) => challenge.names().difference(granted).cloned().collect(),
-        None => challenge.names().clone(),
+    // Some services, such as Google, name every permission that would do. The
+    // person chose this plugin's own, so those are the ones to add.
+    let (declared, _) = split_scopes(&sign_in.declared, challenge.names());
+    let needed = if declared.is_empty() {
+        challenge.names()
+    } else {
+        &declared
+    };
+    let missing = match row.as_ref().and_then(|row| row.scopes.as_ref()) {
+        Some(granted) => split_scopes(needed, granted).1,
+        None => needed.clone(),
     };
     let service = &sign_in.service;
     if missing.is_empty() {
@@ -123,7 +159,7 @@ pub(crate) fn refused(
     }
     let need = Need {
         missing: &missing,
-        challenged: challenge.names(),
+        challenged: needed,
         wanted: None,
     };
     let answer = listed_title(state, tool)
@@ -133,7 +169,83 @@ pub(crate) fn refused(
             AccessAnswer::Unavailable
         });
     let transmission = refusal["result"]["transmission"].take();
-    needs_more_access(state, tool, service, &missing, answer, transmission)
+    needs_more_access(state, tool, &sign_in, &missing, answer, transmission)
+}
+
+/// A plugin's sign-in that has none of the permissions that the plugin
+/// declares, so that no call of its tools can work.
+pub(crate) struct NoPermission {
+    sign_in: PluginSignIn,
+    row: Option<SignInRow>,
+}
+
+/// Whether `tool` belongs to such a plugin. With only some of the permissions
+/// its calls go on: the person may have left others out on purpose, and nothing
+/// says which tool needs which.
+pub(crate) fn no_permission(
+    state: &ModuleState,
+    tool: &tool_provider::PluginTool,
+) -> Option<NoPermission> {
+    // A tool that the service hides brings a card of its own.
+    if tool.hidden().is_some() {
+        return None;
+    }
+    let sign_in = match state.store().plugin_sign_in(&tool.connection) {
+        Ok(sign_in) => sign_in.filter(|sign_in| !sign_in.declared.is_empty())?,
+        Err(error) => {
+            log_store_failure(&error);
+            return None;
+        }
+    };
+    let credential_id = sign_in.credential_id.as_deref()?;
+    let has_some = |granted: &Scopes| !split_scopes(&sign_in.declared, granted).0.is_empty();
+    let noted = state.store().granted_scopes(credential_id);
+    if noted.as_ref().is_some_and(has_some) {
+        return None;
+    }
+    // The person can have added the permission a moment ago, before the vault's
+    // notice was read here, so a refusal needs the vault's present answer.
+    let row = read_sign_in(state, credential_id);
+    let granted = match &row {
+        Some(row) => row.scopes.as_ref(),
+        None => noted.as_ref(),
+    }?;
+    if has_some(granted) {
+        return None;
+    }
+    Some(NoPermission { sign_in, row })
+}
+
+impl NoPermission {
+    /// The answer to a call, and the start of the card for it. Everything that
+    /// the plugin declares is missing, and the person can allow it at once.
+    pub(crate) fn refuse(
+        self,
+        state: &ModuleState,
+        tool: &tool_provider::PluginTool,
+        agent: Option<&str>,
+    ) -> Value {
+        let Self { sign_in, row } = self;
+        let need = Need {
+            missing: &sign_in.declared,
+            challenged: &sign_in.declared,
+            wanted: None,
+        };
+        let answer = listed_title(state, tool)
+            .and_then(|title| ask(state, tool, agent, &sign_in, row, &need, &title))
+            .unwrap_or_else(|error| {
+                log_store_failure(&error);
+                AccessAnswer::Unavailable
+            });
+        needs_more_access(
+            state,
+            tool,
+            &sign_in,
+            &sign_in.declared,
+            answer,
+            json!("not_sent"),
+        )
+    }
 }
 
 /// The answer to a call to a tool that the service leaves out of its list, and
@@ -180,7 +292,7 @@ pub(crate) fn not_listed(
     Some(needs_more_access(
         state,
         tool,
-        &sign_in.service,
+        &sign_in,
         &names,
         answer,
         transmission,
@@ -191,12 +303,17 @@ pub(crate) fn not_listed(
 fn needs_more_access(
     state: &ModuleState,
     tool: &tool_provider::PluginTool,
-    service: &str,
+    sign_in: &PluginSignIn,
     missing: &BTreeSet<String>,
     answer: AccessAnswer,
     transmission: Value,
 ) -> Value {
-    let names = listed_scopes(missing, "");
+    let service = &sign_in.service;
+    let hosted = sign_in
+        .credential_id
+        .as_deref()
+        .and_then(CardSignIn::of)
+        .and_then(|kind| Some((kind.provider(), kind.host()?)));
     let card = match answer {
         AccessAnswer::Asked => "filed",
         AccessAnswer::Declined => "declined",
@@ -217,12 +334,27 @@ fn needs_more_access(
             "The person doesn't want to be asked for more access there. Don't repeat the call; go on without it.".to_owned()
         }
         AccessAnswer::Unavailable | AccessAnswer::Listed => {
-            format!("Nobody was asked. The person can add it at {service}; don't repeat the call before that.")
+            let place = hosted.map_or(service.as_str(), |(_, host)| host);
+            format!("Nobody was asked. The person can add it at {place}; don't repeat the call before that.")
         }
+    };
+    let message = if card == "unavailable" && !sign_in.declared.is_empty() {
+        // The catalog page adds what a plugin declares. A plugin's connector is
+        // named by the plugin's title, so both places here have the same name.
+        format!(
+            "{service}'s sign-in doesn't have the permission for this yet. \
+             The person can add it in Alfonso: Catalog, {service}, \"Add permission\"."
+        )
+    } else if let Some((provider, host)) = hosted {
+        let words = listed_words(provider, missing);
+        format!("{service} needs permission at {host} for this: {words}. {rest}")
+    } else {
+        let names = listed_scopes(missing, "");
+        format!("{service} needs more access for this: {names}. {rest}")
     };
     json!({"error": {
         "code": NEEDS_MORE_ACCESS,
-        "message": format!("{service} needs more access for this: {names}. {rest}"),
+        "message": message,
         "transmission": transmission,
         "retryable": false,
         "detail": {"connection_id": tool.connection, "scopes": missing, "card": card},
@@ -277,9 +409,25 @@ fn ask(
     let (Some(agent), Some(row), Some(credential_id)) = (agent, row, &sign_in.credential_id) else {
         return Ok(AccessAnswer::Unavailable);
     };
-    if !row.general_mcp || row.retired || !card_accepts(credential_id, &row.resource) {
+    let Some(kind) = CardSignIn::of(credential_id) else {
+        return Ok(AccessAnswer::Unavailable);
+    };
+    let accepted = match kind {
+        CardSignIn::Mcp => card_accepts(credential_id, &row.resource),
+        // Without the grants of this sign-in in the vault's listing nobody
+        // could tell when the card is done.
+        CardSignIn::Google | CardSignIn::Slack => {
+            row.scopes.is_some() && hosted_card_accepts(credential_id, need.missing)
+        }
+    };
+    if row.provider != kind.provider() || row.retired || !accepted {
         return Ok(AccessAnswer::Unavailable);
     }
+    // The vault itself adds what a sign-in at Google or Slack already has.
+    let challenged = match kind {
+        CardSignIn::Mcp => need.challenged,
+        CardSignIn::Google | CardSignIn::Slack => need.missing,
+    };
     let store = state.store();
     let Some(grant_instance) = store.catalog_plugin_grant_instance(agent, &sign_in.package)? else {
         return Ok(AccessAnswer::Unavailable);
@@ -291,13 +439,13 @@ fn ask(
             resource: &row.resource,
             signed_in_at_ms: row.signed_in_at_ms,
             missing: need.missing,
-            challenged: need.challenged,
+            challenged,
             wanted: need.wanted,
             agent_id: agent,
             grant_instance: &grant_instance,
             tool: title,
         },
-        cards(state).is_some_and(ConsentCards::supports_sign_in),
+        cards(state).is_some_and(|cards| cards.supports_sign_in(credential_id)),
         plexus_core::storage::now_ms(),
     )
 }
@@ -312,8 +460,8 @@ fn log_store_failure(error: &cortexkit_store::StoreError) {
 
 /// The vault listed its sign-ins completely: look whether the person signed in
 /// for an open request, or whether its sign-in is gone. A renewed token is no
-/// new sign-in, and a vault that doesn't say when a person signed in leaves the
-/// request open.
+/// new sign-in. A vault that doesn't say when a person signed in leaves the
+/// request open, except at Google and Slack, where a new grant says it.
 pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
     let store = state.store();
     let now = plexus_core::storage::now_ms();
@@ -325,13 +473,15 @@ pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
                 .is_some_and(|bound| *bound != request.credential_id);
             match sign_in_row(listing, &request.credential_id) {
                 Some(row) if !row.retired && !elsewhere => {
-                    if let Some(at) = row.signed_in_at_ms {
-                        store.access_signed_in(
-                            &request.request_id,
-                            at,
-                            row.scopes.as_ref(),
-                            now,
-                        )?;
+                    let id = &request.request_id;
+                    let hosted = CardSignIn::of(&request.credential_id)
+                        .is_some_and(|kind| kind.host().is_some());
+                    match (row.signed_in_at_ms, &row.scopes) {
+                        (Some(at), scopes) => {
+                            store.access_signed_in(id, at, scopes.as_ref(), now)?;
+                        }
+                        (None, Some(scopes)) if hosted => store.access_granted(id, scopes, now)?,
+                        (None, _) => {}
                     }
                 }
                 _ => store.access_sign_in_gone(&request.request_id, now)?,
@@ -357,7 +507,7 @@ fn read_lists_after_sign_ins(
     let mut read_one = false;
     for plugin in state.store().listed_plugins()? {
         let Some(row) = sign_in_row(listing, &plugin.credential_id)
-            .filter(|row| row.general_mcp && !row.retired)
+            .filter(|row| row.provider == CardSignIn::Mcp.provider() && !row.retired)
         else {
             continue;
         };
@@ -568,7 +718,7 @@ impl Follow {
         if !changed {
             return Ok(());
         }
-        if !cards.supports_sign_in() {
+        if !cards.supports_sign_in(&request.credential_id) {
             // A restarting Approvals declares nothing for a moment.
             self.wait(key, now);
             return Ok(());

@@ -646,7 +646,7 @@ pub(crate) fn spawn(
                     .reconcile(
                         state.store(),
                         &peer,
-                        |ids, refresh| blocking_section(|| refresh_tools(&state, ids, refresh)),
+                        |ids, refresh| blocking_section(|| installs_applied(&state, ids, refresh)),
                         &*state,
                     )
                     .await;
@@ -732,6 +732,32 @@ pub(crate) fn refresh_tools(state: &ModuleState, ids: Vec<String>, refresh: bool
         .filter(|_| refresh)
     {
         notify();
+    }
+}
+
+/// Take over what an applied generation changed. A plugin that can be used
+/// without a sign-in, or keeps the one it has, gets its tool list read at once;
+/// for the others that starts when their sign-in is bound.
+pub(crate) fn installs_applied(state: &ModuleState, ids: Vec<String>, refresh: bool) {
+    refresh_tools(state, ids.clone(), refresh);
+    for id in &ids {
+        ask_for_first_list(state, id);
+    }
+}
+
+/// Have the probe task read this plugin's tools now, unless its list was read
+/// before. The apps show that they wait for the first list, and the task's own
+/// next pass can be a minute away.
+fn ask_for_first_list(state: &ModuleState, id: &str) {
+    match state.store().waits_for_first_tool_list(OWNER, id) {
+        Ok(true) => state.runtime.probe_waits.ask(OWNER, id),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            target: "catalog",
+            connection_id = %id,
+            %error,
+            "plugin tool list waits for the next probe"
+        ),
     }
 }
 

@@ -7,13 +7,16 @@
 //! same card, and any of them being gone must not keep it from being closed.
 
 use super::*;
-use crate::storage::access_requests::AccessRequest;
+use crate::scope_labels::scope_words;
+use crate::storage::access_requests::{AccessRequest, CardSignIn};
 use crate::storage::target_rules::RuleHolder;
 use crate::text::{bounded_label, prefix_within_chars};
 use std::collections::BTreeSet;
 
 /// What Approvals declares once it can show a card with a sign-in button.
 pub const CAPABILITY: &str = "consent-sign-in/v1";
+/// What it declares once that button can also open a sign-in at Google or Slack.
+pub const HOSTED_CAPABILITY: &str = "consent-sign-in/v2";
 /// What Agent Coordination declares once it can tell a Fonso how its request
 /// for more access ended.
 pub const NOTICES_CAPABILITY: &str = "plugin-access-requests/v1";
@@ -43,6 +46,19 @@ pub fn listed_scopes(scopes: &BTreeSet<String>, quote: &str) -> String {
             .map(|scope| format!("{quote}{scope}{quote}"))
             .collect(),
     )
+}
+
+/// Permissions of `provider` in plain words. Several are quoted, because the
+/// words of one can have commas and an "and" of their own.
+pub fn listed_words(provider: &str, scopes: &BTreeSet<String>) -> String {
+    let words = scopes
+        .iter()
+        .map(|scope| scope_words(Some(provider), scope));
+    if scopes.len() == 1 {
+        words.collect()
+    } else {
+        listed(words.map(|words| format!("“{words}”")).collect())
+    }
 }
 
 /// The page's words for the tools, each once and in the quotes that a person
@@ -118,13 +134,95 @@ fn wish(request: &AccessRequest, service: &str, labels: &BTreeMap<String, String
     }
 }
 
+/// What one kind of sign-in puts on the card. The rest is the same for all.
+struct CardParts {
+    title: String,
+    prompt: String,
+    missing: String,
+    on_that_page: String,
+    sign_in: Value,
+}
+
+/// A sign-in at Google or Slack: the person knows neither the names of the
+/// permissions nor that several plugins share the sign-in. The vault adds what
+/// is already granted, so the card names only what is missing.
+fn hosted_parts(
+    request: &AccessRequest,
+    provider: &str,
+    host: &str,
+    service: &str,
+    wish: &str,
+) -> CardParts {
+    let decision =
+        format!("You decide on {host}'s own page, and only there a permission is added.");
+    let missing = listed_words(provider, &request.missing);
+    let prompt = if request.signed_in_without {
+        let (words, isnt) = if request.missing.len() == 1 {
+            (format!("“{missing}”"), "isn't")
+        } else {
+            (missing.clone(), "aren't")
+        };
+        format!("You signed in at {host}, but {words} {isnt} ticked there yet. {wish} {decision}")
+    } else {
+        format!("{wish} Your {host} sign-in doesn't allow that yet. {decision}")
+    };
+    CardParts {
+        title: format!("{service} needs permission at {host}"),
+        prompt,
+        missing,
+        on_that_page: format!("Tick the box for each permission; {host} may not do it by itself"),
+        sign_in: json!({
+            "label": "Add permission…",
+            "provider": provider,
+            "id": request.credential_id,
+            "scopes": request.missing,
+        }),
+    }
+}
+
 /// The filing for an open request. Filing it again changes the open card.
 pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) -> Value {
     let service = bounded_label(&request.service, 80).unwrap_or_else(|| "The service".into());
+    let wish = wish(request, &service, labels);
+    let hosted = CardSignIn::of(&request.credential_id)
+        .and_then(|kind| Some((kind.provider(), kind.host()?)));
+    let parts = match hosted {
+        Some((provider, host)) => hosted_parts(request, provider, host, &service, &wish),
+        None => mcp_parts(request, &service, &wish),
+    };
+    json!({
+        "kind": "consent",
+        "dedup_key": format!("access:{}", request.connection_id),
+        // Approvals wants to know what a card is about, and replaces the open
+        // card when this changes. So only the connection stands here.
+        "scope": {"connection_id": request.connection_id},
+        "title": parts.title,
+        "prompt": parts.prompt,
+        "facts": [
+            {"label": "Missing", "value": parts.missing},
+            {"label": "Counts for", "value": format!("Every Fonso that may use {service}")},
+            {"label": "On that page", "value": parts.on_that_page},
+        ],
+        "sign_in": parts.sign_in,
+        "options": [
+            {"id": NOT_NOW, "label": "Not now", "effect": "decline"},
+            {"id": DONT_ASK, "label": "Don't ask again", "effect": "decline",
+             "detail": "Fonsos then see only the tools that this sign-in allows."},
+        ],
+        "default": NOT_NOW,
+        "urgency": "normal",
+        "on_expiry": "deny",
+        "material_damage": false,
+        "late_execution": "notify_only",
+        "target": {"kind": "service", "label": service},
+    })
+}
+
+/// A general MCP sign-in at the service itself.
+fn mcp_parts(request: &AccessRequest, service: &str, wish: &str) -> CardParts {
     let lacking = request.lacking();
     let one = lacking.len() == 1;
     let words = quoted_words(request);
-    let wish = wish(request, &service, labels);
     let decision =
         format!("You decide on {service}'s own page, and only there a permission is added.");
     // Permissions and tools are looked for at different times after a sign-in,
@@ -169,42 +267,31 @@ pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) 
         };
         format!("Tick {what}, and again what you allowed before. The page may not remember it.")
     };
-    json!({
-        "kind": "consent",
-        "dedup_key": format!("access:{}", request.connection_id),
-        // Approvals wants to know what a card is about, and replaces the open
-        // card when this changes. So only the connection stands here.
-        "scope": {"connection_id": request.connection_id},
-        "title": format!("{service} needs more access"),
-        "prompt": prompt,
-        "facts": [
-            {"label": "Missing", "value": missing},
-            {"label": "Counts for", "value": format!("Every Fonso that may use {service}")},
-            {"label": "On that page", "value": on_that_page},
-        ],
-        "sign_in": {
+    CardParts {
+        title: format!("{service} needs more access"),
+        prompt,
+        missing,
+        on_that_page,
+        sign_in: json!({
             "label": "Add access…",
             "provider": "mcp",
             "id": request.credential_id,
             "resource": request.resource,
             "scopes": request.challenged,
-        },
-        "options": [
-            {"id": NOT_NOW, "label": "Not now", "effect": "decline"},
-            {"id": DONT_ASK, "label": "Don't ask again", "effect": "decline",
-             "detail": "Fonsos then see only the tools that this sign-in allows."},
-        ],
-        "default": NOT_NOW,
-        "urgency": "normal",
-        "on_expiry": "deny",
-        "material_damage": false,
-        "late_execution": "notify_only",
-        "target": {"kind": "service", "label": service},
-    })
+        }),
+    }
 }
 
-/// Whether Approvals accepts a card for this sign-in. Another address or id
-/// than its rules allow would only be refused on every try.
+/// Whether Approvals accepts a card for `missing` at this sign-in at Google or
+/// Slack.
+pub fn hosted_card_accepts(credential_id: &str, missing: &BTreeSet<String>) -> bool {
+    CardSignIn::of(credential_id).is_some_and(|kind| kind.host().is_some() && kind.fits(missing))
+        && !prefix_within_chars(credential_id, 200).1
+        && credential_id.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+/// Whether Approvals accepts a card for this general MCP sign-in. Another
+/// address or id than its rules allow would only be refused on every try.
 pub fn card_accepts(credential_id: &str, resource: &str) -> bool {
     let address = reqwest::Url::parse(resource).is_ok_and(|url| {
         url.scheme() == "https"
@@ -249,8 +336,14 @@ fn card_unknown(error: &ElicitationCallError) -> bool {
 }
 
 impl ConsentCards {
-    pub fn supports_sign_in(&self) -> bool {
-        self.route.module_provides("cingulate", CAPABILITY)
+    /// Whether Approvals can show the button for this vault credential.
+    pub fn supports_sign_in(&self, credential_id: &str) -> bool {
+        let capability = match CardSignIn::of(credential_id) {
+            Some(CardSignIn::Mcp) => CAPABILITY,
+            Some(CardSignIn::Google | CardSignIn::Slack) => HOSTED_CAPABILITY,
+            None => return false,
+        };
+        self.route.module_provides("cingulate", capability)
     }
 
     pub fn takes_access_notices(&self) -> bool {
@@ -487,5 +580,18 @@ mod tests {
             &format!("oauth:mcp:{}", "x".repeat(191)),
             "https://a.test/"
         ));
+    }
+
+    #[test]
+    fn a_card_for_google_or_slack_holds_at_most_64_permissions() {
+        let names = |count: usize| set((0..count).map(|n| format!("scope:{n:03}")));
+        for id in ["oauth:google-workspace", "oauth:slack:team"] {
+            assert!(hosted_card_accepts(id, &names(64)));
+            assert!(!hosted_card_accepts(id, &names(65)));
+            assert!(!hosted_card_accepts(id, &names(0)));
+        }
+        for id in ["oauth:mcp:mcp.example.test", "oauth:notion", "apikey:slack"] {
+            assert!(!hosted_card_accepts(id, &names(1)), "{id}");
+        }
     }
 }

@@ -3,39 +3,14 @@ use plexus_core::{
     jcs,
     manifest::{ActionBaseline, AppManifest, AuthMode, Risk},
     permissions::action_short_title,
+    scope_labels::scope_label,
     storage::catalog_plugins::{preserves_plugin_authority, Install},
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 const MAX_REVIEW_BYTES: usize = 1024 * 1024;
-
-fn scope_label(profile: Option<&str>, scope: &str) -> Option<&'static str> {
-    static GOOGLE_WORKSPACE: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
-    static SLACK: OnceLock<BTreeMap<&str, &str>> = OnceLock::new();
-    let (labels, source) = match profile {
-        Some("google-workspace") => (
-            &GOOGLE_WORKSPACE,
-            include_str!("scope_labels/google-workspace.tsv"),
-        ),
-        Some("slack") => (&SLACK, include_str!("scope_labels/slack.tsv")),
-        _ => return None,
-    };
-    labels
-        .get_or_init(|| {
-            source
-                .lines()
-                .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                .map(|line| {
-                    line.split_once('\t')
-                        .expect("scope and label separated by tab")
-                })
-                .collect()
-        })
-        .get(scope)
-        .copied()
-}
 
 fn scope_facts<'a>(
     profile: Option<&str>,

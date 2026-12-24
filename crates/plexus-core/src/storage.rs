@@ -255,6 +255,8 @@ mod counted_store;
 pub mod access_requests;
 #[path = "store/connections_overview.rs"]
 mod connections_overview;
+#[path = "store/granted_scopes.rs"]
+pub mod granted_scopes;
 #[path = "store/queued_store.rs"]
 mod queued_store;
 #[path = "store/service_tool_lists.rs"]

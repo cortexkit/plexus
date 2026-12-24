@@ -2,6 +2,7 @@
 
 use cortexkit_store::{Migration, MigrationOutcome, StorageDescriptor, StoreError};
 use rusqlite::{Connection, Transaction};
+use std::collections::BTreeMap;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Condvar, Mutex, PoisonError,
@@ -15,6 +16,8 @@ pub(super) struct SqliteStore {
     pub(super) fleet_work: tokio::sync::Notify,
     pub(super) local_only_watches: AtomicUsize,
     pub(super) contested_repositories: Mutex<Vec<String>>,
+    /// See [`super::granted_scopes`].
+    pub(super) granted_scopes: Mutex<BTreeMap<String, super::granted_scopes::Scopes>>,
 }
 
 pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore, StoreError> {
@@ -26,6 +29,7 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
         fleet_work: Default::default(),
         local_only_watches: Default::default(),
         contested_repositories: Default::default(),
+        granted_scopes: Default::default(),
     })
 }
 

@@ -1,10 +1,12 @@
 //! A single read transaction for the app's non-secret connection facts.
 
 use super::{
-    connections_store::decode_connection_binding, web_search_store as web_search, ConnectionRecord,
-    PlexusStore, CATALOG_PRINCIPAL,
+    connections_store::decode_connection_binding,
+    granted_scopes::{split_scopes, Scopes},
+    web_search_store as web_search, ConnectionRecord, PlexusStore, CATALOG_PRINCIPAL,
 };
 use crate::credentials::ConnectionCredentialBinding;
+use crate::scope_labels::scope_label;
 use crate::text::bounded_label;
 use crate::web_search::{connection_status_can_search, providers};
 use cortexkit_store::StoreError;
@@ -62,6 +64,21 @@ struct ConnectionRow {
     /// Only on plugin connections whose sign-in can get more access by a card.
     #[serde(flatten)]
     access: Option<super::access_requests::AccessFacts>,
+    /// The permissions that the plugin declares and its sign-in doesn't have.
+    /// Absent when there are none, and when the vault doesn't say what the
+    /// sign-in has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing_scopes: Option<Scopes>,
+    /// The same permissions in the same order, for a person to read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing_access: Option<Vec<MissingAccess>>,
+}
+
+#[derive(Serialize)]
+struct MissingAccess {
+    scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -151,9 +168,11 @@ impl PlexusStore {
         at_ms: i64,
         include_counts: bool,
     ) -> Result<ConnectionsOverview, StoreError> {
+        // Copied before the read: a change after this wakes the watches again.
+        let granted = self.all_granted_scopes();
         // The store opens one deferred read transaction around this closure.
         let (mut overview, counts) = self.inner.with_read(|conn| {
-            let connections = read_connections(conn)?;
+            let connections = read_connections(conn, &granted)?;
             let counts = self.plugin_grant_counts_on_conn(conn)?;
             let bots = read_bots(conn)?;
             let month_starts_again_ms = conn.query_row(
@@ -338,7 +357,10 @@ fn tool_counts(conn: &Connection) -> rusqlite::Result<BTreeMap<(String, String),
     rows.collect()
 }
 
-fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
+fn read_connections(
+    conn: &Connection,
+    granted: &BTreeMap<String, Scopes>,
+) -> rusqlite::Result<Vec<ConnectionRow>> {
     let mut tool_counts = tool_counts(conn)?;
     let mut statement = conn.prepare(
         "SELECT c.connection_id, c.app_key, c.principal, p.package, c.credential_binding, c.status,
@@ -351,7 +373,7 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
                      THEN json_extract(m.manifest_json,'$.transport.url') END
             END,
             CASE WHEN json_valid(m.manifest_json) THEN json_extract(m.manifest_json,'$.transport.kind') END,
-            c.transport_config, c.health_state
+            c.transport_config, c.health_state, p.oauth_scopes
          FROM connections c
          LEFT JOIN catalog_plugin_installs p ON c.principal = 'direct'
              AND p.connection_id = c.connection_id AND p.key = c.app_key
@@ -393,6 +415,22 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             .map(|_| super::access_requests::facts_on_conn(conn, &key.1, credential.as_deref()))
             .transpose()?
             .flatten();
+        let declared = super::catalog_plugins::map_scopes(row.get(11)?)?;
+        let missing_scopes = credential
+            .as_ref()
+            .and_then(|id| granted.get(id))
+            .map(|granted| split_scopes(&declared, granted).1)
+            .filter(|missing| !missing.is_empty());
+        let missing_access = missing_scopes.as_ref().map(|missing| {
+            let provider = credential.as_deref().and_then(credential_provider);
+            missing
+                .iter()
+                .map(|scope| MissingAccess {
+                    scope: scope.clone(),
+                    label: scope_label(provider, scope),
+                })
+                .collect()
+        });
         let purpose = (app_key == "github")
             .then(|| crate::github_watch::connection_purpose(&key.0, &key.1))
             .flatten();
@@ -412,6 +450,8 @@ fn read_connections(conn: &Connection) -> rusqlite::Result<Vec<ConnectionRow>> {
             tools,
             local,
             access,
+            missing_scopes,
+            missing_access,
         })
     })?;
     rows.collect()
@@ -424,6 +464,11 @@ fn display_credential(binding: Option<Vec<u8>>) -> Option<String> {
         // not be exposed, including for a revoked connection.
         Err(_) => None,
     })
+}
+
+/// The vault provider that a credential reference names.
+fn credential_provider(reference: &str) -> Option<&str> {
+    reference.split(':').nth(1)
 }
 
 /// The account a credential reference names, for a person to read.
