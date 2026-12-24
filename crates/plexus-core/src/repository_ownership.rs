@@ -595,6 +595,64 @@ pub enum Claim {
     NotTheirs,
 }
 
+/// Which projects claim which repositories, from one reply of the registry, so
+/// that a caller with several repositories asks it once.
+pub struct RepositoryClaims {
+    /// Lowercase `(owner, name)`, with at least one project each.
+    claimants: BTreeMap<(String, String), BTreeSet<String>>,
+    /// Projects with a folder that the registry couldn't look into. They may
+    /// have more repositories than it says.
+    unread: BTreeSet<String>,
+}
+
+impl RepositoryClaims {
+    /// `None` when the registry doesn't answer.
+    pub fn read(registry: &dyn RepositoryRegistry) -> Option<Self> {
+        let reply = registry.enumerate()?;
+        Some(Self {
+            claimants: claimed_repositories(&reply),
+            unread: reply
+                .projects
+                .iter()
+                .filter(|project| folder_unread(project))
+                .map(|project| project.project_id.clone())
+                .collect(),
+        })
+    }
+
+    fn known(&self, repository: &str) -> BTreeSet<String> {
+        repository
+            .split_once('/')
+            .and_then(|(owner, repo)| self.claimants.get(&(owner.to_owned(), repo.to_owned())))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Every project that claims `repository`, a lowercase `owner/name`.
+    /// `None` means that none is known, but that it may be in a folder that
+    /// couldn't be read.
+    pub fn of(&self, repository: &str) -> Option<BTreeSet<String>> {
+        let claimants = self.known(repository);
+        (!claimants.is_empty() || self.unread.is_empty()).then_some(claimants)
+    }
+
+    /// Whose `repository` is, seen from `projects`. `None` means that it may be
+    /// in a folder of these projects that couldn't be read.
+    fn seen_from(&self, projects: &BTreeSet<String>, repository: &str) -> Option<Claim> {
+        let claimants = self.known(repository);
+        if !claimants.is_disjoint(projects) {
+            return Some(if claimants.len() == 1 {
+                Claim::Theirs
+            } else {
+                Claim::Several
+            });
+        }
+        self.unread
+            .is_disjoint(projects)
+            .then_some(Claim::NotTheirs)
+    }
+}
+
 /// Whose `repository` (a lowercase `owner/name`) is, seen from `projects`.
 /// `None` means that the registry didn't say, or couldn't read a folder of these
 /// projects in which the repository may be.
@@ -603,19 +661,7 @@ pub fn claim_on(
     projects: &BTreeSet<String>,
     repository: &str,
 ) -> Option<Claim> {
-    let reply = registry.enumerate()?;
-    let key = repository.split_once('/')?;
-    let claimants = claimed_repositories(&reply)
-        .remove(&(key.0.to_owned(), key.1.to_owned()))
-        .unwrap_or_default();
-    if !claimants.is_disjoint(projects) {
-        return Some(if claimants.len() == 1 {
-            Claim::Theirs
-        } else {
-            Claim::Several
-        });
-    }
-    (!folders_unread(&reply, projects)).then_some(Claim::NotTheirs)
+    RepositoryClaims::read(registry)?.seen_from(projects, repository)
 }
 
 fn folders_unread(reply: &EnumerateReply, projects: &BTreeSet<String>) -> bool {
@@ -623,7 +669,12 @@ fn folders_unread(reply: &EnumerateReply, projects: &BTreeSet<String>) -> bool {
         .projects
         .iter()
         .filter(|project| projects.contains(&project.project_id))
-        .any(|project| project.root_records.is_none() || unread(project))
+        .any(folder_unread)
+}
+
+/// Whether the project may have repositories that the registry doesn't name.
+fn folder_unread(project: &Project) -> bool {
+    project.root_records.is_none() || unread(project)
 }
 
 pub fn run_and_report(

@@ -1,0 +1,22 @@
+{
+  "reply": {
+    "body": {
+      "repositories": [
+        {
+          "covered": false,
+          "reason": "repository_not_readable",
+          "repository": "example-org/alpha"
+        }
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.coverage",
+    "params": {
+      "repositories": [
+        "example-org/alpha"
+      ]
+    }
+  }
+}

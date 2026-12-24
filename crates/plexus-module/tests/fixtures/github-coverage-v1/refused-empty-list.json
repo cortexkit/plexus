@@ -1,0 +1,15 @@
+{
+  "reply": {
+    "body": {
+      "code": "invalid_request",
+      "message": "invalid connections app request"
+    },
+    "type": "Error"
+  },
+  "request": {
+    "method": "github.coverage",
+    "params": {
+      "repositories": []
+    }
+  }
+}

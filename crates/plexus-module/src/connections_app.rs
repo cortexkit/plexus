@@ -1,7 +1,11 @@
 //! Operator-app routes for connection facts, watch delivery and spending limits.
 
 use super::*;
-use plexus_core::{jcs::jcs_sha256, web_search::providers::provider_named};
+use plexus_core::{
+    jcs::jcs_sha256,
+    storage::github_bot_state::{BotStage, BotState},
+    web_search::providers::provider_named,
+};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
@@ -10,6 +14,8 @@ pub(super) const EMAIL_SENDERS: &str = "connections.email_senders";
 pub(super) const SIGN_IN_SCOPES: &str = "connections.sign_in_scopes";
 pub(super) const WATCH: &str = "connections.watch";
 pub(super) const LIMIT: &str = "search.set_monthly_limit";
+pub(super) const GITHUB_COVERAGE: &str = "github.coverage";
+pub(super) const GITHUB_BOT: &str = "github.bot";
 
 mod watches;
 pub(super) use watches::Watches;
@@ -17,7 +23,7 @@ pub(super) use watches::Watches;
 pub(super) fn is_method(method: &str) -> bool {
     matches!(
         method,
-        OVERVIEW | EMAIL_SENDERS | SIGN_IN_SCOPES | WATCH | LIMIT
+        OVERVIEW | EMAIL_SENDERS | SIGN_IN_SCOPES | WATCH | LIMIT | GITHUB_COVERAGE | GITHUB_BOT
     )
 }
 
@@ -60,6 +66,18 @@ struct WatchParams {
 struct LimitParams {
     provider: String,
     limit: Value,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GithubCoverageParams {
+    repositories: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GithubBotParams {
+    agent_id: String,
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ErrorBody> {
@@ -192,8 +210,50 @@ pub(super) fn execute(
                 .map_err(|error| store_failure(&error))?;
             Ok(json!({"provider":provider,"previous":previous,"limit":limit}))
         }
+        GITHUB_COVERAGE => {
+            let GithubCoverageParams { repositories } = decode(envelope.params)?;
+            if !(1..=github_repository_coverage::MAX_REPOSITORIES).contains(&repositories.len()) {
+                return Err(invalid_request());
+            }
+            github_repository_coverage::for_app(&state.runtime, &repositories)
+                .map_err(|error| store_failure(&error))
+        }
+        GITHUB_BOT => {
+            let GithubBotParams { agent_id } = decode(envelope.params)?;
+            let bot = state
+                .store()
+                .github_bot_state(&agent_id)
+                .map_err(|error| store_failure(&error))?;
+            Ok(github_bot(bot))
+        }
         _ => Err(invalid_request()),
     }
+}
+
+/// The reply of `github.bot`. A member that doesn't apply is left out.
+fn github_bot(bot: BotState) -> Value {
+    let mut reply = json!({"state": bot.stage});
+    if let Some(slug) = bot.slug {
+        reply["slug"] = json!(slug);
+    }
+    match (bot.stage, bot.waiting) {
+        // The list stands beside the state it explains.
+        (BotStage::WaitingForApproval, Some(waiting)) => {
+            reply["card_id"] = json!(waiting.card_id);
+            reply["repositories"] = json!(waiting.repositories);
+        }
+        (BotStage::Ready, waiting) => {
+            reply["repositories"] = json!(bot.usable);
+            if let Some(waiting) = waiting {
+                reply["waiting"] = json!(waiting);
+            }
+        }
+        _ => {}
+    }
+    if !bot.refused.is_empty() {
+        reply["refused"] = json!(bot.refused);
+    }
+    reply
 }
 
 /// Append a row for each server in the local MCP adapter's settings that no

@@ -1962,6 +1962,24 @@ CREATE INDEX idx_trigger_events_unacked
     WHERE acked_at_ms IS NULL;
 ",
     },
+    // Whether the last complete look at a bot's installation found a repository
+    // to ask the person about. The records of repositories can't say that:
+    // without any, the installation may just as well not have been read yet. It
+    // isn't a column of the handle, because every write there counts as a change
+    // of the bot. A disabled bot is looked at afresh once it is enabled again.
+    Migration {
+        version: 106,
+        statements: "
+CREATE TABLE github_installation_look (
+    app_handle_id TEXT PRIMARY KEY NOT NULL REFERENCES github_app_handle(app_handle_id) ON DELETE CASCADE,
+    nothing_to_ask INTEGER NOT NULL CHECK(nothing_to_ask IN (0,1))
+);
+CREATE TRIGGER github_installation_look_handle_disabled AFTER UPDATE OF status ON github_app_handle
+WHEN NEW.status = 'disabled' BEGIN
+    DELETE FROM github_installation_look WHERE app_handle_id = NEW.app_handle_id;
+END;
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

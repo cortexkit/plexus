@@ -1,0 +1,25 @@
+{
+  "reply": {
+    "body": {
+      "refused": [
+        {
+          "code": "declined",
+          "repository": "example-org/alpha"
+        },
+        {
+          "code": "declined",
+          "repository": "example-org/beta"
+        }
+      ],
+      "slug": "ada-bot",
+      "state": "no_repository"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.bot",
+    "params": {
+      "agent_id": "agent_0123456789abcdef"
+    }
+  }
+}

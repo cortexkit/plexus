@@ -330,6 +330,9 @@ pub mod github_bot_grants;
 #[path = "store/github_bot_reads.rs"]
 pub mod github_bot_reads_store;
 
+#[path = "store/github_bot_state.rs"]
+pub mod github_bot_state;
+
 #[path = "store/github_bot_package.rs"]
 pub mod github_bot_package;
 

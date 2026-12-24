@@ -156,6 +156,22 @@ with the retryable `agent_projects_unavailable`, never answered with "not
 covered". Every other caller gets `events_get_carrier_refused`. The read asks only
 Agents and Projects, charges no read budget and writes one audit row.
 
+**GitHub reads for the Alfonso app.** `github.coverage` says for up to 100
+repositories of a project's page whether its Fonsos get GitHub notices, and `github.bot` says how far a Fonso's own
+bot is. Both are management queries for the desktop app, on this computer or
+paired; phones, Fonsos and flows are refused. Coverage for the app is about the
+Fonsos of the project that claims the repository, so it names every claiming
+project under `several_projects` and has `no_project` where a Fonso hears
+`not_your_project`. It uses the same `GithubWatching::check` and project labels
+as the Fonso's read (both are in `github_repository_coverage.rs`). A Fonso's own
+bot can let that one Fonso hear more than the app says for the project. If
+Agents and Projects can't say whose a repository is, its row has
+`covered: null`, unless a watch still has a project. `github.bot`
+(`store/github_bot_state.rs`) is polled, so it reads only the store. A look at an
+installation that finds nothing to ask for leaves no record of a repository;
+`github_installation_look` notes it, and without that note the bot counts as not
+looked at yet.
+
   GitHub App bot requests go through plexus. The `github` tool has three operations: `bot_request` (governed writes with ownership pre-reads, or recording an issue a Fonso has seen), `bindings.read` (one handle connection), and `bindings.read_for_agent` (one registry Fonso's handles). Both binding reads expose only rows whose handle connection the caller has an active module invoke grant on. Repository-bound issue and CI reads use the separate `github_read` tool; the former `github`/`read` operation is no longer accepted.
 
 The GitHub relay can supply `action_digest` on `bot_request`, `github_read` and `github.read.bulk`; it does not change receipt fingerprints, and Plexus accepts it only when a carried vault vocabulary defines the action at that digest and covers its narrowed-key legs, including ownership pre-reads. For a request without a digest (Automations' `github_react`, older callers) Plexus names the newest carried definition of the request's own action, because a vault in grants mode refuses a key request that names none; `agent_policy.token_legs.without_action` in the health metrics counts, by policy kind, the key requests that still name none. Plexus forwards the action and digest to vaults advertising `policy-token-action/v1` and advertises its own support in `role.describe` only once the newest carried vocabulary covers every narrowed-key leg.

@@ -909,6 +909,9 @@ impl ApprovalPass<'_> {
             if !self.grants_mode() {
                 break;
             }
+            self.store
+                .note_github_installation_look(&handle.app_handle_id, requested.is_empty())
+                .map_err(|_| "store_error")?;
             let reply = self
                 .vault
                 .manifest_call(
