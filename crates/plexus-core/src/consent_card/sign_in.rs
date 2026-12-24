@@ -527,7 +527,7 @@ mod tests {
         };
         let rest = "You decide on Cloudflare's own page, and only there a permission is added.";
         let missing = set(["workers:write"]);
-        let mut one = request(&[("plex", "Execute")], missing.clone());
+        let mut one = request(&[("cedar", "Execute")], missing.clone());
         assert_eq!(
             prompt(&one),
             format!("Cedar wants to use “Execute” in Cloudflare. The sign-in doesn't allow that yet. {rest}")
@@ -537,7 +537,10 @@ mod tests {
             prompt(&one),
             format!("You signed in at Cloudflare, but `workers:write` isn't ticked there yet. Cedar wants to use “Execute” in Cloudflare. {rest}")
         );
-        let quotes = request(&[("alf", "Say “hi”"), ("plex", "Execute")], missing.clone());
+        let quotes = request(
+            &[("birch", "Say “hi”"), ("cedar", "Execute")],
+            missing.clone(),
+        );
         assert!(prompt(&quotes).starts_with("Birch wants to use “Say 'hi'” in Cloudflare. "));
         assert!(prompt(&request(&[("unknown-id", "Execute")], missing))
             .starts_with("A Fonso (unknown-id) wants to use “Execute” in Cloudflare. "));
@@ -549,12 +552,12 @@ mod tests {
         let missing = set(["workers:write"]);
         let mut waiting = Vec::new();
         for (count, names_asker) in [(1, true), (2, true), (3, false), (4, true), (5, true)] {
-            let askers: Vec<_> = ["plex", "alf", "cue", "ada", "unknown-id"][..count]
+            let askers: Vec<_> = ["cedar", "birch", "cue", "ada", "unknown-id"][..count]
                 .iter()
                 .map(|agent| (*agent, "Execute"))
                 .collect();
             let body = request_body(&request(&askers, missing.clone()), &labels(), names_asker);
-            let shown = names_asker.then(|| json!({"agent_id": "plex"}));
+            let shown = names_asker.then(|| json!({"agent_id": "cedar"}));
             assert_eq!(body.get("asked_by"), shown.as_ref());
             assert!(body["prompt"].as_str().unwrap().starts_with("Cedar wants"));
             waiting.push(
@@ -593,7 +596,7 @@ mod tests {
                 body["facts"][2]["value"].as_str().unwrap().to_owned(),
             )
         };
-        let mut card = request(&[("plex", "Update issue")], BTreeSet::new());
+        let mut card = request(&[("cedar", "Update issue")], BTreeSet::new());
         card.wanted
             .insert("update_issue".into(), tool("Triage Issues"));
         let (prompt, missing, page) = text(&card);
