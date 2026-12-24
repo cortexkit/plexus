@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-posthog",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "PostHog",
   "summary": "Analyze product usage and manage feature flags in PostHog.",
@@ -29,7 +29,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "1c56a899097b10900cc7a91968dc7d1413de1768d61f3ec6c788056adb2e6ea9",
+      "sha256": "590fbcf00aab086cbfa8835dd639b402d94c067dd36d5563b23e4477e2697c36",
       "bytes": 248
     },
     {
@@ -39,8 +39,8 @@
     },
     {
       "path": "skills/setup/SKILL.md",
-      "sha256": "c7667709f1ee54db3b2533271271cbfbd844f1a811cec6629f03b465c39217f5",
-      "bytes": 3980
+      "sha256": "81912fa5e5f3e9d64f118bcb9fcfb47fd3669203a655f9cb44730db62d784426",
+      "bytes": 6545
     },
     {
       "path": "skills/setup/agents/openai.yaml",
@@ -49,7 +49,7 @@
     },
     {
       "path": "upstream.json",
-      "sha256": "5624e03d063a8c0c97c1c81e774bf940800a7b06a98456584cd131e5ea01d100",
+      "sha256": "af102391360e5dc81afa76eae98b051b65fcb5df08611ee3d58ab06609b0ecce",
       "bytes": 275
     }
   ],
