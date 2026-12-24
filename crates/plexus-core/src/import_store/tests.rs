@@ -1330,6 +1330,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "watched_repository_places"
             | "catalog_plugin_installs"
             | "catalog_plugin_pick_offers"
+            | "catalog_plugin_pick_offer_packages"
             | "catalog_plugin_retired_tool_names"
             | "plugin_grant_sources"
             | "github_bot_package_decision"

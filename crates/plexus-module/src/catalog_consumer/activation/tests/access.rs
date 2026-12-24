@@ -1,8 +1,12 @@
 use super::*;
 use crate::catalog_consumer::{dispatch, picks::Fleet, CHECK};
 use plexus_core::now_ms;
-use plexus_core::storage::catalog_plugins::{PluginAccessState, PluginPickOffer};
+use plexus_core::storage::catalog_plugins::{
+    PluginAccessState, PluginPickOffer, PluginPickSection,
+};
 use std::sync::Mutex;
+
+mod several_picks;
 
 const A: &str = "agent_0000000000000001";
 const B: &str = "agent_0000000000000002";
@@ -138,7 +142,7 @@ struct NoFleetLookup;
 
 impl Fleet for NoFleetLookup {
     async fn identity(&self) -> Result<Value, Refusal> {
-        panic!("no fleet lookup without exactly one candidate");
+        panic!("no fleet lookup without a question to ask");
     }
 }
 
@@ -229,9 +233,23 @@ fn stored_offer(store: &PlexusStore, reply: &Value) -> PluginPickOffer {
         .as_str()
         .expect("check returned picks");
     store
-        .catalog_plugin_pick_offer(digest)
+        .catalog_plugin_pick_offers(digest)
         .unwrap()
+        .into_iter()
+        .next()
         .expect("check stored picks")
+}
+
+/// The one section of an offer that asks about one plugin, with that plugin's
+/// name and manifest hash.
+fn only_offered(offer: &PluginPickOffer) -> (&PluginPickSection, &str, &str) {
+    let [section] = &offer.sections[..] else {
+        panic!("expected one section: {offer:?}");
+    };
+    assert_eq!(section.key, "alfonsos");
+    assert_eq!(section.packages.len(), 1, "{offer:?}");
+    let (package, manifest) = section.packages.first_key_value().unwrap();
+    (section, package, manifest)
 }
 
 #[tokio::test]
@@ -251,14 +269,15 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
     );
     let install = check(&store, &[&v1], &fleet()).await;
     let offer = stored_offer(&store, &install);
-    assert_eq!(offer.package, PACKAGE);
-    assert_eq!(offer.manifest_sha256, v1.pin["manifest_sha256"]);
+    let (section, package, manifest) = only_offered(&offer);
+    assert_eq!(package, PACKAGE);
+    assert_eq!(manifest, v1.pin["manifest_sha256"]);
     assert_eq!(
-        offer.option_ids,
+        section.option_ids,
         [A.into(), B.into(), "agent_0000000000000003".into()].into()
     );
     let empty = check(&store, &[&v1], &FleetReply(Ok(json!({"agents":[]})))).await;
-    let many = check(&store, &[&v1, &notion], &NoFleetLookup).await;
+    let mut many = check(&store, &[&v1, &notion], &fleet()).await;
     let unavailable = check(&store, &[&v1], &FleetReply(Err(picks::fleet_unavailable()))).await;
     let mut activation = Activation::default();
     let events = Events::default();
@@ -267,7 +286,10 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
         .await
         .unwrap();
     let one_with_unchanged = check(&store, &[&notion, &v1], &fleet()).await;
-    assert_eq!(stored_offer(&store, &one_with_unchanged).package, PACKAGE);
+    assert_eq!(
+        only_offered(&stored_offer(&store, &one_with_unchanged)).1,
+        PACKAGE
+    );
     assert_eq!(
         one_with_unchanged["result"]["picks_digest"],
         install["result"]["picks_digest"]
@@ -281,12 +303,12 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
     assert!(events.take().is_empty());
     let preserve = check(&store, &[&preserving], &fleet()).await;
     assert_eq!(
-        stored_offer(&store, &preserve).manifest_sha256,
+        only_offered(&stored_offer(&store, &preserve)).2,
         preserving.pin["manifest_sha256"]
     );
     let breaks = check(&store, &[&breaking], &fleet()).await;
     assert_eq!(
-        stored_offer(&store, &breaks).manifest_sha256,
+        only_offered(&stored_offer(&store, &breaks)).2,
         breaking.pin["manifest_sha256"]
     );
     assert_eq!(
@@ -297,6 +319,12 @@ async fn check_pins_labels_sorting_and_candidate_counts() {
             {"id":"agent_0000000000000003","label":"Sam"},
         ])
     );
+    // This sample was recorded when a card with two new plugins asked nothing.
+    // The question it asks now is recorded in plugin-picks-several-v1; the
+    // rest of the reply is unchanged.
+    let question = many["result"].as_object_mut().unwrap();
+    assert!(question.remove("card_picks").is_some());
+    assert!(question.remove("picks_digest").is_some());
     for without_offer in [&empty, &many] {
         assert_eq!(without_offer["result"]["ok"], true);
         assert!(without_offer["result"].get("card_picks").is_none());
@@ -361,7 +389,7 @@ async fn preserving_update_offers_only_fonsos_without_access() {
     let offer = stored_offer(&store, &reply);
     assert_eq!(offer.picks_digest, digest);
     assert_eq!(
-        offer.option_ids,
+        only_offered(&offer).0.option_ids,
         [B.into(), "agent_0000000000000003".into()].into()
     );
     let section = &card_picks["sections"][0];
@@ -500,7 +528,9 @@ async fn recorded_request_gets_the_recorded_note_section_on_an_update_that_keeps
         recorded["result"]["picks_digest"]
     );
     assert_eq!(
-        stored_offer(&update.store, &reply).option_ids,
+        only_offered(&stored_offer(&update.store, &reply))
+            .0
+            .option_ids,
         [A.into()].into()
     );
 }
@@ -590,7 +620,10 @@ async fn revoking_update_names_the_fonsos_with_access_when_the_check_accepts_it(
         assert_eq!(section["preselected"], expected, "{reply}");
         assert_eq!(section["options"].as_array().unwrap().len(), 2, "{reply}");
         let offer = stored_offer(&update.store, &reply);
-        assert_eq!(offer.option_ids, [A.into(), B.into()].into());
+        assert_eq!(
+            only_offered(&offer).0.option_ids,
+            [A.into(), B.into()].into()
+        );
         assert_eq!(
             offer.picks_digest,
             plexus_core::jcs::sha256_hex(
@@ -1189,25 +1222,13 @@ async fn identical_picks_cannot_rebind_another_packages_approval() {
     let digest = stored_offer(&store, &first_reply).picks_digest;
     assert_eq!(other_reply["result"]["picks_digest"], digest);
 
-    let refused = check(&store, &[&other], &fleet()).await;
-    assert_eq!(refused["result"]["ok"], false, "{refused}");
-    assert_eq!(refused["result"]["refusals"][0]["reason"],
-        "card_picks_digest_collision: these Fonso choices are already bound to another package or manifest");
-
     let status = approved(&digest, &[A]);
+    // The other package was never offered in this store, so the approval of
+    // the first one must not count for it.
     let events = Events::default();
     let mut activation = Activation::default();
-    Peer::new("first-package", &[&first])
-        .card(Ok(status.clone()))
-        .apply(&mut activation, &store, &events)
-        .await
-        .unwrap();
-    assert_eq!(events.take(), [event(A, "granted")]);
-    assert!(store.catalog_plugin_pick_offer(&digest).unwrap().is_none());
-    assert_eq!(check(&store, &[&other], &fleet()).await, refused);
-
     Peer::new("other-package", &[&other])
-        .card(Ok(status))
+        .card(Ok(status.clone()))
         .apply(&mut activation, &store, &events)
         .await
         .unwrap();
@@ -1215,6 +1236,40 @@ async fn identical_picks_cannot_rebind_another_packages_approval() {
     assert_eq!(
         store.catalog_plugin_access_state(A, NOTION).unwrap(),
         PluginAccessState::None
+    );
+    Peer::new("without-other", &[])
+        .active()
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+
+    // Its own check is not refused because of the first package's offer, and
+    // each package then gets what was picked on its own card.
+    assert_eq!(
+        check(&store, &[&other], &fleet()).await["result"],
+        other_reply["result"]
+    );
+    Peer::new("first-package", &[&first])
+        .card(Ok(status))
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(events.take(), [event(A, "granted")]);
+    assert_eq!(
+        store.catalog_plugin_access_state(A, NOTION).unwrap(),
+        PluginAccessState::None
+    );
+    let offers = store.catalog_plugin_pick_offers(&digest).unwrap();
+    assert_eq!(offers.len(), 1, "the first package's offer is used up");
+    assert_eq!(only_offered(&offers[0]).1, NOTION);
+    Peer::new("other-package-asked", &[&other])
+        .card(Ok(approved(&digest, &[B])))
+        .apply(&mut activation, &store, &events)
+        .await
+        .unwrap();
+    assert_eq!(
+        events.take(),
+        [json!({"agent_id":B,"package":NOTION,"state":"granted"})]
     );
 }
 
@@ -1352,9 +1407,15 @@ async fn tagged_approved_install_review_grants_only_its_pick() {
     store
         .save_catalog_plugin_pick_offer(&PluginPickOffer {
             picks_digest: reply["result"]["picks_digest"].as_str().unwrap().into(),
-            package: package.into(),
-            manifest_sha256: signed.pin["manifest_sha256"].as_str().unwrap().into(),
-            option_ids: ids.iter().map(|id| (*id).into()).collect(),
+            sections: vec![PluginPickSection {
+                key: "alfonsos".into(),
+                option_ids: ids.iter().map(|id| (*id).into()).collect(),
+                packages: [(
+                    package.into(),
+                    signed.pin["manifest_sha256"].as_str().unwrap().into(),
+                )]
+                .into(),
+            }],
             created_at_ms: now_ms(),
         })
         .unwrap();
@@ -1434,19 +1495,19 @@ async fn transient_card_read_retries_without_apply_and_revoked_picks_stay_revoke
     assert_eq!(peer.calls(ACK_ACTIVATION), 0);
     assert!(events.take().is_empty());
     assert!(store.catalog_plugin_installs().unwrap().is_empty());
-    assert!(store
-        .catalog_plugin_pick_offer(&offer.picks_digest)
+    assert!(!store
+        .catalog_plugin_pick_offers(&offer.picks_digest)
         .unwrap()
-        .is_some());
+        .is_empty());
 
     let peer = Peer::new("install", &signed).card(Ok(approved(&offer.picks_digest, &[A])));
     peer.apply(&mut activation, &store, &events).await.unwrap();
     assert_eq!(events.take(), [event(A, "granted")]);
     assert_eq!(peer.calls(ACK_ACTIVATION), 1);
     assert!(store
-        .catalog_plugin_pick_offer(&offer.picks_digest)
+        .catalog_plugin_pick_offers(&offer.picks_digest)
         .unwrap()
-        .is_none());
+        .is_empty());
     assert_eq!(
         store
             .revoke_catalog_plugin_access(A, PACKAGE, OWNER)
@@ -1478,10 +1539,10 @@ async fn transient_card_read_retries_without_apply_and_revoked_picks_stay_revoke
         backup.to_string_lossy().into_owned(),
     ))
     .unwrap();
-    assert!(restored
-        .catalog_plugin_pick_offer(&offer.picks_digest)
+    assert!(!restored
+        .catalog_plugin_pick_offers(&offer.picks_digest)
         .unwrap()
-        .is_some());
+        .is_empty());
     let mut activation = Activation::default();
     peer.apply(&mut activation, &restored, &events)
         .await

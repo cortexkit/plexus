@@ -459,10 +459,10 @@ async fn review_packages(
         if !needs.is_empty() {
             reply["result"]["needs"] = Value::Array(needs);
         }
-        if let [(package, connector, prior)] = &candidates[..] {
+        if !candidates.is_empty() {
             match tokio::time::timeout_at(
                 deadline,
-                picks::offer(package, connector, *prior, store, fleet, accepts),
+                picks::offer(&candidates, store, fleet, accepts),
             )
             .await
             .unwrap_or_else(|_| Err(picks::fleet_unavailable()))
@@ -473,9 +473,13 @@ async fn review_packages(
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    return Ok(
-                        json!({"result":{"ok":false,"refusals":[error.entry(&package.name)]}}),
-                    )
+                    // The question is about the card as a whole, so every plugin
+                    // on it is refused for the same reason.
+                    let refusals: Vec<_> = candidates
+                        .iter()
+                        .map(|(package, _, _)| error.entry(&package.name))
+                        .collect();
+                    return Ok(json!({"result":{"ok":false,"refusals":refusals}}));
                 }
             }
         }

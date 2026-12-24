@@ -1,0 +1,502 @@
+[
+  {
+    "access_after_activation": {
+      "@example/plugin-alpha": [
+        "agent_0000000000000001",
+        "agent_0000000000000002"
+      ],
+      "@example/plugin-beta": [
+        "agent_0000000000000002"
+      ],
+      "@example/plugin-gamma": []
+    },
+    "access_changes": [
+      {
+        "agent_id": "agent_0000000000000001",
+        "package": "@example/plugin-alpha",
+        "state": "granted"
+      },
+      {
+        "agent_id": "agent_0000000000000002",
+        "package": "@example/plugin-alpha",
+        "state": "granted"
+      },
+      {
+        "agent_id": "agent_0000000000000001",
+        "package": "@example/plugin-beta",
+        "state": "none"
+      },
+      {
+        "agent_id": "agent_0000000000000002",
+        "package": "@example/plugin-beta",
+        "state": "granted"
+      },
+      {
+        "agent_id": "agent_0000000000000001",
+        "package": "@example/plugin-gamma",
+        "state": "none"
+      },
+      {
+        "agent_id": "agent_0000000000000002",
+        "package": "@example/plugin-gamma",
+        "state": "none"
+      }
+    ],
+    "card_status": {
+      "reply": {
+        "result": {
+          "picks_digest": "fb7b2c2dc3a938a65644d6fadc1ab3aafb9d3eabe9bfe8559e72b908bc9d6256",
+          "selections": {
+            "plexus": {
+              "alfonsos": [
+                "agent_0000000000000001",
+                "agent_0000000000000002"
+              ],
+              "alfonsos-2": [
+                "agent_0000000000000002"
+              ],
+              "alfonsos-3": []
+            }
+          },
+          "state": "approved"
+        }
+      },
+      "request": {
+        "method": "catalog.card_status",
+        "params": {
+          "card_id": "card-every_section_answered"
+        }
+      }
+    },
+    "case": "every_section_answered",
+    "check": {
+      "reply": {
+        "result": {
+          "card_picks": {
+            "sections": [
+              {
+                "key": "alfonsos",
+                "kind": "alfonso",
+                "label": "Which Fonsos may use Alpha (@example)?",
+                "max": 2,
+                "min": 0,
+                "options": [
+                  {
+                    "id": "agent_0000000000000001",
+                    "label": "Ada"
+                  },
+                  {
+                    "id": "agent_0000000000000002",
+                    "label": "Grace"
+                  }
+                ]
+              },
+              {
+                "key": "alfonsos-2",
+                "kind": "alfonso",
+                "label": "Which Fonsos may use Beta (@example) after this update? Access ends for anyone not picked.",
+                "max": 2,
+                "min": 0,
+                "options": [
+                  {
+                    "id": "agent_0000000000000001",
+                    "label": "Ada"
+                  },
+                  {
+                    "id": "agent_0000000000000002",
+                    "label": "Grace"
+                  }
+                ],
+                "preselected": [
+                  "agent_0000000000000001"
+                ]
+              },
+              {
+                "key": "alfonsos-3",
+                "kind": "alfonso",
+                "label": "Which Fonsos may use Gamma (@example) after this update? Access ends for anyone not picked.",
+                "max": 2,
+                "min": 0,
+                "options": [
+                  {
+                    "id": "agent_0000000000000001",
+                    "label": "Ada"
+                  },
+                  {
+                    "id": "agent_0000000000000002",
+                    "label": "Grace"
+                  }
+                ],
+                "preselected": [
+                  "agent_0000000000000001",
+                  "agent_0000000000000002"
+                ]
+              }
+            ]
+          },
+          "card_section": "Alpha\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nBeta\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nGamma\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+          "facts": [
+            {
+              "choices": [],
+              "connector": {
+                "name": "Alpha",
+                "tools": "from_server",
+                "url": "https://mcp.linear.app/mcp"
+              },
+              "needs": [],
+              "package": "@example/plugin-alpha",
+              "update": null,
+              "version": "1.0.0",
+              "warnings": [
+                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+              ]
+            },
+            {
+              "choices": [],
+              "connector": {
+                "name": "Beta",
+                "tools": "from_server",
+                "url": "https://new.example.test/mcp"
+              },
+              "needs": [],
+              "package": "@example/plugin-beta",
+              "update": {
+                "from_version": "1.0.0",
+                "keeps_access": false,
+                "rows": [
+                  {
+                    "after": "https://new.example.test/mcp",
+                    "before": "https://mcp.linear.app/mcp",
+                    "change": "changed",
+                    "label": "url"
+                  }
+                ]
+              },
+              "version": "2.0.0",
+              "warnings": [
+                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+              ]
+            },
+            {
+              "choices": [],
+              "connector": {
+                "name": "Gamma",
+                "tools": "from_server",
+                "url": "https://new.example.test/mcp"
+              },
+              "needs": [],
+              "package": "@example/plugin-gamma",
+              "update": {
+                "from_version": "1.0.0",
+                "keeps_access": false,
+                "rows": [
+                  {
+                    "after": "https://new.example.test/mcp",
+                    "before": "https://mcp.linear.app/mcp",
+                    "change": "changed",
+                    "label": "url"
+                  }
+                ]
+              },
+              "version": "2.0.0",
+              "warnings": [
+                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+              ]
+            }
+          ],
+          "ok": true,
+          "picks_digest": "fb7b2c2dc3a938a65644d6fadc1ab3aafb9d3eabe9bfe8559e72b908bc9d6256"
+        }
+      },
+      "request": {
+        "method": "catalog_consumer.check",
+        "params": {
+          "accepts": [
+            "picks.note",
+            "picks.preselected"
+          ],
+          "packages": [
+            {
+              "archive_sha256": "19efc2296dc1d7a7a6059e915901653fe6802067a00baf57c0b8d3d8bd47f50f",
+              "kind": "plugin",
+              "manifest_sha256": "ec213dc05f1057da22f701933e995611f068bf7a02bad61859f6e4cb012fddf4",
+              "name": "@example/plugin-alpha",
+              "version": "1.0.0"
+            },
+            {
+              "archive_sha256": "2ca37dbfdf1215e13be805bcfe98a4abe58161a04d4cc66a5cd791ccb45f28a3",
+              "kind": "plugin",
+              "manifest_sha256": "12df0bd30115df953bf559beac1f2b488781cd884e00bc9edbc2e1d15b802ca0",
+              "name": "@example/plugin-beta",
+              "replaces": {
+                "archive_sha256": "2e9c572d6baa5319fd7c7d31e8736d1333e7a25d7e7bf7200955d0cb1da6f66d",
+                "kind": "plugin",
+                "manifest_sha256": "2e84e910c775a1b3ff97c26b4d7d97bd96ca4acc3a265c80503bb138ccb69b1f",
+                "name": "@example/plugin-beta",
+                "version": "1.0.0"
+              },
+              "version": "2.0.0"
+            },
+            {
+              "archive_sha256": "f49b6f1b393cd486d7eeb32377d606a5b3d984ea9cb8094cc673e416251440fe",
+              "kind": "plugin",
+              "manifest_sha256": "3f45945f5bd2508e67b1cbacbc0c0c453ac75502e0a78ce87f7e0c98d8d51fc7",
+              "name": "@example/plugin-gamma",
+              "replaces": {
+                "archive_sha256": "2d7210dd7bb4877fb815aace1f8cc9fbf0cde160bdadbd046842c532c1fe74ed",
+                "kind": "plugin",
+                "manifest_sha256": "e177e317cb0b3593d46cd8f08679485302067b9422bfb1391193d253ae3da845",
+                "name": "@example/plugin-gamma",
+                "version": "1.0.0"
+              },
+              "version": "2.0.0"
+            }
+          ],
+          "plan_id": "plan-several",
+          "review": "compact/v2"
+        }
+      }
+    }
+  },
+  {
+    "access_after_activation": {
+      "@example/plugin-alpha": [
+        "agent_0000000000000001"
+      ],
+      "@example/plugin-beta": [
+        "agent_0000000000000001"
+      ],
+      "@example/plugin-gamma": []
+    },
+    "access_changes": [
+      {
+        "agent_id": "agent_0000000000000001",
+        "package": "@example/plugin-alpha",
+        "state": "granted"
+      },
+      {
+        "agent_id": "agent_0000000000000001",
+        "package": "@example/plugin-gamma",
+        "state": "none"
+      },
+      {
+        "agent_id": "agent_0000000000000002",
+        "package": "@example/plugin-gamma",
+        "state": "none"
+      }
+    ],
+    "card_status": {
+      "reply": {
+        "result": {
+          "picks_digest": "fb7b2c2dc3a938a65644d6fadc1ab3aafb9d3eabe9bfe8559e72b908bc9d6256",
+          "selections": {
+            "plexus": {
+              "alfonsos": [
+                "agent_0000000000000001"
+              ],
+              "alfonsos-2": [
+                "agent_0000000000000001"
+              ]
+            }
+          },
+          "state": "approved"
+        }
+      },
+      "request": {
+        "method": "catalog.card_status",
+        "params": {
+          "card_id": "card-one_section_missing"
+        }
+      }
+    },
+    "case": "one_section_missing",
+    "check": {
+      "reply": {
+        "result": {
+          "card_picks": {
+            "sections": [
+              {
+                "key": "alfonsos",
+                "kind": "alfonso",
+                "label": "Which Fonsos may use Alpha (@example)?",
+                "max": 2,
+                "min": 0,
+                "options": [
+                  {
+                    "id": "agent_0000000000000001",
+                    "label": "Ada"
+                  },
+                  {
+                    "id": "agent_0000000000000002",
+                    "label": "Grace"
+                  }
+                ]
+              },
+              {
+                "key": "alfonsos-2",
+                "kind": "alfonso",
+                "label": "Which Fonsos may use Beta (@example) after this update? Access ends for anyone not picked.",
+                "max": 2,
+                "min": 0,
+                "options": [
+                  {
+                    "id": "agent_0000000000000001",
+                    "label": "Ada"
+                  },
+                  {
+                    "id": "agent_0000000000000002",
+                    "label": "Grace"
+                  }
+                ],
+                "preselected": [
+                  "agent_0000000000000001"
+                ]
+              },
+              {
+                "key": "alfonsos-3",
+                "kind": "alfonso",
+                "label": "Which Fonsos may use Gamma (@example) after this update? Access ends for anyone not picked.",
+                "max": 2,
+                "min": 0,
+                "options": [
+                  {
+                    "id": "agent_0000000000000001",
+                    "label": "Ada"
+                  },
+                  {
+                    "id": "agent_0000000000000002",
+                    "label": "Grace"
+                  }
+                ],
+                "preselected": [
+                  "agent_0000000000000001",
+                  "agent_0000000000000002"
+                ]
+              }
+            ]
+          },
+          "card_section": "Alpha\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nBeta\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nGamma\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+          "facts": [
+            {
+              "choices": [],
+              "connector": {
+                "name": "Alpha",
+                "tools": "from_server",
+                "url": "https://mcp.linear.app/mcp"
+              },
+              "needs": [],
+              "package": "@example/plugin-alpha",
+              "update": null,
+              "version": "1.0.0",
+              "warnings": [
+                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+              ]
+            },
+            {
+              "choices": [],
+              "connector": {
+                "name": "Beta",
+                "tools": "from_server",
+                "url": "https://new.example.test/mcp"
+              },
+              "needs": [],
+              "package": "@example/plugin-beta",
+              "update": {
+                "from_version": "1.0.0",
+                "keeps_access": false,
+                "rows": [
+                  {
+                    "after": "https://new.example.test/mcp",
+                    "before": "https://mcp.linear.app/mcp",
+                    "change": "changed",
+                    "label": "url"
+                  }
+                ]
+              },
+              "version": "2.0.0",
+              "warnings": [
+                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+              ]
+            },
+            {
+              "choices": [],
+              "connector": {
+                "name": "Gamma",
+                "tools": "from_server",
+                "url": "https://new.example.test/mcp"
+              },
+              "needs": [],
+              "package": "@example/plugin-gamma",
+              "update": {
+                "from_version": "1.0.0",
+                "keeps_access": false,
+                "rows": [
+                  {
+                    "after": "https://new.example.test/mcp",
+                    "before": "https://mcp.linear.app/mcp",
+                    "change": "changed",
+                    "label": "url"
+                  }
+                ]
+              },
+              "version": "2.0.0",
+              "warnings": [
+                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
+              ]
+            }
+          ],
+          "ok": true,
+          "picks_digest": "fb7b2c2dc3a938a65644d6fadc1ab3aafb9d3eabe9bfe8559e72b908bc9d6256"
+        }
+      },
+      "request": {
+        "method": "catalog_consumer.check",
+        "params": {
+          "accepts": [
+            "picks.note",
+            "picks.preselected"
+          ],
+          "packages": [
+            {
+              "archive_sha256": "19efc2296dc1d7a7a6059e915901653fe6802067a00baf57c0b8d3d8bd47f50f",
+              "kind": "plugin",
+              "manifest_sha256": "ec213dc05f1057da22f701933e995611f068bf7a02bad61859f6e4cb012fddf4",
+              "name": "@example/plugin-alpha",
+              "version": "1.0.0"
+            },
+            {
+              "archive_sha256": "2ca37dbfdf1215e13be805bcfe98a4abe58161a04d4cc66a5cd791ccb45f28a3",
+              "kind": "plugin",
+              "manifest_sha256": "12df0bd30115df953bf559beac1f2b488781cd884e00bc9edbc2e1d15b802ca0",
+              "name": "@example/plugin-beta",
+              "replaces": {
+                "archive_sha256": "2e9c572d6baa5319fd7c7d31e8736d1333e7a25d7e7bf7200955d0cb1da6f66d",
+                "kind": "plugin",
+                "manifest_sha256": "2e84e910c775a1b3ff97c26b4d7d97bd96ca4acc3a265c80503bb138ccb69b1f",
+                "name": "@example/plugin-beta",
+                "version": "1.0.0"
+              },
+              "version": "2.0.0"
+            },
+            {
+              "archive_sha256": "f49b6f1b393cd486d7eeb32377d606a5b3d984ea9cb8094cc673e416251440fe",
+              "kind": "plugin",
+              "manifest_sha256": "3f45945f5bd2508e67b1cbacbc0c0c453ac75502e0a78ce87f7e0c98d8d51fc7",
+              "name": "@example/plugin-gamma",
+              "replaces": {
+                "archive_sha256": "2d7210dd7bb4877fb815aace1f8cc9fbf0cde160bdadbd046842c532c1fe74ed",
+                "kind": "plugin",
+                "manifest_sha256": "e177e317cb0b3593d46cd8f08679485302067b9422bfb1391193d253ae3da845",
+                "name": "@example/plugin-gamma",
+                "version": "1.0.0"
+              },
+              "version": "2.0.0"
+            }
+          ],
+          "plan_id": "plan-several",
+          "review": "compact/v2"
+        }
+      }
+    }
+  }
+]
