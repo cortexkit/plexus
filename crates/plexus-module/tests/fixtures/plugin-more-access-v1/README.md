@@ -24,6 +24,12 @@ recorded ones (`../mcp-more-access-v1`).
 | `card-extended.json` | The change when another Fonso needs one more | Approvals |
 | `card-closed-access-added.json`, `card-closed.json` | The closing with and without a reason | Approvals |
 
+**Which Fonso asked:** `asked_by` names the Fonso that ran into it first, and only
+where Approvals declares `consent-sign-in-asked-by/v1`. It's for showing alone: the
+card stays Service Connections' own. Once that Fonso has what it needed, the next one
+stands there. The others are in the fact "Also waiting". The fact "Missing" has one
+permission per line.
+
 The same for a tool that the service leaves out of its list, here Sentry's
 `update_issue`. The four cards of `a_hidden_tool_brings_the_card_until_the_service_lists_it`
 are sent in the order of this table, for one and the same open card:

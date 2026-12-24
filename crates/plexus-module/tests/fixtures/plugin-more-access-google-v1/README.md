@@ -3,7 +3,8 @@
 The card of `../plugin-more-access-v1` for a sign-in at Google or Slack. It needs
 an Approvals that declares `consent-sign-in/v2`. `sign_in` has no `resource`, and
 its `scopes` are only the missing ones: the vault adds what is granted already.
-The person reads our words for the permissions, the same as at installation.
+The person reads our words for the permissions, the same as at installation, one
+per line in the fact "Missing". `asked_by` is there as in that set.
 Everything else, such as the closing, the answers and the notices to Fonsos, is
 as in that set.
 

@@ -9,7 +9,9 @@ use super::*;
 use crate::call_mode_tests::{bind_route, call_request};
 use crate::catalog_consumer::activation::vault::Reconcile;
 use crate::test_http::FixedRequestServer;
-use plexus_core::consent_card::sign_in::{CAPABILITY, HOSTED_CAPABILITY, NOTICES_CAPABILITY};
+use plexus_core::consent_card::sign_in::{
+    ASKED_BY_CAPABILITY, CAPABILITY, HOSTED_CAPABILITY, NOTICES_CAPABILITY,
+};
 use plexus_core::consent_card::{ElicitationRoute, CONSENT_GET, CONSENT_REQUEST, CONSENT_WITHDRAW};
 use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
 use plexus_core::mcp_remote::McpRemoteTransport;
@@ -294,7 +296,7 @@ impl ElicitationRoute for Approvals {
 
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
         let desk = self.0.lock().unwrap();
-        let module = if [CAPABILITY, HOSTED_CAPABILITY].contains(&capability) {
+        let module = if [CAPABILITY, HOSTED_CAPABILITY, ASKED_BY_CAPABILITY].contains(&capability) {
             "cingulate"
         } else {
             "prefrontal"
@@ -320,6 +322,10 @@ impl ElicitationRoute for Approvals {
                 (HOSTED_CAPABILITY, hosted_filing_refusal(&params))
             };
             assert!(desk.capabilities.contains(needed), "{needed}");
+            assert_eq!(
+                params.get("asked_by").is_some(),
+                desk.capabilities.contains(ASKED_BY_CAPABILITY)
+            );
             if let Some(message) = refusal {
                 return refuse("elicitation_invalid_request", &message);
             }
@@ -337,7 +343,7 @@ impl ElicitationRoute for Approvals {
                     .all(|member| card[*member] == params[*member])
             };
             if let Some(card) = desk.cards.iter_mut().find(same) {
-                for member in ["title", "prompt", "facts", "sign_in"] {
+                for member in ["title", "prompt", "facts", "sign_in", "asked_by"] {
                     card[member] = params[member].clone();
                 }
                 return Ok(json!({"elicitation_id": card["elicitation_id"]}));
@@ -574,7 +580,7 @@ impl Rig {
             },
         );
         let approvals = Arc::new(Approvals::default());
-        approvals.declare(&[CAPABILITY, NOTICES_CAPABILITY]);
+        approvals.declare(&[CAPABILITY, ASKED_BY_CAPABILITY, NOTICES_CAPABILITY]);
         let vault = Arc::new(Vault(Mutex::new(Value::Null)));
         let scratch = Scratch::database("more-access");
         let path = scratch.to_str().unwrap().to_owned();
@@ -1030,12 +1036,17 @@ async fn two_fonsos_and_two_permissions_share_one_card() {
     let filing = filed(&rig.approvals);
     assert_eq!(
         filing["params"]["facts"][0]["value"],
-        "dns:read and workers:write"
+        "dns:read\nworkers:write"
     );
     assert!(filing["params"]["prompt"]
         .as_str()
         .unwrap()
-        .starts_with("PLEX wants to use “Execute”, and ALF wants to use “Search” in Cloudflare. "));
+        .starts_with("PLEX wants to use “Execute” in Cloudflare. "));
+    assert_eq!(filing["params"]["asked_by"], json!({"agent_id": PLEX}));
+    assert_eq!(
+        filing["params"]["facts"][3],
+        json!({"label": "Also waiting", "value": "ALF"})
+    );
     assert_eq!(rig.approvals.calls(CONSENT_REQUEST).len(), 1);
     // Only one of the two was ticked: the card stays and names the other
     // permission and the Fonso who waits for it.
@@ -1045,6 +1056,8 @@ async fn two_fonsos_and_two_permissions_share_one_card() {
     assert_eq!(filing["params"]["facts"][0]["value"], "dns:read");
     let prompt = filing["params"]["prompt"].as_str().unwrap();
     assert!(prompt.contains("yet. ALF wants to use “Search” in Cloudflare. "));
+    assert_eq!(filing["params"]["asked_by"], json!({"agent_id": ALF}));
+    assert_eq!(filing["params"]["facts"].as_array().unwrap().len(), 3);
     assert_eq!(rig.approvals.states(), ["pending"]);
     let told = rig.published();
     assert_eq!(told.len(), 1, "{told:?}");

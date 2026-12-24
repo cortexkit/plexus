@@ -349,7 +349,7 @@ fn needs_more_access(
         let words = listed_words(provider, missing);
         format!("{service} needs permission at {host} for this: {words}. {rest}")
     } else {
-        let names = listed_scopes(missing, "");
+        let names = listed_scopes(missing);
         format!("{service} needs more access for this: {names}. {rest}")
     };
     json!({"error": {

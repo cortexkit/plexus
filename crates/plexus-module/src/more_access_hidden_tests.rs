@@ -276,7 +276,7 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     // ALF wants a tool that needs another choice.
     assert_eq!(rig.refused(ALF, RULE).await, "filed");
     rig.pass(false, 0).await;
-    assert_eq!(rig.fact(0), "“Manage Projects & Teams” and “Triage Issues”");
+    assert_eq!(rig.fact(0), "Manage Projects & Teams\nTriage Issues");
     pin("card-hidden-tool-extended.json", filed(&rig.approvals));
     assert_eq!(rig.published(), [] as [Value; 0]);
 
@@ -373,7 +373,7 @@ async fn a_permission_and_a_hidden_tool_share_one_card() {
     rig.pass(false, 0).await;
     assert_eq!(rig.approvals.calls(CONSENT_REQUEST).len(), 1);
     let card = filed(&rig.approvals);
-    assert_eq!(rig.fact(0), "team:read and “Triage Issues”");
+    assert_eq!(rig.fact(0), "Triage Issues\nteam:read");
     assert_eq!(
         rig.fact(2),
         "Tick what is missing, and again what you allowed before. The page may not remember it."

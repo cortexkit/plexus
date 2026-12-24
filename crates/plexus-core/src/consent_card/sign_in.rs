@@ -17,6 +17,8 @@ use std::collections::BTreeSet;
 pub const CAPABILITY: &str = "consent-sign-in/v1";
 /// What it declares once that button can also open a sign-in at Google or Slack.
 pub const HOSTED_CAPABILITY: &str = "consent-sign-in/v2";
+/// What it declares once such a card can show which Fonso asked.
+pub const ASKED_BY_CAPABILITY: &str = "consent-sign-in-asked-by/v1";
 /// What Agent Coordination declares once it can tell a Fonso how its request
 /// for more access ended.
 pub const NOTICES_CAPABILITY: &str = "plugin-access-requests/v1";
@@ -25,8 +27,8 @@ const NOT_NOW: &str = "not_now";
 const DONT_ASK: &str = "dont_ask";
 /// The longest list of permissions in a fact, and in the prompt's sentence.
 const LISTED_CHARS: usize = 300;
-/// How many Fonsos the prompt names before it only counts them.
-const NAMED_ASKERS: usize = 3;
+/// How many of the other Fonsos the card names before it only counts them.
+const NAMED_WAITING: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SignInCardState {
@@ -37,15 +39,9 @@ pub enum SignInCardState {
     Ended,
 }
 
-/// Permission names separated by commas, with the rest counted when they don't
-/// fit: "a, b and 12 more". The first name is always whole.
-pub fn listed_scopes(scopes: &BTreeSet<String>, quote: &str) -> String {
-    listed(
-        scopes
-            .iter()
-            .map(|scope| format!("{quote}{scope}{quote}"))
-            .collect(),
-    )
+/// The names of permissions in one sentence, see [`listed`].
+pub fn listed_scopes(scopes: &BTreeSet<String>) -> String {
+    listed(scopes.iter().cloned().collect())
 }
 
 /// Permissions of `provider` in plain words. Several are quoted, because the
@@ -68,6 +64,8 @@ fn quoted_words(request: &AccessRequest) -> BTreeSet<String> {
     tools.map(|tool| format!("“{}”", tool.words)).collect()
 }
 
+/// Names separated by commas, with the rest counted when they don't fit:
+/// "a, b and 12 more". The first name is always whole.
 fn listed(names: Vec<String>) -> String {
     let count = names.len();
     let mut shown: Vec<String> = Vec::new();
@@ -89,6 +87,25 @@ fn listed(names: Vec<String>) -> String {
     }
 }
 
+/// One name per line for a fact, with the rest counted when there are too many.
+fn lines(names: impl IntoIterator<Item = String>) -> String {
+    let names: Vec<_> = names.into_iter().collect();
+    let mut chars = 0;
+    let fit = names
+        .iter()
+        .take_while(|name| {
+            chars += name.chars().count() + 1;
+            chars <= LISTED_CHARS
+        })
+        .count()
+        .max(1);
+    let mut shown: Vec<_> = names.iter().take(fit).cloned().collect();
+    if names.len() > shown.len() {
+        shown.push(format!("and {} more", names.len() - shown.len()));
+    }
+    shown.join("\n")
+}
+
 /// `service` is already a bounded label. Its quotes would end the quoted tool
 /// name beside it, so a tool's title loses them.
 fn quoted(tool: &str) -> String {
@@ -96,48 +113,53 @@ fn quoted(tool: &str) -> String {
     format!("“{}”", tool.replace(['“', '”', '"'], "'"))
 }
 
+fn asker_name(agent_id: &str, labels: &BTreeMap<String, String>) -> String {
+    RuleHolder::Agent(agent_id.into())
+        .local_label(labels.get(agent_id).map(String::as_str))
+        .and_then(|label| bounded_label(&label, 80))
+        .unwrap_or_else(|| "a Fonso".into())
+}
+
+/// What the first Fonso wants. The others stand in a fact of their own.
 fn wish(request: &AccessRequest, service: &str, labels: &BTreeMap<String, String>) -> String {
-    let named: Vec<(String, String)> = request
+    let Some(first) = request.askers.first() else {
+        return format!("A Fonso wants to use {service}.");
+    };
+    let name = asker_name(&first.agent_id, labels);
+    let name = name
+        .strip_prefix("a Fonso")
+        .map_or(name.clone(), |rest| format!("A Fonso{rest}"));
+    format!("{name} wants to use {} in {service}.", quoted(&first.tool))
+}
+
+/// The Fonsos beside the first one that ran into the same.
+fn also_waiting(request: &AccessRequest, labels: &BTreeMap<String, String>) -> Option<String> {
+    let others = request
         .askers
+        .get(1..)
+        .filter(|others| !others.is_empty())?;
+    let mut names: Vec<_> = others
         .iter()
-        .map(|asker| {
-            let label = RuleHolder::Agent(asker.agent_id.clone())
-                .local_label(labels.get(&asker.agent_id).map(String::as_str))
-                .and_then(|label| bounded_label(&label, 80))
-                .unwrap_or_else(|| "a Fonso".into());
-            let label = label
-                .strip_prefix("a Fonso")
-                .map_or(label.clone(), |rest| format!("A Fonso{rest}"));
-            (label, quoted(&asker.tool))
-        })
+        .take(NAMED_WAITING)
+        .map(|asker| asker_name(&asker.agent_id, labels))
         .collect();
-    match named.as_slice() {
-        [] => format!("A Fonso wants to use {service}."),
-        many if many.len() > NAMED_ASKERS => {
-            let names: Vec<_> = many[..NAMED_ASKERS]
-                .iter()
-                .map(|(name, _)| name.as_str())
-                .collect();
-            format!(
-                "{} and {} more want to use {service}.",
-                names.join(", "),
-                many.len() - NAMED_ASKERS
-            )
-        }
-        some => {
-            let wishes: Vec<_> = some
-                .iter()
-                .map(|(name, tool)| format!("{name} wants to use {tool}"))
-                .collect();
-            format!("{} in {service}.", wishes.join(", and "))
-        }
+    let more = others.len() - names.len();
+    if more > 0 {
+        return Some(format!("{} and {more} more", names.join(", ")));
     }
+    let last = names.pop()?;
+    Some(if names.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", names.join(", "))
+    })
 }
 
 /// What one kind of sign-in puts on the card. The rest is the same for all.
 struct CardParts {
     title: String,
     prompt: String,
+    /// One permission per line, in words where we have any.
     missing: String,
     on_that_page: String,
     after_dont_ask: &'static str,
@@ -168,6 +190,12 @@ fn hosted_parts(
     let decision =
         format!("You decide on {host}'s own page, and only there a permission is added.");
     let missing = listed_words(provider, &request.missing);
+    let missing_lines = lines(
+        request
+            .missing
+            .iter()
+            .map(|scope| scope_words(Some(provider), scope)),
+    );
     let prompt = if request.signed_in_without {
         let (words, isnt) = if request.missing.len() == 1 {
             (format!("“{missing}”"), "isn't")
@@ -185,7 +213,7 @@ fn hosted_parts(
             format!("{service} needs permission at {host}")
         },
         prompt,
-        missing,
+        missing: missing_lines,
         on_that_page: on_that_page.into(),
         // These services list every tool, whatever the sign-in allows.
         after_dont_ask: "A call that needs it is then refused without asking you.",
@@ -199,7 +227,12 @@ fn hosted_parts(
 }
 
 /// The filing for an open request. Filing it again changes the open card.
-pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) -> Value {
+/// `names_asker` says that Approvals can show which Fonso asked.
+pub fn request_body(
+    request: &AccessRequest,
+    labels: &BTreeMap<String, String>,
+    names_asker: bool,
+) -> Value {
     let service = bounded_label(&request.service, 80).unwrap_or_else(|| "The service".into());
     let wish = wish(request, &service, labels);
     let hosted = CardSignIn::of(&request.credential_id).and_then(|kind| Some((kind, kind.host()?)));
@@ -207,7 +240,15 @@ pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) 
         Some((kind, host)) => hosted_parts(request, kind, host, &service, &wish),
         None => mcp_parts(request, &service, &wish),
     };
-    json!({
+    let mut facts = vec![
+        json!({"label": "Missing", "value": parts.missing}),
+        json!({"label": "Counts for", "value": format!("Every Fonso that may use {service}")}),
+        json!({"label": "On that page", "value": parts.on_that_page}),
+    ];
+    if let Some(others) = also_waiting(request, labels) {
+        facts.push(json!({"label": "Also waiting", "value": others}));
+    }
+    let mut body = json!({
         "kind": "consent",
         "dedup_key": format!("access:{}", request.connection_id),
         // Approvals wants to know what a card is about, and replaces the open
@@ -215,11 +256,7 @@ pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) 
         "scope": {"connection_id": request.connection_id},
         "title": parts.title,
         "prompt": parts.prompt,
-        "facts": [
-            {"label": "Missing", "value": parts.missing},
-            {"label": "Counts for", "value": format!("Every Fonso that may use {service}")},
-            {"label": "On that page", "value": parts.on_that_page},
-        ],
+        "facts": facts,
         "sign_in": parts.sign_in,
         "options": [
             {"id": NOT_NOW, "label": "Not now", "effect": "decline"},
@@ -232,7 +269,12 @@ pub fn request_body(request: &AccessRequest, labels: &BTreeMap<String, String>) 
         "material_damage": false,
         "late_execution": "notify_only",
         "target": {"kind": "service", "label": service},
-    })
+    });
+    // Only for showing: the card stays Service Connections' own.
+    if let Some(first) = request.askers.first().filter(|_| names_asker) {
+        body["asked_by"] = json!({"agent_id": first.agent_id});
+    }
+    body
 }
 
 /// A general MCP sign-in at the service itself.
@@ -264,11 +306,7 @@ fn mcp_parts(request: &AccessRequest, service: &str, wish: &str) -> CardParts {
             listed(not_ticked),
         )
     };
-    let missing = if one || words.is_empty() {
-        listed_scopes(&lacking, "")
-    } else {
-        listed(request.missing.iter().cloned().chain(words).collect())
-    };
+    let missing = lines(lacking.iter().cloned());
     let on_that_page = if request.wanted.is_empty() {
         format!(
             "Tick the missing {}; {service} may not do it by itself",
@@ -374,7 +412,7 @@ impl ConsentCards {
         let agents: Vec<_> = request
             .askers
             .iter()
-            .take(NAMED_ASKERS)
+            .take(1 + NAMED_WAITING)
             .map(|asker| asker.agent_id.as_str())
             .collect();
         let labels = self
@@ -382,9 +420,10 @@ impl ConsentCards {
             .as_ref()
             .map(|lookup| lookup(&agents))
             .unwrap_or_default();
+        let names_asker = self.route.module_provides("cingulate", ASKED_BY_CAPABILITY);
         let reply = self.route.call_unscoped(
             CONSENT_REQUEST,
-            request_body(request, &labels),
+            request_body(request, &labels, names_asker),
             CONTROL_RPC_TIMEOUT,
         )?;
         reply["elicitation_id"]
@@ -477,7 +516,7 @@ mod tests {
     #[test]
     fn the_prompt_names_who_asked_for_what() {
         let prompt = |request: &AccessRequest| {
-            request_body(request, &labels())["prompt"]
+            request_body(request, &labels(), false)["prompt"]
                 .as_str()
                 .unwrap()
                 .to_owned()
@@ -494,15 +533,43 @@ mod tests {
             prompt(&one),
             format!("You signed in at Cloudflare, but `workers:write` isn't ticked there yet. PLEX wants to use “Execute” in Cloudflare. {rest}")
         );
-        let two = request(&[("plex", "Execute"), ("alf", "Say “hi”")], missing.clone());
-        assert!(prompt(&two).starts_with(
-            "PLEX wants to use “Execute”, and ALF wants to use “Say 'hi'” in Cloudflare. "
-        ));
-        let five = ["plex", "alf", "cue", "ada", "bob"].map(|agent| (agent, "Execute"));
-        assert!(prompt(&request(&five, missing.clone()))
-            .starts_with("PLEX, ALF, CUE and 2 more want to use Cloudflare. "));
+        let quotes = request(&[("alf", "Say “hi”"), ("plex", "Execute")], missing.clone());
+        assert!(prompt(&quotes).starts_with("ALF wants to use “Say 'hi'” in Cloudflare. "));
         assert!(prompt(&request(&[("unknown-id", "Execute")], missing))
             .starts_with("A Fonso (unknown-id) wants to use “Execute” in Cloudflare. "));
+    }
+
+    /// The card's head has room for one Fonso, so the others are a fact.
+    #[test]
+    fn the_first_fonso_is_shown_and_the_others_wait_with_it() {
+        let missing = set(["workers:write"]);
+        let mut waiting = Vec::new();
+        for (count, names_asker) in [(1, true), (2, true), (3, false), (4, true), (5, true)] {
+            let askers: Vec<_> = ["plex", "alf", "cue", "ada", "unknown-id"][..count]
+                .iter()
+                .map(|agent| (*agent, "Execute"))
+                .collect();
+            let body = request_body(&request(&askers, missing.clone()), &labels(), names_asker);
+            let shown = names_asker.then(|| json!({"agent_id": "plex"}));
+            assert_eq!(body.get("asked_by"), shown.as_ref());
+            assert!(body["prompt"].as_str().unwrap().starts_with("PLEX wants"));
+            waiting.push(
+                body["facts"]
+                    .get(3)
+                    .map(|fact| (fact["label"].clone(), fact["value"].clone())),
+            );
+        }
+        let also = |names: &str| Some((json!("Also waiting"), json!(names)));
+        assert_eq!(
+            waiting,
+            [
+                None,
+                also("ALF"),
+                also("ALF and CUE"),
+                also("ALF, CUE and ADA"),
+                also("ALF, CUE, ADA and 1 more"),
+            ]
+        );
     }
 
     /// Every sentence about a tool that the service hides, alone and beside a
@@ -514,7 +581,7 @@ mod tests {
             scopes: set(["event:write"]),
         };
         let text = |request: &AccessRequest| {
-            let body = request_body(request, &labels());
+            let body = request_body(request, &labels(), false);
             let prompt = body["prompt"].as_str().unwrap();
             (
                 prompt.split(" PLEX ").next().unwrap().to_owned(),
@@ -549,7 +616,7 @@ mod tests {
             prompt,
             "You signed in at Cloudflare, but “Docs or Seer” and “Triage Issues” aren't ticked there yet."
         );
-        assert_eq!(missing, "workers:write, “Docs or Seer” and “Triage Issues”");
+        assert_eq!(missing, "Docs or Seer\nTriage Issues\nworkers:write");
         assert_eq!(
             page,
             "Tick what is missing, and again what you allowed before. The page may not remember it."
@@ -564,19 +631,23 @@ mod tests {
 
     #[test]
     fn a_long_list_of_permissions_is_shortened_visibly() {
-        assert_eq!(listed_scopes(&set(["a"]), ""), "a");
-        assert_eq!(listed_scopes(&set(["a", "b"]), "`"), "`a` and `b`");
-        assert_eq!(listed_scopes(&set(["a", "b", "c"]), ""), "a, b and c");
+        let list = |names: &[&str]| listed(names.iter().map(|name| (*name).into()).collect());
+        assert_eq!(list(&["a"]), "a");
+        assert_eq!(list(&["a", "b"]), "a and b");
+        assert_eq!(list(&["a", "b", "c"]), "a, b and c");
+        assert_eq!(lines(set(["a", "b"])), "a\nb");
         let many = set((0..200).map(|n| format!("scope:{n:03}")));
-        let listed = listed_scopes(&many, "");
-        assert!(listed.ends_with(" more") && listed.chars().count() <= LISTED_CHARS + 16);
-        let shown = listed.matches("scope:").count();
-        assert!(listed.ends_with(&format!(" and {} more", 200 - shown)));
-        let wide = set(["x".repeat(256), "y".repeat(256)]);
-        assert_eq!(
-            listed_scopes(&wide, ""),
-            format!("{} and 1 more", "x".repeat(256))
-        );
+        for (text, between) in [
+            (listed(many.iter().cloned().collect()), " "),
+            (lines(many), "\n"),
+        ] {
+            assert!(text.chars().count() <= LISTED_CHARS + 16);
+            let shown = text.matches("scope:").count();
+            assert!(shown > 10);
+            assert!(text.ends_with(&format!("{between}and {} more", 200 - shown)));
+        }
+        let wide = set(["x".repeat(400), "y".repeat(256)]);
+        assert_eq!(lines(wide), format!("{}\nand 1 more", "x".repeat(400)));
     }
 
     #[test]

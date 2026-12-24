@@ -151,8 +151,12 @@ impl Rig {
     /// from a card.
     fn google(scopes: &[&str]) -> Self {
         let rig = Self::google_without_cards(scopes);
-        rig.approvals
-            .declare(&[CAPABILITY, HOSTED_CAPABILITY, NOTICES_CAPABILITY]);
+        rig.approvals.declare(&[
+            CAPABILITY,
+            HOSTED_CAPABILITY,
+            ASKED_BY_CAPABILITY,
+            NOTICES_CAPABILITY,
+        ]);
         rig
     }
 
