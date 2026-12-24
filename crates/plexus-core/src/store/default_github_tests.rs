@@ -106,7 +106,7 @@ fn an_older_events_default_gets_releases_and_a_revoked_one_stays_revoked() {
     let row = permissions::list(&store, None, now_ms())
         .unwrap()
         .into_iter()
-        .find(|row| row.id().contains("events_consume"))
+        .find(|row| row.to_wire()["scope"] == "label_events_consume")
         .unwrap();
     permissions::revoke(&store, "reserved:cingulate", row.id(), now_ms()).unwrap();
     store.ensure_default_grants().unwrap();
