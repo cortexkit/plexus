@@ -154,8 +154,19 @@ class PublicCiTests(unittest.TestCase):
         self.assertTrue(all(step.get('run') == 'bash scripts/install-nats-server.sh' for step in installers))
         self.assertNotIn('CortexKit layout', [step.get('name') for step in self.steps])
 
-    def test_host_compiler_continues_tracking_stable(self):
-        host = next(step for step in self.jobs['test']['steps']
-                    if step.get('uses', '').startswith('dtolnay/rust-toolchain@'))
-        self.assertEqual(host['uses'], 'dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249')
-        self.assertNotIn('toolchain', host['with'], 'the host must continue tracking stable')
+    def test_the_host_compiler_is_pinned_once_for_every_workflow(self):
+        # A new Rust release can fail an unchanged commit, so it comes in with a
+        # commit that changes this one version.
+        pinned = self.workflow['env']['RUST_TOOLCHAIN']
+        self.assertRegex(pinned, r'^1\.\d+\.\d+$')
+        hosts = [step for name, job in self.jobs.items() if name != 'guest'
+                 for step in job['steps']
+                 if step.get('uses', '').startswith('dtolnay/rust-toolchain@')]
+        self.assertGreaterEqual(len(hosts), 3)
+        for host in hosts:
+            self.assertEqual(host['uses'], 'dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249')
+            self.assertEqual(host['with']['toolchain'], '${{ env.RUST_TOOLCHAIN }}')
+        for name in ('release.yml', 'vendor-plugins.yml'):
+            text = (REPO / '.github/workflows' / name).read_text()
+            self.assertIn(pinned, text, f'{name} builds with another compiler')
+            self.assertNotIn('toolchain: stable', text)
