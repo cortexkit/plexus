@@ -650,9 +650,7 @@ async fn a_known_refusal_reason_becomes_the_sentence_of_the_core() {
     ] {
         // Otherwise the terminal shows the refusal's code before the sentence.
         assert!(
-            crate::operator_confirmation::is_finished_sentence(
-                refusal_sentence(reason).unwrap()
-            ),
+            crate::operator_confirmation::is_finished_sentence(refusal_sentence(reason).unwrap()),
             "{reason}"
         );
     }
