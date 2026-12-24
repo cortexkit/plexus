@@ -350,7 +350,7 @@ fn removing_the_search_permission_ends_the_differently_named_action_too() {
 
     // A backup from before both removals comes back.
     for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(scratch.join(&format!("store.db{suffix}")));
+        let _ = std::fs::remove_file(scratch.join(format!("store.db{suffix}")));
     }
     std::fs::rename(&backup, &path).unwrap();
     let store = PlexusStore::open(&descriptor).unwrap();

@@ -449,8 +449,8 @@ impl PlexusStore {
     /// `searchable` is connected. Then the connected providers that search
     /// can't use are returned by their titles, which may be none; otherwise
     /// `None`. `caller` must hold search permission by label, so that a module
-    /// without permission is still told exactly that; pass `None` for a paired
-    /// caller, whose consent is checked separately.
+    /// without permission is still told exactly that. Pass `None` for a caller
+    /// on another, paired computer: its permission is checked elsewhere.
     pub(crate) fn web_search_without_provider(
         &self,
         searchable: &[String],

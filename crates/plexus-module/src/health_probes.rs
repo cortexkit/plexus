@@ -134,6 +134,15 @@ impl ProbeWaits {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn asked_for_test(&self) -> Vec<String> {
+        let asked = self.take_asked();
+        asked
+            .into_iter()
+            .map(|(_, connection)| connection)
+            .collect()
+    }
+
     fn take_asked(&self) -> BTreeSet<Key> {
         std::mem::take(&mut self.lock().asked)
     }

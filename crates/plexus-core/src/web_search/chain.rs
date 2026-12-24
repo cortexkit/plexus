@@ -1585,7 +1585,7 @@ impl WebSearchService {
     ) -> WebSearchRefusal {
         let flow = match &refusal {
             WebSearchRefusal::NotGranted => None,
-            WebSearchRefusal::Grant(refusal) => Some(refusal.clone()),
+            WebSearchRefusal::Grant(refusal) => Some(Box::new(refusal.clone())),
             _ => return refusal,
         };
         match store.web_search_without_provider(&self.search_candidates(store), caller, now_ms) {

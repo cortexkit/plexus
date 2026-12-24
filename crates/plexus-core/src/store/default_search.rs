@@ -6,8 +6,8 @@ use default_grants::{DefaultGrant, Target};
 pub(super) const LABEL: &str = "web-search";
 const OWNER: &str = "direct";
 const ACTIONS: &str = r#"["search","searchGitHub"]"#;
-/// Migration 103's trigger deletes grants with this prefix together with the
-/// built-in permission they belong to.
+/// The database trigger `default_search_permission_ended` deletes grants with
+/// this prefix together with the built-in permission they belong to.
 const EXTENSION_PREFIX: &str = "default-search:";
 
 // Match the principals the daemon stamps at route bind. Replace this list
@@ -175,7 +175,7 @@ impl PlexusStore {
     ///
     /// The grants end with the built-in permission: a trigger in the database
     /// deletes them in the same step, whichever way the permission is removed.
-    /// One that the person removed by itself isn't created again.
+    /// If the person removes only one of these grants, it isn't created again.
     pub fn extend_default_search(
         &self,
         provider: &crate::web_search::providers::ProviderName,

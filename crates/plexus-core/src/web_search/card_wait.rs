@@ -289,8 +289,8 @@ pub(super) enum ReviewedDispatch {
     Served(WebSearchResponse),
     NotEnoughTime,
     Expired,
-    /// Nothing was sent, for a reason that passes by itself, so the person's
-    /// approval is still worth keeping.
+    /// Nothing was sent because of something temporary, such as a rate limit,
+    /// so the person's approval is still worth keeping.
     TryLater {
         refusal: WebSearchRefusal,
         retry_after_ms: Option<u64>,

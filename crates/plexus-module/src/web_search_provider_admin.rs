@@ -744,7 +744,8 @@ pub(crate) fn auto_plan_and_apply(
     // still use composite_admin::run.
     let result = apply(state, principal, &plan);
     if result.pointer("/result/applied") == Some(&Value::Bool(true)) {
-        // A failure leaves the key unfinished, so the next try comes back here.
+        // If this fails, the key isn't marked as handled, so the next pass over
+        // the stored keys tries it again.
         state
             .store()
             .extend_default_search(provider, &plan.connection_id)

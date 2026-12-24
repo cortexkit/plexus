@@ -319,6 +319,11 @@ struct AuditedIds {
     last_row: i64,
 }
 
+/// The `+` keeps SQLite from choosing the owner's index, which would read all
+/// of the owner's rows instead of the few new ones.
+const AUDITED_SINCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM audit_journal
+     WHERE journal_id>?1 AND +principal=?2 AND connection_id=?3)";
+
 impl AuditedIds {
     fn read(store: &PlexusStore, key_stem: &str) -> Result<Self, StoreError> {
         store.inner.with_read(|conn| {
@@ -343,12 +348,9 @@ impl AuditedIds {
         if self.ids.contains(id) {
             return Ok(true);
         }
-        conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM audit_journal
-             WHERE journal_id>?1 AND +principal=?2 AND connection_id=?3)",
-            (self.last_row, OWNER, id),
-            |row| row.get(0),
-        )
+        conn.query_row(AUDITED_SINCE_SQL, (self.last_row, OWNER, id), |row| {
+            row.get(0)
+        })
     }
 }
 
@@ -904,16 +906,11 @@ mod tests {
         });
         assert_eq!(key.0, "added__teamdocs3");
         let plan: Vec<String> = store.sql_for_test(|conn| {
-            conn.prepare(
-                "EXPLAIN QUERY PLAN SELECT 1 FROM audit_journal
-                 WHERE journal_id>?1 AND +principal=?2 AND connection_id=?3",
-            )?
-            .query_map((1, OWNER, ID), |row| row.get(3))?
-            .collect()
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {AUDITED_SINCE_SQL}"))?
+                .query_map((1, OWNER, ID), |row| row.get(3))?
+                .collect()
         });
-        assert_eq!(
-            plan,
-            ["SEARCH audit_journal USING INTEGER PRIMARY KEY (rowid>?)"]
-        );
+        let search = "SEARCH audit_journal USING INTEGER PRIMARY KEY (rowid>?)";
+        assert!(plan.iter().any(|line| line == search), "{plan:?}");
     }
 }

@@ -82,7 +82,7 @@ pub enum WebSearchRefusal {
         /// Connected providers that web search can't use, by title.
         unusable: Vec<&'static str>,
         /// A flow's typed refusal, whose code and detail it keeps.
-        flow: Option<crate::grant_refusal::GrantRefusal>,
+        flow: Option<Box<crate::grant_refusal::GrantRefusal>>,
     },
     /// A policy blocks the search action on the connection that would serve.
     PolicyBlocked,
@@ -103,8 +103,9 @@ pub enum WebSearchRefusal {
     },
     SpendApprovalPending(Box<cortexkit_role_budget::SpendApprovalPending>),
     SpendCheckUnavailable,
-    /// An approved search wasn't sent for a reason that passes by itself. Its
-    /// resume id still runs it, without asking the person again.
+    /// An approved search wasn't sent because of something temporary, such as
+    /// a rate limit. Its resume id still runs it, without asking the person
+    /// again.
     ApprovalKept {
         refusal: Box<WebSearchRefusal>,
         resume_id: String,
@@ -154,8 +155,8 @@ impl WebSearchRefusal {
         match self {
             Self::Governance(denial) => denial.static_reason_code(),
             Self::NotGranted | Self::NoProvider { flow: None, .. } => "web_search_not_granted",
-            Self::Grant(refusal)
-            | Self::NoProvider {
+            Self::Grant(refusal) => refusal.code(),
+            Self::NoProvider {
                 flow: Some(refusal),
                 ..
             } => refusal.code(),
@@ -295,8 +296,8 @@ impl WebSearchRefusal {
         };
         let mut error = json!({"code": self.code(), "message": message});
         match self {
-            Self::Grant(refusal)
-            | Self::NoProvider {
+            Self::Grant(refusal) => error["detail"] = json!(refusal.detail()),
+            Self::NoProvider {
                 flow: Some(refusal),
                 ..
             } => error["detail"] = json!(refusal.detail()),
