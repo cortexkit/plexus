@@ -27,6 +27,9 @@ const RELEASES: &[&str] = &[
     include_str!(
         "../../../plexus-module/tests/fixtures/github-vocabulary-v1.4/github-vocabulary.json"
     ),
+    include_str!(
+        "../../../plexus-module/tests/fixtures/github-vocabulary-v1.5/github-vocabulary.json"
+    ),
 ];
 
 #[derive(Deserialize)]
