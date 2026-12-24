@@ -9,7 +9,8 @@
 //! trigger adds the closing row when a request with a card is deleted, so that
 //! an uninstall, a deletion and a revocation close the card, too.
 
-use super::{catalog_plugins::OWNER, connections_store::decode_connection_binding};
+use super::catalog_plugins::{agents_with_access_on_conn, OWNER};
+use super::connections_store::decode_connection_binding;
 use super::{new_id, parse_json_column, PlexusStore, CATALOG_PRINCIPAL};
 use crate::credentials::ConnectionCredentialBinding;
 use crate::scope_challenge::within_bounds;
@@ -376,11 +377,118 @@ fn settle_askers_on_conn(
             continue;
         }
         notify_asker_on_conn(conn, request, asker, true, &asker.permissions, now)?;
-        conn.execute(
-            "DELETE FROM access_request_askers WHERE request_id=?1 AND agent_id=?2",
-            (&request.request_id, &asker.agent_id),
-        )?;
+        remove_asker_on_conn(conn, request, asker)?;
     }
+    Ok(())
+}
+
+/// Grants changed in this transaction. A Fonso that may no longer use a plugin
+/// leaves its open request, because the card would go on saying that it wants
+/// to use it, and with nobody left the request ends. It gets no notice: it
+/// hears about the removal itself. An update that keeps the access gives it
+/// new grants, and what is still to be said to the Fonso must name those.
+pub(super) fn follow_grants_on_conn(conn: &Connection) -> rusqlite::Result<()> {
+    for request in requests_on_conn(conn, None)? {
+        let allowed = agents_with_access_on_conn(conn, &request.connection_id)?;
+        let (stay, leave): (Vec<_>, Vec<_>) = request
+            .askers
+            .iter()
+            .partition(|asker| allowed.contains_key(&asker.agent_id));
+        for asker in &stay {
+            conn.execute(
+                "UPDATE access_request_askers SET grant_instance=?3
+                 WHERE request_id=?1 AND agent_id=?2 AND grant_instance<>?3",
+                (
+                    &request.request_id,
+                    &asker.agent_id,
+                    &allowed[&asker.agent_id],
+                ),
+            )?;
+        }
+        for asker in &leave {
+            remove_asker_on_conn(conn, &request, asker)?;
+        }
+        if !leave.is_empty() {
+            narrow_on_conn(conn, &request, &stay)?;
+        }
+    }
+    let notices = conn
+        .prepare(
+            "SELECT n.request_id, n.agent_id, i.connection_id FROM access_notices n
+             LEFT JOIN catalog_plugin_installs i ON i.package=n.package",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect::<rusqlite::Result<Vec<(String, String, Option<String>)>>>()?;
+    for (request, agent, connection) in notices {
+        let instance = match connection {
+            Some(connection) => agents_with_access_on_conn(conn, &connection)?.remove(&agent),
+            None => None,
+        };
+        match instance {
+            Some(instance) => conn.execute(
+                "UPDATE access_notices SET grant_instance=?3 WHERE request_id=?1 AND agent_id=?2",
+                (request, agent, instance),
+            )?,
+            None => conn.execute(
+                "DELETE FROM access_notices WHERE request_id=?1 AND agent_id=?2",
+                (request, agent),
+            )?,
+        };
+    }
+    Ok(())
+}
+
+/// Only `askers` still wait for something, so the card asks for no more than
+/// they need. A part that nobody needs any more ends the request with the rest.
+fn narrow_on_conn(
+    conn: &Connection,
+    request: &AccessRequest,
+    askers: &[&AccessAsker],
+) -> rusqlite::Result<()> {
+    let needed: Names = askers
+        .iter()
+        .flat_map(|asker| asker.permissions.iter().cloned())
+        .collect();
+    let missing = &request.missing & &needed;
+    let (wanted, dropped): (Wanted, Wanted) = request
+        .wanted
+        .clone()
+        .into_iter()
+        .partition(|(_, tool)| needed.contains(&tool.words));
+    if missing.is_empty() && wanted.is_empty() {
+        return end_on_conn(conn, request, CardEnd::Closed, super::now_ms());
+    }
+    let scopes = |tools: &Wanted| -> Names {
+        let scopes = tools.values().flat_map(|tool| tool.scopes.iter().cloned());
+        scopes.collect()
+    };
+    let not_needed = &(&request.missing - &missing) | &scopes(&dropped);
+    let challenged = &(&request.challenged - &not_needed) | &(&missing | &scopes(&wanted));
+    conn.execute(
+        "UPDATE access_requests SET missing=?2, wanted=?3, challenged=?4, revision=revision+1,
+             signed_in_without=signed_in_without AND ?5, listed_without=listed_without AND ?6
+         WHERE request_id=?1",
+        params![
+            request.request_id,
+            json(&missing),
+            json(&wanted),
+            json(&challenged),
+            !missing.is_empty(),
+            !wanted.is_empty()
+        ],
+    )?;
+    Ok(())
+}
+
+fn remove_asker_on_conn(
+    conn: &Connection,
+    request: &AccessRequest,
+    asker: &AccessAsker,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM access_request_askers WHERE request_id=?1 AND agent_id=?2",
+        (&request.request_id, &asker.agent_id),
+    )?;
     Ok(())
 }
 
@@ -513,6 +621,8 @@ impl PlexusStore {
             }
             if !can_file && open.as_ref().is_none_or(|open| open.card_id.is_none())
                 || sign_in_on_conn(conn, ask.connection_id)?.is_none()
+                // The Fonso can have lost the plugin while its call was away.
+                || !agents_with_access_on_conn(conn, ask.connection_id)?.contains_key(ask.agent_id)
             {
                 return Ok(AccessAnswer::Unavailable);
             }

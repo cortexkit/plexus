@@ -15,7 +15,7 @@ mod access;
 mod added;
 #[path = "catalog_plugins/skills.rs"]
 mod skills;
-pub(super) use access::RecoveryFence;
+pub(super) use access::{agents_with_access_on_conn, RecoveryFence};
 use access::{
     current_pairs, labels, labels_on_conn, pair_changes, GrantPlan, Grants, Guard, JournalIds,
     PairInstances, Served, Source,

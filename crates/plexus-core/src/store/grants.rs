@@ -1099,6 +1099,7 @@ impl PlexusStore {
             actor,
         )?;
         if applied {
+            super::access_requests::follow_grants_on_conn(conn)?;
             append_audit_for(conn, audit, &revoked)?;
         }
         Ok(applied)

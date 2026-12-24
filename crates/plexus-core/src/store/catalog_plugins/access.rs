@@ -766,6 +766,39 @@ pub(super) fn current_pairs<'a>(
     Ok(pairs)
 }
 
+/// The agents that may use the plugin installed on `connection_id` now, each
+/// with its grant instance. Like the granted pairs, a plugin that is gone or
+/// whose manifest can't be read has none.
+pub(in crate::storage) fn agents_with_access_on_conn(
+    conn: &Connection,
+    connection_id: &str,
+) -> rusqlite::Result<BTreeMap<String, String>> {
+    let install = conn
+        .query_row(
+            &format!(
+                "SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs WHERE connection_id=?1"
+            ),
+            [connection_id],
+            map_install,
+        )
+        .optional()?;
+    let Some(install) = install else {
+        return Ok(BTreeMap::new());
+    };
+    let served = installed_manifest(conn, &install)
+        .ok()
+        .and_then(|manifest| Served::new(&manifest));
+    let pairs = Grants::read(conn, connection_id, false)?.pairs(
+        &install.package,
+        served.as_ref(),
+        now_ms(),
+    );
+    let agents = pairs
+        .into_iter()
+        .map(|((_, agent), instance)| (agent, instance));
+    Ok(agents.collect())
+}
+
 /// The agent's grant instance for one installed plugin, present only when a
 /// live module grant covers the served actions and a complete agent grant
 /// names the agent. Shared by `get` and `list` so the two cannot disagree.
@@ -833,6 +866,7 @@ impl PlexusStore {
             let rows_before = conn.total_changes();
             let pairs_before = installed_pairs_on_conn(conn, now_ms())?;
             let value = work(conn)?;
+            access_requests::follow_grants_on_conn(conn)?;
             let changed = (changes_overview && conn.total_changes() != rows_before)
                 || installed_pairs_on_conn(conn, now_ms())? != pairs_before;
             Ok((value, changed))
@@ -1082,6 +1116,7 @@ impl PlexusStore {
                 })
                 .map_err(journal_error)?;
             }
+            access_requests::follow_grants_on_conn(conn)?;
             Ok((
                 current_pairs(conn, packages.values(), now_ms())?,
                 labels_on_conn(conn, packages.values())?,

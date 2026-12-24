@@ -543,6 +543,7 @@ impl PlexusStore {
                 for copy in &revoked_copies {
                     crate::grant_journal::apply(conn, copy)?;
                 }
+                access_requests::follow_grants_on_conn(conn)?;
                 Ok(())
             })?;
         }
