@@ -254,12 +254,13 @@ impl PlexusStore {
                 "INSERT INTO event_outbox (event_key,event_id,event_name,repo_id,change,repo,project,pr,
                     branch,conclusion,created_at_ms,envelope_v2,digest_v2,body_v1,digest_v1,agent,
                     hub_phase,hub_omitted_bodies,hub_item_number,from_hub)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,2,?17,?18,1)",
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,?15,2,?16,?17,1)",
                 params![event.event_key,id,event.event_name,event.repo_id,event.change,h.repo,h.project,h.pr,
                     h.branch,h.conclusion,now,
                     local.body_v2.as_ref().or(event.body_v2.as_ref()),
                     local.digest_v2.as_ref().or(event.digest_v2.as_ref()),
-                    event.body_v1,event.digest_v1,
+                    // The text is this event's payload just above, so it isn't stored again.
+                    event.digest_v1,
                     local.agent.as_ref().or(event.agent.as_ref()),event.omitted_bodies,event.item_number],
             )?;
             Ok(true)

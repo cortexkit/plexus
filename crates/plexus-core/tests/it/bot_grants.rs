@@ -4,7 +4,7 @@ use plexus_core::credentials::{
 };
 use plexus_core::github::{
     agent_policy::bot_grants::{decode_active, ActiveBotGrants, WatchNotice},
-    manifest_binding::wire::{BindingsProposal, Failure, RepositoryAnswer},
+    manifest_binding::wire::{BindingsProposal, Failure, GroupsProposal, RepositoryAnswer},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -229,4 +229,79 @@ fn recorded_replies_about_a_bots_repositories_are_read_as_the_vault_means_them()
             .collect::<Vec<_>>(),
         expected
     );
+}
+
+/// The same for `manifest.propose_groups`, the vault's one card about new
+/// permission groups for the bots that have a permission already.
+#[test]
+fn recorded_replies_about_new_permission_groups_are_read_as_the_vault_means_them() {
+    let folder = Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/vault-wire/propose-groups-v1"
+    ));
+    let bytes = fs::read(folder.join("samples.json")).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("SHA256SUMS")).unwrap(),
+        format!("{:x}  samples.json\n", Sha256::digest(&bytes))
+    );
+    let samples: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
+    let (groups, others): (Vec<_>, Vec<_>) = samples
+        .iter()
+        .partition(|sample| sample["request"]["method"] == "manifest.propose_groups");
+
+    let read = |sample: &Value| match GroupsProposal::decode(sample["body"].clone()) {
+        Ok(Some(proposal)) => format!(
+            "{} {} {}",
+            proposal.status.label(),
+            proposal.card_id.as_deref().unwrap_or("-"),
+            proposal.rows
+        ),
+        Ok(None) => "an older vault".into(),
+        Err(Failure::Domain(refusal)) => format!("{} {}", refusal.class, refusal.code),
+        Err(Failure::Transport(code)) => format!("not answered: {code}"),
+        Err(failure) => format!("{failure:?}"),
+    };
+    let found: Vec<_> = groups
+        .iter()
+        .map(|sample| (sample["case"].as_str().unwrap(), read(sample)))
+        .collect();
+    let expected = [
+        ("nothing-to-ask", "none - 0"),
+        ("one-card-for-three-bots", "pending card-4 3"),
+        ("same-call-keeps-the-open-card", "pending card-4 3"),
+        ("added-bot-replaces-the-card", "pending card-4 2"),
+        ("before-the-no", "pending card-2 1"),
+        ("after-the-no", "none - 0"),
+        ("before-the-yes", "pending card-2 1"),
+        ("answered-card-waits-for-its-record", "pending card-2 1"),
+        ("after-the-yes", "none - 0"),
+        ("installation-without-actions-write", "none - 0"),
+        ("more-than-64-rows", "pending card-3 64"),
+        ("the-rest-after-the-first-64", "pending card-4 10"),
+        ("approvals-has-not-taken-the-card", "pending - 1"),
+        (
+            "refused-grant-revocations-pending",
+            "transient grant_revocations_pending",
+        ),
+        ("refused-another-caller", "permanent not_found"),
+        ("refused-invalid-params", "not answered: invalid_params"),
+        ("refused-not-found-in-policy-mode", "permanent not_found"),
+    ];
+    assert_eq!(
+        found
+            .iter()
+            .map(|(case, answer)| (*case, answer.as_str()))
+            .collect::<Vec<_>>(),
+        expected
+    );
+
+    // The yes changes nothing about which repositories a bot has.
+    let [active] = others.as_slice() else {
+        panic!("one other call: {others:?}");
+    };
+    assert_eq!(active["case"], "bot-grants-active-after-the-yes");
+    assert!(matches!(
+        decode_active(active["body"].clone()),
+        Ok(ActiveBotGrants::Grants { generation: 2, bindings }) if bindings.len() == 1
+    ));
 }

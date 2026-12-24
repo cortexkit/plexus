@@ -642,10 +642,19 @@ where
                     return Err(invalid());
                 }
                 for job in jobs {
-                    if completed_conclusion(&job).is_none() {
+                    let Some(conclusion) = completed_conclusion(&job) else {
+                        continue;
+                    };
+                    examined += 1;
+                    // Its condition wasn't met, so it never ran. There can be
+                    // more of these than of all other jobs together.
+                    if conclusion == crate::event_key::SKIPPED_JOB {
+                        dropped.push((
+                            format!("job:{}:{run_attempt}", job["id"]),
+                            DropReason::SkippedJob,
+                        ));
                         continue;
                     }
-                    examined += 1;
                     // GitHub copies successful jobs into reruns without running
                     // them again, so it sends no workflow_job webhook for them.
                     if run_attempt > 1
@@ -2605,7 +2614,8 @@ mod tests {
                 let mut j = job(5, f.now, conclusion);
                 j["status"] = json!(status);
                 f.add(r, vec![j], true);
-                let expected = usize::from(status == "completed" && conclusion.is_some()) * 2;
+                let completed = usize::from(status == "completed" && conclusion.is_some());
+                let expected = completed * if conclusion == Some("skipped") { 1 } else { 2 };
                 assert_eq!(f.poll_checked(0), expected, "{status} {conclusion:?}");
                 assert_eq!(f.events().len(), expected);
                 if expected != 0 {
@@ -2615,7 +2625,10 @@ mod tests {
                     } else {
                         crate::event_key::GITHUB_CI_JOB_COMPLETED
                     };
-                    assert!(markers.iter().any(|m| m.event_name == expected_job));
+                    assert_eq!(
+                        markers.iter().any(|m| m.event_name == expected_job),
+                        expected == 2
+                    );
                     assert!(markers.iter().any(|m| m.event_name == RUN_EVENT));
                     for marker in markers {
                         assert_eq!(marker.headers.conclusion.as_deref(), conclusion);
@@ -3470,41 +3483,24 @@ mod tests {
     }
 
     #[test]
-    fn skipped_rerun_jobs_are_stored_without_relay_misses() {
+    fn a_skipped_job_becomes_no_event_and_no_relay_miss() {
         for attempt in [2, 1] {
             let f = Fixture::new();
             let run = run(1, attempt, f.now, "in_progress", None);
-            let mut expected_job = job(5, f.now, Some("skipped"));
-            f.add(run.clone(), vec![expected_job.clone()], true);
-            expected_job["run"] = serde_json::to_value(metadata(&run).unwrap()).unwrap();
+            f.add(run, vec![job(5, f.now, Some("skipped"))], true);
             let observer = Arc::new(RelayInsertRecorder::default());
             let mut poller = TestPoller::new(f.engine.clone());
             poller.relay_health = Some(observer.clone());
             assert_eq!(
                 poller.poll_ci_runs_at(PRINCIPAL, &f.watch(), f.now),
                 PollCycle::Completed {
-                    inserted: 1,
+                    inserted: 0,
                     duplicates: 0
                 }
             );
-            assert_eq!(
-                f.events(),
-                vec![("ci_job".into(), expected_job.clone(), f.now)]
-            );
-            let markers = f.markers();
-            assert_eq!(markers.len(), 1);
-            assert_eq!(
-                markers[0].event_name,
-                crate::event_key::GITHUB_CI_JOB_COMPLETED
-            );
-            assert_eq!(
-                serde_json::from_str::<Value>(&markers[0].body).unwrap(),
-                expected_job
-            );
-            assert_eq!(
-                *observer.0.lock().unwrap(),
-                if attempt == 1 { vec![f.now] } else { vec![] }
-            );
+            assert!(f.events().is_empty());
+            assert!(f.markers().is_empty());
+            assert!(observer.0.lock().unwrap().is_empty());
         }
     }
 
@@ -3582,6 +3578,7 @@ mod tests {
                     "unchangedBoundaryReplay": 0,
                     "alreadyDelivered": 0,
                     "carriedOverJob": 1,
+                    "skippedJob": 0,
                     "outsideWatchFiltered": 0,
                     "duplicateWithinPoll": 0
                 },
@@ -3841,6 +3838,7 @@ mod tests {
                     "unchangedBoundaryReplay": 0,
                     "alreadyDelivered": 0,
                     "carriedOverJob": 0,
+                    "skippedJob": 0,
                     "outsideWatchFiltered": 0,
                     "duplicateWithinPoll": 0
                 },
