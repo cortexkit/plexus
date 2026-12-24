@@ -1018,7 +1018,9 @@ fn entorhinal_enumeration_ignores_unknown_vocabulary() {
             *reply.pointer_mut(field).unwrap() = json!("future_value");
         }
         let (adapter, _) = wire_registry(Ok(found_reply("project")), Ok(json!({"result":reply})));
-        let ownership = adapter.enumerate().and_then(owned_repositories);
+        let ownership = adapter
+            .enumerate()
+            .map(|reply| claimed_repositories(&reply));
         assert_eq!(
             ownership,
             Some(expected.clone()),
@@ -1053,7 +1055,9 @@ fn entorhinal_enumeration_skips_projects_without_root_records() {
         reply["projects"].as_array_mut().unwrap().insert(0, project);
         let (adapter, _) = wire_registry(Ok(found_reply("project")), Ok(json!({"result":reply})));
         assert_eq!(
-            adapter.enumerate().and_then(owned_repositories),
+            adapter
+                .enumerate()
+                .map(|reply| claimed_repositories(&reply)),
             Some(BTreeMap::from([(
                 ("owner".into(), "repo".into()),
                 BTreeSet::from(["project".into()]),
@@ -1072,9 +1076,7 @@ fn entorhinal_enumeration_keeps_empty_components_unowned() {
         let mut reply = owned_enumeration("owner", "repo");
         *reply.pointer_mut(pointer).unwrap() = json!("");
         let (adapter, _) = wire_registry(Ok(found_reply("project")), Ok(json!({"result":reply})));
-        assert!(owned_repositories(adapter.enumerate().unwrap())
-            .unwrap()
-            .is_empty());
+        assert!(claimed_repositories(&adapter.enumerate().unwrap()).is_empty());
     }
 }
 
@@ -1167,13 +1169,78 @@ fn entorhinal_vendored_samples_replay_through_the_registry() {
             .collect::<Vec<_>>(),
         vec!["pj-dashboard-editor", "pj-dashboard-terminal"]
     );
-    assert!(owned_repositories(snapshot).unwrap().is_empty());
+    assert!(claimed_repositories(&snapshot).is_empty());
     let (store, _, _) = fixture();
     bind(&store, "owner/repo");
     let report = reconcile(&store, &adapter, crate::now_ms()).unwrap();
     assert!(!report.unanswered);
     assert_eq!(report.created, 0);
     assert!(stamps(&store).is_empty());
+}
+
+/// Entorhinal's recorded lists, with `resolve_remote` answering as it does for
+/// the folders in them: nothing about a checkout on another computer.
+#[test]
+fn a_checkout_on_another_computer_counts_as_the_projects_own() {
+    let samples: Vec<Value> = serde_json::from_slice(include_bytes!(
+        "../tests/fixtures/projects-shared-repositories-v1/shared-repositories.json"
+    ))
+    .unwrap();
+    let registry = Registry::empty();
+    for (repo, project) in [("atlas", "pj-atlas"), ("field-notes", "pj-notes")] {
+        registry.answer("octo", repo, RemoteResolution::Found(project.into()));
+    }
+    registry.answer("octo", "atlas-docs", RemoteResolution::None);
+    registry.answer("cortexkit", "plexus", RemoteResolution::None);
+    let show = |case: usize| {
+        *registry.projects.lock().unwrap() = samples[case]["reply"]["result"].clone();
+    };
+    let of_atlas = || {
+        let among = [
+            "octo/atlas",
+            "octo/atlas-docs",
+            "octo/field-notes",
+            "cortexkit/plexus",
+        ];
+        repositories_of(
+            &registry,
+            &["pj-atlas".to_owned()].into(),
+            &among.map(str::to_owned).into(),
+        )
+        .unwrap()
+        .into_iter()
+        .collect::<Vec<_>>()
+    };
+    let (store, _, _) = fixture();
+    bind(&store, "octo/atlas-docs");
+    let labels = || {
+        store
+            .repository_watches()
+            .unwrap()
+            .into_iter()
+            .map(|watch| (watch.repo, watch.project_id))
+            .collect::<BTreeSet<_>>()
+    };
+    let label = |project: Option<&str>| [("atlas-docs".into(), project.map(str::to_owned))].into();
+
+    show(0);
+    assert_eq!(of_atlas(), ["octo/atlas", "octo/atlas-docs"]);
+    let report = reconcile(&store, &registry, crate::now_ms()).unwrap();
+    assert_eq!(report.created, 2);
+    assert_eq!(labels(), label(Some("pj-atlas")));
+    // The others have no bot, whether their folder is here or elsewhere.
+    assert_eq!(
+        report.unbound_owned_remotes,
+        ["cortexkit/plexus", "octo/atlas", "octo/field-notes"]
+    );
+    let report = reconcile(&store, &registry, crate::now_ms()).unwrap();
+    assert_eq!((report.created, report.changed), (0, 0));
+
+    // The other computer dropped its folder of the bot's repository.
+    show(1);
+    assert_eq!(of_atlas(), ["octo/atlas"]);
+    reconcile(&store, &registry, crate::now_ms()).unwrap();
+    assert_eq!(labels(), label(None));
 }
 
 #[test]

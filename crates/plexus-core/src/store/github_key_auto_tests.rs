@@ -73,6 +73,11 @@ fn status(store: &PlexusStore, id: &str) -> Option<String> {
 struct Registry {
     remote: Option<(&'static str, &'static str)>,
     listed: bool,
+    /// The project has no folder on this computer.
+    folder_elsewhere: bool,
+    /// Its repositories that only another computer has a checkout of. An older
+    /// registry doesn't say.
+    shared: Option<&'static [&'static str]>,
 }
 
 impl RepositoryRegistry for Registry {
@@ -93,6 +98,13 @@ impl RepositoryRegistry for Registry {
                 "implicit":false,"refKind":"local","rootRecords":[{"root":"/test",
                 "identity":"unbound","approval":{"state":"unapproved"},
                 "remotes":remotes.into_iter().collect::<Vec<_>>()}]}]);
+            if self.folder_elsewhere {
+                projects[0]["roots"] = json!([]);
+                projects[0]["rootRecords"] = json!([]);
+            }
+            if let Some(shared) = self.shared {
+                projects[0]["sharedRepositories"] = json!(shared);
+            }
         }
         Some(
             serde_json::from_value(
@@ -107,6 +119,7 @@ fn owned(owner: &'static str, repo: &'static str) -> Registry {
     Registry {
         remote: Some((owner, repo)),
         listed: true,
+        ..Default::default()
     }
 }
 
@@ -266,6 +279,7 @@ fn a_watch_ends_when_the_folders_origin_changes_or_the_project_is_removed() {
             Registry {
                 remote: None,
                 listed: true,
+                ..Default::default()
             },
             "",
         ),
@@ -288,6 +302,46 @@ fn a_watch_ends_when_the_folders_origin_changes_or_the_project_is_removed() {
         pass(&store, &owned("owner", "repo"));
         assert_eq!(watches(&store).len(), 4);
     }
+}
+
+/// With several computers, one watches GitHub for all of them, also for a
+/// project whose folder it doesn't have.
+#[test]
+fn a_repository_that_only_another_computer_has_is_watched_until_the_project_loses_it() {
+    let db = Scratch::database("github-key-elsewhere");
+    let store = set_up(&db);
+    let elsewhere = |shared| Registry {
+        listed: true,
+        folder_elsewhere: true,
+        shared,
+        ..Default::default()
+    };
+    let all = [
+        watch("get_latest_release", "repo", false),
+        watch("list_issues", "repo", true),
+        watch("list_pull_requests", "repo", true),
+        watch("list_workflow_runs", "repo", false),
+    ];
+    assert_eq!(pass(&store, &elsewhere(None)).created, 0);
+    assert_eq!(pass(&store, &elsewhere(Some(&["owner/repo"]))).created, 4);
+    assert_eq!(watches(&store), all);
+    // A folder of the project with another repository changes nothing about it.
+    pass(
+        &store,
+        &Registry {
+            shared: Some(&["owner/repo"]),
+            ..owned("owner", "here")
+        },
+    );
+    assert_eq!(watches(&store).len(), 8);
+    pass(&store, &elsewhere(Some(&["owner/repo"])));
+    assert_eq!(watches(&store), all);
+
+    // A registry that doesn't say which repositories others have ends nothing.
+    pass(&store, &elsewhere(None));
+    assert_eq!(watches(&store), all);
+    pass(&store, &elsewhere(Some(&[])));
+    assert!(watches(&store).is_empty());
 }
 
 /// A watch somebody asked for doesn't rest on the key, so it keeps the ordinary
@@ -313,6 +367,7 @@ fn a_watch_not_made_for_the_key_survives_a_lost_owner() {
         &Registry {
             remote: None,
             listed: true,
+            ..Default::default()
         },
     );
     let left = watches(&store);
