@@ -1,11 +1,8 @@
 //! Why a service can't be reached, on its row of the overview and in health.
 
 use super::*;
+use crate::proxies::{self, Answer, Kind, TestProxy};
 use plexus_core::connect_problem::ConnectProblem;
-use proxies::{Answer, Kind, TestProxy};
-
-#[path = "../../../plexus-core/tests/support/proxies.rs"]
-mod proxies;
 
 const PLUGIN: &str = "plugin-ck__mcp";
 

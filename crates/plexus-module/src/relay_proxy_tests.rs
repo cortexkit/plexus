@@ -6,12 +6,9 @@ use super::tls_tests::{
     TlsWsServer, CA_PEM, UNKNOWN_CERT, UNKNOWN_KEY, WRONG_NAME_CERT, WRONG_NAME_KEY,
 };
 use super::{dial, run_connections, ConnectProblem, Failure, RoleLease, Source};
+use crate::proxies::{self, Answer, Kind, TestProxy, SIGN_IN, SIGN_IN_BASE64};
 use plexus_core::StubCredentialSource;
-use proxies::{Answer, Kind, TestProxy, SIGN_IN, SIGN_IN_BASE64};
 use tokio::net::TcpListener;
-
-#[path = "../../plexus-core/tests/support/proxies.rs"]
-mod proxies;
 
 /// The certificate behind it is for this name, and only a proxy leads there.
 const RELAY: &str = "wss://wrong.example/v1/relay/github/ws";
