@@ -90,8 +90,10 @@ fn module_off(
         )
         .optional()?;
     match last {
-        // Removing a bot revokes all its grants at one time. After a restore
-        // the journal replay names the owner for them, so the time decides.
+        // Revoked at the very same time as another grant of this bot: removing
+        // a bot does that with all of them, a person takes back one. After a
+        // restore only this tells the two apart, because the journal replay
+        // names the owner for every revocation.
         Some((_, true)) => Ok(false),
         Some((actor, false)) => Ok(actor != MOVE_ACTOR && actor != ACTOR),
         // A bot that arrived from another computer brings only a note that the
