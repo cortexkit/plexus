@@ -27,6 +27,8 @@ const CARD_CHECK: &str = "consent.card_check";
 /// What Approvals declares once a signed permission may be handed to it with the names of what
 /// it is about, for its history.
 const PUBLISH_NAMES_CAPABILITY: &str = "fleet-record-publish-names/v1";
+/// Connected Devices has a "Don't allow" signed and carries it to the other computers.
+const SHARED_DENY_CAPABILITY: &str = "fleet-deny/v1";
 /// An installation waits for this answer, so it can't take long.
 const CARD_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
 /// The longest `target.id` that Approvals takes.
@@ -678,6 +680,14 @@ impl ConsentCards {
     pub fn can_lift_shared_denies(&self) -> bool {
         self.route
             .module_provides("cingulate", crate::permissions::SIGNING_CAPABILITY)
+    }
+
+    /// Whether a "Don't allow" said on this computer can reach the others: an older Connected
+    /// Devices can't have it signed. Nobody could then take it back either, because Approvals
+    /// needs the signed record for that.
+    pub fn can_sign_shared_denies(&self) -> bool {
+        self.route
+            .module_provides("callosum", SHARED_DENY_CAPABILITY)
     }
 
     fn add_card_check(&self, body: &mut Value) {

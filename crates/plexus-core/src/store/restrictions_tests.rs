@@ -389,8 +389,9 @@ const KINDS: &[Kind] = &[
                     &Recipients::Exact(FRIEND.into()),
                     RuleEffect::Deny,
                     target_rules::owner_rule_actor(OWNER),
+                    None,
                 )
-                .map(|outcome| assert_eq!(outcome.unwrap().len(), 1))
+                .map(|outcome| assert_eq!(outcome.unwrap().rules.len(), 1))
                 .map_err(|error| error.to_string())
         },
         lift: |c| {
@@ -803,7 +804,7 @@ fn the_previous_program_can_read_every_journal_it_knows() {
         };
         assert!(ok, "{name}");
     }
-    assert_eq!(new, [journal::NAME]);
+    assert_eq!(new, [journal::NAME, crate::shared_deny_journal::NAME]);
 }
 
 #[test]

@@ -2080,7 +2080,11 @@ ALTER TABLE plugin_grant_sources_next RENAME TO plugin_grant_sources;
     },
     // What a person doesn't allow on several computers, worked out from the document in
     // `fleet_guard` like the grants above. `payload` is the JSON text that was signed. A record
-    // about several plugins has a row for each of them.
+    // about several plugins has a row for each of them. `restored` marks one that the journal
+    // beside the store has and the document doesn't know yet.
+    //
+    // `fleet_deny_origins` holds which rules of this computer went into a shared one, because
+    // they have to count again here when the group is gone.
     Migration {
         version: 109,
         statements: "
@@ -2089,7 +2093,14 @@ CREATE TABLE fleet_denies (
     deny_id TEXT NOT NULL,
     record_digest TEXT NOT NULL,
     payload TEXT NOT NULL,
+    restored INTEGER NOT NULL DEFAULT 0 CHECK(restored IN (0, 1)),
     PRIMARY KEY (package, deny_id)
+);
+CREATE TABLE fleet_deny_origins (
+    deny_id TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    rule_id TEXT NOT NULL,
+    PRIMARY KEY (deny_id, owner, rule_id)
 );
 ",
     },

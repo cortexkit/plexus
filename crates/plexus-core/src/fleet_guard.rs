@@ -38,7 +38,7 @@ pub const CHANGE_UNASKED: &str = "plugin.change_unasked";
 /// end, and move it to the front a version later.
 const READ_WORDS: &[&str] = &["Read"];
 const CHANGE_WORDS: &[&str] = &["Change things after asking you"];
-const UNASKED_HEAD: &str = "Use ";
+const USE: &str = "Use ";
 const UNASKED_TAIL: &str = " without asking you";
 
 /// One of the things that a permission for a plugin lets a Fonso do.
@@ -73,14 +73,19 @@ fn plugin_actions(unasked: &[String]) -> Vec<PluginAction> {
 }
 
 fn unasked_words(tools: &[String]) -> String {
-    let tools = crate::permissions::joined(tools);
-    format!("{UNASKED_HEAD}{tools}{UNASKED_TAIL}")
+    let tools = tool_words(&crate::permissions::joined(tools));
+    format!("{tools}{UNASKED_TAIL}")
+}
+
+/// What a signed record calls the use of this tool.
+pub(crate) fn tool_words(tool: &str) -> String {
+    format!("{USE}{tool}")
 }
 
 /// Whether Plexus could have written these words for some sorted list of tools.
 fn is_unasked_words(label: &str) -> bool {
     let Some(names) = label
-        .strip_prefix(UNASKED_HEAD)
+        .strip_prefix(USE)
         .and_then(|rest| rest.strip_suffix(UNASKED_TAIL))
     else {
         return false;

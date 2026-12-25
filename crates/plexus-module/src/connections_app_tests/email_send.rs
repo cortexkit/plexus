@@ -339,9 +339,11 @@ impl Fixture {
                     kind: "direct",
                     principal: OWNER,
                 },
+                None,
             )
             .unwrap()
             .unwrap()
+            .rules
             .remove(0)
     }
 

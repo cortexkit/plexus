@@ -1,0 +1,51 @@
+{
+  "reply": {
+    "rules": [
+      {
+        "agent_id": "agent_cedar",
+        "effect": "deny",
+        "fleet": {
+          "computers": "fleet",
+          "deny_id": "00000000000000000000000000000002",
+          "record_digest": "979cc4e1d004871f8285d19ee758c5f04d6a6fe66a35f5751519ce903e3005fd",
+          "row_key": "agent:agent_cedar|package:@example/plugin-mail|email:exact:press@example.com"
+        },
+        "granted_at_ms": 1800000000000,
+        "holder": {
+          "agent_id": "agent_cedar",
+          "kind": "agent",
+          "label": "a Fonso (agent_cedar)"
+        },
+        "id": "fleet-deny:00000000000000000000000000000002:4c03ceb3ed4d3779",
+        "module": "plexus",
+        "scope": "target_rule",
+        "scope_label": "A Fonso (agent_cedar) may not send email with Mail to press@example.com",
+        "subject_label": "Mail: Send email"
+      }
+    ]
+  },
+  "request": {
+    "method": "rules.add",
+    "params": {
+      "effect": "block",
+      "email": {
+        "accounts": [
+          {
+            "account_id": "account-example",
+            "address": "me@example.com",
+            "connection_id": "plugin-example__mail",
+            "credential_id": "oauth:mail"
+          }
+        ],
+        "recipients": {
+          "kind": "exact",
+          "value": "press@example.com"
+        }
+      },
+      "holder": {
+        "agent_id": "agent_cedar",
+        "kind": "agent"
+      }
+    }
+  }
+}

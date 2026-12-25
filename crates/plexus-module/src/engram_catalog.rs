@@ -65,6 +65,14 @@ const CATALOG_BYTES: &[u8] = br#"{
       "capture": "after_databases"
     },
     {
+      "entry_id": "plexus/shared-denies",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "shared-denies.jsonl",
+      "writer_interaction": "none",
+      "capture": "after_databases"
+    },
+    {
       "entry_id": "plexus/logs",
       "class": "excluded",
       "reason": "Diagnostics can name repositories and queries.",
@@ -229,6 +237,7 @@ mod tests {
                 "plexus/federated-deletions",
                 "plexus/rule-revocations",
                 "plexus/restrictions",
+                "plexus/shared-denies",
                 "plexus/logs",
                 "plexus/store-leases",
             ]
@@ -318,6 +327,22 @@ mod tests {
                 "class": "portable",
                 "mechanism": "filetree",
                 "path": "restrictions.jsonl",
+                "writer_interaction": "none",
+                "capture": "after_databases"
+            })
+        );
+
+        let shared_denies = entries
+            .iter()
+            .find(|entry| entry["entry_id"] == "plexus/shared-denies")
+            .unwrap();
+        assert_eq!(
+            shared_denies,
+            &serde_json::json!({
+                "entry_id": "plexus/shared-denies",
+                "class": "portable",
+                "mechanism": "filetree",
+                "path": "shared-denies.jsonl",
                 "writer_interaction": "none",
                 "capture": "after_databases"
             })

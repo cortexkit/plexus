@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "outcome": "added",
+    "rule_id": "fleet-deny:00000000000000000000000000000001:d83306bc2cc458a6",
+    "shared": true
+  },
+  "request": {
+    "method": "rules.add",
+    "params": {
+      "action": "save_note",
+      "connection_id": "plugin-example__mail",
+      "effect": "deny",
+      "holder": {
+        "kind": "any_local"
+      }
+    }
+  }
+}
