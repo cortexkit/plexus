@@ -1,33 +1,9 @@
-//! Every shipped `catalog/*.jsonc` manifest must survive the production ingest.
-//!
-//! WHY THIS IS A TEST RATHER THAN A BOOT-TIME DISCOVERY: the manifest model is
-//! `#[serde(deny_unknown_fields)]` and `ingest_catalog` propagates the FIRST
-//! failure with `?`, before the module serves anything. So one manifest carrying
-//! a stale field does not disable one vendor — it fails the whole boot, for
-//! every vendor, on a module that was healthy a second earlier.
-//!
-//! That failure is also DELAYED past the point of noticing. Manifests are data,
-//! not code, so nothing about editing one drags a compiler across it; the file
-//! sits correct-looking in the repo and detonates when a daemon next restarts,
-//! which may be days later and will be attributed to whatever else changed that
-//! day.
-//!
-//! Concretely: adding a REQUIRED field to a poll shape is a routine model change
-//! that leaves every existing manifest instantly invalid. Two such fields landed
-//! in one week (`request_page_size_field`, then `item_kind`), and the only thing
-//! that caught the shipped manifest both times was a test that happened to parse
-//! that one file for another purpose.
-//!
-//! It lives in the conformance crate because parsing a real catalog file needs
-//! the production JSONC parser, and plexus-core deliberately does not depend on
-//! subc-jsonc — its own tests strip comments with a hand-rolled helper, which is
-//! fine for documents it authors and wrong for documents whose exact bytes are
-//! the thing under test.
+//! Which targets, words and read-only actions the shipped manifests declare for
+//! single vendors. That every shipped manifest passes the ingest at all is tested
+//! in plexus-core (`every_shipped_manifest_is_valid`).
 
 use std::path::{Path, PathBuf};
 
-use plexus_conformance::drift::catalog_manifests;
-use plexus_core::ingest_value;
 use plexus_core::manifest::TargetKind;
 
 #[path = "shipped_target_cards.rs"]
@@ -81,75 +57,6 @@ fn shipped_mcp_actions_declare_reviewed_targets_and_words() {
         let words = action.words.as_ref().expect(name);
         assert_eq!((words.to.as_str(), words.does.as_str()), phrases, "{name}");
     }
-}
-
-/// Every `*.jsonc` manifest `catalog_manifests` finds under `catalog/` parses
-/// and ingests.
-///
-/// Reports EVERY failure rather than the first, because a model change that
-/// invalidates one manifest has usually invalidated several, and fixing them one
-/// boot-failure at a time is the slowest possible way to learn that.
-#[test]
-fn every_shipped_manifest_survives_ingest() {
-    let directory = catalog_dir();
-    let paths =
-        catalog_manifests(&directory).expect("the shipped catalog directory must be readable");
-
-    // A guard, not a formality: `catalog_manifests` already refuses an empty
-    // directory, and without that this test would PASS by examining nothing —
-    // the vacuous-loop shape that makes a green suite meaningless.
-    assert!(
-        paths.len() >= 10,
-        "expected the full shipped catalog, found {} manifest(s) under {} — \
-         a suspiciously short list means the path is wrong, not that the fleet shrank",
-        paths.len(),
-        directory.display()
-    );
-
-    let mut failures = Vec::new();
-    for path in &paths {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("<unnamed>")
-            .to_string();
-        let source = match std::fs::read_to_string(path) {
-            Ok(source) => source,
-            Err(error) => {
-                failures.push(format!("{name}: unreadable: {error}"));
-                continue;
-            }
-        };
-        // The PRODUCTION parser, so a comment or trailing comma the real boot
-        // would reject cannot pass here.
-        let normalized = match subc_jsonc::jsonc_to_json(&source) {
-            Ok(normalized) => normalized,
-            Err(error) => {
-                failures.push(format!("{name}: not valid JSONC: {error}"));
-                continue;
-            }
-        };
-        let value = match serde_json::from_str::<serde_json::Value>(&normalized) {
-            Ok(value) => value,
-            Err(error) => {
-                failures.push(format!(
-                    "{name}: not valid JSON after comment strip: {error}"
-                ));
-                continue;
-            }
-        };
-        if let Err(error) = ingest_value(value) {
-            failures.push(format!("{name}: refused by ingest: {error}"));
-        }
-    }
-
-    assert!(
-        failures.is_empty(),
-        "{} of {} shipped manifest(s) would fail the module boot:\n  {}",
-        failures.len(),
-        paths.len(),
-        failures.join("\n  ")
-    );
 }
 
 #[test]
