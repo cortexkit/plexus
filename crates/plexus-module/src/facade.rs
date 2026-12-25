@@ -2315,7 +2315,9 @@ impl BotReadForm {
 /// The reply body for a bot read: `{"result": ...}`, or an error whose
 /// `transmission` says whether GitHub was asked. These codes and fields are a
 /// contract AFT's `gh` shim reads (see tests/fixtures/github-read-bot).
-fn bot_read_reply(result: Result<Value, plexus_core::github::reads::bot::BotReadError>) -> Value {
+pub(crate) fn bot_read_reply(
+    result: Result<Value, plexus_core::github::reads::bot::BotReadError>,
+) -> Value {
     use plexus_core::github::reads::bot::BotReadError;
     let refusal = |code: &str, message: &str, transmission: &str| json!({"error": {"code": code, "message": message, "transmission": transmission}});
     match result {
@@ -2352,7 +2354,7 @@ fn bot_read_reply(result: Result<Value, plexus_core::github::reads::bot::BotRead
         }
         Err(BotReadError::ResponseTooLarge) => refusal(
             "response_too_large",
-            "GitHub's reply is larger than 8 MiB and was not returned. If it's a list, ask for fewer with --limit (or per_page).",
+            "GitHub's reply is too large to pass on (more than about 3 MiB) and was not returned. If it's a list, ask for fewer with --limit (or per_page).",
             "sent",
         ),
         Err(BotReadError::Vendor { status }) => {

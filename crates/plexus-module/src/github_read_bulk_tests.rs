@@ -163,6 +163,28 @@ fn facade_only(bytes: &[u8]) -> Value {
     reply
 }
 
+#[test]
+fn a_bulk_reply_holds_the_body_once_and_always_fits_a_frame() {
+    let limit = subc_protocol::MAX_DELIVERED_FRAME_LEN - subc_protocol::HEADER_LEN;
+    let largest = plexus_core::github::reads::bot::MAX_BOT_READ_BODY_BYTES;
+    let reply = |body: String| json!({"result": {"status": 200, "body": body}});
+
+    let plain = crate::bulk_read_reply(reply("x".repeat(largest)));
+    assert_eq!(plain["isError"], false);
+    assert_eq!(
+        plain.as_object().unwrap().len(),
+        2,
+        "the body is there once"
+    );
+    assert!(serde_json::to_vec(&plain).unwrap().len() < limit);
+
+    // Each quote is two bytes in JSON.
+    let quotes = crate::bulk_read_reply(reply("\"".repeat(largest)));
+    assert_eq!(quotes["error"]["code"], "response_too_large");
+    assert_eq!(quotes["error"]["transmission"], "sent");
+    assert_eq!(quotes["isError"], true);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bulk_vectors_replay_byte_for_byte_and_match_tool_payloads() {
     let regenerate = std::env::var(BULK_REGENERATE).as_deref() == Ok("1");

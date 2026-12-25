@@ -563,6 +563,34 @@ pub(super) fn with_call_tool_result_for_route(
     reply
 }
 
+/// The whole reply of `github.read.bulk`. It goes to a program, AFT's GitHub command relay (its
+/// `gh` shim), which reads `result` or `error`. So a success has GitHub's body only once: the
+/// daemon delivers 4 MiB at most, and the copies that MCP clients need would take it three times.
+pub(super) fn bulk_read_reply(reply: Value) -> Value {
+    const LIMIT: usize = subc_protocol::MAX_DELIVERED_FRAME_LEN - subc_protocol::HEADER_LEN - 1024;
+    // GitHub's body is already limited, but quotes and line breaks grow when they are escaped.
+    let mut reply = if json_fits(&reply, LIMIT) {
+        reply
+    } else {
+        crate::facade::bot_read_reply(Err(
+            plexus_core::github::reads::bot::BotReadError::ResponseTooLarge,
+        ))
+    };
+    if crate::federated::is_admission_refusal(&reply) {
+        return reply;
+    }
+    if reply.get("error").is_some() {
+        return with_call_tool_result_with_repo(
+            Some(manifest::GITHUB_READ_TOOL),
+            reply,
+            None,
+            false,
+        );
+    }
+    reply["isError"] = Value::Bool(false);
+    reply
+}
+
 fn json_fits(value: &Value, limit: usize) -> bool {
     struct BoundedSize(usize);
     impl std::io::Write for BoundedSize {

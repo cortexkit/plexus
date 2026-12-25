@@ -664,18 +664,12 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         == Some(plexus_core::github::reads::bot::BULK_METHOD)
     {
         // Programmatic bulk reads reuse the facade's stamped route and all of
-        // its authority checks. Keep the legacy result/error envelope, because
-        // AFT's GitHub command relay (its gh-shim) decodes bulk reads in that
-        // shape; this method is not a tool invocation.
+        // its authority checks.
         let reply = blocking_section(|| {
             facade_tool_reply_with_budget(&frame, object, state, route_bindings, budget)
         })?
         .body;
-        let reply = if federated::is_admission_refusal(&reply) {
-            reply
-        } else {
-            with_call_tool_result_with_repo(Some(manifest::GITHUB_READ_TOOL), reply, None, false)
-        };
+        let reply = bulk_read_reply(reply);
         return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
             .await;
     }

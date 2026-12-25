@@ -353,14 +353,15 @@ uses the same scoped route and daemon stamp as the tool; the acting agent is
 never accepted from the request body. The request is
 `{"method":"github.read.bulk","params":{"action":...,"repository":...,"args":...}}`.
 Only `github.repo.get`, `github.search.code`, `github.search.issues` and the
-byte-range form of `github.actions.job_log` are admitted. The operation keeps
-its original limits and wrapped legacy reply body (including `result`/`error`,
-`content`, `isError` and `structuredContent` when present). The tool intentionally
-differs: it sends only the facade envelope and bounds it to 65,536 canonical
-JSON bytes. Its bot ranges are clamped to 10,000 raw bytes; the operation keeps
+byte-range form of `github.actions.job_log` are admitted. A success is `result`
+and `isError: false`, so it has GitHub's body once; a refusal has `error`,
+`isError: true` and the message in `content`. GitHub's body may have 3 MiB, and
+the whole reply has to fit the 4 MiB that the daemon delivers, or it's
+`response_too_large`. The tool intentionally differs: it sends only the facade
+envelope and bounds it to 65,536 canonical JSON bytes. Its bot ranges are clamped to 10,000 raw bytes; the operation keeps
 1,048,576. Both paths shorten unknown argument names longer than 256 bytes
-with the existing refusal-echo helper. The operation's legacy reply shape is
-retained for AFT's decoder, not an invitation to expose bulk data as a tool.
+with the existing refusal-echo helper. AFT's decoder reads `result` and `error`
+only, in every version that is in use.
 
 `read-bulk-requests-contract/<name>.json` contains `name`, the daemon `scope`,
 the operation `request`, and the fake `github` transport replies and expected
