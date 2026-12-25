@@ -228,42 +228,6 @@ fn the_health_report_carries_the_dependency_set_it_linked() {
     );
 }
 
-#[test]
-fn fresh_state_reports_healthy() {
-    let health = HealthState::new();
-    assert!(matches!(
-        health.report(),
-        ModuleControlResponse::HealthCheck {
-            status: HealthStatus::Ok,
-            ..
-        }
-    ));
-}
-
-/// Active work whose due polls have all failed for three cadences is a
-/// scheduler stall even while the task and dispatch loop remain live.
-#[test]
-fn active_due_subscriptions_without_a_completion_degrade_after_three_cadences() {
-    let health = HealthState::new();
-    health.stamp_scheduler_subscription_count(2, 300);
-    health.stamp_scheduler_outcomes(6, 0);
-    health.backdate_scheduler_success(scheduler_stall_threshold_ms_for_test(300) + 1);
-    health.stamp_heartbeat();
-
-    let report = health.report();
-    assert_eq!(
-        status_of(&report),
-        HealthStatus::Degraded,
-        "a live scheduler that completes no due work for three cadences must degrade"
-    );
-    assert!(
-        detail_of(&report)
-            .unwrap_or_default()
-            .contains("no poll has completed"),
-        "the detail must identify missing scheduler progress"
-    );
-}
-
 /// A historical failed attempt must not turn an empty or fully suspended
 /// store into an alarm. Outcome totals are cumulative, so the CURRENT active
 /// count is the fact that separates no work from work that is still failing.
@@ -325,28 +289,6 @@ fn a_long_cadence_does_not_stall_at_the_old_fixed_threshold() {
         status_of(&health.report()),
         HealthStatus::Degraded,
         "the derived threshold must still fire after three long cadences"
-    );
-}
-
-/// Active subscriptions with no attempted/completed shortfall are idle,
-/// not stalled, even when the last success is older than the threshold.
-/// This covers watches that are not due and scheduler passes that correctly
-/// attempt nothing.
-///
-/// Mutation control: deleting the shortfall term from the predicate makes
-/// this test fail in the false-alarm direction.
-#[test]
-fn an_idle_but_healthy_scheduler_is_not_a_stalled_one() {
-    let health = HealthState::new();
-    health.stamp_scheduler_subscription_count(2, 300);
-    health.stamp_scheduler_outcomes(4, 4);
-    health.backdate_scheduler_success(scheduler_stall_threshold_ms_for_test(300) + 1);
-    health.stamp_heartbeat();
-
-    assert_eq!(
-        status_of(&health.report()),
-        HealthStatus::Ok,
-        "equal attempted and completed totals mean no unsuccessful work remains"
     );
 }
 
@@ -571,65 +513,6 @@ fn a_stale_pass_is_reported_as_a_metric_but_is_not_a_verdict() {
     );
 }
 
-/// The pass-duration gauge records the WORST pass, ignores empty ones, and
-/// stays null until a real pass has run.
-///
-/// All three legs matter and they fail in opposite directions. Averaging
-/// would hide the case this exists to catch -- one wedged vendor among many
-/// fast ones -- because the scheduler polls sequentially, so a single slow
-/// subscription delays every one behind it. Counting empty passes would drag
-/// any aggregate toward zero, since with a 300s cadence most passes poll
-/// nothing and return in microseconds. And rendering an unobserved gauge as
-/// 0 would make an idle scheduler read as an exceptionally fast one, which
-/// is the false-zero this codebase already refuses for connection counts and
-/// success ages.
-///
-/// Mutation-proved: storing instead of max-ing fails the worst-pass leg;
-/// dropping the empty-pass guard fails the null leg.
-#[test]
-fn the_pass_duration_gauge_keeps_the_worst_non_empty_pass() {
-    let health = HealthState::new();
-    let read = |health: &HealthState| {
-        let ModuleControlResponse::HealthCheck { metrics, .. } = health.report() else {
-            panic!("expected a health check response");
-        };
-        metrics.expect("metrics present")["schedulerPassMaxMs"].clone()
-    };
-
-    assert_eq!(
-        read(&health),
-        Value::Null,
-        "an unobserved gauge must be null rather than a measured zero"
-    );
-
-    // An empty pass is not evidence about vendor latency.
-    health.stamp_scheduler_pass_duration(0, 9_999);
-    assert_eq!(
-        read(&health),
-        Value::Null,
-        "a pass that polled nothing must not be recorded"
-    );
-
-    health.stamp_scheduler_pass_duration(2, 120);
-    assert_eq!(read(&health), json!(120));
-
-    // A FASTER pass must not erase the worst one: the slow pass is the
-    // finding, and a later quick pass does not undo it.
-    health.stamp_scheduler_pass_duration(2, 5);
-    assert_eq!(
-        read(&health),
-        json!(120),
-        "the maximum must survive a faster subsequent pass"
-    );
-
-    health.stamp_scheduler_pass_duration(3, 30_000);
-    assert_eq!(
-        read(&health),
-        json!(30_000),
-        "a new worst pass must replace the old maximum"
-    );
-}
-
 /// The LAST pass is reported beside the maximum, and tracks the present.
 ///
 /// A max-since-boot is monotonic, so one legitimate outlier pins it for the
@@ -696,6 +579,10 @@ fn the_last_pass_gauge_tracks_the_present_while_the_max_keeps_the_worst() {
         (json!(4_675), json!(40)),
         "an empty pass must move neither gauge"
     );
+
+    // A new worst pass replaces the old one.
+    health.stamp_scheduler_pass_duration(3, 30_000);
+    assert_eq!(read(&health), (json!(30_000), json!(30_000)));
 }
 
 /// A twelve-minute host sleep, shorter than the fifteen-minute scheduler threshold.

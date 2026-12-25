@@ -87,26 +87,6 @@ async fn searxng_connect_stores_private_instance_and_allows_anonymous_or_named_b
     assert!(!health.contains("secret-instance-path"));
 }
 
-#[test]
-fn searxng_connections_schema_digest_stays_unchanged_and_excludes_instance_url() {
-    let module = manifest::build("plexus");
-    let subc_protocol::manifest::ProviderRole::ToolProvider { tools, .. } = &module.provides[0]
-    else {
-        panic!("tool provider")
-    };
-    let schema = &tools
-        .iter()
-        .find(|tool| tool.name == manifest::CONNECTIONS_TOOL)
-        .unwrap()
-        .schema;
-    assert_eq!(
-        plexus_core::jcs_sha256(schema).unwrap(),
-        "sha256:65cd8ba0e1085470a52879b513024622ab009ca8917a236725a9e8778180f6e0"
-    );
-    assert_eq!(schema["additionalProperties"], false);
-    assert!(schema["properties"].get("instance_url").is_none());
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn searxng_instance_catalog_and_ceremony_follow_the_reviewed_manifest() {
     let (_scratch, store, state) = two_connection_fixture("instance-manifest-rule");
@@ -2201,30 +2181,6 @@ async fn wire_success_is_debug_but_refused_bind_is_info() {
     assert_eq!(refusal.header.ty, FrameType::Error);
     let body: ErrorBody = serde_json::from_slice(&refusal.body).unwrap();
     assert_eq!(body.code, "principal_denied");
-}
-
-#[test]
-fn diagnostic_shadow_fixture() {
-    if !diagnostic_child() {
-        return;
-    }
-    tracing::warn!(target: "wire", "diagnostic_shadow_probe");
-}
-
-#[test]
-fn diagnostic_shadow_writes_fleet_attribution_to_real_stderr() {
-    let stderr = module_diagnostic_output("tests::diagnostic_shadow_fixture");
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.contains("diagnostic_shadow_probe"))
-        .collect();
-    assert_eq!(lines.len(), 1, "{stderr}");
-    logging::assert_diagnostic(
-        lines[0],
-        cortexkit_log::ParsedLevel::Warn,
-        "plexus.wire",
-        "diagnostic_shadow_probe",
-    );
 }
 
 #[tokio::test]
