@@ -55,7 +55,7 @@ fn settings_schema() -> Value {
                     "repeat_choices": {
                         "type": "boolean",
                         "title": "Verify it's you for repeated choices",
-                        "description": "Ask you to verify it's you again when enabling signed bot rules or adding a web search provider with a stored key.",
+                        "description": "Ask you to verify it's you again when adding a web search provider with a stored key.",
                         "default": true,
                         "x-ck-apply": "live",
                         "x-ck-layers": ["user"],
