@@ -420,3 +420,136 @@ fn a_hidden_tool_passes_the_same_permissions_and_goes_no_further() {
     });
     assert_eq!((kept, f.sent()), (0, 0));
 }
+
+mod shared_denies {
+    use super::*;
+    use crate::storage::fleet_denies::tests::deliver;
+    use crate::storage::fleet_guard::samples::{deny, id, lift, may_not};
+    use crate::storage::now_ms;
+    use crate::storage::target_rules::{
+        AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    };
+
+    /// A "Don't allow" for one tool, for this Fonso or for every one.
+    fn no(number: u64, agent: Option<&str>, tool: &str) -> Vec<u8> {
+        let action = format!("tool:{tool}");
+        let row = may_not(agent, PACKAGE, (&action, "Use the tool"), None);
+        deny(number, vec![row], now_ms() as u64 - 1_000)
+    }
+
+    fn lifted(number: u64, denied: &[u8]) -> Vec<u8> {
+        lift(number, denied, now_ms() as u64)
+    }
+
+    fn denied_by(f: &Fixture, gate: &str) -> String {
+        f.store().sql_for_test(|conn| {
+            conn.query_row(
+                "SELECT rule_id FROM audit_journal WHERE reason_code='target_denied' AND gate=?1
+                 ORDER BY rowid DESC LIMIT 1",
+                [gate],
+                |row| row.get(0),
+            )
+        })
+    }
+
+    #[test]
+    fn a_fonso_its_worker_and_its_program_are_refused_like_by_any_deny_until_the_lift() {
+        let f = Fixture::new();
+        let calls = || {
+            let worker = CallScope {
+                kind: Some("worker".into()),
+                ..head(AGENT)
+            };
+            [
+                request(SEARCH),
+                request(SEARCH).with_scope(worker),
+                request(SEARCH).with_plugin_run_scope(head(AGENT), "run-1".into()),
+            ]
+        };
+        for call in calls() {
+            f.engine.authorize(call).unwrap();
+        }
+        let one = no(1, Some(AGENT), SEARCH);
+        deliver(f.store(), &one);
+        for call in calls() {
+            let denial = f.engine.authorize(call).unwrap_err();
+            assert!(matches!(denial, Denial::Policy(PolicyDenial::TargetDenied)));
+            let policy_gate = gate_for_denial(&denial);
+            assert_eq!(denied_by(&f, policy_gate), format!("fleet-deny:{}", id(1)));
+        }
+        f.park_write();
+        deliver(f.store(), &lifted(2, &one));
+        for call in calls() {
+            let reservation = f.engine.authorize(call).unwrap();
+            let outcome = f.engine.revalidate_and_dispatch(&reservation);
+            assert_eq!(outcome.transmission, TransmissionState::Sent, "{outcome:?}");
+        }
+    }
+
+    #[test]
+    fn one_that_arrives_after_the_checks_stops_the_call_when_it_is_claimed() {
+        let f = Fixture::new();
+        let reservation = f.engine.authorize(request(SEARCH)).unwrap();
+        deliver(f.store(), &no(1, None, SEARCH));
+        let outcome = f.engine.revalidate_and_dispatch(&reservation);
+        assert!(
+            matches!(&outcome.outcome, TransportOutcome::NotSent { code, message }
+                if code == "target_denied" && message == TARGET_DENIED_MESSAGE),
+            "{outcome:?}"
+        );
+        assert_eq!(f.sent(), 0);
+    }
+
+    #[test]
+    fn one_that_arrives_while_a_card_is_open_stops_the_approved_call() {
+        let f = Fixture::new();
+        let held = f.park_write();
+        let one = no(1, Some(AGENT), UPDATE);
+        deliver(f.store(), &one);
+        let denial = f.engine.approve_request(OWNER, &held, OWNER).unwrap_err();
+        assert!(
+            matches!(denial, Denial::Policy(PolicyDenial::TargetDenied)),
+            "{denial:?}"
+        );
+        assert_eq!(f.sent(), 0);
+
+        deliver(f.store(), &lifted(2, &one));
+        let held = f.park_write();
+        f.engine.approve_request(OWNER, &held, OWNER).unwrap();
+        assert_eq!(f.sent(), 1);
+    }
+
+    #[test]
+    fn an_always_allow_does_not_win_and_cannot_be_added() {
+        let f = Fixture::new();
+        let rule = |holder| NewTargetRule {
+            holder,
+            action: UPDATE.into(),
+            target: RuleTarget::Action,
+            effect: RuleEffect::Allow,
+            made_by: RuleOrigin::App,
+        };
+        let add = |rule: &NewTargetRule| f.store().add_target_rule(OWNER, CONNECTION, rule);
+        let allow = rule(RuleHolder::Agent(AGENT.into()));
+        assert!(matches!(add(&allow).unwrap(), AddRuleOutcome::Applied(_)));
+        f.engine.authorize(request(UPDATE)).unwrap();
+
+        let one = no(1, Some(AGENT), UPDATE);
+        deliver(f.store(), &one);
+        assert!(matches!(
+            f.engine.authorize(request(UPDATE)),
+            Err(Denial::Policy(PolicyDenial::TargetDenied))
+        ));
+        let AddRuleOutcome::StoppedByDeny(deny) = add(&allow).unwrap() else {
+            panic!("a permission without any effect was saved");
+        };
+        assert_eq!(deny.rule_id, format!("fleet-deny:{}", id(1)));
+        // One for every Fonso still helps the others.
+        assert!(matches!(
+            add(&rule(RuleHolder::AnyLocal)).unwrap(),
+            AddRuleOutcome::Applied(_)
+        ));
+        deliver(f.store(), &lifted(2, &one));
+        f.engine.authorize(request(UPDATE)).unwrap();
+    }
+}

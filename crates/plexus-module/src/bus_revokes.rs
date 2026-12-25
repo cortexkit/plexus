@@ -10,6 +10,7 @@ use plexus_core::{
         GrantRevokeDrain,
     },
     storage::{
+        fleet_denies::is_shared_deny,
         fleet_guard::{is_shared_row, FleetRevokeRef},
         now_ms,
     },
@@ -51,6 +52,12 @@ impl FleetTarget {
     /// usual way, with the device check for a denial.
     fn applies_to(row_id: &str) -> bool {
         row_id.starts_with("plx_")
+    }
+
+    /// A shared "Don't allow" is never removed, so what the event names doesn't matter. The
+    /// page still has to hear why.
+    fn may_go_on(&self, row_id: &str) -> bool {
+        is_shared_deny(row_id) || self.valid()
     }
 
     fn valid(&self) -> bool {
@@ -167,7 +174,11 @@ pub(super) async fn apply_next(
     }
     // Removing the row only here would look to the person as if it were gone
     // everywhere.
-    if revoke.fleet.as_ref().is_some_and(|fleet| !fleet.valid()) {
+    if revoke
+        .fleet
+        .as_ref()
+        .is_some_and(|fleet| !fleet.may_go_on(&revoke.grant_id))
+    {
         tracing::warn!(
             target: "bus",
             "dropping a removal on all computers that names no shared permission"

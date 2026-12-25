@@ -146,6 +146,16 @@ impl Recipients {
         }
     }
 
+    /// The same for a block, which reaches further than a permission; see `targets/refused.rs`.
+    pub(crate) fn refusal_rank(&self, address: &str) -> Option<u8> {
+        let email = TargetKind::Email;
+        match self {
+            Self::Exact(s) => email.refuses(TargetScope::Exact, s, address).then_some(2),
+            Self::Domain(s) => email.refuses(TargetScope::Domain, s, address).then_some(1),
+            Self::Anyone => Some(0),
+        }
+    }
+
     pub fn label(&self) -> String {
         match self {
             Self::Exact(address) => address.clone(),

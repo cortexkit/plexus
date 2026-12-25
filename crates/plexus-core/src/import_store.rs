@@ -39,6 +39,8 @@ const TABLES: &[&str] = &[
     // Shared permissions travel with the grants worked out from them. The mark
     // file isn't imported, so they pause until this computer has caught up.
     "fleet_guard",
+    // So that a "Don't allow" counts from the first call on, before the first step of the guard.
+    "fleet_denies",
     "plugin_accepted_reach",
     "fleet_retired_agents",
     "fleet_revoke_requests",

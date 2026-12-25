@@ -1408,6 +1408,42 @@ fn email_params(kind: &str, value: Option<&str>, effect: &str) -> Value {
             "recipients":recipients}})
 }
 
+/// "Always allow" for something that a block of this computer covers would have no effect.
+#[tokio::test]
+async fn an_email_permission_that_a_block_covers_says_so_and_cannot_be_added() {
+    let mut f = Fixture::new(true, "approve");
+    f.rig.bind(Some("alfonso-desktop")).await;
+    let allow = email_params("exact", Some("press+news@example.com"), "allow");
+    let (id, check, _) = app_ops::begin_check(&mut f.rig, "rules.add", allow.clone()).await;
+    let added = app_ops::answer_check(&mut f.rig, id, &check, None).await;
+    let allow_id = body(&added)["rules"][0]["id"].clone();
+    let block = email_params("exact", Some("press@example.com"), "block");
+    let blocked = f.rig.call("rules.add", block).await;
+    let block_id = body(&blocked)["rules"][0]["id"].clone();
+
+    let refused = f.rig.call("rules.add", allow).await;
+    assert_eq!(refused.header.ty, FrameType::Error, "{}", body(&refused));
+    let refused = body(&refused);
+    assert_eq!(refused["code"], "stopped_by_deny");
+    assert_eq!(refused["detail"]["rule_id"], block_id);
+    assert_eq!(
+        refused["message"],
+        "A \"Don't allow\" for press@example.com is in force. Remove it first."
+    );
+    let list = body(
+        &f.rig
+            .call("permissions.list", json!({"agent_id":AGENT}))
+            .await,
+    );
+    let row = list["result"]["grants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == allow_id)
+        .unwrap();
+    assert_eq!(row["stopped_by"], block_id);
+}
+
 async fn shared_sign_in_rule_recording() -> Value {
     let mut f = Fixture::new(true, "approve");
     f.store()

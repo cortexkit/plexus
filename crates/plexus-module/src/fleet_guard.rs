@@ -33,9 +33,21 @@ pub(crate) const RECORDS_CAUGHT_UP: &str = "fleet.records_caught_up";
 
 /// The role that Connected Devices looks for, and the records this module enforces.
 pub(crate) const ROLE: &str = "fleet-guard/v1";
-pub(crate) const KINDS: [&str; 2] = ["fleet-grant/v1", "fleet-revoke/v1"];
+pub(crate) const KINDS: [&str; 4] = [
+    "fleet-grant/v1",
+    "fleet-revoke/v1",
+    "fleet-deny/v1",
+    "fleet-deny-lift/v1",
+];
 /// Tells Approvals that a removal request may name all computers.
 pub(crate) const REVOKE_CAPABILITY: &str = "grant-revoke-fleet/v1";
+/// Tells the other computers that this one obeys a shared "Don't allow".
+pub(crate) const DENY_CAPABILITY: &str = "fleet-deny/v1";
+
+/// Health says this for a "Don't allow" that can't be obeyed, because nobody here can tell what
+/// it forbids.
+pub(crate) const UNREAD_DENY: &str = "A Don't allow from another computer needs a newer version \
+     of Service Connections.";
 
 /// How much one page of held records may carry. Base64 adds a third on the way.
 const HELD_PAGE: PageLimit = PageLimit {
@@ -427,11 +439,19 @@ pub(crate) fn read_health(state: &ModuleState, metrics: &mut Value) {
     let overdue = |since: Option<i64>| since.is_some_and(|at| now - at > OVERDUE_MS);
     let answers = state.runtime.fleet_guard.answers.lock().unwrap();
     let answers = answers.values().map(|entry| entry.since_ms).min();
-    match blocking_section(|| state.store().fleet_removals_to_sign()) {
-        Ok(removals) => {
+    let read = blocking_section(|| {
+        let store = state.store();
+        Ok::<_, StoreError>((
+            store.fleet_records_to_sign()?,
+            store.fleet_unread_denies(now)?,
+        ))
+    });
+    match read {
+        Ok((removals, unread_denies)) => {
             metrics["sharedPermissions"] = json!({
                 "removals_overdue": overdue(removals.first().map(|(made_at, _)| *made_at)),
                 "answers_overdue": overdue(answers),
+                "unread_denies": unread_denies,
             });
         }
         Err(error) => {
@@ -440,10 +460,20 @@ pub(crate) fn read_health(state: &ModuleState, metrics: &mut Value) {
     }
 }
 
+/// Whether a "Don't allow" is here that this version can't obey.
+pub(crate) fn has_unread_denies(metrics: &Value) -> bool {
+    metrics["sharedPermissions"]["unread_denies"]
+        .as_u64()
+        .is_some_and(|unread| unread > 0)
+}
+
 /// The sentences for what [`read_health`] found.
 pub(crate) fn health_notes(metrics: &Value) -> Vec<String> {
     let overdue = |name: &str| metrics["sharedPermissions"][name] == true;
     let mut notes = Vec::new();
+    if has_unread_denies(metrics) {
+        notes.push(UNREAD_DENY.to_owned());
+    }
     if overdue("removals_overdue") {
         notes.push(
             "a permission you removed may still count on your other computers, because Connected \

@@ -1586,7 +1586,10 @@ impl PlexusStore {
                     now,
                     terms.consumed_search_use,
                     read_setting_valid,
-                    terms.federated.is_some() && terms.target_rules.is_some(),
+                    terms.federated.is_some()
+                        && terms
+                            .target_rules
+                            .is_some_and(TargetRuleCheck::has_destinations),
                 ),
                 |row| {
                     Ok((
@@ -1640,7 +1643,7 @@ impl PlexusStore {
             .target_rules
             .filter(|_| judge_rules && !policy.as_ref().is_some_and(|row| row.effect == "block"))
         {
-            if let Some((call, None)) = terms.federated {
+            if let Some((call, None)) = terms.federated.filter(|_| check.has_destinations()) {
                 if super::federated_store::matching_row_on_conn(conn, call, now)?
                     .is_some_and(|row| row.effect == crate::federated::matcher::Effect::Deny)
                 {

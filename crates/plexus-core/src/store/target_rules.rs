@@ -1,7 +1,9 @@
 //! Standing target and action rules owned by a connection principal.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::fleet_denies::{CallDenies, SharedDeny};
 use super::*;
 use crate::federated::card::CallerIdentity;
 use crate::governance::Denial;
@@ -10,8 +12,12 @@ use crate::rule_journal;
 use crate::targets::{Target, TargetScope};
 use rusqlite::{params, Row, Transaction};
 
+#[path = "target_rules/covering.rs"]
+mod covering;
 #[path = "target_rules/offer.rs"]
 mod offer;
+pub use covering::CoveringDeny;
+pub(super) use covering::{covering_deny_on, stopped_rules_on_conn, Allowed};
 pub(crate) use offer::{
     Declaration, OfferedRule, PairedRuleHolder, PairedRuleOffer, RuleOffer, ALWAYS_ACTION,
     ALWAYS_EXACT, ALWAYS_SCOPE,
@@ -49,6 +55,26 @@ impl RuleHolder {
             Self::Module => "calls made without a Fonso".into(),
             Self::Paired { .. } => return None,
         })
+    }
+}
+
+/// Who makes a call: the holder that rules of this computer name, and the Fonso that a shared
+/// "Don't allow" names.
+#[derive(Clone, Copy)]
+pub(crate) struct RuleCaller<'a> {
+    pub holder: &'a RuleHolder,
+    /// For a paired caller, the Fonso that its claim names; see `federated::acting_fonso`.
+    pub fonso: Option<&'a str>,
+}
+
+/// A local call. A paired one has to say its Fonso, because the holder of a worker doesn't.
+impl<'a> From<&'a RuleHolder> for RuleCaller<'a> {
+    fn from(holder: &'a RuleHolder) -> Self {
+        let fonso = match holder {
+            RuleHolder::Agent(id) => Some(id.as_str()),
+            _ => None,
+        };
+        Self { holder, fonso }
     }
 }
 
@@ -136,7 +162,7 @@ const RULE_COLUMNS: &str =
 #[derive(Debug, PartialEq, Eq)]
 pub enum AddRuleOutcome {
     DestructiveToolAllowForbidden,
-    StoppedByDeny(Box<TargetRule>),
+    StoppedByDeny(Box<CoveringDeny>),
     Applied(String),
     Unchanged(String),
     ConnectionNotFound,
@@ -154,6 +180,15 @@ pub enum RevokeRuleOutcome {
 pub struct RuleMatch {
     pub rule_id: String,
     pub effect: RuleEffect,
+}
+
+impl RuleMatch {
+    pub(super) fn shared(deny: &SharedDeny) -> Self {
+        Self {
+            rule_id: deny.rule_id(),
+            effect: RuleEffect::Deny,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -213,6 +248,8 @@ impl TargetRuleMatches {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TargetRuleCheck {
     pub holder: RuleHolder,
+    /// See [`RuleCaller`].
+    pub fonso: Option<String>,
     pub targets: Vec<Target>,
     pub email_sender: Option<crate::email::Account>,
     pub requires_rule_allow: bool,
@@ -314,7 +351,7 @@ impl PlexusStore {
         owner: &str,
         connection: &str,
         rule: &NewTargetRule,
-    ) -> Result<Option<TargetRule>, StoreError> {
+    ) -> Result<Option<CoveringDeny>, StoreError> {
         self.inner
             .with_read(|conn| covering_target_deny_on(conn, owner, connection, rule))
     }
@@ -467,12 +504,12 @@ impl PlexusStore {
         self.match_target_rules_for_call(owner, connection, action, holder, targets, true)
     }
 
-    pub(crate) fn match_target_rules_for_call(
+    pub(crate) fn match_target_rules_for_call<'a>(
         &self,
         owner: &str,
         connection: &str,
         action: &str,
-        holder: &RuleHolder,
+        caller: impl Into<RuleCaller<'a>>,
         targets: &[Target],
         include_card_allows: bool,
     ) -> Result<TargetRuleMatches, Denial> {
@@ -483,7 +520,7 @@ impl PlexusStore {
                     owner,
                     connection,
                     action,
-                    holder,
+                    caller,
                     targets,
                     include_card_allows,
                 )
@@ -491,23 +528,36 @@ impl PlexusStore {
             .map_err(|_| Denial::StoreFailure)
     }
 
-    pub(crate) fn match_generic_denies(
+    pub(crate) fn match_generic_denies<'a>(
         &self,
         owner: &str,
         connection: &str,
         action: &str,
-        holder: &RuleHolder,
+        caller: impl Into<RuleCaller<'a>>,
         targets: &[Target],
     ) -> Result<TargetRuleMatches, Denial> {
         self.inner
             .with_read(|conn| {
-                match_generic_denies_on(conn, owner, connection, action, holder, targets)
+                match_generic_denies_on(conn, owner, connection, action, caller, targets)
             })
             .map_err(|_| Denial::StoreFailure)
     }
 }
 
 impl TargetRuleCheck {
+    pub(super) fn caller(&self) -> RuleCaller<'_> {
+        RuleCaller {
+            holder: &self.holder,
+            fonso: self.fonso.as_deref(),
+        }
+    }
+
+    /// Whether rules of this computer can speak about the call. Of a paired call without a
+    /// destination only a shared "Don't allow" does.
+    pub(super) fn has_destinations(&self) -> bool {
+        self.email_sender.is_some() || !self.targets.is_empty()
+    }
+
     pub(super) fn evaluate(
         &self,
         conn: &Connection,
@@ -519,7 +569,7 @@ impl TargetRuleCheck {
                 &reservation.principal,
                 &reservation.connection_id,
                 &reservation.action,
-                &self.holder,
+                self.caller(),
                 account,
                 &self.targets,
             );
@@ -529,7 +579,7 @@ impl TargetRuleCheck {
             &reservation.principal,
             &reservation.connection_id,
             &reservation.action,
-            &self.holder,
+            self.caller(),
             &self.targets,
             self.include_card_allows,
         )
@@ -963,80 +1013,14 @@ fn covering_target_deny_on(
     owner: &str,
     connection: &str,
     allow: &NewTargetRule,
-) -> rusqlite::Result<Option<TargetRule>> {
+) -> rusqlite::Result<Option<CoveringDeny>> {
     if allow.effect != RuleEffect::Allow {
         return Ok(None);
     }
-    let rules = live_rules_on_conn(conn, owner, Some(connection), Some(&allow.action))?;
-    Ok(covering_target_deny(&rules, connection, allow).cloned())
-}
-
-fn covering_target_deny<'a>(
-    rules: impl IntoIterator<Item = &'a TargetRule>,
-    connection: &str,
-    allow: &NewTargetRule,
-) -> Option<&'a TargetRule> {
-    if allow.effect != RuleEffect::Allow {
-        return None;
-    }
-    rules
-        .into_iter()
-        .filter(|row| {
-            let deny = &row.rule;
-            row.connection_id == connection
-                && deny.effect == RuleEffect::Deny
-                && (deny.action == "*" || deny.action == allow.action)
-                && (deny.holder == allow.holder
-                    || (deny.holder == RuleHolder::AnyLocal
-                        && matches!(allow.holder, RuleHolder::Agent(_))))
-                && deny.target.contains(&allow.target)
-        })
-        .max_by_key(|&row| (rule_specificity(&row.rule), std::cmp::Reverse(&row.rule_id)))
-}
-
-pub(crate) fn stopped_rule_ids<'a>(
-    rules: impl Iterator<Item = &'a TargetRule> + Clone,
-) -> std::collections::BTreeMap<&'a str, &'a str> {
-    let mut denies = std::collections::BTreeMap::<&str, Vec<_>>::new();
-    for row in rules
-        .clone()
-        .filter(|row| row.rule.effect == RuleEffect::Deny)
-    {
-        denies.entry(&row.connection_id).or_default().push(row);
-    }
-    rules
-        .filter_map(|row| {
-            let covering = covering_target_deny(
-                denies.get(row.connection_id.as_str())?.iter().copied(),
-                &row.connection_id,
-                &row.rule,
-            )?;
-            Some((row.rule_id.as_str(), covering.rule_id.as_str()))
-        })
-        .collect()
+    covering_deny_on(conn, owner, &Allowed::by_rule(connection, allow))
 }
 
 impl RuleTarget {
-    fn contains(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Action, _) => true,
-            (
-                Self::Target { kind, scope, value },
-                Self::Target {
-                    kind: other_kind,
-                    scope: other_scope,
-                    value: other_value,
-                },
-            ) => {
-                kind == other_kind
-                    && ((*scope == *other_scope && value == other_value)
-                        || (*scope == TargetScope::Domain
-                            && kind.matches_rule_value(*scope, value, other_value)))
-            }
-            _ => false,
-        }
-    }
-
     fn specificity(&self) -> u8 {
         match self {
             Self::Action => 0,
@@ -1066,23 +1050,23 @@ pub(in crate::storage) fn destructive_tool_allow_forbidden_on(
     )
 }
 
-pub(crate) fn match_target_rules_on_conn(
+pub(crate) fn match_target_rules_on_conn<'a>(
     conn: &Connection,
     owner: &str,
     connection: &str,
     action: &str,
-    holder: &RuleHolder,
+    caller: impl Into<RuleCaller<'a>>,
     targets: &[Target],
 ) -> rusqlite::Result<TargetRuleMatches> {
-    match_target_rules_for_call_on(conn, owner, connection, action, holder, targets, true)
+    match_target_rules_for_call_on(conn, owner, connection, action, caller, targets, true)
 }
 
-pub(super) fn match_target_rules_for_call_on(
+pub(super) fn match_target_rules_for_call_on<'a>(
     conn: &Connection,
     owner: &str,
     connection: &str,
     action: &str,
-    holder: &RuleHolder,
+    caller: impl Into<RuleCaller<'a>>,
     targets: &[Target],
     include_card_allows: bool,
 ) -> rusqlite::Result<TargetRuleMatches> {
@@ -1091,23 +1075,30 @@ pub(super) fn match_target_rules_for_call_on(
         owner,
         connection,
         action,
-        holder,
+        caller.into(),
         targets,
         include_card_allows,
         false,
     )
 }
 
-pub(super) fn match_generic_denies_on(
+pub(super) fn match_generic_denies_on<'a>(
     conn: &Connection,
     owner: &str,
     connection: &str,
     action: &str,
-    holder: &RuleHolder,
+    caller: impl Into<RuleCaller<'a>>,
     targets: &[Target],
 ) -> rusqlite::Result<TargetRuleMatches> {
     match_rules_filtered_on(
-        conn, owner, connection, action, holder, targets, false, true,
+        conn,
+        owner,
+        connection,
+        action,
+        caller.into(),
+        targets,
+        false,
+        true,
     )
 }
 
@@ -1128,13 +1119,17 @@ fn match_rules_filtered_on(
     owner: &str,
     connection: &str,
     action: &str,
-    holder: &RuleHolder,
+    caller: RuleCaller<'_>,
     targets: &[Target],
     include_card_allows: bool,
     denies_only: bool,
 ) -> rusqlite::Result<TargetRuleMatches> {
     let rules = live_rules_on_conn(conn, owner, Some(connection), Some(action))?;
+    let shared = CallDenies::read_on_conn(conn, owner, connection, action, caller.fonso)?;
     let winner = |target| {
+        if let Some(deny) = shared.against(target) {
+            return Some(RuleMatch::shared(deny));
+        }
         rules
             .iter()
             .filter(|row| !denies_only || row.rule.effect == RuleEffect::Deny)
@@ -1145,7 +1140,7 @@ fn match_rules_filtered_on(
                     || row.rule.effect != RuleEffect::Allow
                     || !matches!(row.rule.made_by, RuleOrigin::Card(_))
             })
-            .filter(|row| rule_applies(&row.rule, holder, target))
+            .filter(|row| rule_applies(&row.rule, caller.holder, target))
             .map(|row| {
                 (
                     row.rule.effect,
@@ -1202,7 +1197,11 @@ pub(super) fn rule_applies(
         && match (&rule.target, target) {
             (RuleTarget::Action, _) => true,
             (RuleTarget::Target { kind, scope, value }, Some(target)) => {
-                *kind == target.kind && kind.matches_rule_value(*scope, value, &target.value)
+                let reaches = match rule.effect {
+                    RuleEffect::Allow => TargetKind::matches_rule_value,
+                    RuleEffect::Deny => TargetKind::refuses,
+                };
+                *kind == target.kind && reaches(*kind, *scope, value, &target.value)
             }
             _ => false,
         }

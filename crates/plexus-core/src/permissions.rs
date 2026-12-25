@@ -43,6 +43,7 @@ use cortexkit_fleet_guard::Scope;
 use crate::storage::catalog_plugins::{
     Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
 };
+use crate::storage::fleet_denies::is_shared_deny;
 use crate::storage::fleet_guard::{FleetRevokeRef, FleetRow};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::target_rules::{
@@ -51,11 +52,20 @@ use crate::storage::target_rules::{
 use crate::storage::{AuditActor, AuditRecord, PlexusStore, CATALOG_PRINCIPAL};
 use crate::text::bounded_label;
 
+mod shared;
+pub use shared::{
+    list_shared_denies, signed_row, SharedDenyRow, SignedRow, LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
+};
+
 /// The capability a module declares to serve `permissions.list` and
 /// `permissions.revoke`.
 pub const CAPABILITY: &str = "permissions/v1";
 pub const LIST_METHOD: &str = "permissions.list";
 pub const REVOKE_METHOD: &str = "permissions.revoke";
+/// Reads the signed record behind a shared row.
+pub const RECORD_METHOD: &str = "permissions.record";
+/// What Approvals declares when its apps can show and lift a shared "Don't allow".
+pub const SIGNING_CAPABILITY: &str = "permissions-sign/v1";
 /// The module id rows carry, so the page can address a revoke back here.
 const MODULE: &str = "plexus";
 // Cingulate serves the same operator inventory as the local direct route.
@@ -879,8 +889,7 @@ fn display_rules(
         RuleDateZone::Utc => "+00:00",
     };
     let rules = store.list_target_rules_for_display(RULE_OWNER, connection, now, zone)?;
-    let stopped_by =
-        crate::storage::target_rules::stopped_rule_ids(rules.iter().map(|(rule, _)| rule));
+    let stopped_by = store.stopped_rules(RULE_OWNER, connection)?;
     for (rule, date) in &rules {
         if let Some(agent_id) = agent_id {
             let matches = match &rule.rule.holder {
@@ -951,7 +960,7 @@ fn display_rules(
             )
         };
         rows.push(RuleRow {
-            stopped_by: stopped_by.get(rule.rule_id.as_str()).map(|id| (*id).into()),
+            stopped_by: stopped_by.get(&rule.rule_id).cloned(),
             rule: rule.clone(),
             subject_label: format!("{display_name}: {subject_action}"),
             connection,
@@ -1115,6 +1124,8 @@ pub enum RevokeOutcome {
     FederatedRevoked,
     /// The standing rule is revoked, including when a previous call revoked it.
     RuleRevoked,
+    /// The row is a shared "Don't allow", which only one of the person's devices can lift.
+    LiftRequired,
     /// No matching row exists in this id namespace.
     NotFound,
 }
@@ -1128,6 +1139,8 @@ pub enum DurableRevokeOutcome {
     /// The row is a standing denial and the revoke event did not say that the
     /// person passed the device check, so the denial stays in place.
     CheckRequired,
+    /// The row is a shared "Don't allow", which only one of the person's devices can lift.
+    LiftRequired,
 }
 
 /// Holds back standing allows that came from a person's card answer until the
@@ -1216,6 +1229,9 @@ pub fn apply_durable_revoke(
 ) -> Result<DurableRevokeOutcome, StoreError> {
     use DurableRevokeOutcome as Outcome;
     const CALLER: &str = "reserved:cingulate";
+    if is_shared_deny(id) {
+        return Ok(Outcome::LiftRequired);
+    }
     if id.starts_with("plxr_") || id.starts_with("plxe_") {
         return store.apply_rule_revoke(
             RULE_OWNER,
@@ -1473,6 +1489,9 @@ pub fn revoke_with_plugin_changes(
     now: i64,
     mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<RevokeOutcome, StoreError> {
+    if is_shared_deny(id) {
+        return Ok(RevokeOutcome::LiftRequired);
+    }
     if id.starts_with("plxr_") || id.starts_with("plxe_") {
         let actor = rule_revoke_actor(caller);
         let outcome = if id.starts_with("plxe_") {

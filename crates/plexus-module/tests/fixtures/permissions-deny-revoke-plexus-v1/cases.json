@@ -253,6 +253,7 @@
           "module": "plexus",
           "scope": "target_rule",
           "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "stopped_by": "plxr_deny",
           "subject_label": "Test Mail: Send mail"
         },
         {
@@ -380,6 +381,7 @@
           "module": "plexus",
           "scope": "target_rule",
           "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "stopped_by": "plxr_deny",
           "subject_label": "Test Mail: Send mail"
         },
         {
@@ -458,6 +460,7 @@
           "module": "plexus",
           "scope": "target_rule",
           "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "stopped_by": "plxr_deny",
           "subject_label": "Test Mail: Send mail"
         },
         {
@@ -521,6 +524,7 @@
           "module": "plexus",
           "scope": "target_rule",
           "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "stopped_by": "plxr_deny",
           "subject_label": "Test Mail: Send mail"
         },
         {
@@ -599,6 +603,7 @@
           "module": "plexus",
           "scope": "target_rule",
           "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "stopped_by": "plxr_deny",
           "subject_label": "Test Mail: Send mail"
         },
         {
@@ -662,6 +667,7 @@
           "module": "plexus",
           "scope": "target_rule",
           "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "stopped_by": "plxr_deny",
           "subject_label": "Test Mail: Send mail"
         },
         {

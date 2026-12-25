@@ -425,7 +425,13 @@ where
         let sign_ins = self.credential_source.email_sign_ins().ok()?;
         let review = ReviewedAccount::new(&connection.connection_id, sender);
         self.store
-            .check_email_rule_scope(&connection.principal, &[review], &sign_ins)
+            .check_email_permission(
+                &connection.principal,
+                &[review],
+                &sign_ins,
+                holder.agent_id()?,
+                &crate::email::Recipients::Exact(address.clone()),
+            )
             .ok()?
             .ok()?;
         Some(address)

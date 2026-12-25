@@ -115,6 +115,10 @@ impl SqliteStore {
                      BEGIN SELECT plexus_note_target_rules(); END;
                  CREATE TEMP TRIGGER plexus_watch_rule_deleted AFTER DELETE ON main.target_rules
                      WHEN OLD.owner='direct' AND OLD.revoked_at_ms IS NULL
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_shared_deny_added AFTER INSERT ON main.fleet_denies
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_shared_deny_gone AFTER DELETE ON main.fleet_denies
                      BEGIN SELECT plexus_note_target_rules(); END;",
             )?;
             Ok(())

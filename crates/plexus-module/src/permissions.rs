@@ -1,14 +1,17 @@
-//! `permissions.list` and `permissions.revoke`, the `permissions/v1` provider
-//! operations cingulate calls to show and revoke standing permissions.
+//! `permissions.list`, `permissions.revoke` and `permissions.record`, the
+//! `permissions/v1` provider operations cingulate calls to show and revoke
+//! standing permissions and to read the signed record behind a shared one.
 //!
 //! They arrive as `{method, params}` route requests, like `grants.would_ask`,
 //! and are never facade tools. The rows and the revoke are in
 //! `plexus_core::permissions`; this file admits the caller and checks the
 //! request.
 use super::*;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use plexus_core::permissions::{self as core_permissions, RevokeOutcome, RuleDateZone};
 use plexus_core::storage::{
     email_rules::EmailRule,
+    fleet_denies::is_shared_deny,
     target_rules::{RuleEffect, RuleHolder},
 };
 use std::collections::BTreeSet;
@@ -23,7 +26,9 @@ const OPERATOR_REQUIRED_MESSAGE: &str =
 pub(super) fn is_method(method: &str) -> bool {
     matches!(
         method,
-        core_permissions::LIST_METHOD | core_permissions::REVOKE_METHOD
+        core_permissions::LIST_METHOD
+            | core_permissions::REVOKE_METHOD
+            | core_permissions::RECORD_METHOD
     )
 }
 
@@ -77,6 +82,12 @@ pub(super) async fn run(
         );
         return Ok(tool_error(OPERATOR_REQUIRED, OPERATOR_REQUIRED_MESSAGE));
     }
+    if method == core_permissions::RECORD_METHOD && caller != "reserved:cingulate" {
+        return Ok(tool_error(
+            OPERATOR_REQUIRED,
+            "permissions.record needs reserved:cingulate",
+        ));
+    }
     if let Some(field) = request
         .keys()
         .find(|field| !matches!(field.as_str(), "method" | "params"))
@@ -118,6 +129,13 @@ pub(super) async fn run(
         Ok(None) => return Ok(invalid("id", "string_required")),
         Err(refusal) => return Ok(refusal),
     };
+    if method == core_permissions::RECORD_METHOD {
+        return Ok(blocking_section(|| record(state, id, now)));
+    }
+    if is_shared_deny(id) {
+        // Nobody is asked first: a yes couldn't change anything here.
+        return Ok(lift_required());
+    }
     if id.starts_with("plxe_") {
         if let Err(error) = email_computer(state) {
             return Ok(json!({"error": error}));
@@ -142,6 +160,32 @@ pub(super) async fn run(
     Ok(blocking_section(|| {
         revoke(state, &caller, id, plexus_core::storage::now_ms())
     }))
+}
+
+pub(super) fn lift_required() -> Value {
+    tool_error(
+        core_permissions::LIFT_REQUIRED,
+        core_permissions::LIFT_REQUIRED_MESSAGE,
+    )
+}
+
+/// The signed record behind a shared row, for the app that signs it again or lifts it.
+fn record(state: &ModuleState, id: &str, now: i64) -> Value {
+    match core_permissions::signed_row(state.store(), id, now) {
+        Ok(Some(row)) => {
+            let mut result = json!({"container_b64url": URL_SAFE_NO_PAD.encode(&row.container)});
+            if !row.subject_names.is_empty() {
+                result["subject_names"] = json!(row.subject_names);
+            }
+            json!({"result": result})
+        }
+        Ok(None) => json!({"result": {"outcome": "not_found"}}),
+        Err(error) => crate::wire::store_failure(
+            "permissions record read",
+            "the signed record could not be read",
+            &error,
+        ),
+    }
 }
 
 /// The operation the device check names. It is deliberately absent from the
@@ -364,10 +408,17 @@ pub(super) async fn list_reply(
     let rows = blocking_section(|| {
         let grants = state.runtime.engine.list_permissions(agent_id, now)?;
         let rules = core_permissions::list_rules(state.store(), agent_id, now, zone)?;
-        let email = state.store().list_email_rules("direct", agent_id)?;
-        Ok((grants, rules, email))
+        let store = state.store();
+        let email = store.list_email_rules("direct", agent_id)?;
+        let stopped_email = store.stopped_email_rules("direct")?;
+        let mut denies = core_permissions::list_shared_denies(store, agent_id, None, now)?;
+        // An older Approvals would offer to remove such a row, and nothing here can.
+        if !denies.is_empty() && !approvals_can_lift(state) {
+            denies.clear();
+        }
+        Ok((grants, rules, email, stopped_email, denies))
     });
-    let (mut grants, rules, email) = match rows {
+    let (mut grants, rules, email, stopped_email, denies) = match rows {
         Ok(rows) => rows,
         Err(core_permissions::ListError::LivenessUnavailable) => {
             return json!({"error": {
@@ -388,6 +439,7 @@ pub(super) async fn list_reply(
         .iter()
         .filter_map(core_permissions::RuleRow::agent_id)
         .chain(email.iter().map(|row| row.agent_id.as_str()))
+        .chain(denies.iter().filter_map(|row| row.agent_id()))
         .collect();
     let computer = if email.is_empty() {
         ""
@@ -413,12 +465,44 @@ pub(super) async fn list_reply(
             .and_then(|(fingerprint, pairing)| pairings.get(&(fingerprint.into(), pairing.into())));
         row.to_wire(agent.map(String::as_str), peer.map(String::as_str))
     }));
-    grants.extend(
-        email.iter().map(|row| {
-            email_rule_row(row, computer, agents.get(&row.agent_id).map(String::as_str))
-        }),
-    );
+    grants.extend(email.iter().map(|row| {
+        let label = agents.get(&row.agent_id).map(String::as_str);
+        let mut wire = email_rule_row(row, computer, label);
+        if let Some(id) = stopped_email.get(&row.rule_id) {
+            wire["stopped_by"] = json!(id);
+        }
+        wire
+    }));
+    grants.extend(denies.iter().map(|row| {
+        let agent = row.agent_id().and_then(|id| agents.get(id));
+        row.to_wire(agent.map(String::as_str))
+    }));
+    name_only_listed_denies(&mut grants);
     json!({"result": {"grants": grants}})
+}
+
+/// Leave `stopped_by` out where the row it names isn't in the same list.
+pub(super) fn name_only_listed_denies(rows: &mut [Value]) {
+    let ids: BTreeSet<String> = rows
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+        .collect();
+    for row in rows {
+        let unlisted = row["stopped_by"]
+            .as_str()
+            .is_some_and(|id| !ids.contains(id));
+        if let Some(row) = row.as_object_mut().filter(|_| unlisted) {
+            row.remove("stopped_by");
+        }
+    }
+}
+
+fn approvals_can_lift(state: &ModuleState) -> bool {
+    state
+        .runtime
+        .engine
+        .consent_card_client()
+        .is_some_and(|approvals| approvals.can_lift_shared_denies())
 }
 
 pub(super) fn email_computer(state: &ModuleState) -> Result<&str, ErrorBody> {
@@ -511,6 +595,7 @@ fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
             );
             json!({"result": {"outcome": "revoked"}})
         }
+        Ok(RevokeOutcome::LiftRequired) => lift_required(),
         Ok(RevokeOutcome::NotFound) => json!({"result": {"outcome": "not_found"}}),
         Err(error) => revoke_failure(error),
     }

@@ -132,6 +132,7 @@ fn email_claim_rechecks_generic_denies_even_against_specific_allows() {
     }
     let check = TargetRuleCheck {
         holder,
+        fonso: None,
         targets: vec![bob()],
         email_sender: Some(crate::email::Account {
             credential_id: "credential".into(),
@@ -400,7 +401,12 @@ fn denies_win_before_comparing_scope_action_and_holder() {
         match_bob(),
         TargetRuleMatches::Targets(vec![winner("plxr_8", RuleEffect::Deny)])
     );
-    let targets = ["other@example.org", "other@eng.example.org"].map(|value| Target {
+    let targets = [
+        "other@example.org",
+        "other@eng.example.org",
+        "other@example.net",
+    ]
+    .map(|value| Target {
         kind: TargetKind::Email,
         value: value.into(),
     });
@@ -409,6 +415,8 @@ fn denies_win_before_comparing_scope_action_and_holder() {
             .match_target_rules(OWNER, CONNECTION, ACTION, &agent("alf"), &targets)
             .unwrap(),
         TargetRuleMatches::Targets(vec![
+            winner("plxr_3", RuleEffect::Deny),
+            // A "Don't allow" for a domain also stops the domains below it.
             winner("plxr_3", RuleEffect::Deny),
             winner("plxr_4", RuleEffect::Allow)
         ])

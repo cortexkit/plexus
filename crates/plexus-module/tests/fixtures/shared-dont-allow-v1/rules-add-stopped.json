@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "code": "stopped_by_deny",
+    "detail": {
+      "rule_id": "fleet-deny:00000000000000000000000000000004"
+    },
+    "message": "A \"Don't allow\" for Use save_note counts on all your computers. Take it back on the Permissions page first."
+  },
+  "request": {
+    "method": "rules.add",
+    "params": {
+      "action": "save_note",
+      "connection_id": "plugin-example__mail",
+      "effect": "allow",
+      "holder": {
+        "agent_id": "agent_cedar",
+        "kind": "agent"
+      }
+    }
+  }
+}

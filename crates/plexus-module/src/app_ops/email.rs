@@ -39,6 +39,7 @@ fn save_failure(error: SaveEmailRulesError) -> ErrorBody {
         )
         .with_detail(json!({"entries": entries})),
         SaveEmailRulesError::ActionUnavailable => action_unavailable(),
+        SaveEmailRulesError::StoppedByDeny(deny) => stopped_by_deny(&deny),
     }
 }
 
@@ -114,10 +115,11 @@ impl Request {
         let effect = if matches!(effect, EmailEffect::Allow) {
             let credentials = Arc::clone(state.runtime.credential_source());
             let reviewed = accounts.clone();
+            let (agent, to) = (agent_id.clone(), recipients.clone());
             self.store_work(state.store(), move |store| {
                 let sign_ins = credentials.email_sign_ins().map_err(vault_failure)?;
                 store
-                    .check_email_rule_scope(OPERATOR_OWNER, &reviewed, &sign_ins)
+                    .check_email_permission(OPERATOR_OWNER, &reviewed, &sign_ins, &agent, &to)
                     .map_err(|error| store_failure(&error))?
                     .map_err(save_failure)
             })

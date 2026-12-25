@@ -329,6 +329,7 @@ impl crate::storage::PlexusStore {
                 let Some(offer) = record.rule_offer.as_ref() else { return Ok(Err(unavailable())); };
                 if let Err(denial) = super::commit::validate_invoke_grant_on_conn(tx, &record, &super::commit::InvokeGrant {
                     offer, args: input.args, snapshot: input.snapshot,
+                    fonso: crate::federated::acting_fonso(call.claim),
                 }, input.now, denied_by)? {
                     super::commit::retire_refused_grant(tx, &record, &denial)?;
                     return Ok(Err(denial));
