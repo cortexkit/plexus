@@ -70,6 +70,15 @@ exit "${REMOTE_RC:-0}"
         self.assertNotEqual(self.prepush('--require-pass', self.sha).returncode, 0)
         self.assertEqual(self.prepush('--require-pass', old).returncode, 0)
 
+    def test_a_pass_counts_in_every_worktree_of_the_repository(self):
+        other = self.tmp / 'other worktree'
+        added = git('worktree', 'add', '-q', '--detach', str(other), cwd=self.checkout)
+        self.assertEqual(added.returncode, 0, added.stderr)
+        tested = run(['bash', other / 'scripts/prepush.sh'], cwd=self.tmp, env=self.env)
+        self.assertEqual(tested.returncode, 0, tested.stdout + tested.stderr)
+        required = self.prepush('--require-pass', self.sha)
+        self.assertEqual(required.returncode, 0, required.stderr)
+
     def test_fast_failure_never_dispatches_and_names_the_step(self):
         result = self.prepush(FAST_RC='17')
         self.assertNotEqual(result.returncode, 0)

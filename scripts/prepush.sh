@@ -13,7 +13,7 @@ def git(*args):
 
 try:
     sha = git("rev-parse", "--verify", sys.argv[1] + "^{commit}")
-    receipt = pathlib.Path(git("rev-parse", "--git-path", "plexus-prepush")) / (sha + ".json")
+    receipt = pathlib.Path(git("rev-parse", "--git-common-dir")) / "plexus-prepush" / (sha + ".json")
     data = json.loads(receipt.read_text())
     age = time.time() - data["passed_at"]
     if data["sha"] != sha or data["tree"] != git("rev-parse", sha + "^{tree}") or not 0 <= age <= 86400:
@@ -57,7 +57,9 @@ case "$mode" in
     step="full Linux CI parity gate (failing substep is printed above)"
     bash scripts/rust-test-gate.sh --ci ;;
   '')
-    receipt_dir="$(git rev-parse --git-path plexus-prepush)"
+    # Shared by all worktrees: the receipt names a commit, and a tag is often pushed from
+    # another worktree than the one that tested its commit.
+    receipt_dir="$(git rev-parse --git-common-dir)/plexus-prepush"
     mkdir -p "$receipt_dir"
     # A failed retry must not leave an older green receipt authorizing a push.
     rm -f "$receipt_dir/$sha.json"
