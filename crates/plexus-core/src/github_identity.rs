@@ -704,32 +704,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "manual route-call scheduling measurement"]
-    fn measure_route_hop() {
-        let runtime = Arc::new(
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .enable_all()
-                .build()
-                .unwrap(),
-        );
-        let start = std::time::Instant::now();
-        for _ in 0..200 {
-            run_on(&runtime, async { Ok(()) }).unwrap();
-        }
-        println!("200 real run_on hops: {:?}", start.elapsed());
-        let start = std::time::Instant::now();
-        for _ in 0..200 {
-            let (tx, rx) = std::sync::mpsc::sync_channel(1);
-            runtime.spawn(async move {
-                tx.send(()).unwrap();
-            });
-            rx.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
-        }
-        println!("200 runtime task/channel hops: {:?}", start.elapsed());
-    }
-
-    #[test]
     fn module_route_refusal_is_not_an_unknown_outcome() {
         let error = route_error(RouteCallFailure::Module(subc_protocol::ErrorBody {
             code: "denied".into(),

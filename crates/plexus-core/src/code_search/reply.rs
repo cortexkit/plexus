@@ -261,17 +261,6 @@ pub(super) mod tests {
         assert!(capped.len() <= MAX_LINE_BYTES);
     }
 
-    #[test]
-    #[ignore = "performance measurement"]
-    fn measure_bounded_rendering() {
-        let response = parse_reply(&captured_reply()).unwrap();
-        let started = std::time::Instant::now();
-        for _ in 0..10_000 {
-            std::hint::black_box(render(&response));
-        }
-        println!("10,000 bounded code replies: {:?}", started.elapsed());
-    }
-
     pub fn captured_reply() -> Value {
         fixture_reply(include_str!("../../tests/fixtures/grep_app/search.sse"))
     }
