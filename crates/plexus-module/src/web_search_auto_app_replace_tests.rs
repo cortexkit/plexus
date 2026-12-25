@@ -26,7 +26,7 @@ fn list(rows: impl IntoIterator<Item = Value>) -> Value {
 }
 
 fn notes(f: &Fixture) -> Value {
-    f.state.health.agent_policy.lock().unwrap().status()["notes"].clone()
+    f.state.health.bot_permissions.lock().unwrap().status()["notes"].clone()
 }
 
 fn bot(f: &Fixture) -> (String, i64) {

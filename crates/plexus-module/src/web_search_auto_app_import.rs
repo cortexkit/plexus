@@ -1,5 +1,5 @@
 use super::{MIN_RETRY_MS, OWNER};
-use crate::agent_policy::{ImportIssue, ImportStatus};
+use crate::bot_permissions::{ImportIssue, ImportStatus};
 use crate::bot_setup::{Placement, Placements};
 use crate::ModuleState;
 use plexus_core::agent_registry::AgentLookup;
@@ -104,7 +104,7 @@ impl Reconciler {
         self.next_retry = next_retry;
         state
             .health
-            .agent_policy
+            .bot_permissions
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .imports = health;
@@ -414,8 +414,8 @@ fn drop_transport(state: &ModuleState, connection_id: &str) {
 }
 
 fn wake_binders(state: &ModuleState) {
-    state.health.agent_policy_wake.notify_one();
+    state.health.bot_permissions_wake.notify_one();
     state.runtime.manifest_binding_wake.notify_one();
     // A grants view that listed the bot before this import was refused.
-    state.health.agent_policy_wakes.read.notify_one();
+    state.health.bot_permissions_wakes.read.notify_one();
 }

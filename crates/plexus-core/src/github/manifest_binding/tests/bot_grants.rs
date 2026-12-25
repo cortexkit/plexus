@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_registry::BotResidence;
-use crate::github::agent_policy::bot_grants::{decode_active, ActiveBotGrants};
+use crate::github::bot_permissions::vault_view::{decode_active, ActiveBotGrants};
 use crate::storage::github_bot_grants::BindingsKept;
 
 pub(super) fn local(_: &str) -> BotResidence {

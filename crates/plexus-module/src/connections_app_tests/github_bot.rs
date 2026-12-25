@@ -5,7 +5,7 @@ use crate::connections_app::{GITHUB_BOT, GITHUB_COVERAGE};
 use plexus_core::agent_projects::AgentProjects;
 use plexus_core::agent_registry::BotResidence;
 use plexus_core::credentials::InstallationRepositories;
-use plexus_core::github::agent_policy::bot_grants::decode_active;
+use plexus_core::github::bot_permissions::vault_view::decode_active;
 use plexus_core::github::control::{AttestedApp, AttestedImport, InstallationReader};
 use plexus_core::github::manifest_binding::{DiscoveryPass, Progress};
 use std::sync::Mutex;

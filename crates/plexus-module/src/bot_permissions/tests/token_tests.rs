@@ -207,7 +207,7 @@ impl Fixture {
         let worker = spawn(
             self.state.clone(),
             rx,
-            self.state.health.agent_policy_wakes.clone(),
+            self.state.health.bot_permissions_wakes.clone(),
         );
         until(|| self.vault.bots.watched()).await;
         (stop, worker)
@@ -249,7 +249,7 @@ impl Fixture {
 
     /// As with a catalog that lacks every GitHub action.
     fn serve_nothing(&self) {
-        let mut snapshot = self.state.health.agent_policy.lock().unwrap();
+        let mut snapshot = self.state.health.bot_permissions.lock().unwrap();
         snapshot.checked.as_mut().unwrap().github = check_github(vocabulary::rules(), &[]);
     }
 
@@ -285,7 +285,7 @@ impl Fixture {
     async fn assert_reader_woken(&self) {
         tokio::time::timeout(
             std::time::Duration::ZERO,
-            self.state.health.agent_policy_wakes.read.notified(),
+            self.state.health.bot_permissions_wakes.read.notified(),
         )
         .await
         .expect("credential refusal should wake the reader of the vault's view");
@@ -1575,7 +1575,7 @@ async fn grants_action_required_log_fixture() {
 #[test]
 fn grants_action_required_warns_once_and_keeps_permanent_read_refusal() {
     let stderr = crate::tests::module_diagnostic_output(
-        "agent_policy::tests::token_tests::grants_action_required_log_fixture",
+        "bot_permissions::tests::token_tests::grants_action_required_log_fixture",
     );
     let lines: Vec<_> = stderr
         .lines()
@@ -1631,7 +1631,7 @@ async fn narrowed_refusal_log_fixture() {
 
 #[test]
 fn narrowed_vault_refusal_is_logged_once_without_changing_the_read_refusal() {
-    let fixture = "agent_policy::tests::token_tests::narrowed_refusal_log_fixture";
+    let fixture = "bot_permissions::tests::token_tests::narrowed_refusal_log_fixture";
     let stderr = crate::tests::module_diagnostic_output(fixture);
     let lines: Vec<_> = stderr
         .lines()
@@ -1679,7 +1679,7 @@ async fn different_kinds_log_separately_fixture() {
 #[test]
 fn different_policy_kinds_are_logged_separately_within_the_minute() {
     let stderr = crate::tests::module_diagnostic_output(
-        "agent_policy::tests::token_tests::different_kinds_log_separately_fixture",
+        "bot_permissions::tests::token_tests::different_kinds_log_separately_fixture",
     );
     let lines: Vec<_> = stderr
         .lines()

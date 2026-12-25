@@ -215,7 +215,7 @@ impl BindingsProposal {
                 repos,
             } => {
                 if !valid_proposal_id(&proposal_id)
-                    || !crate::github::agent_policy::valid_grant_id(&grant_id)
+                    || !crate::github::bot_permissions::valid_grant_id(&grant_id)
                     || card_id.as_ref().is_some_and(String::is_empty)
                 {
                     return Err(Failure::InvalidReply);

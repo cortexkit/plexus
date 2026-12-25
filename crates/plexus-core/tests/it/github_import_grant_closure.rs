@@ -670,13 +670,13 @@ fn create_issue_stays_grantable_but_is_implied_by_no_write() {
     assert_eq!(actions(&calls), ["create_issue"]);
 }
 
-type Served = plexus_core::github::agent_policy::CheckedGitHub;
+type Served = plexus_core::github::bot_permissions::CheckedGitHub;
 
 /// What the carried rules serve with the shipped catalog, after a last change.
-fn served(change: impl FnOnce(&mut plexus_core::github::agent_policy::Rules)) -> Served {
+fn served(change: impl FnOnce(&mut plexus_core::github::bot_permissions::Rules)) -> Served {
     let mut rules = plexus_core::github::vocabulary::rules().clone();
     change(&mut rules);
-    plexus_core::github::agent_policy::check_github(
+    plexus_core::github::bot_permissions::check_github(
         &rules,
         &github_manifest().manifest.actions_baseline,
     )
@@ -718,14 +718,14 @@ fn bind_by_the_vaults_grants(store: &PlexusStore) {
 fn apply_the_vaults_grants(store: &PlexusStore) -> bool {
     observe_the_vaults_view(store);
     store
-        .apply_github_policy(&served(|_| {}))
+        .apply_bot_permissions(&served(|_| {}))
         .unwrap()
         .has_eligible_agents()
 }
 
 fn observe_the_vaults_view(store: &PlexusStore) {
     use plexus_core::agent_registry::BotResidence;
-    use plexus_core::github::agent_policy::bot_grants::decode_active;
+    use plexus_core::github::bot_permissions::vault_view::decode_active;
     let view = json!({"result":{"mode":"grants","generation":1,"bindings":[
         {"service":"github","agent":"agent-fixture","identity":"github_app:app-fixture",
          "resources":["org/repo"]}]}});
@@ -916,7 +916,7 @@ fn an_existing_bot_gets_the_run_requests_with_the_rules_that_define_them() {
         assert!(fixture.transport.requests().is_empty(), "{label}");
 
         let checked = served(|_| {});
-        let apply = || fixture.store.apply_github_policy(&checked);
+        let apply = || fixture.store.apply_bot_permissions(&checked);
         assert!(!apply().unwrap().has_eligible_agents(), "{label}");
         let keys = Arc::new(AskedKeys::default());
         fixture.engine.set_github_policy_tokens(keys.clone());
@@ -1122,7 +1122,7 @@ fn the_owners_allow_rules_follow_the_served_requests() {
         observe_the_vaults_view(store);
     });
     let owner_selectors = |served: &Served| {
-        fixture.store.apply_github_policy(served).unwrap();
+        fixture.store.apply_bot_permissions(served).unwrap();
         fixture
             .store
             .list_policies("direct", Some("github-handle-app-fixture"))

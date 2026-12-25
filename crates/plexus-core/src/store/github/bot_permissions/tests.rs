@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_registry::BotResidence;
-use crate::github::agent_policy::{bot_grants::decode_active, check_github};
+use crate::github::bot_permissions::{check_github, vault_view::decode_active};
 use crate::github::control::{self, AgentPermission, Inventory, InventoryHandle};
 use crate::test_scratch::Scratch;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
@@ -129,7 +129,7 @@ pub(in crate::storage::github_store) fn apply(
     store: &PlexusStore,
     checked: &CheckedGitHub,
 ) -> ApplyPlan {
-    store.apply_github_policy(checked).unwrap()
+    store.apply_bot_permissions(checked).unwrap()
 }
 
 fn generations(store: &PlexusStore, handle: &str) -> (i64, i64) {
@@ -180,7 +180,7 @@ fn a_bot_gets_what_it_lacks_and_keeps_what_an_operator_gave_it() {
     let other = ids(&store, "unbound");
     observe(&store, 1, vec![binding("agent-a", "app-a", &["org/one"])]).unwrap();
     let checked = served(None);
-    let plan = store.github_policy_preview(&checked).unwrap();
+    let plan = store.bot_permissions_preview(&checked).unwrap();
     let [row] = plan.agents.as_slice() else {
         panic!("{plan:#?}")
     };
@@ -309,7 +309,7 @@ fn a_failed_second_agent_rolls_back_the_entire_sql_apply() {
              WHEN NEW.agent_id='agent-b' BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
         )
     });
-    let error = store.apply_github_policy(&checked).unwrap_err();
+    let error = store.apply_bot_permissions(&checked).unwrap_err();
     assert!(error.to_string().contains("injected failure"), "{error}");
     assert_eq!(state(&store), before);
 

@@ -1,7 +1,7 @@
 //! Compute what a bot still lacks here, without reading or changing the store.
 
 use super::{
-    model::{Binding, Service},
+    rules::{Binding, Service},
     CheckedGitHub,
 };
 use crate::github::{
@@ -60,7 +60,7 @@ pub struct AgentChange {
     pub add_repos: Vec<String>,
     pub remove_repos: Vec<String>,
     pub held: Option<&'static str>,
-    pub conflicts: Vec<PolicyConflict>,
+    pub conflicts: Vec<PermissionConflict>,
     pub derived_grant: Option<DerivedGrant>,
     pub allow_policies: Vec<String>,
     #[serde(skip)]
@@ -68,7 +68,7 @@ pub struct AgentChange {
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
-pub struct PolicyConflict {
+pub struct PermissionConflict {
     pub reason: &'static str,
     pub resource: Option<String>,
     pub handle: Option<String>,
@@ -184,7 +184,7 @@ pub(crate) fn derive(source: Source<'_>, store: &StoreView, now: i64) -> ApplyPl
             .find(|handle| handle.credential_reference == binding.identity);
         row.handle = handle.map(|handle| handle.app_handle_id.clone());
         let mut conflict = |reason, resource, handle| {
-            row.conflicts.push(PolicyConflict {
+            row.conflicts.push(PermissionConflict {
                 reason,
                 resource,
                 handle,

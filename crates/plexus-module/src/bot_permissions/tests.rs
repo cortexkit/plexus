@@ -80,7 +80,7 @@ fn health(state: &ModuleState) -> Value {
         ModuleControlResponse::HealthCheck {
             metrics: Some(metrics),
             ..
-        } => metrics["agentPolicy"].clone(),
+        } => metrics["botPermissions"].clone(),
         other => panic!("expected health metrics: {other:?}"),
     }
 }
@@ -94,7 +94,7 @@ fn runtime(store: Arc<PlexusStore>) -> ModuleState {
 }
 
 fn shipped_catalog() -> Scratch {
-    let directory = Scratch::directory("agent-policy-catalog");
+    let directory = Scratch::directory("bot-permissions-catalog");
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog/github_rest.jsonc");
     std::fs::copy(path, directory.join("github_rest.jsonc")).unwrap();
     directory
@@ -397,7 +397,15 @@ async fn no_bot_gets_a_grant_while_the_catalog_is_unreadable_and_its_recovery_re
         1
     );
     wakes.catalog.notify_one();
-    until(|| state.health.agent_policy.lock().unwrap().catalog_unreadable).await;
+    until(|| {
+        state
+            .health
+            .bot_permissions
+            .lock()
+            .unwrap()
+            .catalog_unreadable
+    })
+    .await;
     assert_eq!(health(&state)["rules"], rules, "the last check stays");
     assert_eq!(vault.reads(), 1);
 

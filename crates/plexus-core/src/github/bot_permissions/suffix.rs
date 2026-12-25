@@ -1,4 +1,4 @@
-use super::model::{
+use super::rules::{
     lower_hex, Approval, Class, Constraints, Request, RestRequest, Rules, MAX_INTEGER,
 };
 use crate::github::reads::bot::relative_path;

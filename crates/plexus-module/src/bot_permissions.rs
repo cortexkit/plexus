@@ -4,10 +4,10 @@
 use crate::{blocking_section, ModuleState};
 use plexus_core::agent_registry::BotResidence;
 use plexus_core::credentials::{CkcredRoutePeer, CkcredWatch};
-use plexus_core::github::agent_policy::bot_grants::{
+use plexus_core::github::bot_permissions::vault_view::{
     self, ActiveBotGrants, ReadFailure, WatchNotice,
 };
-use plexus_core::github::agent_policy::{check_github, ApplyPlan, CheckedGitHub};
+use plexus_core::github::bot_permissions::{check_github, ApplyPlan, CheckedGitHub};
 use plexus_core::github::vocabulary;
 use plexus_core::manifest::AppManifest;
 use plexus_core::storage::github_bot_grants::{BindingsKept, VaultView};
@@ -161,7 +161,7 @@ impl Snapshot {
 fn snapshot(state: &ModuleState) -> std::sync::MutexGuard<'_, Snapshot> {
     state
         .health
-        .agent_policy
+        .bot_permissions
         .lock()
         .unwrap_or_else(|p| p.into_inner())
 }
@@ -180,12 +180,12 @@ fn update_apply(state: &ModuleState) {
         )
     };
     let Some(served) = served else { return };
-    let mut plan = state.store().github_policy_preview(&served);
+    let mut plan = state.store().bot_permissions_preview(&served);
     let attempted = ready && plan.as_ref().is_ok_and(ApplyPlan::has_eligible_agents);
     let mut left = None;
     if attempted {
         left = plan.ok();
-        plan = state.store().apply_github_policy(&served);
+        plan = state.store().apply_bot_permissions(&served);
     }
     let mut snapshot = snapshot(state);
     let failed = match plan {
@@ -272,7 +272,7 @@ fn grants_note(kept: &BindingsKept) -> Option<String> {
 /// Fonsos can live on any computer, so every computer does this for its own.
 /// Returns whether the vault can also announce changes.
 fn refresh(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> bool {
-    let reply = bot_grants::read_active(peer);
+    let reply = vault_view::read_active(peer);
     let supported = !matches!(reply, Err(ReadFailure::Unsupported));
     let catalog = read_catalog(state);
     snapshot(state).observe_catalog(catalog.as_ref());
@@ -379,7 +379,7 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
                     wakes.read.notify_one();
                 } else { blocking_section(|| update_apply(&state)); }
             },
-            _ = state.health.agent_policy_wake.notified() => {
+            _ = state.health.bot_permissions_wake.notified() => {
                 blocking_section(|| update_apply(&state));
             },
             event = async {

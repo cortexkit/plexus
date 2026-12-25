@@ -140,7 +140,7 @@ use test_support::{
     assert_bind_ack, facade_tool_reply, run_health_probes, test_mcp_manifest, test_write_manifest,
     with_call_tool_result,
 };
-mod agent_policy;
+mod bot_permissions;
 mod built_in_connections;
 mod github_app;
 mod github_key_auto;

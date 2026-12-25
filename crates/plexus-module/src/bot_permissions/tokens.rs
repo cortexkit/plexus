@@ -1,7 +1,7 @@
 use super::Snapshot;
 use crate::{composition::ModuleRuntime, health::HealthState};
 use plexus_core::credentials::{CkcredRoutePeer, PolicyTokenFailure};
-use plexus_core::github::agent_policy::SuffixMatch;
+use plexus_core::github::bot_permissions::SuffixMatch;
 use plexus_core::github::credential::{
     BotCredentialDenial, BotCredentialFailure, GithubPolicyTokens, RepoGetFailure,
 };
@@ -52,14 +52,14 @@ enum TokenUse<'a> {
 impl Tokens {
     fn snapshot(&self) -> MutexGuard<'_, Snapshot> {
         self.health
-            .agent_policy
+            .bot_permissions
             .lock()
             .unwrap_or_else(|p| p.into_inner())
     }
 
     /// Refuse a request for now, and let the reader look at the vault again.
     fn wait(&self, agent: &str, reason: &str, usage: TokenUse<'_>) -> BotCredentialFailure {
-        self.health.agent_policy_wakes.read.notify_one();
+        self.health.bot_permissions_wakes.read.notify_one();
         // Dispatch logs the failures of handle reads, including local refusals,
         // under one rate limit.
         if matches!(usage, TokenUse::Bot(_)) {

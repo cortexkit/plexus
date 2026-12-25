@@ -115,7 +115,7 @@ mod tests {
     use super::*;
     use plexus_core::agent_registry::BotResidence;
     use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
-    use plexus_core::github::agent_policy::bot_grants::ActiveBotGrants;
+    use plexus_core::github::bot_permissions::vault_view::ActiveBotGrants;
     use serde_json::{json, Value};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},

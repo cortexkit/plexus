@@ -1,4 +1,4 @@
-use super::super::policy_apply::tests::{apply, binding, ids, observe, open, served, store};
+use super::super::bot_permissions::tests::{apply, binding, ids, observe, open, served, store};
 use super::*;
 use crate::credentials::InstallationRepositories;
 use crate::github::control::{

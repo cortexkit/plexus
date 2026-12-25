@@ -1,5 +1,5 @@
 use super::check::check_github;
-use super::model::{Action, Kind, Rules};
+use super::rules::{Action, Kind, Rules};
 use super::*;
 use crate::manifest::AppManifest;
 use serde_json::{json, Value};

@@ -1,11 +1,11 @@
 //! This computer's vault snapshot and wake-up stream for GitHub bot grants.
 
-use super::model::lower_hex;
+use super::rules::lower_hex;
 use crate::credentials::CkcredRoutePeer;
 use serde::Deserialize;
 use serde_json::Value;
 
-pub use super::model::Binding;
+pub use super::rules::Binding;
 
 /// Why there is no view of the vault's bot grants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 use super::{GithubHandle, PlexusStore};
-use crate::github::agent_policy::{
+use crate::github::bot_permissions::{
     plan::{self, is_write, Source, StoreView, StoredGrant, StoredPolicy},
-    AgentChange, ApplyPlan, CheckedGitHub, PolicyConflict,
+    AgentChange, ApplyPlan, CheckedGitHub, PermissionConflict,
 };
 use crate::grant_journal;
 use crate::storage::{ceiling_store, now_ms, parse_json_column, PolicyInput};
@@ -17,7 +17,10 @@ fn plan(conn: &Connection, checked: &CheckedGitHub, now: i64) -> rusqlite::Resul
 }
 
 impl PlexusStore {
-    pub fn github_policy_preview(&self, checked: &CheckedGitHub) -> Result<ApplyPlan, StoreError> {
+    pub fn bot_permissions_preview(
+        &self,
+        checked: &CheckedGitHub,
+    ) -> Result<ApplyPlan, StoreError> {
         self.inner.with_read(|conn| {
             let mut plan = plan(conn, checked, now_ms())?;
             self.refuse_revoked_ids(conn, &mut plan)?;
@@ -28,7 +31,7 @@ impl PlexusStore {
     /// Give the bots that the vault's view has bound what they lack here, and
     /// return what is left to do. The plan is made again in the write
     /// transaction, so that no concurrent change can invalidate it.
-    pub fn apply_github_policy(&self, checked: &CheckedGitHub) -> Result<ApplyPlan, StoreError> {
+    pub fn apply_bot_permissions(&self, checked: &CheckedGitHub) -> Result<ApplyPlan, StoreError> {
         self.inner.with_overview_write(|conn| {
             let now = now_ms();
             let mut before = plan(conn, checked, now)?;
@@ -78,7 +81,7 @@ impl PlexusStore {
                     params![target.principal, grant.id], |row| row.get::<_, bool>(0))?
             {
                 row.target = None;
-                row.conflicts.push(PolicyConflict {
+                row.conflicts.push(PermissionConflict {
                     reason: "derived_grant_id_revoked", resource: None, handle: row.handle.clone(),
                 });
             }

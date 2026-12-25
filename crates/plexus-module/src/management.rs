@@ -448,7 +448,7 @@ pub(super) async fn handle_management_request(
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
     ) && params["dry_run"] == false
     {
-        state.health.agent_policy_wake.notify_one();
+        state.health.bot_permissions_wake.notify_one();
     }
     if matches!(
         method,

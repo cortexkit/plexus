@@ -1,4 +1,4 @@
-use super::model::{Approval, Class, Kind, Operation, OwnershipCheck, Request, Rules};
+use super::rules::{Approval, Class, Kind, Operation, OwnershipCheck, Request, Rules};
 use super::suffix::is_suffix_get;
 use crate::github::facade::effects::{
     effects_for_kind, optional_effect, reads_for_kind, vocabulary_kind, REQUEST_KINDS,
@@ -216,7 +216,7 @@ fn fixed_query_root(text: &str) -> Option<(Operation, &str)> {
 }
 
 fn check_action(
-    action: &super::model::Action,
+    action: &super::rules::Action,
     kinds: &BTreeMap<&str, &Kind>,
     matching: &BTreeSet<&str>,
 ) -> Option<&'static str> {

@@ -1,7 +1,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer, PolicyTokenFailure};
 use plexus_core::github::{
-    agent_policy::bot_grants::{decode_active, ActiveBotGrants, ReadFailure, WatchNotice},
+    bot_permissions::vault_view::{decode_active, ActiveBotGrants, ReadFailure, WatchNotice},
     manifest_binding::wire::{BindingsProposal, Failure, GroupsProposal, RepositoryAnswer},
 };
 use serde_json::{json, Value};

@@ -2,13 +2,13 @@
 
 use super::{
     epoch_to_sql,
-    github_store::{agent_move, policy_apply, rewrite_filters},
+    github_store::{agent_move, bot_permissions, rewrite_filters},
     PlexusStore, StoreError,
 };
 use crate::agent_registry::BotResidence;
-use crate::github::agent_policy::{
-    bot_grants::ActiveBotGrants,
+use crate::github::bot_permissions::{
     plan::{self, Source, StoreView},
+    vault_view::ActiveBotGrants,
     Binding,
 };
 use rusqlite::Connection;
@@ -123,7 +123,7 @@ impl PlexusStore {
         *view = VaultView::Waiting;
         let (applied, changed) = self.inner.with_overview_write_if(|conn| {
             record_generation(conn, epoch_to_sql(active.generation))?;
-            let before = policy_apply::read_view(conn)?;
+            let before = bot_permissions::read_view(conn)?;
             let bindings = of_current_owner(conn, &active.bindings)?;
             let (applied, changed) = reconcile(conn, &bindings, &before, &homes)?;
             if matches!(applied, Ok(()) | Err(BindingsKept::SeveralOwners { .. })) {
@@ -308,13 +308,13 @@ fn reconcile(
     // lost their last repository.
     for (repo, handle) in &before.bindings {
         if desired.get(repo) != Some(handle) {
-            policy_apply::unbind_repository(conn, repo, handle)?;
+            bot_permissions::unbind_repository(conn, repo, handle)?;
             changed.insert(handle);
         }
     }
     for (repo, handle) in &desired {
         if before.bindings.get(repo) != Some(handle) {
-            policy_apply::bind_repository(conn, repo, handle)?;
+            bot_permissions::bind_repository(conn, repo, handle)?;
             changed.insert(handle);
         }
     }

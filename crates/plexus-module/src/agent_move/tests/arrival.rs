@@ -169,7 +169,7 @@ async fn the_importer_leaves_an_arriving_bot_alone_until_its_move_ends() {
         // The end of the move, not the next retry, makes the importer look again.
         until("the importer finds the bot complete", || {
             let report = serde_json::to_value(state.health.report()).unwrap();
-            report["metrics"]["agentPolicy"]["imports"]["imported"] == json!([SLUG])
+            report["metrics"]["botPermissions"]["imports"]["imported"] == json!([SLUG])
         })
         .await;
         assert!(

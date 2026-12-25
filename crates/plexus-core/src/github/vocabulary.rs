@@ -1,5 +1,5 @@
 //! The vault's released GitHub action definitions, independent of local grants.
-use super::agent_policy::{Action, Extractor, Leg, Rules};
+use super::bot_permissions::{Action, Extractor, Leg, Rules};
 use super::facade::effects::{
     effects_for_kind, optional_effect, reads_for_kind, vocabulary_kind, REQUEST_KINDS,
 };
@@ -47,10 +47,10 @@ struct Definition {
 #[derive(Deserialize)]
 struct Kind {
     kind: String,
-    class: super::agent_policy::Class,
-    approval: super::agent_policy::Approval,
-    requests: Vec<super::agent_policy::Request>,
-    #[serde(default, deserialize_with = "super::agent_policy::only_true")]
+    class: super::bot_permissions::Class,
+    approval: super::bot_permissions::Approval,
+    requests: Vec<super::bot_permissions::Request>,
+    #[serde(default, deserialize_with = "super::bot_permissions::only_true")]
     fallback: bool,
 }
 
@@ -96,7 +96,7 @@ fn rules_of(release: usize) -> Rules {
     struct Document {
         #[serde(rename = "matcher_version")]
         _matcher: Extractor,
-        kinds: Vec<super::agent_policy::Kind>,
+        kinds: Vec<super::bot_permissions::Kind>,
     }
     let document: Document = serde_json::from_str(text).expect("pinned GitHub vocabulary parses");
     let version = &VERSIONS[release];
@@ -173,7 +173,7 @@ pub fn check_suffix(
     repository: &str,
     args: &Value,
 ) -> Result<ActionBinding, &'static str> {
-    use super::agent_policy::{match_suffix_kinds, SuffixKind, SuffixMatch};
+    use super::bot_permissions::{match_suffix_kinds, SuffixKind, SuffixMatch};
     let versions = VERSIONS.iter().rev().filter(|release| {
         let matched = match_suffix_kinds(
             repository,
@@ -256,8 +256,11 @@ fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
     // A new release must not silently drop one carried by an older release.
     // A denied kind names paths that nobody reads, so no action has it.
     for kind in versions.iter().flat_map(|release| &release.kinds) {
-        if kind.class != super::agent_policy::Class::Denied
-            && kind.requests.iter().any(super::agent_policy::is_suffix_get)
+        if kind.class != super::bot_permissions::Class::Denied
+            && kind
+                .requests
+                .iter()
+                .any(super::bot_permissions::is_suffix_get)
         {
             check(&kind.kind, &kind.kind);
         }
@@ -347,7 +350,7 @@ mod tests {
     /// before the one for all other repository paths.
     #[test]
     fn the_vocabularys_rules_serve_every_bot_request_and_read() {
-        use crate::github::agent_policy::{check_github, SuffixMatch};
+        use crate::github::bot_permissions::{check_github, SuffixMatch};
         let rules = rules();
         let checked = check_github(rules, &catalog());
         let mut every: Vec<_> = REQUEST_KINDS
@@ -373,7 +376,7 @@ mod tests {
 
     #[test]
     fn denied_paths_stay_closed_whatever_the_query_and_their_neighbours_open() {
-        use crate::github::agent_policy::{check_github, SuffixMatch};
+        use crate::github::bot_permissions::{check_github, SuffixMatch};
         let rules = rules();
         let served = check_github(rules, &catalog());
         let selects = |path: &str, query: Value| {
@@ -417,7 +420,7 @@ mod tests {
 
     #[test]
     fn reads_select_the_kind_that_the_gh_shim_selects() {
-        use crate::github::agent_policy::SuffixMatch;
+        use crate::github::bot_permissions::SuffixMatch;
         let samples: Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/github-read-selection-v1.3/github-read-selection-v1.3.json"
         ))

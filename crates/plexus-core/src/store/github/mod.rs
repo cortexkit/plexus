@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 pub mod agent_move;
 mod attested_probe;
+pub(super) mod bot_permissions;
 mod invoke_grant;
-pub(super) mod policy_apply;
 mod read_grant;
 mod replace_bot;
 pub use read_grant::GithubHandleReadGrant;

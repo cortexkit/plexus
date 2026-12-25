@@ -2,7 +2,7 @@ use super::*;
 use plexus_core::agent_registry::{AgentLookup, BotResidence, StubAgentRegistry};
 use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::{
-    agent_policy::{bot_grants::decode_active, check_github},
+    bot_permissions::{check_github, vault_view::decode_active},
     control::{self, InstallationReader, Inventory, InventoryHandle},
     credential::HandleCredentialProvider,
 };
@@ -123,7 +123,7 @@ impl Fixture {
             subc_protocol::session::ModuleControlResponse::HealthCheck {
                 metrics: Some(metrics),
                 ..
-            } => metrics["agentPolicy"]["imports"].clone(),
+            } => metrics["botPermissions"]["imports"].clone(),
             other => panic!("expected health metrics: {other:?}"),
         }
     }
@@ -527,7 +527,7 @@ fn an_imported_app_is_bound_by_the_vaults_view() {
         plexus_core::github::vocabulary::rules(),
         &manifest.actions_baseline,
     );
-    store.apply_github_policy(&checked).unwrap();
+    store.apply_bot_permissions(&checked).unwrap();
     assert!(store.grants_held_by_agent(AGENT).unwrap().is_empty());
 
     let view = decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":[
@@ -538,7 +538,7 @@ fn an_imported_app_is_bound_by_the_vaults_view() {
         .observe_github_bot_grants(&view, &|_| plexus_core::agent_registry::BotResidence::Local)
         .unwrap()
         .unwrap();
-    store.apply_github_policy(&checked).unwrap();
+    store.apply_bot_permissions(&checked).unwrap();
     assert_eq!(f.handle().unwrap().1, ["org/one", "org/two"]);
     assert!(!store.grants_held_by_agent(AGENT).unwrap().is_empty());
 }
@@ -624,7 +624,7 @@ async fn a_failed_attested_probe_recovers_at_fifteen_minutes_even_after_watcher_
     assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
     tokio::time::timeout(
         crate::bounded::HANG_GUARD,
-        f.state.health.agent_policy_wake.notified(),
+        f.state.health.bot_permissions_wake.notified(),
     )
     .await
     .expect("recovery wakes the grants of the bots");
