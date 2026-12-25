@@ -838,8 +838,12 @@ async fn rules_prepare_samples_are_recorded() {
     let prepared = page.prepare(&note).await;
     record("prepare-tool.json", "rules.prepare", &note, &prepared);
     let container = sign(&prepared, &phone());
-    for name in ["add-tool.json", "add-tool-again.json"] {
+    for (name, outcome) in [
+        ("add-tool.json", "added"),
+        ("add-tool-again.json", "unchanged"),
+    ] {
         let reply = page.add(&note, &container).await;
+        assert_eq!(reply["outcome"], outcome);
         record(
             name,
             "rules.add",
@@ -874,19 +878,23 @@ async fn rules_prepare_samples_are_recorded() {
     let request = json!({"method": "permissions.revoke", "params": {"id": row.unwrap()["id"]}});
     ask(&page.rig.state, &approvals, request).await;
     let reply = page.add(&note, &container).await;
+    assert_eq!(code(&reply), "grant_changed");
     let sent = with_container(&note, &container);
     record("add-tool-taken-away.json", "rules.add", &sent, &reply);
 
     let stopped = page.sign(&birch).await;
     let no = may_not(Some(BIRCH), MAIL, ("tool:save_note", "Use save_note"), None);
-    page.rig.deliver(&deny(1, vec![no], NOW - 1_000));
+    // The permissions above have the numbers from 1 on.
+    page.rig.deliver(&deny(60, vec![no], NOW - 1_000));
     let reply = page.add(&birch, &stopped).await;
+    assert_eq!(code(&reply), "stopped_by_deny");
     let sent = with_container(&birch, &stopped);
     record("add-stopped-by-deny.json", "rules.add", &sent, &reply);
 
     let outdated = page.sign(&note).await;
     page.sql("UPDATE catalog_actions SET schema_hash='other' WHERE name='save_note'");
     let reply = page.add(&note, &outdated).await;
+    assert_eq!(code(&reply), "grant_changed");
     let sent = with_container(&note, &outdated);
     record("add-grant-changed.json", "rules.add", &sent, &reply);
 

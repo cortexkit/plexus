@@ -1,8 +1,10 @@
 {
   "reply": {
-    "outcome": "added",
-    "rule_id": "fleet-allow:00000000000000000000000000000004:e74efae2fd697c8b",
-    "shared": true
+    "code": "stopped_by_deny",
+    "detail": {
+      "rule_id": "fleet-deny:0000000000000000000000000000003c"
+    },
+    "message": "A \"Don't allow\" for Use save_note also counts on your other computers. Take it back on the Permissions page first."
   },
   "request": {
     "method": "rules.add",

@@ -3,8 +3,8 @@
 Recorded from Plexus's own handlers, for the people who write the apps. A person adds an "Always
 allow" on a plugin's page, for one tool or for emails to an address, and signs it once for all of
 their computers. `rules.prepare` draws up what they sign and stores nothing. `rules.add` takes it
-back signed. The form follows `plugin_access.prepare` and `plugin_access.grant`; see
-`shared-permissions-writing-v1`.
+back signed. The form follows `plugin_access.prepare` and `plugin_access.grant`; the
+folder `../shared-permissions-writing-v1` has samples of those.
 
 **Plexus takes no signature yet.** The switch in its code is off. Until it's turned on,
 `rules.prepare` always answers with an empty `records`, and `container_b64url` is an unknown field
@@ -60,7 +60,8 @@ Nothing is kept of a refused container.
 
 `names` has the Fonso's name if it's known. A member without a known name is missing.
 
-The records are really signed, with the made-up keys of `fleet-guard-replies-v1`. All names, ids and
+The records are really signed, with the made-up keys in
+`../fleet-guard-replies-v1/keybook.json`. All names, ids and
 addresses are invented, and the clock stood at `1800000000000`.
 
 A test compares the files byte for byte and checks `SHA256SUMS`. To write them again on purpose:
