@@ -191,9 +191,13 @@ pub fn render(response: &CodeSearchResponse) -> String {
     render_with_repo_filter(response, None)
 }
 
-/// Render matches and explain possible repository-filter misses on empty replies.
+/// Render matches. An empty reply says how the query was matched, because most of them come from a
+/// guessed name or a description, and that a repository filter can name a repository without an index.
 pub fn render_with_repo_filter(response: &CodeSearchResponse, repo_filter: Option<&str>) -> String {
     let mut text = format!("{} code matches. Caps: {MAX_MATCHES} matches, {MAX_LINES_PER_MATCH} lines per match, {MAX_TEXT_BYTES} text bytes.\n", response.matches.len());
+    if response.matches.is_empty() {
+        text.push_str("Without regex, the query is matched character by character. Try a shorter or exact name.\n");
+    }
     if response.matches.is_empty() && repo_filter.is_some() {
         text.push_str("A repository filter may match no indexed repository. Check the owner/name or retry without the filter. Zero matches do not prove the code does not exist.\n");
     }
@@ -335,6 +339,11 @@ pub(super) mod tests {
             !render(&response).contains("A repository filter may match no indexed repository."),
             "unfiltered zero-match results should not imply a repository filter was used"
         );
+        for empty in [&filtered, &render(&response)] {
+            assert!(empty.contains("Try a shorter or exact name."), "{empty}");
+        }
+        let found = render(&parse_reply(&captured_reply()).unwrap());
+        assert!(!found.contains("Try a shorter"), "{found}");
     }
 
     #[test]
