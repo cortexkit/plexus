@@ -32,6 +32,9 @@ use crate::permissions::DurableRevokeOutcome;
 mod allows;
 #[path = "fleet_guard/catching_up.rs"]
 pub(crate) mod catching_up;
+#[path = "fleet_guard/from_page.rs"]
+mod from_page;
+pub use from_page::{PageAllow, PageAllowRefused, PageAllowTaken, PageChoice};
 #[path = "fleet_guard/signed.rs"]
 mod signed;
 pub(crate) use signed::SignedChoice;

@@ -5,7 +5,7 @@ use crate::catalog_consumer::Fleet;
 use crate::fleet_guard::writing;
 use crate::routes::RouteBinding;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use plexus_core::fleet_guard::{prepare_switch, PluginDescription};
+use plexus_core::fleet_guard::{prepare_switch, PageNames, PluginDescription, PreparedRecord};
 use plexus_core::storage::catalog_plugins::{
     Install, PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
     PluginPairChangeCause,
@@ -19,7 +19,7 @@ pub(crate) const GRANT: &str = "plugin_access.grant";
 pub(crate) const PREPARE: &str = "plugin_access.prepare";
 pub(crate) const REVOKE: &str = "plugin_access.revoke";
 
-const CONTAINER: &str = "container_b64url";
+pub(super) const CONTAINER: &str = "container_b64url";
 
 pub(super) fn is_service_method(method: &str) -> bool {
     matches!(method, GET | LIST | REVOKE)
@@ -138,9 +138,7 @@ fn parse_grant(params: &Value, signed: bool) -> Result<GrantParams<'_>, Value> {
         server_digest: optional("server_digest")?,
         container: optional(CONTAINER)?
             .map(|text| {
-                URL_SAFE_NO_PAD
-                    .decode(text)
-                    .map_err(|_| invalid(CONTAINER, "base64url_required"))
+                decode_container(text).ok_or_else(|| invalid(CONTAINER, "base64url_required"))
             })
             .transpose()?,
     };
@@ -321,11 +319,13 @@ fn store_failure(error: &cortexkit_store::StoreError) -> Value {
     )
 }
 
+const NOT_INSTALLED: (&str, &str) = (
+    "plugin_not_installed",
+    "the package does not have a reviewed plugin install",
+);
+
 fn not_installed() -> Value {
-    tool_error(
-        "plugin_not_installed",
-        "the package does not have a reviewed plugin install",
-    )
+    tool_error(NOT_INSTALLED.0, NOT_INSTALLED.1)
 }
 
 pub(super) fn recover(state: &ModuleState) -> Result<(), cortexkit_store::StoreError> {
@@ -412,15 +412,32 @@ pub(super) async fn prepare_grant(
     let prepared = prepare_switch(
         &place,
         &plugin,
-        agent_id,
-        &name,
-        &computers,
+        &PageNames {
+            agent_id,
+            agent: Some(&name),
+            computers: &computers,
+        },
         shared.now_ms(),
         &mut || shared.new_record_id(),
     );
     let Some(prepared) = prepared else {
         return Ok(only_here());
     };
+    Ok(prepared_reply(
+        state,
+        prepared,
+        json!({agent_id: name}),
+        json!({package: title}),
+    ))
+}
+
+/// What an app needs in order to show a permission, have it signed and publish it.
+pub(super) fn prepared_reply(
+    state: &ModuleState,
+    prepared: PreparedRecord,
+    names: Value,
+    subject_names: Value,
+) -> Value {
     let mut reply = json!({"result": {
         "records": [{
             "record_b64url": URL_SAFE_NO_PAD.encode(prepared.record),
@@ -429,8 +446,8 @@ pub(super) async fn prepare_grant(
             "lines": prepared.lines,
             "signing": "check",
         }],
-        "names": {agent_id: name},
-        "subject_names": {package: title},
+        "names": names,
+        "subject_names": subject_names,
         "computers": prepared.computers,
     }});
     let approvals = state.runtime.engine.consent_card_client();
@@ -439,42 +456,57 @@ pub(super) async fn prepare_grant(
         // Approvals takes: on a phone or a paired computer it only knows the operations.
         reply["result"]["publish_accepts"] = json!(["subject_names"]);
     }
-    Ok(reply)
+    reply
 }
 
-/// A signed permission needs no second question: the signature is the person's yes.
-fn grant_signed(state: &ModuleState, agent_id: &str, package: &str, container: &[u8]) -> Value {
-    let refused = |code: &str, message: &str, retryable: bool| {
-        let mut reply = tool_error(code, message);
-        if retryable {
-            reply["error"]["retryable"] = json!(true);
-        }
-        reply
-    };
-    match writing::take_grant(state, container, agent_id, package) {
-        Ok(Ok(_)) => state_reply(PluginAccessState::Granted),
-        Ok(Err(GrantRefused::Invalid)) => invalid(CONTAINER, "not_this_permission"),
-        Ok(Err(GrantRefused::NotInstalled)) => not_installed(),
-        Ok(Err(GrantRefused::Changed)) => refused(
+/// The signature in a request of an app, taken out of its base64url.
+pub(super) fn decode_container(text: &str) -> Option<Vec<u8>> {
+    URL_SAFE_NO_PAD.decode(text).ok()
+}
+
+/// Code and message for a signed permission that wasn't taken, and whether the same call can work
+/// later. `None` when it's the request itself that is wrong.
+pub(super) fn grant_refusal(refused: GrantRefused) -> Option<(&'static str, &'static str, bool)> {
+    Some(match refused {
+        GrantRefused::Invalid => return None,
+        GrantRefused::NotInstalled => (NOT_INSTALLED.0, NOT_INSTALLED.1, false),
+        GrantRefused::Changed => (
             "grant_changed",
             "what was signed doesn't count here any more; prepare it again and let the person read it",
             false,
         ),
-        Ok(Err(GrantRefused::SignerUnknown)) => refused(
+        GrantRefused::SignerUnknown => (
             "signer_unknown",
             "this computer doesn't know the device that signed yet",
             true,
         ),
-        Ok(Err(GrantRefused::CatchingUp)) => refused(
+        GrantRefused::CatchingUp => (
             "resync_pending",
             "this computer is still catching up with the others",
             true,
         ),
-        Ok(Err(GrantRefused::Full)) => refused(
+        GrantRefused::Full => (
             "state_full",
             "there's no room for another shared permission now",
             true,
         ),
+    })
+}
+
+/// A signed permission needs no second question: the signature is the person's yes.
+fn grant_signed(state: &ModuleState, agent_id: &str, package: &str, container: &[u8]) -> Value {
+    match writing::take_grant(state, container, agent_id, package) {
+        Ok(Ok(_)) => state_reply(PluginAccessState::Granted),
+        Ok(Err(refused)) => match grant_refusal(refused) {
+            Some((code, message, retryable)) => {
+                let mut reply = tool_error(code, message);
+                if retryable {
+                    reply["error"]["retryable"] = json!(true);
+                }
+                reply
+            }
+            None => invalid(CONTAINER, "not_this_permission"),
+        },
         Err(error) => store_failure(&error),
     }
 }

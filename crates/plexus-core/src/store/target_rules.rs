@@ -1098,7 +1098,7 @@ pub(super) fn live_rules_on_conn(
     .collect()
 }
 
-fn covering_target_deny_on(
+pub(super) fn covering_target_deny_on(
     conn: &Connection,
     owner: &str,
     connection: &str,

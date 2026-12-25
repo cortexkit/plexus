@@ -165,7 +165,12 @@ async fn route_admission_uses_only_the_daemon_app_stamp_and_phone_production_pro
             refused(&reply, "caller_not_allowed");
         }
         let params = add_params(SEND, "email", "exact", "Bob <BOB@example.com>", "allow");
+        let reply = rig.call("rules.prepare", params.clone()).await;
         if writes {
+            assert_eq!(
+                body(&reply),
+                json!({"result":{"records":[],"reason":"this_computer_only"}})
+            );
             let (id, check, request) = begin_check(&mut rig, ADD, params).await;
             assert!(request["summary"]
                 .as_str()
@@ -184,6 +189,7 @@ async fn route_admission_uses_only_the_daemon_app_stamp_and_phone_production_pro
                 json!({"outcome":"declined"})
             );
         } else {
+            refused(&reply, "caller_not_allowed");
             refused(&rig.call(ADD, params).await, "caller_not_allowed");
         }
     }

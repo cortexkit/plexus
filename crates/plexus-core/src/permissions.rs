@@ -54,8 +54,8 @@ use crate::storage::{AuditActor, AuditRecord, PlexusStore, CATALOG_PRINCIPAL};
 use crate::text::bounded_label;
 
 mod shared;
-pub(crate) use shared::account_name;
 use shared::SharedRule;
+pub(crate) use shared::{account_name, subject_names_on_conn};
 pub use shared::{
     list_shared_denies, list_shared_email, signed_row, SharedDenyRow, SharedEmailRow, SignedRow,
     LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,

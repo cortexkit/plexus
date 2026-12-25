@@ -27,11 +27,20 @@ enum EmailEffect {
     Block,
 }
 
+/// An email rule that could be saved now.
+pub(super) struct CheckedEmail {
+    pub accounts: Vec<ReviewedAccount>,
+    pub agent_id: String,
+    pub recipients: Recipients,
+    effect: RuleEffect,
+    computer: String,
+}
+
 fn invalid_field(field: &str) -> ErrorBody {
     invalid("invalid email rule request").with_detail(json!({"field":field}))
 }
 
-fn save_failure(error: SaveEmailRulesError) -> ErrorBody {
+pub(super) fn save_failure(error: SaveEmailRulesError) -> ErrorBody {
     match error {
         SaveEmailRulesError::ScopeChanged(entries) => ErrorBody::new(
             "email_scope_changed",
@@ -44,11 +53,12 @@ fn save_failure(error: SaveEmailRulesError) -> ErrorBody {
 }
 
 impl Request {
-    pub(super) async fn add_email_rule(
+    /// Everything that is looked at before the person verifies that it's them, or signs.
+    pub(super) async fn check_email_rule(
         &self,
         state: &ModuleState,
         value: Value,
-    ) -> Result<Value, ErrorBody> {
+    ) -> Result<CheckedEmail, ErrorBody> {
         for field in ["connection_id", "action", "target"] {
             if value.get(field).is_some() {
                 return Err(invalid_field(field));
@@ -108,10 +118,6 @@ impl Request {
             .with_detail(json!({"field":"email.recipients.value"}))
         })?;
         let computer = crate::permissions::email_computer(state)?.to_owned();
-        let fleet = catalog_consumer::EntorhinalFleet(
-            state.runtime.catalog_consumer_connection_file.as_deref(),
-        );
-        let labels = catalog_consumer::card_fleet_labels(&fleet, &[agent_id.as_str()]).await;
         let effect = if matches!(effect, EmailEffect::Allow) {
             let credentials = Arc::clone(state.runtime.credential_source());
             let reviewed = accounts.clone();
@@ -124,6 +130,41 @@ impl Request {
                     .map_err(save_failure)
             })
             .await?;
+            RuleEffect::Allow
+        } else {
+            RuleEffect::Deny
+        };
+        Ok(CheckedEmail {
+            accounts,
+            agent_id,
+            recipients,
+            effect,
+            computer,
+        })
+    }
+
+    pub(super) async fn add_email_rule(
+        &self,
+        state: &Arc<ModuleState>,
+        value: Value,
+        signed: Option<Vec<u8>>,
+    ) -> Result<Value, ErrorBody> {
+        let checked = self.check_email_rule(state, value).await?;
+        if let Some(container) = signed {
+            return self.add_signed_email(state, checked, container).await;
+        }
+        let CheckedEmail {
+            accounts,
+            agent_id,
+            recipients,
+            effect,
+            computer,
+        } = checked;
+        let fleet = catalog_consumer::EntorhinalFleet(
+            state.runtime.catalog_consumer_connection_file.as_deref(),
+        );
+        let labels = catalog_consumer::card_fleet_labels(&fleet, &[agent_id.as_str()]).await;
+        if effect == RuleEffect::Allow {
             let holder = RuleHolder::Agent(agent_id.clone())
                 .local_label(labels.get(&agent_id).map(String::as_str))
                 .expect("an email rule holder is local");
@@ -142,10 +183,7 @@ impl Request {
             {
                 return Ok(json!({"outcome":"declined"}));
             }
-            RuleEffect::Allow
-        } else {
-            RuleEffect::Deny
-        };
+        }
         self.save_email_rules(
             state, accounts, agent_id, recipients, effect, computer, labels,
         )
@@ -211,6 +249,6 @@ impl Request {
     }
 }
 
-fn vault_failure(error: plexus_core::credentials::CredentialError) -> ErrorBody {
+pub(super) fn vault_failure(error: plexus_core::credentials::CredentialError) -> ErrorBody {
     store_failure(&format_args!("could not read scoped sign-ins: {error:?}"))
 }

@@ -1,0 +1,81 @@
+{
+  "reply": {
+    "result": {
+      "grants": [
+        {
+          "agent_id": "agent_cedar",
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000001",
+            "record_digest": "33a6c0528396ff1496705dc90257f35e7ee4eda05fee59d27c12f72136bc35ac",
+            "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
+          },
+          "granted_at_ms": 1800000000000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "fleet-allow:00000000000000000000000000000001:f2da86d789a9ae49",
+          "module": "plexus",
+          "scope": "action_rule",
+          "scope_label": "Cedar may use “Mail” for Save note",
+          "subject_label": "Mail: Save note"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000003",
+            "record_digest": "375cdd56f212967b1d2732ca582d656eeace059188a54699b2585e56c445b988",
+            "row_key": "agent:agent_cedar|connection:@example/plugin-mail:me@example.com|email:domain:example.org"
+          },
+          "granted_at_ms": 1800000000000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "fleet-allow:00000000000000000000000000000003:d61ebf92cc16e756",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Cedar may send email from me@example.com to anyone at example.org",
+          "subject_label": "Mail"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000003",
+            "record_digest": "375cdd56f212967b1d2732ca582d656eeace059188a54699b2585e56c445b988",
+            "row_key": "agent:agent_cedar|connection:@example/plugin-post:work@example.com|email:domain:example.org"
+          },
+          "granted_at_ms": 1800000000000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "fleet-allow:00000000000000000000000000000003:2d8efce0d4945d2d",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Cedar may send email from work@example.com to anyone at example.org",
+          "subject_label": "Post"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "permissions.list",
+    "params": {}
+  }
+}

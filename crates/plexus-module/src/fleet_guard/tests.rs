@@ -23,6 +23,7 @@ pub(crate) mod samples;
 
 mod always;
 mod denies;
+mod from_page;
 mod on_cards;
 mod said_here;
 

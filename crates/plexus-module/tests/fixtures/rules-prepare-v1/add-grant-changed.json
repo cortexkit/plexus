@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "code": "grant_changed",
+    "message": "what was signed doesn't count here any more; prepare it again and let the person read it"
+  },
+  "request": {
+    "method": "rules.add",
+    "params": {
+      "action": "save_note",
+      "connection_id": "plugin-example__mail",
+      "container_b64url": "eyJyZWNvcmQiOnsiY29tcHV0ZXJzIjpbIjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBhIiwiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGIiXSwiZGVsaXZlcl91bnRpbF9tcyI6MTgwMDYwNDgwMDAwMCwiZmxlZXRfaWQiOiJmbGVldC1leGFtcGxlIiwiaWQiOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwNSIsImlzc3VlZF9hdF9tcyI6MTgwMDAwMDAwMDAwMCwiaXNzdWVyIjoicGxleHVzIiwia2luZCI6ImZsZWV0LWdyYW50L3YxIiwicGF5bG9hZF9kaWdlc3QiOiIwNTk1N2MxZDgzMTc0MDJkMTI0OWNhNGQ5MTkwOWExNWZhYTg4NWQ3MTRjMDExMjk3YWVmYzY4NzA0OWZmMjI5In0sInNpZ25lciI6eyJrZXkiOiJkZXZpY2UiLCJmaW5nZXJwcmludCI6ImM4ZjE5M2U2NzhlNzYyZjljNGIyOGZjOWUxMWE2ZTQzZDVjZDc5MmQyZTFlMzc2ZTU2YjgwYTc2ZjIyNzQ0YWMifSwic2lnbmF0dXJlIjoiTUVVQ0lDLWl5cU5jRVJZNTlzWG50M0c1TXV0YzEzRlBBUGtETTNmVzI2RE9TUERSQWlFQTJvTVk1cklUZDViSWw2UkJkQi1nclVYR0dVS1kzaEtDdW5IaWVGelEtdFUiLCJwYXlsb2FkIjoiZXlKamIyMXdkWFJsY25NaU9sc2lNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TUdFaUxDSXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3WWlKZExDSmtaV05wYzJsdmJpSTZJblZ6WlNJc0ltVjRjR2x5WlhOZllYUmZiWE1pT201MWJHd3NJbWR5WVc1MFgybGtJam9pTURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EVWlMQ0pwYzNOMVpYSWlPaUp3YkdWNGRYTWlMQ0pyYVc1a0lqb2laM0poYm5RdGNHRjViRzloWkM5Mk1TSXNJbkpsY0d4aFkyVnpJanBiWFN3aWNtOTNjeUk2VzNzaVlXTjBhVzl1Y3lJNlczc2laR1ZtYVc1cGRHbHZibDlrYVdkbGMzUWlPaUl6WldGak9UYzRNek0zT0RjMU1qUTJOVGN6WldRMU56QmlPRFpoTURVeE1HRXpORFUxWW1GbU5UUXlaRGcxTlRrek1UTmpOelprTURoalpHTTFZelkwSWl3aVpXWm1aV04wSWpvaVkyaGhibWRsSWl3aWFXUWlPaUowYjI5c0xuVnVZWE5yWldRNmMyRjJaVjl1YjNSbElpd2liR0ZpWld3aU9pSlZjMlVnYzJGMlpWOXViM1JsSW4xZExDSm9iMnhrWlhJaU9uc2lZV2RsYm5SZmFXUWlPaUpoWjJWdWRGOWpaV1JoY2lJc0ltdHBibVFpT2lKaFoyVnVkQ0o5TENKemRXSnFaV04wSWpwN0ltbGtJam9pUUdWNFlXMXdiR1V2Y0d4MVoybHVMVzFoYVd3aUxDSnJhVzVrSWpvaWNHRmphMkZuWlNKOWZWMTkifQ",
+      "effect": "allow",
+      "holder": {
+        "agent_id": "agent_cedar",
+        "kind": "agent"
+      }
+    }
+  }
+}

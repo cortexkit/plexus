@@ -20,7 +20,7 @@ fn fonsos() -> Value {
                       {"agentId": BIRCH, "displayName": "Birch"}]})
 }
 
-fn mail_plugin() -> ReviewedPlugin {
+pub(super) fn mail_plugin() -> ReviewedPlugin {
     let mut manifest = super::plugin().manifest.json;
     manifest["key"] = json!("example__mail");
     manifest["name"] = json!("Mail");

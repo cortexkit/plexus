@@ -28,6 +28,8 @@ pub(super) const REMOVE_MCP: &str = "connections.remove_mcp";
 
 #[path = "connections_app/added_mcp.rs"]
 mod added_mcp;
+#[path = "app_ops/all_computers.rs"]
+mod all_computers;
 #[path = "app_ops/email.rs"]
 mod email;
 #[path = "connections_app/tools.rs"]
@@ -36,6 +38,7 @@ mod tools;
 #[derive(Clone, Copy)]
 pub(super) enum Method {
     AddRule,
+    PrepareRule,
     ListPolicies,
     SetPolicy,
     ListAudit,
@@ -51,6 +54,7 @@ impl Method {
     pub(super) const fn name(self) -> &'static str {
         match self {
             Self::AddRule => "rules.add",
+            Self::PrepareRule => "rules.prepare",
             Self::ListPolicies => "policies.list",
             Self::SetPolicy => "policies.set",
             Self::ListAudit => "audit.list",
@@ -66,6 +70,7 @@ impl Method {
     pub(super) fn parse(name: &str) -> Option<Self> {
         [
             Self::AddRule,
+            Self::PrepareRule,
             Self::ListPolicies,
             Self::SetPolicy,
             Self::ListAudit,
@@ -87,6 +92,7 @@ impl Method {
             || match self {
                 Self::ListPolicies | Self::ListAudit => binding.phone_route,
                 Self::AddRule
+                | Self::PrepareRule
                 | Self::SetPolicy
                 | Self::ListTools
                 | Self::ApproveTools
@@ -235,10 +241,16 @@ impl Request {
         };
         debug_assert_eq!(envelope.method, method.name());
         match method {
-            Method::AddRule if envelope.params.get("email").is_some() => {
-                self.add_email_rule(state, envelope.params).await
+            Method::AddRule => {
+                let mut params = envelope.params;
+                let signed = all_computers::take_container(state, &mut params)?;
+                if params.get("email").is_some() {
+                    self.add_email_rule(state, params, signed).await
+                } else {
+                    self.add_rule(state, decode(params)?, signed).await
+                }
             }
-            Method::AddRule => self.add_rule(state, decode(envelope.params)?).await,
+            Method::PrepareRule => self.prepare_rule(state, envelope.params).await,
             Method::ListPolicies => self.list_policies(state, decode(envelope.params)?).await,
             Method::SetPolicy => self.set_policy(state, decode(envelope.params)?).await,
             Method::ListAudit => self.list_audit(state, decode(envelope.params)?).await,
@@ -385,9 +397,13 @@ impl Request {
         result
     }
 
-    async fn add_rule(&self, state: &ModuleState, params: AddRule) -> Result<Value, ErrorBody> {
-        let (connection, rule, phrase, manifest) = self
-            .store_work(state.store(), move |store| {
+    /// Everything that is looked at before the person verifies that it's them, or signs.
+    async fn check_rule(
+        &self,
+        state: &ModuleState,
+        params: AddRule,
+    ) -> Result<CheckedRule, ErrorBody> {
+        self.store_work(state.store(), move |store| {
                 let connection = operator_connection(store, &params.connection_id)?;
                 let manifest = reviewed_manifest(store, &connection)?;
                 if manifest.actions_baseline.iter().any(|action| action.name == params.action && action.email_send == Some(true)) {
@@ -450,9 +466,35 @@ impl Request {
                 } else {
                     None
                 };
-                Ok((params.connection_id, rule, phrase, manifest))
+                Ok(CheckedRule {
+                    connection: params.connection_id,
+                    rule,
+                    phrase,
+                    manifest,
+                })
             })
-            .await?;
+            .await
+    }
+
+    async fn add_rule(
+        &self,
+        state: &Arc<ModuleState>,
+        params: AddRule,
+        signed: Option<Vec<u8>>,
+    ) -> Result<Value, ErrorBody> {
+        let checked = self.check_rule(state, params).await?;
+        if let Some(container) = signed {
+            let allow = all_computers::tool_allow(&checked);
+            let (rows, is_new) = self.take_signed(state, container, allow).await?;
+            let outcome = if is_new { "added" } else { "unchanged" };
+            return Ok(json!({"outcome":outcome,"rule_id":rows[0],"shared":true}));
+        }
+        let CheckedRule {
+            connection,
+            rule,
+            phrase,
+            manifest,
+        } = checked;
         if let Some(phrase) = phrase {
             let fleet = catalog_consumer::EntorhinalFleet(
                 state.runtime.catalog_consumer_connection_file.as_deref(),
@@ -843,6 +885,15 @@ struct Target {
 enum Effect {
     Allow,
     Deny,
+}
+
+/// A rule that could be saved now.
+struct CheckedRule {
+    connection: String,
+    rule: NewTargetRule,
+    /// What the person verifies that it's them for. A "Don't allow" has none.
+    phrase: Option<String>,
+    manifest: Arc<AppManifest>,
 }
 
 impl AddRule {
