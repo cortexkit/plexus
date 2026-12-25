@@ -25,6 +25,7 @@ use super::catalog_plugins::{
 use super::fleet_allows;
 use super::fleet_denies::{restored_on_conn, Decided};
 use super::*;
+use crate::email::SignIn;
 use crate::fleet_guard::{is_access, AnyRow, PluginRules};
 use crate::permissions::DurableRevokeOutcome;
 
@@ -39,6 +40,12 @@ pub use from_page::{PageAllow, PageAllowRefused, PageAllowTaken, PageChoice};
 mod signed;
 pub(crate) use signed::SignedChoice;
 pub use signed::{GrantRefused, InstallAnswer, SignedAnswer};
+#[path = "fleet_guard/keeping.rs"]
+mod keeping;
+pub(super) use keeping::{missing_on_conn, wait_for_records_on_conn};
+pub use keeping::{KeepAnswer, KeepCard, KeepDraft, KeepItem, KeepList};
+#[path = "fleet_guard/moving.rs"]
+mod moving;
 #[path = "fleet_guard/sharing.rs"]
 mod sharing;
 pub use sharing::PlaceForDenies;
@@ -138,6 +145,9 @@ pub struct FleetMoment<'a> {
     /// Whether a tap of the person is enough on this computer. It's asked anew for each step
     /// and before the step's transaction, so that no permission counts by an older answer.
     pub tap: Tap,
+    /// The accounts that the vault knows now. They're needed only when this computer moves from
+    /// one group directly to another; see `keep_after_move_on_conn`.
+    pub sign_ins: &'a [SignIn],
     pub now_ms: i64,
 }
 
@@ -148,6 +158,7 @@ impl FleetMoment<'_> {
         Self {
             book: None,
             tap: Tap::Unknown,
+            sign_ins: &[],
             now_ms,
         }
     }
@@ -191,6 +202,9 @@ pub struct FleetStep {
     pub next_change_ms: Option<i64>,
     /// What the records allow is paused until this computer has caught up with its group.
     pub paused: bool,
+    /// Something waits until all records of the group have been delivered again: the pause, or a
+    /// permission on the list of "Keep these permissions?" that a store from a backup lacks.
+    pub needs_records: bool,
     /// Connected Devices has to deliver all records again: this store may be older than what
     /// it believes to have delivered, or the group is another one.
     pub all_records_wanted: bool,
@@ -476,22 +490,29 @@ impl Document {
     /// What an applied step leaves to do. The caller knows whether the group changed.
     fn stepped(
         &self,
+        conn: &Connection,
         guard: &Guard<PluginRules>,
         (answers, followed): (Vec<Answer>, Followed),
         moment: FleetMoment<'_>,
-    ) -> FleetStep {
+    ) -> rusqlite::Result<FleetStep> {
         let env = self.env(moment);
-        FleetStep {
+        let paused = guard.paused(&self.state, &env);
+        let list_waits = match &self.fleet_id {
+            Some(fleet_id) => keeping::waits_for_records_on_conn(conn, fleet_id)?,
+            None => false,
+        };
+        Ok(FleetStep {
             next_change_ms: guard
                 .next_expiry(&self.state, &env)
                 .and_then(|at| i64::try_from(at).ok()),
-            paused: guard.paused(&self.state, &env),
+            paused,
+            needs_records: paused || list_waits,
             in_fleet: self.fleet_id.is_some(),
             waits_for_setting: !self.waiting_for_setting(guard, moment).is_empty(),
             answers,
             pair_changes: followed.pair_changes,
             ..FleetStep::default()
-        }
+        })
     }
 
     /// Whether another grant took this one's place. It's asked for what each record would be
@@ -719,6 +740,23 @@ impl PlexusStore {
             if let Some(book) = moment.book.filter(|_| works_out) {
                 document.fleet_id = book.fleet_id().map(str::to_owned);
             }
+            let fleet_changed = known.0 != document.fleet_id;
+            let delivered = match &call {
+                FleetCall::Deliver { container } => keeping::grant_in(container),
+                _ => None,
+            };
+            // The same comparison with which the guard pauses.
+            let restored = matches!(call, FleetCall::Opened { .. })
+                && (mark.is_none() || document.state.mark() != mark);
+            if restored {
+                let missing = missing_on_conn(conn, moment.now_ms)?;
+                wait_for_records_on_conn(conn, &missing)?;
+            }
+            // What the list of another group says is compared only after the permissions of the
+            // old group have ended or stayed here.
+            if works_out && !fleet_changed {
+                self.settle_keep_on_conn(conn, &mut document, delivered.as_deref(), moment)?;
+            }
             let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
             let env = document.env(moment);
             let step = match &call {
@@ -746,12 +784,11 @@ impl PlexusStore {
                 FleetCall::Answered { answer } => guard.answered(&document.state, answer),
                 FleetCall::Signed { record_id } => guard.signed(&document.state, record_id),
             };
-            let fleet_changed = known.0 != document.fleet_id;
             let identity_changed = fleet_changed || known.1 != document.machine_id;
             document.group_changed = fleet_changed;
-            // The same comparison with which the guard paused.
-            let restored = matches!(call, FleetCall::Opened { .. })
-                && (mark.is_none() || document.state.mark() != mark);
+            if fleet_changed && known.0.is_some() && document.fleet_id.is_some() {
+                self.keep_after_move_on_conn(conn, guard.rules(), moment)?;
+            }
             let applied = self.apply_step_on_conn(
                 conn,
                 &mut document,
@@ -765,7 +802,21 @@ impl PlexusStore {
             {
                 self.share_denies_on_conn(conn, &mut document, &mut place)?;
             }
-            let step = document.stepped(&guard, applied, moment);
+            if let (
+                Some(fleet_id),
+                FleetCall::CaughtUp {
+                    fleet_id: named, ..
+                },
+            ) = (&document.fleet_id, &call)
+            {
+                if !fleet_changed && *named == Some(fleet_id) {
+                    keeping::has_all_records_on_conn(conn, fleet_id)?;
+                }
+            }
+            if works_out {
+                self.settle_keep_on_conn(conn, &mut document, delivered.as_deref(), moment)?;
+            }
+            let step = document.stepped(conn, &guard, applied, moment)?;
             Ok(Ok(FleetStep {
                 all_records_wanted: restored || (fleet_changed && step.paused),
                 fleet_changed,

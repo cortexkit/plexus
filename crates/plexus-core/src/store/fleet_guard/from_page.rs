@@ -297,7 +297,7 @@ impl PlexusStore {
             let applied =
                 self.apply_step_on_conn(conn, &mut document, guard.rules(), step, false, moment)?;
             Ok(Ok(PageAllowTaken {
-                step: document.stepped(&guard, applied, moment),
+                step: document.stepped(conn, &guard, applied, moment)?,
                 row_ids,
                 is_new,
             }))

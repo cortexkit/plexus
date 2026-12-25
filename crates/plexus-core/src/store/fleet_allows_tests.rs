@@ -19,6 +19,9 @@ use crate::permissions::{
 };
 use crate::test_scratch::Scratch;
 
+#[path = "fleet_guard/keeping_absence_tests.rs"]
+mod keeping_absence;
+
 const DESK: &str = "@cortexkit/plugin-desk";
 const CONNECTION: &str = "plugin-ck__desk";
 const CEDAR: &str = "agent_cedar";
@@ -118,6 +121,7 @@ impl Rig {
             book: book.as_ref(),
             tap: self.tap.get(),
             now_ms: now_ms(),
+            sign_ins: &[],
         };
         self.store.fleet_step(call, moment).unwrap().unwrap()
     }

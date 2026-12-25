@@ -54,7 +54,7 @@ use crate::storage::{AuditActor, AuditRecord, PlexusStore, CATALOG_PRINCIPAL};
 use crate::text::bounded_label;
 
 mod shared;
-pub(crate) use shared::{account_name, subject_names_on_conn};
+pub(crate) use shared::{account_name, plugin_titles_on_conn, subject_names_on_conn};
 pub use shared::{
     list_shared_denies, list_shared_email, signed_row, SharedDenyRow, SharedEmailRow, SignedRow,
     LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
@@ -673,7 +673,7 @@ fn add_access_held_back_on_conn(
     let paused = paused.into_iter().map(|row| (row, HeldBack::CatchingUp));
     let waiting = waiting.into_iter().map(|row| (row, HeldBack::NeedsCheck));
     let connections = crate::storage::fleet_allows::connections_on_conn(conn)?;
-    let titles = shared::plugin_titles_on_conn(conn)?;
+    let titles = plugin_titles_on_conn(conn)?;
     let of_modules = rows
         .iter()
         .position(|row| row.agent_sort_key().is_none())

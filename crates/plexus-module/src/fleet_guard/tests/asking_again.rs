@@ -105,6 +105,34 @@ impl Paused {
         assert_eq!(reply, done());
     }
 
+    /// Not paused, but after a restore a permission that the person was asked to keep is missing.
+    async fn with_unclear_list(label: &str) -> Self {
+        let paused = Self::new(label, true);
+        let request = paused.asks_by_name(&Fake::default()).await;
+        assert!(paused.counts_after(Some(&request)));
+        rusqlite::Connection::open(&*paused.scratch)
+            .unwrap()
+            .execute(
+                "INSERT INTO fleet_keep (fleet_id, package, agent_id, action, unclear)
+                 VALUES (?1, '@example/plugin-lost', ?2, 'access', 1)",
+                [FLEET, A],
+            )
+            .unwrap();
+        let unclear = paused.restart();
+        assert!(has_access(&unclear.state));
+        unclear
+    }
+
+    /// What became of the missing permission, and whether it's still unclear.
+    fn missing(&self) -> (String, bool) {
+        rusqlite::Connection::open(&*self.scratch)
+            .unwrap()
+            .query_row("SELECT state, unclear FROM fleet_keep", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap()
+    }
+
     /// Whether the permission counts after this "caught up".
     fn counts_after(&self, request: Option<&str>) -> bool {
         assert_eq!(caught_up(&self.state, request), done());
@@ -377,6 +405,46 @@ async fn a_pause_that_starts_meanwhile_is_not_ended() {
     assert_eq!(call(&paused.state, RECORDS_CAUGHT_UP, params), done());
     assert!(paused.state.runtime.fleet_guard.all_records_wanted());
     assert_ne!(paused.asks_by_name(&fake).await, request);
+}
+
+/// Catches a step that takes the question back because nothing is paused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unclear_list_is_asked_about_without_a_pause() {
+    let unclear = Paused::with_unclear_list("asking-list").await;
+    let fake = Fake::default();
+    follow(&unclear.state, &key_book());
+    let request = unclear.asks_by_name(&fake).await;
+    call_step(&unclear.state);
+    assert_eq!(unclear.asks(&fake, &fake).await, [Value::Null; 0]);
+    set_time(&unclear.state, NOW + SILENCE);
+    call_step(&unclear.state);
+    assert_eq!(unclear.asks_by_name(&fake).await, request);
+}
+
+/// Catches an old "caught up" that ends a permission which the missing records would bring back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_right_answer_settles_an_unclear_list() {
+    let unclear = Paused::with_unclear_list("asking-settled").await;
+    let fake = Fake::default();
+    follow(&unclear.state, &key_book());
+    let open = || ("open".to_owned(), true);
+    assert!(unclear.counts_after(None));
+    assert_eq!(unclear.missing(), open());
+    let request = unclear.asks_by_name(&fake).await;
+    for other in [None, Some("another")] {
+        assert!(unclear.counts_after(other));
+        assert_eq!(unclear.missing(), open(), "{other:?}");
+    }
+    assert!(unclear.counts_after(Some(&request)));
+    assert_eq!(unclear.missing(), ("ended".to_owned(), false));
+
+    // Nothing is unclear now, so nothing is asked, also after another start.
+    call_step(&unclear.state);
+    assert_eq!(unclear.asks(&fake, &fake).await, [Value::Null; 0]);
+    let clear = unclear.restart();
+    follow(&clear.state, &key_book());
+    assert!(clear.counts_after(None));
+    assert_eq!(clear.asks(&fake, &fake).await, [Value::Null; 0]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::cingulate_grant::{
-    Action, Effect, GrantPayload, Holder, RecordFacts, Row, SubjectKind,
+    Action, Effect, GrantPayload, Holder, RecordFacts, Row, RowInput, Subject, SubjectKind,
 };
 use cortexkit_fleet_guard::cortexkit_fleet_records::{Computers, Record};
 use cortexkit_fleet_guard::{Grant, Review, Rules};
@@ -22,7 +22,9 @@ use crate::manifest::{ActionBaseline, AppManifest, AuthMode, Risk, TargetDeclara
 
 mod drawing;
 pub(crate) mod unasked;
-pub(crate) use drawing::draw_always_allow;
+pub(crate) use drawing::{
+    draft_to_keep, draw_always_allow, draw_to_keep, DELIVER_WITHIN_MS, MAX_CARD_RECORDS,
+};
 pub use drawing::{
     offer_sections, prepare_always_allow, prepare_switch, AllowToSign, PageNames, PlaceForRecords,
     PluginDescription, Preparation, PreparedRecord,
@@ -273,6 +275,8 @@ pub(crate) struct InstalledPlugin {
     /// The digests that count here: the plugin's own, and those from before updates that
     /// asked for the same or less.
     accepted: BTreeSet<String>,
+    /// The one of the version that is installed. `None` when it has none.
+    own: Option<String>,
     /// The tools that change things without asking, sorted.
     unasked: Vec<String>,
     /// The tools that its server lists now.
@@ -287,11 +291,46 @@ impl InstalledPlugin {
     pub(crate) fn new(manifest: &AppManifest, accepted: BTreeSet<String>) -> Self {
         Self {
             accepted,
+            own: None,
             unasked: unasked_tools(manifest),
             tools: BTreeMap::new(),
             never_unasked: unasked::never_unasked(manifest),
             email: unasked::email_digest(manifest),
         }
+    }
+
+    pub(crate) fn with_own_digest(mut self, own: Option<String>) -> Self {
+        self.own = own;
+        self
+    }
+
+    /// What a person signs now so that this Fonso may use the plugin.
+    pub(crate) fn access_row(&self, package: &str, agent_id: &str) -> Option<RowInput> {
+        let digest = self.own.as_ref()?;
+        let actions = plugin_actions(&self.unasked);
+        Some(RowInput {
+            holder: Holder::Agent {
+                agent_id: agent_id.to_owned(),
+                workers: None,
+            },
+            subject: Subject {
+                kind: SubjectKind::Package,
+                id: package.to_owned(),
+                destination: None,
+            },
+            resource: None,
+            actions: actions
+                .into_iter()
+                .map(|action| Action {
+                    id: action.id.to_owned(),
+                    definition_digest: digest.clone(),
+                    label: action.words,
+                    effect: action.effect,
+                })
+                .collect(),
+            groups: Vec::new(),
+            methods: None,
+        })
     }
 
     pub(crate) fn with_tools(mut self, tools: BTreeMap<String, ListedTool>) -> Self {

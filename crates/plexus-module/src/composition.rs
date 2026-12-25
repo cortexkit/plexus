@@ -270,6 +270,7 @@ pub struct ModuleRuntime {
     pub(crate) probe_activated: Arc<tokio::sync::Notify>,
     /// The person answered a card that asks for more access at a service.
     pub(crate) access_card_settled: Arc<tokio::sync::Notify>,
+    pub(crate) keep_card_settled: tokio::sync::Notify,
     /// Look again at the vault's Apps: a move ended here, or agents changed.
     pub(crate) app_import_wake: Arc<tokio::sync::Notify>,
     pub(crate) route_facts: Arc<crate::bus::RouteFactBus>,
@@ -432,6 +433,7 @@ impl ModuleRuntime {
             manifest_binding_wake: Default::default(),
             probe_activated: Default::default(),
             access_card_settled: Default::default(),
+            keep_card_settled: Default::default(),
             app_import_wake: Default::default(),
             github_handle_credentials,
             github_control_reader: None,
@@ -523,6 +525,7 @@ impl ModuleRuntime {
             manifest_binding_wake: Default::default(),
             probe_activated: Default::default(),
             access_card_settled: Default::default(),
+            keep_card_settled: Default::default(),
             app_import_wake: Default::default(),
             route_facts: Default::default(),
             github_handle_credentials: None,
@@ -620,6 +623,7 @@ impl ModuleRuntime {
             manifest_binding_wake: Default::default(),
             probe_activated: Default::default(),
             access_card_settled: Default::default(),
+            keep_card_settled: Default::default(),
             app_import_wake: Default::default(),
             route_facts: Default::default(),
             web_search: Arc::new(

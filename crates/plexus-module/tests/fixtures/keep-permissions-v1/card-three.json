@@ -1,0 +1,36 @@
+{
+  "lines": [
+    "Birch may always send email with Mail (me@example.com) to anna@example.com.",
+    "Cedar may always use save_note with Mail.",
+    "Cedar may read, and change things after asking you, with Post."
+  ],
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "keep-permissions:3e070c7e84dba564b8370fb8b7c50a55",
+      "expires_in_ms": 86400000,
+      "grant": {
+        "records": [
+          {
+            "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6ImtlZXBfZXhpc3RpbmciLCJleHBpcmVzX2F0X21zIjpudWxsLCJncmFudF9pZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaXNzdWVyIjoicGxleHVzIiwia2luZCI6ImdyYW50LXBheWxvYWQvdjEiLCJyZXBsYWNlcyI6W10sInJvd3MiOlt7ImFjdGlvbnMiOlt7ImRlZmluaXRpb25fZGlnZXN0IjoiZmM4MDQ1MjU5NDlmZDMwNDRkZTY4MGM4NDM2YjU0ZTQ4NjYwYTdiNTg5Yzk5NGFmMDNiNzJhMzY2YWM2ZjNmYiIsImVmZmVjdCI6InNlbmQiLCJpZCI6ImVtYWlsLnNlbmRfdW5hc2tlZCIsImxhYmVsIjoiQWx3YXlzIHNlbmQgZW1haWwifV0sImhvbGRlciI6eyJhZ2VudF9pZCI6ImFnZW50X2JpcmNoIiwia2luZCI6ImFnZW50In0sInJlc291cmNlIjp7ImtleSI6ImV4YWN0OmFubmFAZXhhbXBsZS5jb20iLCJraW5kIjoiZW1haWwiLCJsYWJlbCI6ImFubmFAZXhhbXBsZS5jb20ifSwic3ViamVjdCI6eyJpZCI6IkBleGFtcGxlL3BsdWdpbi1tYWlsOm1lQGV4YW1wbGUuY29tIiwia2luZCI6ImNvbm5lY3Rpb24ifX1dfQ",
+            "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODYwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDYwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6IjQzZGJjZDhmMTI4MTg1YjAzMWI1YjhmNTJkMTdhMzg1Y2MxM2NhMDM4ZWJjOTUzYjgwZGE5ZjNiNDBmNTc5OTQifQ"
+          },
+          {
+            "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6ImtlZXBfZXhpc3RpbmciLCJleHBpcmVzX2F0X21zIjpudWxsLCJncmFudF9pZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIiwiaXNzdWVyIjoicGxleHVzIiwia2luZCI6ImdyYW50LXBheWxvYWQvdjEiLCJyZXBsYWNlcyI6W10sInJvd3MiOlt7ImFjdGlvbnMiOlt7ImRlZmluaXRpb25fZGlnZXN0IjoiM2VhYzk3ODMzNzg3NTI0NjU3M2VkNTcwYjg2YTA1MTBhMzQ1NWJhZjU0MmQ4NTU5MzEzYzc2ZDA4Y2RjNWM2NCIsImVmZmVjdCI6ImNoYW5nZSIsImlkIjoidG9vbC51bmFza2VkOnNhdmVfbm90ZSIsImxhYmVsIjoiQWx3YXlzIHVzZSBzYXZlX25vdGUifV0sImhvbGRlciI6eyJhZ2VudF9pZCI6ImFnZW50X2NlZGFyIiwia2luZCI6ImFnZW50In0sInN1YmplY3QiOnsiaWQiOiJAZXhhbXBsZS9wbHVnaW4tbWFpbCIsImtpbmQiOiJwYWNrYWdlIn19XX0",
+            "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODYwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDYwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6ImFhMmQzMTY5NWZhOGY4YWFjYWM4ZGRlZGQ1MjE4NTFkMDFiOTRiOWUyM2EwZDAyNjM4MzYxYmFmYmQzZjgwZTcifQ"
+          },
+          {
+            "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6ImtlZXBfZXhpc3RpbmciLCJleHBpcmVzX2F0X21zIjpudWxsLCJncmFudF9pZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAzIiwiaXNzdWVyIjoicGxleHVzIiwia2luZCI6ImdyYW50LXBheWxvYWQvdjEiLCJyZXBsYWNlcyI6W10sInJvd3MiOlt7ImFjdGlvbnMiOlt7ImRlZmluaXRpb25fZGlnZXN0IjoiZDY3NjI3NTk5YmNkODQ5M2IxMTc3YjU5NTBiYTAwOTdlMTRiZTQ0ZjUwZTcyZmVlZjNjOGYxZDUwMjBhODA5OSIsImVmZmVjdCI6ImNoYW5nZSIsImlkIjoicGx1Z2luLmNoYW5nZSIsImxhYmVsIjoiQ2hhbmdlIHRoaW5ncyBhZnRlciBhc2tpbmcgeW91In0seyJkZWZpbml0aW9uX2RpZ2VzdCI6ImQ2NzYyNzU5OWJjZDg0OTNiMTE3N2I1OTUwYmEwMDk3ZTE0YmU0NGY1MGU3MmZlZWYzYzhmMWQ1MDIwYTgwOTkiLCJlZmZlY3QiOiJyZWFkIiwiaWQiOiJwbHVnaW4ucmVhZCIsImxhYmVsIjoiUmVhZCJ9XSwiaG9sZGVyIjp7ImFnZW50X2lkIjoiYWdlbnRfY2VkYXIiLCJraW5kIjoiYWdlbnQifSwic3ViamVjdCI6eyJpZCI6IkBleGFtcGxlL3BsdWdpbi1wb3N0Iiwia2luZCI6InBhY2thZ2UifX1dfQ",
+            "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODYwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAzIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDYwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6ImI2MWNmMzllNTI5NWQ5ZjI4ZmE5MzAxYjE3ZDZhMmU0M2I2MjRjN2UyYWU1OThhOTQ3NmRhMzhiNWEyNTZiZDcifQ"
+          }
+        ],
+        "subject_names": {
+          "@example/plugin-mail": "Mail",
+          "@example/plugin-mail:me@example.com": "Mail (me@example.com)",
+          "@example/plugin-post": "Post"
+        }
+      },
+      "kind": "grant"
+    }
+  }
+}

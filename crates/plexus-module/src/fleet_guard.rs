@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::{Answer, CarrierBook, Class, OwnKind, PageLimit, Refusal, Tap};
 use cortexkit_store::StoreError;
+use plexus_core::email::SignIn;
 use plexus_core::storage::fleet_guard::{FleetCall, FleetMoment, FleetStep};
 use plexus_core::storage::now_ms;
 use plexus_core::PlexusStore;
@@ -41,6 +42,9 @@ pub(crate) const KINDS: [&str; 4] = [
 pub(crate) const REVOKE_CAPABILITY: &str = "grant-revoke-fleet/v1";
 /// Tells the other computers that this one obeys a shared "Don't allow".
 pub(crate) const DENY_CAPABILITY: &str = "fleet-deny/v1";
+/// Tells Approvals that a permission may be signed together with others in one list. Without it
+/// no app offers to approve a card with several permissions of this module.
+pub(crate) const SIGNATURE_LIST_CAPABILITY: &str = "signature-list/v1";
 /// Has Connected Devices send the keys that sign after a tap. Without it no such key is known
 /// here, and what one signed waits for good.
 pub(crate) const TAP_CAPABILITY: &str = "fleet-guard-tap/v1";
@@ -121,9 +125,9 @@ struct Question {
 #[derive(Default)]
 struct Questions {
     open: Option<Question>,
-    /// Counts what makes an answer worthless or needless: the end of the pause, another group,
-    /// the end of the key book's watch. A question can be on its way to Connected Devices
-    /// while that happens, and it must not count as open afterwards.
+    /// Counts what makes an answer worthless or needless: the end of everything that waited for
+    /// the records, another group, the end of the key book's watch. A question can be on its way
+    /// to Connected Devices while that happens, and it must not count as open afterwards.
     ended: u64,
 }
 
@@ -197,6 +201,8 @@ pub(crate) struct Shared {
     timer: Notify,
     /// Connected Devices called, so it runs and is worth another try at once.
     carrier_seen: Notify,
+    /// The group, its computers, or whether this one has caught up may be another now.
+    place: Notify,
 }
 
 impl Shared {
@@ -216,6 +222,11 @@ impl Shared {
     #[cfg(test)]
     pub(crate) fn now_ms(&self) -> i64 {
         self.fixed_time.lock().unwrap().unwrap_or_else(now_ms)
+    }
+
+    /// Returns when a card about permissions to keep may be possible now, or not any more.
+    pub(crate) async fn place_changed(&self) {
+        self.place.notified().await;
     }
 
     /// The keys that a signature is checked with now, and the group.
@@ -275,18 +286,18 @@ impl Shared {
     }
 
     /// See whether the records have to be asked for after this step.
-    fn follow_pause(&self, step: &FleetStep, now: i64) {
+    fn follow_need(&self, step: &FleetStep, now: i64) {
         let mut questions = self.questions.lock().unwrap();
-        if !step.paused || step.fleet_changed {
+        if !step.needs_records || step.fleet_changed {
             questions.end();
         } else if questions.due_ms(now).is_some_and(|due| due <= now) {
             questions.open = None;
         }
-        let unasked = step.paused && step.in_fleet && questions.open.is_none();
+        let unasked = step.needs_records && step.in_fleet && questions.open.is_none();
         if step.all_records_wanted || unasked {
             self.all_records_wanted.store(true, Ordering::Release);
-        } else if step.in_fleet && !step.paused {
-            // A late answer can end the pause while the question waits to be asked again.
+        } else if step.in_fleet && !step.needs_records {
+            // A late answer can come while the question waits to be asked again.
             self.all_records_wanted.store(false, Ordering::Release);
         }
     }
@@ -340,7 +351,7 @@ impl Shared {
             );
         }
         drop(answers);
-        self.follow_pause(step, now);
+        self.follow_need(step, now);
         self.in_fleet.store(step.in_fleet, Ordering::Release);
         self.waits_for_setting
             .store(step.waits_for_setting, Ordering::Release);
@@ -379,13 +390,17 @@ fn step_with(
     call: FleetCall<'_>,
     tap: Option<Tap>,
 ) -> Result<Result<FleetStep, Refusal>, StoreError> {
-    let place = match call {
-        FleetCall::KeyBook { .. } => writing::place_for_denies(state),
-        _ => None,
-    };
-    run_step(state, tap, |store, moment| {
+    let names_place = matches!(call, FleetCall::KeyBook { .. });
+    let place = names_place
+        .then(|| writing::place_for_denies(state))
+        .flatten();
+    let stepped = run_step(state, tap, |store, moment| {
         store.fleet_step_with_denies(call, moment, place)
-    })
+    });
+    if names_place {
+        state.runtime.fleet_guard.place.notify_one();
+    }
+    stepped
 }
 
 /// `tap` is what the person's setting says now, or `None` for a step that didn't ask.
@@ -397,12 +412,14 @@ fn run_step<E>(
     let shared = &state.runtime.fleet_guard;
     let _one_at_a_time = shared.steps.lock().unwrap();
     let book = shared.book();
+    let sign_ins = sign_ins_for_move(state, book.as_deref())?;
     let result = plugin_access::run_write(state, |store| {
         work(
             store,
             FleetMoment {
                 book: book.as_deref(),
                 tap: tap.unwrap_or_default(),
+                sign_ins: &sign_ins,
                 now_ms: shared.now_ms(),
             },
         )
@@ -415,6 +432,28 @@ fn run_step<E>(
         shared.follow(step);
     }
     Ok(result)
+}
+
+/// The accounts in the vault, if this step moves the computer from one group directly to another
+/// and a shared permission for email has to stay on it. Without an answer that permission ends
+/// with the old group, and the Fonso asks again.
+fn sign_ins_for_move(
+    state: &ModuleState,
+    book: Option<&CarrierBook>,
+) -> Result<Vec<SignIn>, StoreError> {
+    let next = book.and_then(CarrierBook::fleet_id);
+    if !state.store().fleet_move_needs_sign_ins(next)? {
+        return Ok(Vec::new());
+    }
+    let sign_ins = blocking_section(|| state.runtime.credential_source().email_sign_ins());
+    Ok(sign_ins.unwrap_or_else(|error| {
+        tracing::warn!(
+            target: "governance",
+            %error,
+            "the vault didn't name its accounts while this computer changed its group; shared permissions for email end with the old one"
+        );
+        Vec::new()
+    }))
 }
 
 /// Look at the records again if the person's setting is another one than at the last step.
@@ -612,8 +651,9 @@ fn caught_up(state: &ModuleState, params: &Value) -> Result<Value, StoreError> {
         }
         let step = store.fleet_step_with_denies(call, moment, place)?;
         Ok(step.map_err(Unheeded::Refused))
-    })?;
-    Ok(match step {
+    });
+    state.runtime.fleet_guard.place.notify_one();
+    Ok(match step? {
         Ok(_) => json!({"result": {}}),
         Err(Unheeded::Refused(refusal)) => refused(&refusal),
         Err(Unheeded::Unasked) if !names_resync(state) => tool_error(

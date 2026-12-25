@@ -1,5 +1,6 @@
 //! Account-bound standing email rules, separate from generic target rules.
 
+use super::catalog_plugins::OWNER;
 use super::fleet_allows::CallAllows;
 use super::fleet_denies::CallDenies;
 use super::fleet_guard::PlaceForDenies;
@@ -9,6 +10,7 @@ use super::target_rules::{
 };
 use super::*;
 use crate::email::{Account, Recipients, SignIn};
+use crate::fleet_guard::unasked::account_key;
 use crate::governance::{CatalogDenial, ConnectionDenial, Denial, PolicyDenial};
 use crate::manifest::{AppManifest, TargetKind};
 use crate::{rule_journal, targets::Target};
@@ -174,7 +176,9 @@ impl PlexusStore {
                     return Ok(Err(error));
                 }
             }
-            let rules = add_reviewed_rules(conn, owner, scopes, agent, recipients, effect, actor)?;
+            let rules = add_reviewed_rules(
+                conn, owner, scopes, agent, recipients, effect, actor, "applied",
+            )?;
             for rule in &rules {
                 restrictions::record_email_block(conn, journal.as_deref(), &rule.rule_id, true)?;
             }
@@ -364,6 +368,44 @@ pub(super) fn bring_back_block_on_conn(
     Ok(true)
 }
 
+/// Keep on this computer what a shared permission let a Fonso send until its group ended.
+///
+/// A record names the account by its address only, so `sign_ins` has to say which sign-in that
+/// is. `false` when none of them is, or when the plugin can't send email now.
+pub(super) fn keep_shared_on_conn(
+    conn: &Connection,
+    (connection_id, account): (&str, &str),
+    agent: &str,
+    recipients: &Recipients,
+    sign_ins: &[SignIn],
+) -> rusqlite::Result<bool> {
+    let Some((connection, _)) = load_connections(conn, OWNER, Some(connection_id))?.pop() else {
+        return Ok(false);
+    };
+    let Some(sender) = connection
+        .sign_in(sign_ins)
+        .account()
+        .filter(|sender| account_key(&sender.address) == account)
+    else {
+        return Ok(false);
+    };
+    let review = ReviewedAccount::new(connection_id, &sender);
+    let Ok(scopes) = reviewed_actions(conn, OWNER, &[review], sign_ins)? else {
+        return Ok(false);
+    };
+    add_reviewed_rules(
+        conn,
+        OWNER,
+        scopes,
+        agent,
+        recipients,
+        RuleEffect::Allow,
+        target_rules::PLEXUS_ACTOR,
+        target_rules::GROUP_LEFT_REASON,
+    )?;
+    Ok(true)
+}
+
 pub(super) fn live_rules_on_conn(
     conn: &Connection,
     owner: &str,
@@ -424,6 +466,7 @@ pub(super) fn save_offered_rule_on(
         &Recipients::Exact(address.into()),
         RuleEffect::Allow,
         target_rules::owner_rule_actor(&offered.owner),
+        "applied",
     )?;
     Ok(Ok(()))
 }
@@ -663,6 +706,7 @@ fn refuse_without_effect(
     Ok(Ok(()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn add_reviewed_rules(
     tx: &Connection,
     owner: &str,
@@ -671,6 +715,7 @@ fn add_reviewed_rules(
     recipients: &Recipients,
     effect: RuleEffect,
     actor: AuditActor<'_>,
+    applied_reason: &'static str,
 ) -> rusqlite::Result<Vec<EmailRule>> {
     let now = now_ms();
     scopes
@@ -690,6 +735,7 @@ fn add_reviewed_rules(
                     effect,
                     created_at_ms: now,
                 },
+                applied_reason,
             )
         })
         .collect()
@@ -700,6 +746,7 @@ fn add_rule(
     owner: &str,
     actor: AuditActor<'_>,
     rule: EmailRule,
+    applied_reason: &'static str,
 ) -> rusqlite::Result<EmailRule> {
     let (kind, value) = match &rule.recipients {
         Recipients::Exact(s) => ("exact", Some(s)),
@@ -748,7 +795,7 @@ fn add_rule(
             rule_id: &rule.rule_id,
             operation: "rule_add",
             applied,
-            applied_reason: "applied",
+            applied_reason,
             now: now_ms(),
         },
     )?;

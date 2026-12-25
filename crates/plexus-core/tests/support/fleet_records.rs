@@ -11,8 +11,8 @@ use cortexkit_fleet_guard::cingulate_grant::{
     ResourceKind, RowInput, Subject, SubjectKind,
 };
 use cortexkit_fleet_guard::cortexkit_fleet_records::{
-    encode_container, fingerprint, signing_input, Cancel, Computers, Deny, DenyLift,
-    Grant as GrantRecord, LiftedDeny, Record, Revoke, Signer,
+    encode_container, encode_list_container, fingerprint, list_signing_input, signing_input,
+    Cancel, Computers, Deny, DenyLift, Grant as GrantRecord, LiftedDeny, Record, Revoke, Signer,
 };
 use cortexkit_fleet_guard::CarrierBook;
 use ed25519_dalek::Signer as _;
@@ -299,6 +299,35 @@ fn by_device(record: &Record, key: &SigningKey, payload: Option<&[u8]>) -> Vec<u
 /// Signs a permission that Plexus drew up, as the person's device does.
 pub fn sign_drawn(record: &[u8], payload: &[u8], key: &SigningKey) -> Vec<u8> {
     by_device(&Record::decode(record).unwrap(), key, Some(payload))
+}
+
+/// Signs all of these with one signature, as the person's device does for a card with several
+/// permissions. Each is a record with its payload.
+pub fn sign_list(drawn: &[(Vec<u8>, Vec<u8>)], key: &SigningKey) -> Vec<Vec<u8>> {
+    let signer = Signer::Device {
+        fingerprint: fingerprint(&public_key(key)),
+    };
+    let mut digests: Vec<_> = drawn
+        .iter()
+        .map(|(record, _)| fingerprint(record))
+        .collect();
+    digests.sort();
+    let signature: Signature = key.sign(&list_signing_input(&digests, &signer).unwrap());
+    let signature = signature.to_der();
+    drawn
+        .iter()
+        .map(|(record, payload)| {
+            let record = Record::decode(record).unwrap();
+            encode_list_container(
+                &record,
+                &signer,
+                &digests,
+                signature.as_bytes(),
+                Some(payload),
+            )
+            .unwrap()
+        })
+        .collect()
 }
 
 /// A removal of whole grants on all computers, made by the person's phone.

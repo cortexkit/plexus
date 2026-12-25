@@ -117,6 +117,7 @@ impl Rig {
             book: self.book.as_ref(),
             tap: self.tap,
             now_ms: now_ms(),
+            sign_ins: &[],
         };
         self.store().fleet_step(call, moment).unwrap()
     }

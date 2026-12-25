@@ -2124,6 +2124,61 @@ CREATE TABLE fleet_allows (
 );
 ",
     },
+    // "Keep these permissions?": what counted on this computer only when it got other computers.
+    //
+    // `fleet_keep_groups` has a row for each group whose list was written, also an empty one: the
+    // list is made once and nothing is added later. `asked_since_ms` is when the first card about
+    // what is still open was filed, and `not_before_ms` when the next one may be. An answer clears
+    // both.
+    //
+    // `fleet_keep` is the list. `action` is `access` for the use of a plugin, else it is as in
+    // `fleet_allows`, and so are `account` and `resource_key`. `ended` is a permission that this
+    // computer doesn't have any more, or that no card can ask about. `unclear` marks one that a
+    // store from a backup lacks: it stays open until all records have been delivered again.
+    //
+    // `fleet_keep_cards` holds the cards that nobody has answered yet. `card_id` is empty until
+    // Approvals has confirmed the filing, and `grants` is the JSON list of the grant ids on it.
+    // `fleet_keep_records` holds what was drawn up for a card, and in `container` what came back
+    // signed. `taken` says that nothing is left to do with it.
+    Migration {
+        version: 110,
+        statements: "
+CREATE TABLE fleet_keep_groups (
+    fleet_id TEXT PRIMARY KEY NOT NULL,
+    asked_since_ms INTEGER,
+    not_before_ms INTEGER
+);
+CREATE TABLE fleet_keep (
+    keep_id INTEGER PRIMARY KEY NOT NULL,
+    fleet_id TEXT NOT NULL,
+    package TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    account TEXT,
+    resource_key TEXT,
+    state TEXT NOT NULL DEFAULT 'open'
+        CHECK(state IN ('open', 'shared', 'declined', 'unanswered', 'ended')),
+    unclear INTEGER NOT NULL DEFAULT 0 CHECK(unclear IN (0, 1)),
+    CHECK((account IS NULL) = (resource_key IS NULL))
+);
+CREATE TABLE fleet_keep_cards (
+    card_no INTEGER PRIMARY KEY NOT NULL,
+    fleet_id TEXT NOT NULL,
+    card_id TEXT,
+    ends_at_ms INTEGER NOT NULL,
+    grants TEXT NOT NULL
+);
+CREATE TABLE fleet_keep_records (
+    grant_id TEXT PRIMARY KEY NOT NULL,
+    keep_id INTEGER NOT NULL,
+    record BLOB NOT NULL,
+    payload BLOB NOT NULL,
+    drawn_at_ms INTEGER NOT NULL,
+    container BLOB,
+    taken INTEGER NOT NULL DEFAULT 0 CHECK(taken IN (0, 1))
+);
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
