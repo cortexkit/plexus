@@ -1,9 +1,9 @@
 # plexus
 
 > [!WARNING]
-> **Alpha.** plexus is in early development and is not yet released for general use.
-> Breaking changes will happen between versions, including changes to its settings,
-> stored data and interfaces. Pin an exact version if you depend on it.
+> **Alpha.** plexus is in early development. Breaking changes will happen between
+> versions, including changes to its settings, stored data and interfaces. Pin an
+> exact version if you depend on it.
 
 plexus is the connectors plane for CortexKit. It gives Fonsos (the long-lived
 AI partners of the Alfonso app) structured, credentialed access to external
@@ -44,17 +44,16 @@ computer and browser plane, for services with no structured interface.
 
 ## Install
 
-On supported macOS and Linux targets, install the module, `ck-plexus-admin`
-operator client and reviewed vendor catalog with:
+With [CortexKit](https://cortexkit.io) installed:
 
 ```sh
 ck setup plexus
 ```
 
-Setup uses the public CortexKit release index. The first release must be
-published and indexed before this command can install plexus. Setup copies the
-vendor manifests into `catalog/` under the module's data directory. Windows
-release archives are not published until the native test suite passes there.
+This installs the module, the `ck-plexus-admin` operator client and the reviewed
+vendor manifests, which go into `catalog/` under the module's data directory.
+There are packages for macOS 15 or newer on Apple silicon, and for Linux and
+Windows on x64 and Arm.
 
 ## Prerequisites
 
@@ -116,12 +115,23 @@ from the committed lockfile and the checked-in probe guest. It refuses a dirty
 tree and checks that both binaries report the source commit. This is separate
 from the maintainer's local macOS staging and deployment scripts.
 
-The GitHub Release workflow accepts a `v<version>` tag matching the
-`plexus-module` crate version. The commit must already be on `main`, with a
-successful push CI run that ran `Test (ubuntu)`. Set `PLEXUS_REQUIRES_CORE` in the
-workflow to the oldest public core that accepts plexus's registration before
-tagging. A manual workflow run rehearses the lane without publishing a release
-and can run before the core floor is set.
+A release publishes the very files that somebody installed and tried:
+
+1. Set `PLEXUS_REQUIRES_CORE` in `.github/workflows/release.yml` to the oldest
+   public core that accepts plexus's registration, and land the commit on `main`.
+2. Start the Release workflow by hand on that commit. It builds, signs and checks
+   the packages of every target and publishes nothing. Its summary shows the line
+   `packages: <digest>`.
+3. Download its `release-assets`, install them and try them.
+   `scripts/release/take-tested-packages.py digest <folder>` gives the same digest.
+4. Push an annotated tag `v<version>` on the commit, with that line in its
+   message. The version is the one of the `plexus-module` crate. The tag's run
+   builds nothing. It checks that CI passed every required test on the commit,
+   takes exactly the tested packages and publishes them.
+
+To rehearse step 4, start the workflow by hand with the digest in `packages`. It
+does all that a tag does, except publishing. GitHub keeps the packages of a run
+for a limited time; after that, start again at step 2.
 
 Each target gets two program ZIPs carrying a generated `THIRD-PARTY-NOTICES.md`.
 On macOS, `ck-plexus-darwin-arm64.zip` holds `Service Connections.app` (with the
