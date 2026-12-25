@@ -16,16 +16,16 @@ use plexus_core::storage::AuditActor;
 use plexus_core::{CatalogActionInput, GovernanceEngine, MockTransport};
 
 /// A second plugin that sends email, from another account.
-const POST: &str = "@example/plugin-post";
-const POST_CONNECTION: &str = "plugin-example__post";
-const WORK: &str = "work@example.com";
-const ANNA: &str = "anna@example.com";
-const OPERATOR: AuditActor<'static> = AuditActor {
+pub(super) const POST: &str = "@example/plugin-post";
+pub(super) const POST_CONNECTION: &str = "plugin-example__post";
+pub(super) const WORK: &str = "work@example.com";
+pub(super) const ANNA: &str = "anna@example.com";
+pub(super) const OPERATOR: AuditActor<'static> = AuditActor {
     kind: "operator_app",
     principal: "direct",
 };
 
-struct Mailboxes;
+pub(super) struct Mailboxes;
 
 impl CredentialSource for Mailboxes {
     fn email_sign_ins(&self) -> Result<Vec<SignIn>, CredentialError> {
@@ -41,13 +41,13 @@ impl CredentialSource for Mailboxes {
     }
 }
 
-struct Page {
-    rig: SharingRig,
+pub(super) struct Page {
+    pub(super) rig: SharingRig,
     routes: Arc<RouteBindings>,
 }
 
 impl Page {
-    async fn switched_off(label: &str) -> Self {
+    pub(super) async fn switched_off(label: &str) -> Self {
         let mut rig = mail_rig(label);
         install_post(&rig);
         list_tools(&rig);
@@ -85,20 +85,20 @@ impl Page {
         page
     }
 
-    async fn new(label: &str) -> Self {
+    pub(super) async fn new(label: &str) -> Self {
         let page = Self::switched_off(label).await;
         page.rig.state.runtime.fleet_guard.writes.turn_on();
         page
     }
 
-    fn sql(&self, sql: &str) {
+    pub(super) fn sql(&self, sql: &str) {
         rusqlite::Connection::open(&*self.rig.database)
             .unwrap()
             .execute_batch(sql)
             .unwrap();
     }
 
-    fn count(&self, what: &str) -> i64 {
+    pub(super) fn count(&self, what: &str) -> i64 {
         rusqlite::Connection::open(&*self.rig.database)
             .unwrap()
             .query_row(&format!("SELECT count(*) FROM {what}"), [], |row| {
@@ -108,7 +108,7 @@ impl Page {
     }
 
     /// Shared permissions, and those of this computer alone for a tool and for email.
-    fn allows(&self) -> (i64, i64, i64) {
+    pub(super) fn allows(&self) -> (i64, i64, i64) {
         let live = "WHERE effect='allow' AND revoked_at_ms IS NULL";
         (
             self.count("fleet_allows"),
@@ -118,7 +118,7 @@ impl Page {
     }
 
     /// What the audit says about rules, from the oldest on: who, what, why, and which rule.
-    fn audit(&self) -> Vec<[String; 4]> {
+    pub(super) fn audit(&self) -> Vec<[String; 4]> {
         rusqlite::Connection::open(&*self.rig.database)
             .unwrap()
             .prepare(
@@ -184,7 +184,7 @@ impl Page {
     }
 
     /// The rows of `permissions.list` that count on several computers.
-    async fn rows(&self) -> Vec<Value> {
+    pub(super) async fn rows(&self) -> Vec<Value> {
         shared_rows(&listed(&self.rig, None).await)
     }
 }
@@ -251,7 +251,7 @@ fn fonso(agent: &str) -> Value {
     json!({"kind": "agent", "agent_id": agent})
 }
 
-fn my_account() -> Value {
+pub(super) fn my_account() -> Value {
     json!({"connection_id": CONNECTION, "credential_id": "oauth:mail",
            "account_id": "account-mail", "address": "Me@example.com"})
 }
@@ -266,7 +266,7 @@ fn mailing(accounts: Vec<Value>, recipients: Value) -> Value {
            "email": {"accounts": accounts, "recipients": recipients}})
 }
 
-fn anna() -> Value {
+pub(super) fn anna() -> Value {
     json!({"kind": "exact", "value": ANNA})
 }
 

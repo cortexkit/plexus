@@ -1,0 +1,70 @@
+{
+  "reply": {
+    "result": {
+      "grants": [
+        {
+          "agent_id": "agent_cedar",
+          "granted_at_ms": 1799999991000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent"
+          },
+          "id": "plx_a7a2b16c783955ddfeadcd42",
+          "module": "plexus",
+          "scope": "plugin_access",
+          "scope_label": "Can use Mail.",
+          "subject_label": "Mail"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "granted_at_ms": 1799999992000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "plxr_example",
+          "module": "plexus",
+          "scope": "action_rule",
+          "scope_label": "Cedar may use “Mail” for Save note",
+          "subject_label": "Mail: Save note"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "email_scope": {
+            "account": {
+              "account_id": "account-mail",
+              "address": "Me@example.com",
+              "credential_id": "oauth:mail"
+            },
+            "computer": "0000000000000000000000000000000a",
+            "connection_id": "plugin-example__mail",
+            "from": [
+              "Me@example.com"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "anna@example.com"
+            }
+          },
+          "granted_at_ms": 1799999992000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "plxe_example",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Cedar may send email from Me@example.com to anna@example.com",
+          "subject_label": "Gmail"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "permissions.list",
+    "params": {}
+  }
+}

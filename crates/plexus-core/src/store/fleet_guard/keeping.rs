@@ -1129,3 +1129,7 @@ impl Document {
 pub(super) fn grant_in(container: &[u8]) -> Option<String> {
     SignedGrant::read(container).map(|grant| grant.id)
 }
+
+#[cfg(test)]
+#[path = "keeping_tests.rs"]
+mod tests;
