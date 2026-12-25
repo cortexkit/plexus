@@ -95,7 +95,7 @@ pub(crate) fn lower_hex(value: &str, len: usize) -> bool {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-#[serde(remote = "Self", deny_unknown_fields)]
+#[serde(remote = "Self")]
 pub struct Binding {
     pub service: Service,
     pub agent: String,

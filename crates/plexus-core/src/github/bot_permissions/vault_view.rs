@@ -1,4 +1,8 @@
 //! This computer's vault snapshot and wake-up stream for GitHub bot grants.
+//!
+//! A vault can be newer than Plexus. Members that Plexus doesn't know are
+//! ignored, because one of them must not stop every bot. The vault checks each
+//! key request itself, so nothing is given away by that.
 
 use super::rules::lower_hex;
 use crate::credentials::CkcredRoutePeer;
@@ -20,7 +24,7 @@ pub enum ReadFailure {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
 enum Mode {
     Policy,
     Grants,
@@ -34,13 +38,12 @@ pub struct ActiveBotGrants {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Fields {
     mode: Mode,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     generation: Option<u64>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    bindings: Option<Vec<Binding>>,
+    bindings: Option<Vec<Value>>,
 }
 
 pub fn read_active(peer: &dyn CkcredRoutePeer) -> Result<ActiveBotGrants, ReadFailure> {
@@ -53,15 +56,26 @@ pub fn read_active(peer: &dyn CkcredRoutePeer) -> Result<ActiveBotGrants, ReadFa
 pub fn decode_active(value: Value) -> Result<ActiveBotGrants, ReadFailure> {
     refuse(&value)?;
     let result = value
-        .as_object()
-        .filter(|outer| outer.len() == 1)
-        .and_then(|outer| outer.get("result"))
+        .get("result")
         .filter(|result| result.is_object())
         .ok_or(ReadFailure::Unreadable)?;
     let fields = Fields::deserialize(result).map_err(|_| ReadFailure::Unreadable)?;
     match (fields.mode, fields.generation, fields.bindings) {
         (Mode::Policy, None, None) => Err(ReadFailure::NotInGrantsMode),
-        (Mode::Grants, Some(generation), Some(bindings)) if bindings.iter().all(valid_binding) => {
+        (Mode::Grants, Some(generation), Some(bindings)) => {
+            let bindings = bindings
+                .into_iter()
+                // Bots of another service, which a newer vault may list.
+                .filter(|binding| {
+                    !binding["service"]
+                        .as_str()
+                        .is_some_and(|name| name != "github")
+                })
+                .map(serde_json::from_value::<Binding>)
+                .collect::<Result<Vec<_>, _>>()
+                .ok()
+                .filter(|bindings| bindings.iter().all(valid_binding))
+                .ok_or(ReadFailure::Unreadable)?;
             Ok(ActiveBotGrants {
                 generation,
                 bindings,
@@ -100,7 +114,6 @@ fn valid_binding(binding: &Binding) -> bool {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct WatchNotice {
     mode: Mode,
     #[serde(deserialize_with = "Deserialize::deserialize")]

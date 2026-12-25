@@ -1,11 +1,11 @@
 //! The vault's replies about the repositories and permission groups of bots. Error frames and domain
 //! refusals stay separate: a malformed request is not a repository verdict.
+//! A newer vault may add members, so those that Plexus doesn't know are ignored.
 
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::Value;
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub struct Refusal {
     pub code: String,
     pub class: String,
@@ -144,7 +144,7 @@ pub enum RepositoryAnswer {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "status", rename_all = "snake_case")]
 enum BindingsReply {
     Pending {
         proposal_id: String,
@@ -160,7 +160,7 @@ enum BindingsReply {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "status", rename_all = "snake_case")]
 enum RepositoryReply {
     Pending {
         repo: String,
@@ -199,13 +199,11 @@ impl BindingsProposal {
         if let Some(code) = unknown_operation(&value) {
             return Err(Failure::Transport(code.to_owned()));
         }
-        if let Some(result) = value.get("result") {
-            let result = result.as_object().ok_or(Failure::InvalidReply)?;
-            if value.as_object().is_some_and(|outer| outer.len() != 1)
-                || (result.contains_key("error") && result.len() != 1)
-            {
-                return Err(Failure::InvalidReply);
-            }
+        if value
+            .get("result")
+            .is_some_and(|result| !result.is_object())
+        {
+            return Err(Failure::InvalidReply);
         }
         let (card, repos) = match response(value)? {
             BindingsReply::Pending {

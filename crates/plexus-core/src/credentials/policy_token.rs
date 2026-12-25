@@ -99,7 +99,6 @@ pub(super) fn decode(
         let refusal = VaultRefusal::from_error(error);
         let failure = match Mode::decode(error.get("mode")) {
             Err(failure) => failure,
-            Ok(_) if result.len() != 1 => InvalidReply,
             Ok(Mode::Policy) => NotInGrantsMode,
             Ok(mode) => match (refusal.code.as_deref(), refusal.class.as_deref()) {
                 (Some("not_found"), Some("permanent")) => NotFound,
@@ -129,10 +128,11 @@ pub(super) fn decode(
     if Mode::decode(result.get("mode"))? != Mode::Grants {
         return Err(NotInGrantsMode.into());
     }
-    if result.len() != 5
-        || !body["result"]["permissions"]
-            .as_object()
-            .is_some_and(|permissions| permissions.values().all(Value::is_string))
+    // Members that only a newer vault knows are ignored: GitHub enforces what the
+    // key may do, and a refusal here would stop every bot.
+    if !body["result"]["permissions"]
+        .as_object()
+        .is_some_and(|permissions| permissions.values().all(Value::is_string))
         || !body["result"]["repositories"]
             .as_array()
             .is_some_and(|repositories| repositories.iter().all(Value::is_string))

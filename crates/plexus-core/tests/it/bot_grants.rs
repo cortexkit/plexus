@@ -84,7 +84,6 @@ fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
         json!({"result":{"mode":"policy","generation":0,"bindings":null}}),
         json!({"result":{"mode":"policy","generation":null,"bindings":[]}}),
         json!({"result":{"mode":"future","generation":null,"bindings":null}}),
-        json!({"result":{"mode":"grants","generation":1,"bindings":[],"unknown":true}}),
         json!({"result":["policy",null,null]}),
         json!({"result":{"mode":"grants","generation":1,"bindings":[
             ["github", "agent_example_a", "github_app:plex-alfonso", ["org/r"]]
@@ -110,9 +109,48 @@ fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
             "{bad}"
         );
     }
-    let mut bad = sample("bot-grants-watch-switch.json");
-    bad["bindings"] = json!([]);
-    assert!(WatchNotice::decode(bad).is_err());
+}
+
+/// An update of the vault can come before one of Plexus. What it adds must not
+/// stop the bots.
+#[test]
+fn a_newer_vault_may_add_members_and_bots_of_another_service() {
+    let mut view = sample("bot-grants-active-grants.json");
+    view["added"] = json!(1);
+    view["result"]["added"] = json!({"a":1});
+    let bindings = view["result"]["bindings"].as_array_mut().unwrap();
+    bindings[0]["added"] = json!(true);
+    bindings.push(json!({"service":"another","agent":"agent_example_a","account":"x"}));
+    let view = decode_active(view).unwrap();
+    assert_eq!(view.bindings.len(), 1);
+    assert_eq!(view.bindings[0].resources, ["org/r"]);
+
+    let mut notice = sample("bot-grants-watch-switch.json");
+    notice["added"] = json!([]);
+    assert_eq!(WatchNotice::decode(notice).unwrap().generation, Some(1));
+
+    struct Vault(Value);
+    impl CkcredRoutePeer for Vault {
+        fn call(&self, _: &str, _: Value) -> Result<Value, CkcredRouteError> {
+            Ok(self.0.clone())
+        }
+    }
+    let ask =
+        |reply| Vault(reply).policy_token("github_app:plex-alfonso", "comment", "org/r", None);
+    let key = json!({"result":{"token":"fixture-token","expires_at_ms":4102444800000_i64,
+        "permissions":{},"repositories":[],"mode":"grants","added":1}});
+    assert!(ask(key).is_ok());
+    let refused = json!({"result":{"added":1,"error":{"code":"grant_not_in_effect",
+        "class":"permanent","mode":"grants","added":1}}});
+    assert_eq!(
+        ask(refused).unwrap_err().error,
+        PolicyTokenFailure::NotGiven
+    );
+
+    let answer = json!({"result":{"status":"none","added":1,
+        "repos":[{"repo":"org/r","status":"already_bound","added":1}]}});
+    let answer = BindingsProposal::decode(answer, &["org/r".into()]).unwrap();
+    assert_eq!(answer.repositories, [RepositoryAnswer::AlreadyBound]);
 }
 
 #[test]

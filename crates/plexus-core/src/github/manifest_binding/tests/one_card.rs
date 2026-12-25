@@ -687,7 +687,6 @@ fn a_reply_that_does_not_answer_the_list_changes_nothing_and_is_logged_once() {
             "a malformed grant id",
             changed(|r| r["grant_id"] = json!("7")),
         ),
-        ("an extra member", changed(|r| r["again"] = json!(true))),
     ] {
         let mut f = grants_mode();
         f.selected(&[a, b]);
