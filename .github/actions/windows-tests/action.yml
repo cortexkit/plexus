@@ -52,4 +52,7 @@ runs:
         CARGO_PROFILE_DEV_DEBUG: '0'
         CARGO_PROFILE_TEST_DEBUG: '0'
         CARGO_INCREMENTAL: '0'
+        # Twice the runner's processors: most tests wait, for the disk, a child
+        # process or a time limit, and leave their processor idle meanwhile.
+        RUST_TEST_THREADS: '8'
       run: bash scripts/ci-test-shard.sh "$TEST_SHARD"

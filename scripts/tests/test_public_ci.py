@@ -90,6 +90,7 @@ class PublicCiTests(unittest.TestCase):
                      if step.get("run") == 'bash scripts/ci-test-shard.sh "$TEST_SHARD"')
         self.assertEqual(suite["shell"], "bash")
         self.assertEqual(suite["env"]["TEST_SHARD"], "${{ inputs.shard }}")
+        self.assertEqual(suite["env"]["RUST_TEST_THREADS"], "8")
         self.assertEqual(self.windows_document["inputs"]["shard"]["default"], "workspace")
         for step in (job["steps"][checkout], job["steps"][toolchain], job["steps"][gate], suite):
             self.assertNotIn("if", step)
