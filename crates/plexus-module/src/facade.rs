@@ -2475,7 +2475,7 @@ fn github_watch_reply(
 pub(super) fn github_read_failure(
     failure: plexus_core::github::reads::ReadDispatchFailure,
 ) -> Value {
-    let mut why = String::new();
+    let mut said = "GitHub read dispatch did not complete".to_owned();
     let (transmission, code, retryable) = match failure.outcome {
         TransportOutcome::Completed { .. } => ("completed", None, false),
         TransportOutcome::VendorFailed { code, .. } => ("failed", Some(code), true),
@@ -2484,16 +2484,19 @@ pub(super) fn github_read_failure(
             if code == plexus_core::github::vocabulary::UNSUPPORTED {
                 return plexus_core::github::vocabulary::refusal();
             }
-            if let Some(problem) = plexus_core::connect_problem::ConnectProblem::from_text(&message)
+            if code == plexus_core::github::credential::PERMISSION_NOT_GIVEN {
+                said = message;
+            } else if let Some(problem) =
+                plexus_core::connect_problem::ConnectProblem::from_text(&message)
             {
-                why = format!(": {}", problem.cause());
+                said = format!("{said}: {}", problem.cause());
             }
             ("not_sent", Some(code), failure.not_sent_retryable)
         }
     };
     json!({"error":{"code":"read_dispatch_failed", "transmission":transmission, "retryable":retryable,
         "outcome":{"transmission":transmission,"code":code,"retryable":retryable,
-            "message":format!("GitHub read dispatch did not complete{why}")}}})
+            "message":said}}})
 }
 
 /// Serve a `tool.withdraw` request: withdraw the held call named by

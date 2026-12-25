@@ -200,7 +200,7 @@ pub(crate) fn move_settled(state: &ModuleState) {
     state.runtime.app_import_wake.notify_one();
     state.runtime.manifest_binding_wake.notify_one();
     // Reading the vault's grants view also applies the bot policy.
-    state.health.agent_policy_wakes.read.notify_one();
+    state.health.bot_permissions_wakes.read.notify_one();
 }
 
 /// Record that `work` skipped this Fonso's bot for a reason, or admitted it.

@@ -142,7 +142,7 @@ pub(super) fn spawn(
                     .engine
                     .clone()
                     .with_machine_id(runtime.machine_id.clone());
-                crate::agent_policy::configure_tokens(&mut runtime, &health);
+                crate::bot_permissions::configure_tokens(&mut runtime, &health);
                 let composition_elapsed = composition_started.elapsed();
                 check_cancelled()?;
                 let state = ModuleState { health, runtime };

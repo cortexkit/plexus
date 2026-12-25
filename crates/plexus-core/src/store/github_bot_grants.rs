@@ -2,24 +2,28 @@
 
 use super::{
     epoch_to_sql,
-    github_store::{agent_move, policy_apply, rewrite_filters},
+    github_store::{agent_move, bot_permissions, rewrite_filters},
     PlexusStore, StoreError,
 };
 use crate::agent_registry::BotResidence;
-use crate::github::agent_policy::{
-    bot_grants::ActiveBotGrants,
+use crate::github::bot_permissions::{
     plan::{self, Source, StoreView},
-    AgentPolicy, Binding,
+    vault_view::ActiveBotGrants,
+    Binding,
 };
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RoutingMode {
+/// Whether this process has the vault's view of which bot has which repository.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VaultView {
+    /// The vault hasn't given it since the start, or no longer gives one. The
+    /// stored bindings may be out of date, so no bot works until it does.
     #[default]
-    Policy,
-    Fenced,
-    Grants,
+    Waiting,
+    Current,
 }
 
 /// Why a vault view left repository bindings of this computer unchanged.
@@ -60,7 +64,8 @@ enum Home {
     Unknown,
 }
 
-pub(crate) fn last_seen_grants(conn: &Connection) -> rusqlite::Result<bool> {
+/// Whether the vault ever gave this store its view.
+pub(crate) fn view_was_seen(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM github_bot_grants_observation WHERE mode='grants')",
         [],
@@ -69,11 +74,30 @@ pub(crate) fn last_seen_grants(conn: &Connection) -> rusqlite::Result<bool> {
 }
 
 impl PlexusStore {
-    pub fn github_bot_routing_mode(&self) -> RoutingMode {
+    pub fn github_vault_view(&self) -> VaultView {
         *self
-            .github_bot_routing
+            .github_vault_view
             .read()
             .unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The vault answered that it has no view. The bindings stay as they are,
+    /// and every bot waits until the vault has one again.
+    pub fn lose_github_vault_view(&self) {
+        *self
+            .github_vault_view
+            .write()
+            .unwrap_or_else(|p| p.into_inner()) = VaultView::Waiting;
+    }
+
+    /// Let the bots work with the bindings that a test stored, as they do once
+    /// the vault has given a view that says the same.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn assume_github_vault_view(&self) {
+        *self
+            .github_vault_view
+            .write()
+            .unwrap_or_else(|p| p.into_inner()) = VaultView::Current;
     }
 
     /// Apply the vault's current bindings to this computer's store.
@@ -82,74 +106,32 @@ impl PlexusStore {
     /// bot isn't set up here, and it doesn't stop the others from updating.
     /// `residence` answers where the Fonso of a listed bot without an enabled
     /// handle lives now. It is asked before any store lock is taken.
+    ///
+    /// The view counts as current even if it can't be applied yet: the bots go
+    /// on with the bindings from before, so that one unfinished bot doesn't
+    /// stop the others. The vault checks every key request anyway.
     pub fn observe_github_bot_grants(
         &self,
         active: &ActiveBotGrants,
-        policy: Option<&AgentPolicy>,
         residence: &dyn Fn(&str) -> BotResidence,
     ) -> Result<Result<(), BindingsKept>, StoreError> {
-        let homes = self.homes_of_unusable_bots(active, policy, residence)?;
-        let mut routing = self
-            .github_bot_routing
+        let homes = self.homes_of_unusable_bots(&active.bindings, residence)?;
+        let mut view = self
+            .github_vault_view
             .write()
             .unwrap_or_else(|p| p.into_inner());
-        if matches!(active, ActiveBotGrants::Grants { .. }) || *routing != RoutingMode::Policy {
-            *routing = RoutingMode::Fenced;
-        }
-        let (mode, applied, changed) = self.inner.with_overview_write_if(|conn| {
-            let (mode, applied, changed) = match active {
-                ActiveBotGrants::Grants {
-                    generation,
-                    bindings,
-                } => {
-                    record_mode(conn, "grants", Some(epoch_to_sql(*generation)))?;
-                    let before = policy_apply::read_view(conn)?;
-                    let (applied, changed) = reconcile(
-                        conn,
-                        Source::Grants(&of_current_owner(conn, bindings)?),
-                        &before,
-                        &homes,
-                    )?;
-                    if matches!(applied, Ok(()) | Err(BindingsKept::SeveralOwners { .. })) {
-                        super::github_manifest_binding::close_grants_bound(conn)?;
-                    }
-                    (RoutingMode::Grants, applied, changed)
-                }
-                ActiveBotGrants::Policy => {
-                    let mut changed = false;
-                    if last_seen_grants(conn)? {
-                        let Some(policy) = policy else {
-                            // Leave the durable fence in place until the signed policy can
-                            // replace the grants cache, including across another restart.
-                            return Ok((
-                                (
-                                    RoutingMode::Fenced,
-                                    Err(BindingsKept::Refused(
-                                        "waiting for signed policy after vault rollback".into(),
-                                    )),
-                                    false,
-                                ),
-                                false,
-                            ));
-                        };
-                        let before = policy_apply::read_view(conn)?;
-                        // A rollback can return the policy version already applied before
-                        // the switch. Rebase bindings without replaying its grant changes.
-                        let (applied, rebased) =
-                            reconcile(conn, Source::Rollback(&policy.bindings), &before, &homes)?;
-                        if let Err(error) = applied {
-                            return Ok(((RoutingMode::Fenced, Err(error), false), false));
-                        }
-                        changed = rebased;
-                        super::github_manifest_binding::reset_grants_proposals(conn)?;
-                    }
-                    record_mode(conn, "policy", None)?;
-                    (RoutingMode::Policy, Ok(()), changed)
-                }
-            };
-            Ok(((mode, applied, changed), changed))
+        *view = VaultView::Waiting;
+        let (applied, changed) = self.inner.with_overview_write_if(|conn| {
+            record_generation(conn, epoch_to_sql(active.generation))?;
+            let before = bot_permissions::read_view(conn)?;
+            let bindings = of_current_owner(conn, &active.bindings)?;
+            let (applied, changed) = reconcile(conn, &bindings, &before, &homes)?;
+            if matches!(applied, Ok(()) | Err(BindingsKept::SeveralOwners { .. })) {
+                super::github_manifest_binding::close_bound(conn)?;
+            }
+            Ok(((applied, changed), changed))
         })?;
-        *routing = mode;
+        *view = VaultView::Current;
         if changed {
             self.wake_github_bot_package();
         }
@@ -158,20 +140,10 @@ impl PlexusStore {
 
     fn homes_of_unusable_bots(
         &self,
-        active: &ActiveBotGrants,
-        policy: Option<&AgentPolicy>,
+        listed: &[Binding],
         residence: &dyn Fn(&str) -> BotResidence,
     ) -> Result<BTreeMap<String, Home>, StoreError> {
-        let listed: &[Binding] = match (active, policy) {
-            (ActiveBotGrants::Grants { bindings, .. }, _) => bindings,
-            (ActiveBotGrants::Policy, Some(policy)) => &policy.bindings,
-            (ActiveBotGrants::Policy, None) => &[],
-        };
         let unusable = self.inner.with_read(|conn| {
-            // Policy mode rebuilds bindings only on the way back from grants.
-            if matches!(active, ActiveBotGrants::Policy) && !last_seen_grants(conn)? {
-                return Ok(BTreeSet::new());
-            }
             let mut enabled = conn.prepare(
                 "SELECT EXISTS(SELECT 1 FROM github_app_handle
                   WHERE credential_reference=?1 AND status='enabled')",
@@ -201,12 +173,13 @@ impl PlexusStore {
     }
 }
 
-fn record_mode(conn: &Connection, mode: &str, generation: Option<i64>) -> rusqlite::Result<()> {
+/// `mode` has one value here. An older version reads it at its start.
+fn record_generation(conn: &Connection, generation: i64) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO github_bot_grants_observation VALUES (1,?1,?2)
+        "INSERT INTO github_bot_grants_observation VALUES (1,'grants',?1)
          ON CONFLICT(singleton) DO UPDATE SET mode=excluded.mode,generation=excluded.generation
          WHERE mode IS NOT excluded.mode OR generation IS NOT excluded.generation",
-        params![mode, generation],
+        [generation],
     )?;
     Ok(())
 }
@@ -250,11 +223,11 @@ fn owners(repositories: &[String]) -> BTreeSet<String> {
 
 fn reconcile(
     conn: &Connection,
-    source: Source<'_>,
+    bindings: &[Binding],
     before: &StoreView,
     homes: &BTreeMap<String, Home>,
 ) -> rusqlite::Result<(Result<(), BindingsKept>, bool)> {
-    let plan = plan::derive(source, before, super::now_ms());
+    let plan = plan::derive(Source::Grants(bindings), before, super::now_ms());
     let mut desired = BTreeMap::new();
     let mut kept = Ok(());
     let keep = |desired: &mut BTreeMap<String, String>, handle: Option<&String>| {
@@ -283,15 +256,12 @@ fn reconcile(
         // to a local bot. That binding goes, because the view no longer lists
         // it under the local bot. Any other conflict makes the view unusable.
         // Repositories of several owners concern only the bot that has them.
-        let several_owners = match source {
-            Source::Grants(bindings) => row
-                .conflicts
-                .iter()
-                .any(|conflict| conflict.reason == plan::SEVERAL_OWNERS)
-                .then(|| bindings.iter().find(|binding| binding.agent == row.agent))
-                .flatten(),
-            _ => None,
-        };
+        let several_owners = row
+            .conflicts
+            .iter()
+            .any(|conflict| conflict.reason == plan::SEVERAL_OWNERS)
+            .then(|| bindings.iter().find(|binding| binding.agent == row.agent))
+            .flatten();
         let refused = row.conflicts.iter().any(|conflict| {
             !(several_owners.is_some() && conflict.reason == plan::SEVERAL_OWNERS)
                 && (matches!(home, Home::Here) || conflict.reason != plan::BOUND_TO_ANOTHER_HANDLE)
@@ -335,17 +305,16 @@ fn reconcile(
     }
     let mut changed = BTreeSet::new();
     // Drop bindings absent from the complete view, including whole bots that
-    // lost their last repository. Delete before inserting so a policy rollback
-    // can restore a repository that the grants cache routed to a different bot.
+    // lost their last repository.
     for (repo, handle) in &before.bindings {
         if desired.get(repo) != Some(handle) {
-            policy_apply::unbind_repository(conn, repo, handle)?;
+            bot_permissions::unbind_repository(conn, repo, handle)?;
             changed.insert(handle);
         }
     }
     for (repo, handle) in &desired {
         if before.bindings.get(repo) != Some(handle) {
-            policy_apply::bind_repository(conn, repo, handle)?;
+            bot_permissions::bind_repository(conn, repo, handle)?;
             changed.insert(handle);
         }
     }
@@ -360,7 +329,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migration_82_is_forward_and_idempotent_and_preserves_a_startup_fence() {
+    fn migration_82_is_forward_and_idempotent_and_every_start_waits_for_the_view() {
         let scratch = crate::test_scratch::Scratch::database("bot-grants-migration");
         let descriptor = super::super::plexus_store_descriptor(scratch.to_str().unwrap());
         let all = super::super::MIGRATIONS;
@@ -373,26 +342,44 @@ mod tests {
         assert_eq!(applied.applied, 1);
         assert_eq!(applied.recorded, 82);
         legacy
-            .with_conn_fenced(|conn| record_mode(conn, "grants", Some(epoch_to_sql(u64::MAX))))
+            .with_conn_fenced(|conn| record_generation(conn, epoch_to_sql(u64::MAX)))
             .unwrap();
         let repeated = legacy.migrate("plexus", migrations).unwrap();
         assert_eq!(repeated.applied, 0);
-        let generation = legacy
+        // An older version reads from this row whether the vault decides by its
+        // grants, so the row must always say so.
+        let stored = legacy
             .with_read(|conn| {
                 conn.query_row(
-                    "SELECT generation FROM github_bot_grants_observation WHERE singleton=1",
+                    "SELECT mode,generation FROM github_bot_grants_observation WHERE singleton=1",
                     [],
-                    |row| row.get::<_, i64>(0),
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
                 )
             })
             .unwrap();
-        assert_eq!(generation, -1);
+        assert_eq!(stored, ("grants".to_owned(), -1));
         drop(legacy);
-        assert_eq!(
-            PlexusStore::open(&descriptor)
-                .unwrap()
-                .github_bot_routing_mode(),
-            RoutingMode::Fenced
-        );
+        let store = PlexusStore::open(&descriptor).unwrap();
+        assert_eq!(store.github_vault_view(), VaultView::Waiting);
+    }
+
+    #[test]
+    fn a_new_store_waits_and_a_view_makes_it_current_until_the_vault_has_none() {
+        let store = crate::test_scratch::open_store(&super::super::plexus_store_descriptor(
+            crate::test_scratch::store_path(),
+        ))
+        .unwrap();
+        assert_eq!(store.github_vault_view(), VaultView::Waiting);
+        let view = ActiveBotGrants {
+            generation: 1,
+            bindings: vec![],
+        };
+        let observe = || store.observe_github_bot_grants(&view, &|_| BotResidence::Local);
+        observe().unwrap().unwrap();
+        assert_eq!(store.github_vault_view(), VaultView::Current);
+        store.lose_github_vault_view();
+        assert_eq!(store.github_vault_view(), VaultView::Waiting);
+        observe().unwrap().unwrap();
+        assert_eq!(store.github_vault_view(), VaultView::Current);
     }
 }

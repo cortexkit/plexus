@@ -555,9 +555,16 @@ fn prepare_for_identity<'a, C: CredentialSource + ?Sized, T: Transport + ?Sized>
         .map(crate::github::canonical_repository)
         .filter(|name| resolver::split_repository(name).is_ok())
         .ok_or(BotReadError::RepositoryNotVisible)?;
-    if engine.store().github_bot_routing_mode()
-        == crate::storage::github_bot_grants::RoutingMode::Fenced
-    {
+    // Without a working bot there is nothing to wait for.
+    let waits = engine.store().github_vault_view()
+        == crate::storage::github_bot_grants::VaultView::Waiting
+        && engine
+            .store()
+            .github_handles_for_agent(identity.agent())
+            .map_err(|_| BotReadError::Denied(Denial::StoreFailure))?
+            .iter()
+            .any(|handle| handle.status == "enabled");
+    if waits {
         return Err(BotReadError::Dispatch(ReadDispatchFailure {
             outcome: crate::governance::TransportOutcome::NotSent {
                 code: crate::github::credential::UNRESOLVABLE_TRANSIENT.into(),

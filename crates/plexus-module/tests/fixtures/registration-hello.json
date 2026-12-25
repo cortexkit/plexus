@@ -3654,21 +3654,6 @@
             "name": "plexus.admin.github_watch_provision"
           },
           {
-            "description": "Read the signed Fonso policy plan against the store; Direct only",
-            "kind": "query",
-            "name": "plexus.admin.agent_policy.preview"
-          },
-          {
-            "description": "Enable automatic changes from checked Fonso policies after you verify it's you once; Direct only",
-            "kind": "mutate",
-            "name": "plexus.admin.agent_policy.enable"
-          },
-          {
-            "description": "Stop automatic Fonso policy changes without undoing applied authority; Direct only",
-            "kind": "mutate",
-            "name": "plexus.admin.agent_policy.disable"
-          },
-          {
             "description": "Read GitHub webhook relay connection status",
             "kind": "query",
             "name": "relay.status"

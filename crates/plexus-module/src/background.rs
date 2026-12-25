@@ -85,12 +85,12 @@ pub(super) fn spawn_background_tasks(
     });
     let (claim_shutdown, mut claim_stop) = mpsc::channel::<()>(1);
     let claim_state = Arc::clone(&state);
-    let policy_wakes = Arc::clone(&state.health.agent_policy_wakes);
-    let policy_maintenance = Arc::clone(&policy_wakes);
+    let bots_wakes = Arc::clone(&state.health.bot_permissions_wakes);
+    let bots_maintenance = Arc::clone(&bots_wakes);
     let claim_task = tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut last_policy_backstop = tokio::time::Instant::now();
+        let mut last_bots_backstop = tokio::time::Instant::now();
         let mut last_refresh_error: Option<String> = None;
         loop {
             tokio::select! {
@@ -113,15 +113,15 @@ pub(super) fn spawn_background_tasks(
                         log_withdrawal_retry_failed(&error);
                     }
                     // A Fonso's bot runs on the computer where the Fonso
-                    // lives, so every computer keeps its bot policy current,
+                    // lives, so every computer keeps its bots current,
                     // with or without the lease.
-                    if last_policy_backstop.elapsed() >= agent_policy::BACKSTOP_INTERVAL {
-                        last_policy_backstop = tokio::time::Instant::now();
-                        policy_maintenance.read.notify_one();
+                    if last_bots_backstop.elapsed() >= bot_permissions::BACKSTOP_INTERVAL {
+                        last_bots_backstop = tokio::time::Instant::now();
+                        bots_maintenance.read.notify_one();
                     } else {
-                        // The 15-minute policy.active read also checks the
+                        // The 15-minute read of the vault also checks the
                         // catalog, so skip a separate lookup on that pass.
-                        policy_maintenance.catalog.notify_one();
+                        bots_maintenance.catalog.notify_one();
                     }
                 }
             }
@@ -179,8 +179,8 @@ pub(super) fn spawn_background_tasks(
     let (access_shutdown, access_stop) = mpsc::channel::<()>(1);
     let access_task = more_access::spawn(Arc::clone(&state), access_stop);
 
-    let (policy_shutdown, policy_stop) = mpsc::channel::<()>(1);
-    let policy_task = agent_policy::spawn(Arc::clone(&state), policy_stop, policy_wakes);
+    let (bots_shutdown, bots_stop) = mpsc::channel::<()>(1);
+    let bots_task = bot_permissions::spawn(Arc::clone(&state), bots_stop, bots_wakes);
 
     let (bot_package_shutdown, bot_package_stop) = mpsc::channel::<()>(1);
     let bot_package_task = crate::github_bot_package::spawn(Arc::clone(&state), bot_package_stop);
@@ -210,7 +210,7 @@ pub(super) fn spawn_background_tasks(
             plugin_offers_shutdown,
             manifest_shutdown,
             access_shutdown,
-            policy_shutdown,
+            bots_shutdown,
             bot_package_shutdown,
             fleet_guard_shutdown,
         ],
@@ -239,7 +239,7 @@ pub(super) fn spawn_background_tasks(
             ),
             ("manifest binding", manifest_task, TASK_SHUTDOWN_GRACE),
             ("access requests", access_task, BUS_SHUTDOWN_GRACE),
-            ("agent policy watch", policy_task, TASK_SHUTDOWN_GRACE),
+            ("bot permissions watch", bots_task, TASK_SHUTDOWN_GRACE),
             ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),
             ("shared permissions", fleet_guard_task, TASK_SHUTDOWN_GRACE),
         ],

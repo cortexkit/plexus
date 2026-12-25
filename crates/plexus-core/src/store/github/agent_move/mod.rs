@@ -278,7 +278,7 @@ fn blocker(conn: &Connection, agent: &str, in_flight: bool) -> rusqlite::Result<
     let card: Option<(String, String)> = conn
         .query_row(
             "SELECT repository,card_id FROM github_manifest_binding
-         WHERE agent_id=?1 AND card_id IS NOT NULL AND card_approved=0
+         WHERE agent_id=?1 AND card_id IS NOT NULL
            AND state IN ('pending','card_conflict') AND present=1 ORDER BY repository LIMIT 1",
             [agent],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -1086,6 +1086,8 @@ fn bot_rows_fingerprint(
     let mut fingerprint = BotRowsFingerprint::new();
     // Include all row fields, including receipt claims not exported in a cut.
     // Only the digest is stored; local connection fields never enter the item.
+    // Nothing here writes `policy_applied`, but an older version that runs on
+    // this store again refuses an arrival whose fingerprint lacks it.
     let connected = "((r.principal=?2 AND r.connection_id=?3) OR EXISTS(
         SELECT 1 FROM github_app_handle h WHERE h.agent_id=?1 AND h.connection_id=r.connection_id
             AND h.connection_principal=r.principal))";

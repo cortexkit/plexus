@@ -1,9 +1,8 @@
-//! With permission cards, one request per bot names every repository the
-//! person can be asked about, and the vault keeps one card for the bot.
+//! One request per bot names every repository the person can be asked about, and
+//! the vault keeps one card for the bot.
 
 use super::bot_grants::{enter_grants_mode, grants_mode, grants_view, local};
 use super::*;
-use crate::github::agent_policy::{bot_grants::ActiveBotGrants, AgentPolicy};
 use crate::github_identity::{PrefrontalRouteError, PrefrontalRoutePeer};
 use crate::storage::github_bot_state::BotStage;
 
@@ -274,7 +273,7 @@ fn repositories_leave_the_list_and_the_last_one_sends_an_empty_list() {
     );
 
     f.store
-        .observe_github_bot_grants(&grants_view(&[bound]), None, &local)
+        .observe_github_bot_grants(&grants_view(&[bound]), &local)
         .unwrap()
         .unwrap();
     f.discover();
@@ -593,12 +592,11 @@ impl InstallationReader for Meanwhile<'_> {
     }
 }
 
-/// One look during whose installation read the vault's mode changes.
+/// One look during whose installation read something changes.
 fn look_while(f: &mut Fixture, change: impl Fn(&PlexusStore)) {
-    ApprovalPass {
+    DiscoveryPass {
         store: &f.store,
         vault: &f.vault,
-        cards: &f.cards,
         reader: &Meanwhile {
             reader: &f.reader,
             happens: &|| change(&f.store),
@@ -613,29 +611,24 @@ fn look_while(f: &mut Fixture, change: impl Fn(&PlexusStore)) {
 }
 
 #[test]
-fn a_look_that_loses_grants_mode_sends_no_list() {
+fn a_look_that_loses_the_vaults_view_sends_no_list() {
     let mut f = grants_mode();
     f.discover();
     let before = (f.lists(), f.records());
     f.selected(&[]);
-    look_while(&mut f, |store| {
-        let _ = store
-            .observe_github_bot_grants(&ActiveBotGrants::Policy, None, &local)
-            .unwrap();
-    });
-    assert_eq!(f.store.github_bot_routing_mode(), RoutingMode::Fenced);
+    look_while(&mut f, PlexusStore::lose_github_vault_view);
     assert_eq!((f.lists(), f.records()), before);
 }
 
 #[test]
-fn a_policy_look_that_meets_grants_mode_asks_nothing_and_the_next_one_sends_the_list() {
+fn a_look_before_the_vaults_view_asks_nothing_and_the_next_one_sends_the_list() {
     let mut f = Fixture::new();
-    f.repositories(&["octo-owner/a", "octo-owner/b"]);
-    look_while(&mut f, enter_grants_mode);
+    f.selected(&["octo-owner/a", "octo-owner/b"]);
+    f.discover();
+    assert_eq!(f.reader.calls.get(), 0);
     assert!(f.vault.calls.lock().unwrap().is_empty());
-    assert!(f.records().is_empty());
-    assert_eq!(f.cards.attempts.get(), 0);
 
+    enter_grants_mode(&f.store);
     f.discover();
     assert_eq!(f.lists(), [["octo-owner/a", "octo-owner/b"]]);
     assert_eq!(f.records().len(), 2);
@@ -828,7 +821,6 @@ fn a_vault_without_the_operation_is_asked_at_the_ordinary_interval() {
         assert!(f.events().is_empty(), "{reply}");
         assert!(!f.progress.ask_again_soon(), "{reply}");
         assert_eq!(f.progress.logged, ["propose_bindings".into()].into());
-        assert!(f.cards.actions.borrow().is_empty());
     }
 }
 
@@ -877,29 +869,6 @@ fn only_a_failure_that_ends_by_itself_is_asked_again_soon_and_leaves_the_card() 
         assert!(!f.progress.ask_again_soon());
         assert_eq!(f.state(REPO), ("pending".into(), None));
     }
-}
-
-#[test]
-fn a_return_to_policy_mode_forgets_a_refusal() {
-    let mut f = grants_mode();
-    f.vault.list.decide(
-        REPO,
-        json!({"status":"refused","code":"archived","class":"permanent"}),
-    );
-    f.discover();
-    assert_eq!(f.state(REPO).1.as_deref(), Some("archived"));
-    let policy = AgentPolicy::parse(
-        &json!({"schema":"ck-agent-policy/v1","version":1,"issued_at_unix_secs":1,
-            "root_key_id":"56fae12f77164627","rule_sets":{},"bindings":[]})
-        .to_string(),
-    )
-    .unwrap();
-    f.store
-        .observe_github_bot_grants(&ActiveBotGrants::Policy, Some(&policy), &local)
-        .unwrap()
-        .unwrap();
-    assert_eq!(f.store.github_bot_routing_mode(), RoutingMode::Policy);
-    assert_eq!(f.state(REPO), ("observed".into(), None));
 }
 
 /// `(stage, card, waiting, refused as repository=code)`
@@ -967,39 +936,21 @@ fn a_complete_look_leaves_a_note_when_there_is_nothing_to_ask_for() {
 }
 
 #[test]
-fn switching_a_bot_off_or_going_back_to_policy_forgets_the_last_look() {
-    let looked = || {
-        let mut f = grants_mode();
-        f.selected(&[]);
-        f.discover();
-        assert_eq!(stage(&f), BotStage::NoRepository);
-        f
-    };
-    let f = looked();
+fn switching_a_bot_off_forgets_the_last_look() {
+    let mut f = grants_mode();
+    f.selected(&[]);
+    f.discover();
+    assert_eq!(stage(&f), BotStage::NoRepository);
     f.store.retire_github_agent(AGENT).unwrap();
     assert_eq!(stage(&f), BotStage::Disabled);
     f.store.put_github_handle(&handle()).unwrap();
     assert_eq!(stage(&f), BotStage::SettingUp);
-
-    let f = looked();
-    let policy = AgentPolicy::parse(
-        &json!({"schema":"ck-agent-policy/v1","version":1,"issued_at_unix_secs":1,
-            "root_key_id":"56fae12f77164627","rule_sets":{},"bindings":[]})
-        .to_string(),
-    )
-    .unwrap();
-    f.store
-        .observe_github_bot_grants(&ActiveBotGrants::Policy, Some(&policy), &local)
-        .unwrap()
-        .unwrap();
-    assert_eq!(stage(&f), BotStage::SettingUp);
 }
 
-/// Before permission cards decide, this computer files a card per repository
-/// itself. Such a card can also expire, be held by another program or end for
-/// good.
+/// An older version filed a card per repository itself. Such a card can also
+/// expire, be held by another program or end for good.
 #[test]
-fn the_records_of_policy_mode_have_a_state_too() {
+fn the_records_of_an_older_version_have_a_state_too() {
     for (state, card, stage, refused) in [
         (
             "pending",

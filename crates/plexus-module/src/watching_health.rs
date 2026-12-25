@@ -184,7 +184,7 @@ pub(crate) fn notes(metrics: &Value) -> Vec<String> {
     notes.extend(failing_watches(&metrics["failingWatches"]));
     notes.extend(held_tools(&metrics["heldTools"]));
     notes.extend(connection_problems(&metrics["connectionProblems"]));
-    let bots = metrics["agentPolicy"]["notes"].as_array();
+    let bots = metrics["botPermissions"]["notes"].as_array();
     notes.extend(
         bots.into_iter()
             .flatten()
@@ -330,7 +330,7 @@ mod tests {
     fn contested_repositories_and_the_bots_own_sentences_are_shown() {
         assert_eq!(
             notes(&json!({"contestedRepositories":["owner/repo"],
-                "agentPolicy":{"notes":["a sentence about a bot"]}})),
+                "botPermissions":{"notes":["a sentence about a bot"]}})),
             [
                 "more than one project has a folder of owner/repo, so no Fonso hears about it; \
                  keep the folder in one project",

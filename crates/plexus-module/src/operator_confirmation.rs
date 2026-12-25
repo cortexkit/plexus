@@ -111,8 +111,6 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | plexus_core::permissions::REVOKE_METHOD
         | crate::app_ops::ADD_MCP
         | crate::app_ops::REMOVE_MCP
-        | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
-        | manifest::ADMIN_AGENT_POLICY_DISABLE_OP
         | manifest::ADMIN_REMOVE_POLICY_OP
         | manifest::ADMIN_REPIN_ACTION_OP => true,
         // Asking first can replace a block, and a restriction with an end one
@@ -186,12 +184,6 @@ pub(crate) fn summary(method: &str, params: &Value) -> Option<String> {
         manifest::ADMIN_REBIND_CREDENTIAL_OP => {
             format!("replace credential authority on {connection}")
         }
-        // While the policies are applied, a newer version can also take
-        // rights away. Switched off, every right already granted stays.
-        manifest::ADMIN_AGENT_POLICY_DISABLE_OP => {
-            "stop applying signed GitHub Fonso policies, so that they no longer take rights away"
-                .to_string()
-        }
         manifest::GITHUB_IMPORT_OP => "import GitHub App handle authority".to_string(),
         manifest::GITHUB_BIND_OP => format!(
             "bind repository authority to GitHub handle {}",
@@ -224,7 +216,6 @@ fn is_composite(method: &str) -> bool {
             | manifest::ADMIN_WIDEN_AND_GRANT_OP
             | manifest::ADMIN_GITHUB_WATCH_PROVISION_OP
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
-            | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
             | manifest::ADMIN_REVOKE_GRANT_OP
             | manifest::ADMIN_REMOVE_POLICY_OP
             | manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP

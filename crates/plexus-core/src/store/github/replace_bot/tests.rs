@@ -1,8 +1,6 @@
-use super::super::policy_apply::tests::{apply, binding, ids, open, policy, store};
+use super::super::bot_permissions::tests::{apply, binding, ids, observe, open, served, store};
 use super::*;
-use crate::agent_registry::BotResidence;
 use crate::credentials::InstallationRepositories;
-use crate::github::agent_policy::bot_grants::ActiveBotGrants;
 use crate::github::control::{
     AttestedApp, AttestedImport, ExistingAttestedApp, InstallationReader,
 };
@@ -67,19 +65,13 @@ fn replace(store: &PlexusStore, slug: &str, app_id: i64) {
 /// vault's list of bot permissions has it now.
 fn approve_cards(store: &PlexusStore, generation: u64, repository: &str) {
     let slug = bot(store).app_handle_id;
-    let rules = policy(1, vec![binding(AGENT, &slug, &[repository])], None);
-    store
-        .observe_github_bot_grants(
-            &ActiveBotGrants::Grants {
-                generation,
-                bindings: rules.0.policy.bindings.clone(),
-            },
-            None,
-            &|_| BotResidence::Local,
-        )
-        .unwrap()
-        .unwrap();
-    let plan = apply(store, &rules);
+    observe(
+        store,
+        generation,
+        vec![binding(AGENT, &slug, &[repository])],
+    )
+    .unwrap();
+    let plan = apply(store, &served(None));
     assert!(
         plan.agents.iter().all(|row| row.conflicts.is_empty()),
         "{:?}",

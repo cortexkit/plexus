@@ -26,6 +26,20 @@ const EXPIRY_MARGIN_MS: i64 = 60_000;
 pub const UNRESOLVABLE_TRANSIENT: &str = "handle_credential_unresolvable{class: transient}";
 pub const UNRESOLVABLE_AUTH_REQUIRED: &str = "handle_credential_unresolvable{class: auth_required}";
 pub const UNRESOLVABLE_PERMANENT: &str = "handle_credential_unresolvable{class: permanent}";
+/// The bot lacks the person's permission for this request. No operator can
+/// repair that and no retry helps by itself, so it has a code of its own. The
+/// `gh` shim reads it.
+pub const PERMISSION_NOT_GIVEN: &str = "bot_permission_not_given";
+
+/// What the Fonso reads with [`PERMISSION_NOT_GIVEN`]. Both names come from
+/// Plexus: the vocabulary's action for the request, and the bound repository.
+pub(crate) fn permission_not_given(action: &str, repository: &str) -> String {
+    format!(
+        "Your GitHub bot doesn't have the permission for this yet ({action} on {repository}). \
+         The person gives it on an approval card."
+    )
+}
+
 pub type BotCredentialFailure = CredentialFailure<BotCredentialDenial>;
 
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +47,7 @@ pub enum BotCredentialDenial {
     Transient,
     AuthRequired,
     Permanent,
+    NotGiven,
     KindNotServed,
     ActionDigestUnsupported,
 }
@@ -45,6 +60,7 @@ impl BotCredentialDenial {
             Self::Transient | Self::KindNotServed => UNRESOLVABLE_TRANSIENT,
             Self::AuthRequired => UNRESOLVABLE_AUTH_REQUIRED,
             Self::Permanent => UNRESOLVABLE_PERMANENT,
+            Self::NotGiven => PERMISSION_NOT_GIVEN,
             Self::ActionDigestUnsupported => super::vocabulary::UNSUPPORTED,
         }
     }
@@ -94,8 +110,8 @@ pub trait HandleCredentialProvider: Send + Sync {
 /// Mints a policy token for a governed GitHub request. An error refuses the
 /// request; governed bot legs cannot use an installation-wide credential.
 pub trait GithubPolicyTokens: Send + Sync {
-    /// Mint for an ordinary handle read. This path requires an applied policy
-    /// and never gives the caller permission to use a broad credential.
+    /// Mint for an ordinary handle read. This path needs the vault's view of
+    /// the bots and never gives the caller permission to use a broad credential.
     fn prepare_handle_read(
         &self,
         agent: &str,
@@ -133,7 +149,7 @@ pub trait GithubPolicyTokens: Send + Sync {
     fn record_leg(&self);
 }
 
-/// A failed suffix read plus the policy kind selected for its narrowed
+/// A failed suffix read plus the kind selected for its narrowed
 /// attempt, if any. The vault refusal stays inside `failure`; the kind only
 /// names the fixed catalog entry so the refusal log can separate kinds.
 pub struct RepoGetFailure {

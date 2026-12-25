@@ -160,11 +160,6 @@ impl Case {
                 ));
                 json!({"plan":super::github_watch_admin_tests::plan(),"dry_run":false})
             }
-            manifest::ADMIN_AGENT_POLICY_ENABLE_OP => json!({}),
-            manifest::ADMIN_AGENT_POLICY_DISABLE_OP => {
-                store.set_github_policy_apply(true).unwrap();
-                json!({})
-            }
             manifest::ADMIN_REMOVE_POLICY_OP => {
                 let policy = store
                     .set_policy("direct", CONNECTION, "search", "block", None)
@@ -279,8 +274,6 @@ const WIDENING: &[&str] = &[
     manifest::ADMIN_WIDEN_AND_GRANT_OP,
     manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
     manifest::ADMIN_GITHUB_WATCH_PROVISION_OP,
-    manifest::ADMIN_AGENT_POLICY_ENABLE_OP,
-    manifest::ADMIN_AGENT_POLICY_DISABLE_OP,
     manifest::ADMIN_REMOVE_POLICY_OP,
     manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
 ];
@@ -867,9 +860,8 @@ async fn a_fonso_leaving_while_the_confirmation_is_open_stops_the_setup() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn safety_repeat_choices_skips_only_signed_rules_and_stored_search_key() {
+async fn safety_repeat_choices_skips_only_the_stored_search_key() {
     for (method, still_prompts) in [
-        (manifest::ADMIN_AGENT_POLICY_ENABLE_OP, false),
         (manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP, false),
         (manifest::ADMIN_GRANT_OP, true),
     ] {
@@ -1137,7 +1129,6 @@ async fn ungated_ceremonies_never_request_confirmation() {
             json!({"provider":"exa","count":99,"dry_run":false}),
         ),
         (relay::STATUS_OP, json!({})),
-        (manifest::ADMIN_AGENT_POLICY_PREVIEW_OP, json!({})),
         (
             manifest::ADMIN_DELETE_CONNECTION_OP,
             json!({"connection_id":CONNECTION,"dry_run":false}),

@@ -41,7 +41,7 @@ It comes from the same frame handler, but uses a fake vault that refuses
 `credential.policy_token` with `policy_token_scope_unavailable` / `permanent`.
 Regenerate it with:
 
-    PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module agent_policy::tests::token_tests::policy_token_scope_unavailable_is_a_non_retryable_bot_read -- --exact
+    PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module bot_permissions::tests::token_tests::policy_token_scope_unavailable_is_a_non_retryable_bot_read -- --exact
 
 ## Reply shapes
 

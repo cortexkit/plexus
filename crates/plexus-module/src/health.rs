@@ -78,9 +78,9 @@ type CredentialRepairSource = Box<dyn Fn() -> BTreeMap<String, String> + Send + 
 
 pub struct HealthState {
     pub(crate) relay: Arc<crate::relay::Status>,
-    pub(crate) agent_policy: std::sync::Mutex<crate::agent_policy::Snapshot>,
-    pub(crate) agent_policy_wake: tokio::sync::Notify,
-    pub(crate) agent_policy_wakes: Arc<crate::agent_policy::Wakes>,
+    pub(crate) bot_permissions: std::sync::Mutex<crate::bot_permissions::Snapshot>,
+    pub(crate) bot_permissions_wake: tokio::sync::Notify,
+    pub(crate) bot_permissions_wakes: Arc<crate::bot_permissions::Wakes>,
     pub(crate) store_metrics: std::sync::Mutex<serde_json::Value>,
     /// What CortexKit's GitHub app does here, read with `store_metrics`.
     pub(crate) github_app: std::sync::Mutex<crate::watching_health::AppHealth>,
@@ -348,9 +348,9 @@ impl HealthState {
         let now = now_ms();
         Self {
             relay: Arc::new(crate::relay::Status::default()),
-            agent_policy: std::sync::Mutex::default(),
-            agent_policy_wake: tokio::sync::Notify::new(),
-            agent_policy_wakes: Arc::default(),
+            bot_permissions: std::sync::Mutex::default(),
+            bot_permissions_wake: tokio::sync::Notify::new(),
+            bot_permissions_wakes: Arc::default(),
             store_metrics: std::sync::Mutex::new(serde_json::json!({})),
             github_app: Default::default(),
             outbox_health: std::sync::Mutex::new(CachedOutboxHealth::default()),
@@ -963,7 +963,7 @@ impl HealthState {
         let metrics = {
             let mut metrics = json!({
                 "githubPolling": self.relay.polling_status(),
-                "agentPolicy": self.agent_policy.lock().unwrap_or_else(|p| p.into_inner()).status(),
+                "botPermissions": self.bot_permissions.lock().unwrap_or_else(|p| p.into_inner()).status(),
                 "githubAppsRelay": self.relay.apps_state(),
                 "githubHubConsumer": {
                     "connected": hub.connected,

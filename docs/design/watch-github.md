@@ -124,8 +124,8 @@ transitions are logged.
 | Work | Rule |
 | --- | --- |
 | Calls, approvals and health probes on operator GitHub connections (`conn-github-*`) | This computer's own store and sign-in; grants, policy and approval apply as for any connection |
-| `issue_ticket`, `add_write_connection`, `add_poll_connection`, `grant_label`, `rebind_credential`, `agent_policy.enable` and the other ceremonies | Same |
-| Loading, watching and applying the bot policy and bot grants | Same |
+| `issue_ticket`, `add_write_connection`, `add_poll_connection`, `grant_label`, `rebind_credential` and the other ceremonies | Same |
+| Reading the vault's view of the bots and applying it | Same |
 | Catalog plugins, added MCP servers, `web_search`, `github_code_search` | Same |
 | Write reconciliation, waiting approvals, receipt sweeps, retention and polls of connections other than GitHub | Same |
 | A Fonso's GitHub bot work | Runs where the Fonso lives |
@@ -135,9 +135,8 @@ Where a Fonso lives comes from `AgentRegistry::bot_residence`, read fresh from
 Agents and Projects. Only `Local` admits, and this store's own record of a move
 must agree. App keys can be in the vaults of several computers; because a Fonso
 lives on one at a time, one computer sets up its bot and asks for its
-repositories. In the vault's `grants` mode it sends the vault one complete list per
-bot, and the vault files one card for it; in `policy` mode Plexus files a card per
-repository. A bot whose Fonso isn't known to live here gets no list, because an
+repositories: it sends the vault one complete list per bot, and the vault files one
+card for it. A bot whose Fonso isn't known to live here gets no list, because an
 empty one withdraws its open card.
 
 A Fonso without a residence record gets the status `unclaimed`. When that answer is
@@ -167,11 +166,9 @@ the others.
 
 A vault grants view may list a bot that isn't set up on this computer. Plexus
 leaves a bot out when its Fonso lives elsewhere, was deleted or is unknown to
-Agents and Projects, and applies the rest. That holds in grants mode, where the
-vault's list decides the bindings, and when the vault returns to policy mode, where
-the signed bot policy does. A bot that is moving keeps the bindings it has. A listed bot whose
-Fonso lives here but has no enabled handle refuses the view, because its setup is
-incomplete. If Agents and Projects can't say where the Fonso lives, the previous
+Agents and Projects, and applies the rest. A bot that is moving keeps the bindings
+it has. A listed bot whose Fonso lives here but has no enabled handle refuses the
+view, because its setup is incomplete. If Agents and Projects can't say where the Fonso lives, the previous
 bindings stay and the next pass tries again.
 
 ## Fixtures

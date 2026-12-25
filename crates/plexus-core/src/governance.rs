@@ -1999,12 +1999,15 @@ where
         self.github_policy_tokens = Some(tokens);
     }
 
+    /// Stand in for a vault that gives these keys, and whose view of the bots'
+    /// repositories is what the store has.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn with_test_github_policy_tokens(
         mut self,
         tokens: impl crate::github::credential::GithubPolicyTokens + 'static,
     ) -> Self {
+        self.store.assume_github_vault_view();
         self.set_github_policy_tokens(Arc::new(tokens));
         self
     }
@@ -2740,9 +2743,13 @@ where
                     Ok(token) => token,
                     Err(failure) => {
                         self.abandon_marked_transmit(reservation);
-                        return self
-                            .deny_before_transmit(reservation, failure.error.code().into())
-                            .with_read_retryable(failure.error.read_retryable());
+                        return self.deny_without_bot_key(
+                            reservation,
+                            failure.error,
+                            leg.binding
+                                .map_or(reservation.action.as_str(), |binding| binding.action()),
+                            leg.repository,
+                        );
                     }
                 }
             }
@@ -2757,9 +2764,9 @@ where
                             failure,
                         );
                         self.abandon_marked_transmit(reservation);
-                        return self
-                            .deny_before_transmit(reservation, denial.code().into())
-                            .with_read_retryable(denial.read_retryable());
+                        let (action, repository) = Self::handle_read_target(reservation)
+                            .unwrap_or((&reservation.action, String::new()));
+                        return self.deny_without_bot_key(reservation, denial, action, &repository);
                     }
                 }
             }
@@ -2791,8 +2798,8 @@ where
             },
         };
         if github_leg.is_some()
-            && self.store.github_bot_routing_mode()
-                == crate::storage::github_bot_grants::RoutingMode::Fenced
+            && self.store.github_vault_view()
+                == crate::storage::github_bot_grants::VaultView::Waiting
         {
             self.abandon_marked_transmit(reservation);
             return self

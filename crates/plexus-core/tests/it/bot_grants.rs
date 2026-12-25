@@ -1,9 +1,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use plexus_core::credentials::{
-    CkcredRouteError, CkcredRoutePeer, PolicyTokenFailure, PolicyTokenMode,
-};
+use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer, PolicyTokenFailure};
 use plexus_core::github::{
-    agent_policy::bot_grants::{decode_active, ActiveBotGrants, WatchNotice},
+    bot_permissions::vault_view::{decode_active, ActiveBotGrants, ReadFailure, WatchNotice},
     manifest_binding::wire::{BindingsProposal, Failure, GroupsProposal, RepositoryAnswer},
 };
 use serde_json::{json, Value};
@@ -44,17 +42,33 @@ fn producer_samples_match_the_pinned_sha256sums() {
 
 #[test]
 fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
-    assert!(matches!(
-        decode_active(sample("bot-grants-active-policy.json")),
-        Ok(ActiveBotGrants::Policy)
-    ));
-    let ActiveBotGrants::Grants {
+    // A vault in another mode, or one that doesn't know the call, has no view.
+    // Anything else that isn't a view says nothing about it.
+    for (reply, failure) in [
+        (
+            sample("bot-grants-active-policy.json"),
+            ReadFailure::NotInGrantsMode,
+        ),
+        (json!({"code":"unknown_method"}), ReadFailure::Unsupported),
+        (
+            json!({"result":{"error":{"code":"unsupported_method"}}}),
+            ReadFailure::Unsupported,
+        ),
+        (
+            json!({"result":{"error":{"code":"store_error","class":"transient"}}}),
+            ReadFailure::Unreadable,
+        ),
+    ] {
+        assert_eq!(
+            decode_active(reply.clone()).unwrap_err(),
+            failure,
+            "{reply}"
+        );
+    }
+    let ActiveBotGrants {
         generation,
         bindings,
-    } = decode_active(sample("bot-grants-active-grants.json")).unwrap()
-    else {
-        panic!("expected grants mode")
-    };
+    } = decode_active(sample("bot-grants-active-grants.json")).unwrap();
     assert_eq!(generation, 1);
     assert_eq!(bindings.len(), 1);
     assert_eq!(bindings[0].agent, "agent_example_a");
@@ -72,8 +86,15 @@ fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
         json!({"result":{"mode":"future","generation":null,"bindings":null}}),
         json!({"result":{"mode":"grants","generation":1,"bindings":[],"unknown":true}}),
         json!({"result":["policy",null,null]}),
+        json!({"result":{"mode":"grants","generation":1,"bindings":[
+            ["github", "agent_example_a", "github_app:plex-alfonso", ["org/r"]]
+        ]}}),
     ] {
-        assert!(decode_active(bad.clone()).is_err(), "{bad}");
+        assert_eq!(
+            decode_active(bad.clone()).unwrap_err(),
+            ReadFailure::Unreadable,
+            "{bad}"
+        );
     }
     for resources in [
         json!(["Org/x"]),
@@ -83,7 +104,11 @@ fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
     ] {
         let mut bad = sample("bot-grants-active-grants.json");
         bad["result"]["bindings"][0]["resources"] = resources;
-        assert!(decode_active(bad.clone()).is_err(), "{bad}");
+        assert_eq!(
+            decode_active(bad.clone()).unwrap_err(),
+            ReadFailure::Unreadable,
+            "{bad}"
+        );
     }
     let mut bad = sample("bot-grants-watch-switch.json");
     bad["bindings"] = json!([]);
@@ -129,7 +154,7 @@ fn producer_refusals_and_vault_owned_card_decode() {
 }
 
 #[test]
-fn producer_once_refusal_is_permanent_and_keeps_vault_grants_mode() {
+fn a_refused_approval_proof_reads_as_a_missing_approval() {
     struct Vault;
     impl CkcredRoutePeer for Vault {
         fn call(&self, method: &str, _: Value) -> Result<Value, CkcredRouteError> {
@@ -138,10 +163,9 @@ fn producer_once_refusal_is_permanent_and_keeps_vault_grants_mode() {
         }
     }
     let failure = Vault
-        .policy_token("github_app:plex-alfonso", "comment", "org/r", None, None)
+        .policy_token("github_app:plex-alfonso", "comment", "org/r", None)
         .unwrap_err();
-    assert_eq!(failure.error.mode, PolicyTokenMode::Grants);
-    assert_eq!(failure.error.failure, PolicyTokenFailure::ApprovalRequired);
+    assert_eq!(failure.error, PolicyTokenFailure::ApprovalRequired);
 }
 
 /// Every reply the vault recorded for `manifest.propose_bindings`, in the
@@ -302,6 +326,6 @@ fn recorded_replies_about_new_permission_groups_are_read_as_the_vault_means_them
     assert_eq!(active["case"], "bot-grants-active-after-the-yes");
     assert!(matches!(
         decode_active(active["body"].clone()),
-        Ok(ActiveBotGrants::Grants { generation: 2, bindings }) if bindings.len() == 1
+        Ok(ActiveBotGrants { generation: 2, bindings }) if bindings.len() == 1
     ));
 }

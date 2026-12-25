@@ -3315,7 +3315,7 @@ mod tests {
             hub_events_ready: tokio::sync::Notify::new(),
             usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
-            github_bot_routing: Default::default(),
+            github_vault_view: Default::default(),
             github_move_dispatches: Default::default(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),

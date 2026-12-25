@@ -5,11 +5,9 @@ use crate::connections_app::{GITHUB_BOT, GITHUB_COVERAGE};
 use plexus_core::agent_projects::AgentProjects;
 use plexus_core::agent_registry::BotResidence;
 use plexus_core::credentials::InstallationRepositories;
-use plexus_core::github::agent_policy::bot_grants::decode_active;
+use plexus_core::github::bot_permissions::vault_view::decode_active;
 use plexus_core::github::control::{AttestedApp, AttestedImport, InstallationReader};
-use plexus_core::github::manifest_binding::{
-    ApprovalPass, BindingCards, CardReply, CardRequest, Progress,
-};
+use plexus_core::github::manifest_binding::{DiscoveryPass, Progress};
 use std::sync::Mutex;
 
 const AGENT: &str = "agent_0123456789abcdef";
@@ -75,13 +73,6 @@ impl CkcredRoutePeer for Vault {
     }
 }
 
-struct NoCards;
-impl BindingCards for NoCards {
-    fn manifest_binding_card(&self, _: CardRequest<'_>) -> Result<CardReply, String> {
-        panic!("the vault files the cards")
-    }
-}
-
 #[derive(Default)]
 struct World {
     installation: Installation,
@@ -105,10 +96,9 @@ impl World {
     }
 
     fn look(&mut self, store: &PlexusStore) {
-        ApprovalPass {
+        DiscoveryPass {
             store,
             vault: &self.vault,
-            cards: &NoCards,
             reader: &self.installation,
             lives_here: &|_| true,
             agent_projects: &AgentProjects::new(None),
@@ -132,7 +122,7 @@ fn permit(store: &PlexusStore, repositories: &[&str]) {
         decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":bindings}}))
             .unwrap();
     store
-        .observe_github_bot_grants(&view, None, &|_| BotResidence::Local)
+        .observe_github_bot_grants(&view, &|_| BotResidence::Local)
         .unwrap()
         .unwrap();
 }

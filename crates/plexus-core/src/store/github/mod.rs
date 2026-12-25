@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 pub mod agent_move;
 mod attested_probe;
+pub(super) mod bot_permissions;
 mod invoke_grant;
-pub(super) mod policy_apply;
 mod read_grant;
 mod replace_bot;
 pub use read_grant::GithubHandleReadGrant;
@@ -286,14 +286,6 @@ fn bind_repo_on_conn(
 }
 
 pub(super) fn rewrite_filters(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<()> {
-    rewrite_filters_with_generation(conn, handle, true)
-}
-
-fn rewrite_filters_with_generation(
-    conn: &rusqlite::Connection,
-    handle: &str,
-    bump_generation: bool,
-) -> rusqlite::Result<()> {
     let (principal, connection_id): (String, String) = conn.query_row(
         "SELECT connection_principal, connection_id FROM github_app_handle WHERE app_handle_id=?1",
         [handle],
@@ -327,16 +319,9 @@ fn rewrite_filters_with_generation(
             json_set(json_set(resource_filters, '$.values.repo', json(?3)),
                 '$.values.owner', ?4),
             '$.write_enabling', json('[\"owner\",\"repo\"]')),
-             generation=generation+?6, updated_at_ms=?5
+             generation=generation+1, updated_at_ms=?5
          WHERE principal=?1 AND connection_id=?2",
-        params![
-            principal,
-            connection_id,
-            json,
-            owner,
-            now_ms(),
-            bump_generation
-        ],
+        params![principal, connection_id, json, owner, now_ms()],
     )?;
     if updated != 1 {
         return Err(rusqlite::Error::QueryReturnedNoRows);
@@ -1344,8 +1329,8 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
         self.github_bot_move_gate(agent)
             .map_err(|_| "store_failure".into())
     }
-    fn bot_bindings_fenced(&self) -> bool {
-        self.github_bot_routing_mode() == super::github_bot_grants::RoutingMode::Fenced
+    fn waits_for_vault_view(&self) -> bool {
+        self.github_vault_view() == super::github_bot_grants::VaultView::Waiting
     }
 
     fn handle(&self, id: &str) -> Result<Option<crate::github::facade::gates::Handle>, String> {
@@ -2670,30 +2655,6 @@ impl PlexusStore {
         &self,
         bind: &GithubHandleBind,
     ) -> Result<Result<Value, String>, StoreError> {
-        self.bind_github_handle_repos_inner(bind, None)
-    }
-
-    pub(crate) fn bind_github_manifest_repository(
-        &self,
-        record: &super::github_manifest_binding::BindingRecord,
-        installation: Vec<String>,
-    ) -> Result<Result<Value, String>, StoreError> {
-        self.bind_github_handle_repos_inner(
-            &GithubHandleBind {
-                app_handle_id: record.app_handle_id.clone(),
-                repositories: vec![record.repository.clone()],
-                installation,
-                dry_run: false,
-            },
-            Some(record),
-        )
-    }
-
-    fn bind_github_handle_repos_inner(
-        &self,
-        bind: &GithubHandleBind,
-        manifest: Option<&super::github_manifest_binding::BindingRecord>,
-    ) -> Result<Result<Value, String>, StoreError> {
         use serde_json::json;
         let refusal = std::sync::Mutex::new(None::<String>);
         // Compared and stored in canonical form; a name listed twice in
@@ -2711,11 +2672,6 @@ impl PlexusStore {
             .map(|name| crate::github::canonical_repository(name))
             .collect();
         let result = self.inner.with_overview_write(|tx| {
-            // The switch may have flipped after the watcher's installation read.
-            if manifest.is_some() && (policy_apply::enabled_on_conn(tx)?
-                || super::github_bot_grants::last_seen_grants(tx)?) {
-                return Ok((json!({"deferred_to_policy": true}), false));
-            }
             // A refusal rolls the transaction back through an error and leaves
             // its code here for the caller.
             let refuse = |code: String| -> rusqlite::Result<(Value, bool)> {
@@ -2803,9 +2759,6 @@ impl PlexusStore {
                     |row| row.get(0),
                 )?
             };
-            if let Some(record) = manifest {
-                super::github_manifest_binding::finish_bind(tx, record)?;
-            }
             Ok((json!({
                 "app_handle_id": bind.app_handle_id,
                 "connection_id": connection_id,

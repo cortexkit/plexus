@@ -120,6 +120,7 @@ async fn activation_routes_the_first_resident_read_and_release_unregisters_the_s
         runtime,
     });
     let peers = PeersFixture::default();
+    destination.assume_github_vault_view();
     stage(&source, &destination, &peers).await;
     dispatch_live(&state, &peers, &envelope(Op::Activate, scope_cut()))
         .await

@@ -5,7 +5,7 @@ const LEGACY_HASH: &str = "sha256:0c7b15c538e300d7538923c11a6c3bf905197b3d664986
 const CREDENTIAL: &[u8] = b"plexus:vault-reference:v1\0apikey:fixture";
 
 #[test]
-fn bot_grants_startup_fence_survives_store_import() {
+fn the_generation_of_the_vaults_last_view_survives_store_import() {
     let f = Fixture::new();
     let source = open_sqlite(&descriptor(&f.from).unwrap()).unwrap();
     source.migrate("plexus", MIGRATIONS).unwrap();

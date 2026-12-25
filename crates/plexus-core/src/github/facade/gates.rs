@@ -36,7 +36,8 @@ pub trait GateStore {
         Ok(None)
     }
 
-    fn bot_bindings_fenced(&self) -> bool {
+    /// Whether the vault's view of the bots' repositories isn't there yet.
+    fn waits_for_vault_view(&self) -> bool {
         false
     }
 
@@ -401,9 +402,6 @@ pub(super) fn run_scoped_mode(
             return reply.refuse("G3", "invalid_request");
         }
     };
-    if store.bot_bindings_fenced() {
-        return reply.refuse("G5", crate::github::credential::UNRESOLVABLE_TRANSIENT);
-    }
     let handle = match store.handle_for_agent(agent) {
         Ok(Some(row)) => row,
         Ok(None) => return reply.refuse_g2("agent_handle_unknown"),
@@ -415,6 +413,10 @@ pub(super) fn run_scoped_mode(
             != crate::github::credential::app_reference(&handle.app_handle_id)
     {
         return reply.refuse_g2("agent_handle_unknown");
+    }
+    // A Fonso without a working bot has nothing to wait for.
+    if handle.status == "enabled" && store.waits_for_vault_view() {
+        return reply.refuse("G5", crate::github::credential::UNRESOLVABLE_TRANSIENT);
     }
     // Do not disclose a disabled bot or a repository that no longer belongs
     // to the remote caller, even via the old receipt replay path.

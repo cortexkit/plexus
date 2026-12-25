@@ -3159,6 +3159,7 @@ async fn typed_flow_grant_causes_keep_the_failed_layer() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn typed_flow_github_bot_write_missing_layers_have_full_detail() {
     let fixture = Fixture::new("typed-github");
+    fixture.store.assume_github_vault_view();
     fixture.sql("INSERT INTO github_app_handle(app_handle_id,agent_id,app_id,credential_reference,status,proven_at,connection_principal,connection_id) VALUES ('test-bot','agent_ws',1,'github_app:test-bot','enabled',1,'direct','conn-exa'); INSERT INTO github_repo_binding(repository,app_handle_id) VALUES ('cortexkit/basal','test-bot'); UPDATE catalog_actions SET name='create_issue'; UPDATE grants SET action_selectors='[\"create_issue\"]',risk_ceiling='write'; DELETE FROM grants WHERE grant_id='grant-basal';");
     let body = json!({"name":"github","arguments":{"op":"bot_request","request_nonce":"typed-bot","request":{"action":"issue create","repository":"cortexkit/basal","title":"hello","body":{"body":"body"}}}});
     let denied = fixture

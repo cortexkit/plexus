@@ -515,6 +515,7 @@ fn g7_store_claims_one_approval_atomically_and_preserves_other_agents_approval()
         })
         .unwrap();
     store.bind_github_repo("org/repo", "app-fixture").unwrap();
+    store.assume_github_vault_view();
     let db = Connection::open(scratch.path()).unwrap();
     facade_rows::insert_catalog_action(&db, "add_issue_comment", "write", "{}", true);
     for (grant, agent) in [("module", None), ("agent", Some("agent-fixture"))] {
@@ -893,6 +894,7 @@ fn g7_approval_names_its_carrier_and_a_reused_nonce_gets_a_fresh_one() {
         })
         .unwrap();
     store.bind_github_repo("org/repo", "app-fixture").unwrap();
+    store.assume_github_vault_view();
     let db = Connection::open(scratch.path()).unwrap();
     facade_rows::insert_catalog_action(&db, "add_issue_comment", "write", "{}", true);
     for (grant, grantee, agent) in [
@@ -1155,6 +1157,7 @@ fn real_gate_store(
         })
         .unwrap();
     store.bind_github_repo("org/repo", "app-fixture").unwrap();
+    store.assume_github_vault_view();
     (scratch, store)
 }
 

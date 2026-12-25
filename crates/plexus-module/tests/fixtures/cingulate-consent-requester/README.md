@@ -31,14 +31,6 @@ scope (prefrontal-core, for heads and workers) must list `reserved:plexus` as
 a carrier allowed to open routes to `cingulate`. Cingulate admitting plexus as
 a requester does not replace that route permission.
 
-Manifest-binding cards are separate: Plexus files the vault statement verbatim
-on its own unscoped route, with no authored text or expiry override.
-`vectors/manifest-binding-v1/` is copied verbatim from Cingulate tag
-`manifest-binding-v1.1`, commit `2894c02231c398300b92d2dcfe8ff05a89b806bf`,
-under `test-vectors/manifest-binding-v1/`. Its `SHA256SUMS` hashes to
-`942ab5789d7df13cfad169016feac0c425d669d5cad8bdd1eaff326638b10a23`.
-Plexus does not consume `phone-get-withdrawn.json`, which uses the phone's camelCase wire shape.
-
 `vectors/transient-preview-v1/` is copied verbatim from Cingulate tag
 `transient-preview-v1`, commit `d2c01ac`, under
 `test-vectors/transient-preview-v1/`, which no Cingulate release serves yet. Its
@@ -53,4 +45,4 @@ commit's `consent-requester-v2.md`, which is not copied here, so
 its tag `desktop-answers-requester-v1`. Its `SHA256SUMS` hashes to
 `b2f6aefa318462631f0bc57275657748f82b8d3bbb4d122e46dccb30447e5345`.
 It shows what a requester reads after someone answers in the desktop app on the
-same computer; Plexus reads the two `manifest-binding` files.
+same computer. The cards in it belong to other requesters.

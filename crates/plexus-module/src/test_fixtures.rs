@@ -174,6 +174,7 @@ pub(super) fn imported_runtime_with_provider(
             policies: vec![],
         }])
         .unwrap();
+    store.assume_github_vault_view();
     let transport = Arc::new(MockTransport::default());
     transport.set_response(MockResponse::Success(json!({"items":[
         {"repository":{"full_name":"o/x"}},
