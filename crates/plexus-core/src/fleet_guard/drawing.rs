@@ -17,7 +17,9 @@ use crate::manifest::AppManifest;
 
 /// What one record can hold: rows, so Fonsos times plugins.
 const MAX_ROWS: usize = 64;
-/// How many records one answer can sign, over all sections of a card.
+/// How many records one answer can sign, over all sections of a card. The records themselves allow
+/// 64 (`cortexkit_fleet_records::MAX_DIGESTS`), but an app that can only sign 32 would show such a
+/// card as unreadable. Approvals doesn't hold it back, so this limit rises only with the last app.
 const MAX_CARD_RECORDS: usize = 32;
 /// How long a signed permission may take to reach the computers that it names.
 const DELIVER_WITHIN_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
