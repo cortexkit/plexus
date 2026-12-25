@@ -85,6 +85,8 @@ impl Card {
     }
 }
 
+type InBetween = Box<dyn FnOnce(&mut Vec<Card>) + Send>;
+
 /// Approvals, as far as it holds the cards that Plexus files by itself. It checks each filing as
 /// its contract says.
 #[derive(Default)]
@@ -97,7 +99,7 @@ pub(crate) struct Desk {
     loses_reply: bool,
     loses_filing: bool,
     /// Runs right before the next filing.
-    before_filing: Option<Box<dyn FnOnce(&mut Vec<Card>) + Send>>,
+    before_filing: Option<InBetween>,
 }
 
 fn refused(code: &str) -> ElicitationCallError {
