@@ -220,7 +220,6 @@ class ReleaseAssetsTests(Scratch):
         cases = [
             ("publish", (), "1.2.3", ("darwin-arm64", "linux-x64", "linux-arm64")),
             ("publish-windows", ("--publish-windows",), "1.2.3", TARGETS),
-            ("rehearse", ("--dry-run",), "", TARGETS),
         ]
         for name, flags, floor, targets in cases:
             with self.subTest(name=name):
@@ -249,9 +248,8 @@ class ReleaseAssetsTests(Scratch):
                 manifest = {
                     "binaries": {binary: {"reports": revision} for binary in BINARIES},
                     "stores": {"store.db": 9},
+                    "requires_core": floor,
                 }
-                if floor:
-                    manifest["requires_core"] = floor
                 self.assertEqual(json.loads((output / "release-manifest.json").read_text()), manifest)
 
     def test_assembly_refuses_malformed_macos_app_zip_despite_matching_sidecar(self):
@@ -285,7 +283,7 @@ class ReleaseAssetsTests(Scratch):
                         archive.writestr(NOTICES, NOTICE_BYTES)
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
                 path.with_suffix(".zip.sha256").write_text(f"{digest}  {path.name}\n")
-        result = self.invoke("assemble", built, self.tmp / "out", revision, "--dry-run")
+        result = self.invoke("assemble", built, self.tmp / "out", revision, floor="1.2.3")
         self.assertEqual(result.returncode, 1)
         self.assertIn("Service Connections.app", result.stderr)
 
@@ -329,7 +327,7 @@ class ReleaseAssetsTests(Scratch):
             archive.writestr(NOTICES, NOTICE_BYTES)
 
 
-    def test_tag_requires_a_confirmed_core_floor(self):
+    def test_packages_require_a_confirmed_core_floor(self):
         for floor in ("", "01.2.3", "1.2", "v1.2.3"):
             with self.subTest(floor=floor):
                 result = self.invoke("check-floor", floor=floor)

@@ -1,11 +1,20 @@
 name: Release
 
+# A release publishes files that somebody has installed and tried, so it takes two runs on the
+# same commit:
+# 1. A run started by hand builds, signs and checks the packages. It publishes nothing.
+# 2. After they were tried, an annotated tag names them in a line of its message, as
+#    `packages: <digest>`. The run of the tag builds nothing. It publishes exactly those files.
+# scripts/release/take-tested-packages.py computes the digest and finds the packages.
 on:
   push:
     tags: ['v*']
-  # A manual run rehearses the same build, signing and verification without
-  # writing to GitHub Releases, even when the core floor is not set yet.
   workflow_dispatch:
+    inputs:
+      packages:
+        description: Digest of packages that an earlier run on this commit built. Rehearses a tag, up to publishing.
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -18,7 +27,7 @@ env:
   # Set to the oldest public core that accepts Plexus's registration.
   PLEXUS_REQUIRES_CORE: '0.25.37'
   # A tag publishes only a commit whose native Windows tests passed in CI (see
-  # the verify job), so the Windows builds don't run them again.
+  # the verify job), so the Windows builds here don't run them.
   PLEXUS_PUBLISH_WINDOWS: 'true'
   # Apple Developer team of the signing certificate; public and part of every signature.
   APPLE_TEAM_ID: '5R5846NBPW'
@@ -34,6 +43,8 @@ jobs:
     outputs:
       revision: ${{ steps.source.outputs.revision }}
       version: ${{ steps.source.outputs.version }}
+      # Which tested packages to take. Empty in a run that builds them.
+      packages: ${{ steps.packages.outputs.digest }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -55,6 +66,19 @@ jobs:
             exit 1
           fi
           printf 'revision=%s\nversion=%s\n' "$revision" "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Read which packages were tested
+        id: packages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            PACKAGES=$(python3 scripts/release/take-tested-packages.py from-tag "$GITHUB_REF_NAME")
+          fi
+          printf 'digest=%s\n' "$PACKAGES" >> "$GITHUB_OUTPUT"
 
       - name: Require a core floor and green push CI for a publishable tag
         if: github.event_name == 'push'
@@ -89,6 +113,7 @@ jobs:
   build:
     name: Build ${{ matrix.target }}
     needs: verify
+    if: needs.verify.outputs.packages == ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -329,33 +354,56 @@ jobs:
   assemble:
     name: Verify all assets and generate the release manifest
     needs: [verify, build]
+    # GitHub skips a job after a skipped one unless its condition speaks about the results.
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      needs.build.result == (needs.verify.outputs.packages == '' && 'success' || 'skipped')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ needs.verify.outputs.revision }}
           persist-credentials: false
 
+      - name: Take the packages that were tested
+        if: needs.verify.outputs.packages != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
+          PACKAGES: ${{ needs.verify.outputs.packages }}
+        run: python3 scripts/release/take-tested-packages.py fetch "$RELEASE_REVISION" "$PACKAGES" release-assets
+
       - uses: actions/download-artifact@v4
+        if: needs.verify.outputs.packages == ''
         with:
           pattern: build-*
           path: built-assets
           merge-multiple: true
 
       - name: Verify inventory and checksums, then package the catalog and manifest
+        if: needs.verify.outputs.packages == ''
         shell: bash
         env:
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
         run: |
           flags=()
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            flags+=(--dry-run)
-          fi
           if [[ "$PLEXUS_PUBLISH_WINDOWS" == true ]]; then
             flags+=(--publish-windows)
           fi
           python3 scripts/release/assets.py assemble built-assets release-assets "$RELEASE_REVISION" "${flags[@]}"
+
+      - name: Say how a tag names these packages
+        shell: bash
+        run: |
+          digest=$(python3 scripts/release/take-tested-packages.py digest release-assets)
+          printf 'To publish exactly these files, tag this commit with the line\n\n    packages: %s\n' "$digest" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The title and text that every CortexKit module's release uses. On a tag
       # this stops when the module's page on docs.cortexkit.io doesn't answer.
@@ -385,6 +433,7 @@ jobs:
     name: Start the signed programs on macOS 15
     # The programs are built on a newer macOS. This is the oldest one that CortexKit supports.
     needs: [verify, assemble]
+    if: "!cancelled() && needs.assemble.result == 'success'"
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -422,7 +471,9 @@ jobs:
 
   publish:
     name: Verify uploaded draft and publish release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
+      needs.assemble.result == 'success' && needs.oldest-macos.result == 'success'
     needs: [verify, assemble, oldest-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
