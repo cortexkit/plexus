@@ -95,6 +95,13 @@ mod tests {
                 true,
                 false,
             ),
+            (
+                Exact,
+                "press-office@yandex.com",
+                "press.office@ya.ru",
+                true,
+                false,
+            ),
             (Domain, "example.com", "anna@mail.example.com", true, false),
             (Domain, "example.com", "anna@example.com", true, true),
             (Domain, "example.com", "anna@notexample.com", false, false),
