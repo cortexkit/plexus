@@ -72,53 +72,20 @@ class SkipMainTests(unittest.TestCase):
         self.assertEqual(parse_qs(urlsplit(request.full_url).query)["head_sha"], [sha])
         self.assertEqual(request.get_header("Authorization"), "Bearer read-only-token")
 
-    def test_failed_train_run_does_not_authorize_skipping(self):
+    def test_a_run_that_differs_in_one_point_does_not_authorize_skipping(self):
         sha = "c" * 40
-        run = train_run(sha, conclusion="failure")
-        self.assertFalse(
-            self.main_skip_for(sha, [run]),
-            "failed train runs must not authorize skipping",
-        )
-
-    def test_cancelled_train_run_does_not_authorize_skipping(self):
-        sha = "c" * 40
-        run = train_run(sha, conclusion="cancelled")
-        self.assertFalse(
-            self.main_skip_for(sha, [run]),
-            "cancelled train runs must not authorize skipping",
-        )
-
-    def test_successful_main_run_does_not_authorize_skipping(self):
-        sha = "d" * 40
-        run = train_run(sha, head_branch="main")
-        self.assertFalse(
-            self.main_skip_for(sha, [run]),
-            "only a train ref can authorize duplicate-test skipping",
-        )
-
-    def test_successful_other_workflow_does_not_authorize_skipping(self):
-        sha = "e" * 40
-        run = train_run(sha, path=".github/workflows/other.yml")
-        self.assertFalse(
-            self.main_skip_for(sha, [run]),
-            "only this workflow can authorize duplicate-test skipping",
-        )
-
-    def test_successful_pull_request_run_does_not_authorize_skipping(self):
-        sha = "f" * 40
-        run = train_run(sha, event="pull_request")
-        self.assertFalse(
-            self.main_skip_for(sha, [run]),
-            "only a push run can authorize duplicate-test skipping",
-        )
-
-    def test_successful_run_for_another_sha_does_not_authorize_skipping(self):
-        sha = "0" * 40
-        run = train_run("1" * 40)
-        self.assertFalse(
-            self.main_skip_for(sha, [run]),
-            "only the exact head sha can authorize duplicate-test skipping",
-        )
+        for difference in (
+            {"conclusion": "failure"},
+            {"conclusion": "cancelled"},
+            {"head_branch": "main"},
+            {"path": ".github/workflows/other.yml"},
+            {"event": "pull_request"},
+            {"head_sha": "1" * 40},
+        ):
+            with self.subTest(difference=difference):
+                self.assertFalse(self.main_skip_for(sha, [train_run(sha, **difference)]))
+        self.assertFalse(self.main_skip_for(sha, []))
+        self.assertTrue(self.main_skip_for(sha, [train_run(sha)]))
 
     def test_lookup_paginates_until_the_matching_train_run_is_found(self):
         sha = "2" * 40
@@ -168,14 +135,6 @@ class SkipMainTests(unittest.TestCase):
                 self.assertFalse(SKIP_MAIN_TESTS.should_skip_tests(
                     event, ref, "cortexkit/plexus", "a" * 40, "token", opener=opener))
         opener.assert_not_called()
-
-    def test_main_lookup_without_a_matching_run_fails_safe_to_full_ci(self):
-        def no_matching_run(request, timeout):
-            return io.BytesIO(json.dumps({"workflow_runs": []}).encode())
-
-        self.assertFalse(SKIP_MAIN_TESTS.should_skip_tests(
-            "push", "refs/heads/main", "cortexkit/plexus", "b" * 40,
-            "read-only-token", opener=no_matching_run))
 
     def test_main_lookup_failure_fails_safe_to_running_full_ci(self):
         def unavailable(request, timeout):
