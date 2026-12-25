@@ -403,6 +403,19 @@ impl PlexusStore {
         })
     }
 
+    /// The first time each draft row would survive the removals this computer knows about.
+    pub(crate) fn fleet_counts_from(
+        &self,
+        draft: &cortexkit_fleet_guard::Draft,
+        now_ms: i64,
+    ) -> Result<Vec<Option<u64>>, StoreError> {
+        self.inner.with_read(|conn| {
+            let document = Document::read(conn)?;
+            let env = document.env(FleetMoment::at(now_ms));
+            Ok(Guard::new(AnyRow).counts_from(&document.state, draft, &env))
+        })
+    }
+
     /// The Fonsos that shared permissions let use these plugins as soon as they're installed
     /// here at exactly these versions, by package.
     pub fn fleet_holders_of(

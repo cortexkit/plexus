@@ -494,17 +494,18 @@ fn by_ticked(plugins: Ticked<'_>, shared: bool) -> Vec<(BTreeSet<String>, Asked<
 /// What the person can sign with each question, or `None` when the answer can
 /// only count on this computer.
 fn offered_grants(
+    store: &PlexusStore,
     questions: &[Question<'_>],
     options: &[Value],
     described: &BTreeMap<&str, PluginDescription>,
     place: &PlaceForRecords,
     fleet: &impl Fleet,
-) -> Option<Vec<Value>> {
+) -> Result<Option<Vec<Value>>, Refusal> {
     let agents: Vec<_> = options
         .iter()
         .filter_map(|option| option["id"].as_str())
         .collect();
-    let questions = questions
+    let Some(questions) = questions
         .iter()
         .map(|question| {
             let plugins = question
@@ -514,10 +515,16 @@ fn offered_grants(
                 .collect::<Option<Vec<_>>>()?;
             Some((plugins, agents.clone()))
         })
-        .collect::<Option<Vec<_>>>()?;
-    offer_sections(place, &questions, fleet.now_ms(), &mut || {
-        fleet.new_record_id()
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    blocking_section(|| {
+        offer_sections(store, place, &questions, fleet.now_ms(), &mut || {
+            fleet.new_record_id()
+        })
     })
+    .map_err(super::claims::store_read_failure)
 }
 
 /// Take the permissions to sign out of a card's sections again. The answer then
@@ -705,8 +712,10 @@ pub(super) async fn offer(
         return Err(too_large());
     }
     let name_packages = !matches!(section_packages, SectionPackages::Unnamed);
-    let grants =
-        place.and_then(|place| offered_grants(&questions, &options, &described, &place, fleet));
+    let grants = match place {
+        Some(place) => offered_grants(store, &questions, &options, &described, &place, fleet)?,
+        None => None,
+    };
     let (mut drawn, stored): (Vec<_>, Vec<_>) = questions
         .into_iter()
         .enumerate()

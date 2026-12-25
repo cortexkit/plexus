@@ -6,7 +6,9 @@ use crate::fleet_guard::writing;
 use crate::routes::RouteBinding;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::Tap;
-use plexus_core::fleet_guard::{prepare_switch, PageNames, PluginDescription, PreparedRecord};
+use plexus_core::fleet_guard::{
+    prepare_switch, PageNames, PluginDescription, Preparation, PreparedRecord,
+};
 use plexus_core::storage::catalog_plugins::{
     Install, PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
     PluginPairChangeCause,
@@ -410,19 +412,25 @@ pub(super) async fn prepare_grant(
         Err(refusal) => return Ok(tool_error(refusal.code, &refusal.detail)),
     };
     let shared = &state.runtime.fleet_guard;
-    let prepared = prepare_switch(
-        &place,
-        &plugin,
-        &PageNames {
-            agent_id,
-            agent: Some(&name),
-            computers: &computers,
-        },
-        shared.now_ms(),
-        &mut || shared.new_record_id(),
-    );
-    let Some(prepared) = prepared else {
-        return Ok(only_here());
+    let prepared = blocking_section(|| {
+        prepare_switch(
+            state.store(),
+            &place,
+            &plugin,
+            &PageNames {
+                agent_id,
+                agent: Some(&name),
+                computers: &computers,
+            },
+            shared.now_ms(),
+            &mut || shared.new_record_id(),
+        )
+    });
+    let prepared = match prepared {
+        Ok(Preparation::Ready(prepared)) => prepared,
+        Ok(Preparation::StaysHere(from_ms)) => return Ok(stays_here_reply(from_ms)),
+        Ok(Preparation::Unavailable) => return Ok(only_here()),
+        Err(error) => return Ok(store_failure(&error)),
     };
     let signing = match crate::fleet_guard::tap(state) {
         Tap::Allowed => Signing::Tap,
@@ -435,6 +443,10 @@ pub(super) async fn prepare_grant(
         json!({agent_id: name}),
         json!({package: title}),
     ))
+}
+
+pub(super) fn stays_here_reply(from_ms: u64) -> Value {
+    json!({"result": {"records": [], "reason": "stays_here", "from_ms": from_ms}})
 }
 
 /// What the person does so that their device signs.
