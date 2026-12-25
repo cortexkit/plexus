@@ -2,8 +2,12 @@
 # Shared by CI and the Linux pre-push gate. Report every failed fixture.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-build_result="$(cargo build --locked -p plexus-conformance --bin plexus-conformance --message-format=json)"
-harness="$(printf '%s\n' "$build_result" | python3 -c 'import json,sys; rows=[json.loads(line) for line in sys.stdin]; paths=[r["executable"] for r in rows if r.get("reason")=="compiler-artifact" and r.get("target",{}).get("name")=="plexus-conformance" and r.get("executable")]; assert len(paths)==1, paths; print(paths[0])')"
+# The gate's test build has made the harness already. When that build failed, for
+# example in the tests of another package, the harness is built alone.
+if ! build_result="$(cargo test --workspace --locked --quiet --no-run --message-format=json)"; then
+  build_result="$(cargo build --locked -p plexus-conformance --bin plexus-conformance --message-format=json)"
+fi
+harness="$(python3 scripts/lib/built-program.py plexus-conformance plexus-conformance program <<<"$build_result")"
 fixture_list="$("$harness" list)"
 mapfile -t fixtures <<< "$fixture_list"
 if [ -z "$fixture_list" ]; then fixtures=(); fi

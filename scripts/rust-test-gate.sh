@@ -65,6 +65,7 @@ PY
     rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt --no-self-update
   export RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN"
   export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0
+  export TEST_FILES_IN_MEMORY=1
   run_phase "install CI-pinned nats-server" bash scripts/install-nats-server.sh
 
   # CI runs conformance even after the Rust gate fails, and the guest job is
@@ -757,14 +758,33 @@ run_phase "cargo check --locked -p plexus-core --lib (shipped features)" \
 run_phase "cargo clippy --locked -p plexus-module --bins (shipped features) -- -D warnings" \
   cargo clippy --locked --quiet -p plexus-module --bins -- -D warnings
 
+# On a machine that is thrown away after this run, the tests' files can lie in
+# memory. The tests write thousands of small databases, about 5 GB in all, and
+# otherwise wait for the disk most of the time.
+if [ "${TEST_FILES_IN_MEMORY:-}" = 1 ]; then
+  phase="folder in memory for the tests' files"
+  free_kib="$(df -k --output=avail /dev/shm | tail -n 1)"
+  if [ "$free_kib" -ge $((6 * 1024 * 1024)) ]; then
+    TMPDIR="$(mktemp -d /dev/shm/plexus-gate.XXXXXX)"
+    export TMPDIR
+  else
+    echo "    /dev/shm has only $free_kib KiB free; the tests' files stay on the disk"
+  fi
+fi
+
+# Every test command below names the whole workspace, also where it needs one
+# package. Cargo picks the features of the dependencies for all packages of a
+# command together, so a command for one package compiles most of them again.
+#
 # Compile and run library, binary and integration tests.
 run_phase "cargo test --workspace --locked --quiet" \
   cargo test --workspace --locked --quiet
 
 # Module example diagnostics carry their own credential-redaction contract.
-# The default workspace run already executes core's test=true migration example.
-run_phase "cargo test -p plexus-module --examples --locked --quiet" \
-  cargo test -p plexus-module --examples --locked --quiet
+# The run above already executes core's test=true migration example. It runs
+# once more here, in about four seconds.
+run_phase "cargo test --workspace --examples --locked --quiet" \
+  cargo test --workspace --examples --locked --quiet
 
 # Ignored measurement tests, run once so they cannot rot.
 #
@@ -775,9 +795,13 @@ run_phase "cargo test -p plexus-module --examples --locked --quiet" \
 # asserts that it did real work, so running them here, without any timing
 # threshold, fails on that kind of rot.
 run_ignored_measurements() {
-  local output targets
-  if ! output="$(cargo test --locked --quiet -p plexus-core --lib --test it -- \
-    --ignored 2>&1)"; then
+  local built library integration output targets
+  built="$(cargo test --workspace --locked --quiet --no-run --message-format=json)"
+  library="$(python3 scripts/lib/built-program.py plexus-core plexus_core test <<<"$built")"
+  integration="$(python3 scripts/lib/built-program.py plexus-core it test <<<"$built")"
+  # Cargo starts a package's tests in the package's folder.
+  if ! output="$(cd crates/plexus-core && "$library" --ignored --quiet 2>&1 &&
+    "$integration" --ignored --quiet 2>&1)"; then
     printf '%s\n' "$output" >&2
     exit 1
   fi

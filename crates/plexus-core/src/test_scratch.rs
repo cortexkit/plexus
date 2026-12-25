@@ -20,6 +20,7 @@
 //! clean path, and [`sweep`] reclaims aged leftovers from runs that never got
 //! to drop anything.
 
+use std::cell::Cell;
 use std::fs;
 use std::io::Write;
 use std::ops::Deref;
@@ -137,9 +138,14 @@ pub fn store_path() -> String {
 /// own, and a suite that pays it in every test spends most of its time there.
 /// A database file that already exists is opened as it is.
 ///
+/// The store never waits until the disk has written something down. Nobody
+/// reads its files after a power cut, and on GitHub's Windows machines each
+/// such wait takes about 23 milliseconds, with dozens of them in one test.
+///
 /// Call [`PlexusStore::open`] directly in a test about migrations, creating a
 /// store, ownership, or restoring or importing a database, and wherever the
-/// test itself put the file in place.
+/// test itself put the file in place. It waits for the disk as it does for the
+/// people who run Plexus.
 pub fn open_store(descriptor: &StorageDescriptor) -> Result<PlexusStore, StoreError> {
     if let StorageBackend::Sqlite { path } = &descriptor.backend {
         // `create_new` makes the existence check and the creation one step, so
@@ -156,7 +162,33 @@ pub fn open_store(descriptor: &StorageDescriptor) -> Result<PlexusStore, StoreEr
             Err(error) => panic!("create test store {path}: {error}"),
         }
     }
+    let _opening = OpeningTestStore::on_this_thread();
     PlexusStore::open(descriptor)
+}
+
+thread_local! {
+    static OPENING_TEST_STORE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether [`open_store`] is opening a store on this thread. If so, the store
+/// and the empty files beside it don't have to survive a power cut.
+pub(crate) fn opening_test_store() -> bool {
+    OPENING_TEST_STORE.get()
+}
+
+struct OpeningTestStore;
+
+impl OpeningTestStore {
+    fn on_this_thread() -> Self {
+        OPENING_TEST_STORE.set(true);
+        Self
+    }
+}
+
+impl Drop for OpeningTestStore {
+    fn drop(&mut self) {
+        OPENING_TEST_STORE.set(false);
+    }
 }
 
 /// The database file of a store that has every migration and no data, built
@@ -552,6 +584,21 @@ mod tests {
             "the comparison covers the recorded owner"
         );
         assert_eq!(migrated, database_contents(&copied));
+    }
+
+    /// The program that people run must keep waiting for the disk.
+    #[test]
+    fn only_a_test_store_skips_the_waits_for_the_disk() {
+        const OFF: i64 = 0;
+        const FULL: i64 = 2;
+        let synchronous = |store: &PlexusStore| {
+            store.sql_for_test(|conn| conn.query_row("PRAGMA synchronous", [], |row| row.get(0)))
+        };
+        let descriptor = || crate::storage::plexus_store_descriptor(store_path());
+        let test_store: i64 = synchronous(&open_store(&descriptor()).unwrap());
+        assert_eq!(test_store, OFF);
+        let real_store: i64 = synchronous(&PlexusStore::open(&descriptor()).unwrap());
+        assert_eq!(real_store, FULL);
     }
 
     #[test]

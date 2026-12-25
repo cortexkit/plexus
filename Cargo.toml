@@ -83,3 +83,8 @@ opt-level = 3
 # to release speed; release builds are already optimized and unaffected.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Nearly every test works on a SQLite database. Unoptimized, SQLite's own code
+# takes about a sixth of all the computing that the tests do.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3

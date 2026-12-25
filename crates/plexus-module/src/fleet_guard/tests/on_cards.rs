@@ -4,6 +4,7 @@ use super::always::{email_digest, list_tools, shared_rows, tool_digest, ME};
 use super::denies::{listed, mail_rig, permission, BIRCH, CEDAR, CONNECTION, MAIL};
 use super::*;
 use cortexkit_fleet_guard::cingulate_grant::{ResourceKind, RowInput};
+use plexus_core::consent_card::CONTROL_RPC_TIMEOUT;
 use plexus_core::credentials::{CredentialError, CredentialSource, ResolvedCredential};
 use plexus_core::email::SignIn;
 use plexus_core::scope::CallScope;
@@ -53,6 +54,8 @@ pub(super) struct Desk {
     pub checks_all: AtomicBool,
     pub verifies: AtomicBool,
     pub answer: Mutex<OnCard>,
+    /// Whether anybody answers the cards.
+    attended: AtomicBool,
 }
 
 impl Desk {
@@ -62,6 +65,12 @@ impl Desk {
 
     pub(super) fn answers(&self, answer: impl FnMut(&Value) -> Answer + Send + 'static) {
         *self.answer.lock().unwrap() = Box::new(answer);
+        self.attended.store(true, Ordering::Relaxed);
+    }
+
+    fn nobody_answers(&self) {
+        *self.answer.lock().unwrap() = Box::new(|_| Answer::Nothing);
+        self.attended.store(false, Ordering::Relaxed);
     }
 }
 
@@ -185,6 +194,7 @@ impl CardRig {
             checks_all: true.into(),
             verifies: true.into(),
             answer: Mutex::new(Box::new(|_| Answer::Nothing)),
+            attended: false.into(),
         });
         let sent = Arc::new(MockTransport::default());
         let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
@@ -240,7 +250,14 @@ impl CardRig {
         let request = AuthorizationRequest::new("reserved:basal", CONNECTION, tool, args)
             .with_scope(cedar())
             .with_attributed_agent(CEDAR);
-        let deadline = Instant::now() + Duration::from_secs(8);
+        // The engine waits for an answer until only the time to take the card back is left. A
+        // card that nobody answers uses up the whole wait, so its call gets a short one.
+        let wait = if self.desk.attended.load(Ordering::Relaxed) {
+            Duration::from_secs(3)
+        } else {
+            Duration::from_millis(250)
+        };
+        let deadline = Instant::now() + CONTROL_RPC_TIMEOUT + wait;
         let engine = &self.rig.state.runtime.engine;
         engine.invoke_held(request, deadline)
     }
@@ -270,7 +287,7 @@ impl CardRig {
     /// Whether the call runs without another card.
     fn runs(&self, call: impl FnOnce() -> Result<DispatchOutcome, Denial>) -> bool {
         let (cards, sent) = (self.desk.filed.lock().unwrap().len(), self.sent());
-        self.desk.answers(|_| Answer::Nothing);
+        self.desk.nobody_answers();
         let done = call().is_ok();
         assert_eq!(self.sent() - sent, usize::from(done));
         assert_eq!(
