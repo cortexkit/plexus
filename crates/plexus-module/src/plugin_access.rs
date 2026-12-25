@@ -5,6 +5,7 @@ use crate::catalog_consumer::Fleet;
 use crate::fleet_guard::writing;
 use crate::routes::RouteBinding;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use cortexkit_fleet_guard::Tap;
 use plexus_core::fleet_guard::{prepare_switch, PageNames, PluginDescription, PreparedRecord};
 use plexus_core::storage::catalog_plugins::{
     Install, PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
@@ -423,18 +424,32 @@ pub(super) async fn prepare_grant(
     let Some(prepared) = prepared else {
         return Ok(only_here());
     };
+    let signing = match crate::fleet_guard::tap(state) {
+        Tap::Allowed => Signing::Tap,
+        _ => Signing::Check,
+    };
     Ok(prepared_reply(
         state,
         prepared,
+        signing,
         json!({agent_id: name}),
         json!({package: title}),
     ))
+}
+
+/// What the person does so that their device signs.
+#[derive(Clone, Copy)]
+pub(super) enum Signing {
+    Tap,
+    /// "Verify it's you".
+    Check,
 }
 
 /// What an app needs in order to show a permission, have it signed and publish it.
 pub(super) fn prepared_reply(
     state: &ModuleState,
     prepared: PreparedRecord,
+    signing: Signing,
     names: Value,
     subject_names: Value,
 ) -> Value {
@@ -444,7 +459,10 @@ pub(super) fn prepared_reply(
             "payload_b64url": URL_SAFE_NO_PAD.encode(prepared.payload),
             "card": prepared.card,
             "lines": prepared.lines,
-            "signing": "check",
+            "signing": match signing {
+                Signing::Tap => "tap",
+                Signing::Check => "check",
+            },
         }],
         "names": names,
         "subject_names": subject_names,

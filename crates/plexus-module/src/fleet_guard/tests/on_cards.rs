@@ -399,7 +399,7 @@ async fn a_card_stays_the_same_byte_for_byte_while_the_switch_is_off() {
         fn others(&self, _: &PlexusStore) -> Option<OtherComputers> {
             None
         }
-        fn keys(&self) -> Option<Arc<dyn KeyBook + Send + Sync>> {
+        fn key_book(&self) -> Option<Arc<CarrierBook>> {
             panic!("no card was answered")
         }
         fn new_record_id(&self) -> String {
@@ -489,11 +489,11 @@ async fn a_choice_that_stays_on_this_computer_says_so() {
             false,
             false,
         ),
-        // The choice for an address asks for the check by itself.
+        // It makes a difference only for how the person signs.
         (
             "a tap is enough",
             |rig| rig.desk.checks_all.store(false, Ordering::Relaxed),
-            false,
+            true,
             true,
         ),
         (

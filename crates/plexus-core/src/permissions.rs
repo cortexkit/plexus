@@ -44,7 +44,7 @@ use crate::storage::catalog_plugins::{
     Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
 };
 use crate::storage::fleet_allows::is_shared_allow;
-use crate::storage::fleet_guard::catching_up::catching_up_on_conn;
+use crate::storage::fleet_guard::catching_up::{catching_up_on_conn, waiting_on_conn};
 use crate::storage::fleet_guard::{FleetRevokeRef, FleetRow};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::target_rules::{
@@ -54,12 +54,12 @@ use crate::storage::{AuditActor, AuditRecord, PlexusStore, CATALOG_PRINCIPAL};
 use crate::text::bounded_label;
 
 mod shared;
-use shared::SharedRule;
 pub(crate) use shared::{account_name, subject_names_on_conn};
 pub use shared::{
     list_shared_denies, list_shared_email, signed_row, SharedDenyRow, SharedEmailRow, SignedRow,
     LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
 };
+use shared::{HeldBack, SharedRule};
 
 /// The capability a module declares to serve `permissions.list` and
 /// `permissions.revoke`.
@@ -68,7 +68,8 @@ pub const LIST_METHOD: &str = "permissions.list";
 pub const REVOKE_METHOD: &str = "permissions.revoke";
 /// Reads the signed record behind a shared row.
 pub const RECORD_METHOD: &str = "permissions.record";
-/// What Approvals declares when its apps can show and lift a shared "Don't allow".
+/// What Approvals declares when its apps can show a shared "Don't allow" and have it lifted, and
+/// can have a permission confirmed that was given with a tap.
 pub const SIGNING_CAPABILITY: &str = "permissions-sign/v1";
 /// The module id rows carry, so the page can address a revoke back here.
 const MODULE: &str = "plexus";
@@ -319,9 +320,8 @@ pub struct PluginAccessRow {
     expires_at_ms: Option<i64>,
     /// The permission for several computers that this row comes from.
     fleet: Option<FleetRow>,
-    /// It doesn't count until this computer has caught up with the others, and no grant stands
-    /// for it.
-    catching_up: bool,
+    /// Why it doesn't count yet. No grant stands for it then.
+    held_back: Option<HeldBack>,
 }
 
 impl PluginAccessRow {
@@ -342,8 +342,8 @@ impl PluginAccessRow {
         if let Some(fleet) = &self.fleet {
             wire["fleet"] = json!(fleet);
         }
-        if self.catching_up {
-            wire["problem"] = shared::catching_up_problem();
+        if let Some(held_back) = self.held_back {
+            held_back.mark(&mut wire);
         }
         wire
     }
@@ -410,7 +410,7 @@ fn plugin_rows(
                 granted_at_ms: grant.created_at_ms,
                 expires_at_ms: grant.expires_at,
                 fleet: None,
-                catching_up: false,
+                held_back: None,
             });
         row.granted_at_ms = row.granted_at_ms.max(grant.created_at_ms);
         row.expires_at_ms = match (row.expires_at_ms, grant.expires_at) {
@@ -610,9 +610,27 @@ pub fn list(
     agent_id: Option<&str>,
     now: i64,
 ) -> Result<Vec<ListedRow>, StoreError> {
+    list_with(store, agent_id, NeedsCheck::LeftOut, now)
+}
+
+/// What a list does with permissions that were given with a tap and wait for the person's check
+/// on this computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeedsCheck {
+    Listed,
+    LeftOut,
+}
+
+/// The same as [`list`], with a say about those.
+pub fn list_with(
+    store: &PlexusStore,
+    agent_id: Option<&str>,
+    needs_check: NeedsCheck,
+    now: i64,
+) -> Result<Vec<ListedRow>, StoreError> {
     store.read_permission_rows(|conn| {
         let mut rows = list_on_conn(store, conn, agent_id, now)?;
-        add_paused_access_on_conn(store, conn, agent_id, now, &mut rows)?;
+        add_access_held_back_on_conn(store, conn, agent_id, needs_check, now, &mut rows)?;
         if !rows
             .iter()
             .any(|row| matches!(row, ListedRow::PluginAccess(_)))
@@ -622,7 +640,7 @@ pub fn list(
         let mut shared = store.fleet_rows_on_conn(conn, now)?;
         for row in &mut rows {
             if let ListedRow::PluginAccess(row) = row {
-                if row.catching_up {
+                if row.held_back.is_some() {
                     continue;
                 }
                 row.fleet = shared.remove(&(row.agent_id.clone(), row.package.clone()));
@@ -632,20 +650,28 @@ pub fn list(
     })
 }
 
-/// Add the access that doesn't count until this computer has caught up with the others, each at
-/// the place that it has once it counts. A Fonso that has the plugin all the same, because a
-/// person gave it here meanwhile, keeps the row for that.
-fn add_paused_access_on_conn(
+/// Add the access that doesn't count until this computer has caught up with the others, or until
+/// the person has confirmed it here, each at the place that it has once it counts. A Fonso that
+/// has the plugin all the same, for example because a person gave it here meanwhile, keeps the
+/// row for that.
+fn add_access_held_back_on_conn(
     store: &PlexusStore,
     conn: &rusqlite::Connection,
     agent_id: Option<&str>,
+    needs_check: NeedsCheck,
     now: i64,
     rows: &mut Vec<ListedRow>,
 ) -> rusqlite::Result<()> {
     let paused = catching_up_on_conn(conn, now)?.access;
-    if paused.is_empty() {
+    let waiting = match needs_check {
+        NeedsCheck::Listed => waiting_on_conn(conn, now)?.access,
+        NeedsCheck::LeftOut => Vec::new(),
+    };
+    if paused.is_empty() && waiting.is_empty() {
         return Ok(());
     }
+    let paused = paused.into_iter().map(|row| (row, HeldBack::CatchingUp));
+    let waiting = waiting.into_iter().map(|row| (row, HeldBack::NeedsCheck));
     let connections = crate::storage::fleet_allows::connections_on_conn(conn)?;
     let titles = shared::plugin_titles_on_conn(conn)?;
     let of_modules = rows
@@ -653,7 +679,7 @@ fn add_paused_access_on_conn(
         .position(|row| row.agent_sort_key().is_none())
         .unwrap_or(rows.len());
     let modules = rows.split_off(of_modules);
-    for access in paused {
+    for (access, held_back) in paused.chain(waiting) {
         let Some((connection, title)) = connections
             .get(&access.package)
             .zip(titles.get(&access.package))
@@ -676,7 +702,7 @@ fn add_paused_access_on_conn(
             granted_at_ms: access.granted_at_ms,
             expires_at_ms: None,
             fleet: Some(access.fleet),
-            catching_up: true,
+            held_back: Some(held_back),
         }));
     }
     rows.sort_by(|a, b| a.agent_sort_key().cmp(&b.agent_sort_key()));
@@ -811,9 +837,10 @@ pub fn list_with_scope_reader(
     store: &PlexusStore,
     reader: Option<&dyn crate::scope::ScopeReader>,
     agent_id: Option<&str>,
+    needs_check: NeedsCheck,
     now: i64,
 ) -> Result<Vec<Value>, ListError> {
-    let mut listed: Vec<_> = list(store, agent_id, now)?
+    let mut listed: Vec<_> = list_with(store, agent_id, needs_check, now)?
         .iter()
         .map(ListedRow::to_wire)
         .collect();
@@ -930,10 +957,11 @@ fn uppercase_first(text: &str) -> String {
 pub fn list_rules(
     store: &PlexusStore,
     agent_id: Option<&str>,
+    needs_check: NeedsCheck,
     now: i64,
     zone: RuleDateZone,
 ) -> Result<Vec<RuleRow>, StoreError> {
-    display_rules(store, agent_id, None, now, zone)
+    display_rules(store, agent_id, None, needs_check, now, zone)
 }
 
 /// Read the operator's live rules for a single connection, using Permissions wording.
@@ -943,13 +971,21 @@ pub fn list_connection_rules(
     now: i64,
     zone: RuleDateZone,
 ) -> Result<Vec<RuleRow>, StoreError> {
-    display_rules(store, None, Some(connection), now, zone)
+    display_rules(
+        store,
+        None,
+        Some(connection),
+        NeedsCheck::LeftOut,
+        now,
+        zone,
+    )
 }
 
 fn display_rules(
     store: &PlexusStore,
     agent_id: Option<&str>,
     connection: Option<&str>,
+    needs_check: NeedsCheck,
     now: i64,
     zone: RuleDateZone,
 ) -> Result<Vec<RuleRow>, StoreError> {
@@ -968,7 +1004,7 @@ fn display_rules(
         };
         (rule, date)
     };
-    let shared = shared::tool_rules(store, connection, now)?;
+    let shared = shared::tool_rules(store, connection, needs_check, now)?;
     let rules = rules.into_iter().map(|rule| (rule, None)).chain(
         shared
             .into_iter()
@@ -1150,8 +1186,8 @@ impl RuleRow {
         }
         if let Some(shared) = &self.shared {
             row["fleet"] = json!(shared.fleet);
-            if shared.catching_up {
-                row["problem"] = shared::catching_up_problem();
+            if let Some(held_back) = shared.held_back {
+                held_back.mark(&mut row);
             }
         }
         row
@@ -1215,8 +1251,8 @@ impl RuleRow {
 /// What `permissions.revoke` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RevokeOutcome {
-    /// The row is gone. These of its grants were live and were revoked; access that was still
-    /// catching up has none.
+    /// The row is gone. These of its grants were live and were revoked; access that didn't
+    /// count yet has none.
     Revoked(Vec<HeldGrant>),
     LabelRevoked,
     /// The federated row was deleted and outstanding consent requests for
@@ -1367,12 +1403,13 @@ pub fn apply_durable_revoke(
             .into_iter()
             .find(|row| row.id() == id)
         else {
-            // A paused permission isn't listed, but it comes back once this
-            // computer has caught up. A removal that waited must reach it.
+            // A permission that is paused or waits for the person's check
+            // isn't listed, but it can count later. A removal that waited
+            // must reach it.
             let is_row = |agent: &str, connection: &str| {
                 agent_row_id(agent, connection, PLUGIN_ACCESS_SCOPE) == id
             };
-            let Some(pair) = store.paused_pair_on_conn(conn, now, is_row)? else {
+            let Some(pair) = store.pair_without_grant_on_conn(conn, now, is_row)? else {
                 return Ok((Outcome::NotFound, Vec::new(), Vec::new()));
             };
             if pair.granted_at_ms > requested_at {
@@ -1635,7 +1672,7 @@ pub fn revoke_with_plugin_changes(
     if let Some(recovered) = store.recover_pending_catalog_plugin_grants()? {
         on_plugin_changes(recovered, true);
     }
-    let Some(row) = list(store, None, now)?
+    let Some(row) = list_with(store, None, NeedsCheck::Listed, now)?
         .into_iter()
         .find(|row| row.id() == id)
     else {
@@ -1744,7 +1781,7 @@ fn revoke_plugin_row(
             grant
         })
         .collect();
-    Ok(if revoked.is_empty() && !row.catching_up {
+    Ok(if revoked.is_empty() && row.held_back.is_none() {
         RevokeOutcome::NotFound
     } else {
         RevokeOutcome::Revoked(revoked)

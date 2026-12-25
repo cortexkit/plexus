@@ -8,7 +8,7 @@
 //! request.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use plexus_core::permissions::{self as core_permissions, RevokeOutcome, RuleDateZone};
+use plexus_core::permissions::{self as core_permissions, NeedsCheck, RevokeOutcome, RuleDateZone};
 use plexus_core::storage::{
     email_rules::EmailRule,
     target_rules::{RuleEffect, RuleHolder},
@@ -295,9 +295,15 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
         let read = blocking_section(|| {
             let revoked = store.target_rule_revoked("direct", id)?;
             let rule = if revoked == Some(false) {
-                core_permissions::list_rules(store, None, now, RuleDateZone::Local)?
-                    .into_iter()
-                    .find(|row| row.rule().rule_id == id)
+                core_permissions::list_rules(
+                    store,
+                    None,
+                    NeedsCheck::LeftOut,
+                    now,
+                    RuleDateZone::Local,
+                )?
+                .into_iter()
+                .find(|row| row.rule().rule_id == id)
             } else {
                 None
             };
@@ -364,7 +370,13 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
     // The `plx_` rows are always allows.
     if plexus_core::storage::fleet_allows::is_shared_allow(id) {
         let read = blocking_section(|| {
-            let rules = core_permissions::list_rules(store, None, now, RuleDateZone::Local)?;
+            let rules = core_permissions::list_rules(
+                store,
+                None,
+                NeedsCheck::Listed,
+                now,
+                RuleDateZone::Local,
+            )?;
             let email = core_permissions::list_shared_email(store, None, now)?;
             Ok::<_, cortexkit_store::StoreError>((rules, email))
         });
@@ -391,12 +403,13 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
     if !id.starts_with("plx_") {
         return Err(missing());
     }
-    let row = blocking_section(|| core_permissions::list(store, None, now))
-        .map_err(revoke_failure)?
-        .into_iter()
-        .find(|row| row.id() == id)
-        .ok_or_else(missing)?
-        .to_wire();
+    let row =
+        blocking_section(|| core_permissions::list_with(store, None, NeedsCheck::Listed, now))
+            .map_err(revoke_failure)?
+            .into_iter()
+            .find(|row| row.id() == id)
+            .ok_or_else(missing)?
+            .to_wire();
     let holder = match row["agent_id"].as_str() {
         Some(id) => agent_name(state, id).await,
         None => row["holder"]["label"]
@@ -433,15 +446,22 @@ pub(super) async fn list_reply(
     reader: DaemonScopeReader,
 ) -> Value {
     let rows = blocking_section(|| {
-        let grants = state.runtime.engine.list_permissions(agent_id, now)?;
-        let rules = core_permissions::list_rules(state.store(), agent_id, now, zone)?;
+        // An older Approvals would show such a row as a permission in force.
+        let needs_check = if state.runtime.fleet_guard.needs_check() && approvals_can_sign(state) {
+            NeedsCheck::Listed
+        } else {
+            NeedsCheck::LeftOut
+        };
+        let engine = &state.runtime.engine;
+        let grants = engine.list_permissions(agent_id, needs_check, now)?;
+        let rules = core_permissions::list_rules(state.store(), agent_id, needs_check, now, zone)?;
         let store = state.store();
         let email = store.list_email_rules("direct", agent_id)?;
         let shared_email = core_permissions::list_shared_email(store, agent_id, now)?;
         let stopped_email = store.stopped_email_rules("direct")?;
         let mut denies = core_permissions::list_shared_denies(store, agent_id, None, now)?;
         // An older Approvals would offer to remove such a row, and nothing here can.
-        if !denies.is_empty() && !approvals_can_lift(state) {
+        if !denies.is_empty() && !approvals_can_sign(state) {
             denies.clear();
         }
         Ok((grants, rules, email, shared_email, stopped_email, denies))
@@ -530,12 +550,12 @@ pub(super) fn name_only_listed_denies(rows: &mut [Value]) {
     }
 }
 
-fn approvals_can_lift(state: &ModuleState) -> bool {
+fn approvals_can_sign(state: &ModuleState) -> bool {
     state
         .runtime
         .engine
         .consent_card_client()
-        .is_some_and(|approvals| approvals.can_lift_shared_denies())
+        .is_some_and(|approvals| approvals.can_sign_on_the_page())
 }
 
 pub(super) fn email_computer(state: &ModuleState) -> Result<&str, ErrorBody> {

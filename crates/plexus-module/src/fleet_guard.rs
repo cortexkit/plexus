@@ -12,13 +12,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use cortexkit_fleet_guard::cortexkit_fleet_records::{DeviceKey, KeyBook};
-use cortexkit_fleet_guard::{Answer, Class, OwnKind, PageLimit, Refusal};
+use cortexkit_fleet_guard::{Answer, CarrierBook, Class, OwnKind, PageLimit, Refusal, Tap};
 use cortexkit_store::StoreError;
-use plexus_core::storage::fleet_guard::{CurrentFleet, FleetCall, FleetMoment, FleetStep};
+use plexus_core::storage::fleet_guard::{FleetCall, FleetMoment, FleetStep};
 use plexus_core::storage::now_ms;
 use plexus_core::PlexusStore;
-use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::Notify;
 
@@ -43,6 +41,9 @@ pub(crate) const KINDS: [&str; 4] = [
 pub(crate) const REVOKE_CAPABILITY: &str = "grant-revoke-fleet/v1";
 /// Tells the other computers that this one obeys a shared "Don't allow".
 pub(crate) const DENY_CAPABILITY: &str = "fleet-deny/v1";
+/// Has Connected Devices send the keys that sign after a tap. Without it no such key is known
+/// here, and what one signed waits for good.
+pub(crate) const TAP_CAPABILITY: &str = "fleet-guard-tap/v1";
 
 /// Health says this for a "Don't allow" that can't be obeyed, because nobody here can tell what
 /// it forbids.
@@ -53,6 +54,10 @@ pub(crate) const UNREAD_DENY: &str = "A Don't allow from another computer needs 
 pub(crate) const UNSENT_DENY: &str = "A Don't allow you said may not count on your other \
      computers yet, because Connected Devices hasn't passed it on.";
 
+/// Health says this for a row of the key book that this version can't read.
+pub(crate) const UNREAD_KEYS: &str = "A device or computer of yours can't be checked here until \
+     Service Connections is updated.";
+
 /// How much one page of held records may carry. Base64 adds a third on the way.
 const HELD_PAGE: PageLimit = PageLimit {
     containers: 64,
@@ -62,109 +67,35 @@ const HELD_PAGE: PageLimit = PageLimit {
 /// How long something may wait for Connected Devices before a person hears of it.
 const OVERDUE_MS: i64 = 60 * 60 * 1_000;
 
-/// The keys that Connected Devices trusts now.
-pub(crate) struct Keys {
-    devices: BTreeMap<String, DeviceKey>,
-    computers: BTreeMap<String, Vec<[u8; 32]>>,
-}
-
-impl KeyBook for Keys {
-    fn device(&self, fingerprint: &str) -> Option<DeviceKey> {
-        self.devices.get(fingerprint).cloned()
-    }
-
-    fn computer(&self, box_id: &str) -> Vec<[u8; 32]> {
-        self.computers.get(box_id).cloned().unwrap_or_default()
-    }
-}
-
-/// What the key book says beside the keys.
-pub(crate) struct Book {
-    pub(crate) keys: Keys,
+/// What the key book says beside the keys and the group, which `CarrierBook` reads.
+#[derive(Default)]
+pub(crate) struct Computers {
+    /// This computer.
+    pub(crate) here: Option<String>,
     /// The computers that are paired with this one now. The book also keeps the keys of others,
     /// for the removals they signed, and a new permission must not name those.
     pub(crate) paired: BTreeSet<String>,
-    pub(crate) fleet: CurrentFleet,
-    pub(crate) box_id: Option<String>,
 }
 
-impl Book {
-    pub(crate) fn parse(book: &Value) -> Option<Self> {
-        #[derive(Deserialize)]
-        struct Wire {
-            devices: Vec<Device>,
-            computers: Vec<Computer>,
+impl Computers {
+    pub(crate) fn read(message: &[u8]) -> Self {
+        let Ok(book) = serde_json::from_slice::<Value>(message) else {
+            return Self::default();
+        };
+        let text = |value: &Value| {
+            let text = value.as_str().filter(|text| !text.is_empty());
+            text.map(str::to_owned)
+        };
+        let rows = book["computers"].as_array();
+        Self {
+            here: text(&book["box_id"]),
+            paired: rows
+                .into_iter()
+                .flatten()
+                .filter(|row| row["paired"] == true)
+                .filter_map(|row| text(&row["box_id"]))
+                .collect(),
         }
-        #[derive(Deserialize)]
-        struct Device {
-            fingerprint: String,
-            public_key_b64url: String,
-            registered_at_ms: u64,
-            #[serde(default)]
-            removed_after: Option<u64>,
-        }
-        #[derive(Deserialize)]
-        struct Computer {
-            box_id: String,
-            public_keys_b64url: Vec<String>,
-            #[serde(default)]
-            paired: Option<Value>,
-        }
-
-        let wire = Wire::deserialize(book).ok()?;
-        // A key that can't be read is left out: its records then wait for a known signer,
-        // and all the others still count.
-        let devices = wire
-            .devices
-            .into_iter()
-            .filter_map(|device| {
-                let key = DeviceKey {
-                    public_key: URL_SAFE_NO_PAD.decode(device.public_key_b64url).ok()?,
-                    registered_at_ms: device.registered_at_ms,
-                    removed_after: device.removed_after,
-                };
-                Some((device.fingerprint, key))
-            })
-            .collect();
-        let paired = wire
-            .computers
-            .iter()
-            .filter(|computer| computer.paired == Some(Value::Bool(true)))
-            .map(|computer| computer.box_id.clone())
-            .collect();
-        let computers = wire
-            .computers
-            .into_iter()
-            .map(|computer| {
-                let keys = computer
-                    .public_keys_b64url
-                    .into_iter()
-                    .filter_map(|key| URL_SAFE_NO_PAD.decode(key).ok()?.try_into().ok())
-                    .collect();
-                (computer.box_id, keys)
-            })
-            .collect();
-        Some(Self {
-            keys: Keys { devices, computers },
-            paired,
-            fleet: current_fleet(book),
-            box_id: book["box_id"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned),
-        })
-    }
-}
-
-/// The group this computer belongs to, as the key book says it.
-///
-/// A missing `fleet_id` says nothing: Connected Devices doesn't know the group yet, or its
-/// version doesn't name it, and the last known group stays. Only `null` means no group.
-fn current_fleet(book: &Value) -> CurrentFleet {
-    match book.get("fleet_id") {
-        Some(Value::Null) => CurrentFleet::None,
-        Some(Value::String(id)) if !id.is_empty() => CurrentFleet::Is(id.clone()),
-        _ => CurrentFleet::NotSaid,
     }
 }
 
@@ -180,7 +111,15 @@ pub(crate) struct Shared {
     /// Held from a step to the queueing of its answers, so that an older answer can't take
     /// the place of a newer one.
     steps: Mutex<()>,
-    keys: Mutex<Option<Arc<Keys>>>,
+    /// The keys and the group of each step. `None` before the first key book of this process.
+    book: Mutex<Option<Arc<CarrierBook>>>,
+    /// Some row of the last key book couldn't be read.
+    unread_keys: AtomicBool,
+    /// What the person's setting said at the last step that asked for it. It's here to notice
+    /// that the setting is another one now, and to show on the Permissions page the same reason
+    /// that the other computers were told. No step may accept a permission by it.
+    last_tap: Mutex<Tap>,
+    waits_for_setting: AtomicBool,
     writes: writing::Switch,
     group: Mutex<Option<writing::Group>>,
     answers: Mutex<BTreeMap<String, Unheard>>,
@@ -229,9 +168,24 @@ impl Shared {
         self.fixed_time.lock().unwrap().unwrap_or_else(now_ms)
     }
 
-    /// The keys that a signature is checked with now.
-    pub(crate) fn keys(&self) -> Option<Arc<Keys>> {
-        self.keys.lock().unwrap().clone()
+    /// The keys that a signature is checked with now, and the group.
+    pub(crate) fn book(&self) -> Option<Arc<CarrierBook>> {
+        self.book.lock().unwrap().clone()
+    }
+
+    /// Connected Devices can't tell any more when a device is removed, so its keys are gone until
+    /// it sends the next key book. The group stays.
+    fn lose_keys(&self) {
+        if let Some(book) = self.book.lock().unwrap().as_mut() {
+            Arc::make_mut(book).lost();
+        }
+    }
+
+    /// Whether some permission was given with a tap and, as the last step found, waits for the
+    /// person's check on this computer.
+    pub(crate) fn needs_check(&self) -> bool {
+        self.waits_for_setting.load(Ordering::Acquire)
+            && *self.last_tap.lock().unwrap() == Tap::NeedsCheck
     }
 
     fn unheard(&self) -> Vec<Answer> {
@@ -273,10 +227,22 @@ impl Shared {
             self.all_records_wanted.store(true, Ordering::Release);
         }
         self.in_fleet.store(step.in_fleet, Ordering::Release);
+        self.waits_for_setting
+            .store(step.waits_for_setting, Ordering::Release);
         *self.next_change_ms.lock().unwrap() = step.next_change_ms;
         self.to_send.notify_one();
         self.timer.notify_one();
     }
+}
+
+/// Whether a tap is enough on this computer, as the person's setting says now.
+///
+/// It asks Approvals and can take a second, so never call it inside a transaction.
+pub(crate) fn tap(state: &ModuleState) -> Tap {
+    let approvals = state.runtime.engine.consent_card_client();
+    approvals.map_or(Tap::Unknown, |approvals| {
+        blocking_section(|| approvals.tap())
+    })
 }
 
 /// Run one step of the guard, tell whoever gained or lost a plugin, and queue the answers.
@@ -284,36 +250,73 @@ pub(crate) fn step(
     state: &ModuleState,
     call: FleetCall<'_>,
 ) -> Result<Result<FleetStep, Refusal>, StoreError> {
+    let tap = match call {
+        // The first one comes before the module answers any call, and no start waits for
+        // Approvals. The other two change no permission.
+        FleetCall::Opened { .. } | FleetCall::Answered { .. } | FleetCall::Signed { .. } => None,
+        _ => Some(tap(state)),
+    };
+    step_with(state, call, tap)
+}
+
+fn step_with(
+    state: &ModuleState,
+    call: FleetCall<'_>,
+    tap: Option<Tap>,
+) -> Result<Result<FleetStep, Refusal>, StoreError> {
     let place = match call {
         FleetCall::KeyBook { .. } | FleetCall::CaughtUp { .. } => writing::place_for_denies(state),
         _ => None,
     };
-    run_step(state, |store, moment| {
+    run_step(state, tap, |store, moment| {
         store.fleet_step_with_denies(call, moment, place)
     })
 }
 
+/// `tap` is what the person's setting says now, or `None` for a step that didn't ask.
 fn run_step<E>(
     state: &ModuleState,
+    tap: Option<Tap>,
     work: impl FnOnce(&PlexusStore, FleetMoment<'_>) -> Result<Result<FleetStep, E>, StoreError>,
 ) -> Result<Result<FleetStep, E>, StoreError> {
     let shared = &state.runtime.fleet_guard;
     let _one_at_a_time = shared.steps.lock().unwrap();
-    let keys = shared.keys();
+    let book = shared.book();
     let result = plugin_access::run_write(state, |store| {
         work(
             store,
             FleetMoment {
-                keys: keys.as_deref().map(|keys| keys as &dyn KeyBook),
+                book: book.as_deref(),
+                tap: tap.unwrap_or_default(),
                 now_ms: shared.now_ms(),
             },
         )
     })?;
     if let Ok(step) = &result {
+        if let Some(tap) = tap {
+            *shared.last_tap.lock().unwrap() = tap;
+        }
         plugin_access::publish_changes(state, &step.pair_changes);
         shared.follow(step);
     }
     Ok(result)
+}
+
+/// Look at the records again if the person's setting is another one than at the last step.
+///
+/// Nobody tells Plexus when the person changes it. So it asks now and then, but only while a
+/// permission waits because of the setting. A question without an answer says nothing about the
+/// setting and changes nothing.
+fn follow_setting(state: &ModuleState) -> Result<(), StoreError> {
+    let shared = &state.runtime.fleet_guard;
+    if !shared.waits_for_setting.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let tap = tap(state);
+    if tap == Tap::Unknown || tap == *shared.last_tap.lock().unwrap() {
+        return Ok(());
+    }
+    step_with(state, FleetCall::Recheck, Some(tap)).map(|_| ())
 }
 
 /// The first step, before the module answers any call.
@@ -322,19 +325,42 @@ pub(crate) fn opened(state: &ModuleState) -> Result<(), StoreError> {
     step(state, FleetCall::Opened { machine_id }).map(|_| ())
 }
 
-/// Take over a new key book.
-pub(crate) fn follow_key_book(state: &ModuleState, book: Book) -> Result<(), StoreError> {
-    *state.runtime.fleet_guard.group.lock().unwrap() = writing::Group::of(&book);
-    *state.runtime.fleet_guard.keys.lock().unwrap() = Some(Arc::new(book.keys));
-    let machine_id = book.box_id.or_else(|| state.runtime.machine_id.clone());
-    step(
-        state,
-        FleetCall::KeyBook {
-            fleet: &book.fleet,
-            machine_id: machine_id.as_deref(),
-        },
-    )
-    .map(|_| ())
+/// Take over a new key book, as Connected Devices sent it. `false` when it can't be read.
+pub(crate) fn follow_key_book(state: &ModuleState, message: &[u8]) -> Result<bool, StoreError> {
+    let shared = &state.runtime.fleet_guard;
+    let mut book = match shared.book() {
+        Some(book) => CarrierBook::clone(&book),
+        // A book that doesn't name the group leaves the one from before the start.
+        None => CarrierBook::new(state.store().fleet_last_group()?),
+    };
+    let taken = book.take(message);
+    let computers = Computers::read(message);
+    let group = writing::Group::of(book.fleet_id(), &computers);
+    *shared.book.lock().unwrap() = Some(Arc::new(book));
+    let taken = match taken {
+        Ok(taken) => taken,
+        Err(error) => {
+            tracing::warn!(
+                target: "governance",
+                refusal_code = error.code(),
+                "the key book from Connected Devices can't be read; no signature can be checked until the next one"
+            );
+            return Ok(false);
+        }
+    };
+    for unread in &taken.unread {
+        tracing::warn!(
+            target: "governance",
+            detail = %unread,
+            "a key from Connected Devices can't be read; what it signed waits"
+        );
+    }
+    let unread = !taken.unread.is_empty();
+    shared.unread_keys.store(unread, Ordering::Release);
+    *shared.group.lock().unwrap() = group;
+    let machine_id = computers.here.or_else(|| state.runtime.machine_id.clone());
+    let machine_id = machine_id.as_deref();
+    step(state, FleetCall::KeyBook { machine_id }).map(|_| true)
 }
 
 /// Serve one call of Connected Devices on the route that is only for these three operations.
@@ -450,6 +476,11 @@ fn caught_up(state: &ModuleState, params: &Value) -> Result<Value, StoreError> {
 pub(crate) fn read_health(state: &ModuleState, metrics: &mut Value) {
     let now = state.runtime.fleet_guard.now_ms();
     let overdue = |since: Option<i64>| since.is_some_and(|at| now - at > OVERDUE_MS);
+    let unread_keys = state
+        .runtime
+        .fleet_guard
+        .unread_keys
+        .load(Ordering::Acquire);
     let answers = state.runtime.fleet_guard.answers.lock().unwrap();
     let answers = answers.values().map(|entry| entry.since_ms).min();
     let read = blocking_section(|| {
@@ -470,6 +501,7 @@ pub(crate) fn read_health(state: &ModuleState, metrics: &mut Value) {
                 "denies_overdue": overdue(first(OwnKind::Deny)),
                 "answers_overdue": overdue(answers),
                 "unread_denies": unread_denies,
+                "unread_keys": unread_keys,
             });
         }
         Err(error) => {
@@ -491,6 +523,9 @@ pub(crate) fn health_notes(metrics: &Value) -> Vec<String> {
     let mut notes = Vec::new();
     if has_unread_denies(metrics) {
         notes.push(UNREAD_DENY.to_owned());
+    }
+    if metrics["sharedPermissions"]["unread_keys"] == true {
+        notes.push(UNREAD_KEYS.to_owned());
     }
     if overdue("removals_overdue") {
         notes.push(

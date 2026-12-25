@@ -504,17 +504,16 @@ mod shared_denies {
     #[test]
     fn one_that_is_said_here_while_a_card_is_open_stops_the_approved_call() {
         use crate::storage::fleet_guard::samples::{Book, FLEET, HERE};
-        use crate::storage::fleet_guard::{CurrentFleet, FleetCall, FleetMoment, PlaceForDenies};
+        use crate::storage::fleet_guard::{FleetCall, FleetMoment, PlaceForDenies};
 
         let f = Fixture::new();
-        let book = Book::new();
+        let book = Book::new().read();
         let moment = FleetMoment {
-            keys: Some(&book),
-            now_ms: now_ms(),
+            book: Some(&book),
+            ..FleetMoment::at(now_ms())
         };
         for call in [
             FleetCall::KeyBook {
-                fleet: &CurrentFleet::Is(FLEET.into()),
                 machine_id: Some(HERE),
             },
             FleetCall::CaughtUp {
@@ -616,14 +615,14 @@ mod shared_allows {
     use crate::storage::fleet_guard::samples::{
         always_tool, removal, Book, GrantSpec, FLEET, HERE,
     };
-    use crate::storage::fleet_guard::{CurrentFleet, FleetCall, FleetMoment};
+    use crate::storage::fleet_guard::{FleetCall, FleetMoment};
     use crate::storage::now_ms;
 
     fn step(f: &Fixture, call: FleetCall<'_>) {
-        let book = Book::new();
+        let book = Book::new().read();
         let moment = FleetMoment {
-            keys: Some(&book),
-            now_ms: now_ms(),
+            book: Some(&book),
+            ..FleetMoment::at(now_ms())
         };
         f.store().fleet_step(call, moment).unwrap().unwrap();
     }
@@ -652,7 +651,6 @@ mod shared_allows {
         .unwrap();
         for call in [
             FleetCall::KeyBook {
-                fleet: &CurrentFleet::Is(FLEET.into()),
                 machine_id: Some(HERE),
             },
             FleetCall::CaughtUp {

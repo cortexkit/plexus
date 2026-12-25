@@ -7,7 +7,7 @@
 use super::email::{save_failure, vault_failure, CheckedEmail};
 use super::*;
 use crate::fleet_guard::writing;
-use crate::plugin_access::{decode_container, grant_refusal, prepared_reply, CONTAINER};
+use crate::plugin_access::{decode_container, grant_refusal, prepared_reply, Signing, CONTAINER};
 use plexus_core::fleet_guard::{prepare_always_allow, PageNames};
 use plexus_core::storage::fleet_guard::{PageAllow, PageAllowRefused, PageChoice};
 
@@ -123,7 +123,7 @@ impl Request {
         state: &ModuleState,
         allow: PageAllow,
     ) -> Result<Option<Value>, ErrorBody> {
-        let Some(place) = writing::place_for_always_allow(state) else {
+        let Some(place) = writing::place(state) else {
             return Ok(None);
         };
         let agent_id = allow.agent_id.clone();
@@ -158,7 +158,15 @@ impl Request {
             .map(|name| (agent_id.clone(), name))
             .collect();
         Ok(prepared.map(|prepared| {
-            prepared_reply(state, prepared, json!(names), json!(to_sign.subject_names))
+            // The person verifies that it's them for every "Always allow" on a page, whatever
+            // they chose for everyday permissions.
+            prepared_reply(
+                state,
+                prepared,
+                Signing::Check,
+                json!(names),
+                json!(to_sign.subject_names),
+            )
         }))
     }
 

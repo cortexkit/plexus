@@ -331,11 +331,26 @@ fn added_local_servers(conn: &Connection) -> rusqlite::Result<std::collections::
 
 fn shared_access_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {
     let shared = super::catalog_plugins::shared_pairs_on_conn(conn)?;
-    let facts = match catching_up(conn)? {
+    let mut facts = match catching_up(conn)? {
         Some(paused) => serde_json::json!({"shared": shared, "catching_up": paused}),
-        None if shared.is_empty() => return Ok(None),
+        None if shared.is_empty() => serde_json::Value::Null,
         None => serde_json::json!(shared),
     };
+    // The Permissions page also lists what a person has to confirm here first.
+    let waiting = super::fleet_guard::catching_up::waiting_on_conn(conn, super::now_ms())?;
+    if !waiting.access.is_empty() || !waiting.allows.is_empty() {
+        let grants: std::collections::BTreeSet<_> = waiting
+            .access
+            .iter()
+            .map(|access| &access.fleet)
+            .chain(waiting.allows.iter().map(|(_, fleet, _)| fleet))
+            .map(|fleet| (&fleet.grant_id, &fleet.row_key))
+            .collect();
+        facts = serde_json::json!({"facts": facts, "waiting": grants});
+    }
+    if facts.is_null() {
+        return Ok(None);
+    }
     super::jcs_sqlite_hash(&facts).map(Some)
 }
 

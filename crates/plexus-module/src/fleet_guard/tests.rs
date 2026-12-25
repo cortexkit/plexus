@@ -1,12 +1,12 @@
 use std::sync::atomic::AtomicBool;
 
 use super::carrier::{Carrier, Failure, DENY_SIGN, RESULT_REPORT, RESYNC, REVOKE_SIGN};
-use super::Book;
 use super::*;
 use crate::bounded::recv_within;
 use crate::plugin_access::tests::FixtureFleet;
 use crate::{handle_control_request, handle_frame, wire, RouteBindings, Scratch};
 use cortexkit_fleet_guard::cingulate_grant;
+use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
 use plexus_core::consent_card::{ElicitationCallError, ElicitationRoute};
 use plexus_core::storage::catalog_plugins::{
     PluginAccessState, PluginCapability, PluginPackageAccess, ReviewedPlugin,
@@ -108,20 +108,11 @@ fn grant_at(number: u64, now: u64) -> GrantSpec {
 }
 
 pub(crate) fn key_book() -> Value {
-    let key = public_key(&phone());
-    json!({
-        "box_id": HERE,
-        "fleet_id": FLEET,
-        "devices": [{
-            "fingerprint": cortexkit_fleet_guard::cortexkit_fleet_records::fingerprint(&key),
-            "public_key_b64url": URL_SAFE_NO_PAD.encode(&key),
-            "registered_at_ms": 1,
-        }],
-        "computers": [{
-            "box_id": HERE,
-            "public_keys_b64url": [URL_SAFE_NO_PAD.encode(computer_public_key())],
-        }],
-    })
+    Book::new().0
+}
+
+pub(crate) fn follow(state: &ModuleState, book: &Value) {
+    assert!(follow_key_book(state, book.to_string().as_bytes()).unwrap());
 }
 
 fn module(label: &str) -> (Scratch, Arc<ModuleState>) {
@@ -142,7 +133,7 @@ fn ready(label: &str) -> (Scratch, Arc<ModuleState>) {
     let (scratch, state) = module(label);
     set_time(&state, NOW);
     opened(&state).unwrap();
-    follow_key_book(&state, Book::parse(&key_book()).unwrap()).unwrap();
+    follow(&state, &key_book());
     let shared = &state.runtime.fleet_guard;
     shared.all_records_wanted.store(false, Ordering::Release);
     assert_eq!(call(&state, RECORDS_CAUGHT_UP, caught_up_now()), done());
@@ -181,7 +172,12 @@ fn has_access(state: &ModuleState) -> bool {
 pub(crate) struct Approvals {
     pub(crate) takes_grants: bool,
     pub(crate) takes_names: bool,
+    /// Whether a person can sign on the Permissions page.
     pub(crate) lifts_denies: bool,
+    /// Whether its version has the setting for everyday permissions.
+    pub(crate) has_setting: bool,
+    /// How often it was asked for that setting.
+    pub(crate) asked: usize,
     /// The same of Connected Devices, which the daemon lists beside them.
     pub(crate) signs_denies: bool,
     /// `None` when it doesn't answer.
@@ -203,6 +199,7 @@ impl ElicitationRoute for ToApprovals {
             ("cingulate", "option-grant/v1") => self.now().takes_grants,
             ("cingulate", "fleet-record-publish-names/v1") => self.now().takes_names,
             ("cingulate", "permissions-sign/v1") => self.now().lifts_denies,
+            ("cingulate", "card-check-setting/v1") => self.now().has_setting,
             ("callosum", "fleet-deny/v1") => self.now().signs_denies,
             _ => false,
         }
@@ -215,8 +212,11 @@ impl ElicitationRoute for ToApprovals {
         _: Duration,
     ) -> Result<Value, ElicitationCallError> {
         assert_eq!((operation, params), ("consent.card_check", json!({})));
-        let reply = self.now().card_check.clone();
-        reply.ok_or(ElicitationCallError::OutcomeUnknown)
+        let mut now = self.now();
+        now.asked += 1;
+        now.card_check
+            .clone()
+            .ok_or(ElicitationCallError::OutcomeUnknown)
     }
 
     fn call_scoped(
@@ -245,6 +245,8 @@ impl SharingRig {
             takes_grants: true,
             takes_names: true,
             lifts_denies: true,
+            has_setting: true,
+            asked: 0,
             signs_denies: true,
             card_check: Some(json!({"card_check": "tap_and_check"})),
         })));
@@ -302,18 +304,15 @@ impl SharingRig {
             book["computers"].as_array_mut().unwrap().push(row);
         }
         change(&mut book);
-        follow_key_book(&self.state, Book::parse(&book).unwrap()).unwrap();
+        follow(&self.state, &book);
     }
 
     /// The key book once it also has the device that was a stranger.
     pub(crate) fn meet_the_stranger(&self) {
-        let key = public_key(&stranger());
         self.key_book(|book| {
-            book["devices"].as_array_mut().unwrap().push(json!({
-                "fingerprint": cortexkit_fleet_guard::cortexkit_fleet_records::fingerprint(&key),
-                "public_key_b64url": URL_SAFE_NO_PAD.encode(&key),
-                "registered_at_ms": 1,
-            }));
+            let mut known = Book(book.take());
+            known.register(&stranger());
+            *book = known.0;
         });
     }
 
@@ -418,29 +417,38 @@ impl Carrier for Fake {
         Ok(reply)
     }
 
-    async fn watch_key_book(&self, receive: &(dyn Fn(Value) + Send + Sync)) -> bool {
+    async fn watch_key_book(&self, receive: &(dyn Fn(&[u8]) -> bool + Send + Sync)) -> bool {
         for book in std::mem::take(&mut *self.books.lock().unwrap()) {
-            receive(book);
+            receive(book.to_string().as_bytes());
         }
         std::future::pending().await
     }
 }
 
+/// The group after this key book, for a computer that was in another one before, and what the
+/// book says about the computers.
+fn read(book: &Value) -> (Option<String>, Computers) {
+    let message = book.to_string();
+    let mut read = CarrierBook::new(Some("fleet-before".into()));
+    let taken = read.take(message.as_bytes()).unwrap();
+    assert_eq!(taken.unread, []);
+    let computers = Computers::read(message.as_bytes());
+    (read.fleet_id().map(str::to_owned), computers)
+}
+
 #[test]
 fn only_an_explicit_null_means_no_group() {
-    let read = |change: &dyn Fn(&mut Value)| {
+    let changed = |change: &dyn Fn(&mut Value)| {
         let mut book = key_book();
         change(&mut book);
-        let book = Book::parse(&book).unwrap();
-        (book.fleet, book.box_id)
+        let (fleet, computers) = read(&book);
+        (fleet, computers.here)
     };
+    let here = Some(HERE.to_owned());
+    assert_eq!(changed(&|_| {}), (Some(FLEET.into()), here.clone()));
     assert_eq!(
-        read(&|_| {}),
-        (CurrentFleet::Is(FLEET.into()), Some(HERE.to_owned()))
-    );
-    assert_eq!(
-        read(&|book| book["fleet_id"] = Value::Null).0,
-        CurrentFleet::None
+        changed(&|book| book["fleet_id"] = Value::Null),
+        (None, here)
     );
     // Today's version names neither, and a later one leaves out what it doesn't know yet.
     let without = |book: &mut Value| {
@@ -448,7 +456,7 @@ fn only_an_explicit_null_means_no_group() {
         book.remove("fleet_id");
         book.remove("box_id");
     };
-    assert_eq!(read(&without), (CurrentFleet::NotSaid, None));
+    assert_eq!(changed(&without), (Some("fleet-before".into()), None));
     let mut book = key_book();
     let rows = [
         ("paired", json!(true)),
@@ -459,11 +467,7 @@ fn only_an_explicit_null_means_no_group() {
         let row = json!({"box_id": id, "public_keys_b64url": [], "paired": paired});
         book["computers"].as_array_mut().unwrap().push(row);
     }
-    assert_eq!(
-        Book::parse(&book).unwrap().paired,
-        ["paired".to_owned()].into()
-    );
-    assert!(Book::parse(&json!({"error": {"code": "fed_not_ready"}})).is_none());
+    assert_eq!(read(&book).1.paired, ["paired".to_owned()].into());
 }
 
 /// The key books that Connected Devices recorded from its own handler.
@@ -474,44 +478,43 @@ fn recorded_key_books_are_read_as_they_are_meant() {
         "/tests/fixtures/callosum-tap-key-v1/key-book.json"
     );
     let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
-    let mut read = 0;
+    let mut seen = 0;
     for set in ["cases", "computers", "fleets"] {
         for case in recorded[set].as_array().unwrap() {
             let Some(reply) = case.get("reply") else {
                 assert!(case["error"].is_object(), "{case}");
                 continue;
             };
-            let book = Book::parse(reply).unwrap();
-            assert_eq!(book.box_id.as_deref(), reply["box_id"].as_str());
-            for device in reply["devices"].as_array().unwrap() {
-                let fingerprint = device["fingerprint"].as_str().unwrap();
-                assert!(book.keys.device(fingerprint).is_some(), "{case}");
-            }
+            let here = read(reply).1.here;
+            assert_eq!(here.as_deref(), reply["box_id"].as_str());
+            let mut book = CarrierBook::default();
+            assert_eq!(book.take(reply.to_string().as_bytes()).unwrap().unread, []);
             // A key that signs without asking the person isn't taken for one that asks.
-            for device in reply["tap_devices"].as_array().into_iter().flatten() {
-                let fingerprint = device["fingerprint"].as_str().unwrap();
-                assert!(book.keys.device(fingerprint).is_none(), "{case}");
+            for (list, asks) in [("devices", true), ("tap_devices", false)] {
+                for device in reply[list].as_array().into_iter().flatten() {
+                    let fingerprint = device["fingerprint"].as_str().unwrap();
+                    assert_eq!(book.device(fingerprint).is_some(), asks, "{case}");
+                    assert_eq!(book.tap_device(fingerprint).is_some(), !asks, "{case}");
+                }
             }
             for computer in reply["computers"].as_array().unwrap() {
-                let keys = book.keys.computer(computer["box_id"].as_str().unwrap());
+                let keys = book.computer(computer["box_id"].as_str().unwrap());
                 let sent = computer["public_keys_b64url"].as_array().unwrap();
                 assert_eq!(keys.len(), sent.len(), "{case}");
             }
-            read += 1;
+            seen += 1;
         }
     }
-    assert_eq!(read, 9);
+    assert_eq!(seen, 9);
     let fleet = |name: &str| {
         let fleets = recorded["fleets"].as_array().unwrap();
         let case = fleets.iter().find(|case| case["name"] == name).unwrap();
-        Book::parse(&case["reply"]).unwrap().fleet
+        read(&case["reply"]).0
     };
-    assert_eq!(fleet("the_vault_has_not_answered"), CurrentFleet::NotSaid);
-    assert_eq!(fleet("no_group"), CurrentFleet::None);
-    assert_eq!(
-        fleet("in_a_group"),
-        CurrentFleet::Is("fixture-fleet".into())
-    );
+    let last_known = Some("fleet-before".to_owned());
+    assert_eq!(fleet("the_vault_has_not_answered"), last_known);
+    assert_eq!(fleet("no_group"), None);
+    assert_eq!(fleet("in_a_group"), Some("fixture-fleet".into()));
 }
 
 /// A computer that was removed from its account keeps the keys of the others, but it has no group,
@@ -523,22 +526,22 @@ fn a_computer_removed_from_the_account_has_no_group() {
         "/tests/fixtures/callosum-key-book-removed-v1/cases.json"
     );
     let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
-    let read: Vec<_> = recorded["cases"]
+    let seen: Vec<_> = recorded["cases"]
         .as_array()
         .unwrap()
         .iter()
         .map(|case| {
-            let book = Book::parse(&case["reply"]).unwrap();
-            assert_eq!(book.paired.len(), 1, "{case}");
-            (case["name"].as_str().unwrap(), book.fleet)
+            let (fleet, computers) = read(&case["reply"]);
+            assert_eq!(computers.paired.len(), 1, "{case}");
+            (case["name"].as_str().unwrap(), fleet)
         })
         .collect();
-    let group = CurrentFleet::Is("fixture-fleet".into());
+    let group = Some("fixture-fleet".to_owned());
     assert_eq!(
-        read,
+        seen,
         [
             ("before_the_removal", group.clone()),
-            ("removed", CurrentFleet::None),
+            ("removed", None),
             ("back_in_the_account", group),
         ]
     );
@@ -629,7 +632,7 @@ async fn a_catch_up_counts_only_after_everything_was_asked_for_again() {
     assert!(carrier::send_all(&state, &fake).await);
     assert_eq!(fake.take_calls(), []);
 
-    follow_key_book(&state, Book::parse(&key_book()).unwrap()).unwrap();
+    follow(&state, &key_book());
     call(&state, RECORD_DELIVER, container(&grant(1).sign()));
     let reply = call(&state, RECORDS_CAUGHT_UP, caught_up_now());
     assert_eq!(reply["error"]["code"], "resync_pending");

@@ -50,8 +50,8 @@ pub enum GrantRefused {
     /// It isn't exactly this permission, for this computer and its group.
     Invalid,
     NotInstalled,
-    /// What was signed doesn't count here, or no longer: the plugin was updated, or a person
-    /// took the permission away since.
+    /// What was signed doesn't count here, or no longer: the plugin was updated, a person took
+    /// the permission away since, or it was signed after a tap and that isn't enough here.
     Changed,
     /// Connected Devices hasn't given the key of the device that signed.
     SignerUnknown,
@@ -129,7 +129,17 @@ impl Document {
             .iter()
             .find(|answer| answer.record_id == grant_id);
         if outcome.is_some_and(|answer| answer.state == AnswerState::Waiting) {
-            return Err(GrantRefused::SignerUnknown);
+            // With a good signature only the person's check is missing, so the app has to prepare
+            // it again and hears then that it needs one.
+            let state = step.state.as_ref().unwrap_or(&self.state);
+            let proven = guard
+                .record(state, grant_id, &self.env(moment))
+                .is_some_and(|record| record.proven);
+            return Err(if proven {
+                GrantRefused::Changed
+            } else {
+                GrantRefused::SignerUnknown
+            });
         }
         let never = outcome.is_some_and(|answer| {
             matches!(
@@ -149,7 +159,8 @@ impl Document {
 impl PlexusStore {
     /// Take in the permission that a person signed with the answer to a card, in the transaction
     /// that approves the call. Whatever is wrong with it, the call stays approved: the person
-    /// said yes to this one, too. A permission that can't be checked yet waits like any other.
+    /// said yes to this one, too. A permission that can't be checked yet, or for which a tap
+    /// isn't enough any more, waits like any other.
     pub(in crate::storage) fn take_signed_choice_on_conn(
         &self,
         conn: &Connection,
@@ -276,7 +287,7 @@ impl PlexusStore {
                     target: "governance",
                     grant_id = %grant.id,
                     detail = %waiting.reason.as_deref().unwrap_or_default(),
-                    "a signed permission of an install card can't be checked yet; its Fonsos wait"
+                    "a signed permission of an install card doesn't count yet; its Fonsos wait"
                 );
             }
             if let Some(state) = step.state {
@@ -383,10 +394,7 @@ impl PlexusStore {
     pub fn fleet_place_here(&self, now: i64) -> Result<Option<(String, String)>, StoreError> {
         self.inner.with_read(|conn| {
             let document = Document::read(conn)?;
-            let moment = FleetMoment {
-                keys: None,
-                now_ms: now,
-            };
+            let moment = FleetMoment::at(now);
             let paused = Guard::new(AnyRow).paused(&document.state, &document.env(moment));
             Ok(document
                 .fleet_id
@@ -410,10 +418,7 @@ impl PlexusStore {
             let document = Document::read(conn)?;
             let retired = retired_on_conn(conn)?;
             let guard = Guard::new(PluginRules::new(described));
-            let moment = FleetMoment {
-                keys: None,
-                now_ms: now,
-            };
+            let moment = FleetMoment::at(now);
             let in_effect = guard
                 .recheck(&document.state, &document.env(moment))
                 .in_effect

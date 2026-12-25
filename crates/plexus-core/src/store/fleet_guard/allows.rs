@@ -25,10 +25,7 @@ impl PlexusStore {
         };
         let rules = PluginRules::new(described_plugins_on_conn(conn)?);
         let guard = Guard::new(rules);
-        let moment = FleetMoment {
-            keys: None,
-            now_ms: now,
-        };
+        let moment = FleetMoment::at(now);
         let in_effect = guard
             .recheck(&document.state, &document.env(moment))
             .in_effect
@@ -42,7 +39,8 @@ impl PlexusStore {
     }
 
     /// Take the "Always allow" of this row away on this computer, whatever records give it: also
-    /// one that doesn't fit the tool as it is now, because it would come back with the tool.
+    /// one that doesn't fit the tool as it is now, because it would come back with the tool, and
+    /// one that waits for the person's check.
     ///
     /// `requested_at` is when the person asked, if that was earlier. What they allowed after that
     /// stays.
@@ -53,10 +51,7 @@ impl PlexusStore {
         requested_at: Option<i64>,
         now: i64,
     ) -> Result<AllowRemoved, StoreError> {
-        let moment = FleetMoment {
-            keys: None,
-            now_ms: now,
-        };
+        let moment = FleetMoment::at(now);
         self.fleet_write(|conn| {
             let not_found = AllowRemoved {
                 outcome: DurableRevokeOutcome::NotFound,
@@ -73,12 +68,14 @@ impl PlexusStore {
                 .recheck(&document.state, &document.env(moment))
                 .in_effect
                 .unwrap_or_default();
+            let waiting = document.waiting_rows(&guard, moment);
+            let counts_here = |id: &str, key: &str| guard.rules().counts_here(id, key);
             // Also while the records are paused: the row comes back once this computer has
             // caught up.
-            let Some((named, _)) =
-                allows_in(&here.rows, |id, key| guard.rules().counts_here(id, key))
-                    .into_iter()
-                    .find(|(allow, _)| allow.id() == row_id)
+            let Some((named, _)) = allows_in(&here.rows, counts_here)
+                .into_iter()
+                .chain(allows_in(&waiting.rows, counts_here))
+                .find(|(allow, _)| allow.id() == row_id)
             else {
                 return Ok(not_found);
             };
@@ -86,18 +83,21 @@ impl PlexusStore {
             fold_twins_on_conn(self, conn, &shared, now)?;
 
             let anywhere = Guard::new(AnyGrant::default());
-            let all = anywhere
-                .recheck(&document.state, &document.env(moment))
-                .in_effect
-                .unwrap_or_default();
+            let mut all = here.rows;
+            all.extend(waiting.rows);
+            // One that was given with a tap can wait here and count on another computer.
+            for tap in [moment.tap, Tap::Allowed] {
+                let moment = FleetMoment { tap, ..moment };
+                let step = anywhere.recheck(&document.state, &document.env(moment));
+                all.extend(step.in_effect.unwrap_or_default().rows);
+            }
             let too_new = |grant_id: &str| {
                 let issued = anywhere.rules().issued_at_ms(grant_id);
                 requested_at.is_some_and(|asked| issued.is_none_or(|at| at > asked))
             };
             let mut cancels = BTreeSet::from([(named.grant_id.clone(), named.row_key.clone())]);
-            let others = allows_in(&here.rows, |_, _| true)
+            let others = allows_in(&all, |_, _| true)
                 .into_iter()
-                .chain(allows_in(&all.rows, |_, _| true))
                 .map(|(allow, _)| allow)
                 .filter(|allow| allow.unasked.same_permission(&named.unasked));
             for allow in others.filter(|allow| !too_new(&allow.grant_id)) {

@@ -10,18 +10,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
+use cortexkit_fleet_guard::CarrierBook;
 use cortexkit_store::StoreError;
 use plexus_core::email::SignIn;
 use plexus_core::fleet_guard::PlaceForRecords;
 use plexus_core::storage::fleet_guard::{
-    CurrentFleet, FleetStep, GrantRefused, PageAllow, PageAllowRefused, PlaceForDenies,
+    FleetStep, GrantRefused, PageAllow, PageAllowRefused, PlaceForDenies,
 };
 use plexus_core::storage::AuditActor;
 use plexus_core::{OtherComputers, PersonsComputers, PlexusStore};
 use serde_json::{json, Value};
 
-use super::{carrier, run_step, Book};
+use super::{carrier, run_step, tap, Computers};
 use crate::{blocking_section, ModuleState};
 
 /// Whether Plexus offers permissions for several computers at all, and shares what a person
@@ -71,17 +71,15 @@ pub(super) struct Group {
 
 impl Group {
     /// `None` when the book doesn't name a group or doesn't say which computer this is.
-    pub(super) fn of(book: &Book) -> Option<Self> {
-        let CurrentFleet::Is(fleet_id) = &book.fleet else {
-            return None;
-        };
-        let here = book.box_id.clone()?;
-        let mut computers = book.paired.clone();
+    pub(super) fn of(fleet_id: Option<&str>, computers: &Computers) -> Option<Self> {
+        let fleet_id = fleet_id?.to_owned();
+        let here = computers.here.clone()?;
+        let mut computers = computers.paired.clone();
         computers.insert(here.clone());
         Some(Self {
             here,
             place: PlaceForRecords {
-                fleet_id: fleet_id.clone(),
+                fleet_id,
                 computers,
             },
         })
@@ -165,20 +163,8 @@ impl super::Shared {
 /// The group and the computers for which a person can sign now, or `None` when a permission can
 /// only be for this computer.
 ///
-/// It asks Approvals each time, for up to five seconds, and keeps nothing.
+/// Whether the person signs with a tap or with "Verify it's you" makes no difference for that.
 pub(crate) fn place(state: &ModuleState) -> Option<PlaceForRecords> {
-    let shared = &state.runtime.fleet_guard;
-    let place = shared.place_in(shared.several_computers()?, state.store())?;
-    let approvals = state.runtime.engine.consent_card_client()?;
-    blocking_section(|| approvals.takes_checked_grants()).then_some(place)
-}
-
-/// The same for an "Always allow" on a page of an app.
-///
-/// The person verifies that it's them for every such permission, whatever level they chose for
-/// cards. So Approvals isn't asked for that level, and an app that shows this while the person
-/// fills in a form doesn't wait for it.
-pub(crate) fn place_for_always_allow(state: &ModuleState) -> Option<PlaceForRecords> {
     let shared = &state.runtime.fleet_guard;
     let place = shared.place_in(shared.several_computers()?, state.store())?;
     let approvals = state.runtime.engine.consent_card_client()?;
@@ -196,8 +182,8 @@ impl PersonsComputers for OnCards {
         })
     }
 
-    fn keys(&self) -> Option<Arc<dyn KeyBook + Send + Sync>> {
-        self.0.keys().map(|keys| keys as Arc<_>)
+    fn key_book(&self) -> Option<Arc<CarrierBook>> {
+        self.0.book()
     }
 
     fn new_record_id(&self) -> String {
@@ -221,7 +207,7 @@ pub(crate) fn place_for_denies(state: &ModuleState) -> Option<PlaceForDenies> {
     }
     let group = shared.group.lock().unwrap().clone()?;
     let modules = state.runtime.engine.consent_card_client()?;
-    blocking_section(|| modules.can_lift_shared_denies() && modules.can_sign_shared_denies()).then(
+    blocking_section(|| modules.can_sign_on_the_page() && modules.can_sign_shared_denies()).then(
         || PlaceForDenies {
             fleet_id: group.place.fleet_id,
             machine_id: group.here,
@@ -289,7 +275,7 @@ pub(crate) fn take_grant(
     agent_id: &str,
     package: &str,
 ) -> Result<Result<FleetStep, GrantRefused>, StoreError> {
-    run_step(state, |store, moment| {
+    run_step(state, Some(tap(state)), |store, moment| {
         store.fleet_take_grant(container, agent_id, package, moment)
     })
 }
@@ -304,7 +290,7 @@ pub(crate) fn take_page_allow(
     actor: AuditActor<'_>,
 ) -> Result<Result<(Vec<String>, bool), PageAllowRefused>, StoreError> {
     let mut rows = Default::default();
-    let step = run_step(state, |store, moment| {
+    let step = run_step(state, Some(tap(state)), |store, moment| {
         let taken = store.fleet_take_page_allow(container, allow, sign_ins, actor, moment)?;
         Ok(taken.map(|taken| {
             rows = (taken.row_ids, taken.is_new);

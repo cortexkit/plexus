@@ -151,14 +151,10 @@ async fn a_question_offers_a_signature_only_where_one_can_count() {
         let (rig, alpha, today) = (&rig, &alpha, &today);
         async move { assert_eq!(check(rig, &[alpha]).await, *today, "{case}") }
     };
-    for (case, card_check) in [
-        ("a tap is enough", Some(json!({"card_check": "tap"}))),
-        ("an unknown value", Some(json!({"card_check": "wave"}))),
-        ("an empty reply", Some(json!({}))),
-        ("no answer", None),
-    ] {
+    // How the person signs is between Approvals and the app.
+    for card_check in [Some(json!({"card_check": "tap"})), None] {
         rig.approvals.now().card_check = card_check;
-        nothing_to_sign(case).await;
+        grant_of(&check(&rig, &[&alpha]).await);
     }
     rig.approvals.now().card_check = Some(json!({"card_check": "tap_and_check"}));
     rig.approvals.now().takes_grants = false;

@@ -188,6 +188,7 @@ async fn policies_include_only_the_connections_live_rules_in_order() {
     let permission_rows = plexus_core::permissions::list_rules(
         &store,
         None,
+        plexus_core::permissions::NeedsCheck::LeftOut,
         NOW_MS,
         plexus_core::permissions::RuleDateZone::Local,
     )

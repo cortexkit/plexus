@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
+use cortexkit_fleet_guard::CarrierBook;
 
 use super::*;
 use crate::consent_card::{email::always_option, Place};
@@ -31,8 +31,9 @@ pub trait PersonsComputers: Send + Sync {
     /// `None` while permissions for several computers are switched off, and for a person with
     /// this computer only.
     fn others(&self, store: &PlexusStore) -> Option<OtherComputers>;
-    /// The keys that a signature is checked with, if Connected Devices has given them.
-    fn keys(&self) -> Option<Arc<dyn KeyBook + Send + Sync>>;
+    /// The keys that a signature is checked with, and the group, if Connected Devices has given
+    /// them.
+    fn key_book(&self) -> Option<Arc<CarrierBook>>;
     fn new_record_id(&self) -> String;
     fn now_ms(&self) -> i64;
 }
@@ -99,7 +100,6 @@ where
                 let name = crate::permissions::account_name(&plugin, &account);
                 let to = Recipients::Exact(address.to_owned());
                 let what = What::Email { account, to };
-                // This choice asks for "Verify it's you" at every level.
                 (ALWAYS_EXACT, &rule.action, what, subject, name)
             }
             None => {
@@ -124,11 +124,9 @@ where
                 (ALWAYS_ACTION, &rule.action, what, package.clone(), plugin)
             }
         };
-        let taken = match what {
-            What::Email { .. } => cards.takes_grants(),
-            What::Tool(_) => cards.takes_checked_grants(),
-        };
-        if !taken {
+        // Whether the person signs with a tap or with "Verify it's you" is between Approvals and
+        // the app.
+        if !cards.takes_grants() {
             return None;
         }
         let (definition_digest, reads) = self

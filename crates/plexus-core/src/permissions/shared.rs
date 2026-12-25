@@ -15,14 +15,14 @@ use cortexkit_store::StoreError;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::{joined, uppercase_first, ListedRow, MODULE, RULE_ALL_ACTIONS};
+use super::{joined, uppercase_first, ListedRow, NeedsCheck, MODULE, RULE_ALL_ACTIONS};
 use crate::fleet_guard::unasked::What;
 use crate::fleet_guard::SignedGrant;
 use crate::manifest::TargetKind;
 use crate::storage::catalog_plugins::{installed_manifest, installs_on_conn, is_local_plugin};
 use crate::storage::fleet_allows::{self, is_shared_allow, SharedAllow};
 use crate::storage::fleet_denies::{self, is_shared_deny, SharedDeny};
-use crate::storage::fleet_guard::catching_up::catching_up_on_conn;
+use crate::storage::fleet_guard::catching_up::{catching_up_on_conn, waiting_on_conn};
 use crate::storage::fleet_guard::FleetRow;
 use crate::storage::target_rules::{
     stopped_while_paused_on_conn, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
@@ -225,14 +225,29 @@ pub fn list_shared_denies(
     })
 }
 
-/// What a row of the page says while its permission doesn't count yet, because a removal could be
-/// missing here. All CortexKit modules say it in these words.
-pub(super) fn catching_up_problem() -> Value {
-    json!({
-        "reason": "catching_up",
-        "text": "Doesn't count yet: this computer is still catching up with your other computers. \
-                 Until then, you're asked.",
-    })
+/// Why a shared permission on the page doesn't count yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HeldBack {
+    /// A removal could be missing here until this computer has caught up with the others.
+    CatchingUp,
+    /// It was given with a tap, and this computer asks for "Verify it's you".
+    NeedsCheck,
+}
+
+impl HeldBack {
+    /// Say it in the row, in the form that all CortexKit modules use.
+    pub(super) fn mark(self, row: &mut Value) {
+        match self {
+            Self::CatchingUp => {
+                row["problem"] = json!({
+                    "reason": "catching_up",
+                    "text": "Doesn't count yet: this computer is still catching up with your \
+                             other computers. Until then, you're asked.",
+                });
+            }
+            Self::NeedsCheck => row["waiting"] = json!({"reason": "needs_check"}),
+        }
+    }
 }
 
 /// Each "Always allow" that counts here, with its record and the time when it was signed.
@@ -278,8 +293,7 @@ fn paused_allows_on_conn(
 /// The part of a rule's row that only a shared permission has.
 pub(super) struct SharedRule {
     pub fleet: FleetRow,
-    /// It doesn't count until this computer has caught up with the others.
-    pub catching_up: bool,
+    pub held_back: Option<HeldBack>,
     /// Known here only for one that is catching up.
     pub stopped_by: Option<String>,
 }
@@ -290,6 +304,7 @@ pub(super) struct SharedRule {
 pub(super) fn tool_rules(
     store: &PlexusStore,
     connection: Option<&str>,
+    needs_check: NeedsCheck,
     now: i64,
 ) -> Result<Vec<(TargetRule, SharedRule)>, StoreError> {
     store.read_permission_rows(|conn| {
@@ -299,11 +314,29 @@ pub(super) fn tool_rules(
             Some(_) => Default::default(),
             None => paused_allows_on_conn(conn, now)?,
         };
+        let mut waiting = match needs_check {
+            NeedsCheck::Listed => waiting_on_conn(conn, now)?.allows,
+            NeedsCheck::LeftOut => Vec::new(),
+        };
+        // Another record can give the same already. There's nothing to confirm then.
+        waiting.retain(|(allow, ..)| {
+            let listed = allows.iter().chain(&paused);
+            !listed
+                .into_iter()
+                .any(|(other, ..)| other.unasked.same_permission(&allow.unasked))
+        });
+        let paused = paused
+            .into_iter()
+            .map(|allow| (allow, Some(HeldBack::CatchingUp)));
+        let waiting = waiting
+            .into_iter()
+            .map(|allow| (allow, Some(HeldBack::NeedsCheck)));
         Ok(allows
             .into_iter()
-            .map(|allow| (allow, false))
-            .chain(paused.into_iter().map(|allow| (allow, true)))
-            .filter_map(|((allow, fleet, signed_at_ms), catching_up)| {
+            .map(|allow| (allow, None))
+            .chain(paused)
+            .chain(waiting)
+            .filter_map(|((allow, fleet, signed_at_ms), held_back)| {
                 let What::Tool(tool) = &allow.unasked.what else {
                     return None;
                 };
@@ -326,7 +359,7 @@ pub(super) fn tool_rules(
                 let shared = SharedRule {
                     stopped_by: stopped.remove(&rule.rule_id),
                     fleet,
-                    catching_up,
+                    held_back,
                 };
                 Some((rule, shared))
             })
@@ -383,7 +416,7 @@ impl SharedEmailRow {
             row["stopped_by"] = json!(id);
         }
         if self.catching_up {
-            row["problem"] = catching_up_problem();
+            HeldBack::CatchingUp.mark(&mut row);
         }
         row
     }
@@ -487,6 +520,9 @@ pub struct SignedRow {
 
 /// What a device needs in order to sign the same permission again, or to lift a "Don't allow".
 /// `None` for an unknown row, a row without a record, and a record that nobody could check yet.
+///
+/// One that waits for the person's check has it, too: to confirm it, the device signs the same
+/// permission once more, as a new record that takes its place.
 pub fn signed_row(
     store: &PlexusStore,
     id: &str,
@@ -500,10 +536,11 @@ pub fn signed_row(
         (row.deny.deny_id.clone(), Some(row.deny))
     } else if is_shared_allow(id) {
         let allow = store.read_permission_rows(|conn| {
-            let paused = catching_up_on_conn(conn, now)?.allows;
+            let mut not_yet = catching_up_on_conn(conn, now)?.allows;
+            not_yet.extend(waiting_on_conn(conn, now)?.allows);
             Ok(fleet_allows::read_on_conn(conn)?
                 .into_iter()
-                .chain(paused.into_iter().map(|(allow, ..)| allow))
+                .chain(not_yet.into_iter().map(|(allow, ..)| allow))
                 .find(|allow| allow.id() == id))
         })?;
         let Some(allow) = allow else {
@@ -511,7 +548,7 @@ pub fn signed_row(
         };
         (allow.grant_id, None)
     } else {
-        let fleet = super::list(store, None, now)?
+        let fleet = super::list_with(store, None, NeedsCheck::Listed, now)?
             .into_iter()
             .find(|row| row.id() == id)
             .and_then(|row| match row {

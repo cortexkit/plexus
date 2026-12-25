@@ -17,7 +17,10 @@ const B: &str = "agent_b";
 struct Rig {
     store: Option<PlexusStore>,
     path: Scratch,
-    keys: Option<Book>,
+    /// `None` until Connected Devices has sent one.
+    book: Option<CarrierBook>,
+    /// What the person's setting says about a tap.
+    tap: Tap,
 }
 
 /// One version of the plugin. The scopes are what it asks for.
@@ -87,16 +90,14 @@ impl Rig {
     /// Started, in a group and caught up, without a plugin.
     fn new() -> Self {
         let path = Scratch::database("fleet-guard");
-        let rig = Self {
+        let mut rig = Self {
             store: Some(open(&path)),
             path,
-            keys: Some(Book::new()),
+            book: None,
+            tap: Tap::Unknown,
         };
         rig.start();
-        rig.step(FleetCall::KeyBook {
-            fleet: &CurrentFleet::Is(FLEET.into()),
-            machine_id: Some(HERE),
-        });
+        rig.take_book(&Book::new());
         rig.caught_up();
         rig
     }
@@ -113,10 +114,20 @@ impl Rig {
 
     fn try_step(&self, call: FleetCall<'_>) -> Result<FleetStep, Refusal> {
         let moment = FleetMoment {
-            keys: self.keys.as_ref().map(|book| book as &dyn KeyBook),
+            book: self.book.as_ref(),
+            tap: self.tap,
             now_ms: now_ms(),
         };
         self.store().fleet_step(call, moment).unwrap()
+    }
+
+    fn take_book(&mut self, book: &Book) -> FleetStep {
+        let last_fleet = self.book.take();
+        let last_fleet = last_fleet.as_ref().and_then(CarrierBook::fleet_id);
+        self.book = Some(book.read_after(last_fleet));
+        self.step(FleetCall::KeyBook {
+            machine_id: Some(HERE),
+        })
     }
 
     fn step(&self, call: FleetCall<'_>) -> FleetStep {
@@ -131,7 +142,7 @@ impl Rig {
 
     /// Ends the process and starts it again, before Connected Devices is there.
     fn restart(&mut self) -> FleetStep {
-        self.keys = None;
+        self.book = None;
         drop(self.store.take());
         self.store = Some(open(&self.path));
         self.start()
@@ -494,8 +505,9 @@ fn a_record_from_an_unknown_phone_counts_for_nothing_until_its_key_is_known() {
     assert!(!rig.has_access(A));
     assert_eq!(rig.row(A), None);
 
-    rig.keys.as_mut().unwrap().register(&stranger());
-    assert_eq!(said(&rig.step(FleetCall::Recheck).answers), ["1 applied -"]);
+    let mut book = Book::new();
+    book.register(&stranger());
+    assert_eq!(said(&rig.take_book(&book).answers), ["1 applied -"]);
     assert!(rig.has_access(A));
 }
 
@@ -560,19 +572,15 @@ fn a_removal_reaches_a_permission_that_counts_only_on_another_computer() {
 
 #[test]
 fn leaving_the_group_ends_what_came_from_it_and_removals_stay_local() {
-    let rig = Rig::new();
+    let mut rig = Rig::new();
     rig.install(plugin("1", &["notes.read", "notes.write"]), &[B]);
     rig.deliver(&grant_for(1, A).sign());
     // An answer without a group keeps the one that's known.
-    let step = rig.step(FleetCall::KeyBook {
-        fleet: &CurrentFleet::NotSaid,
-        machine_id: None,
-    });
+    let mut silent = Book::new();
+    silent.0.as_object_mut().unwrap().remove("fleet_id");
+    let step = rig.take_book(&silent);
     assert!(step.pair_changes.is_empty());
-    let step = rig.step(FleetCall::KeyBook {
-        fleet: &CurrentFleet::None,
-        machine_id: None,
-    });
+    let step = rig.take_book(&Book::new().in_fleet(None));
     assert_eq!(step.pair_changes.len(), 1);
     assert!(!rig.has_access(A));
     assert!(rig.has_access(B));

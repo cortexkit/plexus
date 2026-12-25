@@ -2240,12 +2240,14 @@ where
     pub fn list_permissions(
         &self,
         agent_id: Option<&str>,
+        needs_check: crate::permissions::NeedsCheck,
         now: i64,
     ) -> Result<Vec<Value>, crate::permissions::ListError> {
         crate::permissions::list_with_scope_reader(
             &self.store,
             self.scope_reader.as_deref(),
             agent_id,
+            needs_check,
             now,
         )
     }

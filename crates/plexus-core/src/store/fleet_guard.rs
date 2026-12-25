@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use cortexkit_fleet_guard::cingulate_grant::{valid_row_key, Holder};
-use cortexkit_fleet_guard::cortexkit_fleet_records::{fingerprint, KeyBook, Record};
+use cortexkit_fleet_guard::cortexkit_fleet_records::{fingerprint, Record};
 use cortexkit_fleet_guard::{
-    Answer, AnswerState, Cancel, Env, Guard, InEffect, Mark, Page, PageLimit, RecordToSign,
-    Refusal, Rules, Scope, State, Step, MARK_FILE,
+    Answer, AnswerState, Cancel, CarrierBook, Env, Guard, InEffect, Mark, Page, PageLimit,
+    RecordToSign, Refusal, Rules, Scope, State, Step, Tap, MARK_FILE,
 };
 
 use super::catalog_plugins::{
@@ -129,21 +129,28 @@ fn leave_out_of_time_machine(file: &std::fs::File) -> std::io::Result<()> {
     .map_err(Into::into)
 }
 
-/// What Connected Devices says about the group that this computer belongs to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CurrentFleet {
-    /// It didn't say, so the last known group stays.
-    NotSaid,
-    None,
-    Is(String),
-}
-
 /// What a caller knows about this moment.
 #[derive(Clone, Copy)]
 pub struct FleetMoment<'a> {
-    /// The trusted keys, or `None` while Connected Devices hasn't given them.
-    pub keys: Option<&'a dyn KeyBook>,
+    /// The trusted keys and the group, as Connected Devices named them last. With `None` there
+    /// are no keys, and the group that the store knows stays.
+    pub book: Option<&'a CarrierBook>,
+    /// Whether a tap of the person is enough on this computer. It's asked anew for each step
+    /// and before the step's transaction, so that no permission counts by an older answer.
+    pub tap: Tap,
     pub now_ms: i64,
+}
+
+impl FleetMoment<'_> {
+    /// For everything that only reads the records or takes a permission away. Without keys and
+    /// without the person's setting nothing new can start to count.
+    pub fn at(now_ms: i64) -> Self {
+        Self {
+            book: None,
+            tap: Tap::Unknown,
+            now_ms,
+        }
+    }
 }
 
 pub enum FleetCall<'a> {
@@ -160,9 +167,8 @@ pub enum FleetCall<'a> {
     },
     /// Something around the records changed: plugins, retired Fonsos, keys, or time.
     Recheck,
-    /// Connected Devices sent its key book, which also names the group and this computer.
+    /// Connected Devices sent the key book of this moment, which also names this computer.
     KeyBook {
-        fleet: &'a CurrentFleet,
         machine_id: Option<&'a str>,
     },
     /// Connected Devices has taken an answer over.
@@ -190,6 +196,9 @@ pub struct FleetStep {
     pub all_records_wanted: bool,
     pub fleet_changed: bool,
     pub in_fleet: bool,
+    /// Some permission was given with a tap and waits only because of the person's setting: it
+    /// asks for more, or nobody could read it.
+    pub waits_for_setting: bool,
 }
 
 /// Names a removal record, for the confirmation to the Permissions page.
@@ -272,20 +281,62 @@ impl Document {
     }
 
     fn env<'a>(&'a self, moment: FleetMoment<'a>) -> Env<'a> {
-        Env::new(
-            self.fleet_id.as_deref(),
-            // No record names a computer without an id, so nothing counts then.
-            self.machine_id.as_deref().unwrap_or_default(),
-            moment.keys,
-            u64::try_from(moment.now_ms).unwrap_or_default(),
-        )
+        // No record names a computer without an id, so nothing counts then.
+        let machine_id = self.machine_id.as_deref().unwrap_or_default();
+        let now_ms = u64::try_from(moment.now_ms).unwrap_or_default();
+        let mut env = match moment.book {
+            Some(book) => book.env(machine_id, now_ms),
+            None => Env::new(self.fleet_id.as_deref(), machine_id, None, now_ms),
+        };
+        env.tap = moment.tap;
+        env
+    }
+
+    /// The permissions that wait only because of the person's setting, whatever it says now.
+    ///
+    /// The library gives the reason `needs_check` only to one whose signature is good and that
+    /// a tap can give at all. So the person may see these and confirm one.
+    fn waiting_for_setting<R: Rules>(
+        &self,
+        guard: &Guard<R>,
+        moment: FleetMoment<'_>,
+    ) -> BTreeSet<String> {
+        let moment = FleetMoment {
+            tap: Tap::NeedsCheck,
+            ..moment
+        };
+        guard
+            .waiting(&self.state, &self.env(moment))
+            .into_iter()
+            .filter(|waiting| waiting.proven && waiting.reason == "needs_check")
+            .map(|waiting| waiting.id)
+            .collect()
+    }
+
+    /// The rows that those permissions would give here if they counted. They give nothing now,
+    /// so no check of a call may read them.
+    fn waiting_rows(&self, guard: &Guard<PluginRules>, moment: FleetMoment<'_>) -> InEffect {
+        let waiting = self.waiting_for_setting(guard, moment);
+        if waiting.is_empty() {
+            return InEffect::default();
+        }
+        let moment = FleetMoment {
+            tap: Tap::Allowed,
+            ..moment
+        };
+        let mut in_effect = guard
+            .recheck(&self.state, &self.env(moment))
+            .in_effect
+            .unwrap_or_default();
+        for row in &mut in_effect.rows {
+            row.grants.retain(|grant| waiting.contains(&grant.id));
+        }
+        in_effect.rows.retain(|row| !row.grants.is_empty());
+        in_effect
     }
 
     fn proven_container(&self, record_id: &str, now: i64) -> Option<Vec<u8>> {
-        let env = self.env(FleetMoment {
-            keys: None,
-            now_ms: now,
-        });
+        let env = self.env(FleetMoment::at(now));
         Guard::new(AnyRow)
             .record(&self.state, record_id, &env)
             .filter(|record| record.proven)
@@ -361,14 +412,18 @@ impl Document {
         package: &str,
         moment: FleetMoment<'_>,
     ) -> rusqlite::Result<BTreeSet<(String, String)>> {
-        let here = self.in_effect(PluginRules::new(described_plugins_on_conn(conn)?), moment);
-        // A grant that doesn't count here can replace one that does, so neither of the two
-        // answers holds all of them.
-        let anywhere = self.in_effect(AnyRow, moment);
-        Ok(here
-            .rows
+        let mut rows = Vec::new();
+        // One that was given with a tap can wait here and count on another computer.
+        for tap in [moment.tap, Tap::Allowed] {
+            let moment = FleetMoment { tap, ..moment };
+            let rules = PluginRules::new(described_plugins_on_conn(conn)?);
+            // A grant that doesn't count here can replace one that does, so neither of the two
+            // answers holds all of them.
+            rows.extend(self.in_effect(rules, moment).rows);
+            rows.extend(self.in_effect(AnyRow, moment).rows);
+        }
+        Ok(rows
             .into_iter()
-            .chain(anywhere.rows)
             .filter(|row| {
                 matches!(&row.holder, Holder::Agent { agent_id, .. } if agent_ids.contains(agent_id))
                     && row.subject.id == package
@@ -432,6 +487,7 @@ impl Document {
                 .and_then(|at| i64::try_from(at).ok()),
             paused: guard.paused(&self.state, &env),
             in_fleet: self.fleet_id.is_some(),
+            waits_for_setting: !self.waiting_for_setting(guard, moment).is_empty(),
             answers,
             pair_changes: followed.pair_changes,
             ..FleetStep::default()
@@ -647,21 +703,21 @@ impl PlexusStore {
                 Err(error) => return Err(error),
             };
             let known = (document.fleet_id.clone(), document.machine_id.clone());
-            match &call {
-                FleetCall::Opened {
-                    machine_id: Some(id),
-                } => document.machine_id = Some((*id).to_owned()),
-                FleetCall::KeyBook { fleet, machine_id } => {
-                    match fleet {
-                        CurrentFleet::NotSaid => {}
-                        CurrentFleet::None => document.fleet_id = None,
-                        CurrentFleet::Is(id) => document.fleet_id = Some(id.clone()),
-                    }
-                    if let Some(id) = machine_id {
-                        document.machine_id = Some((*id).to_owned());
-                    }
-                }
-                _ => {}
+            if let FleetCall::Opened {
+                machine_id: Some(id),
+            }
+            | FleetCall::KeyBook {
+                machine_id: Some(id),
+            } = &call
+            {
+                document.machine_id = Some((*id).to_owned());
+            }
+            // Every step that works out what counts takes the group over, not only the one for
+            // the key book: that one can fail to be saved. The other two change no permission,
+            // so they must not hide from the next step that the group is another one.
+            let works_out = !matches!(call, FleetCall::Answered { .. } | FleetCall::Signed { .. });
+            if let Some(book) = moment.book.filter(|_| works_out) {
+                document.fleet_id = book.fleet_id().map(str::to_owned);
             }
             let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
             let env = document.env(moment);
@@ -787,10 +843,7 @@ impl PlexusStore {
         reach: Scope,
         now: i64,
     ) -> rusqlite::Result<Vec<PluginPairChange>> {
-        let moment = FleetMoment {
-            keys: None,
-            now_ms: now,
-        };
+        let moment = FleetMoment::at(now);
         let mut document = match Document::read(conn) {
             Ok(document) => document,
             Err(error) if !is_unreadable(&error) => return Err(error),
@@ -842,10 +895,7 @@ impl PlexusStore {
         row_key: &str,
         now: i64,
     ) -> Result<FleetRevokeApplied, StoreError> {
-        let moment = FleetMoment {
-            keys: None,
-            now_ms: now,
-        };
+        let moment = FleetMoment::at(now);
         self.fleet_write(|conn| {
             let known = conn
                 .query_row(
@@ -892,10 +942,13 @@ impl PlexusStore {
             // left over once this one is gone.
             let shared = fleet_allows::read_on_conn(conn)?;
             fleet_allows::fold_twins_on_conn(self, conn, &shared, now)?;
-            let in_effect = guard
+            let mut in_effect = guard
                 .recheck(&document.state, &document.env(moment))
                 .in_effect
                 .unwrap_or_default();
+            // The page also lists a permission that waits for the person's check.
+            let waiting = document.waiting_rows(&guard, moment);
+            in_effect.rows.extend(waiting.rows);
             let allowed = fleet_allows::allows_in(&in_effect.rows, |id, key| {
                 id == grant_id && key == row_key && guard.rules().counts_here(id, key)
             });
@@ -946,37 +999,35 @@ impl PlexusStore {
         })
     }
 
-    /// The Fonso and the plugin behind an access row of the page whose permission is paused, so
-    /// that no grant stands for it now.
-    pub(crate) fn paused_pair_on_conn(
+    /// The Fonso and the plugin behind an access row of the page whose permission is paused or
+    /// waits for the person's check, so that no grant stands for it now.
+    pub(crate) fn pair_without_grant_on_conn(
         &self,
         conn: &Connection,
         now: i64,
         is_row: impl Fn(&str, &str) -> bool,
-    ) -> rusqlite::Result<Option<PausedPair>> {
+    ) -> rusqlite::Result<Option<PairWithoutGrant>> {
         let Ok(document) = Document::read(conn) else {
             return Ok(None);
         };
-        let moment = FleetMoment {
-            keys: None,
-            now_ms: now,
-        };
+        let moment = FleetMoment::at(now);
         let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
         let in_effect = guard
             .recheck(&document.state, &document.env(moment))
             .in_effect
             .unwrap_or_default();
-        for pair in allowed_pairs(in_effect, guard.rules()) {
-            if !pair.paused {
-                continue;
-            }
+        let waiting = document.waiting_rows(&guard, moment);
+        let paused = allowed_pairs(in_effect, guard.rules())
+            .into_iter()
+            .filter(|pair| pair.paused);
+        for pair in paused.chain(allowed_pairs(waiting, guard.rules())) {
             let Some((package, _)) =
                 package_for_row_on_conn(conn, |connection| is_row(&pair.agent_id, connection))?
             else {
                 continue;
             };
             if package == pair.package {
-                return Ok(Some(PausedPair {
+                return Ok(Some(PairWithoutGrant {
                     granted_at_ms: pair.granted_at_ms(guard.rules()),
                     agent_id: pair.agent_id,
                     package,
@@ -997,10 +1048,7 @@ impl PlexusStore {
             return Ok(BTreeMap::new());
         };
         let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
-        let moment = FleetMoment {
-            keys: None,
-            now_ms: now,
-        };
+        let moment = FleetMoment::at(now);
         let in_effect = guard
             .recheck(&document.state, &document.env(moment))
             .in_effect
@@ -1015,6 +1063,16 @@ impl PlexusStore {
             .collect())
     }
 
+    /// The last known group of this computer, also when the records themselves can't be read.
+    pub fn fleet_last_group(&self) -> Result<Option<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            let group = conn
+                .query_row("SELECT fleet_id FROM fleet_guard", [], |row| row.get(0))
+                .optional()?;
+            Ok(group.flatten())
+        })
+    }
+
     /// One page of the records that this computer can hand back.
     pub fn fleet_records_held(
         &self,
@@ -1024,10 +1082,7 @@ impl PlexusStore {
     ) -> Result<Result<Page, Refusal>, StoreError> {
         self.inner.with_read(|conn| {
             let document = Document::read(conn)?;
-            let env = document.env(FleetMoment {
-                keys: None,
-                now_ms: now,
-            });
+            let env = document.env(FleetMoment::at(now));
             Ok(Guard::new(AnyRow).records_held(&document.state, cursor, limit, &env))
         })
     }
@@ -1037,10 +1092,7 @@ impl PlexusStore {
     pub fn fleet_records_to_sign(&self) -> Result<Vec<(i64, RecordToSign)>, StoreError> {
         self.inner.with_read(|conn| {
             let document = Document::read(conn)?;
-            let env = document.env(FleetMoment {
-                keys: None,
-                now_ms: 0,
-            });
+            let env = document.env(FleetMoment::at(0));
             let mut records: Vec<_> = Guard::new(AnyRow)
                 .records_to_sign(&document.state, &env)
                 .into_iter()
@@ -1055,11 +1107,7 @@ impl PlexusStore {
     /// version of Plexus can read. Nothing here can tell what they forbid.
     pub fn fleet_unread_denies(&self, now: i64) -> Result<usize, StoreError> {
         self.inner.with_read(|conn| {
-            let moment = FleetMoment {
-                keys: None,
-                now_ms: now,
-            };
-            let in_effect = Document::read(conn)?.in_effect(AnyRow, moment);
+            let in_effect = Document::read(conn)?.in_effect(AnyRow, FleetMoment::at(now));
             Ok(in_effect.unread_denies.len())
         })
     }
@@ -1074,10 +1122,7 @@ impl PlexusStore {
         let Ok(document) = Document::read(conn) else {
             return BTreeMap::new();
         };
-        let env = document.env(FleetMoment {
-            keys: None,
-            now_ms: now,
-        });
+        let env = document.env(FleetMoment::at(now));
         // One that was said here has no signed record at first: it waits to be sent, and then
         // for Connected Devices to bring it back.
         let mut waiting: BTreeMap<_, _> = Guard::new(AnyRow)
@@ -1163,8 +1208,8 @@ impl FleetRevokeApplied {
     }
 }
 
-/// A pair that a paused record gives.
-pub(crate) struct PausedPair {
+/// A pair of a record that doesn't count yet.
+pub(crate) struct PairWithoutGrant {
     pub agent_id: String,
     pub package: String,
     pub granted_at_ms: i64,
