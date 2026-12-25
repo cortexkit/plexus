@@ -562,9 +562,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-bus-naming"
-version = "0.5.31"
+version = "0.5.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e0c3cedeedaa519679f35ae6156b4dc9f932436b12c4ce1ba3d5071aec14c07"
+checksum = "1f05d12332fe345d1b1cc8ecd7cf83dea765acdd4827897faf4ca0c95882a8b6"
 
 [[package]]
 name = "cortexkit-bus-nats"
@@ -584,9 +584,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-bus-testkit"
-version = "0.16.0"
+version = "0.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1255fb8f2dd2728b6f6854497986f290e582b531bf8ca27d2ad0aa7645b3e919"
+checksum = "6394c3cea8c3e2fd74a91afe4432208b467de139648c504321ce35b3f19f1319"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -756,9 +756,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-role-budget"
-version = "0.1.9"
+version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48c1d79ef6396e209d927fa4bf1c00f0f6370b23769eddd1436aa3dbfc1a8cd2"
+checksum = "48da1a6622dce4d287004e820507935beedcf7e6125e480b9787a489a74b319b"
 dependencies = [
  "serde",
  "serde_json",
@@ -779,9 +779,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-role-tool-display"
-version = "0.1.18"
+version = "0.1.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b70e42d794fe88a5b277cbc954c34dc04c53de49ef9964edb82253f8768bb0e"
+checksum = "03f1774077c4c419b0b188d78d31d34b4ff734f9125c14dfeb39550e9267a1c2"
 dependencies = [
  "serde",
  "serde_jcs",
@@ -792,9 +792,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-role-tool-provider"
-version = "0.15.41"
+version = "0.15.43"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4960af0e78d5fee8827754e1aa1374b0ffe1aa15fbd5d760680b223fe0271ee"
+checksum = "19aa612a92bfa664ba5120599df15a10a64eec0122bc11599bddfdfe8d6c2b81"
 dependencies = [
  "cortexkit-bus-naming",
  "cortexkit-role-tool-display",
@@ -807,9 +807,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-store"
-version = "0.5.7"
+version = "0.5.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0d9b4d55a17d4e016505880bef4160152a451e049b6debe46c1a07881be5fe1"
+checksum = "f02e325e26c8ef4232c731895cce01690c8f58deace7065ec5ac23bea1c0df67"
 dependencies = [
  "cortexkit-lease",
  "cortexkit-store-types",
@@ -841,9 +841,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-tls"
-version = "0.1.3"
+version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d626768c062f195ccc38293fcab790f440032784b0430c699c90a5faafccaea"
+checksum = "f120f225761112b189b616823d85485dff44e656cc5f16f4a45b9ab70a61f8ae"
 dependencies = [
  "base64 0.22.1",
  "percent-encoding",
@@ -3530,9 +3530,9 @@ dependencies = [
 
 [[package]]
 name = "subc-client-rs"
-version = "0.52.22"
+version = "0.52.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1971641aedd72074b9f788f95475b47d8f1731255262b26b48c1211442f062cd"
+checksum = "9f1e218f967b0e5e2ff6ae577d6f2883a1858c6cc0b8b828d8384ef60475d381"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -3551,9 +3551,9 @@ dependencies = [
 
 [[package]]
 name = "subc-config"
-version = "0.2.15"
+version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31e4587c2e594272a53af69802efbc5ac488ff009bf8d47c5cf9a11a2477c0a2"
+checksum = "de8fd485ecccda747ac084cde4918a10e71a734068cd4a4a091798fe8bf20d6c"
 dependencies = [
  "regex",
  "ryu",
@@ -3565,9 +3565,9 @@ dependencies = [
 
 [[package]]
 name = "subc-control"
-version = "0.52.15"
+version = "0.52.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22437ce506ce34d2f2891c9306fa4d9f9b8f433a24296177ac58685e28ef2a85"
+checksum = "ffbb2d8b00744992208f7932a79a5e0c9188ead6e7b8d47e016e8c6f538d90fc"
 dependencies = [
  "serde",
  "serde_json",
@@ -3577,9 +3577,9 @@ dependencies = [
 
 [[package]]
 name = "subc-daemon"
-version = "0.70.0"
+version = "0.75.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "959ad6c357b72205e539418a8906def9591ac86b24f6c3ee9241f9dd5bbd49f9"
+checksum = "9f6beda20513d9910998830d4ea95e6e420472c00d7234637bfc4a089afa6485"
 dependencies = [
  "base64 0.22.1",
  "cortexkit-fleet-records",
@@ -3629,18 +3629,18 @@ dependencies = [
 
 [[package]]
 name = "subc-jsonc"
-version = "0.1.5"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "379816808ce1cb008c7d56055ca0227ad7242463c7ab097c0ec201baea8e37d7"
+checksum = "9ce63c4f515fbb782e23a0733a47b40b78f389607cbab5d027f036a9abd5847b"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "subc-os"
-version = "0.1.85"
+version = "0.1.93"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b41fcf8d77455425e86bae1f34ccde6a355a3fb0ba58999233516570da60017c"
+checksum = "94faeac6ddcb7a40504a1de34f6b5ead1e62ab88cbf7adc3fd7b72c346068bae"
 dependencies = [
  "libc",
  "plist",
@@ -3654,9 +3654,9 @@ dependencies = [
 
 [[package]]
 name = "subc-presence"
-version = "0.2.9"
+version = "0.2.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a23dcbb9a6fd26ac1a0c87c14207f29a92560a31559e5cf91c519283835ef4d"
+checksum = "2772ba0187541fc3b6250507dea86296ee7620a490b35e8d990d0f75960f177c"
 dependencies = [
  "block2",
  "objc2",
@@ -3672,9 +3672,9 @@ dependencies = [
 
 [[package]]
 name = "subc-protocol"
-version = "0.40.11"
+version = "0.40.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8acadd4500b209952f6641ab09286c74c512aa291229d07dcc009fbaf67bb5c2"
+checksum = "547263fd07fc55b350dcfdc7cebd0e605073414fda843dabe53ee545fdb4cb49"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -3685,9 +3685,9 @@ dependencies = [
 
 [[package]]
 name = "subc-transport"
-version = "0.20.1"
+version = "0.20.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5cc63d4c87461e5705bafb2ab50d2e1cc8ffbdea38c09dddbd4d2583562b676"
+checksum = "8646f879a0c1a2558204dd02ef98ec151f0a88e2d4a231ca3b0868d6662a95d8"
 dependencies = [
  "getrandom 0.2.17",
  "hmac",

@@ -69,9 +69,9 @@ cortexkit-role-agent-data = "0.5.1"
 # The tool-provider role crate defines tool.catalog, capability tags, call
 # modes and the tool-result/v1 result shape. Its protocol range must include the
 # workspace's exact subc-protocol pin so the build shares one set of wire types.
-cortexkit-role-tool-provider = "=0.15.41"
+cortexkit-role-tool-provider = "=0.15.43"
 # DisplayWrite and the record validators share the provider crate's exact pin.
-cortexkit-role-tool-display = "=0.1.18"
+cortexkit-role-tool-display = "=0.1.19"
 plexus-core = { path = "../plexus-core" }
 # `--smoke-probe` runs a guest through the probe sandbox directly. Already linked
 # through plexus-core, so this adds no new code to the binary.
@@ -98,7 +98,7 @@ subc-control = { workspace = true }
 subc-os = { workspace = true }
 zeroize = { workspace = true }
 cortexkit-bus-trait = "=0.3.1"
-cortexkit-bus-naming = "=0.5.31"
+cortexkit-bus-naming = "=0.5.33"
 cortexkit-bus-nats = "=0.5.10"
 cortexkit-bus-client = "=0.7.3"
 # Keep the bus adapter's ring feature for local NATS; internet TLS uses the
@@ -129,7 +129,7 @@ cortexkit-windows-program-info = "=0.1.0"
 
 [dev-dependencies]
 cortexkit-doctor-conformance = "=0.4.2"
-subc-config = "=0.2.15"
+subc-config = "=0.2.18"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Sign records with made-up keys, in the versions that cortexkit-fleet-records uses.
@@ -137,7 +137,7 @@ ed25519-dalek = "2.2"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 cortexkit-bus-inmemory = "=0.4.1"
-cortexkit-bus-testkit = "=0.16.0"
+cortexkit-bus-testkit = "=0.16.6"
 nkeys = "=0.4.5"
 tokio = { workspace = true, features = ["test-util"] }
 cortexkit-test-support = "=0.1.19"
