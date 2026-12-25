@@ -689,7 +689,9 @@ impl PlexusStore {
     ) -> Result<AccessAnswer, StoreError> {
         self.inner.with_overview_write(|conn| {
             if let Some((tool, _)) = ask.wanted {
-                if names_taken_on_conn(conn, ask.connection_id)?.contains(tool) {
+                if names_listed_on_conn(conn, ask.connection_id)?.contains(tool)
+                    || names_switched_off_on_conn(conn, ask.connection_id)?.contains(tool)
+                {
                     return Ok(AccessAnswer::Listed);
                 }
             }
@@ -972,16 +974,27 @@ impl PlexusStore {
     }
 }
 
-/// The names that no hidden tool may use at this connection: what the service
-/// lists, held back by us or not, and what the person switched off.
-pub(super) fn names_taken_on_conn(
+/// What the service lists at this connection, held back by us or not. A tool
+/// that the person switched off is missing here, listed or not.
+pub(super) fn names_listed_on_conn(
     conn: &Connection,
     connection_id: &str,
 ) -> rusqlite::Result<Names> {
     conn.prepare(
         "SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2
-             AND tool_annotations_hash IS NOT NULL AND status<>'disabled'
-         UNION SELECT action FROM connection_tool_choices
+             AND tool_annotations_hash IS NOT NULL AND status<>'disabled'",
+    )?
+    .query_map((OWNER, connection_id), |row| row.get(0))?
+    .collect()
+}
+
+/// The tools that the person switched off at this connection.
+pub(super) fn names_switched_off_on_conn(
+    conn: &Connection,
+    connection_id: &str,
+) -> rusqlite::Result<Names> {
+    conn.prepare(
+        "SELECT action FROM connection_tool_choices
              WHERE principal=?1 AND connection_id=?2 AND off=1",
     )?
     .query_map((OWNER, connection_id), |row| row.get(0))?

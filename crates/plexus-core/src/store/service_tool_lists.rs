@@ -7,7 +7,8 @@
 //! address whose list was read with it.
 
 use super::access_requests::{
-    asks_on_conn, names_taken_on_conn, tools_listed_on_conn, MCP_SIGN_IN_PREFIX,
+    asks_on_conn, names_listed_on_conn, names_switched_off_on_conn, tools_listed_on_conn,
+    MCP_SIGN_IN_PREFIX,
 };
 use super::catalog_plugins::OWNER;
 use super::connections_store::decode_connection_binding;
@@ -44,8 +45,11 @@ pub struct ServiceTools {
     /// The service's list was read completely with the present sign-in.
     pub list_read: bool,
     /// The names that the service lists, whether we hold the tool back or not,
-    /// and those the person switched off.
-    pub taken: BTreeSet<String>,
+    /// without those that the person switched off.
+    pub listed: BTreeSet<String>,
+    /// The names that the person switched off, whether the service still lists
+    /// them or not.
+    pub switched_off: BTreeSet<String>,
 }
 
 /// The general MCP sign-in a connection uses now.
@@ -207,7 +211,8 @@ impl PlexusStore {
             Ok(Some(ServiceTools {
                 asks: asks_on_conn(conn, connection_id)?,
                 list_read,
-                taken: names_taken_on_conn(conn, connection_id)?,
+                listed: names_listed_on_conn(conn, connection_id)?,
+                switched_off: names_switched_off_on_conn(conn, connection_id)?,
             }))
         })
     }

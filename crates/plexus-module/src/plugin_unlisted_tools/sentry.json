@@ -2,7 +2,7 @@
   "server": "https://mcp.sentry.dev/mcp",
   "source": {
     "repository": "https://github.com/getsentry/sentry-mcp",
-    "commit": "ef0adb576c26737207983f85aa861106ac5b1c14",
+    "commit": "ef3c63ee46e84fe83120f75010c0afd3c6680ecd",
     "files": [
       "packages/mcp-cloudflare/src/server/lib/approval-dialog.ts",
       "packages/mcp-core/src/access.ts",
@@ -603,18 +603,6 @@
       ]
     },
     {
-      "name": "get_profile",
-      "summary": "Analyze the combined CPU profiles of a transaction.",
-      "allow": [
-        [
-          "Inspect Issues & Events"
-        ]
-      ],
-      "scopes": [
-        "org:read"
-      ]
-    },
-    {
       "name": "get_profile_details",
       "summary": "Inspect one CPU profile.",
       "allow": [
@@ -710,6 +698,18 @@
     {
       "name": "get_trace_details",
       "summary": "Get an overview of one trace.",
+      "allow": [
+        [
+          "Inspect Issues & Events"
+        ]
+      ],
+      "scopes": [
+        "org:read"
+      ]
+    },
+    {
+      "name": "get_transaction_profile",
+      "summary": "Analyze the combined CPU profiles of a transaction.",
       "allow": [
         [
           "Inspect Issues & Events"
