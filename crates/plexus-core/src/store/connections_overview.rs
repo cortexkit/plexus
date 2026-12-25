@@ -33,8 +33,8 @@ pub struct ConnectionsOverview {
     pub month_starts_again_ms: i64,
     #[serde(skip)]
     pub server_tools_fingerprint: Option<String>,
-    /// Which rules have no effect, and which "Don't allow" came from another computer. An app
-    /// reads a plugin's rules again when the digest moves.
+    /// Which rules have no effect, and which "Don't allow" and "Always allow" count on several
+    /// computers. An app reads a plugin's rules again when the digest moves.
     #[serde(skip)]
     pub stopped_rules_fingerprint: Option<String>,
     /// Which Fonsos have a plugin from a permission for several computers. The rows only count
@@ -342,11 +342,18 @@ fn stopped_rules_fingerprint(conn: &Connection) -> rusqlite::Result<Option<Strin
         .into_iter()
         .map(|deny| deny.record_digest)
         .collect();
-    let facts = match (stopped.is_empty(), shared.is_empty()) {
-        (true, true) => return Ok(None),
-        (false, true) => serde_json::json!(stopped),
+    let allows: Vec<_> = super::fleet_allows::read_on_conn(conn)?
+        .iter()
+        .map(super::fleet_allows::SharedAllow::id)
+        .collect();
+    let mut facts = match (stopped.is_empty(), shared.is_empty()) {
+        (true, true) if allows.is_empty() => return Ok(None),
+        (_, true) => serde_json::json!(stopped),
         (_, false) => serde_json::json!({"stopped": stopped, "shared_denies": shared}),
     };
+    if !allows.is_empty() {
+        facts = serde_json::json!({"rules": facts, "shared_allows": allows});
+    }
     super::jcs_sqlite_hash(&facts).map(Some)
 }
 

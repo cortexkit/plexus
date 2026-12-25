@@ -1,0 +1,42 @@
+# An "Always allow" that counts on several computers
+
+Recorded from Plexus's own handlers, for the people who write the apps and Approvals. A person
+signed that Cedar may use one tool of a plugin without asking, and may send email from one account
+to one address without asking.
+
+Each file holds `{request, reply}`.
+
+| File | What it shows |
+| --- | --- |
+| `permissions-list.json` | The Permissions page with both |
+| `policies-list.json` | The rules on the plugin's page. The one for the tool is there with `shared: true`; permissions for email aren't rules of this list, whether shared or not |
+| `permissions-record.json` | The signed record behind a shared row, for Approvals only. `subject_names` names the account together with its plugin |
+| `permissions-revoke-here.json` | Taking it away on this computer. For all computers, Approvals sends the `grant_revoke` event with `fleet`, as for access to a plugin |
+
+**What is signed:** one row for each permission, and one Fonso as its holder.
+
+| | Subject | Action | Label | Resource |
+| --- | --- | --- | --- | --- |
+| A tool | `package`, the plugin | `tool.unasked:<tool>` | `Use <tool>` | none |
+| Email | `connection`, `<package>:<address in lower case>` | `email.send_unasked` | `Send email` | `email`, `exact:…`, `domain:…` or `anyone` |
+
+**In `permissions.list`** such a row has `fleet` with `grant_id`, `record_digest`, `row_key` and
+`computers`, like a shared access to a plugin. Its `id` is `fleet-allow:<grant_id>:<16 hex>`, because
+access to a plugin and each of its tools have the same `row_key`. If two records give the same
+permission, there's one row, which names the smaller `grant_id`. `granted_at_ms` is when the person
+signed. The other members are those of a rule of this computer of the same kind, with one difference:
+a shared permission for email has no `email_scope`. `scope_label` names the account and the address.
+
+A row is there only while it counts here. When the service changes a tool, the Fonso asks again at
+once and the row goes. It comes back if the service takes the change back.
+
+**`stopped_by`** works as for any other permission: a "Don't allow" leaves nothing of it.
+
+The records are really signed, with the made-up keys of `fleet-guard-replies-v1`. All names, ids and
+addresses are invented, and the clock stood at `1800000000000`.
+
+A test compares the files byte for byte and checks `SHA256SUMS`. To write them again on purpose:
+
+```sh
+PLEXUS_REGENERATE_SHARED_ALWAYS_ALLOW=1 cargo test --locked -p plexus-module --lib -- shared_always_allow_samples_are_recorded
+```

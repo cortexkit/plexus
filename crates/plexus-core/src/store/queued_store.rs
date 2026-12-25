@@ -119,6 +119,10 @@ impl SqliteStore {
                  CREATE TEMP TRIGGER plexus_watch_shared_deny_added AFTER INSERT ON main.fleet_denies
                      BEGIN SELECT plexus_note_target_rules(); END;
                  CREATE TEMP TRIGGER plexus_watch_shared_deny_gone AFTER DELETE ON main.fleet_denies
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_shared_allow_added AFTER INSERT ON main.fleet_allows
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_shared_allow_gone AFTER DELETE ON main.fleet_allows
                      BEGIN SELECT plexus_note_target_rules(); END;",
             )?;
             Ok(())

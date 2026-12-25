@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 #[path = "../../../plexus-core/tests/support/fleet_records.rs"]
 pub(crate) mod samples;
 
+mod always;
 mod denies;
 mod said_here;
 

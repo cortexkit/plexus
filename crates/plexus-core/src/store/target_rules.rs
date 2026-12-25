@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::fleet_allows::CallAllows;
 use super::fleet_denies::{CallDenies, SharedDeny};
 use super::fleet_guard::PlaceForDenies;
 use super::*;
@@ -184,7 +185,7 @@ pub enum RevokeRuleOutcome {
     NotFound,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleMatch {
     pub rule_id: String,
     pub effect: RuleEffect,
@@ -905,8 +906,8 @@ pub(super) enum RevokeReason {
     Requested,
     /// The service behind the plugin changed the tool the rule names.
     ToolChanged,
-    /// The same "Don't allow" counts on all of the person's computers from now
-    /// on, and has a row of its own for that.
+    /// The same counts on several of the person's computers from now on, and has
+    /// a row of its own for that.
     BecameShared,
 }
 
@@ -1214,6 +1215,12 @@ fn match_rules_filtered_on(
 ) -> rusqlite::Result<TargetRuleMatches> {
     let rules = live_rules_on_conn(conn, owner, Some(connection), Some(action))?;
     let shared = CallDenies::read_on_conn(conn, owner, connection, action, caller.fonso)?;
+    // They come from a card, so they wait for the revoke drain like the rules from one.
+    let allowed = if include_card_allows && !denies_only {
+        CallAllows::of_tool_on_conn(conn, owner, connection, action, caller.holder)?.for_tool()
+    } else {
+        None
+    };
     let winner = |target| {
         if let Some(deny) = shared.against(target) {
             return Some(RuleMatch::shared(deny));
@@ -1241,6 +1248,8 @@ fn match_rules_filtered_on(
                 rule_id: id.into(),
                 effect,
             })
+            // Only where no rule of this computer says anything, so every "no" was asked before.
+            .or_else(|| allowed.clone())
     };
     Ok(if targets.is_empty() {
         TargetRuleMatches::Action(winner(None))

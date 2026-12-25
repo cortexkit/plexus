@@ -1,0 +1,13 @@
+{
+  "reply": {
+    "result": {
+      "outcome": "revoked"
+    }
+  },
+  "request": {
+    "method": "permissions.revoke",
+    "params": {
+      "id": "fleet-allow:00000000000000000000000000000002:1634b9888668e1b5"
+    }
+  }
+}

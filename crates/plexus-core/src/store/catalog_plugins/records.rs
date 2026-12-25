@@ -4,6 +4,7 @@
 //! anew each time, so that every check before a call finds an ordinary pair of grants.
 
 use super::*;
+use crate::fleet_guard::unasked::{mail_tools, ListedTool};
 use crate::fleet_guard::{reach_digest, InstalledPlugin};
 
 /// A Fonso that the records let use a plugin.
@@ -77,9 +78,73 @@ pub(in crate::storage) fn described_plugins_on_conn(
             install.key_provider.as_deref(),
             &install.scopes,
         ));
-        plugins.insert(install.package, InstalledPlugin::new(&manifest, digests));
+        let tools = listed_tools_on_conn(conn, &install.connection_id, &manifest, None)?;
+        let plugin = InstalledPlugin::new(&manifest, digests).with_tools(tools);
+        plugins.insert(install.package, plugin);
     }
     Ok(plugins)
+}
+
+/// The same for the check of one call. It knows one tool only, and says nothing about access.
+pub(in crate::storage) fn described_for_call_on_conn(
+    conn: &Connection,
+    package: &str,
+    tool: &str,
+) -> rusqlite::Result<Option<InstalledPlugin>> {
+    let Some(install) = install_for_package(conn, package)?.filter(|_| !is_local_plugin(package))
+    else {
+        return Ok(None);
+    };
+    // Nobody can call a plugin whose manifest can't be read.
+    let Ok(manifest) = installed_manifest(conn, &install) else {
+        return Ok(None);
+    };
+    let tools = listed_tools_on_conn(conn, &install.connection_id, &manifest, Some(tool))?;
+    Ok(Some(
+        InstalledPlugin::new(&manifest, BTreeSet::new()).with_tools(tools),
+    ))
+}
+
+/// The tools with which this installed plugin sends email.
+pub(in crate::storage) fn mail_tools_on_conn(
+    conn: &Connection,
+    package: &str,
+) -> rusqlite::Result<Vec<String>> {
+    let Some(install) = install_for_package(conn, package)? else {
+        return Ok(Vec::new());
+    };
+    Ok(installed_manifest(conn, &install)
+        .map(|manifest| mail_tools(&manifest))
+        .unwrap_or_default())
+}
+
+/// The tools that the plugin's server lists now, or the one of this name.
+fn listed_tools_on_conn(
+    conn: &Connection,
+    connection_id: &str,
+    manifest: &AppManifest,
+    only: Option<&str>,
+) -> rusqlite::Result<BTreeMap<String, ListedTool>> {
+    let mut query = conn.prepare_cached(
+        "SELECT name, schema_hash, tool_annotations_hash, tool_annotations_json
+         FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND (?3 IS NULL OR name=?3)
+           AND status<>'disabled' AND tool_annotations_hash IS NOT NULL",
+    )?;
+    let mut rows = query.query((OWNER, connection_id, only))?;
+    let mut tools = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let marks = row
+            .get::<_, Option<String>>(3)?
+            .map(|marks| parse_json_column(&marks))
+            .transpose()?
+            .unwrap_or_default();
+        let (schema, marks_hash): (String, String) = (row.get(1)?, row.get(2)?);
+        if let Some(tool) = ListedTool::new(manifest, &name, &schema, &marks_hash, &marks) {
+            tools.insert(name, tool);
+        }
+    }
+    Ok(tools)
 }
 
 /// The package and the connection of the plugin whose connection `matches`.

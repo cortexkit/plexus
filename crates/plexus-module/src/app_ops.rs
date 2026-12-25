@@ -1212,6 +1212,9 @@ fn policy_rule_row(
     if let Some(id) = row.stopped_by() {
         value["stopped_by"] = json!(id);
     }
+    if row.is_shared() {
+        value["shared"] = json!(true);
+    }
     value
 }
 

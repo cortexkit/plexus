@@ -22,11 +22,14 @@ use super::catalog_plugins::{
     described_plugins_on_conn, follow_records_on_conn, package_for_row_on_conn,
     record_agents_on_conn, Followed, PluginPairChange, Wanted, WantedPairs,
 };
+use super::fleet_allows;
 use super::fleet_denies::{restored_on_conn, Decided};
 use super::*;
-use crate::fleet_guard::{AnyRow, PluginRules};
+use crate::fleet_guard::{is_access, AnyRow, PluginRules};
 use crate::permissions::DurableRevokeOutcome;
 
+#[path = "fleet_guard/allows.rs"]
+mod allows;
 #[path = "fleet_guard/signed.rs"]
 mod signed;
 pub use signed::{GrantRefused, InstallAnswer, SignedAnswer};
@@ -36,6 +39,12 @@ pub use sharing::PlaceForDenies;
 
 /// The most grants that one removal record can name.
 const MAX_CANCELS: usize = 64;
+
+/// Who removes a permission on all computers: the Permissions page, which Approvals serves.
+const PERMISSIONS_PAGE: AuditActor<'static> = AuditActor {
+    kind: "cingulate",
+    principal: "reserved:cingulate",
+};
 
 /// The file beside the store that tells a restored store from the one that was here last.
 ///
@@ -358,6 +367,9 @@ impl Document {
                 matches!(&row.holder, Holder::Agent { agent_id, .. } if agent_ids.contains(agent_id))
                     && row.subject.id == package
                     && row.resource.is_none()
+                    // An "Always allow" stays, as one of this computer does: it counts again
+                    // when the Fonso gets the plugin back.
+                    && is_access(&row.actions)
             })
             .flat_map(|row| {
                 let row_key = row.row_key;
@@ -463,6 +475,10 @@ impl AllowedPair {
 fn allowed_pairs(in_effect: InEffect, rules: &PluginRules) -> Vec<AllowedPair> {
     let mut pairs = BTreeMap::<(String, String), (AllowedPair, BTreeSet<String>)>::new();
     for row in in_effect.rows {
+        // An "Always allow" gives no access, and removing the access must not name its grant.
+        if !is_access(&row.actions) {
+            continue;
+        }
         let Holder::Agent { agent_id, .. } = row.holder else {
             continue;
         };
@@ -604,6 +620,7 @@ impl PlexusStore {
                     );
                     let ended =
                         follow_records_on_conn(self, conn, &WantedPairs::new(), moment.now_ms)?;
+                    fleet_allows::end_on_conn(conn)?;
                     return Ok(Ok(FleetStep {
                         pair_changes: ended.pair_changes,
                         ..FleetStep::default()
@@ -707,6 +724,14 @@ impl PlexusStore {
                 };
                 super::fleet_denies::follow_on_conn(self, conn, &in_effect.denies, decided)?;
                 let retired = retired_on_conn(conn)?;
+                fleet_allows::follow_on_conn(
+                    self,
+                    conn,
+                    &in_effect.rows,
+                    rules,
+                    &retired,
+                    moment.now_ms,
+                )?;
                 let mut wanted = WantedPairs::new();
                 for pair in allowed_pairs(in_effect, rules) {
                     if pair.paused || retired.contains(&pair.agent_id) {
@@ -845,13 +870,21 @@ impl PlexusStore {
                 return Ok(FleetRevokeApplied::not_found());
             }
             let guard = Guard::new(rules()?);
+            // The same permission can have been saved here since the last step. It must not be
+            // left over once this one is gone.
+            let shared = fleet_allows::read_on_conn(conn)?;
+            fleet_allows::fold_twins_on_conn(self, conn, &shared, now)?;
             let in_effect = guard
                 .recheck(&document.state, &document.env(moment))
                 .in_effect
                 .unwrap_or_default();
-            let counted = allowed_pairs(in_effect, guard.rules()).iter().any(|pair| {
-                pair.row_key == row_key && pair.grants.iter().any(|(id, _)| id == grant_id)
+            let allowed = fleet_allows::allows_in(&in_effect.rows, |id, key| {
+                id == grant_id && key == row_key && guard.rules().counts_here(id, key)
             });
+            let counted = !allowed.is_empty()
+                || allowed_pairs(in_effect, guard.rules()).iter().any(|pair| {
+                    pair.row_key == row_key && pair.grants.iter().any(|(id, _)| id == grant_id)
+                });
             let step = guard
                 .remove(
                     &document.state,
@@ -878,6 +911,9 @@ impl PlexusStore {
                  VALUES (?1, ?2, ?3)",
                 (revoke_id, &record.id, &record.digest),
             )?;
+            for (allow, _) in &allowed {
+                fleet_allows::record_removal_on_conn(conn, allow, PERMISSIONS_PAGE, now)?;
+            }
             self.wake_fleet_recheck();
             Ok(FleetRevokeApplied {
                 outcome: if counted {

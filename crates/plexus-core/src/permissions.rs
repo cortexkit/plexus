@@ -43,6 +43,7 @@ use cortexkit_fleet_guard::Scope;
 use crate::storage::catalog_plugins::{
     Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
 };
+use crate::storage::fleet_allows::is_shared_allow;
 use crate::storage::fleet_guard::{FleetRevokeRef, FleetRow};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::target_rules::{
@@ -53,7 +54,8 @@ use crate::text::bounded_label;
 
 mod shared;
 pub use shared::{
-    list_shared_denies, signed_row, SharedDenyRow, SignedRow, LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
+    list_shared_denies, list_shared_email, signed_row, SharedDenyRow, SharedEmailRow, SignedRow,
+    LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
 };
 
 /// The capability a module declares to serve `permissions.list` and
@@ -756,6 +758,8 @@ pub fn list_with_scope_reader(
 /// A live rule and the reviewed words the permissions page can show for it.
 pub struct RuleRow {
     rule: TargetRule,
+    /// The signed permission behind it, when it counts on several computers.
+    fleet: Option<FleetRow>,
     stopped_by: Option<String>,
     subject_label: String,
     connection: String,
@@ -889,7 +893,20 @@ fn display_rules(
     };
     let rules = store.list_target_rules_for_display(RULE_OWNER, connection, now, zone)?;
     let stopped_by = store.stopped_rules(RULE_OWNER, connection)?;
-    for (rule, date) in &rules {
+    let undated = |rule| {
+        let date = RuleDisplayDate {
+            date: None,
+            current_year: None,
+        };
+        (rule, date)
+    };
+    let shared = shared::tool_rules(store, connection, now)?;
+    let rules = rules.into_iter().map(|rule| (rule, None)).chain(
+        shared
+            .into_iter()
+            .map(|(rule, fleet)| (undated(rule), Some(fleet))),
+    );
+    for ((rule, date), fleet) in rules {
         if let Some(agent_id) = agent_id {
             let matches = match &rule.rule.holder {
                 RuleHolder::Agent(id) => id == agent_id,
@@ -960,12 +977,13 @@ fn display_rules(
         };
         rows.push(RuleRow {
             stopped_by: stopped_by.get(&rule.rule_id).cloned(),
-            rule: rule.clone(),
+            rule,
+            fleet,
             subject_label: format!("{display_name}: {subject_action}"),
             connection,
             action,
             words,
-            answer_date: format_rule_date(date),
+            answer_date: format_rule_date(&date),
         });
     }
     Ok(rows)
@@ -994,6 +1012,11 @@ impl RuleRow {
 
     pub fn stopped_by(&self) -> Option<&str> {
         self.stopped_by.as_deref()
+    }
+
+    /// Whether it counts on several of the person's computers.
+    pub fn is_shared(&self) -> bool {
+        self.fleet.is_some()
     }
 
     pub fn agent_id(&self) -> Option<&str> {
@@ -1053,6 +1076,9 @@ impl RuleRow {
         }
         if let Some(id) = self.stopped_by() {
             row["stopped_by"] = json!(id);
+        }
+        if let Some(fleet) = &self.fleet {
+            row["fleet"] = json!(fleet);
         }
         row
     }
@@ -1242,6 +1268,16 @@ pub fn apply_durable_revoke(
     }
     if id.starts_with("plxf_") {
         return store.apply_federated_revoke(id, CALLER, requested_at, now, device_checked);
+    }
+    if is_shared_allow(id) {
+        return remove_shared_allow(
+            store,
+            CALLER,
+            id,
+            Some(requested_at),
+            now,
+            &mut on_plugin_changes,
+        );
     }
     // The remaining namespace, `plx_`, lists only allows.
     if !id.starts_with("plx_") {
@@ -1510,6 +1546,14 @@ pub fn revoke_with_plugin_changes(
             RevokeOutcome::NotFound
         });
     }
+    if is_shared_allow(id) {
+        let outcome = remove_shared_allow(store, caller, id, None, now, &mut on_plugin_changes)?;
+        return Ok(if outcome == DurableRevokeOutcome::Revoked {
+            RevokeOutcome::RuleRevoked
+        } else {
+            RevokeOutcome::NotFound
+        });
+    }
     if !id.starts_with("plx_") {
         return Ok(RevokeOutcome::NotFound);
     }
@@ -1560,6 +1604,33 @@ pub fn revoke_with_plugin_changes(
     } else {
         RevokeOutcome::Revoked(revoked)
     })
+}
+
+/// Take a shared "Always allow" away on this computer.
+fn remove_shared_allow(
+    store: &PlexusStore,
+    caller: &str,
+    id: &str,
+    requested_at: Option<i64>,
+    now: i64,
+    on_plugin_changes: &mut impl FnMut(Vec<PluginPairChange>, bool),
+) -> Result<DurableRevokeOutcome, StoreError> {
+    // A step of the guard can change who may use a plugin, so what an earlier failure left
+    // undone comes first, as for any removal of access.
+    if let Some(recovered) = store.recover_pending_catalog_plugin_grants()? {
+        on_plugin_changes(recovered, true);
+    }
+    let removed = match store.remove_allow_here(id, rule_revoke_actor(caller), requested_at, now) {
+        Ok(removed) => removed,
+        Err(error) => {
+            recover_plugin_revoke(store, on_plugin_changes);
+            return Err(error);
+        }
+    };
+    if !removed.pair_changes.is_empty() {
+        on_plugin_changes(removed.pair_changes, false);
+    }
+    Ok(removed.outcome)
 }
 
 fn revoke_plugin_row(
@@ -1657,6 +1728,7 @@ mod tests {
     fn a_permission_names_the_dont_allow_that_stops_it() {
         use crate::storage::target_rules::NewTargetRule;
         let mut row = RuleRow {
+            fleet: None,
             rule: TargetRule {
                 rule_id: "plxr_allow".into(),
                 connection_id: "connection".into(),

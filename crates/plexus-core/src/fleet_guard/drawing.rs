@@ -69,6 +69,10 @@ impl PluginDescription {
         InstalledPlugin {
             accepted: BTreeSet::from([self.digest.clone()]),
             unasked: self.unasked.clone(),
+            // Its tools aren't known before it's installed, so no "Always allow" counts yet.
+            tools: BTreeMap::new(),
+            never_unasked: BTreeSet::new(),
+            email: None,
         }
     }
 
