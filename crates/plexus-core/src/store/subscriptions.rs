@@ -1738,6 +1738,18 @@ impl PlexusStore {
         })
     }
 
+    /// Whether any owner has a probe that the scheduler polls.
+    pub fn has_active_probe(&self) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions
+                                WHERE cursor_kind='probe' AND status='active')",
+                [],
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// The principals that own state the scheduler can poll or health-probe.
     ///
     /// Subscriptions and connections are the authoritative ownership records.
