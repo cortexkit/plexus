@@ -6,7 +6,7 @@
 //! `scripts/plugins/README.md` says how they are made and renewed.
 
 use serde::Deserialize;
-use std::sync::LazyLock;
+use std::{collections::BTreeSet, sync::LazyLock};
 
 const FILES: [&str; 3] = [
     include_str!("plugin_unlisted_tools/hugging-face.json"),
@@ -67,6 +67,46 @@ impl UnlistedTool {
             .collect();
         choices.join(" or ")
     }
+
+    /// The sets of choices, or of permissions where the page has no known
+    /// choices, of which each alone makes the service list the tool.
+    fn ways(&self) -> &[Vec<String>] {
+        if self.allow.is_empty() {
+            std::slice::from_ref(&self.scopes)
+        } else {
+            &self.allow
+        }
+    }
+}
+
+/// Those of `tools` that more access would bring, judged by the names that the
+/// service lists now.
+///
+/// A listed tool proves that the person allowed what it needs, if only one way
+/// leads to it. A tool that needs no more than that and still isn't listed was
+/// renamed or removed by the service after our list was made: asking the person
+/// for it would lead to a sign-in that changes nothing.
+pub(crate) fn hidden_by_access<'tools>(
+    tools: &'tools [UnlistedTool],
+    listed: &BTreeSet<String>,
+) -> Vec<&'tools UnlistedTool> {
+    let allowed: BTreeSet<&String> = tools
+        .iter()
+        .filter(|tool| listed.contains(&tool.name))
+        .filter_map(|tool| match tool.ways() {
+            [only] => Some(only),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let more_would_bring = |tool: &&UnlistedTool| {
+        !listed.contains(&tool.name)
+            && !tool
+                .ways()
+                .iter()
+                .any(|way| way.iter().all(|need| allowed.contains(need)))
+    };
+    tools.iter().filter(more_would_bring).collect()
 }
 
 static LISTS: LazyLock<Vec<List>> = LazyLock::new(|| {
@@ -90,7 +130,7 @@ pub(crate) fn unlisted_tools(server: &str) -> &'static [UnlistedTool] {
 mod tests {
     use super::*;
     use serde_json::Value;
-    use std::{collections::BTreeSet, fs, path::PathBuf};
+    use std::{fs, path::PathBuf};
 
     fn repository() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -187,6 +227,50 @@ mod tests {
                 assert!(tool.scopes.iter().all(|scope| !scope.is_empty()), "{at}");
             }
         }
+    }
+
+    fn hidden(server: &str, listed: &[&str]) -> BTreeSet<String> {
+        let listed = listed.iter().map(|name| (*name).to_owned()).collect();
+        let hidden = hidden_by_access(unlisted_tools(server), &listed);
+        hidden.iter().map(|tool| tool.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_tool_missing_beside_others_of_the_same_choice_is_gone_and_not_hidden() {
+        const SENTRY: &str = "https://mcp.sentry.dev/mcp";
+        // Three choices lead to `search_issues`, so nobody knows which one was made.
+        let any = hidden(SENTRY, &["search_issues"]);
+        assert!(!any.contains("search_issues"));
+        assert!(any.contains("update_issue") && any.contains("get_issue_details"));
+
+        // Only "Triage Issues" leads to `update_issue`.
+        let triage = hidden(SENTRY, &["search_issues", "update_issue"]);
+        for gone in ["add_issue_note", "get_issue_details"] {
+            assert!(!triage.contains(gone), "{gone}");
+        }
+        assert!(triage.contains("create_alert_rule"), "another choice");
+    }
+
+    #[test]
+    fn choices_needed_together_are_proven_one_by_one() {
+        const NEON: &str = "https://mcp.neon.tech/mcp";
+        // "Projects" alone, and "Branches" with "Read and write".
+        assert!(hidden(NEON, &["describe_project"]).contains("create_branch"));
+        let both = hidden(NEON, &["describe_project", "create_branch"]);
+        assert!(!both.contains("delete_branch"));
+        assert!(
+            !both.contains("update_project"),
+            "Projects and Read and write"
+        );
+        assert!(both.contains("delete_function"), "Functions wasn't allowed");
+    }
+
+    #[test]
+    fn without_known_choices_the_permissions_decide() {
+        const HUGGING_FACE: &str = "https://huggingface.co/mcp?login";
+        let jobs = hidden(HUGGING_FACE, &["hf_jobs"]);
+        assert!(!jobs.contains("hf_sandbox"));
+        assert!(jobs.contains("create_repo"));
     }
 
     /// Agent Coordination takes only such texts in its event, and a renewed

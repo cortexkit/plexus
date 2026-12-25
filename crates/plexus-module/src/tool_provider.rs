@@ -33,7 +33,7 @@ use subc_protocol::{
 
 use crate::answer_shape::Shape;
 use crate::manifest::{self, CODE_SEARCH_CAPABILITY, CODE_SEARCH_TOOL, WEB_SEARCH_TOOL};
-use crate::plugin_unlisted_tools::{unlisted_tools, UnlistedTool};
+use crate::plugin_unlisted_tools::{hidden_by_access, unlisted_tools, UnlistedTool};
 use cortexkit_role_tool_provider::result::ResultFormat;
 
 fn invalid_request(field: &str, message: impl Into<String>) -> ErrorBody {
@@ -590,9 +590,9 @@ fn hidden_tools(
     else {
         return Ok(Default::default());
     };
-    let hidden = tools
-        .iter()
-        .filter(|tool| !service.taken.contains(&tool.name))
+    let hidden = hidden_by_access(tools, &service.listed)
+        .into_iter()
+        .filter(|tool| !service.switched_off.contains(&tool.name))
         // More access wouldn't make such a tool usable.
         .filter(|tool| !manifest.holds_credential_tool(&tool.name))
         .map(|tool| (tool.name.as_str(), tool))

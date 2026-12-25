@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/getsentry/sentry-mcp",
   "ref": "main",
-  "commit": "ef0adb576c26737207983f85aa861106ac5b1c14",
+  "commit": "ef3c63ee46e84fe83120f75010c0afd3c6680ecd",
   "left_out": {},
   "summaries": {
     "add_issue_note": "Add a comment to an issue.",
@@ -49,7 +49,6 @@
     "get_latest_base_snapshot": "Get the latest baseline screenshots of an app.",
     "get_metric_monitor_details": "Get one metric monitor with its query and thresholds.",
     "get_monitor_details": "Get one cron monitor with its recent check-ins.",
-    "get_profile": "Analyze the combined CPU profiles of a transaction.",
     "get_profile_details": "Inspect one CPU profile.",
     "get_release_details": "Get one release with its deploys, commits and health.",
     "get_replay_details": "Get a session replay as a timeline of what the user did.",
@@ -58,6 +57,7 @@
     "get_snapshot_image": "Get one image of a snapshot.",
     "get_span_details": "Get one span of a trace.",
     "get_trace_details": "Get an overview of one trace.",
+    "get_transaction_profile": "Analyze the combined CPU profiles of a transaction.",
     "get_uptime_monitor_details": "Get one uptime monitor with its recent check results.",
     "link_issue": "Link an external ticket or pull request to an issue.",
     "remove_team_from_project": "Remove a team's access to a project.",

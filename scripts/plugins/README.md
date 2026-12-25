@@ -105,9 +105,11 @@ sees a tool that then can't be used.
 
 A code program and the search by plugin show such a tool while the service's
 own list doesn't have it, marked with "Needs more access; using it asks the
-person." Two kinds never get this mark: a tool that the service lists or the
-person switched off, and one that returns a credential, such as Neon's
-`get_connection_string`. Service Connections holds the second kind back for good
+person." Three kinds never get this mark: a tool that the service lists or the
+person switched off; one that is missing although the service lists others
+behind the same choice, because the service has renamed or removed it since our
+list was made; and one that returns a credential, such as Neon's
+`get_connection_string`. Service Connections holds the last kind back for good
 once it is listed, so more access wouldn't make it usable. It can stay on the
 list, which only repeats what the vendor hides.
 
