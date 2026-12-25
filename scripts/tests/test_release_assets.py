@@ -3,10 +3,12 @@
 import hashlib
 import json
 import shutil
+import stat
 import struct
 import sys
+import textwrap
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZipFile, ZipInfo
 
 from test_scripts import SCRIPTS, SYSTEM_PATH, Scratch, git, run, write_executable
 
@@ -16,6 +18,9 @@ BINARIES = ("ck-plexus", "ck-plexus-admin")
 TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
 NOTICES = "THIRD-PARTY-NOTICES.md"
 NOTICE_BYTES = b"# Fixture notices\n\nExample library\r\n"
+MACOS_APP = "Service Connections.app"
+APP_PROGRAM = f"{MACOS_APP}/Contents/MacOS/ck-plexus"
+APP_NOTICES = f"{MACOS_APP}/Contents/Resources/{NOTICES}"
 VERSION = "0.1.0"
 REVISION = "a" * 40
 DIGEST = "b" * 64
@@ -85,10 +90,66 @@ class ReleaseAssetsTests(Scratch):
         notices.write_bytes(NOTICE_BYTES)
         return self.invoke("pack", self.tmp, output, target, binary, notices)
 
-    def test_pack_includes_generated_notices_unchanged_in_all_program_archives(self):
+    def app_script(self, result=42, extra="", manifest_revision=REVISION):
+        return textwrap.dedent(f"""
+            #!/bin/sh
+            here=$(dirname "$0")
+            case "$here" in
+                */Service\\ Connections.app/Contents/MacOS) ;;
+                *) exit 3 ;;
+            esac
+            test "${{0##*/}}" = ck-plexus || exit 4
+            test -f "$here/../Info.plist" || exit 5
+            test -f "$here/../_CodeSignature/CodeResources" || exit 6
+            case "$1" in
+                --version) echo 'ck-plexus {VERSION} (commit {REVISION}, lock {DIGEST})' ;;
+                --manifest) echo '{{"provenance":{{"build_git_sha":"{manifest_revision}"}}}}' ;;
+                --smoke-probe) echo "ck-plexus smoke-probe ok: sandbox guest returned {result}" ;;
+                *) exit 2 ;;
+            esac
+            # {extra}
+        """).lstrip()
+
+    def write_app_zip(self, path, *, omit=(), add=None, program=None, program_mode=0o755, links=(), empty=()):
+        if program is None:
+            program = b"#!/bin/sh\nexit 0\n"
+        if isinstance(program, str):
+            program = program.encode()
+        files = {
+            f"{MACOS_APP}/": b"",
+            f"{MACOS_APP}/Contents/": b"",
+            f"{MACOS_APP}/Contents/Info.plist": b"<plist><dict/></plist>\n",
+            APP_PROGRAM: program,
+            f"{MACOS_APP}/Contents/Resources/CortexKit.icns": b"icns-fixture",
+            APP_NOTICES: NOTICE_BYTES,
+            f"{MACOS_APP}/Contents/_CodeSignature/CodeResources": b"signature-resources",
+            f"{MACOS_APP}/Contents/CodeResources": b"notarization-ticket",
+        }
+        for name in omit:
+            files.pop(name, None)
+        with ZipFile(path, "w") as archive:
+            for name, data in files.items():
+                info = ZipInfo(name)
+                if name.endswith("/"):
+                    info.external_attr = (stat.S_IFDIR | 0o755) << 16
+                else:
+                    info.external_attr = (stat.S_IFREG | (program_mode if name == APP_PROGRAM else 0o644)) << 16
+                    if name in empty:
+                        data = b""
+                archive.writestr(info, data)
+            for name, target in links:
+                info = ZipInfo(name)
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(info, target.encode())
+            for name, data in (add or {}).items():
+                archive.writestr(name, data)
+
+    def test_pack_includes_generated_notices_in_plain_program_archives(self):
         output = self.tmp / "assets"
         for target in TARGETS:
             for binary in BINARIES:
+                if target == "darwin-arm64" and binary == "ck-plexus":
+                    continue
                 with self.subTest(target=target, binary=binary):
                     member = binary + (".exe" if target.startswith("windows-") else "")
                     (self.tmp / member).write_bytes(b"program")
@@ -97,6 +158,14 @@ class ReleaseAssetsTests(Scratch):
                     with ZipFile(output / f"{binary}-{target}.zip") as archive:
                         self.assertCountEqual(archive.namelist(), [member, NOTICES])
                         self.assertEqual(archive.read(NOTICES), NOTICE_BYTES)
+
+    def test_pack_refuses_ck_plexus_on_macos(self):
+        output = self.tmp / "assets"
+        result = self.pack(output, "darwin-arm64", "ck-plexus")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ck-plexus on macOS", result.stderr)
+        self.assertIn("macos-module-app", result.stderr)
+        self.assertFalse((output / "ck-plexus-darwin-arm64.zip").exists())
 
     def test_verify_target_refuses_a_program_zip_missing_notices(self):
         executable = write_executable(self.tmp / "ck-plexus", "#!/bin/sh\nexit 2\n")
@@ -139,9 +208,12 @@ class ReleaseAssetsTests(Scratch):
                 member = binary + (".exe" if target.startswith("windows-") else "")
                 executable = write_executable(self.tmp / member, "placeholder")
                 path = built / f"{binary}-{target}.zip"
-                with ZipFile(path, "w") as archive:
-                    archive.write(executable, arcname=member)
-                    archive.writestr(NOTICES, NOTICE_BYTES)
+                if target == "darwin-arm64" and binary == "ck-plexus":
+                    self.write_app_zip(path)
+                else:
+                    with ZipFile(path, "w") as archive:
+                        archive.write(executable, arcname=member)
+                        archive.writestr(NOTICES, NOTICE_BYTES)
                 digest = hashlib.sha256(path.read_bytes()).hexdigest()
                 path.with_suffix(".zip.sha256").write_text(f"{digest}  {path.name}\n")
 
@@ -181,6 +253,81 @@ class ReleaseAssetsTests(Scratch):
                 if floor:
                     manifest["requires_core"] = floor
                 self.assertEqual(json.loads((output / "release-manifest.json").read_text()), manifest)
+
+    def test_assembly_refuses_malformed_macos_app_zip_despite_matching_sidecar(self):
+        self.git("init", "-q")
+        catalog = self.tmp / "catalog"
+        catalog.mkdir()
+        (catalog / "one.jsonc").write_text("{}")
+        (self.tmp / "LICENSE").write_text("MIT License\n")
+        page = self.tmp / "docs" / "module" / "plexus.md"
+        page.parent.mkdir(parents=True)
+        page.write_text("# Service Connections\n")
+        migrations = self.tmp / "crates" / "plexus-core" / "src" / "store" / "migrations.rs"
+        migrations.parent.mkdir(parents=True)
+        migrations.write_text("        version: 9,\n")
+        self.git("add", "catalog", "docs", "crates", "LICENSE")
+        self.git("-c", "user.name=Release Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "catalog")
+        revision = self.git("rev-parse", "HEAD")
+
+        built = self.tmp / "built"
+        built.mkdir()
+        for target in TARGETS:
+            for binary in BINARIES:
+                path = built / f"{binary}-{target}.zip"
+                if target == "darwin-arm64" and binary == "ck-plexus":
+                    # Sidecar matches the ZIP bytes, but a bare binary beside the app is not allowed.
+                    self.write_app_zip(path, add={"ck-plexus": b"bare copy"})
+                else:
+                    member = binary + (".exe" if target.startswith("windows-") else "")
+                    with ZipFile(path, "w") as archive:
+                        archive.writestr(member, b"program")
+                        archive.writestr(NOTICES, NOTICE_BYTES)
+                digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                path.with_suffix(".zip.sha256").write_text(f"{digest}  {path.name}\n")
+        result = self.invoke("assemble", built, self.tmp / "out", revision, "--dry-run")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Service Connections.app", result.stderr)
+
+    def test_verify_target_refuses_wrong_ck_plexus_macos_zip_shapes(self):
+        output = self.tmp / "assets"
+        output.mkdir()
+        admin_script = "#!/bin/sh\nexit 0\n"
+        cases = {
+            "bare-program-at-root": lambda p: self.write_plain_ck_plexus(p),
+            "notices-at-root-only": lambda p: self.write_app_zip(p, omit=(APP_NOTICES,), add={NOTICES: NOTICE_BYTES}),
+            "notices-beside-app": lambda p: self.write_app_zip(p, add={NOTICES: NOTICE_BYTES}),
+            "missing-info-plist": lambda p: self.write_app_zip(p, omit=(f"{MACOS_APP}/Contents/Info.plist",)),
+            "missing-signature-seal": lambda p: self.write_app_zip(
+                p, omit=(f"{MACOS_APP}/Contents/_CodeSignature/CodeResources",)),
+            "missing-icon": lambda p: self.write_app_zip(p, omit=(f"{MACOS_APP}/Contents/Resources/CortexKit.icns",)),
+            "non-executable-program": lambda p: self.write_app_zip(p, program_mode=0o644),
+            "symlink-inside-app": lambda p: self.write_app_zip(
+                p, links=[(f"{MACOS_APP}/Contents/MacOS/helper", "ck-plexus")]),
+            "unexpected-helper-in-bundle": lambda p: self.write_app_zip(
+                p, add={f"{MACOS_APP}/Contents/MacOS/helper": b"helper"}),
+            "empty-notices": lambda p: self.write_app_zip(p, empty=(APP_NOTICES,)),
+        }
+        for label, writer in cases.items():
+            with self.subTest(case=label):
+                path = output / "ck-plexus-darwin-arm64.zip"
+                path.unlink(missing_ok=True)
+                writer(path)
+                admin_path = output / "ck-plexus-admin-darwin-arm64.zip"
+                with ZipFile(admin_path, "w") as archive:
+                    archive.writestr("ck-plexus-admin", admin_script)
+                    archive.writestr(NOTICES, NOTICE_BYTES)
+                result = self.invoke("verify-target", output, "darwin-arm64", VERSION, REVISION)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertFalse(list(output.glob("*.sha256")))
+
+    def write_plain_ck_plexus(self, path):
+        with ZipFile(path, "w") as archive:
+            info = ZipInfo("ck-plexus")
+            info.external_attr = (stat.S_IFREG | 0o755) << 16
+            archive.writestr(info, b"#!/bin/sh\nexit 0\n")
+            archive.writestr(NOTICES, NOTICE_BYTES)
+
 
     def test_tag_requires_a_confirmed_core_floor(self):
         for floor in ("", "01.2.3", "1.2", "v1.2.3"):
@@ -313,9 +460,16 @@ Version needs section '.gnu.version_r' contains 1 entry:
                       result.stderr)
         self.assertFalse(list(self.tmp.glob("*.sha256")))
 
-    def verify_archives(self, target, *, result=42, admin_version=VERSION, extra=""):
+    def verify_archives(self, target, *, result=42, admin_version=VERSION, extra="", manifest_revision=REVISION):
         output = self.tmp / "assets"
+        output.mkdir(parents=True, exist_ok=True)
         for binary in BINARIES:
+            if target.startswith("darwin-") and binary == "ck-plexus":
+                self.write_app_zip(
+                    output / f"{binary}-{target}.zip",
+                    program=self.app_script(result=result, extra=extra, manifest_revision=manifest_revision),
+                )
+                continue
             version = VERSION if binary == "ck-plexus" else admin_version
             smoke = f'echo "ck-plexus smoke-probe ok: sandbox guest returned {result}"'
             if binary == "ck-plexus-admin" or not target.startswith("darwin-"):
@@ -325,7 +479,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
                 test "${{0##*/}}" = 'ckdev-{binary.removeprefix('ck-')}' || exit 2
                 case "$1" in
                     --version) echo '{binary} {version} (commit {REVISION}, lock {DIGEST})' ;;
-                    --manifest) echo '{{"provenance":{{"build_git_sha":"{REVISION}"}}}}' ;;
+                    --manifest) echo '{{"provenance":{{"build_git_sha":"{manifest_revision}"}}}}' ;;
                     --smoke-probe) {smoke} ;;
                     *) exit 2 ;;
                 esac
@@ -340,6 +494,12 @@ Version needs section '.gnu.version_r' contains 1 entry:
         verified, output = self.verify_archives("darwin-arm64", result=41)
         self.assertEqual(verified.returncode, 1)
         self.assertIn("unexpected --smoke-probe result", verified.stderr)
+        self.assertFalse(list(output.glob("*.sha256")))
+
+    def test_darwin_app_probes_verify_embedded_commit(self):
+        verified, output = self.verify_archives("darwin-arm64", manifest_revision="c" * 40)
+        self.assertEqual(verified.returncode, 1)
+        self.assertIn("--manifest reports", verified.stderr)
         self.assertFalse(list(output.glob("*.sha256")))
 
     def test_darwin_checksums_both_final_archives_after_successful_probes(self):
@@ -357,10 +517,11 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.assertFalse((output / "ck-plexus-admin-linux-x64.zip.sha256").exists())
 
     def test_a_program_naming_a_folder_of_the_build_computer_is_refused(self):
-        for folder in (Path.home() / ".cargo/registry/src/crate/lib.rs", SCRIPTS.parent / "target/out/settings.rs"):
-            with self.subTest(folder=folder):
-                shutil.rmtree(self.tmp / "assets", ignore_errors=True)
-                verified, output = self.verify_archives("linux-x64", extra=folder)
-                self.assertEqual(verified.returncode, 1, verified.stdout)
-                self.assertIn(f"names a build folder: {folder}", verified.stderr)
-                self.assertFalse(list(output.glob("*.sha256")))
+        for target in ("linux-x64", "darwin-arm64"):
+            for folder in (Path.home() / ".cargo/registry/src/crate/lib.rs", SCRIPTS.parent / "target/out/settings.rs"):
+                with self.subTest(target=target, folder=folder):
+                    shutil.rmtree(self.tmp / "assets", ignore_errors=True)
+                    verified, output = self.verify_archives(target, extra=folder)
+                    self.assertEqual(verified.returncode, 1, verified.stdout)
+                    self.assertIn(f"names a build folder: {folder}", verified.stderr)
+                    self.assertFalse(list(output.glob("*.sha256")))

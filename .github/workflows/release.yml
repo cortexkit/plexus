@@ -16,10 +16,12 @@ concurrency:
 
 env:
   # Set to the oldest public core that accepts Plexus's registration.
-  PLEXUS_REQUIRES_CORE: '0.25.19'
+  PLEXUS_REQUIRES_CORE: '0.25.36'
   # A tag publishes only a commit whose native Windows tests passed in CI (see
   # the verify job), so the Windows builds don't run them again.
   PLEXUS_PUBLISH_WINDOWS: 'true'
+  # Apple Developer team of the signing certificate; public and part of every signature.
+  APPLE_TEAM_ID: '5R5846NBPW'
 
 jobs:
   verify:
@@ -225,16 +227,47 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           rm -f "$CERTIFICATE_PATH"
 
-      - name: Sign both macOS executables
+      - name: Sign ck-plexus-admin on macOS
         if: runner.os == 'macOS'
         run: bash scripts/release/macos-sign-notarize.sh sign "$RELEASE_DIR" "$RELEASE_TARGET"
 
+      - name: Write App Store Connect API key
+        if: runner.os == 'macOS'
+        env:
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+        run: |
+          : "${APP_STORE_CONNECT_API_KEY:?missing App Store Connect API key}"
+          umask 077
+          printf '%s' "$APP_STORE_CONNECT_API_KEY" > "$RUNNER_TEMP/notary-key.p8"
+
+      - name: Build, sign and notarize the ck-plexus macOS app
+        if: runner.os == 'macOS'
+        id: macos-app
+        uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
+        with:
+          module-id: plexus
+          program: target/release/ck-plexus
+          version: ${{ env.RELEASE_VERSION }}
+          notices: target/release-notices/THIRD-PARTY-NOTICES.md
+          asset-name: ck-plexus
+          output: target/macos-app
+          api-key-path: ${{ runner.temp }}/notary-key.p8
+          api-key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          api-issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+
       - name: Package both program ZIPs
         run: |
-          for binary in ck-plexus ck-plexus-admin; do
-            python scripts/release/assets.py pack "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET" "$binary" \
-              target/release-notices/THIRD-PARTY-NOTICES.md
-          done
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            python scripts/release/assets.py pack "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET" \
+              ck-plexus-admin target/release-notices/THIRD-PARTY-NOTICES.md
+            cp "${{ steps.macos-app.outputs.archive }}" target/release-assets/ck-plexus-${{ matrix.target }}.zip
+            cp "${{ steps.macos-app.outputs.checksum }}" target/release-assets/ck-plexus-${{ matrix.target }}.zip.sha256
+          else
+            for binary in ck-plexus ck-plexus-admin; do
+              python scripts/release/assets.py pack "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET" "$binary" \
+                target/release-notices/THIRD-PARTY-NOTICES.md
+            done
+          fi
 
       - name: Check third-party notices in the ck-plexus ZIP
         uses: cortexkit/commons/.github/actions/third-party-notices@eab5798f49b5b69b9a16d1ea7dd845980ca7ccf0
@@ -256,19 +289,13 @@ jobs:
           program-name: Plexus
           archive: target/release-assets/ck-plexus-admin-${{ matrix.target }}.zip
 
-      - name: Notarize both checked macOS archives
+      - name: Notarize the ck-plexus-admin macOS archive
         if: runner.os == 'macOS'
         env:
-          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_API_KEY_PATH: ${{ runner.temp }}/notary-key.p8
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
-        run: |
-          : "${APP_STORE_CONNECT_API_KEY:?missing App Store Connect API key}"
-          export APP_STORE_CONNECT_API_KEY_PATH="$RUNNER_TEMP/notary-key.p8"
-          umask 077
-          printf '%s' "$APP_STORE_CONNECT_API_KEY" > "$APP_STORE_CONNECT_API_KEY_PATH"
-          unset APP_STORE_CONNECT_API_KEY
-          bash scripts/release/macos-sign-notarize.sh notarize target/release-assets "$RELEASE_TARGET"
+        run: bash scripts/release/macos-sign-notarize.sh notarize target/release-assets "$RELEASE_TARGET"
 
       - name: Remove signing credentials
         if: always() && runner.os == 'macOS'
@@ -281,6 +308,17 @@ jobs:
 
       - name: Verify packaged imports and binaries, then checksum final ZIPs
         run: python scripts/release/assets.py verify-target target/release-assets "$RELEASE_TARGET" "$RELEASE_VERSION" "$RELEASE_REVISION"
+
+      - name: Check the ck-plexus macOS app ZIP
+        if: runner.os == 'macOS'
+        uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
+        with:
+          mode: check
+          module-id: plexus
+          archive: target/release-assets/ck-plexus-darwin-arm64.zip
+          version: ${{ env.RELEASE_VERSION }}
+          notices: target/release-notices/THIRD-PARTY-NOTICES.md
+          team-id: ${{ env.APPLE_TEAM_ID }}
 
       - uses: actions/upload-artifact@v4
         with:
@@ -343,10 +381,49 @@ jobs:
           path: release-text/
           if-no-files-found: error
 
+  oldest-macos:
+    name: Start the signed programs on macOS 15
+    # The programs are built on a newer macOS. This is the oldest one that CortexKit supports.
+    needs: [verify, assemble]
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - name: Start them as a person's download
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
+        run: |
+          set -euxo pipefail
+          sw_vers
+          mkdir programs
+          for part in ck-plexus ck-plexus-admin ck-plexus-catalog; do
+            ditto -x -k "release-assets/$part-darwin-arm64.zip" programs
+          done
+          app="programs/Service Connections.app"
+          # A browser leaves this mark, and macOS then asks Apple before the first start.
+          xattr -w -r com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$app" programs/ck-plexus-admin
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          # A plain program can't carry Apple's ticket, so this asks for it online.
+          codesign --verify --strict --check-notarization --test-requirement='=notarized' programs/ck-plexus-admin
+          # CortexKit starts the program inside the app through a link.
+          ln -s "$app/Contents/MacOS/ck-plexus" ck-plexus
+          for program in ./ck-plexus programs/ck-plexus-admin; do
+            "$program" --version | grep -F "$RELEASE_REVISION"
+          done
+          ./ck-plexus --smoke-probe
+          ./ck-plexus --check-catalog "$(dirname "$(find "$PWD/programs" -name github.jsonc)")"
+
   publish:
     name: Verify uploaded draft and publish release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [verify, assemble]
+    needs: [verify, assemble, oldest-macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

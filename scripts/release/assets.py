@@ -4,11 +4,12 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
@@ -27,6 +28,18 @@ MODULE_PAGE = "module-plexus.md"
 # schema would start a program that can't open the store.
 STORE = "store.db"
 MIGRATIONS_SOURCE = "crates/plexus-core/src/store/migrations.rs"
+# On macOS the shared macos-module-app action packs ck-plexus inside this app bundle.
+MACOS_APP = "Service Connections.app"
+MACOS_APP_PROGRAM = f"{MACOS_APP}/Contents/MacOS/ck-plexus"
+MACOS_APP_TICKET = f"{MACOS_APP}/Contents/CodeResources"
+MACOS_APP_FILES = {
+    f"{MACOS_APP}/Contents/Info.plist",
+    MACOS_APP_PROGRAM,
+    f"{MACOS_APP}/Contents/Resources/CortexKit.icns",
+    f"{MACOS_APP}/Contents/Resources/{NOTICES}",
+    f"{MACOS_APP}/Contents/_CodeSignature/CodeResources",
+}
+MACOS_APP_ALLOWED = MACOS_APP_FILES | {MACOS_APP_TICKET}
 TRIPLET = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 GLIBC_FLOOR = (2, 28)
 ROOT = Path(__file__).resolve().parents[2]
@@ -40,7 +53,13 @@ def member_name(target, binary):
     return f"{binary}.exe" if target.startswith("windows-") else binary
 
 
+def is_macos_app(target, binary):
+    return target.startswith("darwin-") and binary == "ck-plexus"
+
+
 def pack(args):
+    if is_macos_app(args.target, args.binary):
+        raise ValueError("pack does not pack ck-plexus on macOS: use the ZIP from the macos-module-app action")
     name = member_name(args.target, args.binary)
     notices = args.notices.read_bytes()
     if not notices:
@@ -59,7 +78,61 @@ def checksum(archive):
     return f"{digest.hexdigest()}  {archive.name}\n".encode("ascii")
 
 
+def macos_app_member(archive):
+    allowed_folders = {
+        str(parent)
+        for name in MACOS_APP_ALLOWED
+        for parent in PurePosixPath(name).parents
+        if str(parent) != "."
+    }
+    files = {}
+    seen = set()
+    for entry in archive.infolist():
+        name = entry.filename
+        kind = stat.S_IFMT(entry.external_attr >> 16)
+        if kind not in (0, stat.S_IFREG, stat.S_IFDIR):
+            raise ValueError(f"{archive.filename}: {name} is a link or special file; expected plain files in {MACOS_APP}")
+        if name in seen:
+            raise ValueError(f"{archive.filename}: {name} appears more than once")
+        seen.add(name)
+        if entry.is_dir() or kind == stat.S_IFDIR:
+            if name.rstrip("/") not in allowed_folders:
+                raise ValueError(f"{archive.filename}: unexpected folder {name}; expected only {MACOS_APP}")
+            continue
+        if name not in MACOS_APP_ALLOWED or not entry.file_size:
+            raise ValueError(
+                f"{archive.filename}: unexpected or empty entry {name}; expected {MACOS_APP} and its contents only"
+            )
+        files[name] = entry
+    missing = sorted(MACOS_APP_FILES - files.keys())
+    if missing:
+        raise ValueError(f"{archive.filename}: {MACOS_APP} ZIP lacks {', '.join(missing)}")
+    program = files[MACOS_APP_PROGRAM]
+    if not (program.external_attr >> 16) & stat.S_IXUSR:
+        raise ValueError(f"{archive.filename}: {MACOS_APP_PROGRAM} must be executable")
+    return program
+
+
+def extract_macos_app(archive, scratch):
+    # The signature and Info.plist belong to the whole bundle: extract every file
+    # and start the program where it stands inside Service Connections.app.
+    for entry in archive.infolist():
+        relative = PurePosixPath(entry.filename)
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError(f"{archive.filename}: unsafe member path {entry.filename}")
+        if entry.is_dir():
+            continue
+        target = scratch.joinpath(*relative.parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open(entry) as source, target.open("xb") as destination:
+            shutil.copyfileobj(source, destination)
+        target.chmod(0o755 if entry.filename == MACOS_APP_PROGRAM else 0o644)
+    return scratch.joinpath(*PurePosixPath(MACOS_APP_PROGRAM).parts)
+
+
 def archive_member(archive, target, binary):
+    if is_macos_app(target, binary):
+        return macos_app_member(archive)
     expected = member_name(target, binary)
     entries = archive.infolist()
     files = {entry.filename: entry for entry in entries}
@@ -126,12 +199,18 @@ def verify_target(args):
         path = archive_path(args.directory, args.target, binary)
         # Test the extracted release bytes, including the effect of hardened
         # runtime on macOS, not just the pre-signing build in target/release.
-        with ZipFile(path) as archive, tempfile.TemporaryDirectory() as scratch:
+        # macOS can hold up a fresh executable in $TMPDIR much longer than in /tmp.
+        with ZipFile(path) as archive, tempfile.TemporaryDirectory(
+            dir="/tmp" if sys.platform == "darwin" else None
+        ) as scratch:
             member = archive_member(archive, args.target, binary)
-            executable = Path(scratch) / f"ckdev-{member.filename.removeprefix('ck-')}"
-            with archive.open(member) as source, executable.open("xb") as destination:
-                shutil.copyfileobj(source, destination)
-            executable.chmod(0o755)
+            if is_macos_app(args.target, binary):
+                executable = extract_macos_app(archive, Path(scratch))
+            else:
+                executable = Path(scratch) / f"ckdev-{member.filename.removeprefix('ck-')}"
+                with archive.open(member) as source, executable.open("xb") as destination:
+                    shutil.copyfileobj(source, destination)
+                executable.chmod(0o755)
             check_build_folders(executable)
             version = probe(executable, "--version")
             reported = re.fullmatch(rf"{binary} (\S+) \(commit {args.revision}, lock [0-9a-f]{{64}}\)", version)

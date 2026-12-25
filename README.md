@@ -123,14 +123,17 @@ workflow to the oldest public core that accepts plexus's registration before
 tagging. A manual workflow run rehearses the lane without publishing a release
 and can run before the core floor is set.
 
-Each target gets two program ZIPs with a generated `THIRD-PARTY-NOTICES.md`
-at the root. The workflow checks both against the release dependency graph
-before notarization, checksums or upload, including in rehearsals. On macOS,
-it signs the executables with Developer ID before packaging and notarizes the
-checked ZIPs. The separate catalog ZIP contains only reviewed manifests from
-the same commit and Plexus's license, and is byte-identical across targets. Each ZIP has its own
-SHA-256 checksum file. The workflow verifies files downloaded from a draft
-release before publishing it.
+Each target gets two program ZIPs carrying a generated `THIRD-PARTY-NOTICES.md`.
+On macOS, `ck-plexus-darwin-arm64.zip` holds `Service Connections.app` (with the
+notices in `Contents/Resources/`), signed, notarized, stapled and checked by the
+`macos-module-app` action; `ck-plexus-admin` stays a plain executable signed
+with Developer ID and notarized as before. Every other program ZIP holds the
+bare executable and its notices at the root. The workflow checks both notices
+files against the release dependency graph before checksums or upload,
+including in rehearsals. The separate catalog ZIP contains only reviewed
+manifests from the same commit and Plexus's license, and is byte-identical
+across targets. Each ZIP has its own SHA-256 checksum file. The workflow
+verifies files downloaded from a draft release before publishing it.
 
 ## Running against a local subconscious daemon
 

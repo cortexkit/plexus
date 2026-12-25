@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Sign executables before packaging, then notarize the ZIPs after their notices are checked.
+# Sign the plain ck-plexus-admin executable before packing, then notarize its checked ZIP.
+# ck-plexus itself is built into Service Connections.app, signed, notarized and packed
+# by the macos-module-app action, which staples the ticket and writes that ZIP's checksum.
 set -euo pipefail
 
 mode="${1:?usage: $0 <sign|notarize> <directory> <darwin-target>}"
@@ -20,12 +22,9 @@ if [[ "$mode" == sign ]]; then
         exit 1
     fi
 
-    # No executable-memory entitlement is needed: Pulley interprets probe guests,
-    # and the admin client does not run guests.
-    for binary in ck-plexus ck-plexus-admin; do
-        codesign --force --options runtime --timestamp --sign "$identity" "$directory/$binary"
-        codesign --verify --strict --verbose=2 "$directory/$binary"
-    done
+    # No executable-memory entitlement is needed: the admin client runs no guests.
+    codesign --force --options runtime --timestamp --sign "$identity" "$directory/ck-plexus-admin"
+    codesign --verify --strict --verbose=2 "$directory/ck-plexus-admin"
     exit 0
 fi
 
@@ -41,16 +40,14 @@ fi
 
 # Keep the checked ZIP bytes unchanged. The ZIP format does not support
 # stapling; Gatekeeper can look up the accepted notarization ticket online.
-for binary in ck-plexus ck-plexus-admin; do
-    archive="$directory/$binary-$target.zip"
-    result=$(xcrun notarytool submit "$archive" \
-        --key "$APP_STORE_CONNECT_API_KEY_PATH" \
-        --key-id "$APP_STORE_CONNECT_API_KEY_ID" \
-        --issuer "$APP_STORE_CONNECT_API_ISSUER_ID" \
-        --output-format json --wait)
-    printf '%s\n' "$result"
-    if [[ $(printf '%s\n' "$result" | python -c 'import json, sys; print(json.load(sys.stdin)["status"])') != Accepted ]]; then
-        echo "notarization was not accepted for $archive" >&2
-        exit 1
-    fi
-done
+archive="$directory/ck-plexus-admin-$target.zip"
+result=$(xcrun notarytool submit "$archive" \
+    --key "$APP_STORE_CONNECT_API_KEY_PATH" \
+    --key-id "$APP_STORE_CONNECT_API_KEY_ID" \
+    --issuer "$APP_STORE_CONNECT_API_ISSUER_ID" \
+    --output-format json --wait)
+printf '%s\n' "$result"
+if [[ $(printf '%s\n' "$result" | python -c 'import json, sys; print(json.load(sys.stdin)["status"])') != Accepted ]]; then
+    echo "notarization was not accepted for $archive" >&2
+    exit 1
+fi
