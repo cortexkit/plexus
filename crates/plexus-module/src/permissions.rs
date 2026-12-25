@@ -11,7 +11,6 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use plexus_core::permissions::{self as core_permissions, RevokeOutcome, RuleDateZone};
 use plexus_core::storage::{
     email_rules::EmailRule,
-    fleet_denies::is_shared_deny,
     target_rules::{RuleEffect, RuleHolder},
 };
 use std::collections::BTreeSet;
@@ -132,9 +131,11 @@ pub(super) async fn run(
     if method == core_permissions::RECORD_METHOD {
         return Ok(blocking_section(|| record(state, id, now)));
     }
-    if is_shared_deny(id) {
+    match blocking_section(|| state.store().needs_lift(id)) {
+        Ok(false) => {}
         // Nobody is asked first: a yes couldn't change anything here.
-        return Ok(lift_required());
+        Ok(true) => return Ok(lift_required()),
+        Err(error) => return Ok(revoke_failure(error)),
     }
     if id.starts_with("plxe_") {
         if let Err(error) = email_computer(state) {

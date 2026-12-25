@@ -43,7 +43,6 @@ use cortexkit_fleet_guard::Scope;
 use crate::storage::catalog_plugins::{
     Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
 };
-use crate::storage::fleet_denies::is_shared_deny;
 use crate::storage::fleet_guard::{FleetRevokeRef, FleetRow};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::target_rules::{
@@ -1229,7 +1228,7 @@ pub fn apply_durable_revoke(
 ) -> Result<DurableRevokeOutcome, StoreError> {
     use DurableRevokeOutcome as Outcome;
     const CALLER: &str = "reserved:cingulate";
-    if is_shared_deny(id) {
+    if store.needs_lift(id)? {
         return Ok(Outcome::LiftRequired);
     }
     if id.starts_with("plxr_") || id.starts_with("plxe_") {
@@ -1489,7 +1488,7 @@ pub fn revoke_with_plugin_changes(
     now: i64,
     mut on_plugin_changes: impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<RevokeOutcome, StoreError> {
-    if is_shared_deny(id) {
+    if store.needs_lift(id)? {
         return Ok(RevokeOutcome::LiftRequired);
     }
     if id.starts_with("plxr_") || id.starts_with("plxe_") {

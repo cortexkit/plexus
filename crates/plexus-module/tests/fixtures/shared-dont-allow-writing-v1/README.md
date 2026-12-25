@@ -30,6 +30,8 @@ it back in the first moments.
 **A rule of this computer can turn into a shared one later,** for example when the second computer
 comes. Its `plxr_` or `plxe_` row goes, and the shared row takes its place. When this computer
 leaves the group, the row is there again under its old id. So don't keep ids: read the list again.
+`permissions.revoke` and the `grant_revoke` event with the old id answer `lift_required` while the
+shared one counts.
 
 **The call to Connected Devices** is `callosum.fleet_deny_sign`. `record` and `payload_b64url` are
 exactly what the vault signs. Connected Devices answers `{"queued": true, "record_id": "…"}`; its

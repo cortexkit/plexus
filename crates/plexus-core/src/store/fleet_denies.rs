@@ -316,6 +316,22 @@ fn bring_back_on_conn(
 }
 
 impl PlexusStore {
+    /// Whether only one of the person's devices can take back what this row says: a shared
+    /// "Don't allow", or a rule of this computer that went into one. A page that was read before
+    /// still shows the rule, and "removed" would be wrong: it goes on counting.
+    pub fn needs_lift(&self, row_id: &str) -> Result<bool, StoreError> {
+        if is_shared_deny(row_id) {
+            return Ok(true);
+        }
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM fleet_deny_origins WHERE rule_id=?1)",
+                [row_id],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub(super) fn shared_deny_journal(&self) -> Option<PathBuf> {
         self.grant_journal
             .as_ref()

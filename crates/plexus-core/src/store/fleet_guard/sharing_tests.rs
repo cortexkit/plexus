@@ -556,6 +556,31 @@ fn a_lift_from_a_phone_ends_it_and_the_journal_follows() {
     assert_ne!(rig.say_search(), shared);
 }
 
+/// Catches a page that was read before the rule was shared and tells the person that it's gone.
+#[test]
+fn the_rule_behind_a_shared_no_can_only_be_lifted() {
+    use crate::permissions::{apply_durable_revoke, revoke_with_plugin_changes};
+    use crate::permissions::{DurableRevokeOutcome, RevokeOutcome};
+
+    let rig = Rig::alone();
+    rig.start();
+    let rule = rig.say_here(&may_not_use(RuleHolder::AnyLocal, "search"));
+    assert!(!rig.store().needs_lift(&rule).unwrap());
+    rig.joins(FLEET);
+    let revoke = || revoke_with_plugin_changes(rig.store(), "direct", &rule, now_ms(), |_, _| {});
+    assert_eq!(revoke().unwrap(), RevokeOutcome::LiftRequired);
+    assert_eq!(
+        apply_durable_revoke(rig.store(), &rule, now_ms(), now_ms(), true, |_, _| {}).unwrap(),
+        DurableRevokeOutcome::LiftRequired
+    );
+    assert!(rig.stops("search").is_some());
+
+    // On its own again, it can be taken back like any rule of this computer.
+    rig.key_book(CurrentFleet::None);
+    assert_eq!(revoke().unwrap(), RevokeOutcome::RuleRevoked);
+    assert_eq!(rig.stops("search"), None);
+}
+
 /// Catches a restored store that allows for a while what the person forbade, and one whose "no"
 /// is lost because no other computer has it.
 #[test]
