@@ -21,9 +21,31 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use cortexkit_windows_program_info::{embed, module_name, Program};
+
 mod build_support;
 
+/// The names under which Windows shows the two programs, for example in the Task Manager and
+/// when the firewall asks. Does nothing on other systems.
+fn name_programs_for_windows() {
+    for (file, description) in [
+        ("ck-plexus", module_name("plexus").to_owned()),
+        (
+            "ck-plexus-admin",
+            format!("{} Command Line", module_name("plexus")),
+        ),
+    ] {
+        embed(&Program {
+            file,
+            description: &description,
+            version: env!("CARGO_PKG_VERSION"),
+        });
+    }
+}
+
 fn main() {
+    name_programs_for_windows();
+
     let workspace_lock = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../Cargo.lock")
         .canonicalize();

@@ -224,7 +224,8 @@ jobs:
     name: Test (${{ matrix.target }} / ${{ matrix.shard }})
     needs: plan
     if: needs.plan.outputs.skip-test != 'true'
-    runs-on: macos-latest
+    # The oldest macOS that CortexKit supports. A later one accepts everything this one does.
+    runs-on: macos-15
     timeout-minutes: ${{ matrix.timeout_minutes }}
     strategy:
       fail-fast: false

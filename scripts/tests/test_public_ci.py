@@ -97,7 +97,7 @@ class PublicCiTests(unittest.TestCase):
 
     def test_macos_runs_the_same_shards_with_native_nats_and_cache(self):
         job = self.jobs["macos"]
-        self.assertEqual(job["runs-on"], "macos-latest")
+        self.assertEqual(job["runs-on"], "macos-15")
         self.assertCountEqual(job["strategy"]["matrix"]["include"], [
             {"target": "macos-arm64", "shard": shard, "timeout_minutes": timeout}
             for shard, timeout in (("core-lib", "60"), ("module-lib", "55"), ("workspace-rest", "45"))
