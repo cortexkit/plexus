@@ -257,6 +257,16 @@ pub fn by_computer(record: &[u8]) -> Vec<u8> {
         .unwrap()
 }
 
+/// The same for a "Don't allow" that was said on this computer.
+pub fn deny_by_computer(record: &[u8], payload: &[u8]) -> Vec<u8> {
+    let record = Record::decode(record).unwrap();
+    let signer = Signer::Computer {
+        box_id: HERE.into(),
+    };
+    let signature = computer_key().sign(&signing_input(&record, &signer));
+    encode_container(&record, &signer, &signature.to_bytes(), Some(payload)).unwrap()
+}
+
 pub fn row_key(agent_id: &str, package: &str) -> String {
     format!("agent:{agent_id}|package:{package}|*")
 }

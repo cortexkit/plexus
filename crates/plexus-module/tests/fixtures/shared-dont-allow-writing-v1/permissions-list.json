@@ -1,0 +1,52 @@
+{
+  "reply": {
+    "result": {
+      "grants": [
+        {
+          "effect": "deny",
+          "fleet": {
+            "computers": "fleet",
+            "deny_id": "00000000000000000000000000000001",
+            "record_digest": "2aaab6763d3d0f355992a3253e46c5690cf12c851639a72d6a0e5730871e31c0",
+            "row_key": "every_agent|package:@example/plugin-mail|*"
+          },
+          "granted_at_ms": 1800000000000,
+          "holder": {
+            "kind": "every_agent",
+            "label": "Every Fonso"
+          },
+          "id": "fleet-deny:00000000000000000000000000000001:d83306bc2cc458a6",
+          "module": "plexus",
+          "scope": "action_rule",
+          "scope_label": "No Fonso may use save_note with Mail",
+          "subject_label": "Mail: Use save_note"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "effect": "deny",
+          "fleet": {
+            "computers": "fleet",
+            "deny_id": "00000000000000000000000000000002",
+            "record_digest": "979cc4e1d004871f8285d19ee758c5f04d6a6fe66a35f5751519ce903e3005fd",
+            "row_key": "agent:agent_cedar|package:@example/plugin-mail|email:exact:press@example.com"
+          },
+          "granted_at_ms": 1800000000000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "fleet-deny:00000000000000000000000000000002:4c03ceb3ed4d3779",
+          "module": "plexus",
+          "scope": "target_rule",
+          "scope_label": "Cedar may not send email with Mail to press@example.com",
+          "subject_label": "Mail: Send email"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "permissions.list",
+    "params": {}
+  }
+}

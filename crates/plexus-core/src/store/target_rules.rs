@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::fleet_denies::{CallDenies, SharedDeny};
+use super::fleet_guard::PlaceForDenies;
 use super::*;
 use crate::federated::card::CallerIdentity;
 use crate::governance::Denial;
@@ -165,6 +166,13 @@ pub enum AddRuleOutcome {
     StoppedByDeny(Box<CoveringDeny>),
     Applied(String),
     Unchanged(String),
+    /// A "Don't allow" that counts on all of the person's computers now.
+    Shared {
+        /// Its row on the pages.
+        row_id: String,
+        /// Whether nobody had said it before.
+        added: bool,
+    },
     ConnectionNotFound,
     InvalidRule,
 }
@@ -316,32 +324,54 @@ impl PlexusStore {
         connection: &str,
         rule: &NewTargetRule,
     ) -> Result<AddRuleOutcome, StoreError> {
-        self.add_target_rule_audited(owner, connection, rule, owner_rule_actor(owner))
+        self.add_target_rule_audited(owner, connection, rule, owner_rule_actor(owner), None)
     }
 
     /// Store the rule under the connection's owner and record the app that
     /// asked for it as the audit actor, not as the owner.
+    ///
+    /// With a place, a "Don't allow" becomes one for all of the person's
+    /// computers in the same transaction, if it can.
     pub fn add_target_rule_audited(
         &self,
         owner: &str,
         connection: &str,
         rule: &NewTargetRule,
         actor: AuditActor<'_>,
+        place: Option<PlaceForDenies>,
     ) -> Result<AddRuleOutcome, StoreError> {
         let journal = self.restriction_journal();
-        self.inner.with_conn_fenced(|tx| {
+        let add = |conn: &Connection| {
             // A deny may have been added while the person was verifying.
-            if let Some(deny) = covering_target_deny_on(tx, owner, connection, rule)? {
+            if let Some(deny) = covering_target_deny_on(conn, owner, connection, rule)? {
                 return Ok(AddRuleOutcome::StoppedByDeny(Box::new(deny)));
             }
-            let outcome = add_target_rule_on_conn_as(tx, owner, connection, rule, now_ms(), actor)?;
+            let outcome =
+                add_target_rule_on_conn_as(conn, owner, connection, rule, now_ms(), actor)?;
             // Also when the rule was there already: a restored store can still
             // hold one the person revoked, and adding it again makes it their
             // last word.
             if let AddRuleOutcome::Applied(id) | AddRuleOutcome::Unchanged(id) = &outcome {
-                restrictions::record_deny_rule(tx, journal.as_deref(), id, true)?;
+                restrictions::record_deny_rule(conn, journal.as_deref(), id, true)?;
             }
             Ok(outcome)
+        };
+        if rule.effect == RuleEffect::Allow {
+            return self.inner.with_conn_fenced(|tx| add(tx));
+        }
+        let (outcome, mut shared) = self.write_deny(place, add)?;
+        let was_there = matches!(outcome, AddRuleOutcome::Unchanged(_));
+        Ok(match &outcome {
+            AddRuleOutcome::Applied(id) | AddRuleOutcome::Unchanged(id) => {
+                match shared.remove(id) {
+                    Some(row) => AddRuleOutcome::Shared {
+                        row_id: row.row_id,
+                        added: row.is_new && !was_there,
+                    },
+                    None => outcome,
+                }
+            }
+            _ => outcome,
         })
     }
 
@@ -600,7 +630,7 @@ pub(crate) fn add_target_rule_on_conn(
 }
 
 pub(super) fn add_target_rule_on_conn_as(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     connection: &str,
     rule: &NewTargetRule,
@@ -710,7 +740,7 @@ pub(super) fn add_target_rule_on_conn_as(
 }
 
 pub(super) fn revoke_target_rule_on_conn(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     rule_id: &str,
     now: i64,
@@ -765,6 +795,53 @@ pub(super) fn revoke_target_rule_on_conn(
     })
 }
 
+/// Let a "Don't allow" count again whose shared one ended with the group. False
+/// when there is nothing to bring back: its connection is gone, or the person
+/// has said the same again since.
+pub(super) fn bring_back_deny_on_conn(
+    conn: &Connection,
+    owner: &str,
+    rule_id: &str,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let row: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT r.connection_id, CASE WHEN r.holder_kind='agent' THEN r.holder_id END
+             FROM target_rules r JOIN connections c
+               ON c.principal=r.owner AND c.connection_id=r.connection_id
+             WHERE r.owner=?1 AND r.rule_id=?2 AND r.effect='deny'",
+            (owner, rule_id),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((connection, agent_id)) = row else {
+        return Ok(false);
+    };
+    // The index over live rules refuses a second one that says the same.
+    let applied = conn.execute(
+        "UPDATE OR IGNORE target_rules SET revoked_at_ms=NULL
+         WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NOT NULL",
+        (owner, rule_id),
+    )? != 0;
+    if applied {
+        record_rule_change(
+            conn,
+            RuleChange {
+                owner,
+                actor: PLEXUS_ACTOR,
+                connection: &connection,
+                agent_id: agent_id.as_deref(),
+                rule_id,
+                operation: "rule_add",
+                applied,
+                applied_reason: GROUP_LEFT_REASON,
+                now,
+            },
+        )?;
+    }
+    Ok(applied)
+}
+
 pub(crate) fn replay_rule_revocation(
     tx: &Transaction<'_>,
     entry: &rule_journal::Revocation,
@@ -789,7 +866,7 @@ pub(crate) fn replay_rule_revocation(
 }
 
 pub(super) fn fence_reservations(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     connection: &str,
 ) -> rusqlite::Result<()> {
@@ -828,16 +905,30 @@ pub(super) enum RevokeReason {
     Requested,
     /// The service behind the plugin changed the tool the rule names.
     ToolChanged,
+    /// The same "Don't allow" counts on all of the person's computers from now
+    /// on, and has a row of its own for that.
+    BecameShared,
 }
 
 /// The audit reason for permissions withdrawn because a tool changed.
 pub(super) const TOOL_CHANGED_REASON: &str = "plugin_tool_changed";
+
+/// The audit reason for a "Don't allow" that counts on this computer again,
+/// because the group in which it was shared is gone.
+pub(super) const GROUP_LEFT_REASON: &str = "group_left";
+
+/// Plexus itself, for a change that nobody asked for by itself.
+pub(super) const PLEXUS_ACTOR: AuditActor<'static> = AuditActor {
+    kind: "plexus",
+    principal: "direct",
+};
 
 impl RevokeReason {
     pub(super) fn applied_code(self) -> &'static str {
         match self {
             Self::Requested => "applied",
             Self::ToolChanged => TOOL_CHANGED_REASON,
+            Self::BecameShared => "became_shared",
         }
     }
 }
@@ -849,10 +940,7 @@ pub(super) fn owner_rule_actor(owner: &str) -> AuditActor<'_> {
     }
 }
 
-pub(super) fn record_rule_change(
-    tx: &Transaction<'_>,
-    change: RuleChange<'_>,
-) -> rusqlite::Result<()> {
+pub(super) fn record_rule_change(tx: &Connection, change: RuleChange<'_>) -> rusqlite::Result<()> {
     let RuleChange {
         owner,
         actor,

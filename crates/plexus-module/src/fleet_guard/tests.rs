@@ -1,6 +1,6 @@
 use std::sync::atomic::AtomicBool;
 
-use super::carrier::{Carrier, Failure, RESULT_REPORT, RESYNC, REVOKE_SIGN};
+use super::carrier::{Carrier, Failure, DENY_SIGN, RESULT_REPORT, RESYNC, REVOKE_SIGN};
 use super::Book;
 use super::*;
 use crate::bounded::recv_within;
@@ -22,6 +22,7 @@ use tokio::sync::mpsc;
 pub(crate) mod samples;
 
 mod denies;
+mod said_here;
 
 pub(crate) const PACKAGE: &str = "@example/plugin-notes";
 const A: &str = "agent_example";
@@ -178,6 +179,8 @@ pub(crate) struct Approvals {
     pub(crate) takes_grants: bool,
     pub(crate) takes_names: bool,
     pub(crate) lifts_denies: bool,
+    /// The same of Connected Devices, which the daemon lists beside them.
+    pub(crate) signs_denies: bool,
     /// `None` when it doesn't answer.
     pub(crate) card_check: Option<Value>,
 }
@@ -193,13 +196,13 @@ impl ToApprovals {
 
 impl ElicitationRoute for ToApprovals {
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
-        module_id == "cingulate"
-            && match capability {
-                "option-grant/v1" => self.now().takes_grants,
-                "fleet-record-publish-names/v1" => self.now().takes_names,
-                "permissions-sign/v1" => self.now().lifts_denies,
-                _ => false,
-            }
+        match (module_id, capability) {
+            ("cingulate", "option-grant/v1") => self.now().takes_grants,
+            ("cingulate", "fleet-record-publish-names/v1") => self.now().takes_names,
+            ("cingulate", "permissions-sign/v1") => self.now().lifts_denies,
+            ("callosum", "fleet-deny/v1") => self.now().signs_denies,
+            _ => false,
+        }
     }
 
     fn call_unscoped(
@@ -239,6 +242,7 @@ impl SharingRig {
             takes_grants: true,
             takes_names: true,
             lifts_denies: true,
+            signs_denies: true,
             card_check: Some(json!({"card_check": "tap_and_check"})),
         })));
         let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
@@ -374,6 +378,8 @@ pub(crate) fn signed(grant: &Value, ticked: &[&str]) -> Vec<Vec<u8>> {
 struct Fake {
     down: AtomicBool,
     refuses: Mutex<Option<&'static str>>,
+    /// What it says then; `fed_not_ready` without this.
+    refusal: Mutex<Option<(&'static str, Option<&'static str>)>>,
     calls: Mutex<Vec<(&'static str, Value)>>,
     books: Mutex<Vec<Value>>,
 }
@@ -391,12 +397,20 @@ impl Carrier for Fake {
         }
         let reply = match method {
             RESYNC => json!({}),
-            REVOKE_SIGN => json!({"queued": true, "record_id": params["record"]["id"]}),
+            REVOKE_SIGN | DENY_SIGN => json!({"queued": true, "record_id": params["record"]["id"]}),
             _ => json!({"queued": true}),
         };
         self.calls.lock().unwrap().push((method, params));
         if *self.refuses.lock().unwrap() == Some(method) {
-            return Err(Failure::Refused("fed_not_ready".into()));
+            let (code, reason) = self
+                .refusal
+                .lock()
+                .unwrap()
+                .unwrap_or(("fed_not_ready", None));
+            return Err(Failure::Refused {
+                code: code.into(),
+                reason: reason.map(str::to_owned),
+            });
         }
         Ok(reply)
     }

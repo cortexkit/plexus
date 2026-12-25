@@ -468,6 +468,9 @@ fn a_local_block_reads_an_address_as_widely_and_a_local_permission_does_not() {
     }
 }
 
+#[path = "fleet_guard/sharing_tests.rs"]
+mod sharing;
+
 struct Toolshed;
 
 impl Rules for Toolshed {
@@ -625,7 +628,12 @@ fn the_table_answers_like_the_library() {
             };
             state = next.unwrap_or(state);
             let in_effect = in_effect.unwrap();
-            store.sql_for_test(|conn| follow_on_conn(conn, &in_effect.denies));
+            let decided = Decided {
+                settled: BTreeSet::new(),
+                group_changed: false,
+                now: now_ms as i64,
+            };
+            store.sql_for_test(|conn| follow_on_conn(&store, conn, &in_effect.denies, decided));
             for (what, request) in file["requests"].as_object().unwrap() {
                 if request["subject"]["kind"] != "package" {
                     continue;

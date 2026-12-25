@@ -1,4 +1,5 @@
-//! Offering a permission that a person signs once for all of their computers.
+//! Permissions that a person signs once for all of their computers, and what they don't allow
+//! on any of them.
 //!
 //! `plexus_core::fleet_guard` draws the records up. This file says whether there is any point in
 //! offering one now, and takes the signed one from the switch on a plugin's page.
@@ -9,17 +10,19 @@ use std::time::Duration;
 
 use cortexkit_store::StoreError;
 use plexus_core::fleet_guard::PlaceForRecords;
-use plexus_core::storage::fleet_guard::{CurrentFleet, FleetStep, GrantRefused};
+use plexus_core::storage::fleet_guard::{CurrentFleet, FleetStep, GrantRefused, PlaceForDenies};
 use serde_json::{json, Value};
 
 use super::{carrier, run_step, Book};
 use crate::{blocking_section, ModuleState};
 
-/// Whether Plexus offers permissions for several computers at all.
+/// Whether Plexus offers permissions for several computers at all, and shares what a person
+/// doesn't allow.
 ///
 /// Turn it on only once every program that reads these records runs on people's computers. That
 /// includes a Connected Devices that lets Plexus call `callosum.computers_read`: with an older
-/// one a person would sign for "Unknown computer" instead of a name.
+/// one a person would sign for "Unknown computer" instead of a name. From the first shared "Don't
+/// allow" on, a version that can't read one can't read the stored records at all.
 const WRITES_SHARED_PERMISSIONS: bool = false;
 
 /// The most computers that one record can name.
@@ -43,6 +46,11 @@ impl Switch {
     #[cfg(test)]
     pub(crate) fn turn_on(&self) {
         self.0.store(true, Ordering::Relaxed);
+    }
+
+    #[cfg(test)]
+    pub(super) fn turn_off(&self) {
+        self.0.store(false, Ordering::Relaxed);
     }
 }
 
@@ -78,20 +86,26 @@ impl super::Shared {
         self.writes.is_on()
     }
 
-    #[cfg(not(test))]
     pub(crate) fn new_record_id(&self) -> String {
-        plexus_core::fleet_guard::new_record_id()
+        self.record_ids()()
+    }
+
+    /// Gives a fresh id for a record each time.
+    #[cfg(not(test))]
+    pub(crate) fn record_ids(&self) -> Box<dyn FnMut() -> String + Send> {
+        Box::new(plexus_core::fleet_guard::new_record_id)
     }
 
     #[cfg(test)]
-    pub(crate) fn new_record_id(&self) -> String {
-        match &mut *self.fixed_ids.lock().unwrap() {
+    pub(crate) fn record_ids(&self) -> Box<dyn FnMut() -> String + Send> {
+        let fixed = std::sync::Arc::clone(&self.fixed_ids);
+        Box::new(move || match &mut *fixed.lock().unwrap() {
             Some(last) => {
                 *last += 1;
                 format!("{last:032x}")
             }
             None => plexus_core::fleet_guard::new_record_id(),
-        }
+        })
     }
 }
 
@@ -126,6 +140,28 @@ pub(crate) fn place(state: &ModuleState) -> Option<PlaceForRecords> {
     }
     let approvals = state.runtime.engine.consent_card_client()?;
     blocking_section(|| approvals.takes_checked_grants()).then_some(group.place)
+}
+
+/// The group in which a "Don't allow" counts on all computers, or `None` when it has to stay on
+/// this one.
+///
+/// It could never be taken back without an Approvals that can prepare that and a Connected
+/// Devices that has it signed. The store also checks the group, and that nothing is paused.
+pub(crate) fn place_for_denies(state: &ModuleState) -> Option<PlaceForDenies> {
+    let shared = &state.runtime.fleet_guard;
+    if !shared.writes() {
+        return None;
+    }
+    let group = shared.group.lock().unwrap().clone()?;
+    let modules = state.runtime.engine.consent_card_client()?;
+    blocking_section(|| modules.can_lift_shared_denies() && modules.can_sign_shared_denies()).then(
+        || PlaceForDenies {
+            fleet_id: group.place.fleet_id,
+            machine_id: group.here,
+            now_ms: shared.now_ms(),
+            new_id: shared.record_ids(),
+        },
+    )
 }
 
 /// The names of these computers, as far as Connected Devices knows and tells them.

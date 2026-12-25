@@ -170,8 +170,13 @@ impl Request {
                 credentials.email_sign_ins().map_err(vault_failure)
             })
             .await?;
+        let place = match effect {
+            RuleEffect::Deny => crate::fleet_guard::writing::place_for_denies(state),
+            RuleEffect::Allow => None,
+        };
+        let now = state.runtime.fleet_guard.now_ms();
         self.write(state.store(), Method::AddRule, move |store, actor| {
-            let rows = store
+            let saved = store
                 .add_email_rules(
                     OPERATOR_OWNER,
                     &accounts,
@@ -180,19 +185,26 @@ impl Request {
                     &recipients,
                     effect,
                     actor,
+                    place,
                 )
                 .map_err(|error| store_failure(&error))?
                 .map_err(save_failure)?;
-            let rows: Vec<_> = rows
+            let label = labels.get(&agent_id).map(String::as_str);
+            let mut rows: Vec<_> = saved
+                .rules
                 .iter()
-                .map(|rule| {
-                    crate::permissions::email_rule_row(
-                        rule,
-                        &computer,
-                        labels.get(&agent_id).map(String::as_str),
-                    )
-                })
+                .map(|rule| crate::permissions::email_rule_row(rule, &computer, label))
                 .collect();
+            if !saved.shared_rows.is_empty() {
+                let shared = core_permissions::list_shared_denies(store, None, None, now)
+                    .map_err(|error| store_failure(&error))?;
+                rows.extend(
+                    shared
+                        .iter()
+                        .filter(|row| saved.shared_rows.contains(&row.id()))
+                        .map(|row| row.to_wire(label)),
+                );
+            }
             Ok(json!({"rules": rows}))
         })
         .await

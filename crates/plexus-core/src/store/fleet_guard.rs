@@ -22,6 +22,7 @@ use super::catalog_plugins::{
     described_plugins_on_conn, follow_records_on_conn, package_for_row_on_conn,
     record_agents_on_conn, Followed, PluginPairChange, Wanted, WantedPairs,
 };
+use super::fleet_denies::{restored_on_conn, Decided};
 use super::*;
 use crate::fleet_guard::{AnyRow, PluginRules};
 use crate::permissions::DurableRevokeOutcome;
@@ -29,6 +30,9 @@ use crate::permissions::DurableRevokeOutcome;
 #[path = "fleet_guard/signed.rs"]
 mod signed;
 pub use signed::{GrantRefused, InstallAnswer, SignedAnswer};
+#[path = "fleet_guard/sharing.rs"]
+mod sharing;
+pub use sharing::PlaceForDenies;
 
 /// The most grants that one removal record can name.
 const MAX_CANCELS: usize = 64;
@@ -193,6 +197,8 @@ struct Document {
     state: State,
     fleet_id: Option<String>,
     machine_id: Option<String>,
+    /// Whether the step that uses this document changed `fleet_id`.
+    group_changed: bool,
 }
 
 fn backend(error: impl std::fmt::Display) -> rusqlite::Error {
@@ -224,12 +230,14 @@ impl Document {
                 state: State::default(),
                 fleet_id: None,
                 machine_id: None,
+                group_changed: false,
             });
         };
         Ok(Self {
             state: serde_json::from_str(&state).map_err(backend)?,
             fleet_id,
             machine_id,
+            group_changed: false,
         })
     }
 
@@ -267,6 +275,59 @@ impl Document {
             .record(&self.state, record_id, &env)
             .filter(|record| record.proven)
             .map(|record| record.container)
+    }
+
+    /// Which of these "Don't allow" the state knows, in force or lifted.
+    fn knows(&self, mut denies: BTreeSet<String>, moment: FleetMoment<'_>) -> BTreeSet<String> {
+        let mut known = BTreeSet::new();
+        if denies.is_empty() {
+            return known;
+        }
+        let env = self.env(moment);
+        let guard = Guard::new(AnyRow);
+        denies.retain(|id| {
+            let proven = guard
+                .record(&self.state, id, &env)
+                .is_some_and(|record| record.proven);
+            if proven {
+                known.insert(id.clone());
+            }
+            !proven
+        });
+        if denies.is_empty() {
+            return known;
+        }
+        // A lift can come before what it lifts. Its signature was checked when its answer is
+        // `applied`, or says `deny_unknown` as the reason to wait. Any other answer says nothing
+        // about the signature, so the lift could be anybody's.
+        let checked: BTreeSet<String> = guard
+            .opened(&self.state, None, &env, &mut random)
+            .answers
+            .into_iter()
+            .filter(|answer| {
+                answer.state == AnswerState::Applied
+                    || answer.reason.as_deref() == Some("deny_unknown")
+            })
+            .map(|answer| answer.record_id)
+            .collect();
+        let all = PageLimit {
+            containers: usize::MAX,
+            bytes: usize::MAX,
+        };
+        let held = guard.records_held(&self.state, None, all, &env);
+        for container in held.into_iter().flat_map(|page| page.containers) {
+            let lift = serde_json::from_slice::<serde_json::Value>(&container)
+                .ok()
+                .and_then(|container| crate::jcs::canonicalize(&container["record"]).ok())
+                .and_then(|record| Record::decode(&record).ok());
+            if let Some(Record::DenyLift(lift)) = lift {
+                if checked.contains(&lift.id) {
+                    let ids = lift.lifts.into_iter().map(|lifted| lifted.deny_id);
+                    known.extend(ids.filter(|id| denies.contains(id)));
+                }
+            }
+        }
+        known
     }
 
     fn in_effect(&self, rules: impl Rules, moment: FleetMoment<'_>) -> InEffect {
@@ -509,6 +570,18 @@ impl PlexusStore {
         call: FleetCall<'_>,
         moment: FleetMoment<'_>,
     ) -> Result<Result<FleetStep, Refusal>, StoreError> {
+        self.fleet_step_with_denies(call, moment, None)
+    }
+
+    /// The same, and share the "Don't allow" of this computer when the step names the group or
+    /// says that this computer has caught up with it. `place` is `None` while none can be
+    /// shared.
+    pub fn fleet_step_with_denies(
+        &self,
+        call: FleetCall<'_>,
+        moment: FleetMoment<'_>,
+        place: Option<PlaceForDenies>,
+    ) -> Result<Result<FleetStep, Refusal>, StoreError> {
         let mut steps = self.fleet_mark.steps.lock().expect("fleet guard lock");
         let mark = match call {
             FleetCall::Opened { .. } => {
@@ -581,6 +654,7 @@ impl PlexusStore {
             };
             let fleet_changed = known.0 != document.fleet_id;
             let identity_changed = fleet_changed || known.1 != document.machine_id;
+            document.group_changed = fleet_changed;
             // The same comparison with which the guard paused.
             let restored = matches!(call, FleetCall::Opened { .. })
                 && (mark.is_none() || document.state.mark() != mark);
@@ -592,6 +666,11 @@ impl PlexusStore {
                 identity_changed,
                 moment,
             )?;
+            if let (Some(mut place), FleetCall::KeyBook { .. } | FleetCall::CaughtUp { .. }) =
+                (place, &call)
+            {
+                self.share_denies_on_conn(conn, &mut document, &mut place)?;
+            }
             let step = document.stepped(&guard, applied, moment);
             Ok(Ok(FleetStep {
                 all_records_wanted: restored || (fleet_changed && step.paused),
@@ -621,7 +700,12 @@ impl PlexusStore {
         let applied = match step.in_effect {
             Some(in_effect) => {
                 // Also while the records are paused: a pause stops permissions, never a no.
-                super::fleet_denies::follow_on_conn(conn, &in_effect.denies)?;
+                let decided = Decided {
+                    settled: document.knows(restored_on_conn(conn)?, moment),
+                    group_changed: document.group_changed,
+                    now: moment.now_ms,
+                };
+                super::fleet_denies::follow_on_conn(self, conn, &in_effect.denies, decided)?;
                 let retired = retired_on_conn(conn)?;
                 let mut wanted = WantedPairs::new();
                 for pair in allowed_pairs(in_effect, rules) {
@@ -936,7 +1020,7 @@ impl PlexusStore {
         })
     }
 
-    /// When the person signed each of these denies, as far as their records can be read.
+    /// When the person said each of these denies, as far as their records can be read.
     pub(crate) fn fleet_deny_times_on_conn(
         &self,
         conn: &Connection,
@@ -946,12 +1030,28 @@ impl PlexusStore {
         let Ok(document) = Document::read(conn) else {
             return BTreeMap::new();
         };
+        let env = document.env(FleetMoment {
+            keys: None,
+            now_ms: now,
+        });
+        // One that was said here has no signed record at first: it waits to be sent, and then
+        // for Connected Devices to bring it back.
+        let mut waiting: BTreeMap<_, _> = Guard::new(AnyRow)
+            .records_to_sign(&document.state, &env)
+            .into_iter()
+            .filter_map(|own| Some((own.id, issued_at_ms(&own.record)?)))
+            .collect();
         denies
             .iter()
             .filter_map(|deny| {
-                let container = document.proven_container(&deny.deny_id, now)?;
-                let container: serde_json::Value = serde_json::from_slice(&container).ok()?;
-                let issued_at_ms = container["record"]["issued_at_ms"].as_i64()?;
+                let signed = || {
+                    let container = document.proven_container(&deny.deny_id, now)?;
+                    let container: serde_json::Value = serde_json::from_slice(&container).ok()?;
+                    container["record"]["issued_at_ms"].as_i64()
+                };
+                let issued_at_ms = signed()
+                    .or_else(|| waiting.remove(&deny.deny_id))
+                    .or_else(|| super::fleet_denies::shared_at_on_conn(conn, &deny.deny_id))?;
                 Some((deny.deny_id.clone(), issued_at_ms))
             })
             .collect()

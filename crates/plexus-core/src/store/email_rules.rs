@@ -1,6 +1,7 @@
 //! Account-bound standing email rules, separate from generic target rules.
 
 use super::fleet_denies::CallDenies;
+use super::fleet_guard::PlaceForDenies;
 use super::target_rules::{
     self, Allowed, CoveringDeny, RevokeReason, RevokeRuleOutcome, RuleCaller, RuleChange,
     RuleEffect, RuleHolder, RuleMatch, TargetRuleMatches,
@@ -12,6 +13,7 @@ use crate::manifest::{AppManifest, TargetKind};
 use crate::{rule_journal, targets::Target};
 use rusqlite::{params, Row, Transaction};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -45,6 +47,15 @@ pub enum SaveEmailRulesError {
     ActionUnavailable,
     /// The permission would have no effect.
     StoppedByDeny(Box<CoveringDeny>),
+}
+
+/// What a person's choice about email left behind.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SavedEmailRules {
+    /// The rules that count on this computer only.
+    pub rules: Vec<EmailRule>,
+    /// The rows of the "Don't allow" that count on all of the person's computers.
+    pub shared_rows: Vec<String>,
 }
 
 pub struct EmailConnection {
@@ -139,6 +150,8 @@ impl PlexusStore {
         })
     }
 
+    /// With a place, a block becomes one for all of the person's computers in
+    /// the same transaction, if it can.
     #[allow(clippy::too_many_arguments)]
     pub fn add_email_rules(
         &self,
@@ -149,25 +162,49 @@ impl PlexusStore {
         recipients: &Recipients,
         effect: RuleEffect,
         actor: AuditActor<'_>,
-    ) -> Result<Result<Vec<EmailRule>, SaveEmailRulesError>, StoreError> {
+        place: Option<PlaceForDenies>,
+    ) -> Result<Result<SavedEmailRules, SaveEmailRulesError>, StoreError> {
         let journal = self.restriction_journal();
-        self.inner.with_conn_fenced(|tx| {
-            let scopes = match reviewed_actions(tx, owner, reviews, sign_ins)? {
+        let add = |conn: &Connection| {
+            let scopes = match reviewed_actions(conn, owner, reviews, sign_ins)? {
                 Ok(scopes) => scopes,
                 Err(error) => return Ok(Err(error)),
             };
             if effect == RuleEffect::Allow {
                 // A deny may have been added while the person was verifying.
-                if let Err(error) = refuse_without_effect(tx, owner, &scopes, agent, recipients)? {
+                if let Err(error) = refuse_without_effect(conn, owner, &scopes, agent, recipients)?
+                {
                     return Ok(Err(error));
                 }
             }
-            let rules = add_reviewed_rules(tx, owner, scopes, agent, recipients, effect, actor)?;
+            let rules = add_reviewed_rules(conn, owner, scopes, agent, recipients, effect, actor)?;
             for rule in &rules {
-                restrictions::record_email_block(tx, journal.as_deref(), &rule.rule_id, true)?;
+                restrictions::record_email_block(conn, journal.as_deref(), &rule.rule_id, true)?;
             }
             Ok(Ok(rules))
-        })
+        };
+        let (rules, shared) = if effect == RuleEffect::Allow {
+            (
+                self.inner.with_conn_fenced(|tx| add(tx))?,
+                BTreeMap::default(),
+            )
+        } else {
+            self.write_deny(place, add)?
+        };
+        Ok(rules.map(|mut rules| {
+            // One plugin can have several accounts, and a shared block is about all of them.
+            let mut shared_rows = Vec::new();
+            rules.retain(|rule| match shared.get(&rule.rule_id) {
+                Some(row) => {
+                    if !shared_rows.contains(&row.row_id) {
+                        shared_rows.push(row.row_id.clone());
+                    }
+                    false
+                }
+                None => true,
+            });
+            SavedEmailRules { rules, shared_rows }
+        }))
     }
 
     pub fn list_email_rules(
@@ -209,31 +246,11 @@ impl PlexusStore {
         actor: AuditActor<'_>,
         reason: RevokeReason,
     ) -> rusqlite::Result<RevokeRuleOutcome> {
-        let row: Option<(String, String, String)> = tx.query_row(
-            "SELECT connection_id, agent_id, effect FROM email_rules WHERE owner=?1 AND rule_id=?2",
-            (owner, id), |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        ).optional()?;
-        let Some((connection, agent, effect)) = row else {
-            return Ok(RevokeRuleOutcome::NotFound);
-        };
         let now = now_ms();
-        let applied = tx.execute("UPDATE email_rules SET revoked_at_ms=?3 WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL", (owner, id, now))? != 0;
-        target_rules::record_rule_change(
-            tx,
-            RuleChange {
-                owner,
-                actor,
-                connection: &connection,
-                agent_id: Some(&agent),
-                rule_id: id,
-                operation: "rule_revoke",
-                applied,
-                applied_reason: reason.applied_code(),
-                now,
-            },
-        )?;
+        let (outcome, effect) = revoke_email_rule_on_conn(tx, owner, id, now, actor, reason)?;
         // This journal only takes permissions away again after a restore, so a
         // revoked block goes to the one that keeps restrictions.
+        let applied = outcome == RevokeRuleOutcome::Applied;
         if applied {
             let journal = self.restriction_journal();
             restrictions::record_email_block(tx, journal.as_deref(), id, false)?;
@@ -241,7 +258,7 @@ impl PlexusStore {
         if let Some(path) = self
             .grant_journal
             .as_ref()
-            .filter(|_| applied && effect == "allow")
+            .filter(|_| applied && effect == Some(RuleEffect::Allow))
         {
             rule_journal::append(
                 &path.with_file_name(rule_journal::NAME),
@@ -251,12 +268,103 @@ impl PlexusStore {
                 }],
             )?;
         }
-        Ok(if applied {
-            RevokeRuleOutcome::Applied
-        } else {
-            RevokeRuleOutcome::Unchanged
-        })
+        Ok(outcome)
     }
+}
+
+/// Revoke the rule in the database alone, and say what it did. The caller
+/// records it in the journals.
+pub(super) fn revoke_email_rule_on_conn(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+    now: i64,
+    actor: AuditActor<'_>,
+    reason: RevokeReason,
+) -> rusqlite::Result<(RevokeRuleOutcome, Option<RuleEffect>)> {
+    let row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT connection_id, agent_id, effect FROM email_rules WHERE owner=?1 AND rule_id=?2",
+            (owner, id),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((connection, agent, effect)) = row else {
+        return Ok((RevokeRuleOutcome::NotFound, None));
+    };
+    let applied = conn.execute("UPDATE email_rules SET revoked_at_ms=?3 WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL", (owner, id, now))? != 0;
+    target_rules::record_rule_change(
+        conn,
+        RuleChange {
+            owner,
+            actor,
+            connection: &connection,
+            agent_id: Some(&agent),
+            rule_id: id,
+            operation: "rule_revoke",
+            applied,
+            applied_reason: reason.applied_code(),
+            now,
+        },
+    )?;
+    let effect = if effect == "allow" {
+        RuleEffect::Allow
+    } else {
+        RuleEffect::Deny
+    };
+    let outcome = if applied {
+        RevokeRuleOutcome::Applied
+    } else {
+        RevokeRuleOutcome::Unchanged
+    };
+    Ok((outcome, Some(effect)))
+}
+
+/// The same as `target_rules::bring_back_deny_on_conn`, for a block.
+pub(super) fn bring_back_block_on_conn(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT r.connection_id, r.agent_id FROM email_rules r JOIN connections c
+               ON c.principal=r.owner AND c.connection_id=r.connection_id
+             WHERE r.owner=?1 AND r.rule_id=?2 AND r.effect='block'
+               AND r.revoked_at_ms IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM email_rules o WHERE o.owner=r.owner
+                   AND o.connection_id=r.connection_id AND o.agent_id=r.agent_id
+                   AND o.credential_id=r.credential_id AND o.account_id=r.account_id
+                   AND o.recipient_kind=r.recipient_kind
+                   AND o.recipient_value IS r.recipient_value
+                   AND o.effect='block' AND o.revoked_at_ms IS NULL)",
+            (owner, id),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((connection, agent)) = row else {
+        return Ok(false);
+    };
+    conn.execute(
+        "UPDATE email_rules SET revoked_at_ms=NULL WHERE owner=?1 AND rule_id=?2",
+        (owner, id),
+    )?;
+    target_rules::record_rule_change(
+        conn,
+        RuleChange {
+            owner,
+            actor: target_rules::PLEXUS_ACTOR,
+            connection: &connection,
+            agent_id: Some(&agent),
+            rule_id: id,
+            operation: "rule_add",
+            applied: true,
+            applied_reason: target_rules::GROUP_LEFT_REASON,
+            now,
+        },
+    )?;
+    Ok(true)
 }
 
 pub(super) fn live_rules_on_conn(
@@ -540,7 +648,7 @@ fn refuse_without_effect(
 }
 
 fn add_reviewed_rules(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     scopes: ReviewedScopes,
     agent: &str,
@@ -572,7 +680,7 @@ fn add_reviewed_rules(
 }
 
 fn add_rule(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     actor: AuditActor<'_>,
     rule: EmailRule,

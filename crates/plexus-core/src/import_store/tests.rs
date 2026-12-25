@@ -1375,6 +1375,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "plugin_grant_sources"
             | "fleet_guard"
             | "fleet_denies"
+            | "fleet_deny_origins"
             | "plugin_accepted_reach"
             | "fleet_retired_agents"
             | "fleet_revoke_requests"

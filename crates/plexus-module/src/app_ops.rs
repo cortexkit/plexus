@@ -466,6 +466,10 @@ impl Request {
                 return Ok(json!({"outcome":"declined"}));
             }
         }
+        let place = match rule.effect {
+            RuleEffect::Deny => crate::fleet_guard::writing::place_for_denies(state),
+            RuleEffect::Allow => None,
+        };
         self.write(state.store(), Method::AddRule, move |store, actor| {
             let connection = operator_connection(store, &connection)?;
             if reviewed_manifest(store, &connection)? != manifest {
@@ -479,11 +483,16 @@ impl Request {
                     &connection.connection_id,
                     &rule,
                     actor,
+                    place,
                 )
                 .map_err(|error| store_failure(&error))?
             {
                 AddRuleOutcome::Applied(id) => ("added", id),
                 AddRuleOutcome::Unchanged(id) => ("unchanged", id),
+                AddRuleOutcome::Shared { row_id, added } => {
+                    let outcome = if added { "added" } else { "unchanged" };
+                    return Ok(json!({"outcome":outcome,"rule_id":row_id,"shared":true}));
+                }
                 AddRuleOutcome::ConnectionNotFound => return Err(unknown_connection()),
                 AddRuleOutcome::InvalidRule => return Err(invalid("the rule is not valid")),
                 AddRuleOutcome::DestructiveToolAllowForbidden => {

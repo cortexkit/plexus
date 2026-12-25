@@ -20,7 +20,7 @@ pub(crate) const NAME: &str = "restrictions.jsonl";
 
 /// Accept `null` but not a missing field. Serde reads a missing `Option` as
 /// `None`, and a line without its restriction must not count as a lift.
-fn required<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+pub(crate) fn required<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
 ) -> Result<Option<T>, D::Error> {
     Option::deserialize(deserializer)

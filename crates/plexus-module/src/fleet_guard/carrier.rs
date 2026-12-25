@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::OwnKind;
 use plexus_core::storage::fleet_guard::FleetCall;
 use plexus_core::storage::now_ms;
@@ -24,6 +25,7 @@ use crate::{blocking_section, ModuleState};
 pub(crate) const KEYBOOK_WATCH: &str = "callosum.fleet_keybook_watch";
 pub(crate) const RESULT_REPORT: &str = "callosum.fleet_result_report";
 pub(crate) const REVOKE_SIGN: &str = "callosum.fleet_revoke_sign";
+pub(crate) const DENY_SIGN: &str = "callosum.fleet_deny_sign";
 pub(super) const COMPUTERS_READ: &str = "callosum.computers_read";
 pub(crate) const RESYNC: &str = "callosum.fleet_resync";
 
@@ -37,7 +39,11 @@ const LONGEST_TIMER: Duration = Duration::from_secs(60 * 60);
 #[derive(Debug)]
 pub(crate) enum Failure {
     /// Connected Devices answered with this code. The next thing can still be fine.
-    Refused(String),
+    Refused {
+        code: String,
+        /// Why, when it says so in `detail.reason`.
+        reason: Option<String>,
+    },
     /// No answer, so nothing else will get one now either.
     Unanswered,
 }
@@ -110,10 +116,20 @@ impl Carrier for Daemon {
             .call(target(), identity(), request(method, &params), options())
             .await
             .map_err(|error| match error {
-                CallError::Module(body) => Failure::Refused(body.code),
+                CallError::Module(body) => Failure::Refused {
+                    reason: body
+                        .detail
+                        .as_ref()
+                        .and_then(|detail| detail["reason"].as_str())
+                        .map(str::to_owned),
+                    code: body.code,
+                },
                 _ => Failure::Unanswered,
             })?;
-        serde_json::from_slice(&reply).map_err(|_| Failure::Refused("reply_malformed".into()))
+        serde_json::from_slice(&reply).map_err(|_| Failure::Refused {
+            code: "reply_malformed".into(),
+            reason: None,
+        })
     }
 
     async fn watch_key_book(&self, receive: &(dyn Fn(Value) + Send + Sync)) -> bool {
@@ -206,7 +222,7 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
         match carrier.call(RESYNC, json!({})).await {
             Ok(_) => shared.all_records_wanted.store(false, Ordering::Release),
             Err(Failure::Unanswered) => return false,
-            Err(Failure::Refused(code)) => {
+            Err(Failure::Refused { code, .. }) => {
                 log_refusal(RESYNC, &code);
                 done = false;
             }
@@ -218,7 +234,7 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
             tracing::warn!(
                 target: "governance",
                 %error,
-                "removals of shared permissions could not be read"
+                "what this computer decided about shared permissions could not be read"
             );
             return false;
         }
@@ -229,8 +245,16 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
         };
         let (method, params) = match own.kind {
             OwnKind::Removal => (REVOKE_SIGN, json!({"record": record})),
-            // A "Don't allow" said on this computer goes to `callosum.fleet_deny_sign`, with
-            // its payload. Plexus doesn't make one yet.
+            OwnKind::Deny if shared.never_signed.lock().unwrap().contains(&own.id) => continue,
+            OwnKind::Deny => {
+                let payload = own.payload.as_deref().unwrap_or_default();
+                let payload = URL_SAFE_NO_PAD.encode(payload);
+                (
+                    DENY_SIGN,
+                    json!({"record": record, "payload_b64url": payload}),
+                )
+            }
+            // A later version of the library can make other records, and Plexus never asks it to.
             _ => continue,
         };
         match carrier.call(method, params).await {
@@ -243,7 +267,18 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
                 done = false;
             }
             Err(Failure::Unanswered) => return false,
-            Err(Failure::Refused(code)) => {
+            Err(Failure::Refused { code, reason })
+                if method == DENY_SIGN && is_final(&code, reason.as_deref()) =>
+            {
+                tracing::warn!(
+                    target: "governance",
+                    deny_id = %own.id,
+                    refusal_code = %crate::replies::diagnostic_label(&reason.unwrap_or_default()),
+                    "a \"Don't allow\" can't be signed; it counts on this computer only"
+                );
+                shared.never_signed.lock().unwrap().insert(own.id);
+            }
+            Err(Failure::Refused { code, .. }) => {
                 log_refusal(method, &code);
                 done = false;
             }
@@ -266,13 +301,19 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
                 done = false;
             }
             Err(Failure::Unanswered) => return false,
-            Err(Failure::Refused(code)) => {
+            Err(Failure::Refused { code, .. }) => {
                 log_refusal(RESULT_REPORT, &code);
                 done = false;
             }
         }
     }
     done
+}
+
+/// Whether the vault will never sign this "Don't allow". Every other refusal can end, also that
+/// of a Connected Devices that doesn't know the call yet.
+fn is_final(code: &str, reason: Option<&str>) -> bool {
+    code == "fed_bad_request" && matches!(reason, Some("deny_not_requested" | "deny_not_addressed"))
 }
 
 fn log_refusal(method: &str, code: &str) {

@@ -500,6 +500,63 @@ mod shared_denies {
         assert_eq!(f.sent(), 0);
     }
 
+    /// Catches a "no" said here that only ends the card's question for later calls.
+    #[test]
+    fn one_that_is_said_here_while_a_card_is_open_stops_the_approved_call() {
+        use crate::storage::fleet_guard::samples::{Book, FLEET, HERE};
+        use crate::storage::fleet_guard::{CurrentFleet, FleetCall, FleetMoment, PlaceForDenies};
+
+        let f = Fixture::new();
+        let book = Book::new();
+        let moment = FleetMoment {
+            keys: Some(&book),
+            now_ms: now_ms(),
+        };
+        for call in [
+            FleetCall::KeyBook {
+                fleet: &CurrentFleet::Is(FLEET.into()),
+                machine_id: Some(HERE),
+            },
+            FleetCall::CaughtUp {
+                through: 1,
+                fleet_id: Some(FLEET),
+            },
+        ] {
+            f.store().fleet_step(call, moment).unwrap().unwrap();
+        }
+        let held = f.park_write();
+        let place = PlaceForDenies {
+            fleet_id: FLEET.into(),
+            machine_id: HERE.into(),
+            now_ms: now_ms(),
+            new_id: Box::new(crate::fleet_guard::new_record_id),
+        };
+        let rule = NewTargetRule {
+            holder: RuleHolder::Agent(AGENT.into()),
+            action: UPDATE.into(),
+            target: RuleTarget::Action,
+            effect: RuleEffect::Deny,
+            made_by: RuleOrigin::App,
+        };
+        let actor = crate::storage::AuditActor {
+            kind: "direct",
+            principal: OWNER,
+        };
+        let outcome =
+            f.store()
+                .add_target_rule_audited(OWNER, CONNECTION, &rule, actor, Some(place));
+        assert!(matches!(
+            outcome.unwrap(),
+            AddRuleOutcome::Shared { added: true, .. }
+        ));
+        let denial = f.engine.approve_request(OWNER, &held, OWNER).unwrap_err();
+        assert!(
+            matches!(denial, Denial::Policy(PolicyDenial::TargetDenied)),
+            "{denial:?}"
+        );
+        assert_eq!(f.sent(), 0);
+    }
+
     #[test]
     fn one_that_arrives_while_a_card_is_open_stops_the_approved_call() {
         let f = Fixture::new();

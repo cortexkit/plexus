@@ -2,8 +2,8 @@
 //! store.
 //!
 //! Connected Devices delivers the signed records and takes three things back: what each record
-//! does here, the removals a person made here, and the request to deliver everything again
-//! after a restored store. What counts is decided in `plexus_core::storage::fleet_guard`; this
+//! does here, the removals and the "Don't allow" of a person here, and the request to deliver
+//! everything again after a restored store. What counts is decided in `plexus_core::storage::fleet_guard`; this
 //! file admits the caller, keeps the key book in memory, and remembers what still has to be
 //! sent. `carrier` does the sending.
 
@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::cortexkit_fleet_records::{DeviceKey, KeyBook};
-use cortexkit_fleet_guard::{Answer, Class, PageLimit, Refusal};
+use cortexkit_fleet_guard::{Answer, Class, OwnKind, PageLimit, Refusal};
 use cortexkit_store::StoreError;
 use plexus_core::storage::fleet_guard::{CurrentFleet, FleetCall, FleetMoment, FleetStep};
 use plexus_core::storage::now_ms;
@@ -48,6 +48,10 @@ pub(crate) const DENY_CAPABILITY: &str = "fleet-deny/v1";
 /// it forbids.
 pub(crate) const UNREAD_DENY: &str = "A Don't allow from another computer needs a newer version \
      of Service Connections.";
+
+/// Health says this for a "Don't allow" of this computer that nobody has taken for an hour.
+pub(crate) const UNSENT_DENY: &str = "A Don't allow you said may not count on your other \
+     computers yet, because Connected Devices hasn't passed it on.";
 
 /// How much one page of held records may carry. Base64 adds a third on the way.
 const HELD_PAGE: PageLimit = PageLimit {
@@ -180,6 +184,9 @@ pub(crate) struct Shared {
     writes: writing::Switch,
     group: Mutex<Option<writing::Group>>,
     answers: Mutex<BTreeMap<String, Unheard>>,
+    /// The "Don't allow" that Connected Devices said it can never have signed. They count on
+    /// this computer, and this process doesn't offer them again.
+    never_signed: Mutex<BTreeSet<String>>,
     /// Every record has to be delivered again before the catch-up can be trusted.
     all_records_wanted: AtomicBool,
     in_fleet: AtomicBool,
@@ -189,7 +196,7 @@ pub(crate) struct Shared {
     fixed_time: Mutex<Option<i64>>,
     /// The ids of new records count up from here in samples.
     #[cfg(test)]
-    fixed_ids: Mutex<Option<u64>>,
+    fixed_ids: Arc<Mutex<Option<u64>>>,
     /// What Connected Devices would say about the computers' names.
     #[cfg(test)]
     computer_names: Mutex<Option<Value>>,
@@ -277,7 +284,13 @@ pub(crate) fn step(
     state: &ModuleState,
     call: FleetCall<'_>,
 ) -> Result<Result<FleetStep, Refusal>, StoreError> {
-    run_step(state, |store, moment| store.fleet_step(call, moment))
+    let place = match call {
+        FleetCall::KeyBook { .. } | FleetCall::CaughtUp { .. } => writing::place_for_denies(state),
+        _ => None,
+    };
+    run_step(state, |store, moment| {
+        store.fleet_step_with_denies(call, moment, place)
+    })
 }
 
 fn run_step<E>(
@@ -447,9 +460,14 @@ pub(crate) fn read_health(state: &ModuleState, metrics: &mut Value) {
         ))
     });
     match read {
-        Ok((removals, unread_denies)) => {
+        Ok((own, unread_denies)) => {
+            let first = |kind: OwnKind| {
+                let made = own.iter().find(|(_, own)| own.kind == kind);
+                made.map(|(made_at, _)| *made_at)
+            };
             metrics["sharedPermissions"] = json!({
-                "removals_overdue": overdue(removals.first().map(|(made_at, _)| *made_at)),
+                "removals_overdue": overdue(first(OwnKind::Removal)),
+                "denies_overdue": overdue(first(OwnKind::Deny)),
                 "answers_overdue": overdue(answers),
                 "unread_denies": unread_denies,
             });
@@ -481,6 +499,9 @@ pub(crate) fn health_notes(metrics: &Value) -> Vec<String> {
              Devices is running"
                 .to_owned(),
         );
+    }
+    if overdue("denies_overdue") {
+        notes.push(UNSENT_DENY.to_owned());
     }
     if overdue("answers_overdue") {
         notes.push(

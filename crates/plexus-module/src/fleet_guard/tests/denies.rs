@@ -9,9 +9,9 @@ use plexus_core::storage::target_rules::{
 };
 use plexus_core::CatalogActionInput;
 
-const MAIL: &str = "@example/plugin-mail";
-const CONNECTION: &str = "plugin-example__mail";
-const CEDAR: &str = "agent_cedar";
+pub(super) const MAIL: &str = "@example/plugin-mail";
+pub(super) const CONNECTION: &str = "plugin-example__mail";
+pub(super) const CEDAR: &str = "agent_cedar";
 const BIRCH: &str = "agent_birch";
 const SAVE: (&str, &str) = ("tool:save_note", "Use save_note");
 
@@ -59,8 +59,8 @@ fn cedar_saves_nothing() -> Vec<u8> {
     deny_on(2, vec![row], NOW - 1_000, computers)
 }
 
-/// A computer with the mail plugin, and with the two "Don't allow" above.
-fn rig(label: &str) -> SharingRig {
+/// A computer with the mail plugin.
+pub(super) fn mail_rig(label: &str) -> SharingRig {
     let rig = SharingRig::new(label, fonsos());
     rig.for_samples();
     let access = PluginPackageAccess {
@@ -108,6 +108,12 @@ fn rig(label: &str) -> SharingRig {
             [CONNECTION],
         )
         .unwrap();
+    rig
+}
+
+/// The same with the two "Don't allow" above.
+fn rig(label: &str) -> SharingRig {
+    let rig = mail_rig(label);
     rig.deliver(&press());
     rig.deliver(&cedar_saves_nothing());
     rig
@@ -124,7 +130,7 @@ fn allow_saving(agent: &str) -> NewTargetRule {
 }
 
 /// `permissions.list` with the Fonsos' names, which its route asks another program for.
-async fn listed(rig: &SharingRig, agent: Option<&str>) -> Value {
+pub(super) async fn listed(rig: &SharingRig, agent: Option<&str>) -> Value {
     let (writer, _) = mpsc::channel(1);
     crate::permissions::list_reply(
         &rig.state,
@@ -137,18 +143,18 @@ async fn listed(rig: &SharingRig, agent: Option<&str>) -> Value {
     .await
 }
 
-fn denies(list: &Value) -> Vec<&Value> {
+pub(super) fn denies(list: &Value) -> Vec<&Value> {
     let rows = list["result"]["grants"].as_array().unwrap();
     rows.iter().filter(|row| row["effect"] == "deny").collect()
 }
 
-async fn cingulate(rig: &SharingRig) -> Arc<RouteBindings> {
+pub(super) async fn cingulate(rig: &SharingRig) -> Arc<RouteBindings> {
     let (_, routes) = bind(&rig.state, reserved("cingulate"), "test", surface()).await;
     routes
 }
 
 /// The local app, which may read and change a plugin's rules.
-async fn app(rig: &SharingRig) -> Arc<RouteBindings> {
+pub(super) async fn app(rig: &SharingRig) -> Arc<RouteBindings> {
     let routes = Arc::new(RouteBindings::new());
     let mut body = serde_json::to_value(ModuleControlRequest::RouteBind {
         route_channel: 17,

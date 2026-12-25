@@ -52,6 +52,7 @@ pub struct JournalIssue {
 pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
     use crate::{
         federated_journal, grant_journal, label_journal, restriction_journal, rule_journal,
+        shared_deny_journal,
     };
 
     fn check<T>(
@@ -89,6 +90,11 @@ pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
             directory,
             restriction_journal::NAME,
             restriction_journal::parse,
+        ),
+        check(
+            directory,
+            shared_deny_journal::NAME,
+            shared_deny_journal::parse,
         ),
     ]
     .into_iter()
@@ -493,6 +499,15 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
+        let shared_deny_journal = grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(crate::shared_deny_journal::NAME));
+        let shared_denies = shared_deny_journal
+            .as_deref()
+            .map(crate::shared_deny_journal::read)
+            .transpose()
+            .map_err(StoreError::Backend)?
+            .unwrap_or_default();
         let store = open_sqlite(descriptor)?;
         if let Some(path) = &grant_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
@@ -507,6 +522,9 @@ impl PlexusStore {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         if let Some(path) = &restriction_journal {
+            crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
+        }
+        if let Some(path) = &shared_deny_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         // Migration 63 copies every legacy prefrontal grant to the renamed
@@ -628,6 +646,9 @@ impl PlexusStore {
         }
         if let Some(path) = &restriction_journal {
             restrictions::restore(&store, path, &restrictions)?;
+        }
+        if let Some(path) = &shared_deny_journal {
+            fleet_denies::restore(&store, path, &shared_denies)?;
         }
         let invalid = store.with_read(|conn| {
             let mut query = conn.prepare("SELECT connection_id, credential_binding FROM connections WHERE status != 'revoked' AND credential_binding IS NOT NULL ORDER BY connection_id")?;

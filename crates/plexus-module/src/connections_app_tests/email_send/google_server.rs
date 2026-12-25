@@ -375,6 +375,7 @@ fn gmail_sends_to_a_covered_address_without_a_card() {
                 kind: "direct",
                 principal: OWNER,
             },
+            None,
         )
         .unwrap()
         .unwrap();

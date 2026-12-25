@@ -8,7 +8,7 @@ use cortexkit_store::{open_sqlite, StorageDescriptor};
 use rusqlite::{params, types::Value, Connection, OptionalExtension};
 
 use crate::storage::{allowlist_upgrade, plexus_store_descriptor, CATALOG_PRINCIPAL, MIGRATIONS};
-use crate::{restriction_journal, rule_journal};
+use crate::{restriction_journal, rule_journal, shared_deny_journal};
 
 type Result<T> = std::result::Result<T, String>;
 type Record = BTreeMap<String, Value>;
@@ -41,6 +41,8 @@ const TABLES: &[&str] = &[
     "fleet_guard",
     // So that a "Don't allow" counts from the first call on, before the first step of the guard.
     "fleet_denies",
+    // So that a rule that was shared counts on its own again when the group is gone.
+    "fleet_deny_origins",
     "plugin_accepted_reach",
     "fleet_retired_agents",
     "fleet_revoke_requests",
@@ -330,6 +332,23 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
             Ok(())
         })?;
     }
+    // The same for what counts on several computers.
+    let destination_shared = parent.join(shared_deny_journal::NAME);
+    let source_shared = source_journal.with_file_name(shared_deny_journal::NAME);
+    let mut existing_shared = Vec::new();
+    shared_deny_journal::scan(&destination_shared, |entry| {
+        existing_shared.push(entry);
+        Ok(())
+    })?;
+    let mut added_shared = Vec::new();
+    if source_shared != destination_shared {
+        shared_deny_journal::scan(&source_shared, |entry| {
+            if !existing_shared.contains(&entry) {
+                added_shared.push(entry);
+            }
+            Ok(())
+        })?;
+    }
     let source = open_sqlite(&descriptor(&from)?).map_err(|e| {
         format!("cannot acquire source store: {e}; stop the plexus module before import-store")
     })?;
@@ -416,6 +435,8 @@ pub fn import_store(from: &Path, to: &Path) -> Result<Vec<TableSummary>> {
     crate::grant_journal::ensure(&destination_restrictions).map_err(|e| e.to_string())?;
     restriction_journal::append(&destination_restrictions, &added_restrictions)
         .map_err(|e| e.to_string())?;
+    crate::grant_journal::ensure(&destination_shared).map_err(|e| e.to_string())?;
+    shared_deny_journal::append(&destination_shared, &added_shared).map_err(|e| e.to_string())?;
     // Reserve the final name with a hard link to the COMPLETE database. Unlike
     // an exists-then-rename check this cannot overwrite a concurrent creator.
     // Both names contain the same complete file even if the final rename fails.

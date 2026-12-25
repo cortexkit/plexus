@@ -4,6 +4,10 @@
 //! transaction, so that the check of a call can read it in the transaction that claims the
 //! call. A row stays when the document can't be read any more: a "Don't allow" that is too old
 //! only stops too much.
+//!
+//! Each change is also recorded in `shared_deny_journal` beside the database. The start puts
+//! back what a restored database lacks, marked `restored`, and such a row counts like any other
+//! until the document knows its record.
 
 use std::collections::BTreeMap;
 
@@ -16,6 +20,7 @@ use sha2::{Digest, Sha256};
 
 use super::catalog_plugins::{is_local_plugin, OWNER};
 use super::*;
+use crate::shared_deny_journal::{self as journal, Entry, LastWords, SharedRestriction};
 use crate::targets::Target;
 
 /// What the id of a shared "Don't allow" begins with, as a rule and as a row of a page.
@@ -40,6 +45,8 @@ pub(crate) struct SharedDeny {
     pub deny_id: String,
     pub record_digest: String,
     pub payload: DenyPayload,
+    /// It comes from the journal, and the document doesn't know it yet.
+    pub restored: bool,
 }
 
 impl SharedDeny {
@@ -85,6 +92,7 @@ impl SharedDeny {
             deny_id,
             record_digest: row.get("record_digest")?,
             payload,
+            restored: row.get("restored")?,
         })
     }
 }
@@ -109,42 +117,264 @@ fn decode(deny_id: &str, bytes: &[u8]) -> Option<DenyPayload> {
     .ok()
 }
 
-/// Let the table hold exactly these. One that names several plugins has a row for each. One
-/// that names none has nothing to stop here.
-pub(super) fn follow_on_conn(conn: &Connection, denies: &[DenyInForce]) -> rusqlite::Result<()> {
-    let mut wanted = BTreeSet::new();
+/// Whether the check of a call could read this payload.
+pub(crate) fn readable(deny_id: &str, payload: &str) -> bool {
+    decode(deny_id, payload.as_bytes()).is_some()
+}
+
+/// A row of the table without its mark: package, id, digest, payload.
+type StoredRow = (String, String, String, String);
+
+fn rows_of(deny_id: &str, digest: &str, payload: &DenyPayload) -> rusqlite::Result<Vec<StoredRow>> {
+    let text = String::from_utf8(payload.canonical_bytes().to_vec())
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    let packages = payload
+        .rows()
+        .iter()
+        .filter(|row| row.subject().kind == SubjectKind::Package);
+    Ok(packages
+        .map(|row| {
+            (
+                row.subject().id.clone(),
+                deny_id.to_owned(),
+                digest.to_owned(),
+                text.clone(),
+            )
+        })
+        .collect())
+}
+
+fn stored_rows_on_conn(conn: &Connection) -> rusqlite::Result<BTreeMap<StoredRow, bool>> {
+    conn.prepare("SELECT package, deny_id, record_digest, payload, restored FROM fleet_denies")?
+        .query_map([], |row| {
+            Ok((
+                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?),
+                row.get(4)?,
+            ))
+        })?
+        .collect()
+}
+
+fn insert_on_conn(conn: &Connection, row: &StoredRow, restored: bool) -> rusqlite::Result<()> {
+    conn.prepare_cached(
+        "INSERT INTO fleet_denies (package, deny_id, record_digest, payload, restored)
+         VALUES (?1,?2,?3,?4,?5)",
+    )?
+    .execute((&row.0, &row.1, &row.2, &row.3, restored))?;
+    Ok(())
+}
+
+/// What a step knows beside the "Don't allow" that count now.
+pub(super) struct Decided {
+    /// Restored rows that go: the document knows their record, or a new one says the same.
+    pub settled: BTreeSet<String>,
+    /// This computer left its group or came into another one. What counted only because of the
+    /// old group ends then, although nobody took it back.
+    pub group_changed: bool,
+    pub now: i64,
+}
+
+/// Let the table hold exactly these, and the restored ones that nobody has decided about. One
+/// that names several plugins has a row for each. One that names none has nothing to stop here.
+///
+/// The journal is written before the caller's transaction commits. If the commit fails then, a
+/// "Don't allow" can come back at the next start that never counted, but none is lost.
+pub(super) fn follow_on_conn(
+    store: &PlexusStore,
+    conn: &Connection,
+    denies: &[DenyInForce],
+    decided: Decided,
+) -> rusqlite::Result<()> {
+    let mut wanted = BTreeMap::new();
     for deny in denies {
-        let payload = String::from_utf8(deny.payload.canonical_bytes().to_vec())
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-        for row in deny.payload.rows() {
-            if row.subject().kind == SubjectKind::Package {
-                wanted.insert((
-                    row.subject().id.clone(),
-                    deny.id.clone(),
-                    deny.digest.clone(),
-                    payload.clone(),
-                ));
-            }
+        for row in rows_of(&deny.id, &deny.digest, &deny.payload)? {
+            wanted.insert(row, false);
         }
     }
-    let stored: BTreeSet<(String, String, String, String)> = conn
-        .prepare("SELECT package, deny_id, record_digest, payload FROM fleet_denies")?
-        .query_map([], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
+    let known: BTreeSet<&str> = denies.iter().map(|deny| deny.id.as_str()).collect();
+    let stored = stored_rows_on_conn(conn)?;
+    for (row, restored) in &stored {
+        let id = row.1.as_str();
+        if *restored && !known.contains(id) && !decided.settled.contains(id) {
+            wanted.insert(row.clone(), true);
+        }
+    }
     // The apps are told about every change of this table, and most steps change nothing here.
     if stored == wanted {
         return Ok(());
     }
     conn.execute("DELETE FROM fleet_denies", [])?;
-    let mut insert = conn.prepare(
-        "INSERT INTO fleet_denies (package, deny_id, record_digest, payload) VALUES (?1,?2,?3,?4)",
+    for (row, restored) in &wanted {
+        insert_on_conn(conn, row, *restored)?;
+    }
+
+    let mut entries = BTreeMap::new();
+    for row in wanted.keys().filter(|row| !stored.contains_key(*row)) {
+        entries.insert(row.1.clone(), Some(restriction(row)));
+    }
+    let still: BTreeSet<&str> = wanted.keys().map(|row| row.1.as_str()).collect();
+    let ended: BTreeSet<&str> = stored
+        .keys()
+        .map(|row| row.1.as_str())
+        .filter(|id| !still.contains(id))
+        .collect();
+    let restrictions = store.restriction_journal();
+    for deny_id in ended {
+        if decided.group_changed {
+            // Recorded as rules of this computer first, so that no moment is left in which a
+            // restored store has neither.
+            bring_back_on_conn(conn, deny_id, restrictions.as_deref(), decided.now)?;
+        }
+        conn.execute("DELETE FROM fleet_deny_origins WHERE deny_id=?1", [deny_id])?;
+        entries.insert(deny_id.to_owned(), None);
+    }
+    let Some(path) = store.shared_deny_journal() else {
+        return Ok(());
+    };
+    // The new ones first: when one record takes the place of another, a file that was cut off
+    // in between has both.
+    let (set, lifted): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .map(|(deny_id, restriction)| Entry {
+            deny_id,
+            restriction,
+            at_ms: decided.now,
+        })
+        .partition(|entry| entry.restriction.is_some());
+    journal::append(&path, &[set, lifted].concat())
+}
+
+fn restriction(row: &StoredRow) -> SharedRestriction {
+    SharedRestriction {
+        record_digest: row.2.clone(),
+        payload: row.3.clone(),
+    }
+}
+
+/// Remember that this rule of this computer went into a shared "Don't allow".
+pub(super) fn remember_origin_on_conn(
+    conn: &Connection,
+    deny_id: &str,
+    owner: &str,
+    rule_id: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO fleet_deny_origins (deny_id, owner, rule_id) VALUES (?1,?2,?3)",
+        (deny_id, owner, rule_id),
     )?;
-    for row in &wanted {
-        insert.execute((&row.0, &row.1, &row.2, &row.3))?;
+    Ok(())
+}
+
+/// When the first rule of this computer went into this shared "Don't allow". That is also the
+/// date of its record.
+pub(super) fn shared_at_on_conn(conn: &Connection, deny_id: &str) -> Option<i64> {
+    conn.query_row(
+        "SELECT min(coalesce(r.revoked_at_ms, e.revoked_at_ms)) FROM fleet_deny_origins o
+         LEFT JOIN target_rules r USING (owner, rule_id)
+         LEFT JOIN email_rules e USING (owner, rule_id) WHERE o.deny_id=?1",
+        [deny_id],
+        |row| row.get(0),
+    )
+    .unwrap_or_default()
+}
+
+/// Another record takes the place of this one.
+pub(super) fn move_origins_on_conn(
+    conn: &Connection,
+    from: &str,
+    to: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO fleet_deny_origins (deny_id, owner, rule_id)
+         SELECT ?2, owner, rule_id FROM fleet_deny_origins WHERE deny_id=?1",
+        (from, to),
+    )?;
+    conn.execute("DELETE FROM fleet_deny_origins WHERE deny_id=?1", [from])?;
+    Ok(())
+}
+
+/// What the person said on this computer counts here on its own again.
+fn bring_back_on_conn(
+    conn: &Connection,
+    deny_id: &str,
+    restrictions: Option<&Path>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let origins: Vec<(String, String)> = conn
+        .prepare("SELECT owner, rule_id FROM fleet_deny_origins WHERE deny_id=?1 ORDER BY rule_id")?
+        .query_map([deny_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (owner, rule_id) in origins {
+        // An id belongs to one of the two tables only.
+        if super::target_rules::bring_back_deny_on_conn(conn, &owner, &rule_id, now)? {
+            super::restrictions::record_deny_rule(conn, restrictions, &rule_id, true)?;
+        } else if super::email_rules::bring_back_block_on_conn(conn, &owner, &rule_id, now)? {
+            super::restrictions::record_email_block(conn, restrictions, &rule_id, true)?;
+        }
     }
     Ok(())
+}
+
+impl PlexusStore {
+    pub(super) fn shared_deny_journal(&self) -> Option<PathBuf> {
+        self.grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(journal::NAME))
+    }
+}
+
+/// Put back what the journal has in force and the store lacks, then record what the store holds
+/// and the journal has never heard of, such as what a version without the journal took in. One
+/// that the journal says has ended stays in a restored store: the document decides about it.
+pub(super) fn restore(
+    store: &SqliteStore,
+    path: &Path,
+    last: &LastWords,
+) -> Result<(), StoreError> {
+    let stored = store.with_read(stored_rows_on_conn)?;
+    let here: BTreeSet<&str> = stored.keys().map(|row| row.1.as_str()).collect();
+    let mut missing = Vec::new();
+    for (deny_id, set) in last {
+        let Some(set) = set.as_ref().filter(|_| !here.contains(deny_id.as_str())) else {
+            continue;
+        };
+        let payload = decode(deny_id, set.payload.as_bytes()).ok_or_else(|| {
+            StoreError::Backend("a recorded shared \"Don't allow\" can't be read".into())
+        })?;
+        let rows = rows_of(deny_id, &set.record_digest, &payload)
+            .map_err(|error| StoreError::Backend(error.to_string()))?;
+        missing.extend(rows);
+    }
+    // Opening a copied store must not take the writer role for nothing.
+    if !missing.is_empty() {
+        store.with_conn_fenced(|tx| {
+            // A record can have two rows for one plugin, and the table has one.
+            let missing: BTreeSet<_> = missing.iter().collect();
+            missing
+                .into_iter()
+                .try_for_each(|row| insert_on_conn(tx, row, true))
+        })?;
+        tracing::info!(
+            target: "governance",
+            restriction_count = missing.len(),
+            "put back shared \"Don't allow\" that the database lacked but the journal beside it had in force"
+        );
+    }
+    let now = now_ms();
+    let unrecorded: BTreeMap<&str, Entry> = stored
+        .keys()
+        .filter(|row| !last.contains_key(&row.1))
+        .map(|row| {
+            let entry = Entry {
+                deny_id: row.1.clone(),
+                restriction: Some(restriction(row)),
+                at_ms: now,
+            };
+            (row.1.as_str(), entry)
+        })
+        .collect();
+    let unrecorded: Vec<_> = unrecorded.into_values().collect();
+    journal::append(path, &unrecorded).map_err(|error| StoreError::Backend(error.to_string()))
 }
 
 /// Every shared "Don't allow", or those about one plugin, by id.
@@ -153,11 +383,18 @@ pub(crate) fn read_on_conn(
     package: Option<&str>,
 ) -> rusqlite::Result<Vec<SharedDeny>> {
     conn.prepare_cached(
-        "SELECT DISTINCT deny_id, record_digest, payload FROM fleet_denies
+        "SELECT DISTINCT deny_id, record_digest, payload, restored FROM fleet_denies
          WHERE ?1 IS NULL OR package=?1 ORDER BY deny_id",
     )?
     .query_map([package], SharedDeny::read)?
     .collect()
+}
+
+/// The ids of those that the document didn't know at the last step.
+pub(super) fn restored_on_conn(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {
+    conn.prepare_cached("SELECT DISTINCT deny_id FROM fleet_denies WHERE restored=1")?
+        .query_map([], |row| row.get(0))?
+        .collect()
 }
 
 /// The name of the signed plugin behind each connection. A server that a person added, or a

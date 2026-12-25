@@ -119,7 +119,7 @@ pub(super) fn policies_set_before_connection(
 }
 
 /// One deny rule by id, or every live one.
-fn deny_rule_entries(
+pub(super) fn deny_rule_entries(
     conn: &Connection,
     rule_id: Option<&str>,
     in_force: bool,
@@ -171,7 +171,7 @@ pub(super) fn record_deny_rule(
 }
 
 /// One blocking email rule by id, or every live one.
-fn email_block_entries(
+pub(super) fn email_block_entries(
     conn: &Connection,
     rule_id: Option<&str>,
     in_force: bool,
@@ -220,6 +220,33 @@ pub(super) fn record_email_block(
     in_force: bool,
 ) -> rusqlite::Result<()> {
     record(path, &email_block_entries(conn, Some(rule_id), in_force)?)
+}
+
+/// Whether the last word about what this rule forbids is that it was lifted.
+/// Only a restored store still holds such a rule.
+pub(super) fn deny_rule_is_lifted(
+    conn: &Connection,
+    last: &LastWords,
+    rule_id: &str,
+) -> rusqlite::Result<bool> {
+    let entries = deny_rule_entries(conn, Some(rule_id), true)?;
+    Ok(entries.iter().any(|entry| {
+        matches!(entry, Entry::DenyRule { subject, .. }
+            if last.deny_rules.get(subject) == Some(&None))
+    }))
+}
+
+/// The same for a blocking email rule.
+pub(super) fn email_block_is_lifted(
+    conn: &Connection,
+    last: &LastWords,
+    rule_id: &str,
+) -> rusqlite::Result<bool> {
+    let entries = email_block_entries(conn, Some(rule_id), true)?;
+    Ok(entries.iter().any(|entry| {
+        matches!(entry, Entry::EmailBlock { subject, .. }
+            if last.email_blocks.get(subject) == Some(&None))
+    }))
 }
 
 /// Order labels by how much they hold back. A tool that its service doesn't

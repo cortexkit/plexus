@@ -54,6 +54,7 @@ mod label_journal;
 mod restriction_journal;
 mod rule_journal;
 pub mod safety_settings;
+mod shared_deny_journal;
 /// Flush directory metadata through a Windows directory handle and `FlushFileBuffers`.
 #[cfg(windows)]
 pub use cortexkit_lease::sync_dir as sync_directory;
