@@ -44,6 +44,7 @@ use crate::storage::catalog_plugins::{
     Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
 };
 use crate::storage::fleet_allows::is_shared_allow;
+use crate::storage::fleet_guard::catching_up::catching_up_on_conn;
 use crate::storage::fleet_guard::{FleetRevokeRef, FleetRow};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::target_rules::{
@@ -54,6 +55,7 @@ use crate::text::bounded_label;
 
 mod shared;
 pub(crate) use shared::account_name;
+use shared::SharedRule;
 pub use shared::{
     list_shared_denies, list_shared_email, signed_row, SharedDenyRow, SharedEmailRow, SignedRow,
     LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
@@ -317,6 +319,9 @@ pub struct PluginAccessRow {
     expires_at_ms: Option<i64>,
     /// The permission for several computers that this row comes from.
     fleet: Option<FleetRow>,
+    /// It doesn't count until this computer has caught up with the others, and no grant stands
+    /// for it.
+    catching_up: bool,
 }
 
 impl PluginAccessRow {
@@ -336,6 +341,9 @@ impl PluginAccessRow {
         }
         if let Some(fleet) = &self.fleet {
             wire["fleet"] = json!(fleet);
+        }
+        if self.catching_up {
+            wire["problem"] = shared::catching_up_problem();
         }
         wire
     }
@@ -402,6 +410,7 @@ fn plugin_rows(
                 granted_at_ms: grant.created_at_ms,
                 expires_at_ms: grant.expires_at,
                 fleet: None,
+                catching_up: false,
             });
         row.granted_at_ms = row.granted_at_ms.max(grant.created_at_ms);
         row.expires_at_ms = match (row.expires_at_ms, grant.expires_at) {
@@ -591,7 +600,9 @@ impl PermissionRow {
     }
 }
 
-/// The permissions-page rows built from grants that are live at `now`.
+/// The permissions-page rows built from grants that are live at `now`, and
+/// access that a signed permission gives again once this computer has caught
+/// up with the person's other computers.
 /// An agent filter excludes module rows. A live grant is one still in
 /// `grants` (not revoked) whose expiry, if it has one, is after `now`.
 pub fn list(
@@ -601,6 +612,7 @@ pub fn list(
 ) -> Result<Vec<ListedRow>, StoreError> {
     store.read_permission_rows(|conn| {
         let mut rows = list_on_conn(store, conn, agent_id, now)?;
+        add_paused_access_on_conn(store, conn, agent_id, now, &mut rows)?;
         if !rows
             .iter()
             .any(|row| matches!(row, ListedRow::PluginAccess(_)))
@@ -610,11 +622,66 @@ pub fn list(
         let mut shared = store.fleet_rows_on_conn(conn, now)?;
         for row in &mut rows {
             if let ListedRow::PluginAccess(row) = row {
+                if row.catching_up {
+                    continue;
+                }
                 row.fleet = shared.remove(&(row.agent_id.clone(), row.package.clone()));
             }
         }
         Ok(rows)
     })
+}
+
+/// Add the access that doesn't count until this computer has caught up with the others, each at
+/// the place that it has once it counts. A Fonso that has the plugin all the same, because a
+/// person gave it here meanwhile, keeps the row for that.
+fn add_paused_access_on_conn(
+    store: &PlexusStore,
+    conn: &rusqlite::Connection,
+    agent_id: Option<&str>,
+    now: i64,
+    rows: &mut Vec<ListedRow>,
+) -> rusqlite::Result<()> {
+    let paused = catching_up_on_conn(conn, now)?.access;
+    if paused.is_empty() {
+        return Ok(());
+    }
+    let connections = crate::storage::fleet_allows::connections_on_conn(conn)?;
+    let titles = shared::plugin_titles_on_conn(conn)?;
+    let of_modules = rows
+        .iter()
+        .position(|row| row.agent_sort_key().is_none())
+        .unwrap_or(rows.len());
+    let modules = rows.split_off(of_modules);
+    for access in paused {
+        let Some((connection, title)) = connections
+            .get(&access.package)
+            .zip(titles.get(&access.package))
+        else {
+            continue;
+        };
+        let id = agent_row_id(&access.agent_id, connection, PLUGIN_ACCESS_SCOPE);
+        if agent_id.is_some_and(|wanted| wanted != access.agent_id)
+            || store.catalog_plugin_awaiting_recovery(connection)
+            || rows.iter().any(|row| row.id() == id)
+        {
+            continue;
+        }
+        rows.push(ListedRow::PluginAccess(PluginAccessRow {
+            id,
+            agent_id: access.agent_id,
+            package: access.package,
+            connection_id: connection.clone(),
+            title: title.clone(),
+            granted_at_ms: access.granted_at_ms,
+            expires_at_ms: None,
+            fleet: Some(access.fleet),
+            catching_up: true,
+        }));
+    }
+    rows.sort_by(|a, b| a.agent_sort_key().cmp(&b.agent_sort_key()));
+    rows.extend(modules);
+    Ok(())
 }
 
 /// The revocable plugin row ids for one agent, keyed by connection id.
@@ -760,7 +827,7 @@ pub fn list_with_scope_reader(
 pub struct RuleRow {
     rule: TargetRule,
     /// The signed permission behind it, when it counts on several computers.
-    fleet: Option<FleetRow>,
+    shared: Option<SharedRule>,
     stopped_by: Option<String>,
     subject_label: String,
     connection: String,
@@ -905,9 +972,9 @@ fn display_rules(
     let rules = rules.into_iter().map(|rule| (rule, None)).chain(
         shared
             .into_iter()
-            .map(|(rule, fleet)| (undated(rule), Some(fleet))),
+            .map(|(rule, shared)| (undated(rule), Some(shared))),
     );
-    for ((rule, date), fleet) in rules {
+    for ((rule, date), mut shared) in rules {
         if let Some(agent_id) = agent_id {
             let matches = match &rule.rule.holder {
                 RuleHolder::Agent(id) => id == agent_id,
@@ -977,9 +1044,12 @@ fn display_rules(
             )
         };
         rows.push(RuleRow {
-            stopped_by: stopped_by.get(&rule.rule_id).cloned(),
+            stopped_by: stopped_by
+                .get(&rule.rule_id)
+                .cloned()
+                .or_else(|| shared.as_mut()?.stopped_by.take()),
             rule,
-            fleet,
+            shared,
             subject_label: format!("{display_name}: {subject_action}"),
             connection,
             action,
@@ -1017,7 +1087,7 @@ impl RuleRow {
 
     /// Whether it counts on several of the person's computers.
     pub fn is_shared(&self) -> bool {
-        self.fleet.is_some()
+        self.shared.is_some()
     }
 
     pub fn agent_id(&self) -> Option<&str> {
@@ -1078,8 +1148,11 @@ impl RuleRow {
         if let Some(id) = self.stopped_by() {
             row["stopped_by"] = json!(id);
         }
-        if let Some(fleet) = &self.fleet {
-            row["fleet"] = json!(fleet);
+        if let Some(shared) = &self.shared {
+            row["fleet"] = json!(shared.fleet);
+            if shared.catching_up {
+                row["problem"] = shared::catching_up_problem();
+            }
         }
         row
     }
@@ -1142,7 +1215,8 @@ impl RuleRow {
 /// What `permissions.revoke` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RevokeOutcome {
-    /// At least one live grant of the row was revoked; these are the ones.
+    /// The row is gone. These of its grants were live and were revoked; access that was still
+    /// catching up has none.
     Revoked(Vec<HeldGrant>),
     LabelRevoked,
     /// The federated row was deleted and outstanding consent requests for
@@ -1670,7 +1744,7 @@ fn revoke_plugin_row(
             grant
         })
         .collect();
-    Ok(if revoked.is_empty() {
+    Ok(if revoked.is_empty() && !row.catching_up {
         RevokeOutcome::NotFound
     } else {
         RevokeOutcome::Revoked(revoked)
@@ -1729,7 +1803,7 @@ mod tests {
     fn a_permission_names_the_dont_allow_that_stops_it() {
         use crate::storage::target_rules::NewTargetRule;
         let mut row = RuleRow {
-            fleet: None,
+            shared: None,
             rule: TargetRule {
                 rule_id: "plxr_allow".into(),
                 connection_id: "connection".into(),

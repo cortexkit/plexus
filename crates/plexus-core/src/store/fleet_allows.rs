@@ -179,8 +179,13 @@ pub(crate) fn read_on_conn(conn: &Connection) -> rusqlite::Result<Vec<SharedAllo
 /// The same with one row for each permission. Of several records that give it, the one with the
 /// smallest id is named.
 pub(crate) fn permissions_on_conn(conn: &Connection) -> rusqlite::Result<Vec<SharedAllow>> {
+    Ok(one_for_each(read_on_conn(conn)?))
+}
+
+/// The first row for each permission.
+pub(super) fn one_for_each(allows: Vec<SharedAllow>) -> Vec<SharedAllow> {
     let mut permissions = Vec::<SharedAllow>::new();
-    for allow in read_on_conn(conn)? {
+    for allow in allows {
         if !permissions
             .iter()
             .any(|other| other.unasked.same_permission(&allow.unasked))
@@ -188,7 +193,7 @@ pub(crate) fn permissions_on_conn(conn: &Connection) -> rusqlite::Result<Vec<Sha
             permissions.push(allow);
         }
     }
-    Ok(permissions)
+    permissions
 }
 
 /// Let the table hold exactly what the records allow here now, and let go of the same

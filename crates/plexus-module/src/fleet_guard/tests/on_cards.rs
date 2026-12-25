@@ -603,6 +603,24 @@ async fn a_signed_answer_counts_at_once_and_on_the_other_computers() {
     let page = shared_rows(&listed(&rig.rig, None).await);
     let kinds: Vec<_> = page.iter().map(|row| row["scope"].clone()).collect();
     assert_eq!(kinds, ["plugin_access", "action_rule", "email_send"]);
+    // While this computer catches up, a removal can be missing.
+    super::always::restore(&rig.rig);
+    let sent = rig.sent();
+    assert!(
+        rig.save("Jam").is_err(),
+        "the plugin itself was signed, too"
+    );
+    assert_eq!(rig.sent(), sent);
+    let store = rig.rig.state.store();
+    let installs = store.catalog_plugin_installs().unwrap();
+    let mail = installs.iter().find(|row| row.package == MAIL).unwrap();
+    store
+        .grant_catalog_plugin_access(CEDAR, MAIL, &mail.manifest_sha256, "request")
+        .unwrap();
+    assert!(!rig.runs(|| rig.save("Jam")));
+    assert!(!rig.runs(|| rig.mail(ANNA, "Meanwhile")));
+    super::always::catch_up(&rig.rig);
+    assert!(rig.runs(|| rig.save("Honey")));
     // The same record that comes from Connected Devices later changes nothing.
     let card = rig.desk.filed.lock().unwrap()[0].clone();
     rig.rig.deliver(&sign_option(&card, ALWAYS_ACTION));

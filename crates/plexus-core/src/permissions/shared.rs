@@ -21,9 +21,11 @@ use crate::manifest::TargetKind;
 use crate::storage::catalog_plugins::{installed_manifest, installs_on_conn, is_local_plugin};
 use crate::storage::fleet_allows::{self, is_shared_allow, SharedAllow};
 use crate::storage::fleet_denies::{self, is_shared_deny, SharedDeny};
+use crate::storage::fleet_guard::catching_up::catching_up_on_conn;
 use crate::storage::fleet_guard::FleetRow;
 use crate::storage::target_rules::{
-    NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget, TargetRule,
+    stopped_while_paused_on_conn, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    TargetRule,
 };
 use crate::storage::PlexusStore;
 use crate::targets::TargetScope;
@@ -222,12 +224,22 @@ pub fn list_shared_denies(
     })
 }
 
+/// What a row of the page says while its permission doesn't count yet, because a removal could be
+/// missing here. All CortexKit modules say it in these words.
+pub(super) fn catching_up_problem() -> Value {
+    json!({
+        "reason": "catching_up",
+        "text": "Doesn't count yet: this computer is still catching up with your other computers. \
+                 Until then, you're asked.",
+    })
+}
+
 /// Each "Always allow" that counts here, with its record and the time when it was signed.
 fn shared_allows_on_conn(
     store: &PlexusStore,
     conn: &Connection,
     now: i64,
-) -> rusqlite::Result<Vec<(SharedAllow, FleetRow, i64)>> {
+) -> rusqlite::Result<Vec<AllowRow>> {
     let allows = fleet_allows::permissions_on_conn(conn)?;
     if allows.is_empty() {
         return Ok(Vec::new());
@@ -249,19 +261,48 @@ fn shared_allows_on_conn(
     Ok(rows.collect())
 }
 
+type AllowRow = (SharedAllow, FleetRow, i64);
+
+/// The same for those that are paused, and which "Don't allow" stops one all the same.
+fn paused_allows_on_conn(
+    conn: &Connection,
+    now: i64,
+) -> rusqlite::Result<(Vec<AllowRow>, BTreeMap<String, String>)> {
+    let paused = catching_up_on_conn(conn, now)?.allows;
+    let allows = paused.iter().map(|(allow, ..)| allow);
+    let stopped = stopped_while_paused_on_conn(conn, super::RULE_OWNER, allows)?;
+    Ok((paused, stopped))
+}
+
+/// The part of a rule's row that only a shared permission has.
+pub(super) struct SharedRule {
+    pub fleet: FleetRow,
+    /// It doesn't count until this computer has caught up with the others.
+    pub catching_up: bool,
+    /// Known here only for one that is catching up.
+    pub stopped_by: Option<String>,
+}
+
 /// The shared permissions for one tool in the form of rules of this computer, so that the pages
-/// say the same words about both.
+/// say the same words about both. The page of one connection has no place for a permission that
+/// doesn't count yet, so those come only without a connection.
 pub(super) fn tool_rules(
     store: &PlexusStore,
     connection: Option<&str>,
     now: i64,
-) -> Result<Vec<(TargetRule, FleetRow)>, StoreError> {
+) -> Result<Vec<(TargetRule, SharedRule)>, StoreError> {
     store.read_permission_rows(|conn| {
         let connections = fleet_allows::connections_on_conn(conn)?;
         let allows = shared_allows_on_conn(store, conn, now)?;
+        let (paused, mut stopped) = match connection {
+            Some(_) => Default::default(),
+            None => paused_allows_on_conn(conn, now)?,
+        };
         Ok(allows
             .into_iter()
-            .filter_map(|(allow, fleet, signed_at_ms)| {
+            .map(|allow| (allow, false))
+            .chain(paused.into_iter().map(|allow| (allow, true)))
+            .filter_map(|((allow, fleet, signed_at_ms), catching_up)| {
                 let What::Tool(tool) = &allow.unasked.what else {
                     return None;
                 };
@@ -281,7 +322,12 @@ pub(super) fn tool_rules(
                     },
                     created_at_ms: signed_at_ms,
                 };
-                Some((rule, fleet))
+                let shared = SharedRule {
+                    stopped_by: stopped.remove(&rule.rule_id),
+                    fleet,
+                    catching_up,
+                };
+                Some((rule, shared))
             })
             .collect())
     })
@@ -295,6 +341,8 @@ pub struct SharedEmailRow {
     /// The plugin's name for a person.
     subject: String,
     stopped_by: Option<String>,
+    /// It doesn't count until this computer has caught up with the others.
+    catching_up: bool,
 }
 
 impl SharedEmailRow {
@@ -333,11 +381,15 @@ impl SharedEmailRow {
         if let Some(id) = &self.stopped_by {
             row["stopped_by"] = json!(id);
         }
+        if self.catching_up {
+            row["problem"] = catching_up_problem();
+        }
         row
     }
 }
 
-/// The shared permissions to send email that count here, or those of one Fonso.
+/// The shared permissions to send email that count here or will once this computer has caught
+/// up, or those of one Fonso.
 pub fn list_shared_email(
     store: &PlexusStore,
     agent_id: Option<&str>,
@@ -346,14 +398,18 @@ pub fn list_shared_email(
     let mut stopped = store.stopped_email_rules(super::RULE_OWNER)?;
     store.read_permission_rows(|conn| {
         let allows = shared_allows_on_conn(store, conn, now)?;
+        let (paused, stopped_too) = paused_allows_on_conn(conn, now)?;
+        stopped.extend(stopped_too);
         let titles = plugin_titles_on_conn(conn)?;
         Ok(allows
             .into_iter()
-            .filter(|(allow, ..)| {
+            .map(|allow| (allow, false))
+            .chain(paused.into_iter().map(|allow| (allow, true)))
+            .filter(|((allow, ..), _)| {
                 fleet_allows::email_parts(allow).is_some()
                     && agent_id.is_none_or(|wanted| allow.unasked.agent_id == wanted)
             })
-            .map(|(allow, fleet, signed_at_ms)| {
+            .map(|((allow, fleet, signed_at_ms), catching_up)| {
                 let package = &allow.unasked.package;
                 SharedEmailRow {
                     subject: titles.get(package).unwrap_or(package).clone(),
@@ -361,6 +417,7 @@ pub fn list_shared_email(
                     allow,
                     fleet,
                     signed_at_ms,
+                    catching_up,
                 }
             })
             .collect())
@@ -393,7 +450,9 @@ fn names_of(
 }
 
 /// The names of the installed plugins that a signed record can speak about, by package.
-fn plugin_titles_on_conn(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
+pub(super) fn plugin_titles_on_conn(
+    conn: &Connection,
+) -> rusqlite::Result<BTreeMap<String, String>> {
     let mut titles = BTreeMap::new();
     for install in installs_on_conn(conn)? {
         if is_local_plugin(&install.package) {
@@ -431,8 +490,14 @@ pub fn signed_row(
         };
         (row.deny.deny_id.clone(), Some(row.deny))
     } else if is_shared_allow(id) {
-        let allows = store.read_permission_rows(fleet_allows::read_on_conn)?;
-        let Some(allow) = allows.into_iter().find(|allow| allow.id() == id) else {
+        let allow = store.read_permission_rows(|conn| {
+            let paused = catching_up_on_conn(conn, now)?.allows;
+            Ok(fleet_allows::read_on_conn(conn)?
+                .into_iter()
+                .chain(paused.into_iter().map(|(allow, ..)| allow))
+                .find(|allow| allow.id() == id))
+        })?;
+        let Some(allow) = allow else {
             return Ok(None);
         };
         (allow.grant_id, None)

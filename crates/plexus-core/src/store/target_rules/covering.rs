@@ -340,32 +340,43 @@ pub(in crate::storage) fn stopped_rules_on_conn(
             stopped.extend(covering.map(|deny| (row.rule_id, deny.row_id)));
         }
     }
-    stopped.extend(stopped_shared_on_conn(conn, &denies, connection, |what| {
-        matches!(what, What::Tool(_))
-    })?);
+    let mut shared = fleet_allows::permissions_on_conn(conn)?;
+    shared.retain(|allow| matches!(allow.unasked.what, What::Tool(_)));
+    stopped.extend(stopped_shared_on_conn(conn, &denies, connection, &shared)?);
     Ok(stopped)
 }
 
-/// The shared permissions of this kind that have no effect here.
-fn stopped_shared_on_conn(
+/// The same for shared permissions that aren't in the table, because they're paused.
+pub(crate) fn stopped_while_paused_on_conn<'a>(
+    conn: &Connection,
+    owner: &str,
+    allows: impl IntoIterator<Item = &'a SharedAllow>,
+) -> rusqlite::Result<BTreeMap<String, String>> {
+    let denies = Denies::read_on_conn(conn, owner, None)?;
+    stopped_shared_on_conn(conn, &denies, None, allows)
+}
+
+/// Which of these shared permissions have no effect here.
+fn stopped_shared_on_conn<'a>(
     conn: &Connection,
     denies: &Denies,
     connection: Option<&str>,
-    kind: impl Fn(&What) -> bool,
+    allows: impl IntoIterator<Item = &'a SharedAllow>,
 ) -> rusqlite::Result<BTreeMap<String, String>> {
     let mut stopped = BTreeMap::new();
     let connections = fleet_allows::connections_on_conn(conn)?;
-    for allow in fleet_allows::permissions_on_conn(conn)? {
-        let Some(here) = connections.get(&allow.unasked.package).filter(|here| {
-            kind(&allow.unasked.what) && connection.is_none_or(|wanted| *here == wanted)
-        }) else {
+    for allow in allows {
+        let Some(here) = connections
+            .get(&allow.unasked.package)
+            .filter(|here| connection.is_none_or(|wanted| *here == wanted))
+        else {
             continue;
         };
         let mail_tools = match &allow.unasked.what {
             What::Email { .. } => mail_tools_on_conn(conn, &allow.unasked.package)?,
             What::Tool(_) => Vec::new(),
         };
-        let covering = denies.covering(&Allowed::by_shared(here, &allow, &mail_tools));
+        let covering = denies.covering(&Allowed::by_shared(here, allow, &mail_tools));
         stopped.extend(covering.map(|deny| (allow.id(), deny.row_id)));
     }
     Ok(stopped)
@@ -390,9 +401,9 @@ pub(in crate::storage) fn stopped_email_rules_on_conn(
             stopped.extend(covering.map(|deny| (rule.rule_id, deny.row_id)));
         }
     }
-    stopped.extend(stopped_shared_on_conn(conn, &denies, None, |what| {
-        matches!(what, What::Email { .. })
-    })?);
+    let mut shared = fleet_allows::permissions_on_conn(conn)?;
+    shared.retain(|allow| matches!(allow.unasked.what, What::Email { .. }));
+    stopped.extend(stopped_shared_on_conn(conn, &denies, None, &shared)?);
     Ok(stopped)
 }
 

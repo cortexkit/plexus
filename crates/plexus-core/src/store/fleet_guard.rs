@@ -30,6 +30,8 @@ use crate::permissions::DurableRevokeOutcome;
 
 #[path = "fleet_guard/allows.rs"]
 mod allows;
+#[path = "fleet_guard/catching_up.rs"]
+pub(crate) mod catching_up;
 #[path = "fleet_guard/signed.rs"]
 mod signed;
 pub(crate) use signed::SignedChoice;
@@ -454,6 +456,18 @@ struct AllowedPair {
 }
 
 impl AllowedPair {
+    /// Of several records, the one with the smallest id is named.
+    fn fleet_row(&self, rules: &PluginRules) -> Option<FleetRow> {
+        let (grant_id, record_digest) = self.grants.first()?.clone();
+        let computers = rules.seen(&grant_id)?.computers;
+        Some(FleetRow {
+            grant_id,
+            record_digest,
+            row_key: self.row_key.clone(),
+            computers,
+        })
+    }
+
     /// When the person signed the newest of the grants.
     fn granted_at_ms(&self, rules: &PluginRules) -> i64 {
         self.grants
@@ -929,8 +943,8 @@ impl PlexusStore {
         })
     }
 
-    /// The Fonso and the plugin behind an access row that the page still shows, although the
-    /// records are paused and the row isn't listed now.
+    /// The Fonso and the plugin behind an access row of the page whose permission is paused, so
+    /// that no grant stands for it now.
     pub(crate) fn paused_pair_on_conn(
         &self,
         conn: &Connection,
@@ -969,8 +983,7 @@ impl PlexusStore {
         Ok(None)
     }
 
-    /// The shared permission behind each pair of a Fonso and a package that has one. Of
-    /// several, the one with the smallest id is named.
+    /// The shared permission behind each pair of a Fonso and a package that has one.
     pub(crate) fn fleet_rows_on_conn(
         &self,
         conn: &Connection,
@@ -993,17 +1006,8 @@ impl PlexusStore {
             .into_iter()
             .filter(|pair| !pair.paused)
             .filter_map(|pair| {
-                let (grant_id, record_digest) = pair.grants.into_iter().next()?;
-                let computers = guard.rules().seen(&grant_id)?.computers;
-                Some((
-                    (pair.agent_id, pair.package),
-                    FleetRow {
-                        grant_id,
-                        record_digest,
-                        row_key: pair.row_key,
-                        computers,
-                    },
-                ))
+                let row = pair.fleet_row(guard.rules())?;
+                Some(((pair.agent_id, pair.package), row))
             })
             .collect())
     }

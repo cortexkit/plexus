@@ -411,9 +411,13 @@ fn a_restored_store_pauses_until_it_has_caught_up() {
     assert!(step.paused);
     assert!(!rig.has_access(A));
     assert!(!rig.has_access(B));
-    assert_eq!(rig.row(A), None);
+    // Nobody here knows yet that the second one was taken away.
+    for agent in [A, B] {
+        assert_eq!(rig.row(agent).unwrap()["problem"]["reason"], "catching_up");
+    }
     // Connected Devices delivers what was missed.
     let step = rig.deliver(&taken);
+    assert_eq!(rig.row(B), None);
     assert!(step.pair_changes.is_empty());
     let step = rig.step(FleetCall::CaughtUp {
         through: 2,
@@ -640,7 +644,7 @@ fn a_waiting_removal_reaches_a_paused_permission() {
     let requested_at = now_ms();
     std::fs::remove_file(rig.mark_path()).unwrap();
     rig.restart();
-    assert_eq!(rig.row(A), None);
+    assert_eq!(rig.row(A).unwrap()["id"], row["id"]);
     let outcome = crate::permissions::apply_durable_revoke(
         rig.store(),
         row["id"].as_str().unwrap(),

@@ -18,6 +18,7 @@ use rusqlite::{params, Row, Transaction};
 mod covering;
 #[path = "target_rules/offer.rs"]
 mod offer;
+pub(crate) use covering::stopped_while_paused_on_conn;
 pub use covering::CoveringDeny;
 pub(super) use covering::{covering_deny_on, stopped_rules_on_conn, Allowed};
 pub(crate) use offer::{

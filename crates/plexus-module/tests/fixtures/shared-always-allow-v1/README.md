@@ -12,6 +12,7 @@ The files about the pages hold `{request, reply}`, those about cards `{request}`
 | `card-tool-this-computer.json`, `card-email-this-computer.json` | The same cards when it can't be signed, here because Approvals doesn't declare `option-grant/v1`. The label says "on this computer" |
 | `answer-signed.json` | What Approvals answers when the person took the choice and their device signed it, and what follows: the call was sent, the next one ran without a card, and the page has the permission |
 | `permissions-list.json` | The Permissions page with both |
+| `permissions-list-catching-up.json` | The page after a restore, while this computer is catching up: access to a plugin, a tool and an address, each with `problem`, and a "Don't allow" without it |
 | `policies-list.json` | The rules on the plugin's page. The one for the tool is there with `shared: true`; permissions for email aren't rules of this list, whether shared or not |
 | `permissions-record.json` | The signed record behind a shared row, for Approvals only. `subject_names` names the account together with its plugin |
 | `permissions-revoke-here.json` | Taking it away on this computer. For all computers, Approvals sends the `grant_revoke` event with `fleet`, as for access to a plugin |
@@ -30,7 +31,15 @@ permission, there's one row, which names the smaller `grant_id`. `granted_at_ms`
 signed. The other members are those of a rule of this computer of the same kind, with one difference:
 a shared permission for email has no `email_scope`. `scope_label` names the account and the address.
 
-A row is there only while it counts here. When the service changes a tool, the Fonso asks again at
+**`problem`** is on a row that doesn't count yet, because this computer is still catching up with the
+person's other computers, for example after a restore: `reason` is `catching_up`, and `text` is a
+sentence for the person. The row is otherwise the same, with the same `id`, and it can be removed and
+its record read. Once the permission counts again, `problem` is gone; the digest of
+`connections.overview` moves both times. Shared access to a plugin has `problem` in the same way. A
+"Don't allow" never has it, because it counts all the while. `policies.list` and the `plugin_access`
+operations leave such a permission out.
+
+Otherwise a row is there only while it counts here. When the service changes a tool, the Fonso asks again at
 once and the row goes. It comes back if the service takes the change back.
 
 **`stopped_by`** works as for any other permission: a "Don't allow" leaves nothing of it.

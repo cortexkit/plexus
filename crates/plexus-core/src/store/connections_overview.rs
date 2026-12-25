@@ -331,9 +331,32 @@ fn added_local_servers(conn: &Connection) -> rusqlite::Result<std::collections::
 
 fn shared_access_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {
     let shared = super::catalog_plugins::shared_pairs_on_conn(conn)?;
-    (!shared.is_empty())
-        .then(|| super::jcs_sqlite_hash(&serde_json::json!(shared)))
-        .transpose()
+    let facts = match catching_up(conn)? {
+        Some(paused) => serde_json::json!({"shared": shared, "catching_up": paused}),
+        None if shared.is_empty() => return Ok(None),
+        None => serde_json::json!(shared),
+    };
+    super::jcs_sqlite_hash(&facts).map(Some)
+}
+
+/// The Permissions page also lists what counts again once this computer has caught up with the
+/// others.
+fn catching_up(conn: &Connection) -> rusqlite::Result<Option<serde_json::Value>> {
+    let paused = super::fleet_guard::catching_up::catching_up_on_conn(conn, super::now_ms())?;
+    if paused.access.is_empty() && paused.allows.is_empty() {
+        return Ok(None);
+    }
+    let access: Vec<_> = paused
+        .access
+        .iter()
+        .map(|access| (&access.agent_id, &access.package, &access.fleet))
+        .collect();
+    let allows = paused.allows.iter().map(|(allow, ..)| allow);
+    let ids: Vec<_> = allows.clone().map(|allow| allow.id()).collect();
+    let stopped = super::target_rules::stopped_while_paused_on_conn(conn, "direct", allows)?;
+    Ok(Some(
+        serde_json::json!({"access": access, "allows": ids, "stopped": stopped}),
+    ))
 }
 
 fn stopped_rules_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {

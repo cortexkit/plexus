@@ -280,6 +280,32 @@ impl Rig {
             .collect()
     }
 
+    /// What the Permissions page lists, as its apps get it.
+    fn page(&self) -> Vec<Value> {
+        let (store, now) = (&self.store, now_ms());
+        let access = crate::permissions::list(store, None, now).unwrap();
+        let rules = list_rules(store, None, now, RuleDateZone::Utc).unwrap();
+        let email = list_shared_email(store, None, now).unwrap();
+        let denies = crate::permissions::list_shared_denies(store, None, None, now).unwrap();
+        access
+            .iter()
+            .map(|row| row.to_wire())
+            .chain(rules.iter().map(|row| row.to_wire(None, None)))
+            .chain(email.iter().map(|row| row.to_wire(None)))
+            .chain(denies.iter().map(|row| row.to_wire(None)))
+            .collect()
+    }
+
+    fn page_fingerprint(&self) -> Option<String> {
+        let overview = self.store.connections_overview(1, false).unwrap();
+        overview.shared_access_fingerprint
+    }
+
+    fn may_use(&self, agent: &str) -> RowInput {
+        let reach = crate::fleet_guard::reach_digest(&self.manifest(), None, &BTreeSet::new());
+        may_use(agent, DESK, &reach.unwrap())
+    }
+
     /// The ids of the shared rows on the Permissions page.
     fn listed(&self) -> Vec<String> {
         let rules = list_rules(&self.store, None, now_ms(), RuleDateZone::Utc).unwrap();
@@ -726,7 +752,6 @@ fn an_unproven_paused_or_foreign_record_counts_for_nothing() {
     assert!(rig.cedar_runs("save_issue"));
     let rig = rig.restored();
     assert!(!rig.cedar_runs("save_issue"));
-    assert!(rig.listed().is_empty());
     rig.caught_up();
     assert!(rig.cedar_runs("save_issue"));
 }
@@ -997,4 +1022,151 @@ fn the_record_behind_a_row_comes_with_the_account_by_name() {
         json!(signed.subject_names),
         json!({format!("{DESK}:{ME}"): "Desk (me@example.com)"})
     );
+}
+
+/// Catches a permission that a person can neither see nor remove after a restore, and one that
+/// looks as if it counted.
+#[test]
+fn a_permission_that_is_catching_up_stays_on_the_page_and_says_so() {
+    let rig = Rig::new();
+    rig.sign(1, vec![rig.tool(CEDAR, "save_issue")]);
+    rig.sign(2, vec![rig.email(ME, "exact:anna@example.com")]);
+    rig.sign(3, vec![rig.tool(CEDAR, "close_issue")]);
+    rig.sign(4, vec![rig.may_use(CEDAR)]);
+    // The same permission twice is one row.
+    rig.sign(5, vec![rig.tool(CEDAR, "save_issue")]);
+    // These don't count here, and wouldn't once the records count again.
+    rig.sign(6, vec![rig.tool(BIRCH, "save_issue")]);
+    rig.sign(7, vec![rig.may_use(BIRCH)]);
+    rig.sign(8, vec![rig.tool(CEDAR, "open_page")]);
+    rig.store.set_fleet_agent_retired(BIRCH, true).unwrap();
+    rig.list_tool("open_page", "sha256:second", false);
+    let no = ("tool:close_issue", "Use close_issue");
+    rig.deliver(&deny(11, vec![may_not(None, DESK, no, None)], now()));
+    rig.step(FleetCall::Recheck);
+    let before = rig.page();
+    assert_eq!(before.len(), 5, "{before:#?}");
+    let fingerprint = rig.page_fingerprint();
+    assert_eq!(
+        rig_access(&rig.store),
+        crate::storage::catalog_plugins::PluginAccessState::Granted
+    );
+
+    let rig = rig.restored();
+    let problem = json!({
+        "reason": "catching_up",
+        "text": "Doesn't count yet: this computer is still catching up with your other \
+                 computers. Until then, you're asked.",
+    });
+    let mut expected = before.clone();
+    for row in expected.iter_mut().filter(|row| row["effect"] != "deny") {
+        row["problem"] = problem.clone();
+    }
+    assert_eq!(rig.page(), expected);
+    let stopped = before.iter().filter(|row| row.get("stopped_by").is_some());
+    assert_eq!(stopped.count(), 1);
+    for tool in ["save_issue", "close_issue"] {
+        assert!(!rig.cedar_runs(tool), "{tool}");
+    }
+    assert_eq!(rig.sends(ME, &[ANNA]), None);
+    assert_eq!(
+        rig_access(&rig.store),
+        crate::storage::catalog_plugins::PluginAccessState::None
+    );
+    // The page of the plugin has no place for it.
+    let rules = crate::permissions::list_connection_rules(
+        &rig.store,
+        CONNECTION,
+        now_ms(),
+        RuleDateZone::Utc,
+    );
+    assert!(rules.unwrap().is_empty());
+    for row in &before {
+        let id = row["id"].as_str().unwrap();
+        assert!(
+            signed_row(&rig.store, id, now_ms()).unwrap().is_some(),
+            "{id}"
+        );
+    }
+    assert_ne!(rig.page_fingerprint(), fingerprint);
+
+    rig.caught_up();
+    assert_eq!(rig.page(), before);
+    assert_eq!(rig.page_fingerprint(), fingerprint);
+    assert!(rig.cedar_runs("save_issue"));
+}
+
+fn rig_access(store: &PlexusStore) -> crate::storage::catalog_plugins::PluginAccessState {
+    store.catalog_plugin_access_state(CEDAR, DESK).unwrap()
+}
+
+/// Catches a page that goes on showing what a person took away, and a removal that is forgotten
+/// when the records count again.
+#[test]
+fn a_permission_that_is_catching_up_can_be_removed() {
+    let rig = Rig::new();
+    rig.sign(1, vec![rig.tool(CEDAR, "save_issue")]);
+    rig.sign(2, vec![rig.email(ME, "exact:anna@example.com")]);
+    rig.sign(3, vec![rig.may_use(CEDAR)]);
+    rig.sign(4, vec![rig.tool(BIRCH, "save_issue")]);
+    let rig = rig.restored();
+    let mut changes = rig.store.subscribe_connections_overview();
+    let mut fingerprint = rig.page_fingerprint();
+    let mut moved = |what: &str| {
+        assert!(changes.has_changed().unwrap(), "{what}");
+        changes.borrow_and_update();
+        let now = rig.page_fingerprint();
+        assert_ne!(now, fingerprint, "{what}");
+        fingerprint = now;
+    };
+    let rows = rig.page();
+    assert_eq!(rows.len(), 4);
+    for row in rows.iter().filter(|row| row["agent_id"] == CEDAR) {
+        let id = row["id"].as_str().unwrap();
+        let outcome = revoke(&rig.store, "direct", id, now_ms()).unwrap();
+        assert!(
+            matches!(
+                outcome,
+                RevokeOutcome::RuleRevoked | RevokeOutcome::Revoked(_)
+            ),
+            "{outcome:?} {row}"
+        );
+        moved(id);
+        assert_eq!(
+            revoke(&rig.store, "direct", id, now_ms()).unwrap(),
+            RevokeOutcome::NotFound
+        );
+    }
+    assert_eq!(rig.page().len(), 1);
+    rig.store.set_fleet_agent_retired(BIRCH, true).unwrap();
+    moved("a retired Fonso");
+    assert!(rig.page().is_empty());
+
+    rig.caught_up();
+    assert!(rig.page().is_empty());
+    assert!(!rig.cedar_runs("save_issue"));
+    assert_eq!(rig.sends(ME, &[ANNA]), None);
+}
+
+/// The person can say yes on this computer alone while it catches up. That counts, so the row
+/// doesn't say that it doesn't.
+#[test]
+fn access_given_here_while_catching_up_is_an_ordinary_row() {
+    let rig = Rig::new();
+    rig.sign(1, vec![rig.may_use(CEDAR)]);
+    let rig = rig.restored();
+    // Only a plugin with a name for people can be given on its page.
+    rig.sql("UPDATE catalog_plugin_installs SET capability_tag='desk', capability_title='Desk'");
+    let install = rig.store.catalog_plugin_installs().unwrap().remove(0);
+    rig.store
+        .grant_catalog_plugin_access(CEDAR, DESK, &install.manifest_sha256, "request")
+        .unwrap();
+    assert_eq!(
+        rig_access(&rig.store),
+        crate::storage::catalog_plugins::PluginAccessState::Granted
+    );
+    let page = rig.page();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].get("problem"), None);
+    assert_eq!(page[0].get("fleet"), None);
 }
