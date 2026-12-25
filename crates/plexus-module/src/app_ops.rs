@@ -1251,8 +1251,8 @@ fn stopped_by_deny(deny: &CoveringDeny) -> ErrorBody {
     let scope = plexus_core::text::refusal_echo(&deny.scope);
     let message = if deny.shared {
         format!(
-            "A \"Don't allow\" for {scope} counts on all your computers. Take it back on the \
-             Permissions page first."
+            "A \"Don't allow\" for {scope} also counts on your other computers. Take it back on \
+             the Permissions page first."
         )
     } else {
         format!("A \"Don't allow\" for {scope} is in force. Remove it first.")

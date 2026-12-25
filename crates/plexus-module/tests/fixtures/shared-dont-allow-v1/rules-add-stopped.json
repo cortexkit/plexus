@@ -4,7 +4,7 @@
     "detail": {
       "rule_id": "fleet-deny:00000000000000000000000000000004"
     },
-    "message": "A \"Don't allow\" for Use save_note counts on all your computers. Take it back on the Permissions page first."
+    "message": "A \"Don't allow\" for Use save_note also counts on your other computers. Take it back on the Permissions page first."
   },
   "request": {
     "method": "rules.add",
