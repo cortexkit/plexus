@@ -95,7 +95,7 @@ pub(crate) fn collect_tool_pages<E>(
         }
         for tool in tools_from_response(&page).map_err(|_| ToolPagesError::Protocol)? {
             let action = DiscoveredAction::from_value(tool).map_err(ToolPagesError::Action)?;
-            let keep_action = keep(&action);
+            let keep_action = is_for_the_model(tool) && keep(&action);
             if keep_action && !names.insert(action.name.clone()) {
                 return Err(ToolPagesError::Protocol);
             }
@@ -114,6 +114,18 @@ pub(crate) fn collect_tool_pages<E>(
         }
     }
     Err(ToolPagesError::Protocol)
+}
+
+/// Whether a server offers this tool to the model at all.
+///
+/// With the extension MCP Apps, a server can bring pages of its own, and some of its tools are
+/// only for those pages, such as "refresh the board". A client must not offer them to the model.
+/// Some servers list them even to a client that doesn't say it shows such pages. A tool that says
+/// nothing about it is for both.
+fn is_for_the_model(tool: &Value) -> bool {
+    tool.pointer("/_meta/ui/visibility")
+        .and_then(Value::as_array)
+        .is_none_or(|visibility| visibility.iter().any(|to| to == "model"))
 }
 
 pub(crate) fn json_rpc_request(id: u64, method: &str, params: Value) -> Value {
@@ -236,6 +248,29 @@ mod tests {
         let mut last = page(vec![tool("a")], None);
         last["result"]["nextCursor"] = Value::Null;
         assert_eq!(walk(vec![last]).0, Ok(vec!["a".into()]));
+    }
+
+    /// Catches a button's tool of a server's own page that a Fonso is offered as if it were for it.
+    #[test]
+    fn tools_only_for_a_servers_own_pages_are_left_out() {
+        let with = |name: &str, ui: Value| {
+            let mut tool = tool(name);
+            tool["_meta"] = json!({"ui": ui});
+            tool
+        };
+        let (result, _) = walk(vec![page(
+            vec![
+                tool("plain"),
+                with("page", json!({"resourceUri": "ui://board"})),
+                with("both", json!({"visibility": ["model", "app"]})),
+                with("refresh", json!({"visibility": ["app"]})),
+            ],
+            None,
+        )]);
+        assert_eq!(
+            result,
+            Ok(vec!["plain".into(), "page".into(), "both".into()])
+        );
     }
 
     #[test]
