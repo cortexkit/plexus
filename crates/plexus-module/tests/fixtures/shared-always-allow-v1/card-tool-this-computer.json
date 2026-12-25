@@ -1,0 +1,57 @@
+{
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "args_digest": "sha256:7cf71ae728995d38b88b39eeb0dab87fc9c256f9f8b006423928ebb6ec0c458d",
+      "dedup_key": "req_fixture",
+      "default": "deny",
+      "everyday": true,
+      "expires_in_ms": 300000,
+      "facts": [
+        {
+          "label": "Action",
+          "value": "use “Mail” for Save note"
+        },
+        {
+          "label": "Effect",
+          "value": "Changes data"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Allow once"
+        },
+        {
+          "effect": "grant",
+          "id": "always_action",
+          "label": "Always allow Cedar to do this on this computer"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Allow Save note to run once on Mail with the arguments shown? It changes data in Mail.",
+      "requester_ref": "req_fixture",
+      "target": {
+        "id": "@example/plugin-mail",
+        "kind": "service",
+        "label": "Mail"
+      },
+      "title": "Save note on Mail",
+      "transient_preview": {
+        "complete": true,
+        "label": "Save note in Mail",
+        "text": "note: Bread"
+      },
+      "urgency": "normal"
+    }
+  }
+}

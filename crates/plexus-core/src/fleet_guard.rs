@@ -21,9 +21,12 @@ use serde_json::Value;
 use crate::manifest::{ActionBaseline, AppManifest, AuthMode, Risk, TargetDeclaration, Tools};
 
 mod drawing;
+pub(crate) mod unasked;
+pub(crate) use drawing::draw_always_allow;
 pub use drawing::{
     offer_sections, prepare_switch, PlaceForRecords, PluginDescription, PreparedSwitch,
 };
+use unasked::{is_unasked, ListedTool, Unasked, What};
 
 /// The name under which Plexus issues and enforces signed records.
 pub const ISSUER: &str = "plexus";
@@ -31,6 +34,14 @@ pub const ISSUER: &str = "plexus";
 pub const READ: &str = "plugin.read";
 pub const CHANGE: &str = "plugin.change";
 pub const CHANGE_UNASKED: &str = "plugin.change_unasked";
+
+/// Whether these actions let a Fonso use a plugin at all. An "Always allow" for one tool of the
+/// plugin has the same row key, because the key doesn't hold the action.
+pub(crate) fn is_access(actions: &[Action]) -> bool {
+    actions
+        .iter()
+        .any(|action| action.id.starts_with("plugin."))
+}
 
 /// Every wording these two actions ever had. Plexus writes the first one. A person signs the
 /// words they saw, so a wording must stay here for as long as a signed record can carry it. A
@@ -263,6 +274,12 @@ pub(crate) struct InstalledPlugin {
     accepted: BTreeSet<String>,
     /// The tools that change things without asking, sorted.
     unasked: Vec<String>,
+    /// The tools that its server lists now.
+    tools: BTreeMap<String, ListedTool>,
+    /// Tools that no permission for a single tool covers.
+    never_unasked: BTreeSet<String>,
+    /// The digest of the tools that send email.
+    email: Option<String>,
 }
 
 impl InstalledPlugin {
@@ -270,7 +287,53 @@ impl InstalledPlugin {
         Self {
             accepted,
             unasked: unasked_tools(manifest),
+            tools: BTreeMap::new(),
+            never_unasked: unasked::never_unasked(manifest),
+            email: unasked::email_digest(manifest),
         }
+    }
+
+    pub(crate) fn with_tools(mut self, tools: BTreeMap<String, ListedTool>) -> Self {
+        self.tools = tools;
+        self
+    }
+
+    /// What a new "Always allow" for this has to name, and whether it only reads. `None` when
+    /// it can't be given for several computers.
+    pub(crate) fn definition(&self, what: &What) -> Option<(&str, bool)> {
+        match what {
+            What::Tool(name) => self
+                .tools
+                .get(name)
+                .filter(|_| !self.is_never_unasked(name))
+                .map(|tool| (tool.digest(), tool.reads())),
+            What::Email { .. } => self.email.as_deref().map(|digest| (digest, false)),
+        }
+    }
+
+    fn is_never_unasked(&self, tool: &str) -> bool {
+        self.never_unasked.contains(tool) || crate::manifest::credential_returning_tool(tool)
+    }
+
+    /// Whether an "Always allow" counts for this plugin as it is now. `only_reads` is what the
+    /// person read about the tool.
+    fn review_unasked(&self, unasked: &Unasked, only_reads: bool) -> Review {
+        if matches!(&unasked.what, What::Tool(name) if self.is_never_unasked(name)) {
+            return Review::NotYet("row_unsupported");
+        }
+        match self.definition(&unasked.what) {
+            Some((digest, reads))
+                if digest == unasked.definition_digest && (reads || !only_reads) =>
+            {
+                Review::Known
+            }
+            _ => Review::NotYet("definition_unknown"),
+        }
+    }
+
+    /// The same for a permission that was reviewed before. The tool can have changed since.
+    pub(crate) fn still_fits(&self, unasked: &Unasked) -> bool {
+        self.review_unasked(unasked, false) == Review::Known
     }
 
     /// The ids of all actions of this plugin, sorted like those of a signed row.
@@ -336,7 +399,31 @@ impl PluginRules {
             .is_some_and(|grant| grant.rows_here.contains(row_key))
     }
 
+    /// The plugin of this name, if a signed record can speak about it. An added server has the
+    /// same name on every computer, but it can be another program.
+    fn catalog_plugin(&self, package: &str) -> Option<&InstalledPlugin> {
+        self.installed
+            .get(package)
+            .filter(|_| !crate::storage::catalog_plugins::is_local_plugin(package))
+    }
+
+    fn review_unasked(&self, row: &Row) -> Review {
+        if row.methods().is_some() || !row.groups().is_empty() {
+            return Review::NotYet("row_unsupported");
+        }
+        match Unasked::read(row.holder(), row.subject(), row.resource(), row.actions()) {
+            Err(review) => review,
+            Ok((unasked, only_reads)) => match self.catalog_plugin(&unasked.package) {
+                None => Review::NotYet("plugin_not_installed"),
+                Some(plugin) => plugin.review_unasked(&unasked, only_reads),
+            },
+        }
+    }
+
     fn review_row(&self, row: &Row) -> Review {
+        if row.actions().iter().any(|action| is_unasked(&action.id)) {
+            return self.review_unasked(row);
+        }
         if !matches!(row.holder(), Holder::Agent { .. })
             || row.subject().kind != SubjectKind::Package
             || row.resource().is_some()
@@ -353,13 +440,7 @@ impl PluginRules {
         if !row.actions().iter().all(in_our_words) {
             return Review::Never("display_mismatch");
         }
-        let package = row.subject().id.as_str();
-        // An added server has the same name on every computer, but it can be another program.
-        match self
-            .installed
-            .get(package)
-            .filter(|_| !crate::storage::catalog_plugins::is_local_plugin(package))
-        {
+        match self.catalog_plugin(&row.subject().id) {
             None => Review::NotYet("plugin_not_installed"),
             Some(plugin) if plugin.describes(row.actions()) => Review::Known,
             Some(_) => Review::NotYet("definition_unknown"),
@@ -433,10 +514,12 @@ pub(crate) struct SignedGrant {
     pub(crate) id: String,
     pub(crate) fleet_id: String,
     pub(crate) computers: Vec<String>,
-    /// The Fonso and the plugin of each row.
+    /// The Fonso and the plugin of each row that lets the one use the other.
     pub(crate) pairs: Vec<(String, String)>,
-    /// Whether some row isn't about a Fonso and a plugin.
+    /// Whether some row is about something else.
     pub(crate) others: bool,
+    /// What each row is about: a plugin, or an account that is signed in with one.
+    pub(crate) subjects: Vec<String>,
 }
 
 impl SignedGrant {
@@ -470,7 +553,9 @@ impl SignedGrant {
             .rows()
             .iter()
             .filter_map(|row| match row.holder() {
-                Holder::Agent { agent_id, .. } if row.subject().kind == SubjectKind::Package => {
+                Holder::Agent { agent_id, .. }
+                    if row.subject().kind == SubjectKind::Package && is_access(row.actions()) =>
+                {
                     Some((agent_id.clone(), row.subject().id.clone()))
                 }
                 _ => None,
@@ -479,6 +564,11 @@ impl SignedGrant {
         Some(Self {
             others: pairs.len() != payload.rows().len(),
             pairs,
+            subjects: payload
+                .rows()
+                .iter()
+                .map(|row| row.subject().id.clone())
+                .collect(),
             id: record.id,
             fleet_id: record.fleet_id,
             computers,

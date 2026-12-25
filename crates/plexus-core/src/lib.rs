@@ -144,10 +144,10 @@ pub use fingerprint::fingerprint;
 pub use github_identity::{PrefrontalRouteError, PrefrontalRoutePeer, SubcPrefrontalRoutePeer};
 pub use governance::{
     AuthorizationRequest, CallEnd, CallObserver, CatalogDenial, ConnectionDenial, CredentialDenial,
-    DecisionPlaneEnvelope, Denial, DispatchOutcome, GovernanceEngine, GrantDenial, PolicyDenial,
-    PollAuthorizationRefusal, Reservation, ResourceDenial, Severity, SeverityDenial,
-    TransportOutcome, AUTHORITY_EVENTS_CONSUME, AUTHORITY_INVOKE, AUTHORITY_POLL,
-    OUTCOME_REPORT_ATTEMPTS,
+    DecisionPlaneEnvelope, Denial, DispatchOutcome, GovernanceEngine, GrantDenial, OtherComputers,
+    PersonsComputers, PolicyDenial, PollAuthorizationRefusal, Reservation, ResourceDenial,
+    Severity, SeverityDenial, TransportOutcome, AUTHORITY_EVENTS_CONSUME, AUTHORITY_INVOKE,
+    AUTHORITY_POLL, OUTCOME_REPORT_ATTEMPTS,
 };
 pub use http_support::VendorConnectDiagnostics;
 pub use jcs::{jcs_sha256, JcsError};

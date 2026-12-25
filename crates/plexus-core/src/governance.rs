@@ -7,6 +7,8 @@
 mod dispatch;
 mod gates;
 mod held_approvals;
+mod lasting_choice;
+pub use lasting_choice::{OtherComputers, PersonsComputers};
 #[cfg(test)]
 mod plugin_tests;
 mod reservation;
@@ -1816,6 +1818,9 @@ where
     /// Without one, only the operator can decide a held call, through the
     /// `requests` tool.
     consent_cards: Option<Arc<ConsentCards>>,
+    /// Lets a card's "Always allow" count on the person's other computers. Without it, every
+    /// card is about this computer.
+    persons_computers: Option<Arc<dyn PersonsComputers>>,
     /// The daemon's machine id, supplied after HELLO. Local Gmail send cards
     /// omit their app routing scope until this is known.
     machine_id: Option<String>,
@@ -1919,6 +1924,7 @@ where
             seams: self.seams.clone(),
             scope_reader: self.scope_reader.clone(),
             consent_cards: self.consent_cards.clone(),
+            persons_computers: self.persons_computers.clone(),
             machine_id: self.machine_id.clone(),
             safety_settings: self.safety_settings.clone(),
             consent_wait_hook: self.consent_wait_hook.clone(),
@@ -1951,6 +1957,7 @@ where
             seams: None,
             scope_reader: None,
             consent_cards: None,
+            persons_computers: None,
             machine_id: None,
             safety_settings: Default::default(),
             consent_wait_hook: None,

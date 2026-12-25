@@ -281,6 +281,8 @@ pub mod relay;
 
 #[path = "store/event_outbox.rs"]
 pub mod event_outbox;
+#[path = "store/fleet_allows.rs"]
+pub mod fleet_allows;
 #[path = "store/fleet_denies.rs"]
 pub mod fleet_denies;
 #[path = "store/fleet_guard.rs"]

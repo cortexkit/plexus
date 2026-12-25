@@ -12,7 +12,7 @@ use plexus_core::CatalogActionInput;
 pub(super) const MAIL: &str = "@example/plugin-mail";
 pub(super) const CONNECTION: &str = "plugin-example__mail";
 pub(super) const CEDAR: &str = "agent_cedar";
-const BIRCH: &str = "agent_birch";
+pub(super) const BIRCH: &str = "agent_birch";
 const SAVE: (&str, &str) = ("tool:save_note", "Use save_note");
 
 fn fonsos() -> Value {
@@ -38,7 +38,7 @@ fn mail_plugin() -> ReviewedPlugin {
     }
 }
 
-fn permission(number: u64, agent: &str) -> GrantSpec {
+pub(super) fn permission(number: u64, agent: &str) -> GrantSpec {
     let plugin = mail_plugin();
     let digest =
         plexus_core::fleet_guard::reach_digest(&plugin.manifest.manifest, None, &plugin.scopes)

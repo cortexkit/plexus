@@ -1,0 +1,113 @@
+{
+  "reply": {
+    "result": {
+      "grants": [
+        {
+          "agent_id": "agent_cedar",
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000003",
+            "record_digest": "5e319bf3b9147a11b24918d3450ebcc172f02a6379f63ccb180648402f6b3a82",
+            "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
+          },
+          "granted_at_ms": 1799999991000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent"
+          },
+          "id": "plx_a7a2b16c783955ddfeadcd42",
+          "module": "plexus",
+          "problem": {
+            "reason": "catching_up",
+            "text": "Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked."
+          },
+          "scope": "plugin_access",
+          "scope_label": "Can use Mail.",
+          "subject_label": "Mail"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000001",
+            "record_digest": "084b439d2239def1b041986e08ecc5c8309154d27926bb7f432026015f0ebb29",
+            "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
+          },
+          "granted_at_ms": 1799999997000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "fleet-allow:00000000000000000000000000000001:f2da86d789a9ae49",
+          "module": "plexus",
+          "problem": {
+            "reason": "catching_up",
+            "text": "Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked."
+          },
+          "scope": "action_rule",
+          "scope_label": "Cedar may use “Mail” for Save note",
+          "subject_label": "Mail: Save note"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000002",
+            "record_digest": "3624b5d08a4a76abe6e1eff91bc9816796451eb64ef5fbb7d729be32f82ec3c8",
+            "row_key": "agent:agent_cedar|connection:@example/plugin-mail:me@example.com|email:exact:anna@example.com"
+          },
+          "granted_at_ms": 1799999998000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "fleet-allow:00000000000000000000000000000002:1634b9888668e1b5",
+          "module": "plexus",
+          "problem": {
+            "reason": "catching_up",
+            "text": "Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked."
+          },
+          "scope": "email_send",
+          "scope_label": "Cedar may send email from me@example.com to anna@example.com",
+          "subject_label": "Mail"
+        },
+        {
+          "agent_id": "agent_birch",
+          "effect": "deny",
+          "fleet": {
+            "computers": "fleet",
+            "deny_id": "00000000000000000000000000000004",
+            "record_digest": "f35d033cc74bd59e5f2fdf15b89a21f3a9ba6fc1a41746f3fa65af800d6c1302",
+            "row_key": "agent:agent_birch|package:@example/plugin-mail|*"
+          },
+          "granted_at_ms": 1799999999000,
+          "holder": {
+            "agent_id": "agent_birch",
+            "kind": "agent",
+            "label": "Birch"
+          },
+          "id": "fleet-deny:00000000000000000000000000000004:4ed573f2aeba4e50",
+          "module": "plexus",
+          "scope": "action_rule",
+          "scope_label": "Birch may not use save_note with Mail",
+          "subject_label": "Mail: Use save_note"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "permissions.list",
+    "params": {}
+  }
+}

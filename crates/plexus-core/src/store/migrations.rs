@@ -2085,6 +2085,11 @@ ALTER TABLE plugin_grant_sources_next RENAME TO plugin_grant_sources;
     //
     // `fleet_deny_origins` holds which rules of this computer went into a shared one, because
     // they have to count again here when the group is gone.
+    //
+    // `fleet_allows` holds each "Always allow" that counts on several computers, worked out the
+    // same way. `account`, `resource_kind` and `resource_key` are set for email only.
+    // `definition_digest` names the tool as the person allowed it, and the check of a call
+    // compares it with the tool as it is then.
     Migration {
         version: 109,
         statements: "
@@ -2101,6 +2106,21 @@ CREATE TABLE fleet_deny_origins (
     owner TEXT NOT NULL,
     rule_id TEXT NOT NULL,
     PRIMARY KEY (deny_id, owner, rule_id)
+);
+CREATE TABLE fleet_allows (
+    package TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    account TEXT,
+    resource_kind TEXT,
+    resource_key TEXT,
+    definition_digest TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    record_digest TEXT NOT NULL,
+    row_key TEXT NOT NULL,
+    PRIMARY KEY (package, agent_id, action, grant_id, row_key),
+    CHECK((account IS NULL) = (resource_key IS NULL)
+        AND (resource_kind IS NULL) = (resource_key IS NULL))
 );
 ",
     },

@@ -1,5 +1,6 @@
 //! Account-bound standing email rules, separate from generic target rules.
 
+use super::fleet_allows::CallAllows;
 use super::fleet_denies::CallDenies;
 use super::fleet_guard::PlaceForDenies;
 use super::target_rules::{
@@ -384,7 +385,7 @@ pub(super) fn live_rules_on_conn(
 /// approves the request. The sign-ins are the current ones: a sender that
 /// changed since the card was filed refuses the answer.
 pub(super) fn save_offered_rule_on(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     (sender, offered, address): (&Account, &target_rules::OfferedRule, &str),
     sign_ins: &[SignIn],
 ) -> rusqlite::Result<Result<(), Denial>> {
@@ -431,9 +432,9 @@ pub(super) fn save_offered_rule_on(
     Ok(Ok(()))
 }
 
-/// A send can only be allowed by an account-bound rule. Denies can come from
-/// either rule set or from another computer, so compare them together for each
-/// recipient.
+/// A send can only be allowed by a permission that names the account it goes
+/// out from: an email rule, or a shared one. Denies can come from either rule
+/// set or from another computer, so compare them together for each recipient.
 pub(super) fn match_rules_and_denies_on<'a>(
     conn: &Connection,
     owner: &str,
@@ -452,6 +453,7 @@ pub(super) fn match_rules_and_denies_on<'a>(
         );
     }
     let shared = CallDenies::read_on_conn(conn, owner, connection, action, caller.fonso)?;
+    let allowed = CallAllows::of_email_on_conn(conn, owner, connection, action, holder, account)?;
     let denies = target_rules::live_target_denies_for_call_on(conn, owner, connection, action)?;
     // An allow covers only the mail actions that existed when the person saved
     // it. A block covers every mail action, also one that is enabled later.
@@ -503,6 +505,9 @@ pub(super) fn match_rules_and_denies_on<'a>(
                     rule_id: id.into(),
                     effect,
                 })
+                // Only where no rule of this computer says anything, so every "no" was asked
+                // before.
+                .or_else(|| allowed.for_recipient(recipient))
         })
         .collect();
     Ok(TargetRuleMatches::Targets(winners))

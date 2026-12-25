@@ -33,8 +33,8 @@ pub struct ConnectionsOverview {
     pub month_starts_again_ms: i64,
     #[serde(skip)]
     pub server_tools_fingerprint: Option<String>,
-    /// Which rules have no effect, and which "Don't allow" came from another computer. An app
-    /// reads a plugin's rules again when the digest moves.
+    /// Which rules have no effect, and which "Don't allow" and "Always allow" count on several
+    /// computers. An app reads a plugin's rules again when the digest moves.
     #[serde(skip)]
     pub stopped_rules_fingerprint: Option<String>,
     /// Which Fonsos have a plugin from a permission for several computers. The rows only count
@@ -331,9 +331,32 @@ fn added_local_servers(conn: &Connection) -> rusqlite::Result<std::collections::
 
 fn shared_access_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {
     let shared = super::catalog_plugins::shared_pairs_on_conn(conn)?;
-    (!shared.is_empty())
-        .then(|| super::jcs_sqlite_hash(&serde_json::json!(shared)))
-        .transpose()
+    let facts = match catching_up(conn)? {
+        Some(paused) => serde_json::json!({"shared": shared, "catching_up": paused}),
+        None if shared.is_empty() => return Ok(None),
+        None => serde_json::json!(shared),
+    };
+    super::jcs_sqlite_hash(&facts).map(Some)
+}
+
+/// The Permissions page also lists what counts again once this computer has caught up with the
+/// others.
+fn catching_up(conn: &Connection) -> rusqlite::Result<Option<serde_json::Value>> {
+    let paused = super::fleet_guard::catching_up::catching_up_on_conn(conn, super::now_ms())?;
+    if paused.access.is_empty() && paused.allows.is_empty() {
+        return Ok(None);
+    }
+    let access: Vec<_> = paused
+        .access
+        .iter()
+        .map(|access| (&access.agent_id, &access.package, &access.fleet))
+        .collect();
+    let allows = paused.allows.iter().map(|(allow, ..)| allow);
+    let ids: Vec<_> = allows.clone().map(|allow| allow.id()).collect();
+    let stopped = super::target_rules::stopped_while_paused_on_conn(conn, "direct", allows)?;
+    Ok(Some(
+        serde_json::json!({"access": access, "allows": ids, "stopped": stopped}),
+    ))
 }
 
 fn stopped_rules_fingerprint(conn: &Connection) -> rusqlite::Result<Option<String>> {
@@ -342,11 +365,18 @@ fn stopped_rules_fingerprint(conn: &Connection) -> rusqlite::Result<Option<Strin
         .into_iter()
         .map(|deny| deny.record_digest)
         .collect();
-    let facts = match (stopped.is_empty(), shared.is_empty()) {
-        (true, true) => return Ok(None),
-        (false, true) => serde_json::json!(stopped),
+    let allows: Vec<_> = super::fleet_allows::read_on_conn(conn)?
+        .iter()
+        .map(super::fleet_allows::SharedAllow::id)
+        .collect();
+    let mut facts = match (stopped.is_empty(), shared.is_empty()) {
+        (true, true) if allows.is_empty() => return Ok(None),
+        (_, true) => serde_json::json!(stopped),
         (_, false) => serde_json::json!({"stopped": stopped, "shared_denies": shared}),
     };
+    if !allows.is_empty() {
+        facts = serde_json::json!({"rules": facts, "shared_allows": allows});
+    }
     super::jcs_sqlite_hash(&facts).map(Some)
 }
 

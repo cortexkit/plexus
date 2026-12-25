@@ -342,3 +342,34 @@ fn a_long_question_is_cut_so_that_every_choice_fits() {
     assert!(offer(4).is_some());
     assert!(offer(5).is_none());
 }
+
+/// Signed permissions hold these two digests. If a form changes, every "Always allow" that was
+/// signed until then stops counting on every computer, so they're worked out by hand here.
+#[test]
+fn the_digests_of_a_tool_and_of_a_packages_email_tools_are_pinned() {
+    let manifest = manifest(json!([
+        {"name": "send", "risk": "write", "ask_first": true, "email_send": true,
+         "args_allowed": ["to", "body", "includeSignature"],
+         "args_fixed": {"includeSignature": false}},
+        {"name": "reply", "risk": "write", "ask_first": true, "email_send": true},
+        {"name": "search", "risk": "read"},
+    ]));
+    let marks = json!({"destructiveHint": false});
+    let hash = |value: &Value| crate::jcs::jcs_sha256(value).unwrap();
+    let tool = unasked::ListedTool::new(
+        &manifest,
+        "save_issue",
+        &hash(&json!({"type": "object"})),
+        &hash(&marks),
+        &marks,
+    )
+    .unwrap();
+    assert_eq!(
+        tool.digest(),
+        "21322b14523736b8b486cfd168904059f7d67fddb2ba75a286926afdf49e18d2"
+    );
+    assert_eq!(
+        unasked::email_digest(&manifest).as_deref(),
+        Some("0584f4da9689cae7ac95d6e589917a420617c5ee8d152fe494526ac706eb493b")
+    );
+}

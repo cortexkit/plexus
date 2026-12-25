@@ -610,3 +610,117 @@ mod shared_denies {
         f.engine.authorize(request(UPDATE)).unwrap();
     }
 }
+
+mod shared_allows {
+    use super::*;
+    use crate::storage::fleet_guard::samples::{
+        always_tool, removal, Book, GrantSpec, FLEET, HERE,
+    };
+    use crate::storage::fleet_guard::{CurrentFleet, FleetCall, FleetMoment};
+    use crate::storage::now_ms;
+
+    fn step(f: &Fixture, call: FleetCall<'_>) {
+        let book = Book::new();
+        let moment = FleetMoment {
+            keys: Some(&book),
+            now_ms: now_ms(),
+        };
+        f.store().fleet_step(call, moment).unwrap().unwrap();
+    }
+
+    /// A computer that has caught up, where `agent` may always use the tool that asks.
+    fn allowed(agent: &str) -> Fixture {
+        let f = Fixture::new();
+        let marks = json!({"destructiveHint": false});
+        let hash = jcs::jcs_sha256(&marks).unwrap();
+        f.store().sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE catalog_actions SET tool_annotations_json=?1, tool_annotations_hash=?2,
+                     tool_label='write' WHERE name=?3",
+                (marks.to_string(), &hash, UPDATE),
+            )
+        });
+        let action = f.store().catalog_action(OWNER, CONNECTION, UPDATE).unwrap();
+        let manifest = f.store().cached_manifest("ck__alpha").unwrap();
+        let tool = crate::fleet_guard::unasked::ListedTool::new(
+            &manifest,
+            UPDATE,
+            &action.unwrap().schema_hash,
+            &hash,
+            &marks,
+        )
+        .unwrap();
+        for call in [
+            FleetCall::KeyBook {
+                fleet: &CurrentFleet::Is(FLEET.into()),
+                machine_id: Some(HERE),
+            },
+            FleetCall::CaughtUp {
+                through: 1,
+                fleet_id: Some(FLEET),
+            },
+        ] {
+            step(&f, call);
+        }
+        let row = always_tool(agent, PACKAGE, UPDATE, tool.digest());
+        let container = GrantSpec::new(1, vec![row], now_ms() as u64 - 1_000).sign();
+        step(
+            &f,
+            FleetCall::Deliver {
+                container: &container,
+            },
+        );
+        f
+    }
+
+    fn not_sent(f: &Fixture, reservation: &Reservation) {
+        let outcome = f.engine.revalidate_and_dispatch(reservation);
+        assert!(
+            matches!(outcome.outcome, TransportOutcome::NotSent { .. }),
+            "{outcome:?}"
+        );
+        assert_eq!(f.sent(), 0);
+    }
+
+    #[test]
+    fn a_call_runs_without_a_card_and_without_the_plugin_it_is_refused() {
+        let f = allowed(AGENT);
+        let reservation = f.engine.authorize(request(UPDATE)).unwrap();
+        let outcome = f.engine.revalidate_and_dispatch(&reservation);
+        assert_eq!(outcome.transmission, TransmissionState::Sent, "{outcome:?}");
+
+        let f = allowed("ungranted");
+        assert_plugin_grant_absent(
+            f.engine
+                .authorize(request(UPDATE).with_scope(head("ungranted")))
+                .unwrap_err(),
+            "ungranted",
+            UPDATE,
+        );
+        assert_eq!(f.sent(), 0);
+    }
+
+    /// Catches a permission that is read only when the call is checked and not again when it's
+    /// claimed.
+    #[test]
+    fn a_removal_and_a_changed_tool_stop_a_call_that_was_checked_before() {
+        let f = allowed(AGENT);
+        let reservation = f.engine.authorize(request(UPDATE)).unwrap();
+        step(
+            &f,
+            FleetCall::Deliver {
+                container: &removal(2, &[1], now_ms() as u64),
+            },
+        );
+        not_sent(&f, &reservation);
+        f.park_write();
+
+        let f = allowed(AGENT);
+        let reservation = f.engine.authorize(request(UPDATE)).unwrap();
+        f.store().sql_for_test(|conn| {
+            conn.execute_batch("UPDATE catalog_actions SET tool_annotations_hash='sha256:other'")
+        });
+        not_sent(&f, &reservation);
+        f.park_write();
+    }
+}

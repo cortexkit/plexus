@@ -186,6 +186,11 @@ const TABLES: &[&str] = &[
 #[cfg(test)]
 pub(crate) const EXCLUDED_TABLES: &[(&str, &str)] = &[
     (
+        "fleet_allows",
+        "the first step of the guard works it out from fleet_guard, which pauses first; until \
+         then the Fonso asks",
+    ),
+    (
         "fleet_relay_legs",
         "a relay leg belongs to an open connection; the next hello opens a fresh leg",
     ),

@@ -2,12 +2,34 @@
 
 use super::dispatch::DecisionRuleAudit;
 use super::*;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
+
 use crate::consent_card::{
     preview, preview_digest_matches, withdrawn_for_lost_preview, CardPreview,
 };
+use crate::email::Account;
+use crate::manifest::TargetKind;
 use crate::storage::email_rules::ReviewedAccount;
-use crate::storage::target_rules::{LocalRuleHolder, TargetRuleMatches, ALWAYS_EXACT};
+use crate::storage::fleet_guard::{FleetMoment, SignedChoice};
+use crate::storage::target_rules::{LocalRuleHolder, OfferedRule, TargetRuleMatches, ALWAYS_EXACT};
 use crate::targets::Target;
+
+/// What the person signed with their answer. No entry means that they chose for this computer
+/// only. One that can't be decoded stays in as nothing that anybody offered.
+fn grant_containers(record: &Value) -> Vec<Vec<u8>> {
+    let containers = record["grant_containers"].as_array();
+    containers
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            entry["container_b64url"]
+                .as_str()
+                .and_then(|text| URL_SAFE_NO_PAD.decode(text).ok())
+                .unwrap_or_default()
+        })
+        .collect()
+}
 
 impl<C, T> GovernanceEngine<C, T>
 where
@@ -353,6 +375,15 @@ where
                 .narrow_rule_offer(&connection.principal, request_id, &offer)
                 .map_err(|_| Denial::StoreFailure)?;
         }
+        let signable = offer
+            .reach
+            .as_mut()
+            .and_then(|reach| reach.signed.take_if(|_| !cards.takes_grants()));
+        if signable.is_some() {
+            self.store
+                .narrow_rule_offer(&connection.principal, request_id, &offer)
+                .map_err(|_| Denial::StoreFailure)?;
+        }
         let parked = ParkedApproval {
             request_id,
             dedup_key: &request
@@ -418,7 +449,7 @@ where
             return None;
         }
         let address = crate::consent_card::email::sole_recipient(args)?;
-        crate::consent_card::email::always_option(&address)?;
+        crate::consent_card::email::always_option(&address, crate::consent_card::Place::Unsaid)?;
         if !cards.supports_option_presence() {
             return None;
         }
@@ -691,6 +722,25 @@ where
         )
     }
 
+    /// Whether an email from this sender to this address runs without a question now.
+    fn counts_for_email(&self, (sender, rule, address): &(&Account, &OfferedRule, &str)) -> bool {
+        let to = Target {
+            kind: TargetKind::Email,
+            value: (*address).to_owned(),
+        };
+        self.store
+            .match_email_rules(
+                &rule.owner,
+                &rule.connection,
+                &rule.action,
+                rule.holder.agent_id(),
+                sender,
+                &[to],
+                None,
+            )
+            .is_ok_and(|matches| matches.covers_call())
+    }
+
     fn settle_card(
         &self,
         request: ActionRequestRecord,
@@ -766,9 +816,26 @@ where
                 // Sign-ins that can't be read leave the sender unverified, which
                 // refuses the answer.
                 .then(|| self.credential_source.email_sign_ins().unwrap_or_default());
+                let containers = grant_containers(&record);
+                let computers = self.persons_computers.as_ref();
+                let keys = computers.and_then(|computers| computers.keys());
+                let signed = (!containers.is_empty()).then(|| SignedChoice {
+                    containers: &containers,
+                    moment: FleetMoment {
+                        keys: keys.as_deref().map(|keys| keys as &dyn KeyBook),
+                        now_ms: computers
+                            .map_or_else(|| self.now_ms(), |computers| computers.now_ms()),
+                    },
+                });
                 let refusal = self
                     .store
-                    .decide_local_card(&request, choice, &decider, email_rule_sign_ins.as_deref())
+                    .decide_local_card(
+                        &request,
+                        choice,
+                        &decider,
+                        email_rule_sign_ins.as_deref(),
+                        signed,
+                    )
                     .map_err(|_| Denial::StoreFailure)?;
                 let current = self
                     .store
@@ -809,6 +876,9 @@ where
                             .rule_offer
                             .as_ref()
                             .and_then(|offer| offer.email_rule())
+                            // A signed permission can still wait for its check, and the Fonso
+                            // must not hear that the next email needs no question then.
+                            .filter(|rule| containers.is_empty() || self.counts_for_email(rule))
                             .map(|(_, _, address)| address.to_owned());
                     }
                     self.dispatch_approved(current, &decider)
@@ -903,6 +973,7 @@ where
                             &request,
                             crate::consent_card::OPTION_DENY,
                             &format!("{CONSENT_CARD_DECIDER_PREFIX}{id}"),
+                            None,
                             None,
                         )
                         .map_err(|_| Denial::StoreFailure)?

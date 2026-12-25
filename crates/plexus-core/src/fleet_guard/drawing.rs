@@ -6,12 +6,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::cingulate_grant::{
     self, permission_lines, render, GrantPayload, Name, Names, PickedGrant,
 };
+use cortexkit_fleet_guard::{Draft, Env, Guard};
 use serde_json::{json, Value};
 
-use super::{plugin_actions, reach_digest, unasked_tools, InstalledPlugin, ISSUER};
+use super::{
+    plugin_actions, reach_digest, unasked_tools, AnyRow, InstalledPlugin, Unasked, ISSUER,
+};
 use crate::jcs::sha256_hex;
 use crate::manifest::AppManifest;
 
@@ -71,6 +75,10 @@ impl PluginDescription {
         InstalledPlugin {
             accepted: BTreeSet::from([self.digest.clone()]),
             unasked: self.unasked.clone(),
+            // Its tools aren't known before it's installed, so no "Always allow" counts yet.
+            tools: BTreeMap::new(),
+            never_unasked: BTreeSet::new(),
+            email: None,
         }
     }
 
@@ -234,4 +242,50 @@ pub fn prepare_switch(
         record: picked.record,
         payload: picked.payload,
     })
+}
+
+/// An "Always allow" that isn't signed yet, as a card carries it.
+pub(crate) struct DrawnAllow {
+    pub record_b64url: String,
+    pub payload_b64url: String,
+}
+
+/// Draw up an "Always allow" for all computers of `place`. `reads` says that the tool only reads.
+///
+/// `None` for what a record can't hold, such as an address that the library has no form for or a
+/// very long name. It then counts on this computer only.
+pub(crate) fn draw_always_allow(
+    place: &PlaceForRecords,
+    unasked: &Unasked,
+    reads: bool,
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<DrawnAllow> {
+    let env = Env::new(
+        Some(&place.fleet_id),
+        // Nothing is looked up in the records here, so it doesn't matter which computer this is.
+        "",
+        None,
+        u64::try_from(now_ms).ok()?,
+    );
+    let computers = place.computers.iter().cloned().collect();
+    let draft = Draft::new(vec![unasked.row(reads)?], computers, Vec::new());
+    let drawn = Guard::new(AnyRow).prepare(draft, &env, &mut |bytes| {
+        let id = hex::decode(new_id()).expect("an id is hexadecimal");
+        bytes.copy_from_slice(&id);
+    });
+    match drawn {
+        Ok(drawn) => Some(DrawnAllow {
+            record_b64url: URL_SAFE_NO_PAD.encode(drawn.record),
+            payload_b64url: URL_SAFE_NO_PAD.encode(drawn.payload),
+        }),
+        Err(refusal) => {
+            tracing::info!(
+                target: "governance",
+                refusal_code = refusal.code(),
+                "an \"Always allow\" for several computers can't be drawn up; it counts on this one only"
+            );
+            None
+        }
+    }
 }
