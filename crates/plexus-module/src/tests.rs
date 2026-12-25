@@ -2668,35 +2668,22 @@ fn review_thread_pr_number_query_changes_no_reviewed_schema_or_status() {
     std::eprintln!("{} GitHub actions: old/new boot ingest and REST refresh preserve every schema, hash and active status; only the thread query differs", refreshed.len());
 }
 
+/// A deployed catalog with new actions gives them to connections old and new, and
+/// leaves every other action of a connection as it was.
 #[test]
-fn merge_queue_catalog_additions_preserve_existing_hashes_and_statuses() {
-    github_catalog_additions_preserve_existing_hashes_and_statuses(&[
+fn github_catalog_additions_preserve_existing_hashes_and_statuses() {
+    let added = [
         "github.pull_request.queue_state.get",
         "enqueue_pull_request",
         "dequeue_pull_request",
-    ]);
-}
-
-#[test]
-fn workflow_run_catalog_additions_preserve_existing_hashes_and_statuses() {
-    github_catalog_additions_preserve_existing_hashes_and_statuses(&[
+        "github.actions.run.get",
         "cancel_workflow_run",
         "force_cancel_workflow_run",
         "rerun_workflow_run",
         "rerun_failed_workflow_jobs",
         "rerun_workflow_job",
         "dispatch_workflow",
-    ]);
-}
-
-#[test]
-fn workflow_run_read_addition_preserves_existing_hashes_and_statuses() {
-    github_catalog_additions_preserve_existing_hashes_and_statuses(&["github.actions.run.get"]);
-}
-
-/// Deploying a catalog with `added` leaves every other row of a connection as
-/// it was, and gives the new ones to connections old and new.
-fn github_catalog_additions_preserve_existing_hashes_and_statuses(added: &[&str]) {
+    ];
     let deployed_source = include_str!("../../../catalog/github_rest.jsonc");
     let mut earlier: Value =
         serde_json::from_str(&subc_jsonc::jsonc_to_json(deployed_source).unwrap()).unwrap();
@@ -2738,7 +2725,7 @@ fn github_catalog_additions_preserve_existing_hashes_and_statuses(added: &[&str]
     }
     for action in added {
         for rows in [&app.after_deploy, &app.seeded_after_deploy] {
-            let row = rows.iter().find(|row| row.name == *action).unwrap();
+            let row = rows.iter().find(|row| row.name == action).unwrap();
             assert_eq!(row.status, "active", "{action}");
             assert!(row.quarantine_reason.is_none(), "{action}");
         }

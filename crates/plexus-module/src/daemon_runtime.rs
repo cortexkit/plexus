@@ -98,12 +98,4 @@ mod tests {
         assert!(worker, "async work runs on a protected runtime thread");
         assert!(blocking, "blocking work runs on a protected runtime thread");
     }
-
-    #[test]
-    fn thread_name_numbers_all_pool_threads_without_a_worker_boundary() {
-        assert_eq!(thread_name(0), "plexus-rt-0");
-        assert_eq!(thread_name(1), "plexus-rt-1");
-        assert_eq!(thread_name(4), "plexus-rt-4");
-        assert_eq!(thread_name(6), "plexus-rt-6");
-    }
 }

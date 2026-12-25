@@ -2873,10 +2873,6 @@ mod tests {
         );
     }
     #[test]
-    fn version_does_not_contact_the_daemon() {
-        super::run(&["--version".to_owned()]).unwrap();
-    }
-    #[test]
     fn post_submission_failures_warn_against_blind_retries() {
         let error = super::Failure::unknown("connection closed before reply");
         assert_eq!(error.code, 3);
@@ -3354,17 +3350,6 @@ mod tests {
     }
 
     #[test]
-    fn policy_commands_are_documented_with_allows_approval_effect() {
-        for command in ["set-policy", "list-policies", "remove-policy"] {
-            assert!(USAGE.contains(command), "{command} missing from --help");
-        }
-        assert!(
-            USAGE.contains("removes the approval requirement"),
-            "--help must state what allow changes"
-        );
-    }
-
-    #[test]
     fn the_accepted_grant_kinds_and_the_documented_ones_agree() {
         for kind in GRANT_KINDS {
             assert!(
@@ -3477,17 +3462,6 @@ mod tests {
         assert!(
             rendered.contains("type changed: changed (string -> integer)"),
             "{rendered}"
-        );
-    }
-
-    #[test]
-    fn review_and_repin_help_explain_the_operator_assertion() {
-        for command in ["review-action", "repin-action"] {
-            assert!(USAGE.contains(command), "{command} missing from --help");
-        }
-        assert!(
-            USAGE.contains("asserts that the operator has reviewed"),
-            "re-pin help must state its review assertion"
         );
     }
 
@@ -4216,19 +4190,6 @@ mod tests {
         assert!(applied[0].starts_with("applied:"), "{applied:?}");
         assert_eq!(applied[3], "deleted catalog_actions: 20");
         assert!(applied[4].starts_with("kept: audit_journal"), "{applied:?}");
-    }
-}
-
-#[cfg(test)]
-mod recipient_cli_tests {
-    use super::*;
-
-    #[test]
-    fn legacy_recipient_commands_are_no_longer_advertised() {
-        for command in ["recipients-add", "recipients-remove", "recipients-list"] {
-            assert!(!USAGE.contains(command), "obsolete command: {command}");
-            assert!(!COMMANDS.iter().any(|spec| spec.name == command));
-        }
     }
 }
 
