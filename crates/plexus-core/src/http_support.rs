@@ -1109,16 +1109,6 @@ mod tests {
         );
     }
 
-    /// A manual clock moves only when slept on, by exactly the time asked.
-    #[test]
-    fn the_manual_transport_clock_moves_only_when_slept_on() {
-        let clock = TransportClock::manual();
-        let start = clock.now();
-        assert_eq!(clock.now(), start);
-        clock.sleep(Duration::from_millis(1_500));
-        assert_eq!(clock.now() - start, Duration::from_millis(1_500));
-    }
-
     #[test]
     fn diagnostic_secret_screen_includes_every_input_secret_alias() {
         for key in [

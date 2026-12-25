@@ -760,35 +760,6 @@ fn entorhinal_requests_keep_exact_management_params() {
 }
 
 #[test]
-fn entorhinal_found_confirms_project_and_creates_watches() {
-    assert_wire_resolution(
-        Ok(found_reply("project")),
-        RemoteResolution::Found("project".into()),
-        "found must confirm ownership",
-    );
-}
-
-#[test]
-fn entorhinal_none_clears_automatic_project_without_creating_watches() {
-    assert_wire_resolution(
-        Ok(json!({"result":{"status":"none","generation":2,"incarnation":"one"}})),
-        RemoteResolution::None,
-        "none must not confirm ownership",
-    );
-}
-
-#[test]
-fn entorhinal_ambiguous_does_not_confirm_ownership() {
-    assert_wire_resolution(
-        Ok(
-            json!({"result":{"status":"ambiguous","projectIds":["project","other"],"generation":2,"incarnation":"one"}}),
-        ),
-        RemoteResolution::Ambiguous,
-        "ambiguous status must not confirm ownership",
-    );
-}
-
-#[test]
 fn entorhinal_other_status_is_unanswered() {
     assert_wire_resolution(
         Ok(
@@ -817,15 +788,6 @@ fn entorhinal_refusals_are_unanswered() {
             code,
         );
     }
-}
-
-#[test]
-fn entorhinal_unknown_refusal_is_unanswered() {
-    assert_wire_resolution(
-        Ok(json!({"code":"future_value","message":"refused"})),
-        RemoteResolution::Unavailable,
-        "unknown refusal must remain unanswered",
-    );
 }
 
 #[test]

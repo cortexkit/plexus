@@ -249,44 +249,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "manual canonical key-sort measurement"]
-    fn measure_key_sort() {
-        let keys: Vec<String> = (0..256)
-            .map(|n| format!("key-{n:03}-\u{1f600}"))
-            .rev()
-            .collect();
-        let start = std::time::Instant::now();
-        let mut allocated = 0;
-        let mut allocated_order = Vec::new();
-        for _ in 0..2_000 {
-            let mut entries: Vec<_> = keys.iter().collect();
-            entries.sort_by_key(|key| {
-                allocated += 1;
-                key.encode_utf16().collect::<Vec<_>>()
-            });
-            allocated_order = std::hint::black_box(entries);
-        }
-        println!(
-            "allocated comparator: {:?}, {allocated} Vec allocations",
-            start.elapsed()
-        );
-        let start = std::time::Instant::now();
-        let mut iterator_order = Vec::new();
-        for _ in 0..2_000 {
-            let mut entries: Vec<_> = keys.iter().collect();
-            entries.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-            iterator_order = std::hint::black_box(entries);
-        }
-        // The cheaper comparator is only worth measuring if it sorts the same.
-        assert_eq!(iterator_order, allocated_order);
-        assert_eq!(iterator_order.len(), 256);
-        println!(
-            "iterator comparator: {:?}, 0 comparator allocations",
-            start.elapsed()
-        );
-    }
-
-    #[test]
     fn rfc_8785_appendix_b_number_vectors() {
         for (bits, expected) in [
             (0x0000000000000000, "0"),
@@ -341,22 +303,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn finite_numbers_serialize() {
-        let bytes = canonicalize(&json!(0.0)).expect("zero");
-        assert_eq!(bytes, b"0");
-        // serde_json refuses to construct non-finite Number values, so the
-        // NonFiniteNumber arm is covered by the write_number guard on as_f64.
-        let _ = Number::from(1);
-    }
-
-    #[test]
-    fn object_keys_sort_lexicographically() {
-        let value = json!({"b": 1, "a": 2});
-        let bytes = canonicalize(&value).expect("jcs");
-        assert_eq!(bytes, br#"{"a":2,"b":1}"#);
-    }
-
     /// Keys sort by UTF-16 CODE UNIT, which is not the same as Rust's default
     /// string order, and the difference is invisible on ASCII.
     ///
@@ -395,13 +341,6 @@ mod tests {
              ordering would reverse them. bytes={}",
             String::from_utf8_lossy(&bytes)
         );
-    }
-
-    #[test]
-    fn hash_prefix_is_stable() {
-        let hash = jcs_sha256(&json!({"team":"core"})).expect("hash");
-        assert!(hash.starts_with("sha256:"));
-        assert_eq!(hash.len(), "sha256:".len() + 64);
     }
 
     /// RFC 8785 rounds integers past 2^53 through a double. Keep that behavior

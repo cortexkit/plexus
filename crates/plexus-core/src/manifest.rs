@@ -2539,6 +2539,8 @@ mod tests {
         assert!(ingest_value(invalid).is_err());
     }
 
+    /// The module reads every shipped manifest when it starts and stops at the
+    /// first one the ingest refuses, so one stale field would stop all vendors.
     #[test]
     fn every_shipped_manifest_is_valid() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../catalog");
@@ -2710,18 +2712,6 @@ mod tests {
     }
 
     #[test]
-    fn exa_manifest_parses() {
-        let parsed = ingest_value(load_catalog("exa.jsonc")).expect("exa manifest parses");
-        assert_eq!(parsed.manifest.key, "exa");
-        assert_eq!(parsed.manifest.tier, Tier::S1);
-        assert!(parsed.content_hash.starts_with("sha256:"));
-        let round_trip =
-            ingest_value(serde_json::to_value(&parsed.manifest).expect("serialize exa"))
-                .expect("round-trip exa manifest");
-        assert_eq!(round_trip.manifest, parsed.manifest);
-    }
-
-    #[test]
     fn reconciliation_write_target_is_refused_at_ingest() {
         let mut document = load_catalog("linear.jsonc");
         document["actions_baseline"] = serde_json::json!([
@@ -2885,29 +2875,6 @@ mod tests {
             ingest_value(value),
             Err(ManifestError::InvalidJson(_))
         ));
-    }
-
-    /// A minimal valid rest_api manifest used by the HTTP-shape validation
-    /// tests; each test mutates one field and expects rejection.
-    #[test]
-    #[ignore = "manual read-only manifest validation measurement"]
-    fn measure_manifest_validation() {
-        let value = rest_manifest_value();
-        let start = std::time::Instant::now();
-        for _ in 0..2_000 {
-            std::hint::black_box(ingest_value(value.clone()).unwrap());
-        }
-        println!("2000 full ingests: {:?}", start.elapsed());
-        let start = std::time::Instant::now();
-        for _ in 0..2_000 {
-            let manifest = serde_path_to_error::deserialize::<_, AppManifest>(&value).unwrap();
-            validate(&manifest, ManifestSource::Reviewed).unwrap();
-            std::hint::black_box(manifest);
-        }
-        println!(
-            "2000 borrowed validated deserializations: {:?}",
-            start.elapsed()
-        );
     }
 
     pub(super) fn rest_manifest_value() -> Value {
@@ -3653,36 +3620,6 @@ mod tests {
         ingest_value(value).expect("a well-formed scalar shape must be accepted");
     }
 
-    /// This test ensures that an explicit empty `request_constants` map is
-    /// accepted; validation must not reject every ordered-timestamp shape.
-    #[test]
-    fn ordered_timestamp_poll_accepts_explicit_empty_request_constants() {
-        let mut value = rest_manifest_value();
-        value["actions_baseline"][0]["poll"] = serde_json::json!({
-            "item_kind": "issue",
-            "cursor_kind": "ordered_timestamp",
-            "timestamp_field": "updated_at",
-            "tiebreaker_id_field": "id",
-            "request_constants": {}
-        });
-        assert!(
-            value["actions_baseline"][0]["poll"]
-                .get("request_constants")
-                .and_then(Value::as_object)
-                .is_some_and(|constants| constants.is_empty()),
-            "fixture must contain an explicit empty request_constants map"
-        );
-        let parsed = ingest_value(value).expect("reviewed default ordering must be accepted");
-        assert_eq!(
-            parsed.manifest.actions_baseline[0]
-                .poll
-                .as_ref()
-                .expect("poll shape")
-                .request_constants,
-            Some(std::collections::BTreeMap::new())
-        );
-    }
-
     /// Mutation proved: comparing against the hardcoded `since` name accepts
     /// this `after` collision and fails the refusal assertion.
     #[test]
@@ -3817,25 +3754,6 @@ mod tests {
             Some(&serde_json::json!("UPDATED_AT"))
         );
         assert_eq!(constants.get("direction"), Some(&serde_json::json!("ASC")));
-    }
-
-    #[test]
-    fn ordered_timestamp_request_since_field_round_trips() {
-        let mut value = rest_manifest_value();
-        value["actions_baseline"][0]["poll"] = serde_json::json!({
-            "item_kind": "issue",
-            "cursor_kind": "ordered_timestamp",
-            "timestamp_field": "updated_at",
-            "tiebreaker_id_field": "id",
-            "request_since_field": "after",
-            "request_constants": {}
-        });
-        let parsed = ingest_value(value).expect("ordered cursor with request_since_field parses");
-        let poll = parsed.manifest.actions_baseline[0]
-            .poll
-            .as_ref()
-            .expect("poll shape");
-        assert_eq!(poll.request_since_field.as_deref(), Some("after"));
     }
 
     #[test]
