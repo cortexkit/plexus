@@ -474,6 +474,42 @@ mod tests {
     }
 
     #[test]
+    fn the_vaults_recorded_scope_reasons_are_read() {
+        let recorded: Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/vault-policy-token-scope-reason-v1/cases.json"
+        ))
+        .unwrap();
+        let cases = recorded["cases"].as_array().unwrap();
+        assert_eq!(cases.len(), 4);
+        let write = |name: &str| (name.to_owned(), "write".to_owned());
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let expected = match name {
+                "permission_not_granted_one_missing" => {
+                    Some(ScopeReason::MissingPermissions(vec![write("actions")]))
+                }
+                "permission_not_granted_two_missing_one_held_lower" => {
+                    Some(ScopeReason::MissingPermissions(vec![
+                        write("issues"),
+                        write("pull_requests"),
+                    ]))
+                }
+                "repository_not_accessible" => Some(ScopeReason::RepositoryNotAccessible),
+                "installation_permissions_unreadable" => None,
+                _ => panic!("unknown case {name}"),
+            };
+            let failure = decode(WipingValue(case["body"].clone())).unwrap_err();
+            assert_eq!(
+                failure.error,
+                PolicyTokenFailure::AppScopeUnavailable,
+                "{name}"
+            );
+            let refusal = failure.vault_refusal.expect("vault refusal fields");
+            assert_eq!(refusal.scope_reason, expected, "{name}");
+        }
+    }
+
+    #[test]
     fn scope_unavailable_reads_only_checked_reason_and_missing() {
         let decode_scope = |error: Value| {
             let failure = decode(WipingValue(json!({"result": {"error": {
