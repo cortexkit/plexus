@@ -141,11 +141,10 @@ class ReleaseWorkflowTests(unittest.TestCase):
         build = self.step("assemble", "assets.py assemble")
         self.assertEqual(build["if"], "needs.verify.outputs.packages == ''")
 
-    def test_only_a_tag_publishes_and_only_after_every_check(self):
+    def test_publishing_waits_for_every_check_of_tested_packages(self):
         publish = self.jobs["publish"]
         for condition in (
-            "github.event_name == 'push'",
-            "github.ref_type == 'tag'",
+            "needs.verify.outputs.packages != ''",
             "needs.assemble.result == 'success'",
             "needs.oldest-macos.result == 'success'",
         ):
@@ -154,3 +153,53 @@ class ReleaseWorkflowTests(unittest.TestCase):
         writers = [name for name, job in self.jobs.items()
                    if job.get("permissions", {}).get("contents") == "write"]
         self.assertEqual(writers, ["publish"])
+
+
+class PublishStepTests(Scratch):
+    """Runs the step's own script with a stand-in for gh."""
+
+    def publish(self, event, kind, name, stored="tried"):
+        step = [step for step in load_gates_module().parse_workflow(str(WORKFLOW))["jobs"]["publish"]["steps"]
+                if "gh release create" in step.get("run", "")]
+        self.assertEqual(len(step), 1)
+        folder = self.tmp / f"{event}-{stored}"
+        for path, content in {
+            "release-assets/program.zip": "tried",
+            "release-text/title.txt": "Service Connections (Plexus) 1.0.0",
+            "release-text/text.md": "Text",
+        }.items():
+            (folder / path).parent.mkdir(parents=True, exist_ok=True)
+            (folder / path).write_text(content)
+        (folder / "bin").mkdir()
+        stub = write_executable(folder / "bin" / "gh", """
+            #!/bin/bash
+            echo "$1 $2 $3" >> calls
+            case "$1 $2" in
+                "release download") mkdir draft-assets && printf %s "$STORED" > draft-assets/program.zip ;;
+                "api "*) echo "$RELEASE_REVISION" ;;
+            esac
+        """)
+        result = run(["bash", "-eo", "pipefail", "-c", step[0]["run"]], cwd=folder, env={
+            "PATH": f"{stub.parent}:{SYSTEM_PATH}", "STORED": stored, "RELEASE_REVISION": COMMIT,
+            "GITHUB_EVENT_NAME": event, "GITHUB_REF_TYPE": kind, "GITHUB_REF_NAME": name,
+            "GITHUB_RUN_ID": "7", "GITHUB_REPOSITORY": "example/plexus",
+        })
+        return result.returncode, (folder / "calls").read_text().splitlines()
+
+    def test_a_tag_publishes_what_github_stored(self):
+        code, calls = self.publish("push", "tag", "v1.0.0")
+        self.assertEqual(code, 0)
+        self.assertEqual(calls[-1], "release edit v1.0.0")
+        self.assertNotIn("release delete v1.0.0", calls)
+
+    def test_other_bytes_at_github_stay_a_draft(self):
+        code, calls = self.publish("push", "tag", "v1.0.0", stored="other")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(calls, ["release create v1.0.0", "release download v1.0.0"])
+
+    def test_a_rehearsal_deletes_its_draft_and_publishes_nothing(self):
+        for stored, expected in [("tried", 0), ("other", 1)]:
+            # Also when somebody starts it by hand on a tag.
+            code, calls = self.publish("workflow_dispatch", "tag", "v1.0.0", stored=stored)
+            self.assertEqual(code, expected)
+            self.assertEqual(calls, [f"release {step} rehearsal-7" for step in ("create", "download", "delete")])

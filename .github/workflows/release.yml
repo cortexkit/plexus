@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       packages:
-        description: Digest of packages that an earlier run on this commit built. Rehearses a tag, up to publishing.
+        description: Digest of packages that an earlier run on this commit built. Rehearses a tag without publishing.
         required: false
         default: ''
 
@@ -471,8 +471,9 @@ jobs:
 
   publish:
     name: Verify uploaded draft and publish release
+    # Without tested packages this run has just built them, and nobody has tried them yet.
     if: >-
-      !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
+      !cancelled() && needs.verify.outputs.packages != '' &&
       needs.assemble.result == 'success' && needs.oldest-macos.result == 'success'
     needs: [verify, assemble, oldest-macos]
     runs-on: ubuntu-latest
@@ -490,6 +491,7 @@ jobs:
           name: release-text
           path: release-text
 
+      # Only repository members can see a draft.
       - name: Upload to a draft, verify remote bytes, then publish
         shell: bash
         env:
@@ -497,10 +499,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag \
+          release="$GITHUB_REF_NAME"
+          options=(--verify-tag)
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF_TYPE" != tag ]]; then
+            release="rehearsal-$GITHUB_RUN_ID"
+            options=()
+            trap 'gh release delete "$release" --yes' EXIT
+          fi
+          gh release create "$release" release-assets/* --draft "${options[@]}" \
             --title "$(cat release-text/title.txt)" --notes-file release-text/text.md
-          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir draft-assets
+          gh release download "$release" --pattern '*' --dir draft-assets
           diff -r release-assets draft-assets
+          if [[ "$release" != "$GITHUB_REF_NAME" ]]; then
+            echo "The draft has the tested files. This was a rehearsal, so it is deleted."
+            exit 0
+          fi
           tag_revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
           if [[ "$tag_revision" != "$RELEASE_REVISION" ]]; then
             echo "::error::tag $GITHUB_REF_NAME no longer refers to $RELEASE_REVISION; leaving the release as a draft"

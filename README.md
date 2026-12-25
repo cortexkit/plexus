@@ -1,9 +1,8 @@
 # plexus
 
 > [!WARNING]
-> **Alpha.** plexus is in early development. Breaking changes will happen between
-> versions, including changes to its settings, stored data and interfaces. Pin an
-> exact version if you depend on it.
+> **Alpha.** Service Connections is part of the CortexKit alpha, which is open to
+> everybody. It works, but expect rough edges and changes between versions.
 
 plexus is the connectors plane for CortexKit. It gives Fonsos (the long-lived
 AI partners of the Alfonso app) structured, credentialed access to external
@@ -44,13 +43,19 @@ computer and browser plane, for services with no structured interface.
 
 ## Install
 
-With [CortexKit](https://cortexkit.io) installed:
+It comes with CortexKit. On macOS and Linux:
 
 ```sh
-ck setup plexus
+curl -fsSL https://cortexkit.io/install | bash
 ```
 
-This installs the module, the `ck-plexus-admin` operator client and the reviewed
+On Windows, in PowerShell:
+
+```powershell
+irm https://cortexkit.io/install/win | iex
+```
+
+Setup installs the module, the `ck-plexus-admin` operator client and the reviewed
 vendor manifests, which go into `catalog/` under the module's data directory.
 There are packages for macOS 15 or newer on Apple silicon, and for Linux and
 Windows on x64 and Arm.
@@ -130,7 +135,7 @@ A release publishes the very files that somebody installed and tried:
    takes exactly the tested packages and publishes them.
 
 To rehearse step 4, start the workflow by hand with the digest in `packages`. It
-does all that a tag does, except publishing. GitHub keeps the packages of a run
+does all that a tag does, but deletes the draft instead of publishing it. GitHub keeps the packages of a run
 for a limited time; after that, start again at step 2.
 
 Each target gets two program ZIPs carrying a generated `THIRD-PARTY-NOTICES.md`.
