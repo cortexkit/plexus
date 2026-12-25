@@ -210,6 +210,8 @@ pub struct GrantSpec {
     pub issued_at_ms: u64,
     pub replaces: Vec<String>,
     pub expires_at_ms: Option<i64>,
+    /// In the place of the number's id.
+    pub grant_id: Option<String>,
 }
 
 impl GrantSpec {
@@ -220,6 +222,7 @@ impl GrantSpec {
             issued_at_ms,
             replaces: Vec::new(),
             expires_at_ms: None,
+            grant_id: None,
         }
     }
 
@@ -228,11 +231,27 @@ impl GrantSpec {
         self
     }
 
+    pub fn id(&self) -> String {
+        self.grant_id.clone().unwrap_or_else(|| id(self.number))
+    }
+
+    /// What Approvals prepares when the person confirms this permission: the same rows in a new
+    /// record that takes its place.
+    pub fn confirmed(&self) -> Self {
+        let digest = fingerprint(format!("ck-confirm/v1:{}", self.digest()).as_bytes());
+        Self {
+            replaces: vec![self.id()],
+            issued_at_ms: self.issued_at_ms + 500,
+            grant_id: Some(digest[..32].to_owned()),
+            ..self.clone()
+        }
+    }
+
     fn parts(&self) -> (Record, Vec<u8>) {
         let computers = vec![HERE.to_owned(), ELSEWHERE.to_owned()];
         let payload = GrantPayload::encode(
             GrantInput {
-                grant_id: id(self.number),
+                grant_id: self.id(),
                 issuer: "plexus".into(),
                 decision: Decision::Use,
                 rows: self.rows.clone(),
@@ -244,7 +263,7 @@ impl GrantSpec {
         )
         .unwrap();
         let record = Record::Grant(GrantRecord {
-            id: id(self.number),
+            id: self.id(),
             fleet_id: FLEET.into(),
             issuer: "plexus".into(),
             computers: Computers::Listed(computers),

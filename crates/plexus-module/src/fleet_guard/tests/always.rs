@@ -69,9 +69,9 @@ pub(super) fn shared_rows(list: &Value) -> Vec<Value> {
 }
 
 /// The removal of a row on all computers, as Approvals sends it over the bus.
-async fn remove_everywhere(rig: &SharingRig, row: &Value) -> Value {
+pub(super) async fn remove_everywhere(rig: &SharingRig, revoke_id: &str, row: &Value) -> Value {
     let event = json!({
-        "revoke_id": "revoke-1", "module": "plexus", "grant_id": row["id"],
+        "revoke_id": revoke_id, "module": "plexus", "grant_id": row["id"],
         "requested_at_ms": NOW, "fleet": {"scope": "all_computers",
             "grant_id": row["fleet"]["grant_id"], "row_key": row["fleet"]["row_key"]},
     });
@@ -96,7 +96,7 @@ async fn the_permissions_page_removes_one_here_or_everywhere() {
     let again = ask(&rig.state, &approvals, request).await;
     assert_eq!(again["result"]["outcome"], "not_found");
 
-    let confirmation = remove_everywhere(&rig, &rows[1]).await;
+    let confirmation = remove_everywhere(&rig, "revoke-1", &rows[1]).await;
     assert_eq!(confirmation["outcome"], "revoked");
     assert!(confirmation["fleet_revoke"]["id"].is_string());
     assert!(rig.removals().contains(&json!("fleet")));
@@ -181,7 +181,7 @@ async fn the_permissions_page_removes_what_is_still_catching_up() {
         let record = ask(&rig.state, &approvals, of_row("permissions.record")).await;
         assert!(record["result"]["container_b64url"].is_string(), "{record}");
         if index == everywhere {
-            let confirmation = remove_everywhere(&rig, row).await;
+            let confirmation = remove_everywhere(&rig, "revoke-1", row).await;
             assert_eq!(confirmation["outcome"], "revoked");
             continue;
         }

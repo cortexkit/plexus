@@ -299,6 +299,25 @@ async fn an_unknown_signer_gives_a_fonso_nothing_until_the_key_is_there() {
     assert!(rig.is_shared(ADA, ALPHA));
 }
 
+/// Where the person's check is needed, a tapped permission isn't turned into one for this
+/// computer alone either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tap_on_an_install_card_counts_where_the_setting_takes_it() {
+    for (card_check, counts) in [("tap", true), ("tap_and_check", false)] {
+        let rig = rig("shared-tapped");
+        rig.know_second_key();
+        rig.approvals.now().card_check = Some(json!({"card_check": card_check}));
+        let alpha = plugin(ALPHA, "1.0.0");
+        let reply = check(&rig, &[&alpha]).await;
+        let containers = signed_with(grant_of(&reply), &[ADA], &phone_after_a_tap());
+        let status = status(&reply, &[ADA, GRACE], &containers);
+        activate(&rig, "one", &[&alpha], &status).await;
+        assert_eq!(rig.is_shared(ADA, ALPHA), counts, "{card_check}");
+        assert_eq!(rig.may_use(ADA, ALPHA), counts, "{card_check}");
+        assert!(rig.may_use(GRACE, ALPHA));
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_worthless_signature_neither_counts_nor_stops_the_installation() {
     let rig = rig("shared-worthless");

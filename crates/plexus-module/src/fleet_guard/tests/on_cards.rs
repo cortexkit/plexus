@@ -301,11 +301,15 @@ pub(super) fn option<'a>(card: &'a Value, id: &str) -> &'a Value {
 
 /// Sign the record behind this option, as the person's device does.
 pub(super) fn sign_option(card: &Value, id: &str) -> Vec<u8> {
+    sign_option_with(card, id, &phone())
+}
+
+fn sign_option_with(card: &Value, id: &str, key: &p256::ecdsa::SigningKey) -> Vec<u8> {
     let part = |name: &str| {
         let text = option(card, id)["grant"][name].as_str().unwrap();
         URL_SAFE_NO_PAD.decode(text).unwrap()
     };
-    sign_drawn(&part("record_b64url"), &part("payload_b64url"), &phone())
+    sign_drawn(&part("record_b64url"), &part("payload_b64url"), key)
 }
 
 /// What the app shows and the device signs.
@@ -726,6 +730,30 @@ async fn a_record_that_cant_be_checked_yet_waits_and_the_call_runs() {
     assert!(outcome
         .saved_email_rule_note()
         .is_some_and(|note| note.contains("ben@example.com")));
+}
+
+/// Catches a call that is refused because the setting became stricter while its card was open, and
+/// a permission that counts all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tap_on_a_card_counts_by_the_setting_of_that_moment() {
+    for stricter in [false, true] {
+        let rig = CardRig::new("card-tapped");
+        rig.rig.know_second_key();
+        rig.desk.checks_all.store(false, Ordering::Relaxed);
+        let desk = Arc::clone(&rig.desk);
+        rig.desk.answers(move |card| {
+            desk.checks_all.store(stricter, Ordering::Relaxed);
+            let signed = sign_option_with(card, ALWAYS_ACTION, &phone_after_a_tap());
+            Answer::Signed(ALWAYS_ACTION, vec![signed])
+        });
+        rig.save("Milk").unwrap();
+        assert_eq!(rig.sent(), 1);
+        assert_eq!(rig.runs(|| rig.save("Bread")), !stricter);
+        call_step(&rig.rig.state);
+        let rows = shared_rows(&listed(&rig.rig, None).await);
+        let row = rows.iter().find(|row| row["scope"] == "action_rule");
+        assert_eq!(row.unwrap().get("waiting").is_some(), stricter);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -50,8 +50,9 @@ Without a container the choice is a rule of this computer. One about anything el
 allows this one call and leaves nothing behind. One that can't be checked yet waits; the call runs
 all the same. A "Don't allow" that arrived meanwhile refuses the call.
 
-- **A tool** gets a record only while `consent.card_check` answers `tap_and_check`. An email address
-  always can, because its choice has `require_presence`.
+- **A tool** gets a record whatever `consent.card_check` answers. Approvals tells the app whether a
+  tap is enough to sign it. An email address always needs "Verify it's you", and its choice has
+  `require_presence`.
 - **No record** for a tool that the person calls destructive, for a server that they added, for a
   connection made by hand, and while this computer catches up with the others.
 - **Only this computer:** without a second one that is paired, the card says nothing about computers

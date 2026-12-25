@@ -1,0 +1,106 @@
+{
+  "reply": {
+    "result": {
+      "computers": {
+        "0000000000000000000000000000000a": {
+          "name": "Studio",
+          "name_source": "paired"
+        },
+        "0000000000000000000000000000000b": {
+          "name": "Laptop",
+          "name_source": "paired"
+        }
+      },
+      "names": {
+        "agent_cedar": "Cedar"
+      },
+      "publish_accepts": [
+        "subject_names"
+      ],
+      "records": [
+        {
+          "card": {
+            "computers": [
+              {
+                "clash": false,
+                "machine_id": "0000000000000000000000000000000a",
+                "name": "Studio",
+                "name_source": "paired",
+                "short_id": "0000000000000000000000000000000a"
+              },
+              {
+                "clash": false,
+                "machine_id": "0000000000000000000000000000000b",
+                "name": "Laptop",
+                "name_source": "paired",
+                "short_id": "0000000000000000000000000000000b"
+              }
+            ],
+            "decision": "use",
+            "expert": {
+              "grant_id": "00000000000000000000000000000002",
+              "issuer": "plexus",
+              "rows": [
+                {
+                  "actions": [
+                    {
+                      "definition_digest": "4b43fa7d0a091214299be0350f4d450b43856e77f5a02907f5ccf1e652334303",
+                      "id": "plugin.change"
+                    },
+                    {
+                      "definition_digest": "4b43fa7d0a091214299be0350f4d450b43856e77f5a02907f5ccf1e652334303",
+                      "id": "plugin.read"
+                    }
+                  ],
+                  "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
+                }
+              ]
+            },
+            "expires_at_ms": null,
+            "replaces": [],
+            "rows": [
+              {
+                "changes": [
+                  "Change things after asking you"
+                ],
+                "holder": {
+                  "id": "agent_cedar",
+                  "name": "Cedar",
+                  "name_source": "directory"
+                },
+                "reads": [
+                  "Read"
+                ],
+                "resource": null,
+                "row_key": "agent:agent_cedar|package:@example/plugin-mail|*",
+                "sends": [],
+                "subject": {
+                  "id": "@example/plugin-mail",
+                  "name": "Mail (@example)",
+                  "name_source": "guard"
+                }
+              }
+            ],
+            "title": "Allow this access?"
+          },
+          "lines": [
+            "Cedar may read, and change things after asking you, with Mail (@example)."
+          ],
+          "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6InVzZSIsImV4cGlyZXNfYXRfbXMiOm51bGwsImdyYW50X2lkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIiLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZ3JhbnQtcGF5bG9hZC92MSIsInJlcGxhY2VzIjpbXSwicm93cyI6W3siYWN0aW9ucyI6W3siZGVmaW5pdGlvbl9kaWdlc3QiOiI0YjQzZmE3ZDBhMDkxMjE0Mjk5YmUwMzUwZjRkNDUwYjQzODU2ZTc3ZjVhMDI5MDdmNWNjZjFlNjUyMzM0MzAzIiwiZWZmZWN0IjoiY2hhbmdlIiwiaWQiOiJwbHVnaW4uY2hhbmdlIiwibGFiZWwiOiJDaGFuZ2UgdGhpbmdzIGFmdGVyIGFza2luZyB5b3UifSx7ImRlZmluaXRpb25fZGlnZXN0IjoiNGI0M2ZhN2QwYTA5MTIxNDI5OWJlMDM1MGY0ZDQ1MGI0Mzg1NmU3N2Y1YTAyOTA3ZjVjY2YxZTY1MjMzNDMwMyIsImVmZmVjdCI6InJlYWQiLCJpZCI6InBsdWdpbi5yZWFkIiwibGFiZWwiOiJSZWFkIn1dLCJob2xkZXIiOnsiYWdlbnRfaWQiOiJhZ2VudF9jZWRhciIsImtpbmQiOiJhZ2VudCJ9LCJzdWJqZWN0Ijp7ImlkIjoiQGV4YW1wbGUvcGx1Z2luLW1haWwiLCJraW5kIjoicGFja2FnZSJ9fV19",
+          "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODAwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDAwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6IjAyYzRjMTFkODZmOTFhZjkyYWI3MTg1Njc1YjI3ZmZkNjI0YTAyZTkxMWUyNzk0ZGUyMzAyYmUzZDQ3NjI4ZjgifQ",
+          "signing": "check"
+        }
+      ],
+      "subject_names": {
+        "@example/plugin-mail": "Mail (@example)"
+      }
+    }
+  },
+  "request": {
+    "method": "plugin_access.prepare",
+    "params": {
+      "agent_id": "agent_cedar",
+      "package": "@example/plugin-mail"
+    }
+  }
+}

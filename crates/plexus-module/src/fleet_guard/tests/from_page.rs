@@ -755,6 +755,21 @@ async fn a_signature_that_doesnt_count_now_leaves_nothing() {
     assert_eq!(page.rig.records_held(), 1);
 }
 
+/// A permission to send email always needs the check, whatever the person's setting is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_email_permission_that_was_signed_after_a_tap_is_refused_and_not_kept() {
+    let page = Page::new("page-tapped-email").await;
+    page.rig.know_second_key();
+    page.rig.approvals.now().card_check = Some(json!({"card_check": "tap"}));
+    let prepared = page.prepare(&to_anna()).await;
+    assert_eq!(prepared["result"]["records"][0]["signing"], "check");
+    let refused = page
+        .add(&to_anna(), &sign(&prepared, &phone_after_a_tap()))
+        .await;
+    assert_eq!(code(&refused), "grant_changed");
+    assert_eq!((page.rig.records_held(), page.allows()), (0, (0, 0, 0)));
+}
+
 /// Catches a good signature that is stronger than a "no" from another computer, both before the
 /// call and between its first look and its write.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

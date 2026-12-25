@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 #[path = "../../../plexus-core/tests/support/fleet_records.rs"]
 pub(crate) mod samples;
 
+mod after_a_tap;
 mod always;
 mod denies;
 mod from_page;
@@ -178,6 +179,8 @@ pub(crate) struct Approvals {
     pub(crate) has_setting: bool,
     /// How often it was asked for that setting.
     pub(crate) asked: usize,
+    /// Runs whenever it's asked.
+    pub(crate) while_asked: Option<Box<dyn Fn() + Send>>,
     /// The same of Connected Devices, which the daemon lists beside them.
     pub(crate) signs_denies: bool,
     /// `None` when it doesn't answer.
@@ -214,6 +217,9 @@ impl ElicitationRoute for ToApprovals {
         assert_eq!((operation, params), ("consent.card_check", json!({})));
         let mut now = self.now();
         now.asked += 1;
+        if let Some(run) = &now.while_asked {
+            run();
+        }
         now.card_check
             .clone()
             .ok_or(ElicitationCallError::OutcomeUnknown)
@@ -247,6 +253,7 @@ impl SharingRig {
             lifts_denies: true,
             has_setting: true,
             asked: 0,
+            while_asked: None,
             signs_denies: true,
             card_check: Some(json!({"card_check": "tap_and_check"})),
         })));
@@ -312,6 +319,15 @@ impl SharingRig {
         self.key_book(|book| {
             let mut known = Book(book.take());
             known.register(&stranger());
+            *book = known.0;
+        });
+    }
+
+    /// The key book once it also has the second key of the person's phone.
+    pub(crate) fn know_second_key(&self) {
+        self.key_book(|book| {
+            let mut known = Book(book.take());
+            known.register_for_taps(&phone_after_a_tap());
             *book = known.0;
         });
     }
