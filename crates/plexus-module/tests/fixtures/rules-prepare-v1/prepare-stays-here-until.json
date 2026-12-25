@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "result": {
+      "from_ms": 1800000060001,
+      "reason": "stays_here",
+      "records": []
+    }
+  },
+  "request": {
+    "method": "rules.prepare",
+    "params": {
+      "action": "save_note",
+      "connection_id": "plugin-example__mail",
+      "effect": "allow",
+      "holder": {
+        "agent_id": "agent_cedar",
+        "kind": "agent"
+      }
+    }
+  }
+}

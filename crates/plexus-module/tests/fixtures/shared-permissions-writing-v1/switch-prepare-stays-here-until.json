@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "result": {
+      "from_ms": 1800000060001,
+      "reason": "stays_here",
+      "records": []
+    }
+  },
+  "request": {
+    "method": "plugin_access.prepare",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "package": "@example/plugin-notes"
+    }
+  }
+}

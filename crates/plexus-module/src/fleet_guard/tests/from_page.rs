@@ -839,6 +839,52 @@ async fn a_write_that_fails_anywhere_leaves_everything_as_it_was() {
     }
 }
 
+fn remove_notes_ahead(rig: &SharingRig) {
+    let cancel = cancel_row(
+        &format!("package:{MAIL}"),
+        row_key(CEDAR, MAIL),
+        Some("tool.unasked:save_note"),
+    );
+    rig.deliver(&removal_with(90, vec![cancel], REMOVED_AT));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removal_dated_ahead_keeps_a_rule_here_until_its_time() {
+    let page = Page::new("page-removal-ahead").await;
+    let note = saving(fonso(CEDAR));
+    remove_notes_ahead(&page.rig);
+    assert_eq!(
+        page.prepare(&note).await,
+        json!({"result": {
+            "records": [], "reason": "stays_here", "from_ms": REMOVED_AT
+        }})
+    );
+    assert!(page.prepare(&saving(fonso(BIRCH))).await["result"]["records"][0].is_object());
+    set_time(&page.rig.state, REMOVED_AT);
+    assert!(page.prepare(&note).await["result"]["records"][0].is_object());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_for_two_accounts_waits_for_the_later_removal() {
+    let page = Page::new("page-two-removals-ahead").await;
+    for (number, package, account, time) in
+        [(90, MAIL, ME, REMOVED_AT + 1), (91, POST, WORK, REMOVED_AT)]
+    {
+        let subject = format!("connection:{package}:{account}");
+        let key = format!("agent:{CEDAR}|{subject}|email:domain:example.org");
+        let cancel = cancel_row(&subject, key, Some("email.send_unasked"));
+        page.rig.deliver(&removal_with(number, vec![cancel], time));
+    }
+    assert_eq!(
+        page.prepare(&from_both()).await,
+        json!({"result": {
+            "records": [], "reason": "stays_here", "from_ms": REMOVED_AT + 1
+        }})
+    );
+    set_time(&page.rig.state, REMOVED_AT + 1);
+    assert!(page.prepare(&from_both()).await["result"]["records"][0].is_object());
+}
+
 /// The calls and replies for the apps. See the README beside them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rules_prepare_samples_are_recorded() {
@@ -921,6 +967,15 @@ async fn rules_prepare_samples_are_recorded() {
     let reply = page.prepare(&note).await;
     let name = "prepare-only-this-computer.json";
     record(name, "rules.prepare", &note, &reply);
+
+    let page = Page::new("page-samples-removal").await;
+    remove_notes_ahead(&page.rig);
+    record(
+        "prepare-stays-here-until.json",
+        "rules.prepare",
+        &note,
+        &page.prepare(&note).await,
+    );
     crate::test_fixtures::check_captured_samples(
         "rules-prepare-v1",
         "PLEXUS_REGENERATE_RULES_PREPARE",

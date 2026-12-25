@@ -18,6 +18,7 @@ Each file holds `{request, reply}`.
 | `prepare-email.json` | Cedar may send email from one account to one address |
 | `prepare-email-two-accounts.json` | The same from two accounts to a domain: two rows and two `lines` in one record, so one signature |
 | `prepare-stays-here.json` | The person has other computers, but this kind of rule counts on one only |
+| `prepare-stays-here-until.json` | A removal keeps this rule on one computer until `from_ms` |
 | `prepare-only-this-computer.json` | No other computer is known, so nothing has to be said about computers |
 | `add-tool.json` | The signed permission for the tool counts at once |
 | `add-tool-again.json` | The same container once more, because the first answer got lost |
@@ -41,6 +42,7 @@ Each file holds `{request, reply}`.
 5. **Without a record,** call `rules.add` as before, without a container. Service Connections then
    asks for "Verify it's you", and the rule counts on this computer. With `reason: "stays_here"`, say
    beside the button that it counts on this computer only. With `this_computer_only`, say nothing.
+   If `from_ms` is present, say “Counts on this computer only. On all your computers from <time>.” Format the Unix milliseconds in the reader's time zone, rounding up to the next full minute and including the day when it isn't today.
 
 **The reply of `rules.add`** has the form that it always had. For a tool it's `outcome`, `rule_id` and
 `shared: true`. The outcome is `added`, or `unchanged` if this permission already counted. For email

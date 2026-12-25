@@ -257,12 +257,14 @@ fn answers(rules: PluginRules, records: &[(Vec<u8>, Vec<u8>)]) -> Vec<String> {
 /// every plugin, also for one with tools that act without asking.
 #[test]
 fn a_permission_that_plexus_draws_up_counts_by_its_own_rules() {
+    let store = drawing_store();
     for tools in [json!([]), unasked_tools()] {
         let manifest = manifest(tools);
         let plugin =
             PluginDescription::new(PACKAGE, "Notes", &manifest, None, &BTreeSet::new()).unwrap();
         let computers = BTreeMap::from([(HERE.to_owned(), "Studio".to_owned())]);
-        let prepared = prepare_switch(
+        let Preparation::Ready(prepared) = prepare_switch(
+            &store,
             &place(),
             &plugin,
             &PageNames {
@@ -273,7 +275,9 @@ fn a_permission_that_plexus_draws_up_counts_by_its_own_rules() {
             NOW as i64,
             &mut new_record_id,
         )
-        .unwrap();
+        .unwrap() else {
+            panic!("the permission can be drawn up");
+        };
         assert_eq!(prepared.lines.len(), 1);
         let line = &prepared.lines[0];
         assert!(line.starts_with("Ada may "), "{line}");
@@ -290,6 +294,11 @@ fn a_permission_that_plexus_draws_up_counts_by_its_own_rules() {
         let records = [(prepared.record, prepared.payload)];
         assert_eq!(answers(installed(&manifest), &records), ["Applied -"]);
     }
+}
+
+fn drawing_store() -> crate::PlexusStore {
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
+    crate::test_scratch::open_store(&descriptor).unwrap()
 }
 
 #[test]
@@ -314,14 +323,17 @@ fn a_long_question_is_cut_so_that_every_choice_fits() {
         .collect();
     let agents: Vec<_> = (0..45).map(|n| format!("agent_{n:02}")).collect();
     let agents: Vec<_> = agents.iter().map(String::as_str).collect();
+    let store = drawing_store();
     let offer = |sections: usize| {
         let question = (plugins.iter().collect(), agents.clone());
         offer_sections(
+            &store,
             &place(),
             &vec![question; sections],
             NOW as i64,
             &mut new_record_id,
         )
+        .unwrap()
     };
     let grant = offer(1).unwrap().remove(0);
     let records = cingulate_grant::picked(&grant, &agents).unwrap();

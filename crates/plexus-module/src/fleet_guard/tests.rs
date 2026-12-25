@@ -31,6 +31,19 @@ mod said_here;
 pub(crate) const PACKAGE: &str = "@example/plugin-notes";
 const A: &str = "agent_example";
 pub(crate) const NOW: u64 = 1_800_000_000_000;
+pub(crate) const REMOVED_AT: u64 = NOW + 60_001;
+
+pub(crate) fn cancel_row(
+    subject: &str,
+    row_key: String,
+    action_id: Option<&str>,
+) -> cortexkit_fleet_guard::Cancel {
+    cortexkit_fleet_guard::Cancel::Subject {
+        subject: subject.into(),
+        row_key: Some(row_key),
+        action_id: action_id.map(str::to_owned),
+    }
+}
 
 /// The plugin at a version of its own, for a server at another address.
 pub(crate) fn plugin_at(version: &str, url: &str) -> ReviewedPlugin {

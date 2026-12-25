@@ -8,9 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::cingulate_grant::{
-    self, permission_lines, render, GrantPayload, Name, Names, PickedGrant, RowInput,
+    self, permission_lines, render, Action, GrantPayload, Holder, Name, Names, PickedGrant,
+    RowInput, Subject, SubjectKind,
 };
 use cortexkit_fleet_guard::{Draft, Env, Guard, Prepared};
+use cortexkit_store::StoreError;
 use serde_json::{json, Value};
 
 use super::{
@@ -18,6 +20,7 @@ use super::{
 };
 use crate::jcs::sha256_hex;
 use crate::manifest::AppManifest;
+use crate::PlexusStore;
 
 /// What one record can hold: rows, so Fonsos times plugins.
 const MAX_ROWS: usize = 64;
@@ -83,15 +86,50 @@ impl PluginDescription {
         }
     }
 
-    fn access(&self) -> Value {
-        let actions: Vec<_> = plugin_actions(&self.unasked)
+    fn subject(&self) -> Subject {
+        Subject {
+            kind: SubjectKind::Package,
+            id: self.package.clone(),
+            destination: None,
+        }
+    }
+
+    fn actions(&self) -> Vec<Action> {
+        plugin_actions(&self.unasked)
             .into_iter()
-            .map(|action| {
-                json!({"id": action.id, "label": action.words,
-                       "effect": action.effect.as_str(), "definition_digest": self.digest})
+            .map(|action| Action {
+                id: action.id.into(),
+                label: action.words,
+                effect: action.effect,
+                definition_digest: self.digest.clone(),
             })
-            .collect();
-        json!({"subject": {"kind": "package", "id": self.package}, "actions": actions})
+            .collect()
+    }
+
+    fn access(&self) -> Value {
+        json!({"subject": self.subject(), "actions": self.actions()})
+    }
+}
+
+/// A picked grant uses each ticked holder with every entry in `access`.
+fn picked_draft(place: &PlaceForRecords, plugins: &[&PluginDescription], agents: &[&str]) -> Draft {
+    let rows = agents.iter().flat_map(|agent| {
+        plugins.iter().map(|plugin| RowInput {
+            holder: agent_holder(agent),
+            subject: plugin.subject(),
+            actions: plugin.actions(),
+            resource: None,
+            groups: Vec::new(),
+            methods: None,
+        })
+    });
+    draft(place, rows.collect())
+}
+
+fn agent_holder(agent_id: &str) -> Holder {
+    Holder::Agent {
+        agent_id: agent_id.into(),
+        workers: None,
     }
 }
 
@@ -114,7 +152,7 @@ fn offer(
             let holders: serde_json::Map<_, _> = agents
                 .iter()
                 .map(|agent| {
-                    let holder = json!({"holder": {"kind": "agent", "agent_id": agent}});
+                    let holder = json!({"holder": agent_holder(agent)});
                     ((*agent).to_owned(), holder)
                 })
                 .collect();
@@ -157,20 +195,40 @@ fn offer(
 ///
 /// `None` when one of them can't be signed: a card either counts everywhere or only here.
 pub fn offer_sections(
+    store: &PlexusStore,
     place: &PlaceForRecords,
     questions: &[(Vec<&PluginDescription>, Vec<&str>)],
     now_ms: i64,
     new_id: &mut dyn FnMut() -> String,
-) -> Option<Vec<Value>> {
+) -> Result<Option<Vec<Value>>, StoreError> {
     let mut records = 0;
-    questions
-        .iter()
-        .map(|(plugins, agents)| {
-            let (grant, checked) = offer(place, plugins, agents, now_ms, new_id)?;
-            records += checked.options().count();
-            (records <= MAX_CARD_RECORDS).then_some(grant)
-        })
-        .collect()
+    let mut grants = Vec::new();
+    for (plugins, agents) in questions {
+        if plugins.is_empty() || plugins.len() > MAX_ROWS {
+            return Ok(None);
+        }
+        let draft = picked_draft(place, plugins, agents);
+        let counts_from = store.fleet_counts_from(&draft, now_ms)?;
+        // The Fonso can still be ticked, but the pick signs nothing if even one plugin must wait.
+        let signable: Vec<_> = agents
+            .iter()
+            .copied()
+            .zip(counts_from.chunks(plugins.len()))
+            .filter_map(|(agent, rows)| rows.iter().all(Option::is_none).then_some(agent))
+            .collect();
+        if signable.is_empty() {
+            return Ok(None);
+        }
+        let Some((grant, checked)) = offer(place, plugins, &signable, now_ms, new_id) else {
+            return Ok(None);
+        };
+        records += checked.options().count();
+        if records > MAX_CARD_RECORDS {
+            return Ok(None);
+        }
+        grants.push(grant);
+    }
+    Ok(Some(grants))
 }
 
 /// One permission for a page of an app, not signed yet.
@@ -184,6 +242,12 @@ pub struct PreparedRecord {
     /// `{machine id: {name?, name_source}}` for every computer that the permission names. One
     /// without a known name has none here, and the app says "another computer".
     pub computers: Value,
+}
+
+pub enum Preparation {
+    Ready(PreparedRecord),
+    StaysHere(u64),
+    Unavailable,
 }
 
 /// The names that a person reads on a page beside a permission.
@@ -262,17 +326,30 @@ fn in_words(
 
 /// Draw up "‹agent› may use ‹plugin›" for all computers of `place`.
 pub fn prepare_switch(
+    store: &PlexusStore,
     place: &PlaceForRecords,
     plugin: &PluginDescription,
     names: &PageNames<'_>,
     now_ms: i64,
     new_id: &mut dyn FnMut() -> String,
-) -> Option<PreparedRecord> {
+) -> Result<Preparation, StoreError> {
     let agent = [names.agent_id];
-    let (_, checked) = offer(place, &[plugin], &agent, now_ms, new_id)?;
-    let picked = checked.records(&agent).ok()?.pop()?;
+    let draft = picked_draft(place, &[plugin], &agent);
+    if let Some(from_ms) = counts_from(store, &draft, now_ms)? {
+        return Ok(Preparation::StaysHere(from_ms));
+    }
+    let Some((_, checked)) = offer(place, &[plugin], &agent, now_ms, new_id) else {
+        return Ok(Preparation::Unavailable);
+    };
+    let Some(picked) = checked
+        .records(&agent)
+        .ok()
+        .and_then(|mut records| records.pop())
+    else {
+        return Ok(Preparation::Unavailable);
+    };
     let subjects = BTreeMap::from([(plugin.package.clone(), plugin.title.clone())]);
-    in_words(
+    Ok(in_words(
         &picked.grant_id,
         picked.record,
         picked.payload,
@@ -281,6 +358,7 @@ pub fn prepare_switch(
         names,
         &subjects,
     )
+    .map_or(Preparation::Unavailable, Preparation::Ready))
 }
 
 /// An "Always allow" from a page that a person can sign, as things are on this computer now.
@@ -291,20 +369,30 @@ pub struct AllowToSign {
     pub subject_names: BTreeMap<String, String>,
 }
 
-/// Draw it up as one record for all computers of `place`. `None` for what a record can't hold.
+/// Draw it up as one record for all computers of `place`, if it can count now.
 pub fn prepare_always_allow(
+    store: &PlexusStore,
     place: &PlaceForRecords,
     allow: &AllowToSign,
     names: &PageNames<'_>,
     now_ms: i64,
     new_id: &mut dyn FnMut() -> String,
-) -> Option<PreparedRecord> {
+) -> Result<Preparation, StoreError> {
     let rows = allow
         .rows
         .iter()
         .map(|(unasked, reads)| unasked.row(*reads));
-    let drawn = draw(place, rows.collect::<Option<_>>()?, now_ms, new_id)?;
-    in_words(
+    let Some(rows) = rows.collect::<Option<_>>() else {
+        return Ok(Preparation::Unavailable);
+    };
+    let draft = draft(place, rows);
+    if let Some(from_ms) = counts_from(store, &draft, now_ms)? {
+        return Ok(Preparation::StaysHere(from_ms));
+    }
+    let Some(drawn) = draw(place, draft, now_ms, new_id) else {
+        return Ok(Preparation::Unavailable);
+    };
+    Ok(in_words(
         &drawn.id,
         drawn.record,
         drawn.payload,
@@ -313,6 +401,7 @@ pub fn prepare_always_allow(
         names,
         &allow.subject_names,
     )
+    .map_or(Preparation::Unavailable, Preparation::Ready))
 }
 
 /// An "Always allow" that isn't signed yet, as a card carries it.
@@ -323,25 +412,42 @@ pub(crate) struct DrawnAllow {
 
 /// Draw up an "Always allow" for all computers of `place`. `reads` says that the tool only reads.
 ///
-/// `None` for what a record can't hold, such as an address that the library has no form for or a
-/// very long name. It then counts on this computer only.
+/// `None` when it can only count on this computer, either because the record can't hold it or a
+/// removal still takes it away.
 pub(crate) fn draw_always_allow(
+    store: &PlexusStore,
     place: &PlaceForRecords,
     unasked: &Unasked,
     reads: bool,
     now_ms: i64,
     new_id: &mut dyn FnMut() -> String,
 ) -> Option<DrawnAllow> {
-    let drawn = draw(place, vec![unasked.row(reads)?], now_ms, new_id)?;
+    let draft = draft(place, vec![unasked.row(reads)?]);
+    if counts_from(store, &draft, now_ms).ok()?.is_some() {
+        return None;
+    }
+    let drawn = draw(place, draft, now_ms, new_id)?;
     Some(DrawnAllow {
         record_b64url: URL_SAFE_NO_PAD.encode(drawn.record),
         payload_b64url: URL_SAFE_NO_PAD.encode(drawn.payload),
     })
 }
 
+fn draft(place: &PlaceForRecords, rows: Vec<RowInput>) -> Draft {
+    Draft::new(rows, place.computers.iter().cloned().collect(), Vec::new())
+}
+
+fn counts_from(store: &PlexusStore, draft: &Draft, now_ms: i64) -> Result<Option<u64>, StoreError> {
+    Ok(store
+        .fleet_counts_from(draft, now_ms)?
+        .into_iter()
+        .flatten()
+        .max())
+}
+
 fn draw(
     place: &PlaceForRecords,
-    rows: Vec<RowInput>,
+    draft: Draft,
     now_ms: i64,
     new_id: &mut dyn FnMut() -> String,
 ) -> Option<Prepared> {
@@ -352,8 +458,6 @@ fn draw(
         None,
         u64::try_from(now_ms).ok()?,
     );
-    let computers = place.computers.iter().cloned().collect();
-    let draft = Draft::new(rows, computers, Vec::new());
     Guard::new(AnyRow)
         .prepare(draft, &env, &mut |bytes| {
             let id = hex::decode(new_id()).expect("an id is hexadecimal");
