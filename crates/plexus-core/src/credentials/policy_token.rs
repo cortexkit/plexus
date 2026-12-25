@@ -40,6 +40,8 @@ pub enum PolicyTokenFailure {
     /// The vault decided in another way than by its bot grants.
     NotInGrantsMode,
     NotFound,
+    /// The person hasn't given the bot this permission, or took it back.
+    NotGiven,
     ApprovalRequired,
     ScopeUnavailable,
     ActionDigestUnsupported,
@@ -110,7 +112,7 @@ pub(super) fn decode(
                 (Some("needs_reauth"), Some("auth_required")) => AuthRequired,
                 (Some("not_installed"), Some("permanent")) => NotInstalled,
                 (Some("grant_not_in_effect"), Some("permanent")) if mode == Mode::Grants => {
-                    NotFound
+                    NotGiven
                 }
                 (Some("grant_paused"), Some("transient")) if mode == Mode::Grants => Unavailable,
                 (Some(ACTION_REQUIRED), Some("permanent")) if mode == Mode::Grants => {
@@ -401,7 +403,7 @@ mod tests {
                     continue;
                 }
                 "policy_without_version" | "policy_needs_reauth" => NotInGrantsMode,
-                "grants_not_in_effect" => NotFound,
+                "grants_not_in_effect" => NotGiven,
                 "grants_paused" => Unavailable,
                 "grants_action_required" | "grants_scope_unavailable" => ScopeUnavailable,
                 "grants_once_approval_unavailable" => ApprovalRequired,

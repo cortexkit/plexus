@@ -623,6 +623,28 @@ where
         )
     }
 
+    /// Refuse a call on a bot's connection because there is no key for it.
+    /// `action` and `repository` tell the Fonso which permission is missing.
+    pub(super) fn deny_without_bot_key(
+        &self,
+        reservation: &Reservation,
+        denial: BotCredentialDenial,
+        action: &str,
+        repository: &str,
+    ) -> DispatchOutcome {
+        let outcome = if matches!(denial, BotCredentialDenial::NotGiven) {
+            self.deny_before_transmit_with_message(
+                reservation,
+                denial.code().into(),
+                &crate::github::credential::permission_not_given(action, repository),
+                None,
+            )
+        } else {
+            self.deny_before_transmit(reservation, denial.code().into())
+        };
+        outcome.with_read_retryable(denial.read_retryable())
+    }
+
     pub(super) fn maybe_report_decision_outcome(
         &self,
         reservation: &Reservation,
@@ -823,6 +845,33 @@ where
         })
     }
 
+    /// The vocabulary's action for a read on a bot's connection, and the
+    /// repository on the authorized wire request.
+    pub(super) fn handle_read_target(
+        reservation: &Reservation,
+    ) -> Result<(&str, String), BotCredentialDenial> {
+        use BotCredentialDenial::KindNotServed;
+        if reservation.action != "github.issue.search" {
+            let owner = reservation.args["owner"].as_str().ok_or(KindNotServed)?;
+            let repo = reservation.args["repo"].as_str().ok_or(KindNotServed)?;
+            let repository = crate::github::canonical_repository(&format!("{owner}/{repo}"));
+            return Ok((&reservation.action, repository));
+        }
+        // Only a single repository can be narrowed here. The bot search
+        // path splits multi-repository searches into explicit bot legs.
+        let repositories = reservation.args["repositories"]
+            .as_array()
+            .ok_or(KindNotServed)?;
+        let [repository] = repositories.as_slice() else {
+            return Err(KindNotServed);
+        };
+        let repository = repository.as_str().ok_or(KindNotServed)?;
+        Ok((
+            crate::github::reads::ISSUE_SEARCH_KIND,
+            crate::github::canonical_repository(repository),
+        ))
+    }
+
     pub(super) fn prepare_non_bot_handle_read(
         &self,
         reservation: &Reservation,
@@ -836,21 +885,7 @@ where
         // Use the repository on the authorized wire request, not the caller's
         // principal or an installation-wide binding. Poll grants do not run
         // the invoke resolver, so check the repository's handle here too.
-        let repository = if reservation.action == "github.issue.search" {
-            // Only a single repository can be narrowed here. The bot search
-            // path splits multi-repository searches into explicit bot legs.
-            let repositories = reservation.args["repositories"]
-                .as_array()
-                .ok_or(KindNotServed)?;
-            let [repository] = repositories.as_slice() else {
-                return Err(KindNotServed.into());
-            };
-            crate::github::canonical_repository(repository.as_str().ok_or(KindNotServed)?)
-        } else {
-            let owner = reservation.args["owner"].as_str().ok_or(KindNotServed)?;
-            let repo = reservation.args["repo"].as_str().ok_or(KindNotServed)?;
-            crate::github::canonical_repository(&format!("{owner}/{repo}"))
-        };
+        let (kind, repository) = Self::handle_read_target(reservation)?;
         crate::github::resolver::split_repository(&repository).map_err(|_| KindNotServed)?;
         let bound = self
             .store
@@ -865,11 +900,6 @@ where
         if identity != crate::github::credential::app_reference(&handle.app_handle_id) {
             return Err(Permanent.into());
         }
-        let kind = if reservation.action == "github.issue.search" {
-            crate::github::reads::ISSUE_SEARCH_KIND
-        } else {
-            &reservation.action
-        };
         let tokens = self.github_policy_tokens.as_ref().ok_or(Transient)?;
         let token = tokens.prepare_handle_read(
             &handle.agent_id,

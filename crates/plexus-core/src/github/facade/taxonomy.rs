@@ -1,6 +1,6 @@
 //! Stable facade refusals from governed authorization and transport outcomes.
 use crate::governance::{self, Denial, TransportOutcome};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 #[derive(Debug)]
 pub(super) struct Failure {
@@ -95,6 +95,11 @@ pub(super) fn dispatch(outcome: TransportOutcome) -> Result<Value, String> {
             if code.starts_with("handle_credential_unresolvable{") =>
         {
             Err(code)
+        }
+        TransportOutcome::NotSent { code, message }
+            if code == crate::github::credential::PERMISSION_NOT_GIVEN =>
+        {
+            Err(json!({"code":code, "detail":{"message":message}}).to_string())
         }
         TransportOutcome::NotSent { code, .. } => Err(match code.as_str() {
             "aborted_stale_authorization" => {

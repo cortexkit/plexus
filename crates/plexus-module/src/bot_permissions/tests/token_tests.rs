@@ -8,6 +8,8 @@ use plexus_core::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod not_given;
+
 const REPO: &str = "org/repo";
 /// The id a handle import gives the connection of the bot `app-fixture`. A bot
 /// serves its Fonso only on a connection named this way.
@@ -57,6 +59,7 @@ struct TokenVault {
     bots: Vault,
     reply: Mutex<Result<Value, CkcredRouteError>>,
     repo_replies: Mutex<BTreeMap<String, Value>>,
+    kind_replies: Mutex<BTreeMap<String, Value>>,
     calls: Mutex<Vec<(String, Value)>>,
     action_capability: AtomicBool,
 }
@@ -64,6 +67,10 @@ struct TokenVault {
 impl TokenVault {
     fn set_token_reply(&self, reply: Value) {
         *self.reply.lock().unwrap() = Ok(reply);
+    }
+
+    fn refuse_kind(&self, kind: &str, reply: Value) {
+        self.kind_replies.lock().unwrap().insert(kind.into(), reply);
     }
 
     fn calls(&self) -> Vec<(String, Value)> {
@@ -78,10 +85,14 @@ impl CkcredRoutePeer for TokenVault {
 
     fn call(&self, op: &str, args: Value) -> Result<Value, CkcredRouteError> {
         let resource = args["resource"].as_str().unwrap_or("").to_owned();
+        let kind = args["kind"].as_str().unwrap_or("").to_owned();
         self.calls.lock().unwrap().push((op.into(), args));
         match op {
             "credential.policy_token" => {
                 if let Some(reply) = self.repo_replies.lock().unwrap().get(&resource) {
+                    return Ok(reply.clone());
+                }
+                if let Some(reply) = self.kind_replies.lock().unwrap().get(&kind) {
                     return Ok(reply.clone());
                 }
                 self.reply.lock().unwrap().clone()
@@ -136,6 +147,7 @@ impl Fixture {
             bots: Vault::new(view),
             reply: Mutex::new(Ok(granted("issue_none_kind"))),
             repo_replies: Mutex::default(),
+            kind_replies: Mutex::default(),
             calls: Mutex::default(),
             action_capability: AtomicBool::new(false),
         });

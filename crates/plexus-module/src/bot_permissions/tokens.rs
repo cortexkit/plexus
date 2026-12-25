@@ -159,6 +159,7 @@ impl Tokens {
                     }
                     Unavailable => BotCredentialDenial::Transient,
                     AuthRequired => BotCredentialDenial::AuthRequired,
+                    NotGiven => BotCredentialDenial::NotGiven,
                     ActionDigestUnsupported if binding.is_some() => {
                         BotCredentialDenial::ActionDigestUnsupported
                     }

@@ -2743,9 +2743,13 @@ where
                     Ok(token) => token,
                     Err(failure) => {
                         self.abandon_marked_transmit(reservation);
-                        return self
-                            .deny_before_transmit(reservation, failure.error.code().into())
-                            .with_read_retryable(failure.error.read_retryable());
+                        return self.deny_without_bot_key(
+                            reservation,
+                            failure.error,
+                            leg.binding
+                                .map_or(reservation.action.as_str(), |binding| binding.action()),
+                            leg.repository,
+                        );
                     }
                 }
             }
@@ -2760,9 +2764,9 @@ where
                             failure,
                         );
                         self.abandon_marked_transmit(reservation);
-                        return self
-                            .deny_before_transmit(reservation, denial.code().into())
-                            .with_read_retryable(denial.read_retryable());
+                        let (action, repository) = Self::handle_read_target(reservation)
+                            .unwrap_or((&reservation.action, String::new()));
+                        return self.deny_without_bot_key(reservation, denial, action, &repository);
                     }
                 }
             }

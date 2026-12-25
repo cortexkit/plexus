@@ -26,6 +26,20 @@ const EXPIRY_MARGIN_MS: i64 = 60_000;
 pub const UNRESOLVABLE_TRANSIENT: &str = "handle_credential_unresolvable{class: transient}";
 pub const UNRESOLVABLE_AUTH_REQUIRED: &str = "handle_credential_unresolvable{class: auth_required}";
 pub const UNRESOLVABLE_PERMANENT: &str = "handle_credential_unresolvable{class: permanent}";
+/// The bot lacks the person's permission for this request. No operator can
+/// repair that and no retry helps by itself, so it has a code of its own. The
+/// `gh` shim reads it.
+pub const PERMISSION_NOT_GIVEN: &str = "bot_permission_not_given";
+
+/// What the Fonso reads with [`PERMISSION_NOT_GIVEN`]. Both names come from
+/// Plexus: the vocabulary's action for the request, and the bound repository.
+pub(crate) fn permission_not_given(action: &str, repository: &str) -> String {
+    format!(
+        "Your GitHub bot doesn't have the permission for this yet ({action} on {repository}). \
+         The person gives it on an approval card."
+    )
+}
+
 pub type BotCredentialFailure = CredentialFailure<BotCredentialDenial>;
 
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +47,7 @@ pub enum BotCredentialDenial {
     Transient,
     AuthRequired,
     Permanent,
+    NotGiven,
     KindNotServed,
     ActionDigestUnsupported,
 }
@@ -45,6 +60,7 @@ impl BotCredentialDenial {
             Self::Transient | Self::KindNotServed => UNRESOLVABLE_TRANSIENT,
             Self::AuthRequired => UNRESOLVABLE_AUTH_REQUIRED,
             Self::Permanent => UNRESOLVABLE_PERMANENT,
+            Self::NotGiven => PERMISSION_NOT_GIVEN,
             Self::ActionDigestUnsupported => super::vocabulary::UNSUPPORTED,
         }
     }

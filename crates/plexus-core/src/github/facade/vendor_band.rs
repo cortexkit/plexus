@@ -863,6 +863,12 @@ fn pr_state_response(
     Ok(pr.clone())
 }
 
+fn nothing_sent(row: &Receipt) -> bool {
+    row.effects
+        .iter()
+        .all(|effect| effect.dispatch_attempted_at.is_none() && effect.outcome.is_none())
+}
+
 /// Persist only definitive refusals. Temporary failures release the claim while
 /// retaining durable progress, so retries cannot repeat successful write legs.
 #[allow(clippy::too_many_arguments)]
@@ -918,6 +924,16 @@ fn refuse(
         value["transmission"] = json!("not_sent");
         value["retryable"] = json!(false);
     }
+    // The person can still give the permission. So the receipt keeps the writes
+    // already done, but not this refusal, and the same nonce may try again.
+    let not_given = code == crate::github::credential::PERMISSION_NOT_GIVEN;
+    if not_given {
+        value["retryable"] = json!(false);
+        if nothing_sent(&durable) {
+            value["transmission"] = json!("not_sent");
+        }
+    }
+    let release = failure.retryable || not_given;
     if code == STALE_RESIDENCE {
         value["code"] = json!("stale_authority");
         value["dimension"] = json!("residence");
@@ -930,12 +946,12 @@ fn refuse(
     // names: released claims (including the wait-and-retry `nonce_in_flight`)
     // stay safe to retry with the same nonce, while finished refusals replay
     // that refusal and need a new nonce for a new attempt.
-    let retry_same_nonce = code == "nonce_in_flight" || failure.retryable;
+    let retry_same_nonce = code == "nonce_in_flight" || release;
     value["retry_same_nonce"] = json!(retry_same_nonce);
     if code == "nonce_in_flight" {
         // Another worker may still complete the write for this nonce.
         // Keep the receipt pending for a later owner to resume unfinished effects.
-    } else if failure.retryable {
+    } else if release {
         // These refusals happen before a write is sent or after its
         // outcome is recorded, so no write is in doubt and the claim is
         // released for a same-nonce retry. Writes an earlier leg already
@@ -1046,10 +1062,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         // confirm the bot still owns the issue, comment or pull request. That
         // failed read sent no new write, though earlier writes in this request
         // may already have landed.
-        let not_sent = row
-            .effects
-            .iter()
-            .all(|effect| effect.dispatch_attempted_at.is_none() && effect.outcome.is_none());
+        let not_sent = nothing_sent(&row);
         if failure.code == "outcome_unknown" {
             failure.code = "pre_dispatch_read_incomplete{reason: transport_unknown}".into();
             failure.retryable = true;
