@@ -2081,8 +2081,8 @@ pub(crate) mod tests {
         assert_eq!(
             granted,
             json!({"result":{"plugins":[
-                {"package":PACKAGE_TWO,"state":"none","tag":"plugin:drive/v1"},
-                {"package":PACKAGE,"state":"granted","tag":"plugin:notion/v1","permission_id":permissions[0]["id"]},
+                {"package":PACKAGE_TWO,"state":"none","tag":"plugin:drive/v1","title":TITLE_TWO},
+                {"package":PACKAGE,"state":"granted","tag":"plugin:notion/v1","title":TITLE,"permission_id":permissions[0]["id"]},
             ]}})
         );
         for agent in [A, B, "not-in-fleet"] {
@@ -2128,8 +2128,8 @@ pub(crate) mod tests {
         assert_eq!(
             list(&state, &service, A).await,
             json!({"result":{"plugins":[
-                {"package":PACKAGE_TWO,"state":"none","tag":"plugin:drive/v1"},
-                {"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"},
+                {"package":PACKAGE_TWO,"state":"none","tag":"plugin:drive/v1","title":TITLE_TWO},
+                {"package":PACKAGE,"state":"none","tag":"plugin:notion/v1","title":TITLE},
             ]}})
         );
         let refusal = Call::start(
@@ -2213,7 +2213,7 @@ pub(crate) mod tests {
         let list_after = list(&state, &service, A).await;
         assert_eq!(
             list_after,
-            json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"}]}})
+            json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1","title":TITLE}]}})
         );
         let permissions_after = plugin_permission_rows(&state, &cingulate, A).await;
         assert!(permissions_after.is_empty());
@@ -2264,7 +2264,7 @@ pub(crate) mod tests {
         assert_eq!(
             listed,
             json!({"result":{"plugins":[{
-                "package":PACKAGE,"state":"none","tag":"plugin:notion/v1","permission_id":permissions[0]["id"]
+                "package":PACKAGE,"state":"none","tag":"plugin:notion/v1","title":TITLE,"permission_id":permissions[0]["id"]
             }]}})
         );
         assert_eq!(
@@ -2286,7 +2286,7 @@ pub(crate) mod tests {
         let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
         assert_eq!(
             list(&state, &service, A).await,
-            json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"}]}})
+            json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1","title":TITLE}]}})
         );
     }
 
@@ -2341,7 +2341,7 @@ pub(crate) mod tests {
                 );
             }
         }
-        // A legacy install without stored capability metadata omits the tag.
+        // A legacy install without stored capability metadata omits the tag and the title.
         let legacy = Arc::new(test_support::open_memory_store("plugin-list-legacy-tag"));
         install_one(
             &legacy,
@@ -2366,6 +2366,7 @@ pub(crate) mod tests {
         let legacy_plugins = legacy_listed["result"]["plugins"].as_array().unwrap();
         assert_eq!(legacy_plugins.len(), 1);
         assert!(legacy_plugins[0].get("tag").is_none());
+        assert!(legacy_plugins[0].get("title").is_none());
     }
 
     #[tokio::test]

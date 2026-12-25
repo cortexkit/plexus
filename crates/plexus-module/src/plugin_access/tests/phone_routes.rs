@@ -71,7 +71,7 @@ async fn sampled_phone_routes_keep_the_plugin_switch_limits() {
             assert_eq!(discovery, refused);
             assert_eq!(
                 listed,
-                json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"}]}})
+                json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1","title":TITLE}]}})
             );
             assert_eq!(
                 Call::on_wire(&state, &routes, request(GET, A))
@@ -155,7 +155,7 @@ async fn paired_app_can_list_grant_and_revoke() {
     let listed = call(list_request.clone()).reply().await;
     assert_eq!(
         listed,
-        json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1"}]}})
+        json!({"result":{"plugins":[{"package":PACKAGE,"state":"none","tag":"plugin:notion/v1","title":TITLE}]}})
     );
     for request in [app["call"].clone(), request(GET, A)] {
         assert_eq!(call(request).reply().await, federated::caller_not_allowed());

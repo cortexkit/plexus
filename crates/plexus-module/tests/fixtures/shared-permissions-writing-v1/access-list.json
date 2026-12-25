@@ -7,7 +7,8 @@
           "permission_id": "plx_13b3dc60d49db635439ed49a",
           "shared": true,
           "state": "granted",
-          "tag": "plugin:example.notes/v1"
+          "tag": "plugin:example.notes/v1",
+          "title": "Notes"
         }
       ]
     }

@@ -5,7 +5,8 @@
         "package": "@cortexkit/plugin-notion",
         "permission_id": "plx_387a6c0d4f98124cfd13d66e",
         "state": "none",
-        "tag": "plugin:notion/v1"
+        "tag": "plugin:notion/v1",
+        "title": "Notion workspace"
       }
     ]
   }

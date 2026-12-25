@@ -20,6 +20,8 @@ refusals.
 
 `list.json` pins the list replies: no installs, two installs with one granted,
 a Direct revoke of that grant, and the refusal for a list that names a package.
+Each row has the plugin's `title`, the name for people from its package. An
+install from before packages had one leaves `title` and `tag` out.
 `list-two-grants.json` pins two grants for one Fonso and plugin collapsing to
 one `permission_id` that `permissions.revoke` uses to remove both grants. The
 plugin stays listed with `state: "none"` and no `permission_id` after the revoke.
