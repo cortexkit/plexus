@@ -8,7 +8,13 @@ use std::process::Command;
 
 use cortexkit_test_support::ckdev_binary;
 
+/// It only reads the source, which is the same on every system, and takes about ten seconds of
+/// a hosted runner.
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "reads only source files; the Linux run checks them"
+)]
 fn test_binary_spawns_use_ckdev_names() {
     let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates");
     cortexkit_test_support::assert_test_binary_spawns(&[crates]);

@@ -1278,7 +1278,9 @@ async fn rest_leg_times_out_when_vendor_replies_after_lease_deadline() {
     let mut rig = Rig::new(100_000).await;
     rig.notice(body(&samples("holding")[0], 0)).await;
     rig.decision(true).await;
-    rig.now.store(119_000, Ordering::SeqCst);
+    // The lease ends at 145 seconds. 5.5 seconds of it are left, just more than a request needs
+    // to be sent at all.
+    rig.now.store(139_500, Ordering::SeqCst);
 
     let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rest = rest_reader(
@@ -1290,8 +1292,8 @@ async fn rest_leg_times_out_when_vendor_replies_after_lease_deadline() {
         let (mut socket, request) = vendor_request(&vendor).await;
         assert!(request.starts_with(b"GET /read "));
         seen.send(()).unwrap();
-        // The reply fits within the configured 30 seconds, but not the lease's 26.
-        tokio::time::sleep(Duration::from_secs(27)).await;
+        // The reply fits within the configured 30 seconds, but not what is left of the lease.
+        tokio::time::sleep(Duration::from_millis(6_500)).await;
         let _ = socket.write_all(VENDOR_OK).await;
     });
     let reply = blocking_section(|| dispatch_watch_read(&rest));
@@ -1314,7 +1316,12 @@ async fn an_ordinary_github_leg_needs_no_lease_and_keeps_its_own_timeout() {
     rig.store
         .create_connection("direct", "fixture", "github")
         .unwrap();
-    for (now, held) in [(140_000, true), (146_000, false)] {
+    // The first reply takes longer than the five seconds left on the held lease. A lapsed one
+    // has nothing left that could shorten the request.
+    for (now, held, reply_after) in [
+        (140_000, true, Duration::from_secs(6)),
+        (146_000, false, Duration::ZERO),
+    ] {
         rig.now.store(now, Ordering::SeqCst);
         assert_eq!(rig.role.held(), held);
         let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1325,8 +1332,7 @@ async fn an_ordinary_github_leg_needs_no_lease_and_keeps_its_own_timeout() {
         let endpoint_task = tokio::spawn(async move {
             let (mut socket, request) = vendor_request(&vendor).await;
             assert!(request.starts_with(b"GET /read "));
-            // Longer than the five seconds left on the held lease.
-            tokio::time::sleep(Duration::from_secs(6)).await;
+            tokio::time::sleep(reply_after).await;
             let _ = socket.write_all(VENDOR_OK).await;
         });
         let reply = blocking_section(|| dispatch_read(&rest));

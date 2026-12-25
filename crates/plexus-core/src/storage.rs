@@ -511,6 +511,10 @@ impl PlexusStore {
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
         let store = open_sqlite(descriptor)?;
+        #[cfg(any(test, feature = "test-support"))]
+        if crate::test_scratch::opening_test_store() {
+            store.never_wait_for_the_disk()?;
+        }
         if let Some(path) = &grant_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }

@@ -293,6 +293,12 @@ fn what_the_person_restricted_stays_restricted_and_allows_are_not_carried() {
                 )
             });
             assert!(store.revoke_grant("direct", &grant).unwrap());
+            // Permissions that end in the same millisecond count as a removed bot's, not as
+            // some that the person took back one by one.
+            let revoked = now_ms();
+            while now_ms() == revoked {
+                std::thread::yield_now();
+            }
         }
 
         let check = |store: &PlexusStore, connection: &str| {

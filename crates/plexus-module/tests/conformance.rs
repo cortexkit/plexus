@@ -2021,6 +2021,9 @@ async fn start_live_daemon_with_fixtures(
         config["modules"][id] = json!({
             "program":launcher,
             "args":["nonce", directory.join(format!("{id}.nonce"))],
+            // Nothing on Windows asks this sleeping process to end, so removing it from the
+            // config waits out this limit. The daemon's own limit is 30 seconds.
+            "drain_timeout_ms":1000,
             "reserved":true
         });
     }

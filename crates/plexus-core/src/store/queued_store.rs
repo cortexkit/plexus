@@ -45,6 +45,13 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
 }
 
 impl SqliteStore {
+    /// For the stores of [`crate::test_scratch::open_store`] only.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn never_wait_for_the_disk(&self) -> Result<(), StoreError> {
+        self.sqlite
+            .with_conn(|conn| conn.pragma_update(None, "synchronous", "OFF"))
+    }
+
     pub(super) fn with_read<T>(
         &self,
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,

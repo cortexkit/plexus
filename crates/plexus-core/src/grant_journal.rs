@@ -135,7 +135,12 @@ pub(crate) fn ensure(path: &Path) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    options.open(path)?.sync_all()?;
+    let file = options.open(path)?;
+    #[cfg(any(test, feature = "test-support"))]
+    if crate::test_scratch::opening_test_store() {
+        return Ok(());
+    }
+    file.sync_all()?;
     // Persist the directory entry as well as the empty file before advertising it.
     let parent = path
         .parent()
