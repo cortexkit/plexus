@@ -639,6 +639,19 @@ pub(super) fn add_target_rule_on_conn_as(
     now: i64,
     actor: AuditActor<'_>,
 ) -> rusqlite::Result<AddRuleOutcome> {
+    add_target_rule_because(tx, owner, connection, rule, now, actor, "applied")
+}
+
+/// `applied_reason` is what the audit says about a rule that wasn't there before.
+pub(super) fn add_target_rule_because(
+    tx: &Connection,
+    owner: &str,
+    connection: &str,
+    rule: &NewTargetRule,
+    now: i64,
+    actor: AuditActor<'_>,
+    applied_reason: &'static str,
+) -> rusqlite::Result<AddRuleOutcome> {
     let (holder_kind, holder_id) = rule.holder.storage_key();
     let made_by = match &rule.made_by {
         RuleOrigin::App => "app".into(),
@@ -730,7 +743,7 @@ pub(super) fn add_target_rule_on_conn_as(
             rule_id: &id,
             operation: "rule_add",
             applied,
-            applied_reason: "applied",
+            applied_reason,
             now,
         },
     )?;
@@ -915,8 +928,8 @@ pub(super) enum RevokeReason {
 /// The audit reason for permissions withdrawn because a tool changed.
 pub(super) const TOOL_CHANGED_REASON: &str = "plugin_tool_changed";
 
-/// The audit reason for a "Don't allow" that counts on this computer again,
-/// because the group in which it was shared is gone.
+/// The audit reason for a rule that counts on this computer again, because the
+/// group in which it was shared is gone.
 pub(super) const GROUP_LEFT_REASON: &str = "group_left";
 
 /// Plexus itself, for a change that nobody asked for by itself.

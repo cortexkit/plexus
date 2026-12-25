@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::cingulate_grant::{
-    self, permission_lines, render, GrantPayload, Name, Names, PickedGrant, RowInput,
+    self, permission_lines, render, Decision, GrantPayload, Name, Names, PickedGrant, RowInput,
 };
-use cortexkit_fleet_guard::{Draft, Env, Guard, Prepared};
+use cortexkit_fleet_guard::{Draft, Env, Guard, Prepared, Refusal};
 use serde_json::{json, Value};
 
 use super::{
@@ -25,9 +25,9 @@ const MAX_ROWS: usize = 64;
 /// 64 (`cortexkit_fleet_records::MAX_DIGESTS`), but an app that can only sign 32 would show such a
 /// card as unreadable, and Approvals wouldn't hold the card back. So this limit may rise only once
 /// the desktop app and both phone apps that people run can sign 64.
-const MAX_CARD_RECORDS: usize = 32;
+pub(crate) const MAX_CARD_RECORDS: usize = 32;
 /// How long a signed permission may take to reach the computers that it names.
-const DELIVER_WITHIN_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+pub(crate) const DELIVER_WITHIN_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 
 /// The group that a new permission belongs to, and the computers on which it counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +75,7 @@ impl PluginDescription {
     pub(crate) fn as_installed(&self) -> InstalledPlugin {
         InstalledPlugin {
             accepted: BTreeSet::from([self.digest.clone()]),
+            own: Some(self.digest.clone()),
             unasked: self.unasked.clone(),
             // Its tools aren't known before it's installed, so no "Always allow" counts yet.
             tools: BTreeMap::new(),
@@ -339,26 +340,31 @@ pub(crate) fn draw_always_allow(
     })
 }
 
+/// Draw up one permission of this computer so that the person can keep it on all computers of
+/// `place`. `replaces` names what they signed for the same permission before. `None` for what a
+/// record can't hold.
+pub(crate) fn draw_to_keep(
+    place: &PlaceForRecords,
+    row: RowInput,
+    replaces: Vec<String>,
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<Prepared> {
+    let computers = place.computers.iter().cloned().collect();
+    let mut draft = Draft::new(vec![row], computers, replaces);
+    draft.decision = Decision::KeepExisting;
+    prepare(place, draft, now_ms, new_id)?.ok()
+}
+
 fn draw(
     place: &PlaceForRecords,
     rows: Vec<RowInput>,
     now_ms: i64,
     new_id: &mut dyn FnMut() -> String,
 ) -> Option<Prepared> {
-    let env = Env::new(
-        Some(&place.fleet_id),
-        // Nothing is looked up in the records here, so it doesn't matter which computer this is.
-        "",
-        None,
-        u64::try_from(now_ms).ok()?,
-    );
     let computers = place.computers.iter().cloned().collect();
     let draft = Draft::new(rows, computers, Vec::new());
-    Guard::new(AnyRow)
-        .prepare(draft, &env, &mut |bytes| {
-            let id = hex::decode(new_id()).expect("an id is hexadecimal");
-            bytes.copy_from_slice(&id);
-        })
+    prepare(place, draft, now_ms, new_id)?
         .inspect_err(|refusal| {
             tracing::info!(
                 target: "governance",
@@ -367,4 +373,23 @@ fn draw(
             );
         })
         .ok()
+}
+
+fn prepare(
+    place: &PlaceForRecords,
+    draft: Draft,
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<Result<Prepared, Refusal>> {
+    let env = Env::new(
+        Some(&place.fleet_id),
+        // Nothing is looked up in the records here, so it doesn't matter which computer this is.
+        "",
+        None,
+        u64::try_from(now_ms).ok()?,
+    );
+    Some(Guard::new(AnyRow).prepare(draft, &env, &mut |bytes| {
+        let id = hex::decode(new_id()).expect("an id is hexadecimal");
+        bytes.copy_from_slice(&id);
+    }))
 }

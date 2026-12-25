@@ -25,6 +25,7 @@ use super::catalog_plugins::{
 use super::fleet_allows;
 use super::fleet_denies::{restored_on_conn, Decided};
 use super::*;
+use crate::email::SignIn;
 use crate::fleet_guard::{is_access, AnyRow, PluginRules};
 use crate::permissions::DurableRevokeOutcome;
 
@@ -39,6 +40,11 @@ pub use from_page::{PageAllow, PageAllowRefused, PageAllowTaken, PageChoice};
 mod signed;
 pub(crate) use signed::SignedChoice;
 pub use signed::{GrantRefused, InstallAnswer, SignedAnswer};
+#[path = "fleet_guard/keeping.rs"]
+mod keeping;
+pub use keeping::{KeepAnswer, KeepCard, KeepDraft, KeepItem, KeepList};
+#[path = "fleet_guard/moving.rs"]
+mod moving;
 #[path = "fleet_guard/sharing.rs"]
 mod sharing;
 pub use sharing::PlaceForDenies;
@@ -138,6 +144,9 @@ pub struct FleetMoment<'a> {
     /// Whether a tap of the person is enough on this computer. It's asked anew for each step
     /// and before the step's transaction, so that no permission counts by an older answer.
     pub tap: Tap,
+    /// The accounts that the vault knows now. They're needed only when this computer moves from
+    /// one group directly to another; see `keep_after_move_on_conn`.
+    pub sign_ins: &'a [SignIn],
     pub now_ms: i64,
 }
 
@@ -148,6 +157,7 @@ impl FleetMoment<'_> {
         Self {
             book: None,
             tap: Tap::Unknown,
+            sign_ins: &[],
             now_ms,
         }
     }
@@ -719,6 +729,16 @@ impl PlexusStore {
             if let Some(book) = moment.book.filter(|_| works_out) {
                 document.fleet_id = book.fleet_id().map(str::to_owned);
             }
+            let fleet_changed = known.0 != document.fleet_id;
+            let delivered = match &call {
+                FleetCall::Deliver { container } => keeping::grant_in(container),
+                _ => None,
+            };
+            // What the list of another group says is compared only after the permissions of the
+            // old group have ended or stayed here.
+            if works_out && !fleet_changed {
+                self.settle_keep_on_conn(conn, &mut document, delivered.as_deref(), moment)?;
+            }
             let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
             let env = document.env(moment);
             let step = match &call {
@@ -746,9 +766,11 @@ impl PlexusStore {
                 FleetCall::Answered { answer } => guard.answered(&document.state, answer),
                 FleetCall::Signed { record_id } => guard.signed(&document.state, record_id),
             };
-            let fleet_changed = known.0 != document.fleet_id;
             let identity_changed = fleet_changed || known.1 != document.machine_id;
             document.group_changed = fleet_changed;
+            if fleet_changed && known.0.is_some() && document.fleet_id.is_some() {
+                self.keep_after_move_on_conn(conn, guard.rules(), moment)?;
+            }
             // The same comparison with which the guard paused.
             let restored = matches!(call, FleetCall::Opened { .. })
                 && (mark.is_none() || document.state.mark() != mark);
@@ -764,6 +786,9 @@ impl PlexusStore {
                 (place, &call)
             {
                 self.share_denies_on_conn(conn, &mut document, &mut place)?;
+            }
+            if works_out {
+                self.settle_keep_on_conn(conn, &mut document, delivered.as_deref(), moment)?;
             }
             let step = document.stepped(&guard, applied, moment);
             Ok(Ok(FleetStep {

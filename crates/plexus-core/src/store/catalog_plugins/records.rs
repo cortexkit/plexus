@@ -73,13 +73,12 @@ pub(in crate::storage) fn described_plugins_on_conn(
             continue;
         };
         let mut digests = accepted.remove(&install.package).unwrap_or_default();
-        digests.extend(reach_digest(
-            &manifest,
-            install.key_provider.as_deref(),
-            &install.scopes,
-        ));
+        let own = reach_digest(&manifest, install.key_provider.as_deref(), &install.scopes);
+        digests.extend(own.clone());
         let tools = listed_tools_on_conn(conn, &install.connection_id, &manifest, None)?;
-        let plugin = InstalledPlugin::new(&manifest, digests).with_tools(tools);
+        let plugin = InstalledPlugin::new(&manifest, digests)
+            .with_own_digest(own)
+            .with_tools(tools);
         plugins.insert(install.package, plugin);
     }
     Ok(plugins)
@@ -323,4 +322,22 @@ pub(in crate::storage) fn follow_records_on_conn(
             .collect(),
         pair_changes: pair_changes(&before, &after, &names),
     })
+}
+
+/// Let the access that comes from records stand on its own, as if a person had given it on this
+/// computer. The grants stay as they are, so no Fonso loses the plugin for a moment.
+pub(in crate::storage) fn keep_shared_access_on_conn(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE plugin_grant_sources SET source_kind='grant_request' WHERE source_kind=?1",
+        [FLEET_RECORD],
+    )?;
+    Ok(())
+}
+
+/// Every plugin and Fonso that may use it now, wherever the access comes from.
+pub(in crate::storage) fn pairs_with_access_on_conn(
+    conn: &Connection,
+    now: i64,
+) -> rusqlite::Result<BTreeSet<(String, String)>> {
+    installed_pairs_on_conn(conn, now)
 }

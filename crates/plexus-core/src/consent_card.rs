@@ -233,6 +233,7 @@ pub(crate) use local_options::{local_request_wire_bound, standing_rule_options, 
 pub mod preview;
 pub use preview::CardPreview;
 pub(crate) mod email;
+pub mod keep;
 pub mod sign_in;
 
 /// End the prompt with why a card comes for a call that otherwise runs by
@@ -357,6 +358,18 @@ impl ConsentCards {
     ) -> Self {
         self.fleet_labels = Some(Arc::new(lookup));
         self
+    }
+
+    /// The Fonsos' names, as far as they're known, by agent id.
+    pub fn fonso_names(
+        &self,
+        agents: &std::collections::BTreeSet<String>,
+    ) -> BTreeMap<String, String> {
+        let agents: Vec<_> = agents.iter().map(String::as_str).collect();
+        match &self.fleet_labels {
+            Some(lookup) if !agents.is_empty() => lookup(&agents),
+            _ => BTreeMap::new(),
+        }
     }
 
     pub fn available_scope(scope: Option<&CallScope>) -> bool {

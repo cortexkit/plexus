@@ -825,6 +825,7 @@ where
                         tap: cards.tap(),
                         now_ms: computers
                             .map_or_else(|| self.now_ms(), |computers| computers.now_ms()),
+                        sign_ins: &[],
                     },
                 });
                 let refusal = self
