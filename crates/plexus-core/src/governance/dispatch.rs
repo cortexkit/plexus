@@ -628,19 +628,35 @@ where
     pub(super) fn deny_without_bot_key(
         &self,
         reservation: &Reservation,
-        denial: BotCredentialDenial,
+        failure: &BotCredentialFailure,
         action: &str,
         repository: &str,
+        app_slug: &str,
     ) -> DispatchOutcome {
-        let outcome = if matches!(denial, BotCredentialDenial::NotGiven) {
-            self.deny_before_transmit_with_message(
+        let denial = failure.error;
+        let message = match denial {
+            BotCredentialDenial::NotGiven => Some(crate::github::credential::permission_not_given(
+                action, repository,
+            )),
+            BotCredentialDenial::AppScopeUnavailable => {
+                let reason = failure
+                    .vault_refusal
+                    .as_ref()
+                    .and_then(|refusal| refusal.scope_reason.as_ref());
+                Some(crate::github::credential::app_scope_unavailable(
+                    reason, app_slug, action, repository,
+                ))
+            }
+            _ => None,
+        };
+        let outcome = match message {
+            Some(message) => self.deny_before_transmit_with_message(
                 reservation,
                 denial.code().into(),
-                &crate::github::credential::permission_not_given(action, repository),
+                &message,
                 None,
-            )
-        } else {
-            self.deny_before_transmit(reservation, denial.code().into())
+            ),
+            None => self.deny_before_transmit(reservation, denial.code().into()),
         };
         outcome.with_read_retryable(denial.read_retryable())
     }

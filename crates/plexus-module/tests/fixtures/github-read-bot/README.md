@@ -38,7 +38,9 @@ and review the diff: these replies are a contract AFT reads.
 
 `refused-policy-token-scope-unavailable.reply.json` is a reply-only sample.
 It comes from the same frame handler, but uses a fake vault that refuses
-`credential.policy_token` with `policy_token_scope_unavailable` / `permanent`.
+`credential.policy_token` with `policy_token_scope_unavailable` / `permanent`
+/ `mode: grants` and no `reason`. The reply carries `bot_permission_not_given`
+and the fallback App sentence, since the vault named no `reason`.
 Regenerate it with:
 
     PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module bot_permissions::tests::token_tests::policy_token_scope_unavailable_is_a_non_retryable_bot_read -- --exact

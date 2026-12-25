@@ -12,7 +12,7 @@ const HANDLE_READ_WINDOW: Duration = Duration::from_secs(3600);
 pub(crate) struct HandleReadRefusalLog(Mutex<HashMap<String, Instant>>);
 
 impl HandleReadRefusalLog {
-    pub(crate) fn log(&self, handle: &str, action: &str, failure: super::BotCredentialFailure) {
+    pub(crate) fn log(&self, handle: &str, action: &str, failure: &super::BotCredentialFailure) {
         let should_log = Self::record(
             &mut self.0.lock().unwrap_or_else(|p| p.into_inner()),
             handle,

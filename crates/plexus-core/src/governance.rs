@@ -2747,10 +2747,11 @@ where
                         self.abandon_marked_transmit(reservation);
                         return self.deny_without_bot_key(
                             reservation,
-                            failure.error,
+                            &failure,
                             leg.binding
                                 .map_or(reservation.action.as_str(), |binding| binding.action()),
                             leg.repository,
+                            &authority.app_handle_id,
                         );
                     }
                 }
@@ -2759,16 +2760,21 @@ where
                 match self.prepare_non_bot_handle_read(reservation, &connection, authority) {
                     Ok(token) => token,
                     Err(failure) => {
-                        let denial = failure.error;
                         self.handle_read_refusals.log(
                             &authority.app_handle_id,
                             &reservation.action,
-                            failure,
+                            &failure,
                         );
                         self.abandon_marked_transmit(reservation);
                         let (action, repository) = Self::handle_read_target(reservation)
                             .unwrap_or((&reservation.action, String::new()));
-                        return self.deny_without_bot_key(reservation, denial, action, &repository);
+                        return self.deny_without_bot_key(
+                            reservation,
+                            &failure,
+                            action,
+                            &repository,
+                            &authority.app_handle_id,
+                        );
                     }
                 }
             }
