@@ -33,5 +33,5 @@ Plexus's clock stood there.
 byte and checks `SHA256SUMS`. To write them again on purpose:
 
 ```sh
-PLEXUS_REGENERATE_FLEET_GUARD_REPLIES=1 cargo test --locked -p plexus-module --lib fleet_guard::tests::samples_for_connected_devices_match_the_handlers
+PLEXUS_REGENERATE_FLEET_GUARD_REPLIES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib fleet_guard::tests::samples_for_connected_devices_match_the_handlers
 ```

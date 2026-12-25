@@ -84,9 +84,21 @@ not need either.
 
 This is the check that CI's Ubuntu job runs: source-convention checks, the check
 that the log-line list is current, the operator-script tests,
-`cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
-and `cargo test --workspace --locked`, one cargo command at a time. CI also runs
-every conformance fixture against stub vendors. For a targeted investigation:
+`cargo fmt --check`, clippy with warnings denied and the workspace tests, one
+cargo command at a time. To run only some tests, name the crate and its test
+feature:
+
+```sh
+cargo test --locked -p plexus-core --features plexus-core/test-support <name>
+cargo test --locked -p plexus-module --features plexus-module/test-support <name>
+cargo test --locked --workspace --features plexus-module/test-support
+```
+
+Without the feature the tests of these two crates don't compile, and the error
+names the command. `cargo clippy --all-targets` needs it too.
+
+CI also runs every conformance fixture against stub vendors. For a targeted
+investigation:
 
 ```sh
 cargo build --locked -p plexus-conformance --bin plexus-conformance

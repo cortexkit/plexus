@@ -75,7 +75,7 @@ permission rows in a fixed order (one address, a domain, anyone, a "Don't allow"
 rather than the sort order of their generated IDs.
 
 Regenerate on Linux with
-`PLEXUS_REGENERATE_EMAIL_SEND_FIXTURES=1 cargo test --locked -p plexus-module email_send_recordings`.
+`PLEXUS_REGENERATE_EMAIL_SEND_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support email_send_recordings`.
 The test also writes and verifies `SHA256SUMS`.
 
 ## The card that offers a lasting rule

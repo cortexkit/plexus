@@ -20,6 +20,15 @@ macro_rules! eprintln {
     };
 }
 
+// Most tests use parts that exist only with this feature. Without it each use
+// would be an error of its own.
+#[cfg(all(test, not(feature = "test-support")))]
+compile_error!(
+    "the tests of plexus-module need its test-support feature. Run them with: \
+     cargo test --locked -p plexus-module --features plexus-module/test-support \
+     (for the whole workspace: cargo test --locked --workspace --features plexus-module/test-support)"
+);
+
 mod agent_move;
 mod answer_shape;
 mod app_ops;

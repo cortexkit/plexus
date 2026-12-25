@@ -9,7 +9,7 @@ bytes from the production v2 envelope builder, with no trailing newline.
 To regenerate the samples and checksums from the workspace root:
 
 ```sh
-PLEXUS_REGENERATE_COMMENT_EXCERPT_FIXTURES=1 cargo test --locked -p plexus-core --lib event_envelope::tests::comment_excerpt_samples_match_the_stored_envelope_bytes
+PLEXUS_REGENERATE_COMMENT_EXCERPT_FIXTURES=1 cargo test --locked -p plexus-core --features plexus-core/test-support --lib event_envelope::tests::comment_excerpt_samples_match_the_stored_envelope_bytes
 ```
 
 Without the environment variable, the same test checks the samples and their

@@ -23,13 +23,13 @@ measured `durationMs`; verification allows only that measurement to vary.
 Verify the samples in a Linux checkout:
 
 ```sh
-cargo test --locked -p plexus-module --lib tool_display
+cargo test --locked -p plexus-module --features plexus-module/test-support --lib tool_display
 (cd crates/plexus-module/tests/fixtures/plexus-tool-views-v2 && sha256sum -c SHA256SUMS)
 ```
 
 To intentionally recapture the v2 samples without writing v1:
 
 ```sh
-PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES_V2=1 cargo test --locked -p plexus-module --lib tool_display
+PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES_V2=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib tool_display
 (cd crates/plexus-module/tests/fixtures/plexus-tool-views-v2 && LC_ALL=C sha256sum *.json > SHA256SUMS)
 ```

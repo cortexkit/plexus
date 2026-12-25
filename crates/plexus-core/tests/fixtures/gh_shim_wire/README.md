@@ -297,7 +297,7 @@ literal must have a reply file, or be listed with its reason in the test's
 Regenerate after an intended reply change, then review the diff:
 
 ```sh
-PLEXUS_REGENERATE_GH_ROUTE_REPLIES=1 cargo test -p plexus-core --test it v22_reply_contract
+PLEXUS_REGENERATE_GH_ROUTE_REPLIES=1 cargo test -p plexus-core --features plexus-core/test-support --test it v22_reply_contract
 ```
 
 ### `action-digest-replies/<name>.json`
@@ -307,7 +307,7 @@ envelopes through the module's actual handler. Matching digests allow dispatch;
 nonmatching digests refuse without sending a GitHub request. Regenerate with:
 
 ```sh
-PLEXUS_REGENERATE_GH_ROUTE_REPLIES=1 cargo test --locked -p plexus-module --lib action_digest_reply_contract
+PLEXUS_REGENERATE_GH_ROUTE_REPLIES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib action_digest_reply_contract
 ```
 
 ### `bindings-contract/<name>.request.json` and `<name>.reply.json`
@@ -338,7 +338,7 @@ has neither grant. No credentials or GitHub traffic are involved.
 Regenerate replies after an intended change, then review the diff:
 
 ```sh
-PLEXUS_REGENERATE_GITHUB_BINDINGS_CONTRACT=1 cargo test -p plexus-module --lib github_bindings_contract_tests
+PLEXUS_REGENERATE_GITHUB_BINDINGS_CONTRACT=1 cargo test -p plexus-module --features plexus-module/test-support --lib github_bindings_contract_tests
 ```
 
 Without the variable, the same test only compares. Request files are never
@@ -394,7 +394,7 @@ separate budget-refusal test normalizes the clock-dependent retry delay.
 Regenerate intentionally, then review the request and reply diff:
 
 ```sh
-PLEXUS_REGENERATE_GITHUB_READ_BULK_VECTORS=1 cargo test --locked -p plexus-module github_read_frame_tests::bot_read_vector_tests::bulk_tests::bulk_vectors_replay_byte_for_byte_and_match_tool_payloads -- --exact
+PLEXUS_REGENERATE_GITHUB_READ_BULK_VECTORS=1 cargo test --locked -p plexus-module --features plexus-module/test-support github_read_frame_tests::bot_read_vector_tests::bulk_tests::bulk_vectors_replay_byte_for_byte_and_match_tool_payloads -- --exact
 ```
 
 The same test without the environment variable checks the pinned files.

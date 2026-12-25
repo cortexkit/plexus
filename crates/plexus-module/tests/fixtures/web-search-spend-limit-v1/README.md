@@ -18,7 +18,7 @@ commit `94224008c8aaf2513f81bdbe4a2224c5938ebc3f` (`budget-v1`).
 Run the conformance test with the existing bodies:
 
 ```sh
-cargo test --locked -p plexus-module --test conformance search_budget::
+cargo test --locked -p plexus-module --features plexus-module/test-support --test conformance search_budget::
 ```
 
 To capture new bodies, point `PLEXUS_REGENERATE_SEARCH_BUDGET_CAPTURES` at an

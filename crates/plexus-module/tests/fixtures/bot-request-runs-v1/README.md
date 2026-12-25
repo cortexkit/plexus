@@ -29,5 +29,5 @@ Regenerate `samples.json` and `SHA256SUMS`, then review the diff:
 
 ```sh
 PLEXUS_REGENERATE_BOT_RUN_SAMPLES=1 \
-  cargo test --locked -p plexus-core --test it the_samples_for_the_gh_shim
+  cargo test --locked -p plexus-core --features plexus-core/test-support --test it the_samples_for_the_gh_shim
 ```

@@ -66,5 +66,5 @@ approval card is ever filed for a flow's call.
 ## Regenerating
 
 Regenerate with
-`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib facade::plugin_tests::flow_reads::`,
+`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib facade::plugin_tests::flow_reads::`,
 then run `shasum -a 256 *.json > SHA256SUMS` in this directory.

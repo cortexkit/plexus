@@ -10,6 +10,6 @@ its draft exceptions. Older samples are historical captures and are not regenera
 To record these samples and pin their bytes again:
 
 ```sh
-PLEXUS_REGENERATE_PLUGIN_REVIEW_V3_REPLIES=1 cargo test --locked -p plexus-module --lib catalog_consumer::tests::agent_plugins::agent_plugins_review_samples_match_the_real_handler -- --exact
+PLEXUS_REGENERATE_PLUGIN_REVIEW_V3_REPLIES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib catalog_consumer::tests::agent_plugins::agent_plugins_review_samples_match_the_real_handler -- --exact
 (cd crates/plexus-module/tests/fixtures/plugin-review-v3 && sha256sum *.json > SHA256SUMS)
 ```

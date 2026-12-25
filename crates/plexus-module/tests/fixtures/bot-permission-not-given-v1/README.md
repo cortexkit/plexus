@@ -45,5 +45,5 @@ Regenerate the samples and `SHA256SUMS`, then review the diff:
 
 ```sh
 PLEXUS_REGENERATE_NOT_GIVEN_SAMPLES=1 \
-  cargo test --locked -p plexus-module --lib the_samples_of_a_missing_permission
+  cargo test --locked -p plexus-module --features plexus-module/test-support --lib the_samples_of_a_missing_permission
 ```

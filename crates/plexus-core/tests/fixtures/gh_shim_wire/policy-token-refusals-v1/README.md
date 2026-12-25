@@ -6,5 +6,5 @@ suffix that no policy kind covers is not.
 Regenerate only these samples with:
 
 ```sh
-PLEXUS_REGENERATE_GH_ROUTE_REPLIES=1 cargo test --locked -p plexus-module --lib bot_token_cutover_read_bulk_reply_contract
+PLEXUS_REGENERATE_GH_ROUTE_REPLIES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib bot_token_cutover_read_bulk_reply_contract
 ```

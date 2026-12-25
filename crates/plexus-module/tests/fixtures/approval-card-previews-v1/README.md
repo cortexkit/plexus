@@ -44,5 +44,5 @@ What a reader can rely on:
 Regenerate the files and `SHA256SUMS` with:
 
 ```sh
-PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES=1 cargo test --locked -p plexus-module --test it consent_requester::approval_card_previews_are_recorded_for_the_apps
+PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --test it consent_requester::approval_card_previews_are_recorded_for_the_apps
 ```

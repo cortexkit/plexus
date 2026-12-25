@@ -75,5 +75,5 @@ declares it, because Approvals sends the `check` member.
 The test is
 `permissions_tests::deny_revoke_tests::own_cases_check_denials_and_match_the_recorded_samples`.
 Regenerate with
-`PLEXUS_REGENERATE_DENY_REVOKE_SAMPLES=1 cargo test --locked -p plexus-module --lib permissions_tests::deny_revoke_tests::own_cases`,
+`PLEXUS_REGENERATE_DENY_REVOKE_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib permissions_tests::deny_revoke_tests::own_cases`,
 then run `shasum -a 256 cases.json > SHA256SUMS` in this directory.

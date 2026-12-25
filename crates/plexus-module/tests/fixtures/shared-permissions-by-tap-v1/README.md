@@ -62,5 +62,5 @@ clock stood at `1800000000000`.
 A test compares the files byte for byte and checks `SHA256SUMS`. To write them again on purpose:
 
 ```sh
-PLEXUS_REGENERATE_SHARED_PERMISSIONS_BY_TAP=1 cargo test --locked -p plexus-module --lib -- samples_of_permissions_after_a_tap_are_recorded
+PLEXUS_REGENERATE_SHARED_PERMISSIONS_BY_TAP=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib -- samples_of_permissions_after_a_tap_are_recorded
 ```

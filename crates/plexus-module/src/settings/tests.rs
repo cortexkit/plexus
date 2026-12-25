@@ -57,7 +57,7 @@ fn declaration_matches_schema_rules_and_wire_fixture() {
         assert_eq!(property["x-ck-ordering"], values, "{path}");
         assert_eq!(property["x-ck-apply"], "live", "{path}");
     }
-    // PLEXUS_REGENERATE_SETTINGS_FIXTURE=1 cargo test --locked -p plexus-module --lib declaration_matches_schema_rules_and_wire_fixture
+    // PLEXUS_REGENERATE_SETTINGS_FIXTURE=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib declaration_matches_schema_rules_and_wire_fixture
     if std::env::var_os("PLEXUS_REGENERATE_SETTINGS_FIXTURE").is_some() {
         let declaration = config_declaration(Path::new("/operator/config"), "plexus").unwrap();
         let payload = serde_json::to_string(&declaration).unwrap();

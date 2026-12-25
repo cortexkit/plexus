@@ -21,13 +21,16 @@ SPEC.loader.exec_module(SHARD)
 class CiTestShardTests(unittest.TestCase):
     def test_library_and_release_commands_keep_their_original_single_target_shape(self):
         self.assertEqual(SHARD.commands_for("core-lib"), [[
-            "cargo", "test", "--locked", "-p", "plexus-core", "--lib", "--no-fail-fast",
+            "cargo", "test", "--locked", "-p", "plexus-core",
+            "--features", "plexus-core/test-support", "--lib", "--no-fail-fast",
         ]])
         self.assertEqual(SHARD.commands_for("module-lib"), [[
-            "cargo", "test", "--locked", "-p", "plexus-module", "--lib", "--no-fail-fast",
+            "cargo", "test", "--locked", "-p", "plexus-module",
+            "--features", "plexus-module/test-support", "--lib", "--no-fail-fast",
         ]])
         self.assertEqual(SHARD.commands_for("workspace"), [[
-            "cargo", "test", "--locked", "--workspace", "--no-fail-fast",
+            "cargo", "test", "--locked", "--workspace",
+            "--features", "plexus-module/test-support", "--no-fail-fast",
         ]])
 
     def test_the_rest_is_one_build_of_the_whole_workspace(self):
@@ -81,12 +84,33 @@ class CiTestShardTests(unittest.TestCase):
         self.assertEqual(runner.library_of(r"D:\a\target\debug\deps\plexus_core-0123456789abcdef.exe"), "plexus-core")
         self.assertEqual(runner.library_of(r"D:\a\target\debug\deps\ck_plexus-0123456789abcdef.exe"), "ck-plexus")
 
+    def test_no_integration_test_can_be_skipped_for_want_of_the_test_feature(self):
+        packages = json.loads(subprocess.run(
+            ["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"],
+            check=True, capture_output=True, text=True, cwd=REPO).stdout)["packages"]
+        for package in packages:
+            if package["name"] not in SHARD.SHARDED_PACKAGES:
+                continue
+            with self.subTest(package=package["name"]):
+                # Naming a test without the feature is then an error of Cargo's,
+                # and without a name the library tests stop the command.
+                tests = [target for target in package["targets"] if "test" in target["kind"]]
+                self.assertTrue(tests)
+                for target in tests:
+                    self.assertEqual(target.get("required-features"), ["test-support"], target["name"])
+                library = (Path(package["manifest_path"]).parent / "src/lib.rs").read_text()
+                self.assertIn('#[cfg(all(test, not(feature = "test-support")))]\ncompile_error!(', library)
+                self.assertIn(f"-p {package['name']} --features {package['name']}/test-support", library)
+                # A crate that names itself is built twice for each run of its tests.
+                self.assertNotIn(package["name"], [dependency["name"] for dependency in package["dependencies"]])
+
     def test_list_mode_only_appends_the_standard_harness_list_flag(self):
         run = Mock(return_value=Mock(returncode=0))
         with patch.object(SHARD.subprocess, "run", run):
             self.assertEqual(SHARD.main(["core-lib", "--list"]), 0)
         self.assertEqual(run.call_args.args[0], [
-            "cargo", "test", "--locked", "-p", "plexus-core", "--lib", "--no-fail-fast",
+            "cargo", "test", "--locked", "-p", "plexus-core",
+            "--features", "plexus-core/test-support", "--lib", "--no-fail-fast",
             "--", "--list",
         ])
 

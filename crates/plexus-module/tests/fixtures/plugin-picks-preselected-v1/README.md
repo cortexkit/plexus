@@ -21,6 +21,6 @@ Reading the same open card again ticks nothing a second time. A new review start
 from its own `preselected`, because it can offer other Fonsos or other rights.
 
 To regenerate, run
-`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib preselected_samples_are_recorded`,
+`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib preselected_samples_are_recorded`,
 then refresh `SHA256SUMS` with `shasum -a 256 *.json > SHA256SUMS` in this
 directory.

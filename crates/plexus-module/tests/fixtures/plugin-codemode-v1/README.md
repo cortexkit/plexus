@@ -20,5 +20,5 @@ The catalog digests include the built-in tools, so they also reflect the
 rename to `github_code_search` even though the plugin tool list is unchanged.
 
 Regenerate with `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked
--p plexus-module facade::plugin_tests::codemode::recorded_plugin_read_uses_the_stamped_fonso`.
+-p plexus-module --features plexus-module/test-support facade::plugin_tests::codemode::recorded_plugin_read_uses_the_stamped_fonso`.
 Then run `shasum -a 256 *.json > SHA256SUMS` in this directory.

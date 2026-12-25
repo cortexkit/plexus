@@ -28,7 +28,7 @@ The subscriptions and hourly public recheck use the operator's own poll authorit
 Run in a writable checkout:
 
 ```sh
-PLEXUS_REGENERATE_GITHUB_WATCH_FIXTURES=1 cargo test --locked -p plexus-module github_watch_tests::wire_vectors_match_the_flow_handler
+PLEXUS_REGENERATE_GITHUB_WATCH_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support github_watch_tests::wire_vectors_match_the_flow_handler
 ```
 
 The test also regenerates `SHA256SUMS`. It compares the recorded bytes on a normal run after substituting the recorded clock values for the live expiry and observation time.

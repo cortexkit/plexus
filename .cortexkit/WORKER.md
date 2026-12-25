@@ -7,14 +7,17 @@
   `CARGO_TARGET_DIR`.
 - Run only the tests for what you changed: the test modules that cover the
   files and behaviour you touched, selected by module or test name
-  (`cargo test --locked -p <crate> <module>::`), plus `cargo fmt --check` and
-  `cargo clippy --locked -p <crate> --all-targets -- -D warnings` for the crates
-  you changed. Also run tests your change can break by name, for example the
+  (`cargo test --locked -p <crate> --features <crate>/test-support <module>::`),
+  plus `cargo fmt --check` and
+  `cargo clippy --locked -p <crate> --features <crate>/test-support --all-targets -- -D warnings`
+  for the crates you changed. `plexus-core` and `plexus-module` have that
+  feature, and their tests don't compile without it; leave it out for the other
+  crates. Also run tests your change can break by name, for example the
   manifest, catalog-fixture or `gh_shim_wire` contract tests when you touch
   those surfaces.
 - For flow audience changes, run both targeted filters:
-  `cargo test --locked -p plexus-module --lib flow_audience` and
-  `cargo test --locked -p plexus-module --test flow_audience flow_audience::`.
+  `cargo test --locked -p plexus-module --features plexus-module/test-support --lib flow_audience` and
+  `cargo test --locked -p plexus-module --features plexus-module/test-support --test flow_audience flow_audience::`.
   The integration target builds the launcher for cases with supervised peers.
 - Run `scripts/prepush.sh --fast` locally on the final commit. It compiles nothing
   and takes about a minute.

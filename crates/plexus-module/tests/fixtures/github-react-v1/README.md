@@ -23,7 +23,7 @@ codes `repository_not_visible` and `agent_identity_required`.
 Regenerate from the repository root on Linux:
 
 ```sh
-PLEXUS_REGENERATE_GITHUB_REACT_SAMPLES=1 cargo test --locked -p plexus-module --lib github_react_samples_match_handler_replies
+PLEXUS_REGENERATE_GITHUB_REACT_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib github_react_samples_match_handler_replies
 ```
 
 The same test without the environment variable compares all checked-in captures

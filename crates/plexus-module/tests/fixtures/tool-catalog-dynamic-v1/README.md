@@ -49,5 +49,5 @@ routes, federated, Chat Views) keeps its earlier answer. The test is
 ## Regenerating
 
 Regenerate with
-`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib -- dynamic_catalog_lists_server_tools_for_code_programs code_program_discovery_lists_the_fonsos_granted_plugin_tools`,
+`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib -- dynamic_catalog_lists_server_tools_for_code_programs code_program_discovery_lists_the_fonsos_granted_plugin_tools`,
 then run `shasum -a 256 *.json > SHA256SUMS` in this directory.

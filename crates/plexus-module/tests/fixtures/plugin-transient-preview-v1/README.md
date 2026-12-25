@@ -33,6 +33,6 @@ digest doesn't cover it.
 Regenerate both files and `SHA256SUMS` with:
 
 ```sh
-PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES=1 cargo test --locked -p plexus-module --test it consent_requester::plugin_card_files_a_transient_preview_and_dispatches_its_approval
-PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES=1 cargo test --locked -p plexus-core --lib a_paired_plugin_card_files_the_call_arguments_as_a_transient_preview
+PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --test it consent_requester::plugin_card_files_a_transient_preview_and_dispatches_its_approval
+PLEXUS_REGENERATE_TRANSIENT_PREVIEW_FIXTURES=1 cargo test --locked -p plexus-core --features plexus-core/test-support --lib a_paired_plugin_card_files_the_call_arguments_as_a_transient_preview
 ```

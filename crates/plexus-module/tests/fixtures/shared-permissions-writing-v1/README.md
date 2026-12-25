@@ -49,5 +49,5 @@ Two tests compare the files byte for byte and check `SHA256SUMS`. To write them 
 one after the other because both write `SHA256SUMS`:
 
 ```sh
-PLEXUS_REGENERATE_SHARED_PERMISSIONS_WRITING=1 cargo test --locked -p plexus-module --lib -- shared_install_samples shared_switch_samples --test-threads=1
+PLEXUS_REGENERATE_SHARED_PERMISSIONS_WRITING=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib -- shared_install_samples shared_switch_samples --test-threads=1
 ```

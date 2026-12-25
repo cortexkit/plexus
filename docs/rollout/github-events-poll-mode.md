@@ -64,7 +64,7 @@ main file of a WAL-mode database.
 ```sh
 sqlite3 -readonly "$LIVE_STORE" \
   'SELECT * FROM cortexkit_schema_version;' > "$EVIDENCE/schema-before.txt"
-cargo run --locked -p plexus-core --example migration_rehearsal -- \
+cargo run --locked -p plexus-core --features plexus-core/test-support --example migration_rehearsal -- \
   --backup-live "$LIVE_STORE" > "$EVIDENCE/migration-rehearsal.txt" 2>&1
 ```
 

@@ -50,7 +50,7 @@ of the copied vectors.
 Regenerate from the repository root (on the Linux build server):
 
 ```sh
-PLEXUS_REGENERATE_PERMISSIONS_FIXTURES=1 cargo test --locked -p plexus-module --lib permissions_tests::plexus_module_search_list_vector_matches_handler -- --exact --nocapture
+PLEXUS_REGENERATE_PERMISSIONS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib permissions_tests::plexus_module_search_list_vector_matches_handler -- --exact --nocapture
 ```
 
 Return the three generated files from the remote job, then check without
@@ -68,5 +68,5 @@ Generate the `.json`, `.jcs`, and `.sha256` files for both samples from the
 real handler on the Linux build server:
 
 ```sh
-PLEXUS_REGENERATE_PERMISSIONS_FIXTURES=1 cargo test --locked -p plexus-module --lib permissions_tests::plexus_label_grant_vectors_match_handler -- --exact --nocapture
+PLEXUS_REGENERATE_PERMISSIONS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib permissions_tests::plexus_label_grant_vectors_match_handler -- --exact --nocapture
 ```

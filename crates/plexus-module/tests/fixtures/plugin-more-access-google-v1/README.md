@@ -29,5 +29,5 @@ accounts are synthetic.
 To write the samples again, run this, then update `SHA256SUMS`:
 
 ```sh
-PLEXUS_REGENERATE_MORE_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib more_access::tests::declared
+PLEXUS_REGENERATE_MORE_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib more_access::tests::declared
 ```

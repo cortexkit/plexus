@@ -18,7 +18,7 @@ authorization. Both v1 and v2 publish the same stored label, when present.
 Regenerate from the repository root on Linux:
 
 ```sh
-PLEXUS_REGENERATE_GITHUB_AGENT_HEADER_SAMPLES=1 cargo test --locked -p plexus-module --lib github_agent_header_samples_match_outbox_notices
+PLEXUS_REGENERATE_GITHUB_AGENT_HEADER_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib github_agent_header_samples_match_outbox_notices
 ```
 
 The same test without the environment variable compares the checked-in captures

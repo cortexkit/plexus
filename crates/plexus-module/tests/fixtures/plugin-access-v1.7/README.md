@@ -20,6 +20,6 @@ sample is built from. The tagged fixture directories are unchanged.
 `check-partial-access.json` records a preserving update where one of three Fonsos already has access, leaving two options and `max` = 2.
 
 To regenerate `check.json`, run
-`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib catalog_consumer::activation::tests::access::check_pins_labels_sorting_and_candidate_counts`,
+`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib catalog_consumer::activation::tests::access::check_pins_labels_sorting_and_candidate_counts`,
 then refresh `SHA256SUMS` with `shasum -a 256 *.json > SHA256SUMS` in this
 directory.

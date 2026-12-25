@@ -33,6 +33,6 @@ the handler:
 Regenerate from the repository root:
 
 ```sh
-PLEXUS_REGENERATE_PLUGIN_REVIEW_V3_2_REPLIES=1 cargo test --locked -p plexus-module --lib catalog_consumer::tests::review_v3_2::recorded_update_replies_disclose_changes -- --exact
+PLEXUS_REGENERATE_PLUGIN_REVIEW_V3_2_REPLIES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib catalog_consumer::tests::review_v3_2::recorded_update_replies_disclose_changes -- --exact
 (cd crates/plexus-module/tests/fixtures/plugin-review-v3.2 && shasum -a 256 README.md *.json > SHA256SUMS)
 ```

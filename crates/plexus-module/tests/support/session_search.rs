@@ -32,7 +32,7 @@
 //!
 //! ```sh
 //! PLEXUS_REGENERATE_SESSION_SEARCH=/tmp/session-search-captures \
-//!   cargo test --locked -p plexus-module --test conformance session_search::
+//!   cargo test --locked -p plexus-module --features plexus-module/test-support --test conformance session_search::
 //! ```
 //!
 //! Review the differences before replacing the pinned files and updating

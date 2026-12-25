@@ -1,7 +1,7 @@
 //! Pinned Spending Tracker request bodies from live `web_search` tool calls.
 //!
 //! Regenerate with:
-//! `PLEXUS_REGENERATE_SEARCH_USAGE_REPORTS=1 cargo test --locked -p plexus-module --test conformance search_budget::usage_reports::`
+//! `PLEXUS_REGENERATE_SEARCH_USAGE_REPORTS=1 cargo test --locked -p plexus-module --features plexus-module/test-support --test conformance search_budget::usage_reports::`
 
 use super::*;
 use plexus_conformance::stub_server::{StubMcpServer, StubTool};

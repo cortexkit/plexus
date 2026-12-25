@@ -51,5 +51,5 @@ that decoder's output, so the reply is what a real MCP server's reply produces.
   learned from that call's answer: field names only, never values.
 
 Regenerate with `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked
--p plexus-module --lib facade::plugin_tests::codemode::v2::`. Then run
+-p plexus-module --features plexus-module/test-support --lib facade::plugin_tests::codemode::v2::`. Then run
 `shasum -a 256 *.json > SHA256SUMS` in this directory.

@@ -55,5 +55,5 @@ the overview's `digest` (all zeros here, so it isn't the hash of the sample).
 To write the samples again, run this, then update `SHA256SUMS`:
 
 ```sh
-PLEXUS_REGENERATE_MORE_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib more_access::
+PLEXUS_REGENERATE_MORE_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib more_access::
 ```

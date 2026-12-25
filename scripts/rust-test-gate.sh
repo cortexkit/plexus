@@ -712,8 +712,8 @@ run_phase "log sentences match the doctor manifest" bash scripts/log-manifest.sh
 # it and the run proceeds against a dependency set nobody chose, which is the
 # state the lock exists to prevent. A fresh resolve can move many packages,
 # including rustls and http, with no git diff to show for it.
-run_phase "cargo clippy --workspace --all-targets --locked --quiet -- -D warnings" \
-  cargo clippy --workspace --all-targets --locked --quiet -- -D warnings
+run_phase "cargo clippy --workspace --all-targets --features plexus-module/test-support --locked --quiet -- -D warnings" \
+  cargo clippy --workspace --all-targets --features plexus-module/test-support --locked --quiet -- -D warnings
 
 # The shipped feature set, compiled on its own.
 #
@@ -773,18 +773,19 @@ if [ "${TEST_FILES_IN_MEMORY:-}" = 1 ]; then
 fi
 
 # Every test command below names the whole workspace, also where it needs one
-# package. Cargo picks the features of the dependencies for all packages of a
+# package, and the same feature, which plexus-core gets through plexus-module.
+# Cargo picks the features of the dependencies for all packages of a
 # command together, so a command for one package compiles most of them again.
 #
 # Compile and run library, binary and integration tests.
-run_phase "cargo test --workspace --locked --quiet" \
-  cargo test --workspace --locked --quiet
+run_phase "cargo test --workspace --features plexus-module/test-support --locked --quiet" \
+  cargo test --workspace --features plexus-module/test-support --locked --quiet
 
 # Module example diagnostics carry their own credential-redaction contract.
 # The run above already executes core's test=true migration example. It runs
 # once more here, in about four seconds.
-run_phase "cargo test --workspace --examples --locked --quiet" \
-  cargo test --workspace --examples --locked --quiet
+run_phase "cargo test --workspace --examples --features plexus-module/test-support --locked --quiet" \
+  cargo test --workspace --examples --features plexus-module/test-support --locked --quiet
 
 # Ignored measurement tests, run once so they cannot rot.
 #
@@ -796,7 +797,7 @@ run_phase "cargo test --workspace --examples --locked --quiet" \
 # threshold, fails on that kind of rot.
 run_ignored_measurements() {
   local built library integration output targets
-  built="$(cargo test --workspace --locked --quiet --no-run --message-format=json)"
+  built="$(cargo test --workspace --features plexus-module/test-support --locked --quiet --no-run --message-format=json)"
   library="$(python3 scripts/lib/built-program.py plexus-core plexus_core test <<<"$built")"
   integration="$(python3 scripts/lib/built-program.py plexus-core it test <<<"$built")"
   # Cargo starts a package's tests in the package's folder.

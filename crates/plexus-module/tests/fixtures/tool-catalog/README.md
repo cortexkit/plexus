@@ -13,7 +13,7 @@ returns `web_search` and `code_search`; the `reader` requests return only
 After an intentional catalog contract change, regenerate the replies explicitly:
 
 ```sh
-PLEXUS_REGENERATE_CATALOG_FIXTURES=1 cargo test --locked -p plexus-module --lib tool_provider::tests::catalog_core_wire_vectors_match_reply -- --exact --nocapture
+PLEXUS_REGENERATE_CATALOG_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib tool_provider::tests::catalog_core_wire_vectors_match_reply -- --exact --nocapture
 ```
 
 The opt-in mode writes real `reply()` output and prints each changed path.

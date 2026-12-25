@@ -10,6 +10,11 @@ license = "MIT"
 repository = "https://github.com/cortexkit/plexus"
 
 [features]
+# The tests of this crate need --features plexus-core/test-support. The crate
+# doesn't switch the feature on for itself under [dev-dependencies], because
+# Cargo would then build the library twice before each run of its tests. Without
+# the feature lib.rs stops the build and names the command. Each [[test]] below
+# asks for the feature, so that naming one without it is an error too.
 test-support = ["dep:rustix", "rusqlite/backup"]
 
 [[example]]
@@ -17,6 +22,36 @@ name = "migration_rehearsal"
 path = "examples/migration_rehearsal.rs"
 required-features = ["test-support"]
 test = true
+
+[[test]]
+name = "bounded_waits"
+path = "tests/bounded_waits.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "decision_plane"
+path = "tests/decision_plane.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "github_acceptance"
+path = "tests/github_acceptance/main.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "governance"
+path = "tests/governance.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "poller"
+path = "tests/poller.rs"
+required-features = ["test-support"]
 
 [dependencies]
 cortexkit-role-agent-data = "0.5.1"
@@ -75,7 +110,10 @@ cortexkit-lease = "=0.1.14"
 cortexkit-log = { workspace = true }
 subc-jsonc = { workspace = true }
 jsonschema = { version = "0.60.0", default-features = false }
-plexus-core = { path = ".", features = ["test-support"] }
+# What test-support switches on in the dependencies, so that tests built without it
+# report only the missing feature.
+rusqlite = { workspace = true, features = ["backup"] }
+rustix = { version = "1", features = ["process"] }
 # Independent oracle for exhaustive tests of the hand-written ISO-8601 parser.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Sign records with made-up keys, in the versions that cortexkit-fleet-records uses.

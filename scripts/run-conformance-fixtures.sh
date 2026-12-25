@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # The gate's test build has made the harness already. When that build failed, for
 # example in the tests of another package, the harness is built alone.
-if ! build_result="$(cargo test --workspace --locked --quiet --no-run --message-format=json)"; then
+if ! build_result="$(cargo test --workspace --features plexus-module/test-support --locked --quiet --no-run --message-format=json)"; then
   build_result="$(cargo build --locked -p plexus-conformance --bin plexus-conformance --message-format=json)"
 fi
 harness="$(python3 scripts/lib/built-program.py plexus-conformance plexus-conformance program <<<"$build_result")"

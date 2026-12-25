@@ -17,7 +17,7 @@ populated stores and different revisions, so their tokens are not interchangeabl
 To regenerate on Linux from the workspace root:
 
 ```sh
-PLEXUS_REGENERATE_PLUGIN_SKILLS_FIXTURES=1 cargo test --locked -p plexus-module plugin_access::tests::skills::
-PLEXUS_REGENERATE_PLUGIN_SKILLS_FIXTURES=1 cargo test --locked -p plexus-module bus::live_tests::plugin_skills_notice_matches_captured_publication
+PLEXUS_REGENERATE_PLUGIN_SKILLS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support plugin_access::tests::skills::
+PLEXUS_REGENERATE_PLUGIN_SKILLS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support bus::live_tests::plugin_skills_notice_matches_captured_publication
 (cd crates/plexus-module/tests/fixtures/plugin-skills-v1 && sha256sum bind.json refused-caller.json notice-publish.json inventory.json read.json > SHA256SUMS)
 ```

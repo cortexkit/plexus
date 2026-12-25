@@ -32,7 +32,7 @@ bytes. Every other reply is compared exactly.
 
 Regenerate the reply files after an intended change with
 
-    PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module github_read_frame_tests::bot_read_vector_tests::every_bot_read_vector_replays_byte_for_byte -- --exact
+    PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module --features plexus-module/test-support github_read_frame_tests::bot_read_vector_tests::every_bot_read_vector_replays_byte_for_byte -- --exact
 
 and review the diff: these replies are a contract AFT reads.
 
@@ -43,7 +43,7 @@ It comes from the same frame handler, but uses a fake vault that refuses
 and the fallback App sentence, since the vault named no `reason`.
 Regenerate it with:
 
-    PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module bot_permissions::tests::token_tests::policy_token_scope_unavailable_is_a_non_retryable_bot_read -- --exact
+    PLEXUS_REGENERATE_BOT_READ_VECTORS=1 cargo test --locked -p plexus-module --features plexus-module/test-support bot_permissions::tests::token_tests::policy_token_scope_unavailable_is_a_non_retryable_bot_read -- --exact
 
 ## Reply shapes
 

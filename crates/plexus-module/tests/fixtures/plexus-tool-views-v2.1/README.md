@@ -16,6 +16,6 @@ The resume's arguments contain only `resume_id`; both records show the stored
 query, not the resume ID.
 
 Capture with `PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES_V2_1=1 cargo test --locked
--p plexus-module --lib tool_display` on Linux. In this directory, regenerate
+-p plexus-module --features plexus-module/test-support --lib tool_display` on Linux. In this directory, regenerate
 `SHA256SUMS` with `LC_ALL=C sha256sum *.json > SHA256SUMS`. Comparison of live
 end records allows `durationMs` to vary.

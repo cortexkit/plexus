@@ -11,7 +11,7 @@ exact transport address as `resource`.
 Regenerate from the repository root:
 
 ```
-PLEXUS_REGENERATE_PLUGIN_CHECK_REPLIES=1 cargo test --locked -p plexus-module --lib catalog_consumer::tests::plugin_check_reply_fixtures_match_bytes -- --exact
+PLEXUS_REGENERATE_PLUGIN_CHECK_REPLIES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib catalog_consumer::tests::plugin_check_reply_fixtures_match_bytes -- --exact
 ```
 
 Then run `shasum -a 256 README.md *.json > SHA256SUMS` in this directory.

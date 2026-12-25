@@ -12,7 +12,7 @@ The inputs and independent length/truncation assertions live in
 Regenerate intentionally with:
 
 ```sh
-PLEXUS_REGENERATE_GITHUB_READ_TAIL_VECTORS=1 cargo test --locked -p plexus-module github_read_frame_tests::size_tests::tail_shape_vectors_pin_short_and_escaped_lengths -- --exact
+PLEXUS_REGENERATE_GITHUB_READ_TAIL_VECTORS=1 cargo test --locked -p plexus-module --features plexus-module/test-support github_read_frame_tests::size_tests::tail_shape_vectors_pin_short_and_escaped_lengths -- --exact
 ```
 
 The separate real-frame tests cover default/oversized requests and dispatch

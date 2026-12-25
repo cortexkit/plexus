@@ -53,7 +53,7 @@ measurement.
 
 ```sh
 PLEXUS_REGENERATE_SEARCH_USAGE_REPORTS=1 \
-  cargo test --locked -p plexus-module --test conformance \
+  cargo test --locked -p plexus-module --features plexus-module/test-support --test conformance \
   search_budget::usage_reports::
 ```
 

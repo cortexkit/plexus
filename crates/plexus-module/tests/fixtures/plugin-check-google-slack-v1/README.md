@@ -52,7 +52,7 @@ Run the test without the environment variable to replay every request and
 compare its recording byte for byte. To regenerate from the repository root:
 
 ```sh
-PLEXUS_REGENERATE_PLUGIN_CHECK_GOOGLE_SLACK_V1=1 cargo test --locked -p plexus-module --lib catalog_consumer::tests::google_slack_recordings::google_slack_recordings_match_the_real_handler -- --exact
+PLEXUS_REGENERATE_PLUGIN_CHECK_GOOGLE_SLACK_V1=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib catalog_consumer::tests::google_slack_recordings::google_slack_recordings_match_the_real_handler -- --exact
 (
   cd crates/plexus-module/tests/fixtures/plugin-check-google-slack-v1
   export LC_ALL=C

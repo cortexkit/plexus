@@ -21,5 +21,5 @@ To regenerate after an intentional wire change, run in a writable Linux
 checkout, review the new JSON and `SHA256SUMS`, and rerun without the flag:
 
 ```sh
-PLEXUS_REGENERATE_CATALOG_SELECTION_FIXTURES=1 cargo test --locked -p plexus-module --lib tool_provider::tests::catalog_selection_wire_vectors_match_reply
+PLEXUS_REGENERATE_CATALOG_SELECTION_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib tool_provider::tests::catalog_selection_wire_vectors_match_reply
 ```

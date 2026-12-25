@@ -71,7 +71,7 @@ The producing test uses this fixed setup so `body` and `headers` are determinist
 From the repository root on Linux:
 
 ```sh
-PLEXUS_REGENERATE_GITHUB_SECURITY_REPORT_SAMPLES=1 cargo test --locked -p plexus-module --lib security_report_tests
+PLEXUS_REGENERATE_GITHUB_SECURITY_REPORT_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib security_report_tests
 ```
 
 This rewrites `notice-publish.json` and `SHA256SUMS` from the two checked-in

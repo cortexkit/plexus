@@ -110,7 +110,7 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
 Regenerate on Linux from the repository root:
 
 ```sh
-PLEXUS_REGENERATE_LOCAL_MCP_FIXTURES=1 cargo test --locked -p plexus-module --lib connections_app_tests::local_mcp::local_mcp_samples -- --exact
+PLEXUS_REGENERATE_LOCAL_MCP_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib connections_app_tests::local_mcp::local_mcp_samples -- --exact
 ```
 
 The test rewrites the samples and `SHA256SUMS`. In compare mode it checks its

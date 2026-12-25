@@ -20,6 +20,6 @@ strips it before review and hashing; the `plugin-review-v2` and
 Regenerate from the repository root:
 
 ```sh
-PLEXUS_REGENERATE_PLUGIN_CHECK_ASKS_V1_REPLIES=1 cargo test --locked -p plexus-module --lib check_asks_samples_match_the_real_handler
+PLEXUS_REGENERATE_PLUGIN_CHECK_ASKS_V1_REPLIES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib check_asks_samples_match_the_real_handler
 (cd crates/plexus-module/tests/fixtures/plugin-check-asks-v1 && shasum -a 256 README.md *.json > SHA256SUMS)
 ```

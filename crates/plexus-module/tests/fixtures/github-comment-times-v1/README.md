@@ -17,7 +17,7 @@ added may omit both.
 Regenerate on Linux from the repository root:
 
 ```sh
-PLEXUS_REGENERATE_GITHUB_COMMENT_TIMES_SAMPLES=1 cargo test --locked -p plexus-module --lib github_comment_times_samples_match_relay_bodies
+PLEXUS_REGENERATE_GITHUB_COMMENT_TIMES_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib github_comment_times_samples_match_relay_bodies
 ```
 
 Run the same test without the environment variable to compare the relay's

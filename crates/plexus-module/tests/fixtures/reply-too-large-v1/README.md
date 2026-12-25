@@ -71,7 +71,7 @@ ordinary missing-call-key refusal, not a fabricated held-call result.
 all 31 files and verifies `SHA256SUMS`. Deliberate regeneration:
 
 ```sh
-PLEXUS_REGENERATE_REPLY_TOO_LARGE_V1=1 cargo test --locked -p plexus-module remaining_tool_guard_tests::handler_reply_fixtures_match_bytes
+PLEXUS_REGENERATE_REPLY_TOO_LARGE_V1=1 cargo test --locked -p plexus-module --features plexus-module/test-support remaining_tool_guard_tests::handler_reply_fixtures_match_bytes
 ```
 
 Run on Linux as required by `.cortexkit/WORKER.md`. When regenerating remotely,

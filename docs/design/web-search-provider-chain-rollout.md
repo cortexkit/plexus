@@ -81,7 +81,7 @@ Run these offline commands on the Linux build server from the reviewed checkout
 ```sh
 cargo --version
 rustc --version
-cargo test --locked -p plexus-core --lib -- web_search
+cargo test --locked -p plexus-core --features plexus-core/test-support --lib -- web_search
 cargo run --locked -p plexus-module --bin ck-plexus -- --check-catalog catalog
 git diff --exit-code 33223121e9fcbbe6d63d0596ce68f3bfbb9a0f32 -- catalog/tavily.jsonc catalog/firecrawl.jsonc
 bash scripts/rust-test-gate.sh

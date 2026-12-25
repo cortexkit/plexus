@@ -108,7 +108,7 @@ one row per action, and a sign-in row is added if the connector requires it.
 Regenerate the replies from the repository root:
 
 ```
-PLEXUS_REGENERATE_PLUGIN_REVIEW_V2_REPLIES=1 cargo test --locked -p plexus-module --lib catalog_consumer::tests::review_v2::
+PLEXUS_REGENERATE_PLUGIN_REVIEW_V2_REPLIES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib catalog_consumer::tests::review_v2::
 ```
 
 Then run `shasum -a 256 README.md *.json > SHA256SUMS` in this directory.

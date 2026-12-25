@@ -214,8 +214,8 @@ before applying changes. For all three tool operations, the daemon must put
 Regenerate on Linux from the repository root:
 
 ```sh
-PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES=1 cargo test --locked -p plexus-module --lib connections_app_tests::connections_app_samples -- --exact
-PLEXUS_REGENERATE_PHONE_TOOLS_FIXTURES=1 cargo test --locked -p plexus-module --lib connections_app_tests::tools::production_phone_can_review_and_change_server_tools -- --exact
+PLEXUS_REGENERATE_CONNECTIONS_APP_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib connections_app_tests::connections_app_samples -- --exact
+PLEXUS_REGENERATE_PHONE_TOOLS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib connections_app_tests::tools::production_phone_can_review_and_change_server_tools -- --exact
 ```
 
 Each test regenerates its own samples and refreshes the shared `SHA256SUMS`.

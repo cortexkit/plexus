@@ -46,6 +46,6 @@ than 200 bytes. A card with exactly one package is as before; see `plugin-access
 and `plugin-picks-preselected-v1`.
 
 To regenerate, run
-`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib several_plugin`,
+`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib several_plugin`,
 then refresh `SHA256SUMS` with `shasum -a 256 README.md *.json > SHA256SUMS` in this
 directory.

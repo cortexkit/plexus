@@ -21,5 +21,5 @@ To regenerate the two pairs in a writable Linux checkout, run the following,
 review the JSON and `SHA256SUMS`, and rerun without the flag:
 
 ```sh
-PLEXUS_REGENERATE_CATALOG_REMOVED_FIXTURES=1 cargo test --locked -p plexus-module --lib catalog_removed_wire_vectors_match_reply
+PLEXUS_REGENERATE_CATALOG_REMOVED_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib catalog_removed_wire_vectors_match_reply
 ```

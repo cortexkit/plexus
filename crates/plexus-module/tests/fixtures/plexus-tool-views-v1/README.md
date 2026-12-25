@@ -48,16 +48,16 @@ value. The committed durations are real measurements from the capture run.
 Verify all samples and their behavior tests with:
 
 ```sh
-cargo test --locked -p plexus-module tool_display
+cargo test --locked -p plexus-module --features plexus-module/test-support tool_display
 ```
 
 To intentionally recapture the samples in a writable Linux checkout, run:
 
 ```sh
-PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module tool_provider::tests::tool_display_catalog_sample_matches_chat_views_request
-PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module tool_provider::tests::tool_display_view_sample_matches_the_provider_route
-PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module code_search_tests::tool_display_code_search_samples_come_from_the_real_handler
-PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module web_search_tests::tool_display_web_search_samples_come_from_the_real_handler
+PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support tool_provider::tests::tool_display_catalog_sample_matches_chat_views_request
+PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support tool_provider::tests::tool_display_view_sample_matches_the_provider_route
+PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support code_search_tests::tool_display_code_search_samples_come_from_the_real_handler
+PLEXUS_REGENERATE_TOOL_VIEW_SAMPLES=1 cargo test --locked -p plexus-module --features plexus-module/test-support web_search_tests::tool_display_web_search_samples_come_from_the_real_handler
 cd crates/plexus-module/tests/fixtures/plexus-tool-views-v1
 export LC_ALL=C
 sha256sum *.json > SHA256SUMS

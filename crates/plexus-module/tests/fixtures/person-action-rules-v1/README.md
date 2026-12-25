@@ -18,7 +18,7 @@ filing carries `everyday: true`.
 To regenerate the sample and its checksum:
 
 ```sh
-PLEXUS_REGENERATE_LOCAL_CARD_FIXTURE=1 cargo test --locked -p plexus-module --test it local_card_email_sample_matches_the_requester
+PLEXUS_REGENERATE_LOCAL_CARD_FIXTURE=1 cargo test --locked -p plexus-module --features plexus-module/test-support --test it local_card_email_sample_matches_the_requester
 ```
 
 `app-ops.json` captures the operator-app handlers through the Plexus provider
@@ -82,7 +82,7 @@ All other fields come from the handlers unchanged.
 Regenerate on Linux with:
 
 ```sh
-PLEXUS_REGENERATE_APP_OPS_FIXTURES=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::app_operation_samples
+PLEXUS_REGENERATE_APP_OPS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib connections_app_tests::app_ops::samples::app_operation_samples
 ```
 
 `permissions-list.json` captures five rows from the permissions list handler:
@@ -108,7 +108,7 @@ An allow that a deny covers completely has `stopped_by` with that deny's row `id
 Regenerate on Linux with:
 
 ```sh
-PLEXUS_REGENERATE_PERMISSIONS_RULE_FIXTURE=1 cargo test --locked -p plexus-module --lib permissions_list_rule_samples
+PLEXUS_REGENERATE_PERMISSIONS_RULE_FIXTURE=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib permissions_list_rule_samples
 ```
 
 `rule-id-join.json` proves the phone's join: every `policies.list` rule `id`
@@ -136,7 +136,7 @@ lists show the display name (`A Fonso (agent-a) ...`).
 Regenerate on Linux with:
 
 ```sh
-PLEXUS_REGENERATE_RULE_ID_JOIN_FIXTURE=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::rule_id_join_samples
+PLEXUS_REGENERATE_RULE_ID_JOIN_FIXTURE=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib connections_app_tests::app_ops::samples::rule_id_join_samples
 ```
 
 `wildcard-action-rule.json` records one whole-action `*` allow rule through the
@@ -151,7 +151,7 @@ fields come from the handlers unchanged.
 Regenerate on Linux with:
 
 ```sh
-PLEXUS_REGENERATE_WILDCARD_RULE_FIXTURE=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::samples::wildcard_action_rule_samples
+PLEXUS_REGENERATE_WILDCARD_RULE_FIXTURE=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib connections_app_tests::app_ops::samples::wildcard_action_rule_samples
 ```
 
 ## Changes to earlier samples
@@ -182,5 +182,5 @@ Only the generated deny rule ID is replaced with a fixed value. The remaining
 reply fields come from the handlers unchanged. Regenerate on Linux with:
 
 ```sh
-PLEXUS_REGENERATE_UNAVAILABLE_ACTION_FIXTURE=1 cargo test --locked -p plexus-module --lib connections_app_tests::app_ops::unavailable_action::unavailable_action_samples
+PLEXUS_REGENERATE_UNAVAILABLE_ACTION_FIXTURE=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib connections_app_tests::app_ops::unavailable_action::unavailable_action_samples
 ```

@@ -7,7 +7,7 @@ The activation suite consumes the [tagged install review replies][review] and
 uses synthetic variants for cases the tagged samples do not cover.
 
 To regenerate these three files, run
-`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module catalog_consumer::activation::tests::access::`.
+`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support catalog_consumer::activation::tests::access::`.
 
 `tools-catalog.json` pins a head catalog with REST and remote MCP tools.
 `tools-retired-tag-catalog.json` shows that selecting a removed plugin's tag
@@ -54,8 +54,8 @@ instance without its own grant notice, so compare a notice with
 for equality comparison only, not request inputs or authority. The switch
 samples use placeholders for instances minted from random request IDs.
 
-To recapture the publications, run `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib plugin_access_grant_instances_match_captured_publications`
-and `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib upgrade_offered_tools_publish_tools_changed_with_the_new_instance`.
+To recapture the publications, run `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib plugin_access_grant_instances_match_captured_publications`
+and `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib upgrade_offered_tools_publish_tools_changed_with_the_new_instance`.
 
 `revoke-confirmation-refusals.json` pins the same refusal bytes as grant
 confirmation for direct plugin, Permissions, and admin grant revokes.
@@ -68,7 +68,7 @@ operation from a paired desktop. The handler test uses the recorded `app` bind f
 Phones still revoke through Cingulate's `permissions.revoke`.
 
 To regenerate the list, switch and migration replies, run
-`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --lib plugin_access::tests::`.
+`PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib plugin_access::tests::`.
 Refresh `SHA256SUMS` with `shasum -a 256 *.json entorhinal/*.json > SHA256SUMS`
 in this directory after any regeneration. Do not edit the vendored samples.
 
