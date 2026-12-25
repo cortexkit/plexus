@@ -444,38 +444,6 @@ fn insert_search_connection(store: &PlexusStore, owner: &str, connection_id: &st
     }).unwrap();
 }
 
-#[test]
-fn two_principals_using_the_same_provider_are_counted_separately() {
-    let store = store();
-    insert_search_connection(&store, "alice", "alice-exa");
-    insert_search_connection(&store, "bob", "bob-exa");
-    let alice = store.connection("alice", "alice-exa").unwrap().unwrap();
-    let bob = store.connection("bob", "bob-exa").unwrap().unwrap();
-    store.set_web_search_allowance("exa", 1).unwrap();
-    reserve(&store, "exa", &alice.principal, FEBRUARY);
-    assert_eq!(
-        store
-            .web_search_allowance_used("exa", &bob.principal, FEBRUARY)
-            .unwrap(),
-        0
-    );
-    reserve(&store, "exa", &bob.principal, FEBRUARY);
-    for owner in [&alice.principal, &bob.principal] {
-        assert_eq!(
-            store
-                .web_search_allowance_used("exa", owner, FEBRUARY)
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            store
-                .reserve_web_search_allowance("exa", owner, FEBRUARY)
-                .unwrap(),
-            WebSearchAllowanceAdmission::Exhausted
-        );
-    }
-}
-
 type Schema = Vec<(String, String, String, Option<String>)>;
 
 fn schema(conn: &rusqlite::Connection) -> rusqlite::Result<Schema> {

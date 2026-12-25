@@ -1,10 +1,10 @@
 //! Shipped Parallel manifest exercised through governed dispatch and the real
 //! REST response path. No live provider or vault is contacted.
+//! `perplexity.rs` tests the errors that the chain treats alike for every provider.
 
 use super::*;
 use crate::credentials::{CredentialError, ResolvedCredential};
 use crate::rest_api::{RestConfig, RestTransport};
-use crate::transport::{TransportRequest, TransportResponse};
 use std::sync::Mutex;
 
 const CONNECTION: &str = "parallel-rest";
@@ -13,7 +13,6 @@ const CREDENTIAL: &str = "apikey:parallel";
 #[derive(Default)]
 struct RecordingVault {
     requested: Mutex<Vec<String>>,
-    failures: Mutex<Vec<u16>>,
 }
 
 impl CredentialSource for RecordingVault {
@@ -24,9 +23,6 @@ impl CredentialSource for RecordingVault {
             None,
             7,
         ))
-    }
-    fn report_id_auth_failure(&self, _: &str, status: u16) {
-        self.failures.lock().unwrap().push(status);
     }
 }
 
@@ -202,72 +198,6 @@ fn keyed_ga_post_sends_native_filters_without_a_beta_header() {
 }
 
 #[test]
-fn empty_is_served_and_bad_requests_are_terminal_without_cooldown() {
-    let recorded = recorded_search("empty");
-    let response = recorded.result.unwrap();
-    assert_eq!(
-        (response.backend.as_str(), response.results.len()),
-        ("parallel", 0)
-    );
-    assert!(recorded.service.chain_cooldowns.lock().unwrap().is_empty());
-    for record in ["bad_request", "unprocessable"] {
-        let recorded = recorded_search(record);
-        assert_eq!(
-            recorded.result,
-            Err(WebSearchRefusal::RequestRejected {
-                backend: "parallel".into()
-            })
-        );
-        assert!(recorded.service.chain_cooldowns.lock().unwrap().is_empty());
-        assert!(recorded.vault.failures.lock().unwrap().is_empty());
-    }
-}
-
-#[test]
-fn recorded_http_outcomes_have_closed_reasons_and_cooldowns() {
-    for (record, reason, cooldown) in [
-        ("payment_required", SkipReason::Quota, 3_600_000),
-        // The shared transport currently strips quota wording without exposing
-        // a quota signal, so non-402 quota bodies take the unavailable path.
-        ("quota_forbidden", SkipReason::Unavailable, 60_000),
-        ("unauthorized", SkipReason::Credential, 60_000),
-        ("forbidden", SkipReason::Unavailable, 60_000),
-        ("rate_limited", SkipReason::Throttled, 60_000),
-        ("rate_limited_retry", SkipReason::Throttled, 7_000),
-        ("server_error", SkipReason::Unavailable, 60_000),
-        ("malformed", SkipReason::Unavailable, 60_000),
-        ("no_body", SkipReason::Unavailable, 60_000),
-    ] {
-        let recorded = recorded_search(record);
-        assert_eq!(
-            recorded.result,
-            Err(unavailable(&[("parallel", reason)])),
-            "{record}"
-        );
-        assert_eq!(
-            recorded
-                .service
-                .chain_cooldowns
-                .lock()
-                .unwrap()
-                .get(CONNECTION)
-                .copied(),
-            Some(NOW + cooldown),
-            "{record}"
-        );
-        assert_eq!(
-            *recorded.vault.failures.lock().unwrap(),
-            if record == "unauthorized" {
-                vec![401]
-            } else {
-                vec![]
-            },
-            "{record}"
-        );
-    }
-}
-
-#[test]
 fn capability_skip_has_no_dispatch_count_or_cooldown_and_boundary_is_served() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("parallel-capability");
     connect(&engine);
@@ -333,139 +263,4 @@ fn capability_skip_has_no_dispatch_count_or_cooldown_and_boundary_is_served() {
         1
     );
     assert!(service.chain_cooldowns.lock().unwrap().is_empty());
-}
-
-struct LocalOutcome {
-    response: TransportResponse,
-    dispatched: Mutex<Vec<String>>,
-}
-
-impl crate::transport::Transport for LocalOutcome {
-    fn dispatch(&self, request: TransportRequest, _: &ResolvedCredential) -> TransportResponse {
-        self.dispatched
-            .lock()
-            .unwrap()
-            .push(request.connection_id.clone());
-        if request.connection_id == CONNECTION {
-            self.response.clone()
-        } else {
-            TransportResponse::success(
-                json!({"results": [{"url": "https://fallback.example/", "title": "Fallback", "text": "Fallback excerpt"}]}),
-            )
-        }
-    }
-}
-
-#[test]
-fn local_transmission_outcomes_move_on_and_not_sent_releases_allowance() {
-    use crate::transport::TransmissionState::{NotSent, OutcomeUnknown, Sent};
-    for (name, transmission, error, retry, reason, cooldown, used) in [
-        (
-            "not-sent",
-            NotSent,
-            None,
-            None,
-            SkipReason::Unavailable,
-            60_000,
-            0,
-        ),
-        (
-            "local-throttle",
-            NotSent,
-            None,
-            Some(9_000),
-            SkipReason::Throttled,
-            9_000,
-            0,
-        ),
-        (
-            "unknown",
-            OutcomeUnknown,
-            None,
-            None,
-            SkipReason::Unavailable,
-            60_000,
-            1,
-        ),
-        (
-            "timeout",
-            OutcomeUnknown,
-            Some("timeout"),
-            None,
-            SkipReason::Unavailable,
-            60_000,
-            1,
-        ),
-        (
-            "no-body",
-            Sent,
-            None,
-            None,
-            SkipReason::Unavailable,
-            60_000,
-            1,
-        ),
-    ] {
-        let (fixture, _) =
-            super::super::super::tests::granted_exa_engine(&format!("parallel-local-{name}"));
-        connect(&fixture);
-        fixture
-            .store()
-            .set_web_search_allowance("parallel", 5)
-            .unwrap();
-        let mut response = TransportResponse::success(Value::Null);
-        response.response = None;
-        response.transmission = transmission;
-        response.error_code = error.map(str::to_string);
-        response.retry_after_ms = retry;
-        let transport = Arc::new(LocalOutcome {
-            response,
-            dispatched: Mutex::new(Vec::new()),
-        });
-        let engine = GovernanceEngine::new(
-            fixture.store().clone(),
-            Arc::new(RecordingVault::default()),
-            transport.clone(),
-        );
-        let service = service();
-        let result = service
-            .search(
-                &engine,
-                "direct",
-                json!({"query": "weather report"}).as_object().unwrap(),
-            )
-            .unwrap();
-        assert_eq!(result.backend, "exa", "{name} must fall through");
-        assert_eq!(*transport.dispatched.lock().unwrap(), [CONNECTION, "exa"]);
-        assert_eq!(
-            engine
-                .store()
-                .web_search_allowance_used("parallel", "direct", NOW)
-                .unwrap(),
-            used,
-            "{name}"
-        );
-        assert_eq!(
-            service
-                .chain_cooldowns
-                .lock()
-                .unwrap()
-                .get(CONNECTION)
-                .copied(),
-            Some(NOW + cooldown)
-        );
-        let audit = engine
-            .store()
-            .list_audit("direct")
-            .unwrap()
-            .into_iter()
-            .find(|row| row.gate.as_deref() == Some("web_search"))
-            .unwrap();
-        let summary: Value =
-            serde_json::from_str(audit.args_redaction_summary.as_ref().unwrap()).unwrap();
-        assert_eq!(
-            summary["skipped"],
-            json!([{"provider": "parallel", "reason": reason}])
-        );
-    }
 }

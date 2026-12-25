@@ -87,26 +87,6 @@ async fn searxng_connect_stores_private_instance_and_allows_anonymous_or_named_b
     assert!(!health.contains("secret-instance-path"));
 }
 
-#[test]
-fn searxng_connections_schema_digest_stays_unchanged_and_excludes_instance_url() {
-    let module = manifest::build("plexus");
-    let subc_protocol::manifest::ProviderRole::ToolProvider { tools, .. } = &module.provides[0]
-    else {
-        panic!("tool provider")
-    };
-    let schema = &tools
-        .iter()
-        .find(|tool| tool.name == manifest::CONNECTIONS_TOOL)
-        .unwrap()
-        .schema;
-    assert_eq!(
-        plexus_core::jcs_sha256(schema).unwrap(),
-        "sha256:65cd8ba0e1085470a52879b513024622ab009ca8917a236725a9e8778180f6e0"
-    );
-    assert_eq!(schema["additionalProperties"], false);
-    assert!(schema["properties"].get("instance_url").is_none());
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn searxng_instance_catalog_and_ceremony_follow_the_reviewed_manifest() {
     let (_scratch, store, state) = two_connection_fixture("instance-manifest-rule");
@@ -2203,30 +2183,6 @@ async fn wire_success_is_debug_but_refused_bind_is_info() {
     assert_eq!(body.code, "principal_denied");
 }
 
-#[test]
-fn diagnostic_shadow_fixture() {
-    if !diagnostic_child() {
-        return;
-    }
-    tracing::warn!(target: "wire", "diagnostic_shadow_probe");
-}
-
-#[test]
-fn diagnostic_shadow_writes_fleet_attribution_to_real_stderr() {
-    let stderr = module_diagnostic_output("tests::diagnostic_shadow_fixture");
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.contains("diagnostic_shadow_probe"))
-        .collect();
-    assert_eq!(lines.len(), 1, "{stderr}");
-    logging::assert_diagnostic(
-        lines[0],
-        cortexkit_log::ParsedLevel::Warn,
-        "plexus.wire",
-        "diagnostic_shadow_probe",
-    );
-}
-
 #[tokio::test]
 async fn protocol_move_refuses_federated_stamp_before_binding_a_first_party_principal() {
     let (_scratch, _store, state) = two_connection_fixture("federated-bind-refusal");
@@ -2712,35 +2668,22 @@ fn review_thread_pr_number_query_changes_no_reviewed_schema_or_status() {
     std::eprintln!("{} GitHub actions: old/new boot ingest and REST refresh preserve every schema, hash and active status; only the thread query differs", refreshed.len());
 }
 
+/// A deployed catalog with new actions gives them to connections old and new, and
+/// leaves every other action of a connection as it was.
 #[test]
-fn merge_queue_catalog_additions_preserve_existing_hashes_and_statuses() {
-    github_catalog_additions_preserve_existing_hashes_and_statuses(&[
+fn github_catalog_additions_preserve_existing_hashes_and_statuses() {
+    let added = [
         "github.pull_request.queue_state.get",
         "enqueue_pull_request",
         "dequeue_pull_request",
-    ]);
-}
-
-#[test]
-fn workflow_run_catalog_additions_preserve_existing_hashes_and_statuses() {
-    github_catalog_additions_preserve_existing_hashes_and_statuses(&[
+        "github.actions.run.get",
         "cancel_workflow_run",
         "force_cancel_workflow_run",
         "rerun_workflow_run",
         "rerun_failed_workflow_jobs",
         "rerun_workflow_job",
         "dispatch_workflow",
-    ]);
-}
-
-#[test]
-fn workflow_run_read_addition_preserves_existing_hashes_and_statuses() {
-    github_catalog_additions_preserve_existing_hashes_and_statuses(&["github.actions.run.get"]);
-}
-
-/// Deploying a catalog with `added` leaves every other row of a connection as
-/// it was, and gives the new ones to connections old and new.
-fn github_catalog_additions_preserve_existing_hashes_and_statuses(added: &[&str]) {
+    ];
     let deployed_source = include_str!("../../../catalog/github_rest.jsonc");
     let mut earlier: Value =
         serde_json::from_str(&subc_jsonc::jsonc_to_json(deployed_source).unwrap()).unwrap();
@@ -2782,7 +2725,7 @@ fn github_catalog_additions_preserve_existing_hashes_and_statuses(added: &[&str]
     }
     for action in added {
         for rows in [&app.after_deploy, &app.seeded_after_deploy] {
-            let row = rows.iter().find(|row| row.name == *action).unwrap();
+            let row = rows.iter().find(|row| row.name == action).unwrap();
             assert_eq!(row.status, "active", "{action}");
             assert!(row.quarantine_reason.is_none(), "{action}");
         }

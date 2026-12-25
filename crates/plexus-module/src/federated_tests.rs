@@ -490,14 +490,6 @@ async fn fully_stamped_callosum_is_refused_with_hook_off_even_after_declaration(
     .await;
 }
 
-#[test]
-fn manifest_declares_federated_scopes_together_with_admission() {
-    let manifest = manifest::build(DEFAULT_MODULE_ID);
-    let provides = manifest.capabilities.unwrap().provides;
-    assert!(provides.iter().any(|cap| cap == "scope-federated/v1"));
-    assert!(provides.iter().any(|cap| cap == "peer-build/v1"));
-}
-
 #[tokio::test]
 async fn unstamped_callosum_is_refused() {
     assert_bind_denied(

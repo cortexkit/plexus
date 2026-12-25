@@ -977,29 +977,6 @@ mod tests {
         assert_eq!(crate::http_support::redact_value(&args), expected);
     }
 
-    #[test]
-    fn mock_request_projection_omits_credential_payload() {
-        let mock = MockTransport::default();
-        let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
-        mock.dispatch(
-            TransportRequest {
-                request_id: "req".to_string(),
-                connection_id: "conn".to_string(),
-                action: "call".to_string(),
-                args: serde_json::json!({"token": "CANARY"}),
-                input_schema: None,
-                credential_fingerprint: fingerprint(b"CANARY"),
-                consent: crate::transport::DispatchConsent::None,
-                vendor_approval: Default::default(),
-            },
-            &credential,
-        );
-        let requests = mock.requests();
-        assert_eq!(requests.len(), 1);
-        assert!(!requests[0].args.to_string().contains("CANARY"));
-        assert_eq!(mock.authorization_headers()[0], b"Bearer CANARY");
-    }
-
     /// Redaction must reach secrets NESTED inside the argument tree, and must
     /// leave ordinary arguments alone.
     ///

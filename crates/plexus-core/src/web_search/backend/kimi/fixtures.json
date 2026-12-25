@@ -20,16 +20,6 @@
     "headers": "",
     "body": "{\"error\": {\"message\": \"limit must be between 1 and 20\", \"type\": \"invalid_request\"}}"
   },
-  "unauthorized": {
-    "status": 401,
-    "headers": "",
-    "body": ""
-  },
-  "forbidden": {
-    "status": 403,
-    "headers": "",
-    "body": ""
-  },
   "client_canceled": {
     "status": 408,
     "headers": "",
@@ -39,11 +29,6 @@
     "status": 429,
     "headers": "X-RateLimit-Limit: 5\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 1790596801\r\n",
     "body": "{\"error\": {\"message\": \"project qps limit exceeded\", \"type\": \"rate_limited\"}}"
-  },
-  "rate_limited_retry": {
-    "status": 429,
-    "headers": "Retry-After: 7\r\n",
-    "body": "{\"error\": {\"message\": \"rate limit store unavailable\", \"type\": \"rate_limit_unavailable\"}}"
   },
   "server_error": {
     "status": 500,

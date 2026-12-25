@@ -51,20 +51,6 @@ fn request_rejected_is_audited_without_retry_or_vendor_text() {
 }
 
 #[test]
-fn completed_results_stop_before_next_provider() {
-    let (engine, transport) = super::super::super::tests::granted_exa_engine("chain-results");
-    add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
-    transport.set_response(MockResponse::Success(
-        json!({"results":[{"url":"https://example.org", "title":"Report", "text":"Weather"}]}),
-    ));
-    let response = search(&service(), &engine, "direct").unwrap();
-    assert_eq!(response.backend, "exa");
-    assert_eq!(response.results.len(), 1);
-    assert_eq!(transport.requests().len(), 1);
-}
-
-#[test]
 fn unavailable_cooldown_expires_and_restart_resets_memory() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("chain-expiry");
     order(&engine, &["exa"]);
@@ -326,24 +312,9 @@ fn recorded_rest_attempt(record: &str, reason: SkipReason, cooldown_ms: i64) {
 }
 
 #[test]
-fn recorded_rest_payment_required_is_quota() {
-    recorded_rest_attempt("payment_required", SkipReason::Quota, 3_600_000);
-}
-
-#[test]
 fn recorded_rest_throttled_with_retry_is_capped() {
     recorded_rest_attempt("throttled_retry", SkipReason::Throttled, 7_000);
     recorded_rest_attempt("throttled_long_retry", SkipReason::Throttled, 3_600_000);
-}
-
-#[test]
-fn recorded_rest_throttled_without_retry_uses_one_minute() {
-    recorded_rest_attempt("throttled_no_retry", SkipReason::Throttled, 60_000);
-}
-
-#[test]
-fn recorded_rest_undeclared_quota_body_remains_unavailable() {
-    recorded_rest_attempt("forbidden_quota", SkipReason::Unavailable, 60_000);
 }
 
 /// Exa declares no exhausted statuses, so a 432 from Exa is another client

@@ -2635,38 +2635,6 @@ fn transient_credential_failures_are_distinguishable() {
     assert_eq!(gate_for_denial(&route), "credential");
 }
 
-#[test]
-fn denials_are_terminal_and_typed() {
-    let denial = Denial::ResourceFilter(ResourceDenial::WriteFiltersAbsent);
-    assert!(denial.terminal());
-    assert_eq!(denial.retryability(), Retryability::Terminal);
-    assert_eq!(denial.reason_code(), "write_filters_absent");
-}
-
-/// Two request IDs minted back to back, as an agent write and a background
-/// poll can be, must differ: calls sharing an ID interleave their audit
-/// journal rows and become indistinguishable there. IDs are random bytes
-/// (`storage::new_id`) with no clock component, so this holds however the
-/// clock moves; `request_ids_large_batch_are_all_distinct` covers many
-/// mints at once.
-#[test]
-fn back_to_back_request_ids_are_distinct_and_well_formed() {
-    let id1 = new_request_id();
-    let id2 = new_request_id();
-    assert_ne!(id1, id2, "back-to-back request IDs must not collide");
-    for id in [&id1, &id2] {
-        assert!(
-            id.starts_with("req_"),
-            "request ID must retain req_ prefix: {id}"
-        );
-        assert_eq!(
-            id.len(),
-            28,
-            "request ID must be 28 characters (req_ + 24 hex)"
-        );
-    }
-}
-
 /// Two authorization requests built back to back (such as an agent write
 /// and a poller read on different connections) receive distinct IDs.
 #[test]

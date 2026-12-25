@@ -53,6 +53,16 @@ fn all_registered_fixtures_run_end_to_end_green() {
             "fixture '{name}' has a non-passed step:\n{}",
             evidence.human_summary()
         );
+        // These vendors declare a write that asks first, so that step has to run.
+        // A skipped step counts as passed.
+        if ["linear", "sentry", "restdemo"].contains(name) {
+            let write_step = evidence
+                .steps
+                .iter()
+                .find(|step| step.step.as_str() == "ask_first_write")
+                .expect("ask_first_write step");
+            assert!(write_step.skipped.is_none(), "{name} write must not skip");
+        }
     }
 }
 
@@ -192,45 +202,6 @@ fn an_unusable_temp_directory_is_a_reported_error_for_explicit_endpoints() {
 }
 
 #[test]
-fn linear_fixture_runs_green_against_stub_server() {
-    let evidence = evidence_for("linear");
-    assert!(
-        evidence.passed,
-        "linear fixture failed at {:?}:\n{}",
-        evidence.failed_step,
-        evidence.human_summary()
-    );
-    assert_eq!(evidence.steps.len(), 9);
-    assert!(evidence.steps.iter().all(|step| step.passed));
-    // Ask-first write must run (not skip) for Linear create_issue.
-    let write_step = evidence
-        .steps
-        .iter()
-        .find(|step| step.step.as_str() == "ask_first_write")
-        .expect("ask_first_write step");
-    assert!(write_step.skipped.is_none(), "linear write must not skip");
-}
-
-#[test]
-fn sentry_fixture_runs_green_against_stub_server() {
-    let evidence = evidence_for("sentry");
-    assert!(
-        evidence.passed,
-        "sentry fixture failed at {:?}:\n{}",
-        evidence.failed_step,
-        evidence.human_summary()
-    );
-    assert_eq!(evidence.steps.len(), 9);
-    assert!(evidence.steps.iter().all(|step| step.passed));
-    let write_step = evidence
-        .steps
-        .iter()
-        .find(|step| step.step.as_str() == "ask_first_write")
-        .expect("ask_first_write step");
-    assert!(write_step.skipped.is_none(), "sentry write must not skip");
-}
-
-#[test]
 fn notion_fixture_runs_green_with_s3_escalation() {
     let evidence = evidence_for("notion");
     assert!(
@@ -262,26 +233,6 @@ fn notion_fixture_runs_green_with_s3_escalation() {
             .all(|step| step.step.as_str() != "ask_first_write"),
         "notion must use s3_escalation instead of ask_first_write"
     );
-}
-
-#[test]
-fn restdemo_fixture_runs_green_against_rest_stub() {
-    let evidence = evidence_for("restdemo");
-    assert!(
-        evidence.passed,
-        "restdemo fixture failed at {:?}:\n{}",
-        evidence.failed_step,
-        evidence.human_summary()
-    );
-    assert_eq!(evidence.steps.len(), 9);
-    assert!(evidence.steps.iter().all(|step| step.passed));
-    // The ask-first write (POST with a JSON body) must run, not skip.
-    let write_step = evidence
-        .steps
-        .iter()
-        .find(|step| step.step.as_str() == "ask_first_write")
-        .expect("ask_first_write step");
-    assert!(write_step.skipped.is_none(), "restdemo write must not skip");
 }
 
 #[test]

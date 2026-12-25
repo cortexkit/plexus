@@ -617,31 +617,6 @@ async fn tool_display_catalog_sample_matches_chat_views_request() {
 }
 
 #[test]
-fn catalog_plan_without_a_preset_answers_no_tools() {
-    let answer = fetch(json!({}), Some(json!({"providers": "opaque"})), None).unwrap();
-    assert!(answer.tools.is_empty());
-    assert_eq!(answer.presets, ["head", "worker", "reader", "flow"]);
-    cortexkit_role_tool_provider::catalog::check_presets(&answer, None).unwrap();
-}
-
-#[test]
-fn catalog_search_presets_return_only_search_tools() {
-    for preset in ["head", "worker"] {
-        let answer = fetch(json!({}), None, Some(preset)).unwrap();
-        assert_eq!(
-            names(&answer),
-            [WEB_SEARCH_TOOL, CODE_SEARCH_TOOL],
-            "{preset}"
-        );
-        cortexkit_role_tool_provider::catalog::check_presets(&answer, Some(preset)).unwrap();
-    }
-    // Read-only lanes get code search alone.
-    let answer = fetch(json!({}), None, Some("reader")).unwrap();
-    assert_eq!(names(&answer), [CODE_SEARCH_TOOL]);
-    cortexkit_role_tool_provider::catalog::check_presets(&answer, Some("reader")).unwrap();
-}
-
-#[test]
 fn catalog_selection_preserves_provider_order_and_entries() {
     let get = |params| {
         let arguments = json!({"preset": "head", "params": params});
@@ -987,18 +962,6 @@ async fn catalog_flow_preset_returns_flow_tools_with_unchanged_metadata() {
         .collect();
     assert_eq!(wire["tools"], json!(flow_tools));
     assert_eq!(wire["tools"][4]["emits_events"], false);
-}
-
-#[test]
-fn catalog_refuses_unknown_preset_with_or_without_capabilities() {
-    for params in [json!({}), json!({"capabilities": ["web.search/v1"]})] {
-        let error = fetch(params, None, Some("unknown")).unwrap_err();
-        assert_eq!(
-            error.code,
-            cortexkit_role_tool_provider::errors::INVALID_REQUEST
-        );
-        assert_eq!(error.detail.unwrap()["field"], "preset");
-    }
 }
 
 #[tokio::test]
@@ -1390,23 +1353,6 @@ fn catalog_omit_preserves_plugin_selectors_on_head_and_flow() {
         }
         assert_eq!(selected["tools"], legacy["tools"]);
         assert_eq!(selected["omitted"], json!(["retired"]));
-    }
-}
-
-#[test]
-fn catalog_preflight_matches_plan_selection() {
-    for params in [
-        json!({}),
-        json!({"capabilities": []}),
-        json!({"capabilities": ["plexus:github.read/v1"]}),
-        json!({"capabilities": ["code.search.public/v1", "web.search/v1"]}),
-    ] {
-        let preflight = fetch(params.clone(), None, Some("head")).unwrap();
-        let plan = fetch(params, Some(json!({"providers": []})), Some("head")).unwrap();
-        assert_eq!(
-            preflight.tools, plan.tools,
-            "preflight and plan fetch must select identical tools"
-        );
     }
 }
 

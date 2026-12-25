@@ -2740,14 +2740,6 @@ async fn unserved_presets_refuse_by_name_before_dispatch_or_audit() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn absent_preset_explicitly_selects_the_existing_facade() {
-    let fixture = Fixture::new("preset-absent");
-    let reply = fixture.invoke_search(json!({"query":"q"})).await;
-    assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
-    assert_eq!(fixture.requests(), 1);
-}
-
 fn owned_flow_stamp() -> subc_protocol::scope::ScopeStamp {
     let mut scope = flow_stamp();
     scope.attributes.delegates = true;

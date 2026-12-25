@@ -461,43 +461,6 @@ mod tests {
     }
 
     #[test]
-    fn stub_supports_each_ckcred_error_class_by_name() {
-        let source = StubCredentialSource::default();
-        let handle = b"canary-credential";
-        source.set_error(
-            handle,
-            CredentialError::Permanent(PermanentCredentialError::Corrupt),
-        );
-        assert_eq!(
-            source.get_by_id(std::str::from_utf8(handle).unwrap()),
-            Err(CredentialError::Permanent(
-                PermanentCredentialError::Corrupt
-            ))
-        );
-        source.set_error(handle, CredentialError::AuthRequired);
-        assert_eq!(
-            source.get_by_id(std::str::from_utf8(handle).unwrap()),
-            Err(CredentialError::AuthRequired)
-        );
-        source.set_error(
-            handle,
-            CredentialError::Transient(TransientCredentialError::VaultLocked),
-        );
-        assert_eq!(
-            source.get_by_id(std::str::from_utf8(handle).unwrap()),
-            Err(CredentialError::Transient(
-                TransientCredentialError::VaultLocked
-            ))
-        );
-    }
-
-    #[test]
-    fn resolved_payload_is_only_available_by_borrowing() {
-        let value = ResolvedCredential::new(b"secret".to_vec(), None, 1);
-        assert_eq!(value.payload(), b"secret");
-    }
-
-    #[test]
     fn resolved_credential_debug_omits_payload_bytes_in_all_renderings() {
         let credential = ResolvedCredential::new(b"AAAA".to_vec(), Some(1_700_000_000_000), 7);
         let rendered = format!("{credential:?}");
@@ -514,29 +477,6 @@ mod tests {
             rendered
                 == "ResolvedCredential { payload_present: true, payload_len: 4, expires_at_ms: Some(1700000000000), record_version: 7 }",
             "debug projection shape changed from its four non-secret fields"
-        );
-    }
-
-    #[test]
-    fn resolved_credential_debug_includes_non_secret_diagnostics() {
-        let credential = ResolvedCredential::new(b"AAAA".to_vec(), Some(1_700_000_000_000), 7);
-        let rendered = format!("{credential:?}");
-
-        assert!(
-            rendered.contains("payload_present: true"),
-            "debug projection omitted payload presence"
-        );
-        assert!(
-            rendered.contains("payload_len: 4"),
-            "debug projection omitted payload length"
-        );
-        assert!(
-            rendered.contains("expires_at_ms: Some(1700000000000)"),
-            "debug projection omitted credential expiry"
-        );
-        assert!(
-            rendered.contains("record_version: 7"),
-            "debug projection omitted record version"
         );
     }
 

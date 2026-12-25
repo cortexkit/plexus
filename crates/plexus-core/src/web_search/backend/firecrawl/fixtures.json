@@ -25,29 +25,14 @@
     "headers": "",
     "body": "{\"success\":false,\"error\":\"Bad Request\",\"details\":[{\"code\":\"too_big\",\"maximum\":100,\"path\":[\"limit\"],\"message\":\"Number must be less than or equal to 100\"}]}"
   },
-  "unauthorized": {
-    "status": 401,
-    "headers": "",
-    "body": "{\"success\":false,\"error\":\"Unauthorized: Invalid token\"}"
-  },
   "payment_required": {
     "status": 402,
     "headers": "",
     "body": "{\"success\":false,\"error\":\"Payment Required: Insufficient credits\"}"
   },
-  "request_timeout": {
-    "status": 408,
-    "headers": "",
-    "body": "{\"success\":false,\"error\":\"Request timed out\"}"
-  },
   "rate_limited_retry": {
     "status": 429,
     "headers": "Retry-After: 7\r\n",
-    "body": "{\"success\":false,\"error\":\"Rate limit exceeded\"}"
-  },
-  "rate_limited_no_retry": {
-    "status": 429,
-    "headers": "",
     "body": "{\"success\":false,\"error\":\"Rate limit exceeded\"}"
   },
   "server_error": {

@@ -1,5 +1,7 @@
 //! Brave's documented replies, sent through the real REST transport built from
-//! the shipped `catalog/brave_rest.jsonc`, and how the chain treats each.
+//! the shipped `catalog/brave_rest.jsonc`: a success, and the two kinds of 429
+//! that Brave's error signals tell apart. The chain treats every provider's
+//! other errors alike; `perplexity.rs` and `outcomes.rs` test those.
 
 use super::*;
 use crate::credentials::{CredentialError, ResolvedCredential};
@@ -98,8 +100,6 @@ struct Recorded {
     /// The request Brave's attempt sent.
     request: String,
     vault: Arc<RecordingVault>,
-    /// The chain fields of the call's `web_search` audit row.
-    audit: Option<Value>,
 }
 
 impl Recorded {
@@ -115,23 +115,13 @@ impl Recorded {
 
 /// One search with order `brave`, answered by the recorded reply `record`.
 fn recorded_search(record: &str) -> Recorded {
-    recorded_walk(record, &["brave"])
-}
-
-/// One search with `order`, which must start with `brave`. Brave's attempt is
-/// answered by the recorded reply `record`; each later provider's attempt, by
-/// an Exa-shaped success. The fake server expects one request per provider.
-fn recorded_walk(record: &str, providers: &[&str]) -> Recorded {
-    assert_eq!(providers.first(), Some(&"brave"));
     let recordings: Value =
         serde_json::from_str(include_str!("../../backend/brave/fixtures.json")).unwrap();
     let response = recordings[record].clone();
     assert!(response.is_object(), "missing recorded response {record}");
     let manifest = shipped_manifest();
-    let (fixture, _) = super::super::super::tests::granted_exa_engine(&format!(
-        "chain-brave-{record}-{}",
-        providers.len()
-    ));
+    let (fixture, _) =
+        super::super::super::tests::granted_exa_engine(&format!("chain-brave-{record}"));
     connect_brave(
         fixture.store(),
         manifest.actions_baseline[0]
@@ -141,33 +131,23 @@ fn recorded_walk(record: &str, providers: &[&str]) -> Recorded {
             .args_schema
             .clone(),
     );
-    order(&fixture, providers);
+    order(&fixture, &["brave"]);
     // Complete durable setup first. Admission then follows the server's lifetime,
     // so preparation before dispatch cannot expire its listener.
-    let requests = Arc::new(Mutex::new(Vec::new()));
+    let received = Arc::new(Mutex::new(String::new()));
     let (endpoint, server) = crate::test_http::FixedRequestServer::start_with_deadline(
-        providers.len(),
+        1,
         "brave",
         std::time::Duration::from_secs(30),
         {
-            let requests = requests.clone();
-            move |index, received| {
-                requests.lock().unwrap().push(received.to_string());
-                let (status, headers, body) = if index == 0 {
-                    (
-                        response["status"].as_u64().unwrap(),
-                        response["headers"].as_str().unwrap(),
-                        response["body"].as_str().unwrap(),
-                    )
-                } else {
-                    (
-                        200,
-                        "",
-                        r#"{"results":[{"url":"https://example.org","title":"Fallback","text":"Weather"}]}"#,
-                    )
-                };
+            let received = received.clone();
+            move |_, request| {
+                *received.lock().unwrap() = request.to_string();
+                let body = response["body"].as_str().unwrap();
                 format!(
-                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {}\r\nContent-Type: application/json\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    response["status"].as_u64().unwrap(),
+                    response["headers"].as_str().unwrap(),
                     body.len()
                 )
             }
@@ -196,26 +176,15 @@ fn recorded_walk(record: &str, providers: &[&str]) -> Recorded {
         .as_object()
         .unwrap(),
     );
-    if let Err(error) = server.join() {
-        panic!(
-            "{record}: the search did not reach the recorded endpoint once per provider ({error}): {result:?}"
-        );
-    }
-    let request = requests.lock().unwrap().remove(0);
-    let audit = engine
-        .store()
-        .list_audit("direct")
-        .unwrap()
-        .into_iter()
-        .find(|row| row.gate.as_deref() == Some("web_search"))
-        .and_then(|row| row.args_redaction_summary)
-        .map(|summary| serde_json::from_str(&summary).unwrap());
+    server.join().unwrap_or_else(|error| {
+        panic!("{record}: the search did not reach the endpoint: {error}; {result:?}")
+    });
+    let request = received.lock().unwrap().clone();
     Recorded {
         result,
         service,
         request,
         vault,
-        audit,
     }
 }
 
@@ -343,38 +312,6 @@ fn a_documented_success_is_served_from_a_keyed_get_to_web_search() {
 }
 
 #[test]
-fn documented_empty_replies_are_served_empty() {
-    for record in ["empty", "empty_web"] {
-        let recorded = recorded_search(record);
-        let response = recorded.result.unwrap();
-        assert_eq!(
-            (response.backend.as_str(), response.results.len()),
-            ("brave", 0),
-            "{record}"
-        );
-        assert!(recorded.service.chain_cooldowns.lock().unwrap().is_empty());
-    }
-}
-
-/// No official stable bad-key code is declared. An undeclared 422 therefore
-/// remains a rejected request without a cooldown or a vault auth report.
-#[test]
-fn documented_422_replies_reject_without_a_cooldown() {
-    for record in ["validation_failed", "token_invalid"] {
-        let recorded = recorded_search(record);
-        assert_eq!(
-            recorded.result,
-            Err(WebSearchRefusal::RequestRejected {
-                backend: "brave".into()
-            }),
-            "{record}"
-        );
-        assert_eq!(recorded.cooldown(), None, "{record}");
-        assert!(recorded.vault.auth_failures.lock().unwrap().is_empty());
-    }
-}
-
-#[test]
 fn documented_short_rate_limit_is_throttled_for_a_minute() {
     assert_moved_on("rate_limited", SkipReason::Throttled, 60_000);
 }
@@ -382,59 +319,4 @@ fn documented_short_rate_limit_is_throttled_for_a_minute() {
 #[test]
 fn documented_monthly_quota_is_skipped_for_an_hour() {
     assert_moved_on("monthly_quota_used", SkipReason::Quota, 3_600_000);
-}
-
-#[test]
-fn an_exhausted_brave_falls_through_to_the_next_provider() {
-    let recorded = recorded_walk("monthly_quota_used", &["brave", "exa"]);
-    let response = recorded.result.as_ref().unwrap();
-    assert_eq!(
-        (response.backend.as_str(), response.results.len()),
-        ("exa", 1)
-    );
-    assert_eq!(recorded.cooldown(), Some(3_600_000));
-    assert_eq!(
-        recorded.audit,
-        Some(
-            json!({"filters": {"include_domains": ["docs.python.org", "realpython.com"], "max_results": 3, "recency": "week"}, "served_by": "exa", "skipped": [{"provider": "brave", "reason": "quota"}]})
-        )
-    );
-    assert_eq!(
-        *recorded.vault.requested.lock().unwrap(),
-        ["apikey:brave", "test:exa"]
-    );
-}
-
-#[test]
-fn not_found_server_errors_and_replies_without_results_are_unavailable() {
-    assert_moved_on("not_found", SkipReason::Unavailable, 60_000);
-    assert_moved_on("server_error", SkipReason::Unavailable, 60_000);
-    assert_moved_on("malformed", SkipReason::Unavailable, 60_000);
-}
-
-/// A query that Brave cannot take once its site: operators are added is
-/// skipped before any connection, allowance or dispatch work.
-#[test]
-fn a_query_too_long_after_operators_skips_brave_without_dispatch() {
-    let (engine, transport) = super::super::super::tests::granted_exa_engine("chain-brave-skip");
-    add_connection(&engine, CONNECTION, "brave", Some("direct"));
-    order(&engine, &["brave"]);
-    let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(BraveRestBackend));
-    let refusal = service
-        .search(
-            &engine,
-            "direct",
-            json!({
-                "query": "x".repeat(480),
-                "include_domains": ["docs.python.org", "realpython.com"]
-            })
-            .as_object()
-            .unwrap(),
-        )
-        .unwrap_err();
-    assert_eq!(refusal, unavailable(&[("brave", SkipReason::Capability)]));
-    assert!(transport.requests().is_empty(), "nothing is dispatched");
-    assert!(service.chain_cooldowns.lock().unwrap().is_empty());
 }

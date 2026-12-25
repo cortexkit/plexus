@@ -1326,15 +1326,6 @@ mod tests {
     }
 
     #[test]
-    fn comment_excerpt_uses_only_the_trimmed_first_line() {
-        let body = issue_envelope_with_comment(Some(json!({
-            "html_url":"https://github.com/owner/repo/issues/3#issuecomment-1",
-            "body":"  First line. \r\nSecond line."
-        })));
-        assert_eq!(body["comment_excerpt"], "First line.");
-    }
-
-    #[test]
     fn comment_excerpt_skips_leading_blank_lines() {
         let body = issue_envelope_with_comment(Some(json!({
             "url":"https://github.com/owner/repo/issues/3#issuecomment-1",

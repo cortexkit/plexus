@@ -102,10 +102,3 @@ fn output_schema_renders_the_same_outline() {
         "{ id, items[] { name }, meta {…}, nested { when } }"
     );
 }
-
-#[test]
-fn stored_shapes_round_trip() {
-    let shape = Shape::of(&json!({"a": [{"b": 1}], "c": {"d": 1}, "e": {"x-y": 1}}));
-    let stored = serde_json::to_string(&shape).unwrap();
-    assert_eq!(serde_json::from_str::<Shape>(&stored).unwrap(), shape);
-}

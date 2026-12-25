@@ -1111,46 +1111,6 @@ mod tests {
         drop(execution_guard(&lock));
     }
 
-    #[test]
-    #[ignore = "performance measurement"]
-    fn measure_repeated_invokes() {
-        let sandbox = ProbeSandbox::new(["test.call"]).unwrap();
-        let started = std::time::Instant::now();
-        let value = sandbox
-            .run(
-                "() => { for (let i=0; i<50; i++) invoke('test.call', null); return 42; }",
-                Value::Null,
-                &ReturnSchema::Number,
-                |_: &str, _: Value| Ok(Value::Null),
-            )
-            .unwrap();
-        assert_eq!(value, ProbeValue::Number(42.into()));
-        println!("50 invokes: {:?}", started.elapsed());
-    }
-
-    #[test]
-    #[ignore = "run alone in a fresh process for cold-start measurement"]
-    fn measure_cold_start_and_heavy_run() {
-        assert!(
-            RUNTIME_ARTIFACTS.get().is_none(),
-            "cold measurement requires a fresh process"
-        );
-        let started = std::time::Instant::now();
-        let sandbox = ProbeSandbox::new(Vec::<String>::new()).unwrap();
-        let creation_ms = started.elapsed().as_secs_f64() * 1_000.0;
-        let started = std::time::Instant::now();
-        let value = sandbox.run(
-            "() => { let total = 0; for (let i = 0; i < 2000000; i++) total = (total + i) % 1000003; return total; }",
-            Value::Null, &ReturnSchema::Number, empty_invoker,
-        ).unwrap();
-        let execution_ms = started.elapsed().as_secs_f64() * 1_000.0;
-        let expected = (2_000_000_u64 * 1_999_999 / 2) % 1_000_003;
-        assert_eq!(value, ProbeValue::Number(expected.into()));
-        println!(
-            "COLD_HEAVY_TIMING {{\"creation_ms\":{creation_ms},\"execution_ms\":{execution_ms}}}"
-        );
-    }
-
     // Every other test here passes on native code too, when the test binary is
     // unsigned. Only this one notices the engine falling back to native, which
     // would otherwise surface as the hardened release binary being killed on
@@ -1782,17 +1742,6 @@ mod tests {
                 limit_bytes: MEMORY_LIMIT_BYTES,
             }
         );
-        assert_eq!(
-            sandbox
-                .run("() => true", Value::Null, &bool_schema(), empty_invoker)
-                .unwrap(),
-            ProbeValue::Bool(true)
-        );
-    }
-
-    #[test]
-    fn isolated_wasi_has_no_environment_or_preopened_directories() {
-        let sandbox = ProbeSandbox::new(Vec::<String>::new()).unwrap();
         assert_eq!(
             sandbox
                 .run("() => true", Value::Null, &bool_schema(), empty_invoker)

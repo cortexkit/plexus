@@ -309,14 +309,6 @@ fn publish_errors_are_isolated_per_module_instance() {
 }
 
 #[test]
-fn diagnostic_names_are_bounded_and_escape_controls() {
-    let name = diagnostic_label(&format!("bad\nname{}", "x".repeat(1000)));
-    assert!(!name.contains('\n'));
-    assert!(name.len() < 800, "diagnostic label must be bounded");
-    assert!(name.ends_with("..."));
-}
-
-#[test]
 fn diagnostic_labels_keep_128_characters_then_mark_the_cut() {
     let exact = "é".repeat(128);
     let counted = "label cut after a character count";

@@ -25,44 +25,19 @@
     "headers": "",
     "body": "{\"data\":null,\"code\":422,\"name\":\"AssertionFailureError\",\"status\":42206,\"message\":\"No search results available for query\",\"readableMessage\":\"AssertionFailureError: No search results available for query\"}"
   },
-  "bad_request": {
-    "status": 400,
-    "headers": "",
-    "body": "{\"data\":null,\"code\":400,\"name\":\"ParamValidationError\",\"status\":40001,\"message\":\"Invalid parameter count\",\"readableMessage\":\"ParamValidationError: Invalid parameter count\"}"
-  },
-  "unauthorized": {
-    "status": 401,
-    "headers": "",
-    "body": "{\"data\":null,\"code\":401,\"name\":\"AuthenticationFailedError\",\"status\":40103,\"message\":\"Invalid API key, please get a new one from https://jina.ai\",\"readableMessage\":\"AuthenticationFailedError: Invalid API key\"}"
-  },
   "payment_required": {
     "status": 402,
     "headers": "",
     "body": "{\"data\":null,\"code\":402,\"name\":\"InsufficientBalanceError\",\"status\":40203,\"message\":\"Account balance not enough to run this query, please recharge.\",\"readableMessage\":\"InsufficientBalanceError: Account balance not enough to run this query, please recharge.\"}"
-  },
-  "forbidden": {
-    "status": 403,
-    "headers": "",
-    "body": "{\"data\":null,\"code\":403,\"name\":\"AbuseAlleviationError\",\"status\":40302,\"message\":\"Access denied\",\"readableMessage\":\"AbuseAlleviationError: Access denied\"}"
   },
   "rate_limited_retry": {
     "status": 429,
     "headers": "Retry-After: 7\r\n",
     "body": "{\"data\":null,\"code\":429,\"name\":\"RateLimitTriggeredError\",\"status\":42903,\"message\":\"Rate limit exceeded\",\"readableMessage\":\"RateLimitTriggeredError: Rate limit exceeded\"}"
   },
-  "rate_limited_no_retry": {
-    "status": 429,
-    "headers": "",
-    "body": "{\"data\":null,\"code\":429,\"name\":\"RateLimitTriggeredError\",\"status\":42903,\"message\":\"Rate limit exceeded\",\"readableMessage\":\"RateLimitTriggeredError: Rate limit exceeded\"}"
-  },
   "server_error": {
     "status": 500,
     "headers": "",
     "body": "{\"data\":null,\"code\":500,\"name\":\"DownstreamServiceError\",\"status\":50001,\"message\":\"Downstream service failed\",\"readableMessage\":\"DownstreamServiceError: Downstream service failed\"}"
-  },
-  "service_unavailable": {
-    "status": 503,
-    "headers": "",
-    "body": "{\"data\":null,\"code\":503,\"name\":\"ServiceBadAttemptError\",\"status\":50301,\"message\":\"Service temporarily unavailable\",\"readableMessage\":\"ServiceBadAttemptError: Service temporarily unavailable\"}"
   }
 }

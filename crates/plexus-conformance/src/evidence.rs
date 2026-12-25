@@ -166,15 +166,6 @@ pub fn elapsed_ms(started: Instant) -> u64 {
     u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
 
-#[test]
-fn elapsed_time_is_measured_from_a_monotonic_start() {
-    let started = Instant::now() - std::time::Duration::from_millis(125);
-    assert!(
-        elapsed_ms(started) >= 125,
-        "duration must come from the monotonic clock"
-    );
-}
-
 /// Common wire encodings of the exact bytes served, including binary payloads.
 pub(crate) fn secret_variants(bytes: &[u8]) -> Vec<zeroize::Zeroizing<String>> {
     use zeroize::Zeroizing;

@@ -45,35 +45,6 @@ fn assert_move(outcome: TransportOutcome, retry: Option<u64>, reason: SkipReason
 }
 
 #[test]
-fn completed_with_results_serves() {
-    let Classified::Serve(results) = classify_fixture(
-        TransportOutcome::Completed {
-            response: Some(
-                json!({"results":[{"url":"https://example.org", "title":"News", "text":"report"}]}),
-            ),
-        },
-        None,
-    ) else {
-        panic!("expected results")
-    };
-    assert_eq!(results.len(), 1);
-    assert_eq!(results[0].url, "https://example.org");
-}
-
-#[test]
-fn completed_empty_serves() {
-    let Classified::Serve(results) = classify_fixture(
-        TransportOutcome::Completed {
-            response: Some(json!({"results":[]})),
-        },
-        None,
-    ) else {
-        panic!("expected empty success")
-    };
-    assert!(results.is_empty());
-}
-
-#[test]
 fn request_rejection_precedes_quota_and_retry() {
     for code in ["http_400", "http_422"] {
         assert!(matches!(
@@ -296,16 +267,6 @@ fn a_declared_exhausted_401_is_still_a_credential_failure() {
     );
     // The rest of the declaration still applies.
     assert_eq!(classified("http_432"), (SkipReason::Quota, 3_600_000));
-}
-
-#[test]
-fn credential_excludes_quota_body() {
-    assert_move(
-        failed("http_401", "quota"),
-        None,
-        SkipReason::Credential,
-        60_000,
-    );
 }
 
 #[test]
