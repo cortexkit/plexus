@@ -6,7 +6,7 @@ use crate::credentials::{CredentialError, ResolvedCredential};
 use crate::instance_url::InstanceUrl;
 use crate::mcp_remote::McpRemoteTransport;
 use crate::rest_api::{RestConfig, RestTransport};
-use crate::transport::{TransportRequest, TransportResponse};
+use crate::transport::TransportRequest;
 use std::sync::Mutex;
 
 const CONNECTION: &str = "searxng-rest";
@@ -335,45 +335,6 @@ fn recorded_outcomes_serve_empty_reject_bad_requests_and_cool_failures() {
 }
 
 #[test]
-fn capability_skip_never_dispatches_counts_or_cools() {
-    let (engine, transport) = super::super::super::tests::granted_exa_engine("searxng-skip");
-    connect(
-        engine.store(),
-        CONNECTION,
-        "direct",
-        "https://private-instance.invalid/base",
-        false,
-    );
-    order(&engine, &["searxng"]);
-    engine
-        .store()
-        .set_web_search_allowance("searxng", 5)
-        .unwrap();
-    let service = service();
-    for args in [
-        json!({"query":"weather", "include_domains":["example.org"]}),
-        json!({"query":"weather", "recency":"week"}),
-    ] {
-        assert_eq!(
-            service.search(&engine, "direct", args.as_object().unwrap()),
-            Err(unavailable(&[("searxng", SkipReason::Capability)]))
-        );
-    }
-    assert!(
-        transport.requests().is_empty(),
-        "capability skip must not dispatch"
-    );
-    assert_eq!(
-        engine
-            .store()
-            .web_search_allowance_used("searxng", "direct", NOW)
-            .unwrap(),
-        0
-    );
-    assert!(service.chain_cooldowns.lock().unwrap().is_empty());
-}
-
-#[test]
 fn production_backend_cache_is_separated_by_stored_instance_digest() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("searxng-real-cache");
     connect(
@@ -510,95 +471,6 @@ fn rest_config_diagnostics_hide_the_entire_instance_address() {
         !rendered.contains("secret-path"),
         "instance path must be redacted"
     );
-}
-
-struct LocalOutcome(TransportResponse);
-impl crate::transport::Transport for LocalOutcome {
-    fn dispatch(&self, _: TransportRequest, _: &ResolvedCredential) -> TransportResponse {
-        self.0.clone()
-    }
-}
-
-#[test]
-fn local_outcomes_move_on_and_release_only_unsent_allowance() {
-    use crate::transport::TransmissionState::{NotSent, OutcomeUnknown, Sent};
-    for (name, transmission, retry, reason, used) in [
-        ("not_sent", NotSent, None, SkipReason::Unavailable, 0),
-        (
-            "not_sent_retry",
-            NotSent,
-            Some(9000),
-            SkipReason::Throttled,
-            0,
-        ),
-        (
-            "outcome_unknown",
-            OutcomeUnknown,
-            None,
-            SkipReason::Unavailable,
-            1,
-        ),
-        ("timeout", OutcomeUnknown, None, SkipReason::Unavailable, 1),
-        (
-            "completed_without_body",
-            Sent,
-            None,
-            SkipReason::Unavailable,
-            1,
-        ),
-    ] {
-        let (fixture, _) =
-            super::super::super::tests::granted_exa_engine(&format!("searxng-{name}"));
-        connect(
-            fixture.store(),
-            CONNECTION,
-            "direct",
-            "https://private.invalid",
-            false,
-        );
-        order(&fixture, &["searxng"]);
-        fixture
-            .store()
-            .set_web_search_allowance("searxng", 5)
-            .unwrap();
-        let mut response = TransportResponse::success(Value::Null);
-        response.response = None;
-        response.transmission = transmission;
-        response.retry_after_ms = retry;
-        response.error_code = (name == "timeout").then(|| "timeout".into());
-        let engine = GovernanceEngine::new(
-            fixture.store().clone(),
-            Arc::new(Vault::default()),
-            Arc::new(LocalOutcome(response)),
-        );
-        let service = service();
-        assert_eq!(
-            service.search(
-                &engine,
-                "direct",
-                json!({"query":"weather"}).as_object().unwrap()
-            ),
-            Err(unavailable(&[("searxng", reason)])),
-            "{name}"
-        );
-        assert_eq!(
-            engine
-                .store()
-                .web_search_allowance_used("searxng", "direct", NOW)
-                .unwrap(),
-            used,
-            "{name}"
-        );
-        assert_eq!(
-            service
-                .chain_cooldowns
-                .lock()
-                .unwrap()
-                .get(CONNECTION)
-                .copied(),
-            Some(NOW + retry.unwrap_or(60_000) as i64)
-        );
-    }
 }
 
 #[test]

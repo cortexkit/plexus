@@ -40,11 +40,6 @@
     "headers": "",
     "body": "{\"error\": \"too many requests\"}"
   },
-  "rate_limited_retry": {
-    "status": 429,
-    "headers": "Retry-After: 7\r\n",
-    "body": "{\"error\": \"too many requests\"}"
-  },
   "server_error": {
     "status": 500,
     "headers": "",

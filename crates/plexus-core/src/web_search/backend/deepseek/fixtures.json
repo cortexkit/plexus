@@ -20,20 +20,10 @@
     "headers": "",
     "body": "{\"error\":{\"message\":\"'count' must be between 1 and 50\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_request_error\"}}"
   },
-  "unauthorized": {
-    "status": 401,
-    "headers": "",
-    "body": "{\"error\":{\"message\":\"Authentication Fails, Your api key is invalid\",\"type\":\"authentication_error\",\"param\":null,\"code\":\"invalid_request_error\"}}"
-  },
   "insufficient_balance": {
     "status": 402,
     "headers": "",
     "body": "{\"error\":{\"message\":\"Insufficient Balance\",\"type\":\"unknown_error\",\"param\":null,\"code\":\"invalid_request_error\"}}"
-  },
-  "request_timeout": {
-    "status": 408,
-    "headers": "",
-    "body": "{\"error\":{\"message\":\"Request body read timed out\",\"type\":\"invalid_request_error\",\"param\":null,\"code\":\"invalid_request_error\"}}"
   },
   "qps_exceeded": {
     "status": 429,
@@ -44,10 +34,5 @@
     "status": 500,
     "headers": "",
     "body": "{\"error\":{\"message\":\"Internal server error\",\"type\":\"server_error\",\"param\":null,\"code\":\"server_error\"}}"
-  },
-  "gateway_timeout": {
-    "status": 504,
-    "headers": "",
-    "body": "{\"error\":{\"message\":\"Downstream request timed out\",\"type\":\"server_error\",\"param\":null,\"code\":\"server_error\"}}"
   }
 }

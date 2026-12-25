@@ -35,11 +35,6 @@
     "headers": "",
     "body": "{\"meta\": {\"trace\": \"69c3f5c4168f66b860e951c585550f1c\", \"node\": \"us-central1\", \"ms\": 213}, \"data\": null, \"error\": [{\"code\": \"search.ip_not_authorized\", \"url\": \"https://help.kagi.com/api/errors#search.ip_not_authorized\", \"message\": \"IP address not authorized\", \"location\": null}]}"
   },
-  "rate_limited_retry": {
-    "status": 429,
-    "headers": "Retry-After: 7\r\n",
-    "body": "{\"meta\": {\"trace\": \"69c3f5c4168f66b860e951c585550f1c\", \"node\": \"us-central1\", \"ms\": 213}, \"data\": null, \"error\": [{\"code\": \"search.rate_limited\", \"url\": \"https://help.kagi.com/api/errors#search.rate_limited\", \"message\": \"Rate limited or usage limit exhausted\", \"location\": null}]}"
-  },
   "rate_limited_no_retry": {
     "status": 429,
     "headers": "",

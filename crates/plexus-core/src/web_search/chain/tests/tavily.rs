@@ -1,5 +1,7 @@
 //! Tavily's documented replies, sent through the real REST transport built from
-//! the shipped `catalog/tavily_rest.jsonc`, and how the chain treats each.
+//! the shipped `catalog/tavily_rest.jsonc`: a success, and the two statuses that
+//! only Tavily declares as an exhausted plan. The chain treats every provider's
+//! other errors alike; `perplexity.rs` and `outcomes.rs` test those.
 
 use super::*;
 use crate::credentials::{CredentialError, ResolvedCredential};
@@ -303,45 +305,6 @@ fn a_documented_success_is_served_from_a_bearer_post_to_search() {
 }
 
 #[test]
-fn a_documented_empty_reply_is_served_empty() {
-    let recorded = recorded_search("empty");
-    let response = recorded.result.unwrap();
-    assert_eq!(
-        (response.backend.as_str(), response.results.len()),
-        ("tavily", 0)
-    );
-    assert!(recorded.service.chain_cooldowns.lock().unwrap().is_empty());
-}
-
-#[test]
-fn documented_request_errors_reject_without_a_cooldown() {
-    for record in ["bad_request", "validation_failed"] {
-        let recorded = recorded_search(record);
-        assert_eq!(
-            recorded.result,
-            Err(WebSearchRefusal::RequestRejected {
-                backend: "tavily".into()
-            }),
-            "{record}"
-        );
-        assert_eq!(recorded.cooldown(), None, "{record}");
-    }
-}
-
-#[test]
-fn a_documented_unauthorized_reply_cools_the_credential_and_reports_it() {
-    let recorded = assert_moved_on("unauthorized", SkipReason::Credential, 60_000);
-    assert_eq!(*recorded.vault.auth_failures.lock().unwrap(), [401]);
-}
-
-#[test]
-fn documented_rate_limits_are_throttled_for_the_retry_after_or_a_minute() {
-    assert_moved_on("throttled_retry", SkipReason::Throttled, 60_000);
-    assert_moved_on("throttled_short_retry", SkipReason::Throttled, 7_000);
-    assert_moved_on("throttled_no_retry", SkipReason::Throttled, 60_000);
-}
-
-#[test]
 fn documented_plan_and_pay_as_you_go_limits_are_quota_and_fall_through() {
     // Tavily declares 432 and 433 as exhausted statuses, so each is treated
     // like 402: the walk moves to the next provider and Tavily cools down for
@@ -371,12 +334,6 @@ fn documented_plan_and_pay_as_you_go_limits_are_quota_and_fall_through() {
 
         assert_moved_on(record, SkipReason::Quota, 3_600_000);
     }
-}
-
-#[test]
-fn a_server_error_or_a_reply_without_results_is_unavailable() {
-    assert_moved_on("server_error", SkipReason::Unavailable, 60_000);
-    assert_moved_on("malformed", SkipReason::Unavailable, 60_000);
 }
 
 #[test]

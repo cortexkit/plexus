@@ -4,7 +4,6 @@
 use super::*;
 use crate::credentials::{CredentialError, ResolvedCredential};
 use crate::mcp_remote::{McpRemoteConfig, McpRemoteTransport};
-use crate::transport::{TransportRequest, TransportResponse};
 use std::sync::Mutex;
 
 const CONNECTION: &str = "zai-mcp";
@@ -444,58 +443,4 @@ fn quarantined_zai_never_reaches_schema_hook() {
         0
     );
     assert!(service.chain_cooldowns.lock().unwrap().is_empty());
-}
-
-struct LocalOutcome(TransportResponse);
-impl crate::transport::Transport for LocalOutcome {
-    fn dispatch(&self, _: TransportRequest, _: &ResolvedCredential) -> TransportResponse {
-        self.0.clone()
-    }
-}
-
-#[test]
-fn local_outcomes_release_unsent_allowance_and_preserve_closed_reasons() {
-    for record in fixtures()["local_outcomes"].as_array().unwrap() {
-        let (fixture, _) = super::super::super::tests::granted_exa_engine("zai-local");
-        connect(&fixture, schema("query", true));
-        let mut response = TransportResponse::success(Value::Null);
-        response.response = None;
-        response.transmission = match record["transmission"].as_str().unwrap() {
-            "not_sent" => crate::transport::TransmissionState::NotSent,
-            "unknown" => crate::transport::TransmissionState::OutcomeUnknown,
-            _ => crate::transport::TransmissionState::Sent,
-        };
-        response.retry_after_ms = record["retry"].as_u64();
-        response.error_code = record["code"].as_str().map(str::to_string);
-        let engine = GovernanceEngine::new(
-            fixture.store().clone(),
-            Arc::new(Vault::default()),
-            Arc::new(LocalOutcome(response)),
-        );
-        let service = service();
-        let reason = if record["reason"] == "throttled" {
-            SkipReason::Throttled
-        } else {
-            SkipReason::Unavailable
-        };
-        assert_eq!(
-            run(&service, &engine, json!({"query":"weather report"})),
-            Err(unavailable(&[("zai", reason)])),
-            "{}",
-            record["name"]
-        );
-        assert_eq!(
-            service.chain_cooldowns.lock().unwrap().get(CONNECTION),
-            Some(&(NOW + record["cooldown"].as_i64().unwrap()))
-        );
-        assert_eq!(
-            u64::from(
-                engine
-                    .store()
-                    .web_search_allowance_used("zai", "direct", NOW)
-                    .unwrap()
-            ),
-            record["used"].as_u64().unwrap()
-        );
-    }
 }

@@ -12,7 +12,5 @@
   "server_error": {"status":500,"headers":"","body":"internal error"},
   "malformed": {"status":200,"headers":"","body":"{\"error\":\"not results\"}"},
   "invalid_json": {"status":200,"headers":"","body":"not JSON"},
-  "no_body": {"status":200,"headers":"","body":""},
-  "capability_skip": {"include_domains":["example.org"],"reason":"capability"},
-  "local_outcomes": ["not_sent","not_sent_retry","outcome_unknown","timeout","completed_without_body"]
+  "no_body": {"status":200,"headers":"","body":""}
 }

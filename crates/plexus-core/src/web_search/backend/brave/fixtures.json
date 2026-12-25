@@ -25,16 +25,6 @@
     "headers": "",
     "body": "{\"type\":\"ErrorResponse\",\"error\":{\"id\":\"5a8c7a3c-2f0b-4c1e-9d55-0d1b7c3e9f21\",\"status\":422,\"code\":\"SUBSCRIPTION_TOKEN_INVALID\",\"detail\":\"The provided subscription token is invalid.\",\"meta\":{\"component\":\"authentication\"}},\"time\":1760918400}"
   },
-  "validation_failed": {
-    "status": 422,
-    "headers": "",
-    "body": "{\"type\":\"ErrorResponse\",\"error\":{\"id\":\"5a8c7a3c-2f0b-4c1e-9d55-0d1b7c3e9f21\",\"status\":422,\"code\":\"VALIDATION\",\"detail\":\"Unable to validate request parameter(s)\",\"meta\":{\"errors\":[{\"type\":\"less_than_equal\",\"loc\":[\"query\",\"count\"],\"msg\":\"Input should be less than or equal to 20\",\"input\":\"21\",\"ctx\":{\"le\":20}}]}},\"time\":1760918400}"
-  },
-  "not_found": {
-    "status": 404,
-    "headers": "",
-    "body": "{\"type\":\"ErrorResponse\",\"error\":{\"id\":\"5a8c7a3c-2f0b-4c1e-9d55-0d1b7c3e9f21\",\"status\":404,\"code\":\"RESOURCE_NOT_FOUND\",\"detail\":\"Resource not found.\"},\"time\":1760918400}"
-  },
   "rate_limited": {
     "status": 429,
     "headers": "X-RateLimit-Limit: 1, 2000\r\nX-RateLimit-Policy: 1;w=1, 2000;w=2592000\r\nX-RateLimit-Remaining: 0, 1981\r\nX-RateLimit-Reset: 1, 1419704\r\n",
