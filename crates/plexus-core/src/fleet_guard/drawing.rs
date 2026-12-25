@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::cingulate_grant::{
-    self, permission_lines, render, GrantPayload, Name, Names, PickedGrant,
+    self, permission_lines, render, GrantPayload, Name, Names, PickedGrant, RowInput,
 };
-use cortexkit_fleet_guard::{Draft, Env, Guard};
+use cortexkit_fleet_guard::{Draft, Env, Guard, Prepared};
 use serde_json::{json, Value};
 
 use super::{
@@ -173,9 +173,9 @@ pub fn offer_sections(
         .collect()
 }
 
-/// One permission for the switch on a plugin's page, not signed yet.
+/// One permission for a page of an app, not signed yet.
 #[derive(Debug)]
-pub struct PreparedSwitch {
+pub struct PreparedRecord {
     pub record: Vec<u8>,
     pub payload: Vec<u8>,
     pub card: Value,
@@ -186,43 +186,58 @@ pub struct PreparedSwitch {
     pub computers: Value,
 }
 
-/// Draw up "‹agent› may use ‹plugin›" for all computers of `place`.
-pub fn prepare_switch(
+/// The names that a person reads on a page beside a permission.
+pub struct PageNames<'a> {
+    pub agent_id: &'a str,
+    /// `None` when nobody knows it. The sentences then show the id.
+    pub agent: Option<&'a str>,
+    /// By machine id, as far as they're known.
+    pub computers: &'a BTreeMap<String, String>,
+}
+
+/// Put the bytes of a permission into words. Everything the person reads is taken out of the
+/// payload that they sign, never out of what the app asked for.
+fn in_words(
+    grant_id: &str,
+    record: Vec<u8>,
+    payload: Vec<u8>,
     place: &PlaceForRecords,
-    plugin: &PluginDescription,
-    agent_id: &str,
-    agent_name: &str,
-    computer_names: &BTreeMap<String, String>,
     now_ms: i64,
-    new_id: &mut dyn FnMut() -> String,
-) -> Option<PreparedSwitch> {
-    let (_, checked) = offer(place, &[plugin], &[agent_id], now_ms, new_id)?;
-    let picked = checked.records(&[agent_id]).ok()?.pop()?;
+    names: &PageNames<'_>,
+    subjects: &BTreeMap<String, String>,
+) -> Option<PreparedRecord> {
     let computers: Vec<_> = place.computers.iter().cloned().collect();
-    let payload = GrantPayload::decode(
-        &picked.payload,
+    let read = GrantPayload::decode(
+        &payload,
         cingulate_grant::RecordFacts {
-            id: &picked.grant_id,
+            id: grant_id,
             computers: &computers,
-            payload_digest: &sha256_hex(&picked.payload),
+            payload_digest: &sha256_hex(&payload),
             issued_at_ms: now_ms,
         },
     )
     .ok()?;
-    let named = |id: &str, name: &str, source: &str| {
+    let named = |(id, name): (&str, &str), source: &str| {
         let (name, source) = (name.to_owned(), source.to_owned());
-        BTreeMap::from([(id.to_owned(), Name { name, source })])
+        (id.to_owned(), Name { name, source })
     };
-    let names = Names {
-        agents: named(agent_id, agent_name, "directory"),
-        subjects: named(&plugin.package, &plugin.title, "guard"),
-        computers: computer_names
+    let all = |names: &BTreeMap<String, String>, source| {
+        names
             .iter()
-            .flat_map(|(id, name)| named(id, name, "paired"))
+            .map(|(id, name)| named((id, name), source))
+            .collect()
+    };
+    let agent = names.agent.map(|name| (names.agent_id, name));
+    let known = Names {
+        agents: agent
+            .map(|agent| named(agent, "directory"))
+            .into_iter()
             .collect(),
+        subjects: all(subjects, "guard"),
+        computers: all(names.computers, "paired"),
         ..Names::default()
     };
-    let card = render(&payload, &names);
+    let card = render(&read, &known);
     let computers = card
         .computers
         .iter()
@@ -230,19 +245,74 @@ pub fn prepare_switch(
             let id = computer.machine_id.clone();
             let mut name = json!({"name_source": computer.name_source});
             // The library puts a short id in the place of an unknown name.
-            if computer_names.contains_key(&id) {
+            if names.computers.contains_key(&id) {
                 name["name"] = json!(computer.name);
             }
             (id, name)
         })
         .collect();
-    Some(PreparedSwitch {
-        lines: permission_lines(&payload, &names),
+    Some(PreparedRecord {
+        lines: permission_lines(&read, &known),
         card: serde_json::to_value(card).ok()?,
         computers: Value::Object(computers),
-        record: picked.record,
-        payload: picked.payload,
+        record,
+        payload,
     })
+}
+
+/// Draw up "‹agent› may use ‹plugin›" for all computers of `place`.
+pub fn prepare_switch(
+    place: &PlaceForRecords,
+    plugin: &PluginDescription,
+    names: &PageNames<'_>,
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<PreparedRecord> {
+    let agent = [names.agent_id];
+    let (_, checked) = offer(place, &[plugin], &agent, now_ms, new_id)?;
+    let picked = checked.records(&agent).ok()?.pop()?;
+    let subjects = BTreeMap::from([(plugin.package.clone(), plugin.title.clone())]);
+    in_words(
+        &picked.grant_id,
+        picked.record,
+        picked.payload,
+        place,
+        now_ms,
+        names,
+        &subjects,
+    )
+}
+
+/// An "Always allow" from a page that a person can sign, as things are on this computer now.
+pub struct AllowToSign {
+    /// One for each row, and whether the tool only reads.
+    pub(crate) rows: Vec<(Unasked, bool)>,
+    /// The names of the plugins or accounts in it.
+    pub subject_names: BTreeMap<String, String>,
+}
+
+/// Draw it up as one record for all computers of `place`. `None` for what a record can't hold.
+pub fn prepare_always_allow(
+    place: &PlaceForRecords,
+    allow: &AllowToSign,
+    names: &PageNames<'_>,
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<PreparedRecord> {
+    let rows = allow
+        .rows
+        .iter()
+        .map(|(unasked, reads)| unasked.row(*reads));
+    let drawn = draw(place, rows.collect::<Option<_>>()?, now_ms, new_id)?;
+    in_words(
+        &drawn.id,
+        drawn.record,
+        drawn.payload,
+        place,
+        now_ms,
+        names,
+        &allow.subject_names,
+    )
 }
 
 /// An "Always allow" that isn't signed yet, as a card carries it.
@@ -262,6 +332,19 @@ pub(crate) fn draw_always_allow(
     now_ms: i64,
     new_id: &mut dyn FnMut() -> String,
 ) -> Option<DrawnAllow> {
+    let drawn = draw(place, vec![unasked.row(reads)?], now_ms, new_id)?;
+    Some(DrawnAllow {
+        record_b64url: URL_SAFE_NO_PAD.encode(drawn.record),
+        payload_b64url: URL_SAFE_NO_PAD.encode(drawn.payload),
+    })
+}
+
+fn draw(
+    place: &PlaceForRecords,
+    rows: Vec<RowInput>,
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<Prepared> {
     let env = Env::new(
         Some(&place.fleet_id),
         // Nothing is looked up in the records here, so it doesn't matter which computer this is.
@@ -270,23 +353,18 @@ pub(crate) fn draw_always_allow(
         u64::try_from(now_ms).ok()?,
     );
     let computers = place.computers.iter().cloned().collect();
-    let draft = Draft::new(vec![unasked.row(reads)?], computers, Vec::new());
-    let drawn = Guard::new(AnyRow).prepare(draft, &env, &mut |bytes| {
-        let id = hex::decode(new_id()).expect("an id is hexadecimal");
-        bytes.copy_from_slice(&id);
-    });
-    match drawn {
-        Ok(drawn) => Some(DrawnAllow {
-            record_b64url: URL_SAFE_NO_PAD.encode(drawn.record),
-            payload_b64url: URL_SAFE_NO_PAD.encode(drawn.payload),
-        }),
-        Err(refusal) => {
+    let draft = Draft::new(rows, computers, Vec::new());
+    Guard::new(AnyRow)
+        .prepare(draft, &env, &mut |bytes| {
+            let id = hex::decode(new_id()).expect("an id is hexadecimal");
+            bytes.copy_from_slice(&id);
+        })
+        .inspect_err(|refusal| {
             tracing::info!(
                 target: "governance",
                 refusal_code = refusal.code(),
                 "an \"Always allow\" for several computers can't be drawn up; it counts on this one only"
             );
-            None
-        }
-    }
+        })
+        .ok()
 }

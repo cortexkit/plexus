@@ -261,13 +261,15 @@ fn a_permission_that_plexus_draws_up_counts_by_its_own_rules() {
         let manifest = manifest(tools);
         let plugin =
             PluginDescription::new(PACKAGE, "Notes", &manifest, None, &BTreeSet::new()).unwrap();
-        let names = BTreeMap::from([(HERE.to_owned(), "Studio".to_owned())]);
+        let computers = BTreeMap::from([(HERE.to_owned(), "Studio".to_owned())]);
         let prepared = prepare_switch(
             &place(),
             &plugin,
-            "agent_a",
-            "Ada",
-            &names,
+            &PageNames {
+                agent_id: "agent_a",
+                agent: Some("Ada"),
+                computers: &computers,
+            },
             NOW as i64,
             &mut new_record_id,
         )

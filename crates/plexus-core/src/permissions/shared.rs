@@ -450,6 +450,14 @@ fn names_of(
         .collect()
 }
 
+/// The same with the names of the plugins that are installed now.
+pub(crate) fn subject_names_on_conn(
+    conn: &Connection,
+    subjects: BTreeSet<String>,
+) -> rusqlite::Result<BTreeMap<String, String>> {
+    Ok(names_of(subjects, &plugin_titles_on_conn(conn)?))
+}
+
 /// The names of the installed plugins that a signed record can speak about, by package.
 pub(super) fn plugin_titles_on_conn(
     conn: &Connection,
@@ -533,7 +541,7 @@ pub fn signed_row(
         };
         Ok(Some(SignedRow {
             container,
-            subject_names: names_of(subjects, &plugin_titles_on_conn(conn)?),
+            subject_names: subject_names_on_conn(conn, subjects)?,
         }))
     })
 }

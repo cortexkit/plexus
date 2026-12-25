@@ -1,0 +1,105 @@
+{
+  "reply": {
+    "result": {
+      "computers": {
+        "0000000000000000000000000000000a": {
+          "name": "Studio",
+          "name_source": "paired"
+        },
+        "0000000000000000000000000000000b": {
+          "name": "Laptop",
+          "name_source": "paired"
+        }
+      },
+      "names": {
+        "agent_cedar": "Cedar"
+      },
+      "publish_accepts": [
+        "subject_names"
+      ],
+      "records": [
+        {
+          "card": {
+            "computers": [
+              {
+                "clash": false,
+                "machine_id": "0000000000000000000000000000000a",
+                "name": "Studio",
+                "name_source": "paired",
+                "short_id": "0000000000000000000000000000000a"
+              },
+              {
+                "clash": false,
+                "machine_id": "0000000000000000000000000000000b",
+                "name": "Laptop",
+                "name_source": "paired",
+                "short_id": "0000000000000000000000000000000b"
+              }
+            ],
+            "decision": "use",
+            "expert": {
+              "grant_id": "00000000000000000000000000000001",
+              "issuer": "plexus",
+              "rows": [
+                {
+                  "actions": [
+                    {
+                      "definition_digest": "3eac978337875246573ed570b86a0510a3455baf542d8559313c76d08cdc5c64",
+                      "id": "tool.unasked:save_note"
+                    }
+                  ],
+                  "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
+                }
+              ]
+            },
+            "expires_at_ms": null,
+            "replaces": [],
+            "rows": [
+              {
+                "changes": [
+                  "Use save_note"
+                ],
+                "holder": {
+                  "id": "agent_cedar",
+                  "name": "Cedar",
+                  "name_source": "directory"
+                },
+                "reads": [],
+                "resource": null,
+                "row_key": "agent:agent_cedar|package:@example/plugin-mail|*",
+                "sends": [],
+                "subject": {
+                  "id": "@example/plugin-mail",
+                  "name": "Mail",
+                  "name_source": "guard"
+                }
+              }
+            ],
+            "title": "Allow this access?"
+          },
+          "lines": [
+            "Cedar may use save_note with Mail."
+          ],
+          "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6InVzZSIsImV4cGlyZXNfYXRfbXMiOm51bGwsImdyYW50X2lkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZ3JhbnQtcGF5bG9hZC92MSIsInJlcGxhY2VzIjpbXSwicm93cyI6W3siYWN0aW9ucyI6W3siZGVmaW5pdGlvbl9kaWdlc3QiOiIzZWFjOTc4MzM3ODc1MjQ2NTczZWQ1NzBiODZhMDUxMGEzNDU1YmFmNTQyZDg1NTkzMTNjNzZkMDhjZGM1YzY0IiwiZWZmZWN0IjoiY2hhbmdlIiwiaWQiOiJ0b29sLnVuYXNrZWQ6c2F2ZV9ub3RlIiwibGFiZWwiOiJVc2Ugc2F2ZV9ub3RlIn1dLCJob2xkZXIiOnsiYWdlbnRfaWQiOiJhZ2VudF9jZWRhciIsImtpbmQiOiJhZ2VudCJ9LCJzdWJqZWN0Ijp7ImlkIjoiQGV4YW1wbGUvcGx1Z2luLW1haWwiLCJraW5kIjoicGFja2FnZSJ9fV19",
+          "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODAwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDAwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6IjVjZWFiZDgxMDIyMjgyYTRkNDE1NmNlMWE5OTllNTlhZDBlY2QxMjExZjlkZDdjMWE5MDZhZTE1Y2NmMmM3NWEifQ",
+          "signing": "check"
+        }
+      ],
+      "subject_names": {
+        "@example/plugin-mail": "Mail"
+      }
+    }
+  },
+  "request": {
+    "method": "rules.prepare",
+    "params": {
+      "action": "save_note",
+      "connection_id": "plugin-example__mail",
+      "effect": "allow",
+      "holder": {
+        "agent_id": "agent_cedar",
+        "kind": "agent"
+      }
+    }
+  }
+}

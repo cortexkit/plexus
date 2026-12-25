@@ -143,11 +143,7 @@ impl PlexusStore {
         recipients: &Recipients,
     ) -> Result<Result<(), SaveEmailRulesError>, StoreError> {
         self.inner.with_read(|conn| {
-            let scopes = match reviewed_actions(conn, owner, reviews, sign_ins)? {
-                Ok(scopes) => scopes,
-                Err(error) => return Ok(Err(error)),
-            };
-            refuse_without_effect(conn, owner, &scopes, agent, recipients)
+            check_permission_on_conn(conn, owner, reviews, sign_ins, agent, recipients)
         })
     }
 
@@ -633,6 +629,21 @@ fn reviewed_actions(
     } else {
         Ok(scopes)
     })
+}
+
+/// Whether this permission can be saved now.
+pub(super) fn check_permission_on_conn(
+    conn: &Connection,
+    owner: &str,
+    reviews: &[ReviewedAccount],
+    sign_ins: &[SignIn],
+    agent: &str,
+    recipients: &Recipients,
+) -> rusqlite::Result<Result<(), SaveEmailRulesError>> {
+    match reviewed_actions(conn, owner, reviews, sign_ins)? {
+        Ok(scopes) => refuse_without_effect(conn, owner, &scopes, agent, recipients),
+        Err(error) => Ok(Err(error)),
+    }
 }
 
 /// Refuse a permission that a "Don't allow" would leave without any effect.

@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "result": {
+      "reason": "stays_here",
+      "records": []
+    }
+  },
+  "request": {
+    "method": "rules.prepare",
+    "params": {
+      "action": "save_note",
+      "connection_id": "plugin-example__mail",
+      "effect": "allow",
+      "holder": {
+        "kind": "any_local"
+      }
+    }
+  }
+}

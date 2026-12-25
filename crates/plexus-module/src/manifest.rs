@@ -414,6 +414,7 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::app_ops::Method::RemoveMcp.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Remove an added MCP server and revoke its permissions after you verify it's you".into()) },
                 ManagementOperation { name: crate::app_ops::Method::SetAskForAccess.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Choose whether Fonsos may ask for more access at a plugin's service".into()) },
                 ManagementOperation { name: crate::app_ops::Method::AddRule.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Add a person's rule for a connection after you verify it's you".into()) },
+                ManagementOperation { name: crate::app_ops::Method::PrepareRule.name().into(), kind: ManagementOperationKind::Query, description: Some("Draw up something to always allow on all of your computers, for you to sign; nothing changes yet".into()) },
                 ManagementOperation { name: crate::app_ops::Method::ListPolicies.name().into(), kind: ManagementOperationKind::Query, description: Some("Read a connection's action settings and defaults".into()) },
                 ManagementOperation { name: crate::app_ops::Method::SetPolicy.name().into(), kind: ManagementOperationKind::Mutate, description: Some("Set a connection's action setting".into()) },
                 ManagementOperation { name: crate::app_ops::Method::ListAudit.name().into(), kind: ManagementOperationKind::Query, description: Some("Read what was done in your name, one page at a time".into()) },
@@ -723,6 +724,12 @@ fn phone_operations() -> Vec<serde_json::Value> {
             &["phone"],
             "Add a rule for a service",
             "Always allow a tool, or never send mail to an address. You verify it's you when it allows more.",
+        ),
+        (
+            Method::PrepareRule.name(),
+            &["phone"],
+            "Show what you sign before a Fonso may always do something",
+            "The words, the service and the computers that you then confirm. Nothing changes yet.",
         ),
         (
             Method::SetPolicy.name(),

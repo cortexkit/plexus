@@ -2461,6 +2461,15 @@
             "audience": [
               "phone"
             ],
+            "description": "The words, the service and the computers that you then confirm. Nothing changes yet.",
+            "name": "rules.prepare",
+            "surface": "management",
+            "title": "Show what you sign before a Fonso may always do something"
+          },
+          {
+            "audience": [
+              "phone"
+            ],
             "description": "You verify it's you when a tool may do more than before.",
             "name": "policies.set",
             "surface": "management",
@@ -3473,6 +3482,11 @@
             "description": "Add a person's rule for a connection after you verify it's you",
             "kind": "mutate",
             "name": "rules.add"
+          },
+          {
+            "description": "Draw up something to always allow on all of your computers, for you to sign; nothing changes yet",
+            "kind": "query",
+            "name": "rules.prepare"
           },
           {
             "description": "Read a connection's action settings and defaults",

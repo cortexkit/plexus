@@ -24,7 +24,8 @@ mod drawing;
 pub(crate) mod unasked;
 pub(crate) use drawing::draw_always_allow;
 pub use drawing::{
-    offer_sections, prepare_switch, PlaceForRecords, PluginDescription, PreparedSwitch,
+    offer_sections, prepare_always_allow, prepare_switch, AllowToSign, PageNames, PlaceForRecords,
+    PluginDescription, PreparedRecord,
 };
 use unasked::{is_unasked, ListedTool, Unasked, What};
 
@@ -518,6 +519,9 @@ pub(crate) struct SignedGrant {
     pub(crate) pairs: Vec<(String, String)>,
     /// Whether some row is about something else.
     pub(crate) others: bool,
+    /// What each row always allows. `None` when some row, or the record as a whole, is anything
+    /// else than an "Always allow" in the form in which Plexus draws one up.
+    pub(crate) always: Option<Vec<Unasked>>,
     /// What each row is about: a plugin, or an account that is signed in with one.
     pub(crate) subjects: Vec<String>,
 }
@@ -561,7 +565,21 @@ impl SignedGrant {
                 _ => None,
             })
             .collect();
+        let plain = payload.expires_at_ms().is_none() && payload.replaces().is_empty();
+        let always = payload
+            .rows()
+            .iter()
+            .map(|row| {
+                if !plain || row.methods().is_some() || !row.groups().is_empty() {
+                    return None;
+                }
+                Unasked::read(row.holder(), row.subject(), row.resource(), row.actions())
+                    .ok()
+                    .map(|(unasked, _)| unasked)
+            })
+            .collect();
         Some(Self {
+            always,
             others: pairs.len() != payload.rows().len(),
             pairs,
             subjects: payload

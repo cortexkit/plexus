@@ -2,8 +2,8 @@
 //! on any of them.
 //!
 //! `plexus_core::fleet_guard` draws the records up. This file says whether there is any point in
-//! offering one now, also to the engine for the "Always allow" of its cards, and takes the signed
-//! one from the switch on a plugin's page.
+//! offering one now, also to the engine for the "Always allow" of its cards, and takes in what
+//! was signed on a page of an app: access to a plugin, or an "Always allow".
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,8 +12,12 @@ use std::time::Duration;
 
 use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
 use cortexkit_store::StoreError;
+use plexus_core::email::SignIn;
 use plexus_core::fleet_guard::PlaceForRecords;
-use plexus_core::storage::fleet_guard::{CurrentFleet, FleetStep, GrantRefused, PlaceForDenies};
+use plexus_core::storage::fleet_guard::{
+    CurrentFleet, FleetStep, GrantRefused, PageAllow, PageAllowRefused, PlaceForDenies,
+};
+use plexus_core::storage::AuditActor;
 use plexus_core::{OtherComputers, PersonsComputers, PlexusStore};
 use serde_json::{json, Value};
 
@@ -122,8 +126,18 @@ impl super::Shared {
         if !self.writes() {
             return None;
         }
+        self.group_with_others()
+    }
+
+    fn group_with_others(&self) -> Option<Group> {
         let group = self.group.lock().unwrap().clone()?;
         (group.place.computers.len() > 1).then_some(group)
+    }
+
+    /// Whether the person has other computers in the group of this one, also while permissions
+    /// for several computers are off.
+    pub(crate) fn has_other_computers(&self) -> bool {
+        self.group_with_others().is_some()
     }
 
     /// Where a permission for this group counts that is signed now, if it counts at all.
@@ -157,6 +171,18 @@ pub(crate) fn place(state: &ModuleState) -> Option<PlaceForRecords> {
     let place = shared.place_in(shared.several_computers()?, state.store())?;
     let approvals = state.runtime.engine.consent_card_client()?;
     blocking_section(|| approvals.takes_checked_grants()).then_some(place)
+}
+
+/// The same for an "Always allow" on a page of an app.
+///
+/// The person verifies that it's them for every such permission, whatever level they chose for
+/// cards. So Approvals isn't asked for that level, and an app that shows this while the person
+/// fills in a form doesn't wait for it.
+pub(crate) fn place_for_always_allow(state: &ModuleState) -> Option<PlaceForRecords> {
+    let shared = &state.runtime.fleet_guard;
+    let place = shared.place_in(shared.several_computers()?, state.store())?;
+    let approvals = state.runtime.engine.consent_card_client()?;
+    blocking_section(|| approvals.takes_grants()).then_some(place)
 }
 
 /// What the engine asks when a card offers "Always allow".
@@ -266,4 +292,24 @@ pub(crate) fn take_grant(
     run_step(state, |store, moment| {
         store.fleet_take_grant(container, agent_id, package, moment)
     })
+}
+
+/// Take in the "Always allow" that a person signed on a page of an app. It gives the ids of its
+/// rows on the pages, and whether some of it is new.
+pub(crate) fn take_page_allow(
+    state: &ModuleState,
+    container: &[u8],
+    allow: &PageAllow,
+    sign_ins: &[SignIn],
+    actor: AuditActor<'_>,
+) -> Result<Result<(Vec<String>, bool), PageAllowRefused>, StoreError> {
+    let mut rows = Default::default();
+    let step = run_step(state, |store, moment| {
+        let taken = store.fleet_take_page_allow(container, allow, sign_ins, actor, moment)?;
+        Ok(taken.map(|taken| {
+            rows = (taken.row_ids, taken.is_new);
+            taken.step
+        }))
+    })?;
+    Ok(step.map(|_| rows))
 }

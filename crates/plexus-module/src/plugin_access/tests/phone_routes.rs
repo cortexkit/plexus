@@ -286,6 +286,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::app_ops::Method::ListPolicies.name(),
         crate::app_ops::Method::ListAudit.name(),
         crate::app_ops::Method::AddRule.name(),
+        crate::app_ops::Method::PrepareRule.name(),
         crate::app_ops::Method::SetPolicy.name(),
         crate::app_ops::Method::ListTools.name(),
         crate::app_ops::Method::ApproveTools.name(),
@@ -310,6 +311,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
     ];
     let app_methods = [
         crate::app_ops::Method::AddRule,
+        crate::app_ops::Method::PrepareRule,
         crate::app_ops::Method::ListPolicies,
         crate::app_ops::Method::SetPolicy,
         crate::app_ops::Method::ListAudit,

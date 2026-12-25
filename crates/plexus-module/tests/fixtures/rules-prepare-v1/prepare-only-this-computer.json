@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "result": {
+      "reason": "this_computer_only",
+      "records": []
+    }
+  },
+  "request": {
+    "method": "rules.prepare",
+    "params": {
+      "action": "save_note",
+      "connection_id": "plugin-example__mail",
+      "effect": "allow",
+      "holder": {
+        "agent_id": "agent_cedar",
+        "kind": "agent"
+      }
+    }
+  }
+}

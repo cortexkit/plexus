@@ -1,0 +1,83 @@
+{
+  "reply": {
+    "rules": [
+      {
+        "agent_id": "agent_cedar",
+        "fleet": {
+          "computers": [
+            "0000000000000000000000000000000a",
+            "0000000000000000000000000000000b"
+          ],
+          "grant_id": "00000000000000000000000000000003",
+          "record_digest": "375cdd56f212967b1d2732ca582d656eeace059188a54699b2585e56c445b988",
+          "row_key": "agent:agent_cedar|connection:@example/plugin-post:work@example.com|email:domain:example.org"
+        },
+        "granted_at_ms": 1800000000000,
+        "holder": {
+          "agent_id": "agent_cedar",
+          "kind": "agent",
+          "label": "Cedar"
+        },
+        "id": "fleet-allow:00000000000000000000000000000003:2d8efce0d4945d2d",
+        "module": "plexus",
+        "scope": "email_send",
+        "scope_label": "Cedar may send email from work@example.com to anyone at example.org",
+        "subject_label": "Post"
+      },
+      {
+        "agent_id": "agent_cedar",
+        "fleet": {
+          "computers": [
+            "0000000000000000000000000000000a",
+            "0000000000000000000000000000000b"
+          ],
+          "grant_id": "00000000000000000000000000000003",
+          "record_digest": "375cdd56f212967b1d2732ca582d656eeace059188a54699b2585e56c445b988",
+          "row_key": "agent:agent_cedar|connection:@example/plugin-mail:me@example.com|email:domain:example.org"
+        },
+        "granted_at_ms": 1800000000000,
+        "holder": {
+          "agent_id": "agent_cedar",
+          "kind": "agent",
+          "label": "Cedar"
+        },
+        "id": "fleet-allow:00000000000000000000000000000003:d61ebf92cc16e756",
+        "module": "plexus",
+        "scope": "email_send",
+        "scope_label": "Cedar may send email from me@example.com to anyone at example.org",
+        "subject_label": "Mail"
+      }
+    ]
+  },
+  "request": {
+    "method": "rules.add",
+    "params": {
+      "container_b64url": "eyJyZWNvcmQiOnsiY29tcHV0ZXJzIjpbIjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBhIiwiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGIiXSwiZGVsaXZlcl91bnRpbF9tcyI6MTgwMDYwNDgwMDAwMCwiZmxlZXRfaWQiOiJmbGVldC1leGFtcGxlIiwiaWQiOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMyIsImlzc3VlZF9hdF9tcyI6MTgwMDAwMDAwMDAwMCwiaXNzdWVyIjoicGxleHVzIiwia2luZCI6ImZsZWV0LWdyYW50L3YxIiwicGF5bG9hZF9kaWdlc3QiOiJlYTFjMzMyZmZiNmU4YjQyNTg0MWMxYjRkY2MzNjZmZjVkMjY1ZGU1ODNlN2MzZDZlODU5YjBkMTQ4MTAwMGY0In0sInNpZ25lciI6eyJrZXkiOiJkZXZpY2UiLCJmaW5nZXJwcmludCI6ImM4ZjE5M2U2NzhlNzYyZjljNGIyOGZjOWUxMWE2ZTQzZDVjZDc5MmQyZTFlMzc2ZTU2YjgwYTc2ZjIyNzQ0YWMifSwic2lnbmF0dXJlIjoiTUVZQ0lRQ1VwYy1qNUcteS1aTF9iQ2p0LWtiNVZKSVhSMU5WSGRVSVpKeVI2LXREendJaEFQQ2dVRzNsZkhIejVEUFFLb2RhNXFQS2ZtdXJPVWZ4SUFTU3NXeDFrZXhQIiwicGF5bG9hZCI6ImV5SmpiMjF3ZFhSbGNuTWlPbHNpTURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01HRWlMQ0l3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd1lpSmRMQ0prWldOcGMybHZiaUk2SW5WelpTSXNJbVY0Y0dseVpYTmZZWFJmYlhNaU9tNTFiR3dzSW1keVlXNTBYMmxrSWpvaU1EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNREF3TURBd01EQXdNRE1pTENKcGMzTjFaWElpT2lKd2JHVjRkWE1pTENKcmFXNWtJam9pWjNKaGJuUXRjR0Y1Ykc5aFpDOTJNU0lzSW5KbGNHeGhZMlZ6SWpwYlhTd2ljbTkzY3lJNlczc2lZV04wYVc5dWN5STZXM3NpWkdWbWFXNXBkR2x2Ymw5a2FXZGxjM1FpT2lKbVl6Z3dORFV5TlRrME9XWmtNekEwTkdSbE5qZ3dZemcwTXpaaU5UUmxORGcyTmpCaE4ySTFPRGxqT1RrMFlXWXdNMkkzTW1Fek5qWmhZelptTTJaaUlpd2laV1ptWldOMElqb2ljMlZ1WkNJc0ltbGtJam9pWlcxaGFXd3VjMlZ1WkY5MWJtRnphMlZrSWl3aWJHRmlaV3dpT2lKVFpXNWtJR1Z0WVdsc0luMWRMQ0pvYjJ4a1pYSWlPbnNpWVdkbGJuUmZhV1FpT2lKaFoyVnVkRjlqWldSaGNpSXNJbXRwYm1RaU9pSmhaMlZ1ZENKOUxDSnlaWE52ZFhKalpTSTZleUpyWlhraU9pSmtiMjFoYVc0NlpYaGhiWEJzWlM1dmNtY2lMQ0pyYVc1a0lqb2laVzFoYVd3aUxDSnNZV0psYkNJNkltRnVlVzl1WlNCaGRDQmxlR0Z0Y0d4bExtOXlaeUo5TENKemRXSnFaV04wSWpwN0ltbGtJam9pUUdWNFlXMXdiR1V2Y0d4MVoybHVMVzFoYVd3NmJXVkFaWGhoYlhCc1pTNWpiMjBpTENKcmFXNWtJam9pWTI5dWJtVmpkR2x2YmlKOWZTeDdJbUZqZEdsdmJuTWlPbHQ3SW1SbFptbHVhWFJwYjI1ZlpHbG5aWE4wSWpvaVptTTRNRFExTWpVNU5EbG1aRE13TkRSa1pUWTRNR000TkRNMllqVTBaVFE0TmpZd1lUZGlOVGc1WXprNU5HRm1NRE5pTnpKaE16WTJZV00yWmpObVlpSXNJbVZtWm1WamRDSTZJbk5sYm1RaUxDSnBaQ0k2SW1WdFlXbHNMbk5sYm1SZmRXNWhjMnRsWkNJc0lteGhZbVZzSWpvaVUyVnVaQ0JsYldGcGJDSjlYU3dpYUc5c1pHVnlJanA3SW1GblpXNTBYMmxrSWpvaVlXZGxiblJmWTJWa1lYSWlMQ0pyYVc1a0lqb2lZV2RsYm5RaWZTd2ljbVZ6YjNWeVkyVWlPbnNpYTJWNUlqb2laRzl0WVdsdU9tVjRZVzF3YkdVdWIzSm5JaXdpYTJsdVpDSTZJbVZ0WVdsc0lpd2liR0ZpWld3aU9pSmhibmx2Ym1VZ1lYUWdaWGhoYlhCc1pTNXZjbWNpZlN3aWMzVmlhbVZqZENJNmV5SnBaQ0k2SWtCbGVHRnRjR3hsTDNCc2RXZHBiaTF3YjNOME9uZHZjbXRBWlhoaGJYQnNaUzVqYjIwaUxDSnJhVzVrSWpvaVkyOXVibVZqZEdsdmJpSjlmVjE5In0",
+      "effect": "allow",
+      "email": {
+        "accounts": [
+          {
+            "account_id": "account-post",
+            "address": "work@example.com",
+            "connection_id": "plugin-example__post",
+            "credential_id": "oauth:post"
+          },
+          {
+            "account_id": "account-mail",
+            "address": "Me@example.com",
+            "connection_id": "plugin-example__mail",
+            "credential_id": "oauth:mail"
+          }
+        ],
+        "recipients": {
+          "kind": "domain",
+          "value": "example.org"
+        }
+      },
+      "holder": {
+        "agent_id": "agent_cedar",
+        "kind": "agent"
+      }
+    }
+  }
+}

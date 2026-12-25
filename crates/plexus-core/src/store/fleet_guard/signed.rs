@@ -44,7 +44,7 @@ impl TakenIn {
     }
 }
 
-/// Why a signed permission for the switch wasn't taken. Nothing of it is kept then.
+/// Why a signed permission from a page of an app wasn't taken. Nothing of it is kept then.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrantRefused {
     /// It isn't exactly this permission, for this computer and its group.
@@ -87,6 +87,63 @@ fn is_offered(containers: &[Vec<u8>], offered: Option<&SignableChoice>) -> bool 
         content(&decoded(container["payload"].as_str()?)?)
     });
     signed.is_some() && signed == decoded(&offered.payload_b64url).and_then(|own| content(&own))
+}
+
+impl Document {
+    /// Whether this record is for this computer, in the group that it belongs to now.
+    pub(super) fn is_addressed_by(&self, grant: &SignedGrant) -> bool {
+        self.fleet_id.as_ref() == Some(&grant.fleet_id)
+            && self
+                .machine_id
+                .as_ref()
+                .is_some_and(|here| grant.computers.contains(here))
+    }
+
+    /// Let the guard take in a permission that has to count here at once. Nothing is saved yet.
+    ///
+    /// The caller looks at what is in effect after the step. The second value says why the
+    /// permission is refused if it isn't there.
+    pub(super) fn deliver_now(
+        &self,
+        guard: &Guard<PluginRules>,
+        container: &[u8],
+        grant_id: &str,
+        moment: FleetMoment<'_>,
+    ) -> Result<(Step<()>, GrantRefused), GrantRefused> {
+        let step = match guard.record_deliver(&self.state, container, &self.env(moment)) {
+            Ok(step) => step,
+            Err(Refusal::StateFull) => return Err(GrantRefused::Full),
+            Err(Refusal::RecordUnsettled) => return Err(GrantRefused::SignerUnknown),
+            Err(refusal) => {
+                tracing::warn!(
+                    target: "governance",
+                    %grant_id,
+                    refusal_code = refusal.code(),
+                    "a signed permission for a plugin was refused"
+                );
+                return Err(GrantRefused::Invalid);
+            }
+        };
+        let outcome = step
+            .answers
+            .iter()
+            .find(|answer| answer.record_id == grant_id);
+        if outcome.is_some_and(|answer| answer.state == AnswerState::Waiting) {
+            return Err(GrantRefused::SignerUnknown);
+        }
+        let never = outcome.is_some_and(|answer| {
+            matches!(
+                answer.reason.as_deref(),
+                Some("row_unsupported" | "display_mismatch" | "signer_removed")
+            )
+        });
+        let if_it_doesnt_count = if never {
+            GrantRefused::Invalid
+        } else {
+            GrantRefused::Changed
+        };
+        Ok((step, if_it_doesnt_count))
+    }
 }
 
 impl PlexusStore {
@@ -290,40 +347,18 @@ impl PlexusStore {
         };
         self.fleet_write(|conn| {
             let mut document = Document::read(conn)?;
-            if document.fleet_id.as_ref() != Some(&grant.fleet_id)
-                || !document
-                    .machine_id
-                    .as_ref()
-                    .is_some_and(|here| grant.computers.contains(here))
-            {
+            if !document.is_addressed_by(&grant) {
                 return Ok(Err(GrantRefused::Invalid));
             }
             let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
             if !guard.rules().installed.contains_key(package) {
                 return Ok(Err(GrantRefused::NotInstalled));
             }
-            let delivered = guard.record_deliver(&document.state, container, &document.env(moment));
-            let step = match delivered {
-                Ok(step) => step,
-                Err(Refusal::StateFull) => return Ok(Err(GrantRefused::Full)),
-                Err(Refusal::RecordUnsettled) => return Ok(Err(GrantRefused::SignerUnknown)),
-                Err(refusal) => {
-                    tracing::warn!(
-                        target: "governance",
-                        grant_id = %grant.id,
-                        refusal_code = refusal.code(),
-                        "a signed permission for a plugin was refused"
-                    );
-                    return Ok(Err(GrantRefused::Invalid));
-                }
-            };
-            let outcome = step
-                .answers
-                .iter()
-                .find(|answer| answer.record_id == grant.id);
-            if outcome.is_some_and(|answer| answer.state == AnswerState::Waiting) {
-                return Ok(Err(GrantRefused::SignerUnknown));
-            }
+            let (step, if_it_doesnt_count) =
+                match document.deliver_now(&guard, container, &grant.id, moment) {
+                    Ok(delivered) => delivered,
+                    Err(refused) => return Ok(Err(refused)),
+                };
             let in_effect = step.in_effect.clone().unwrap_or_default();
             let counts = allowed_pairs(in_effect, guard.rules())
                 .into_iter()
@@ -335,19 +370,7 @@ impl PlexusStore {
             match counts {
                 Some(pair) if pair.paused => return Ok(Err(GrantRefused::CatchingUp)),
                 Some(_) if !retired_on_conn(conn)?.contains(agent_id) => {}
-                _ => {
-                    let never = outcome.is_some_and(|answer| {
-                        matches!(
-                            answer.reason.as_deref(),
-                            Some("row_unsupported" | "display_mismatch" | "signer_removed")
-                        )
-                    });
-                    return Ok(Err(if never {
-                        GrantRefused::Invalid
-                    } else {
-                        GrantRefused::Changed
-                    }));
-                }
+                _ => return Ok(Err(if_it_doesnt_count)),
             }
             let applied =
                 self.apply_step_on_conn(conn, &mut document, guard.rules(), step, false, moment)?;
