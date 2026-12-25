@@ -88,7 +88,8 @@ const TABLES: &[&str] = &[
     // it must find them again if it runs on this store once more.
     "policy_apply_switch",
     "policy_applied",
-    // That the vault once gave its view of the bots, and which one.
+    // Whether the vault ever gave its view of the bots, and the generation of
+    // the last one.
     "github_bot_grants_observation",
     // What the vault answered about each bot's repositories. The next look asks
     // again, but until then the settings page tells from these how far a bot is.

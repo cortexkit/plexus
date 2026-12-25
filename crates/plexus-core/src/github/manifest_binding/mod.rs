@@ -518,8 +518,8 @@ impl DiscoveryPass<'_> {
             .collect())
     }
 
-    /// The store refuses the row if it changed meanwhile; the next look then
-    /// decides again.
+    /// The store refuses the row if it changed meanwhile. The next look at the
+    /// bot's installation then decides again.
     fn save_if_changed(
         &self,
         previous: &BindingRecord,

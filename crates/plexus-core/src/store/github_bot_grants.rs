@@ -346,7 +346,8 @@ mod tests {
             .unwrap();
         let repeated = legacy.migrate("plexus", migrations).unwrap();
         assert_eq!(repeated.applied, 0);
-        // An older version takes the mode of this row for the vault's own.
+        // An older version reads from this row whether the vault decides by its
+        // grants, so the row must always say so.
         let stored = legacy
             .with_read(|conn| {
                 conn.query_row(

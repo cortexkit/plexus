@@ -3,7 +3,7 @@
 What a Fonso's GitHub bot request answers when Credential Vault refuses its key with
 `grant_not_in_effect`: the person hasn't given the bot this permission, or took it back.
 Recorded through the real tool handler, with the vault's recorded refusal
-(`vault-policy-token-mode-v1`). The owner of the `gh` shim builds against them. All names
+(in `crates/plexus-core/tests/fixtures/vault-policy-token-mode-v1/`). The owner of the `gh` shim builds against them. All names
 are synthetic.
 
 | File | Call |
