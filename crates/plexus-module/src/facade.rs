@@ -629,6 +629,7 @@ fn facade_tool_reply_inner(
                 arguments,
                 &plugins,
                 state.store(),
+                agent,
                 &|connection| engine.plugin_granted_now(connection, agent),
             )
         } else if let (cortexkit_role_tool_provider::ops::TOOL_CATALOG, Some(agent)) =
@@ -639,12 +640,17 @@ fn facade_tool_reply_inner(
                 arguments,
                 &plugins,
                 state.store(),
-                Some(&|connection| engine.plugin_granted_now(connection, agent)),
+                Some((agent, &|connection| {
+                    engine.plugin_granted_now(connection, agent)
+                })),
             )
         } else if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG && flow_install {
             tool_provider::flow_catalog_reply(arguments, &plugins, state.store(), None)
         } else {
-            tool_provider::reply_for_snapshot(name, arguments, &plugins)
+            let fonso = route_scope
+                .as_ref()
+                .and_then(|scope| scope.agent_id.as_deref());
+            tool_provider::reply_for_snapshot(name, arguments, &plugins, fonso)
         };
         return Ok(answer.unwrap_or_else(|error| json!({"error": error})));
     }

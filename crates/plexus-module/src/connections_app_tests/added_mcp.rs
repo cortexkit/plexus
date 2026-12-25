@@ -877,6 +877,14 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
 
 /// A signed plugin whose tools come from its server, installed for `AGENT`.
 fn install_signed(rig: &Rig, slug: &str) -> (String, plexus_core::AppManifest) {
+    install_signed_for(rig, slug, &[AGENT])
+}
+
+pub(super) fn install_signed_for(
+    rig: &Rig,
+    slug: &str,
+    fonsos: &[&str],
+) -> (String, plexus_core::AppManifest) {
     use plexus_core::storage::catalog_plugins::{
         InstallPicks, PluginCapability, PluginPackageAccess, ReviewedPlugin,
     };
@@ -903,7 +911,7 @@ fn install_signed(rig: &Rig, slug: &str) -> (String, plexus_core::AppManifest) {
         tool_names: Default::default(),
         picks: Some(InstallPicks {
             review_id: format!("review-{slug}"),
-            agent_ids: [AGENT.to_owned()].into(),
+            agent_ids: fonsos.iter().map(|fonso| (*fonso).to_owned()).collect(),
         }),
     };
     let store = rig.state.store();
@@ -931,7 +939,7 @@ fn install_signed(rig: &Rig, slug: &str) -> (String, plexus_core::AppManifest) {
     (applied.changed_connections[0].clone(), reviewed)
 }
 
-fn list_tools(
+pub(super) fn list_tools(
     rig: &Rig,
     connection: &str,
     manifest: &plexus_core::AppManifest,
@@ -1102,8 +1110,8 @@ async fn a_server_added_by_hand_never_takes_a_plugins_tool_names() {
     }
 }
 
-/// Each server may list a lot, but all plugins share one catalog reply, and a
-/// reply that is too big can't be sent at all.
+/// A server whose tools alone don't fit one catalog reply is left out for
+/// everyone. How much all servers list together doesn't matter for that.
 #[tokio::test]
 async fn one_big_server_doesnt_take_away_the_tools_of_the_others() {
     use crate::tool_provider::PluginSnapshot;
@@ -1130,11 +1138,11 @@ async fn one_big_server_doesnt_take_away_the_tools_of_the_others() {
         let offered: Vec<_> = names.map(|name| snapshot.tool(name).is_some()).into();
         (offered, snapshot)
     };
-    let (all, snapshot) = offered(30_000);
+    let (all, snapshot) = offered(20_000);
     assert_eq!(all, [true; 4]);
     assert!(snapshot.left_out().is_empty());
 
-    let (some, snapshot) = offered(20_000);
+    let (some, snapshot) = offered(12_000);
     assert_eq!(some, [true, false, false, true]);
     let left_out = snapshot.left_out();
     assert_eq!(

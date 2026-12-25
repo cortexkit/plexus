@@ -9,6 +9,7 @@ use cortexkit_role_tool_provider::{
         select_direct, select_removed, select_tools_omitting, serves_call_mode,
         session_capabilities, CapabilityGuide, CatalogAnswer, CatalogRequest, CatalogTool,
         GuideSection, RemovedTool, ToolVersion, MAX_GUIDE_BYTES, MAX_REMOVED_MESSAGE_BYTES,
+        MAX_REMOVED_TOOLS,
     },
     describe::{Major, RoleDescribe},
     ops, CATALOG_DIRECT, CATALOG_REMOVED, CATALOG_TOOLS, CATALOG_TOOLS_OMIT, PROVIDES,
@@ -22,12 +23,12 @@ use plexus_core::{
 use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, OnceLock, RwLock},
+    sync::{Arc, Mutex, OnceLock, RwLock},
 };
 use subc_protocol::{
     call_mode::CallMode,
     manifest::{ProviderRole, Tool},
-    ErrorBody,
+    ErrorBody, HEADER_LEN, MAX_DELIVERED_FRAME_LEN,
 };
 
 use crate::answer_shape::Shape;
@@ -47,13 +48,36 @@ const WEB_SEARCH_TAG: &str = "web.search/v1";
 const CODE_SEARCH_TAG: &str = "code.search.public/v1";
 const LOCAL_CODE_SEARCH_TAG: &str = "code.search/v1";
 const MAX_CAPABILITY_GUIDES: usize = 32;
-/// Most bytes that the tools of all plugins take in one `tool.catalog` reply.
-/// Each server may list up to 16 MiB, and a reply that doesn't fit one frame
-/// can't be sent at all. The rest of the frame is for everything else in it.
-const MAX_PLUGIN_TOOLS_BYTES: usize = 48 * 1024 * 1024;
+/// Most bytes that the capability guides take in one reply. The extra KiB per
+/// guide is for its tag, title and summary and for the escaping of its text.
+const MAX_GUIDES_BYTES: usize = MAX_CAPABILITY_GUIDES * (MAX_GUIDE_BYTES + 1024);
+/// Most bytes that the reasons for tools that aren't listed take in one reply.
+/// JSON can double a message, and a tool's name with the keys takes the rest.
+const MAX_REMOVED_BYTES: usize = MAX_REMOVED_TOOLS * (2 * MAX_REMOVED_MESSAGE_BYTES + 128);
+/// Space for our own tools, twice what all of them take today.
+const FACADE_TOOLS_BYTES: usize = 32 * 1024;
+/// Space for the digests, the presets and the names that the reader asked for
+/// and we don't serve.
+const REST_OF_REPLY_BYTES: usize = 128 * 1024;
+/// Most bytes that the plugins' tools take in one `tool.catalog` reply. Instead
+/// of a reply that is bigger than `MAX_DELIVERED_FRAME_LEN` the daemon delivers
+/// an error, and then the reader gets no tool at all.
+const MAX_PLUGIN_TOOLS_BYTES: usize = MAX_DELIVERED_FRAME_LEN
+    - HEADER_LEN
+    - MAX_GUIDES_BYTES
+    - MAX_REMOVED_BYTES
+    - FACADE_TOOLS_BYTES
+    - REST_OF_REPLY_BYTES;
 const _: () = assert!(
-    MAX_PLUGIN_TOOLS_BYTES + MAX_CAPABILITY_GUIDES * MAX_GUIDE_BYTES
-        <= subc_protocol::MAX_FRAME_BODY_LEN as usize - 1024 * 1024
+    HEADER_LEN
+        + MAX_PLUGIN_TOOLS_BYTES
+        + MAX_CAPABILITY_GUIDES * MAX_GUIDE_BYTES
+        + MAX_REMOVED_TOOLS * MAX_REMOVED_MESSAGE_BYTES
+        + FACADE_TOOLS_BYTES
+        + REST_OF_REPLY_BYTES
+        <= MAX_DELIVERED_FRAME_LEN
+        // The plugins keep most of a reply, whatever else it has to carry.
+        && MAX_PLUGIN_TOOLS_BYTES >= 3 * 1024 * 1024
 );
 /// The binding reads (`bindings.read_for_agent`, `github.bindings.list`) say on
 /// their own which Fonso's bot may work in a repository, so AFT's `gh` shim needs
@@ -337,17 +361,24 @@ impl PluginTools {
 }
 
 impl PluginToolState {
-    fn replace(&mut self, snapshot: PluginSnapshot) {
+    fn replace(&mut self, mut snapshot: PluginSnapshot) {
         snapshot.log_new_issues(&self.snapshot.issues);
+        snapshot.logged_left_out = Arc::clone(&self.snapshot.logged_left_out);
         self.snapshot = Arc::new(snapshot);
     }
 }
+
+/// The Fonsos, each with a set of connections, for which a log line already
+/// said that a reply left these connections out.
+type LoggedLeftOut = Mutex<BTreeSet<(Option<String>, BTreeSet<String>)>>;
 
 #[derive(Default)]
 pub(super) struct PluginSnapshot {
     tools: BTreeMap<String, PluginTool>,
     guides: BTreeMap<String, CapabilityGuide>,
     guide_limit_warned: OnceLock<()>,
+    /// Shared by all snapshots, so a new one doesn't repeat the log line.
+    logged_left_out: Arc<LoggedLeftOut>,
     retired: BTreeSet<String>,
     connections: BTreeSet<String>,
     revoked_tools: BTreeMap<String, String>,
@@ -356,7 +387,8 @@ pub(super) struct PluginSnapshot {
     unavailable: bool,
     structure: u64,
     server_offers: BTreeMap<String, String>,
-    server_titles: BTreeMap<String, String>,
+    /// The plugins' titles by connection.
+    titles: BTreeMap<String, String>,
     left_out: LeftOutTools,
     issues: BTreeSet<OfferIssue>,
 }
@@ -371,8 +403,7 @@ pub(super) enum NotOffered {
     InvalidName,
     /// The tool describes its arguments in a form that a Fonso can't use.
     InvalidSchema,
-    /// All plugins' tools together are too big for one reply, and this
-    /// server's are the biggest.
+    /// This server's tools alone are too big for one reply.
     TooLarge,
 }
 
@@ -446,6 +477,12 @@ impl PluginTool {
             Some(hidden) => hidden.shown.then_some(&hidden.row),
             None => self.advertised.then_some(&self.definition),
         }
+    }
+
+    /// The row a flow sees for this tool now, if any. Flows get no hidden
+    /// tools: they run without a person who could be asked.
+    fn listed_flow_row(&self) -> Option<&CatalogTool> {
+        self.flow.as_ref().filter(|_| self.advertised)
     }
 
     /// The entry of our list for a tool that the service hides.
@@ -684,14 +721,14 @@ impl PluginSnapshot {
                     &mut never_listed,
                 )? {
                     server_packages.insert(install.connection_id.clone(), install.package.clone());
-                    if let Some(title) = install.capability_title.as_ref().filter(|_| !is_revoked) {
-                        snapshot
-                            .server_titles
-                            .insert(install.connection_id.clone(), title.clone());
-                    }
                 }
                 if is_revoked {
                     continue;
+                }
+                if let Some(title) = &install.capability_title {
+                    snapshot
+                        .titles
+                        .insert(install.connection_id.clone(), title.clone());
                 }
                 if let Some(guide) = plugin_guide(&install, tag) {
                     snapshot.guides.insert(tag.clone(), guide);
@@ -701,7 +738,7 @@ impl PluginSnapshot {
         let listed_names: BTreeSet<_> = server_tools.keys().cloned().collect();
         snapshot.add_server_tools(server_tools, &retired_claims);
         snapshot.add_never_listed(never_listed, &listed_names, &retired_claims);
-        snapshot.leave_out_biggest(&server_packages, max_bytes);
+        snapshot.leave_out_too_big(&server_packages, max_bytes);
         snapshot.record_server_offers(server_packages);
         if !snapshot.connections.is_empty() {
             let mut tools = facade_catalog().0.clone();
@@ -931,41 +968,60 @@ impl PluginSnapshot {
             .insert(tool, LeftOutTool { reason, active });
     }
 
-    /// Leave out the server with the biggest tools until all others fit. One
-    /// server must not take away the tools of every other plugin.
-    fn leave_out_biggest(&mut self, servers: &BTreeMap<String, String>, max_bytes: usize) {
+    /// Leave out each server whose tools alone don't fit one reply, because
+    /// nobody could get them. Whether several servers fit together is decided
+    /// for each reply, by [`split_off_biggest`].
+    fn leave_out_too_big(&mut self, servers: &BTreeMap<String, String>, max_bytes: usize) {
         let mut sizes: BTreeMap<String, usize> = BTreeMap::new();
         for tool in self.tools.values() {
-            let rows = [tool.program_row(), tool.flow.as_ref()];
-            let size = rows
-                .into_iter()
-                .flatten()
-                .map(|row| serde_json::to_vec(row).map_or(0, |bytes| bytes.len()))
-                .max();
+            // A reply has one of these rows, never both.
+            let rows = [tool.program_row(), tool.listed_flow_row()];
+            let size = rows.into_iter().flatten().map(row_bytes).max();
             *sizes.entry(tool.connection.clone()).or_default() += size.unwrap_or_default();
         }
-        let mut total: usize = sizes.values().sum();
-        sizes.retain(|connection, _| servers.contains_key(connection));
-        while total > max_bytes {
-            let biggest = sizes.iter().max_by_key(|(_, size)| **size);
-            let Some((connection, size)) = biggest.map(|(name, size)| (name.clone(), *size)) else {
-                return;
-            };
-            sizes.remove(&connection);
-            total -= size;
-            let (left_out, kept) = std::mem::take(&mut self.tools)
-                .into_iter()
-                .partition(|(_, tool)| tool.connection == connection);
-            self.tools = kept;
-            for tool in BTreeMap::into_values(left_out) {
-                self.leave_out(
-                    &connection,
-                    tool.action,
-                    tool.advertised,
-                    NotOffered::TooLarge,
-                );
-            }
-            self.issues.insert(OfferIssue::TooLarge { connection });
+        sizes.retain(|connection, size| servers.contains_key(connection) && *size > max_bytes);
+        if sizes.is_empty() {
+            return;
+        }
+        let (left_out, kept) = std::mem::take(&mut self.tools)
+            .into_iter()
+            .partition(|(_, tool)| sizes.contains_key(&tool.connection));
+        self.tools = kept;
+        for tool in BTreeMap::into_values(left_out) {
+            self.leave_out(
+                &tool.connection,
+                tool.action,
+                tool.advertised,
+                NotOffered::TooLarge,
+            );
+        }
+        self.issues.extend(
+            sizes
+                .into_keys()
+                .map(|connection| OfferIssue::TooLarge { connection }),
+        );
+    }
+
+    /// Say once per Fonso which connections a reply left out. A Fonso reads the
+    /// catalog again and again, and the line would be the same each time.
+    fn log_left_out(&self, fonso: Option<&str>, left_out: &[PluginRow<'_>]) {
+        let connections: BTreeSet<_> = left_out
+            .iter()
+            .map(|(connection, _)| (*connection).to_owned())
+            .collect();
+        let names = connections.iter().cloned().collect::<Vec<_>>().join(", ");
+        let new = self
+            .logged_left_out
+            .lock()
+            .expect("left-out log lock")
+            .insert((fonso.map(str::to_owned), connections));
+        if new {
+            tracing::warn!(
+                target: "catalog",
+                agent_id = fonso,
+                connections = %names,
+                "omitting the biggest servers from a catalog reply: all tools together don't fit it"
+            );
         }
     }
 
@@ -1186,17 +1242,51 @@ pub(crate) fn serves_preset(preset: &str) -> bool {
     PRESETS.contains(&preset)
 }
 
-struct SelectedTools {
-    tools: Vec<CatalogTool>,
-    omitted: Option<Vec<String>>,
+/// A plugin tool's row, with the connection that it comes from.
+type PluginRow<'a> = (&'a str, &'a CatalogTool);
+
+/// What a row takes in a reply, with the comma after it.
+fn row_bytes(row: &CatalogTool) -> usize {
+    serde_json::to_vec(row).map_or(0, |bytes| bytes.len()) + 1
 }
 
-fn tools_for(
+/// Take out of `rows` what doesn't fit one reply, and return it. A whole server
+/// goes at a time, the biggest first: that leaves the most plugins complete, and
+/// half a list would look like all that a plugin can do.
+fn split_off_biggest<'a>(rows: &mut Vec<PluginRow<'a>>) -> Vec<PluginRow<'a>> {
+    let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
+    for (connection, row) in rows.iter() {
+        *sizes.entry(connection).or_default() += row_bytes(row);
+    }
+    let mut total: usize = sizes.values().sum();
+    while total > MAX_PLUGIN_TOOLS_BYTES {
+        let (&connection, &size) = sizes
+            .iter()
+            .max_by_key(|(_, size)| **size)
+            .expect("no servers take no bytes");
+        sizes.remove(connection);
+        total -= size;
+    }
+    let (kept, left_out) = std::mem::take(rows)
+        .into_iter()
+        .partition(|(connection, _)| sizes.contains_key(connection));
+    *rows = kept;
+    left_out
+}
+
+struct SelectedTools<'a> {
+    tools: Vec<CatalogTool>,
+    omitted: Option<Vec<String>>,
+    /// The plugin tools that the reply would list if all of them fitted.
+    left_out: Vec<PluginRow<'a>>,
+}
+
+fn tools_for<'a>(
     preset: Option<&str>,
     params: &Map<String, Value>,
     mut tools: Vec<CatalogTool>,
-    plugins: &PluginSnapshot,
-) -> Result<SelectedTools, ErrorBody> {
+    plugins: &'a PluginSnapshot,
+) -> Result<SelectedTools<'a>, ErrorBody> {
     if preset.is_some_and(|preset| !serves_preset(preset)) {
         return Err(invalid_request("preset", "unknown plexus catalog preset"));
     }
@@ -1229,6 +1319,7 @@ fn tools_for(
         return Ok(SelectedTools {
             tools,
             omitted: None,
+            left_out: Vec::new(),
         });
     }
     let plugin_tags: BTreeSet<_> = params
@@ -1254,6 +1345,7 @@ fn tools_for(
             .cloned()
             .collect(),
         omitted: selected.omitted,
+        left_out: Vec::new(),
     })
 }
 
@@ -1282,12 +1374,12 @@ fn plugin_guide(install: &Install, tag: &str) -> Option<CapabilityGuide> {
     Some(entry)
 }
 
-fn select_with_plugin_tags(
+fn select_with_plugin_tags<'a>(
     params: &Map<String, Value>,
     mut tools: Vec<CatalogTool>,
     plugin_tags: BTreeSet<&str>,
-    plugins: Option<&PluginSnapshot>,
-) -> Result<SelectedTools, ErrorBody> {
+    plugins: Option<&'a PluginSnapshot>,
+) -> Result<SelectedTools<'a>, ErrorBody> {
     let facade_count = tools.len();
     // Validate selector names in request order, with placeholders for plugin
     // tags. Expand selected tags in provider order after direct selection.
@@ -1306,17 +1398,19 @@ fn select_with_plugin_tags(
 
     tools.truncate(facade_count);
     tools.retain(|tool| selected.contains(&tool.name));
-    if let Some(plugins) = plugins {
-        tools.extend(
-            plugins
-                .tools
-                .values()
-                .filter_map(PluginTool::program_row)
-                .filter(|tool| tool.capabilities.iter().any(|tag| selected.contains(tag)))
-                .cloned(),
-        );
-    }
-    Ok(SelectedTools { tools, omitted })
+    let mut rows: Vec<PluginRow<'a>> = plugins
+        .into_iter()
+        .flat_map(|plugins| plugins.tools.values())
+        .filter_map(|tool| Some((tool.connection.as_str(), tool.program_row()?)))
+        .filter(|(_, row)| row.capabilities.iter().any(|tag| selected.contains(tag)))
+        .collect();
+    let left_out = split_off_biggest(&mut rows);
+    tools.extend(rows.into_iter().map(|(_, row)| row.clone()));
+    Ok(SelectedTools {
+        tools,
+        omitted,
+        left_out,
+    })
 }
 
 /// Who reads a `tool.catalog`, where that changes what a request without a
@@ -1355,12 +1449,11 @@ impl PluginRows<'_> {
         }
     }
 
-    /// The row to list for this tool now. Flows get no hidden tools: they run
-    /// without a person who could be asked.
+    /// The row to list for this tool now.
     fn offered<'a>(&self, tool: &'a PluginTool) -> Option<&'a CatalogTool> {
         match self {
             Self::Program(_) => tool.program_row(),
-            Self::Flow(_) => tool.flow.as_ref().filter(|_| tool.advertised),
+            Self::Flow(_) => tool.listed_flow_row(),
         }
     }
 
@@ -1375,7 +1468,7 @@ impl PluginRows<'_> {
 /// Admit the same plugin connections for live rows and removal notices. A
 /// plugin can have notices even if none of its tools is still advertised.
 fn append_plugin_rows<'a>(
-    tools: &mut Vec<CatalogTool>,
+    selection: &mut SelectedTools<'a>,
     plugins: &'a PluginSnapshot,
     rows: &PluginRows<'_>,
     want_removed: bool,
@@ -1391,7 +1484,7 @@ fn append_plugin_rows<'a>(
         .map(|(connection, _)| connection)
         .chain(
             want_removed
-                .then(|| plugins.server_titles.keys().map(String::as_str))
+                .then(|| plugins.titles.keys().map(String::as_str))
                 .into_iter()
                 .flatten(),
         )
@@ -1399,17 +1492,35 @@ fn append_plugin_rows<'a>(
         .into_iter()
         .filter(|connection| rows.allows(connection))
         .collect();
-    tools.extend(
-        offered()
-            .filter(|(connection, _)| usable.contains(connection))
-            .map(|(_, row)| row.clone()),
-    );
+    let mut rows: Vec<PluginRow<'a>> = offered()
+        .filter(|(connection, _)| usable.contains(connection))
+        .collect();
+    selection.left_out = split_off_biggest(&mut rows);
+    selection
+        .tools
+        .extend(rows.into_iter().map(|(_, row)| row.clone()));
     usable
 }
 
 pub(super) fn removed_tool_message(title: &str, day: &str) -> Option<String> {
-    let mut title = plexus_core::text::bounded_label(title, 200)?;
     let suffix = format!(" removed this tool on {day}. Read the plugin's current tool list.");
+    message_about(title, &suffix)
+}
+
+/// The reason for a tool that is missing only because its plugin didn't fit the
+/// reply.
+fn left_out_tool_message(title: &str) -> Option<String> {
+    message_about(
+        title,
+        "'s tools aren't listed, because the plugins you may use have too many tools for one \
+         list. Ask the person to turn off a plugin that you don't need.",
+    )
+}
+
+/// A message that starts with the plugin's title, which is cut if the message
+/// would otherwise be too long for a [`RemovedTool`].
+fn message_about(title: &str, suffix: &str) -> Option<String> {
+    let mut title = plexus_core::text::bounded_label(title, 200)?;
     let mut limit = title
         .len()
         .min(MAX_REMOVED_MESSAGE_BYTES.checked_sub(suffix.len())?);
@@ -1429,7 +1540,7 @@ fn removal_candidates(
     let connections: Vec<_> = usable
         .iter()
         .copied()
-        .filter(|connection| plugins.server_titles.contains_key(*connection))
+        .filter(|connection| plugins.titles.contains_key(*connection))
         .collect();
     if connections.is_empty() {
         return Vec::new();
@@ -1461,7 +1572,7 @@ fn removal_candidates(
                 return None;
             }
             let row = rows.row(tool)?;
-            let title = plugins.server_titles.get(&connection)?;
+            let title = plugins.titles.get(&connection)?;
             Some(RemovedTool::new(
                 &row.name,
                 removed_tool_message(title, &removal.day)?,
@@ -1480,6 +1591,7 @@ fn catalog(request: &CatalogRequest, definitions: &[Tool]) -> Result<CatalogAnsw
         digest,
         &PluginSnapshot::default(),
         CatalogReader::Default,
+        None,
         None,
     )
     .map(|wire| serde_json::from_value(wire).expect("catalog answer decodes"))
@@ -1581,6 +1693,7 @@ fn catalog_answer(
     generation: String,
     plugins: &PluginSnapshot,
     reader: CatalogReader<'_>,
+    fonso: Option<&str>,
     store: Option<&PlexusStore>,
 ) -> Result<Value, ErrorBody> {
     let want_removed = check_removed_param(&request.params)? && request.digest_only != Some(true);
@@ -1624,6 +1737,7 @@ fn catalog_answer(
                 .filter(|tool| crate::tool_display::has_search_view(&tool.name))
                 .collect(),
             omitted: None,
+            left_out: Vec::new(),
         }
     } else {
         let preset = if code_program {
@@ -1635,7 +1749,10 @@ fn catalog_answer(
     };
     let usable = plugin_rows
         .as_ref()
-        .map(|rows| append_plugin_rows(&mut selection.tools, plugins, rows, want_removed));
+        .map(|rows| append_plugin_rows(&mut selection, plugins, rows, want_removed));
+    if !selection.left_out.is_empty() {
+        plugins.log_left_out(fonso, &selection.left_out);
+    }
     let mut answer = CatalogAnswer::new(generation, "").with_tools(selection.tools);
     if display_discovery
         || code_program
@@ -1657,7 +1774,7 @@ fn catalog_answer(
                 .iter()
                 .any(|tool| tool.capabilities.iter().any(|capability| capability == tag))
         };
-        let mut guides = CAPABILITY_GUIDES
+        let guides = CAPABILITY_GUIDES
             .into_iter()
             .filter(|(tag, ..)| selected(tag))
             .map(|(tag, guide, (requires, text))| {
@@ -1676,8 +1793,18 @@ fn catalog_answer(
             );
         // The tool.catalog contract allows tagged tools without guides. Keep
         // every selected tool even when there isn't room for every guide.
-        let served = guides.by_ref().take(MAX_CAPABILITY_GUIDES).collect();
-        let omitted = guides.count();
+        let mut served = BTreeMap::new();
+        let mut served_bytes = 0;
+        let mut omitted = 0;
+        for guide in guides {
+            let bytes = serde_json::to_vec(&guide).map_or(0, |bytes| bytes.len());
+            if served.len() == MAX_CAPABILITY_GUIDES || served_bytes + bytes > MAX_GUIDES_BYTES {
+                omitted += 1;
+            } else {
+                served_bytes += bytes;
+                served.extend([guide]);
+            }
+        }
         if omitted != 0 {
             plugins.guide_limit_warned.get_or_init(|| {
                 tracing::warn!(
@@ -1715,7 +1842,13 @@ fn catalog_answer(
     if let (true, Some(store), Some(rows), Some(usable)) =
         (want_removed, store, plugin_rows, usable)
     {
-        let candidates = removal_candidates(store, plugins, &rows, &usable);
+        // The list holds only so many tools, and a tool that is gone for good
+        // is worth more there than one that comes back.
+        let mut candidates = removal_candidates(store, plugins, &rows, &usable);
+        candidates.extend(selection.left_out.iter().filter_map(|(connection, row)| {
+            let message = left_out_tool_message(plugins.titles.get(*connection)?)?;
+            Some(RemovedTool::new(&row.name, message))
+        }));
         let removed = select_removed(
             request,
             &candidates,
@@ -1730,13 +1863,16 @@ fn catalog_answer(
 
 #[cfg(test)]
 pub(crate) fn reply(name: &str, arguments: &Map<String, Value>) -> Result<Value, ErrorBody> {
-    reply_for_snapshot(name, arguments, &PluginSnapshot::default())
+    reply_for_snapshot(name, arguments, &PluginSnapshot::default(), None)
 }
 
+/// `fonso` is the Fonso that the route names, if any. Here and in the other
+/// `tool.catalog` replies it is only for the log.
 pub(super) fn reply_for_snapshot(
     name: &str,
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
+    fonso: Option<&str>,
 ) -> Result<Value, ErrorBody> {
     if name == ops::ROLE_DESCRIBE {
         if let Some(field) = arguments.keys().next() {
@@ -1777,14 +1913,14 @@ pub(super) fn reply_for_snapshot(
     if name == ops::TOOL_VIEWS {
         return crate::tool_display::views_reply(arguments);
     }
-    catalog_reply(arguments, plugins, CatalogReader::Default, None)
+    catalog_reply(arguments, plugins, CatalogReader::Default, fonso, None)
 }
 
 pub(super) fn display_catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
 ) -> Result<Value, ErrorBody> {
-    catalog_reply(arguments, plugins, CatalogReader::Display, None)
+    catalog_reply(arguments, plugins, CatalogReader::Display, None, None)
 }
 
 /// Answer `tool.catalog` on a local code-program route. `granted` says
@@ -1793,36 +1929,44 @@ pub(super) fn code_program_catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
     store: &PlexusStore,
+    fonso: &str,
     granted: &dyn Fn(&str) -> bool,
 ) -> Result<Value, ErrorBody> {
     catalog_reply(
         arguments,
         plugins,
         CatalogReader::CodeProgram(granted),
+        Some(fonso),
         Some(store),
     )
 }
 
+/// A flow's Fonso, and whether they may use the plugin installed on a
+/// connection now.
+type FlowFonso<'a> = (&'a str, &'a dyn Fn(&str) -> bool);
+
 /// Answer `tool.catalog` for Automations' flows: on a flow route stamped with
-/// its Fonso, `granted` says whether that Fonso may use the plugin installed
-/// on a connection now; on Automations' own unscoped route it is `None`.
+/// its Fonso, `fonso` is that Fonso; on Automations' own unscoped route it is
+/// `None`.
 pub(super) fn flow_catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
     store: &PlexusStore,
-    granted: Option<&dyn Fn(&str) -> bool>,
+    fonso: Option<FlowFonso<'_>>,
 ) -> Result<Value, ErrorBody> {
-    let reader = match granted {
-        Some(granted) => CatalogReader::FonsoFlow(granted),
+    let reader = match fonso {
+        Some((_, granted)) => CatalogReader::FonsoFlow(granted),
         None => CatalogReader::FlowInstall,
     };
-    catalog_reply(arguments, plugins, reader, Some(store))
+    let fonso = fonso.map(|(agent, _)| agent);
+    catalog_reply(arguments, plugins, reader, fonso, Some(store))
 }
 
 fn catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
     reader: CatalogReader<'_>,
+    fonso: Option<&str>,
     store: Option<&PlexusStore>,
 ) -> Result<Value, ErrorBody> {
     // The wire type permits additive members; this provider refuses axes it
@@ -1855,7 +1999,15 @@ fn catalog_reply(
         .as_ref()
         .unwrap_or(facade_generation)
         .clone();
-    let mut wire = catalog_answer(&request, tools.clone(), generation, plugins, reader, store)?;
+    let mut wire = catalog_answer(
+        &request,
+        tools.clone(),
+        generation,
+        plugins,
+        reader,
+        fonso,
+        store,
+    )?;
     if request.digest_only == Some(true) {
         // CatalogAnswer decodes omitted tools but serializes an empty list;
         // the role's digest-only wire shape contains only these two members.
