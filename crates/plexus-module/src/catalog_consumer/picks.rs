@@ -39,6 +39,11 @@ pub(crate) trait Fleet: Sync {
         false
     }
 
+    /// Whether the person has other computers, also if the answer can't count on them.
+    fn has_other_computers(&self) -> bool {
+        false
+    }
+
     /// The computers for which the person can sign the answer now. `None` when it can only
     /// count on this one.
     fn place_for_records(&self) -> Option<PlaceForRecords> {
@@ -80,6 +85,10 @@ impl Fleet for ModuleFleet<'_> {
 
     fn writes_shared(&self) -> bool {
         self.0.runtime.fleet_guard.writes()
+    }
+
+    fn has_other_computers(&self) -> bool {
+        self.0.runtime.fleet_guard.has_other_computers()
     }
 
     fn place_for_records(&self) -> Option<PlaceForRecords> {
@@ -537,6 +546,20 @@ pub(super) fn without_grants(sections: &mut Value) {
     }
 }
 
+/// Say under each question that the answer counts on this computer only. The card
+/// lists the Fonsos of all computers, so nobody could tell.
+fn note_counts_here_only(sections: &mut [Value]) {
+    const NOTE: &str = "Counts on this computer only. \
+                        Your other computers have their own switch on the plugin's page.";
+    for section in sections {
+        let note = match section["note"].as_str() {
+            Some(note) => format!("{note} {NOTE}"),
+            None => NOTE.to_owned(),
+        };
+        section["note"] = json!(pick_label(&note));
+    }
+}
+
 /// Which Fonsos may use the plugins on the card: one question for all new
 /// plugins together, then one for the updates that end access, for each set of
 /// Fonsos that are ticked in advance. An update that keeps access asks only when it is alone,
@@ -721,6 +744,9 @@ pub(super) async fn offer(
         .enumerate()
         .map(|(index, question)| question.section(section_key(index), &options, name_packages))
         .unzip();
+    if grants.is_none() && accepts.picks_note && fleet.has_other_computers() {
+        note_counts_here_only(&mut drawn);
+    }
     let digest = picks_digest(&drawn)?;
     for (section, grant) in drawn.iter_mut().zip(grants.into_iter().flatten()) {
         section["grant"] = grant;

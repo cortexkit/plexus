@@ -95,7 +95,11 @@ async fn sign_elsewhere(rig: &SharingRig, plugin: &Signed, agents: &[&str]) -> V
         .collect()
 }
 
-/// Until the switch is turned on, nobody can tell that this version could do more.
+const HERE_ONLY: &str =
+    "Counts on this computer only. Your other computers have their own switch on the plugin's page.";
+
+/// Until the switch is turned on, nobody can tell that this version could do more. The card lists
+/// the Fonsos of all computers, so it says that a tick doesn't reach the others.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_ships_offers_no_permission_for_several_computers() {
     let rig = SharingRig::new("shared-off", two_fonsos());
@@ -103,6 +107,7 @@ async fn what_ships_offers_no_permission_for_several_computers() {
     let alpha = plugin(ALPHA, "1.0.0");
     let today = check_as(&rig, &[&alpha], &request(Shared, &[(&alpha, None)])).await;
     assert!(sections(&today)[0].get("grant").is_none());
+    assert_eq!(sections(&today)[0]["note"], HERE_ONLY);
     assert_eq!(check(&rig, &[&alpha]).await, today);
 }
 
@@ -115,9 +120,11 @@ async fn a_question_offers_a_signature_only_where_one_can_count() {
         sections(&today)[0].get("grant").is_none(),
         "only for a reader that knows it"
     );
+    assert_eq!(sections(&today)[0]["note"], HERE_ONLY);
 
     let reply = check(&rig, &[&alpha]).await;
     let grant = grant_of(&reply);
+    assert!(sections(&reply)[0].get("note").is_none());
     // The computer that left the group has a row in the key book, too, and isn't named.
     assert_eq!(grant["computers"], json!([HERE, ELSEWHERE]));
     assert_eq!(grant["fleet_id"], FLEET);
