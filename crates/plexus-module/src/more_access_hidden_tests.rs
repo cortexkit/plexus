@@ -582,8 +582,9 @@ async fn the_services_own_list_always_wins() {
     rig.service_lists(&["get_issue_details", "update_issue"]);
     rig.probe();
     assert_eq!(not_listed(&rig.state, tool, hidden, Some(CEDAR)), None);
-    // Another tool behind the same choice isn't hidden either: Sentry has it no
-    // more. What needs a choice that nothing listed proves stays marked.
+    // `update_issue` proves that the person ticked "Triage Issues". A tool that
+    // needs only this and isn't listed is gone at Sentry, so it gets no mark.
+    // Nothing proves "Manage Projects & Teams", so its tool keeps the mark.
     let marked = rig.marked().await;
     assert!(!marked.contains(&NOTE.to_owned()));
     assert!(marked.contains(&RULE.to_owned()));
