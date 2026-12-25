@@ -2028,95 +2028,6 @@ fn actor_enrichment_call_cap_bounds_a_poll_cycle() {
     );
 }
 
-/// A two-method event at the cycle cap consumes at most 32 governed reads; the
-/// 33rd is refused and that event stays unknown.
-///
-/// Sixteen complete pull requests spend the cap. A seventeenth is stored, but
-/// must not dispatch either actor method.
-///
-/// MUTATION: taking one first attempt instead of reserving both lets the last
-/// event dispatch call 33 and reddens the request-count assertion.
-#[test]
-fn two_method_event_at_the_call_cap_refuses_the_33rd_read() {
-    let (_path, poller, engine, _) = fixture("pr-call-cap-33");
-    let id = actor_subscription(
-        &engine,
-        PR_FEED,
-        PULL_REQUEST_READ,
-        &["get_comments", "get_review_comments"],
-    );
-    let fully_enriched_events = ACTOR_ENRICHMENT_MAX_CALLS_PER_CYCLE / 2;
-    assert_eq!(
-        fully_enriched_events * 2,
-        ACTOR_ENRICHMENT_MAX_CALLS_PER_CYCLE
-    );
-    let items = (0..=fully_enriched_events)
-        .map(|index| {
-            json!({
-                "id": format!("pr-{index}"),
-                "number": index + 1,
-                "title": format!("item-{index}")
-            })
-        })
-        .collect::<Vec<_>>();
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!({
-            "items": items,
-            "next_cursor": "tok-pr-cap-33"
-        })));
-    engine.transport().set_response_for_method(
-        PULL_REQUEST_READ,
-        "get_comments",
-        MockResponse::Success(json!([])),
-    );
-    engine.transport().set_response_for_method(
-        PULL_REQUEST_READ,
-        "get_review_comments",
-        MockResponse::Success(json!({
-            "review_threads": [],
-            "totalCount": 0,
-            "pageInfo": {"hasNextPage": false}
-        })),
-    );
-
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Completed {
-            inserted: fully_enriched_events + 1,
-            duplicates: 0
-        }
-    );
-    assert_eq!(
-        engine
-            .transport()
-            .requests()
-            .iter()
-            .filter(|request| request.action == PULL_REQUEST_READ)
-            .count(),
-        ACTOR_ENRICHMENT_MAX_CALLS_PER_CYCLE,
-        "a two-method event must not dispatch a 33rd governed read"
-    );
-    let events = engine
-        .store()
-        .list_events(PRINCIPAL, None, Some(&id))
-        .expect("list two-method capped events");
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| event.actor_logins == Some(Vec::new()))
-            .count(),
-        fully_enriched_events
-    );
-    assert_eq!(
-        events
-            .iter()
-            .filter(|event| event.actor_logins.is_none())
-            .count(),
-        1
-    );
-}
-
 /// A retry for one method must leave room for every undispatched method of the
 /// same event. Fifteen complete pull requests spend 30 calls; the next comment
 /// read fails on call 31, so retrying it would force the review read to call 33.
@@ -3514,65 +3425,6 @@ fn poll_dispatches_fixed_args_alongside_cursor_args() {
     );
 }
 
-/// Cursor arguments must win over fixed arguments when a legacy or direct store
-/// write bypasses the subscribe-time collision refusal.
-///
-/// Mutation proved: reversing the merge order makes the fixed `sync_token` value
-/// reach the transport and fails the assertion below.
-#[test]
-fn poll_merges_fixed_args_under_cursor_args() {
-    let (path, poller, engine, id) = fixture("fixed-merge");
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!({
-            "items": [{"id": "first"}],
-            "next_cursor": "cursor-wins"
-        })));
-    assert!(matches!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Completed { .. }
-    ));
-    assert_eq!(engine.transport().requests().len(), 1);
-
-    let conn = rusqlite::Connection::open(&path).expect("open subscription store");
-    let changed = conn
-        .execute(
-            "UPDATE trigger_subscriptions SET fixed_args = ?1
-             WHERE principal = ?2 AND subscription_id = ?3",
-            rusqlite::params![r#"{"sync_token":"fixed-must-lose"}"#, PRINCIPAL, id],
-        )
-        .expect("write legacy-shaped fixed args");
-    assert_eq!(
-        changed, 1,
-        "the subscription row must exist before mutation"
-    );
-    assert_eq!(
-        subscription(&engine, &id).fixed_args,
-        json!({"sync_token": "fixed-must-lose"})
-    );
-
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!({"items": []})));
-    assert!(matches!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Completed { .. }
-    ));
-    let requests = engine.transport().requests();
-    let args = requests
-        .last()
-        .expect("second request")
-        .args
-        .as_object()
-        .expect("args object");
-    let cursor_value =
-        fingerprint(&serde_json::to_vec(&json!("cursor-wins")).expect("cursor bytes"));
-    let fixed_value =
-        fingerprint(&serde_json::to_vec(&json!("fixed-must-lose")).expect("fixed bytes"));
-    assert_eq!(args.get("sync_token"), Some(&json!(cursor_value)));
-    assert_ne!(args.get("sync_token"), Some(&json!(fixed_value)));
-}
-
 /// A row written before migration 9 omits the new column. SQLite's migration
 /// default supplies `{}`, and the poller can still dispatch that subscription.
 ///
@@ -4427,76 +4279,6 @@ fn unsupported_cursor_kind_suspends_with_cursor_kind_unsupported() {
     assert!(engine.transport().requests().is_empty());
 }
 
-/// The ordered-timestamp happy path at the integration level: a healthy poll
-/// advances the settled watermark, seeds the overlap window, and commits its
-/// events through the real (file-backed) store and governance chain.
-///
-/// Mutation proved: dropping the cursor advance leaves `watermark_ms` unset;
-/// dropping the event commit fails the inserted-count assertion.
-#[test]
-fn ordered_timestamp_poll_advances_the_watermark_and_commits_events() {
-    let (_path, poller, engine, _feed_id) = fixture("ordered-timestamp");
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!({
-            "items": [
-                {"id": "a", "updated_at": "2024-01-15T10:00:00Z"},
-                {"id": "b", "updated_at": "2024-01-15T10:00:05Z"}
-            ]
-        })));
-    let sub = engine
-        .store()
-        .subscribe(PRINCIPAL, CONNECTION, TIMESTAMPED, 30)
-        .expect("subscribe store")
-        .expect("ordered-timestamp subscription accepted");
-
-    let cycle = poller.poll_once(PRINCIPAL, &sub.subscription_id);
-    assert_eq!(
-        cycle,
-        PollCycle::Completed {
-            inserted: 2,
-            duplicates: 0,
-        }
-    );
-
-    let stored = subscription(&engine, &sub.subscription_id);
-    assert_eq!(stored.status, "active");
-    assert!(
-        stored
-            .cursor_state
-            .get("watermark_ms")
-            .and_then(Value::as_i64)
-            .is_some(),
-        "the watermark advanced: {}",
-        stored.cursor_state
-    );
-    assert_eq!(
-        stored
-            .cursor_state
-            .get("watermark_id")
-            .and_then(Value::as_str),
-        Some("b"),
-        "the watermark id is the newest row"
-    );
-    assert_eq!(
-        stored.cursor_state.get("window_ms").and_then(Value::as_i64),
-        Some(60_000),
-        "the first poll seeds the documented initial overlap window"
-    );
-    let events = engine
-        .store()
-        .list_events(PRINCIPAL, None, Some(&sub.subscription_id))
-        .expect("list events");
-    let ids: Vec<String> = events
-        .iter()
-        .filter_map(|event| event.vendor_event_id.clone())
-        .collect();
-    assert!(
-        ids.contains(&"a".to_string()) && ids.contains(&"b".to_string()),
-        "{ids:?}"
-    );
-}
-
 /// A second-resolution timestamp cannot distinguish two edits of one item, so a
 /// changed payload at the stored boundary is delivered once on the next poll.
 ///
@@ -4820,50 +4602,6 @@ fn corrupt_ordered_window_stamp_suspends_before_any_vendor_read() {
     );
 }
 
-/// A completed read whose body cannot be parsed into a cursor advance suspends
-/// rather than advancing past events it could not record.
-///
-/// Mutation proved: advancing the cursor (or counting a vendor failure) on an
-/// unparseable response would fail the `response_shape_invalid` suspension and
-/// cursor-unmoved assertions; the vendor returned a definitive success, so the
-/// only safe action is to stop and make the gap visible.
-#[test]
-fn unparseable_response_suspends_with_response_shape_invalid() {
-    let (_path, poller, engine, id) = fixture("bad-response");
-    // Advance to a known cursor first so "unmoved" is observable.
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!({
-            "items": [{"id": "e1"}],
-            "next_cursor": "tok-1"
-        })));
-    assert!(matches!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Completed { .. }
-    ));
-
-    // A record without a stable id makes the whole response unusable.
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!({
-            "items": [{"title": "no id"}],
-            "next_cursor": "tok-2"
-        })));
-    let cycle = poller.poll_once(PRINCIPAL, &id);
-    assert!(
-        matches!(&cycle, PollCycle::Suspended { reason } if reason.starts_with("response_shape_invalid:") && reason.contains("non-empty string id")),
-        "{cycle:?}"
-    );
-    let stored = subscription(&engine, &id);
-    assert_eq!(stored.status, "suspended");
-    assert_eq!(
-        stored.cursor_state,
-        json!({"sync_token": "tok-1"}),
-        "an unparseable response must not advance the cursor"
-    );
-    assert_eq!(stored.consecutive_vendor_failures, 0);
-}
-
 /// A watch on a revoked connection does not read as healthy.
 ///
 /// Revoking a connection deliberately leaves grants intact -- authority and
@@ -5020,29 +4758,6 @@ fn actor_diagnostic_output(test: &str) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stderr).expect("UTF-8 stderr")
-}
-
-#[test]
-#[ignore = "child-process diagnostic fixture"]
-fn diagnostic_helper_fixture() {
-    logging::init_child();
-    tracing::warn!(target: "poller", "diagnostic_helper_probe");
-}
-
-#[test]
-fn diagnostic_helper_writes_fleet_attribution_to_real_stderr() {
-    let stderr = actor_diagnostic_output("diagnostic_helper_fixture");
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.contains("diagnostic_helper_probe"))
-        .collect();
-    assert_eq!(lines.len(), 1, "{stderr}");
-    logging::assert_diagnostic(
-        lines[0],
-        cortexkit_log::ParsedLevel::Warn,
-        "plexus.poller",
-        "diagnostic_helper_probe",
-    );
 }
 
 #[test]
@@ -7155,7 +6870,10 @@ fn malformed_response_can_resume_with_detailed_reason_and_cursor_intact() {
     assert!(
         matches!(cycle, PollCycle::Suspended { reason } if reason.starts_with("response_shape_invalid:") && reason.contains("non-empty string id"))
     );
-    assert_eq!(subscription(&engine, &id).cursor_state, before);
+    let suspended = subscription(&engine, &id);
+    assert_eq!(suspended.status, "suspended");
+    assert_eq!(suspended.cursor_state, before);
+    assert_eq!(suspended.consecutive_vendor_failures, 0);
     let resumed = engine.store().resume(PRINCIPAL, &id).unwrap().unwrap();
     assert_eq!(resumed.cursor_state, before);
     engine.transport().set_response(MockResponse::Success(

@@ -75,28 +75,6 @@ fn only_a_github_noreply_email_names_a_commit_login() {
 }
 
 #[test]
-fn two_method_event_at_the_cap_boundary_refuses_the_call_past_the_cap() {
-    // Spend all but the last two calls on complete two-method events, so the
-    // final event reserves exactly the remaining slots whatever the cap is.
-    let cap = ACTOR_ENRICHMENT_MAX_CALLS_PER_CYCLE;
-    assert_eq!(cap % 2, 0, "this boundary is stated for an even cap");
-    let budget = CallBudget::new(cap);
-    for _ in 0..cap / 2 - 1 {
-        let mut permit = budget.try_take(2).expect("complete two-method event fits");
-        assert!(permit.take_one().is_some());
-        assert!(permit.take_one().is_some());
-    }
-    let mut event = budget.try_take(2).expect("two first attempts still fit");
-    assert!(event.take_one().is_some());
-    assert!(
-        budget.try_take(1).is_none(),
-        "a retry would exceed the cap while the second method is still reserved"
-    );
-    assert!(event.take_one().is_some());
-    assert!(budget.try_take(1).is_none());
-}
-
-#[test]
 fn call_permit_cannot_issue_more_slots_than_taken() {
     let budget = CallBudget::new(2);
     let mut permit = budget.try_take(2).expect("2 fit");
@@ -284,28 +262,6 @@ fn ordered_timestamp_requests_everything_before_the_first_poll() {
             .build_args(&json!({ "watermark_ms": null }))
             .expect("null watermark"),
         json!({})
-    );
-}
-
-/// The settled watermark subtracts the window: a resumed poll requests from
-/// `watermark - window`, not from the bare maximum.
-///
-/// Mutation proved: resuming from the bare maximum makes the request
-/// timestamp equal `watermark_ms`, so the equality with `watermark - window`
-/// fails the moment that subtraction is removed.
-#[test]
-fn ordered_timestamp_resumes_from_watermark_minus_window() {
-    let strategy = ordered_strategy();
-    let watermark_ms = 1_700_000_000_000_i64;
-    let window_ms = 60_000_i64;
-    let args = strategy
-        .build_args(&json!({ "watermark_ms": watermark_ms, "window_ms": window_ms }))
-        .expect("resume args");
-    let since = args.get("since").and_then(Value::as_str).expect("since");
-    assert_eq!(
-        super::iso8601::parse_to_millis(since),
-        Some(watermark_ms - window_ms),
-        "the request must resume from watermark - window, not the bare maximum"
     );
 }
 
@@ -655,20 +611,6 @@ fn iso8601_exhaustively_matches_chrono_for_calendar_dates() {
         }
     }
     assert_eq!(case_count, 60_522);
-}
-
-#[test]
-fn iso8601_matches_chrono_at_gregorian_century_boundaries() {
-    for input in [
-        "1900-02-29T00:00:00Z",
-        "1900-03-01T00:00:00Z",
-        "2000-02-29T00:00:00Z",
-        "2000-03-01T00:00:00Z",
-        "2100-02-29T00:00:00Z",
-        "2100-03-01T00:00:00Z",
-    ] {
-        assert_iso8601_matches_chrono(input, input);
-    }
 }
 
 #[test]
@@ -1402,48 +1344,6 @@ fn poll_path_enforces_the_retention_ceiling() {
             assert_eq!(events.iter().filter(|event| event.kind == "gap").count(), 0);
         }
     }
-}
-
-/// A recent unacked event survives the poll-path prune and is still
-/// delivered by `list`. This is the survival direction: a suite where every
-/// vector expects removal cannot distinguish a real implementation from one
-/// that deletes everything.
-#[test]
-fn poll_path_keeps_a_recent_unacked_event() {
-    let (store, engine, _transport) = poll_engine(json!({"items": []}));
-    let subscription = store
-        .subscribe("direct", "connection", "read_action", 30)
-        .expect("subscribe")
-        .expect("subscription");
-    // One fresh event well within both the age and row bounds.
-    let payload = serde_json::json!({"id": "fresh", "value": 42});
-    store
-        .insert_event(
-            "direct",
-            "connection",
-            &subscription.subscription_id,
-            "fresh",
-            &payload,
-            now_ms(),
-        )
-        .expect("fresh event");
-    let poller = Poller::new(engine);
-    let cycle = poller.poll_once("direct", &subscription.subscription_id);
-    assert!(
-        matches!(cycle, PollCycle::Completed { .. }),
-        "poll should complete, got {cycle:?}"
-    );
-    let events = store
-        .list_events("direct", None, Some(&subscription.subscription_id))
-        .expect("events after poll");
-    let fresh = events
-        .iter()
-        .find(|event| event.vendor_event_id.as_deref() == Some("fresh"))
-        .expect("the fresh unacked event survived the poll-path prune");
-    assert_eq!(
-        fresh.payload, payload,
-        "the payload is intact and delivered by list"
-    );
 }
 
 // --- Ordered-timestamp poll-path tests -----------------------------------

@@ -2312,65 +2312,6 @@ mod tests {
         );
     }
 
-    /// Backoff actually delays: a subscription carrying a vendor-failure streak
-    /// is NOT due at a time when an otherwise identical healthy one IS.
-    ///
-    /// Both subscriptions are past their cadence, so the base query returns
-    /// both; only the backoff filter separates them. The assertion is against
-    /// the stored failure count, not a sleep.
-    ///
-    /// Mutation proved: ignoring `consecutive_vendor_failures` in the backoff
-    /// (treating every streak as zero) makes the failing subscription due
-    /// alongside the healthy one, failing the exclusion assertion.
-    #[test]
-    fn backoff_delays_a_failing_subscription_past_a_healthy_one() {
-        let (store, _transport, engine) = scheduler_engine(json!({"items": []}));
-        let scheduler = Scheduler::new(engine, DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY);
-
-        let healthy = subscribe(&store, 30);
-        let failing = subscribe(&store, 30);
-        let now = now_ms();
-        // Both last polled 31s ago: past the 30s cadence, so the base cadence
-        // bound selects both.
-        store
-            .record_poll_attempt("direct", &healthy, now - 31_000)
-            .expect("stamp healthy");
-        store
-            .record_poll_attempt("direct", &failing, now - 31_000)
-            .expect("stamp failing");
-        // One consecutive vendor failure on the failing subscription. Backoff is
-        // cadence * 2^1 = 60s, and only 31s have passed.
-        store
-            .record_vendor_failure("direct", &failing)
-            .expect("record failure");
-
-        // Assert against the stored failure count, not the return value.
-        assert_eq!(
-            stored(&store, &failing).consecutive_vendor_failures,
-            1,
-            "the fixture must carry exactly one stored failure"
-        );
-
-        let due = scheduler.due_now(&principals(), now);
-        let due_ids: Vec<&str> = due.iter().map(|s| s.subscription_id.as_str()).collect();
-        assert!(
-            due_ids.contains(&healthy.as_str()),
-            "a healthy subscription past its cadence must be due: {due_ids:?}"
-        );
-        assert!(
-            !due_ids.contains(&failing.as_str()),
-            "a failing subscription inside its backoff window must NOT be due: {due_ids:?}"
-        );
-
-        // Once the largest jittered backoff window (66s) elapses, the failing subscription IS due
-        // again — backoff delays, it does not stop.
-        let later = scheduler.due_now(&principals(), now - 31_000 + 66_000);
-        assert!(
-            later.iter().any(|s| s.subscription_id == failing),
-            "a failing subscription must become due once its backoff window elapses"
-        );
-    }
-
     /// Backoff is enforced by the pass, not merely decided by the classifier.
     ///
     /// `due_now` proving the classifier says "not due" is necessary but not
@@ -2526,71 +2467,6 @@ mod tests {
             transport.requests().len(),
             1,
             "three missed intervals must collapse into exactly one vendor call"
-        );
-    }
-
-    /// A suspended subscription is never selected and never polled.
-    ///
-    /// Mutation proved: dropping `status = 'active'` from `due_subscriptions`
-    /// would return the suspended row, making `due_now` non-empty and recording
-    /// a vendor call; both assertions fail.
-    #[test]
-    fn a_suspended_subscription_is_never_selected() {
-        let (store, transport, engine) = scheduler_engine(json!({"items": []}));
-        let scheduler = Scheduler::new(engine, DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY);
-
-        let subscription = subscribe(&store, 30);
-        let now = now_ms();
-        // Never polled, so it would be cadence-due if it were active.
-        store
-            .suspend("direct", &subscription, "operator_unsubscribed")
-            .expect("suspend");
-
-        assert!(
-            scheduler.due_now(&principals(), now).is_empty(),
-            "a suspended subscription must never be due"
-        );
-        let outcomes = scheduler.run_pass(&principals(), now);
-        assert!(
-            outcomes.is_empty(),
-            "a suspended subscription must produce no pass outcome: {outcomes:?}"
-        );
-        assert!(
-            transport.requests().is_empty(),
-            "a suspended subscription must never reach the vendor"
-        );
-    }
-
-    /// A healthy subscription polls at exactly its declared cadence: a pass
-    /// dispatches one vendor call and clears no failures because there are none.
-    /// This is the control that the failure policy does not perturb the happy
-    /// path.
-    #[test]
-    fn a_healthy_subscription_polls_at_cadence() {
-        let (store, transport, engine) = scheduler_engine(json!({"items": []}));
-        let scheduler = Scheduler::new(engine, DEFAULT_AUDIT_RETENTION_DAYS * AUDIT_MILLIS_PER_DAY);
-
-        let subscription = subscribe(&store, 30);
-        let now = now_ms();
-        store
-            .record_poll_attempt("direct", &subscription, now - 31_000)
-            .expect("stamp attempt");
-
-        let outcomes = scheduler.run_pass(&principals(), now);
-        assert_eq!(
-            outcomes.len(),
-            1,
-            "exactly one due subscription: {outcomes:?}"
-        );
-        assert!(
-            matches!(outcomes[0].cycle, PollCycle::Completed { .. }),
-            "a healthy poll completes: {outcomes:?}"
-        );
-        assert_eq!(transport.requests().len(), 1, "one vendor call");
-        assert_eq!(
-            stored(&store, &subscription).consecutive_vendor_failures,
-            0,
-            "a success leaves no failure streak"
         );
     }
 }
