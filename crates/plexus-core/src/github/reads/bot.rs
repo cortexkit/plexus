@@ -70,8 +70,9 @@ pub const ACCEPTED_MEDIA_TYPES: &[&str] = &[
 ];
 
 /// A bot read reply body larger than this is refused, never truncated: a
-/// truncated file or diff would read as the whole thing.
-pub const MAX_BOT_READ_BODY_BYTES: usize = 1024 * 1024;
+/// truncated file or diff would read as the whole thing. A hundred test runs or
+/// releases with long notes take more than 1 MiB.
+pub const MAX_BOT_READ_BODY_BYTES: usize = 8 * 1024 * 1024;
 /// The default and largest `length` a job log range read returns.
 pub const MAX_JOB_LOG_RANGE_BYTES: u64 = 1_048_576;
 /// GitHub's own page-size ceiling for search.

@@ -1,7 +1,7 @@
 {
   "error": {
     "code": "response_too_large",
-    "message": "GitHub's reply is larger than 1 MiB and was not returned",
+    "message": "GitHub's reply is larger than 8 MiB and was not returned. If it's a list, ask for fewer with --limit (or per_page).",
     "transmission": "sent"
   }
 }

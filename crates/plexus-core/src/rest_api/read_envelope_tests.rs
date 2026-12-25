@@ -146,7 +146,22 @@ fn a_refused_path_or_media_type_never_reaches_the_wire() {
 }
 
 #[test]
-fn a_body_over_one_mebibyte_is_refused_not_truncated() {
+fn a_hundred_test_runs_fit() {
+    let run = json!({"id": 1, "note": "x".repeat(12 * 1024)});
+    let body = json!({"workflow_runs": vec![run; 100]}).to_string();
+    let (endpoint, server) = start_server(1, move |_, _| reply("200 OK", "", &body));
+    let result = dispatch(
+        &repo_get(endpoint),
+        "github.repo.get",
+        json!({"owner":"o","repo":"x","path":"actions/runs","query":{"per_page":"100"}}),
+    );
+    server.join().unwrap();
+    let runs = &result.response.unwrap()["body"]["workflow_runs"];
+    assert_eq!(runs.as_array().unwrap().len(), 100);
+}
+
+#[test]
+fn a_body_over_the_limit_is_refused_not_truncated() {
     let body = "x".repeat(crate::github::reads::bot::MAX_BOT_READ_BODY_BYTES + 1);
     let (endpoint, server) = start_server(1, move |_, _| reply("200 OK", "", &body));
     let result = dispatch(

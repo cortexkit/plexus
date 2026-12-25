@@ -2352,7 +2352,7 @@ fn bot_read_reply(result: Result<Value, plexus_core::github::reads::bot::BotRead
         }
         Err(BotReadError::ResponseTooLarge) => refusal(
             "response_too_large",
-            "GitHub's reply is larger than 1 MiB and was not returned",
+            "GitHub's reply is larger than 8 MiB and was not returned. If it's a list, ask for fewer with --limit (or per_page).",
             "sent",
         ),
         Err(BotReadError::Vendor { status }) => {
