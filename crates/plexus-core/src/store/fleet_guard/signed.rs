@@ -1,13 +1,16 @@
-//! Permissions that a person signed in front of Plexus: on the card that installs a plugin, or
-//! at the switch on its page.
+//! Permissions that a person signed in front of Plexus: on the card that installs a plugin, at the
+//! switch on its page, or on the card of one call.
 //!
-//! They go through the guard like a delivered record, in the transaction of the installation or
-//! of the switch, so that they count at once. The same record also comes from Connected Devices,
+//! They go through the guard like a delivered record, in the transaction of the installation, of
+//! the switch or of the approval, so that they count at once. The same record also comes from Connected Devices,
 //! and then changes nothing.
+
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use super::*;
 use crate::fleet_guard::{PluginDescription, SignedGrant};
 use crate::storage::catalog_plugins::is_local_plugin;
+use crate::storage::target_rules::SignableChoice;
 
 /// One signed permission from the answer to an install card.
 pub struct SignedAnswer {
@@ -57,7 +60,100 @@ pub enum GrantRefused {
     Full,
 }
 
+/// The signed permission that came with the answer to a card about one call.
+#[derive(Clone, Copy)]
+pub(crate) struct SignedChoice<'a> {
+    pub containers: &'a [Vec<u8>],
+    pub moment: FleetMoment<'a>,
+}
+
+/// What a person signs for a choice: everything in the payload except its id, which another
+/// filing of the card can have changed.
+fn content(payload: &[u8]) -> Option<serde_json::Value> {
+    let mut payload: serde_json::Value = serde_json::from_slice(payload).ok()?;
+    payload.as_object_mut()?.remove("grant_id")?;
+    Some(payload)
+}
+
+/// Whether the containers hold the permission that this choice offered, and nothing else.
+fn is_offered(containers: &[Vec<u8>], offered: Option<&SignableChoice>) -> bool {
+    let decoded = |text: &str| URL_SAFE_NO_PAD.decode(text).ok();
+    let ([container], Some(offered)) = (containers, offered) else {
+        return false;
+    };
+    // It has to be readable as a permission that Plexus issues, too.
+    let signed = SignedGrant::read(container).and_then(|_| {
+        let container: serde_json::Value = serde_json::from_slice(container).ok()?;
+        content(&decoded(container["payload"].as_str()?)?)
+    });
+    signed.is_some() && signed == decoded(&offered.payload_b64url).and_then(|own| content(&own))
+}
+
 impl PlexusStore {
+    /// Take in the permission that a person signed with the answer to a card, in the transaction
+    /// that approves the call. Whatever is wrong with it, the call stays approved: the person
+    /// said yes to this one, too. A permission that can't be checked yet waits like any other.
+    pub(in crate::storage) fn take_signed_choice_on_conn(
+        &self,
+        conn: &Connection,
+        request_id: &str,
+        signed: SignedChoice<'_>,
+        offered: Option<&SignableChoice>,
+    ) -> rusqlite::Result<()> {
+        if !is_offered(signed.containers, offered) {
+            tracing::warn!(
+                target: "consent",
+                %request_id,
+                "the signed permission with a card's answer isn't the one that the card offered; it allowed this call only"
+            );
+            return Ok(());
+        }
+        let mut document = match Document::read(conn) {
+            Ok(document) => document,
+            Err(error) if is_unreadable(&error) => {
+                tracing::error!(
+                    target: "governance",
+                    %error,
+                    "shared permissions can't be read; a card's answer allowed one call only"
+                );
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+        let env = document.env(signed.moment);
+        let step = match guard.record_deliver(&document.state, &signed.containers[0], &env) {
+            Ok(step) => step,
+            Err(refusal) => {
+                tracing::warn!(
+                    target: "consent",
+                    %request_id,
+                    refusal_code = refusal.code(),
+                    "the signed permission with a card's answer was refused; it allowed this call only"
+                );
+                return Ok(());
+            }
+        };
+        if let Some(state) = step.state {
+            document.state = state;
+            document.save(conn)?;
+        }
+        if let Some(in_effect) = step.in_effect {
+            fleet_allows::follow_on_conn(
+                self,
+                conn,
+                &in_effect.rows,
+                guard.rules(),
+                &retired_on_conn(conn)?,
+                signed.moment.now_ms,
+            )?;
+        }
+        // The next step tells the other computers what became of it, and gives notice of
+        // whatever else has changed since the last one.
+        self.wake_fleet_recheck();
+        Ok(())
+    }
+
     /// Take in the signed permissions of an install card. The plugins are installed already.
     /// A record that can't be taken is logged and never stops the installation.
     pub(in crate::storage) fn take_signed_answer_on_conn(

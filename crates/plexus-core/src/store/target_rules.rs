@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::fleet_allows::CallAllows;
 use super::fleet_denies::{CallDenies, SharedDeny};
 use super::fleet_guard::PlaceForDenies;
 use super::*;
@@ -17,11 +18,12 @@ use rusqlite::{params, Row, Transaction};
 mod covering;
 #[path = "target_rules/offer.rs"]
 mod offer;
+pub(crate) use covering::stopped_while_paused_on_conn;
 pub use covering::CoveringDeny;
 pub(super) use covering::{covering_deny_on, stopped_rules_on_conn, Allowed};
 pub(crate) use offer::{
-    Declaration, OfferedRule, PairedRuleHolder, PairedRuleOffer, RuleOffer, ALWAYS_ACTION,
-    ALWAYS_EXACT, ALWAYS_SCOPE,
+    Declaration, OfferedRule, PairedRuleHolder, PairedRuleOffer, Reach, RuleOffer, SignableChoice,
+    ALWAYS_ACTION, ALWAYS_EXACT, ALWAYS_SCOPE,
 };
 
 /// A standing rule's holder. `AnyLocal` covers calls from agents on this
@@ -184,7 +186,7 @@ pub enum RevokeRuleOutcome {
     NotFound,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RuleMatch {
     pub rule_id: String,
     pub effect: RuleEffect,
@@ -620,7 +622,7 @@ impl TargetRuleCheck {
 /// card. A deny rule must go through `PlexusStore::add_target_rule_audited`,
 /// which records it so that it survives the restore of an older database.
 pub(crate) fn add_target_rule_on_conn(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     connection: &str,
     rule: &NewTargetRule,
@@ -905,8 +907,8 @@ pub(super) enum RevokeReason {
     Requested,
     /// The service behind the plugin changed the tool the rule names.
     ToolChanged,
-    /// The same "Don't allow" counts on all of the person's computers from now
-    /// on, and has a row of its own for that.
+    /// The same counts on several of the person's computers from now on, and has
+    /// a row of its own for that.
     BecameShared,
 }
 
@@ -1214,6 +1216,13 @@ fn match_rules_filtered_on(
 ) -> rusqlite::Result<TargetRuleMatches> {
     let rules = live_rules_on_conn(conn, owner, Some(connection), Some(action))?;
     let shared = CallDenies::read_on_conn(conn, owner, connection, action, caller.fonso)?;
+    // They come from a card, so like the rules from one they wait until every removal that was
+    // sent while Plexus was away has arrived.
+    let allowed = if include_card_allows && !denies_only {
+        CallAllows::of_tool_on_conn(conn, owner, connection, action, caller.holder)?.for_tool()
+    } else {
+        None
+    };
     let winner = |target| {
         if let Some(deny) = shared.against(target) {
             return Some(RuleMatch::shared(deny));
@@ -1241,6 +1250,8 @@ fn match_rules_filtered_on(
                 rule_id: id.into(),
                 effect,
             })
+            // Only where no rule of this computer says anything, so every "no" was asked before.
+            .or_else(|| allowed.clone())
     };
     Ok(if targets.is_empty() {
         TargetRuleMatches::Action(winner(None))

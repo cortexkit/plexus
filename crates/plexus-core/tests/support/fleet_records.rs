@@ -137,6 +137,43 @@ pub fn may_use_unasked(agent_id: &str, package: &str, digest: &str, label: &str)
     row
 }
 
+/// "‹agent› may use ‹tool› with ‹package›", without being asked.
+pub fn always_tool(agent_id: &str, package: &str, tool: &str, digest: &str) -> RowInput {
+    let mut row = may_use(agent_id, package, digest);
+    row.actions = vec![action(
+        &format!("tool.unasked:{tool}"),
+        &format!("Use {tool}"),
+        Effect::Change,
+        digest,
+    )];
+    row
+}
+
+/// "‹agent› may send email with ‹package› (‹account›) to ‹key›", without being asked.
+pub fn always_email(
+    agent_id: &str,
+    package: &str,
+    account: &str,
+    key: &str,
+    digest: &str,
+) -> RowInput {
+    let mut row = may_use(agent_id, package, digest);
+    row.subject.kind = SubjectKind::Connection;
+    row.subject.id = format!("{package}:{account}");
+    row.resource = Some(Resource {
+        kind: ResourceKind::Email,
+        key: key.into(),
+        label: resource_label(ResourceKind::Email, key).unwrap(),
+    });
+    row.actions = vec![action(
+        "email.send_unasked",
+        "Send email",
+        Effect::Send,
+        digest,
+    )];
+    row
+}
+
 /// A grant for two computers; every member can be changed before it's signed.
 #[derive(Clone)]
 pub struct GrantSpec {

@@ -227,7 +227,7 @@ fn local_request_body(
 
 #[path = "consent_card/local_options.rs"]
 mod local_options;
-pub(crate) use local_options::{local_request_wire_bound, standing_rule_options};
+pub(crate) use local_options::{local_request_wire_bound, standing_rule_options, Place};
 #[path = "consent_card/preview.rs"]
 pub mod preview;
 pub use preview::CardPreview;
@@ -571,6 +571,7 @@ impl ConsentCards {
                 message: "the card body names a secret-looking field".into(),
             });
         }
+        local_options::add_record(&mut body, offer);
         self.add_card_check(&mut body);
         self.add_logo(&mut body, store, connection_id);
         let reply = self
@@ -658,13 +659,18 @@ impl ConsentCards {
         }
     }
 
+    /// Whether an ordinary card may carry permissions for the person to sign.
+    pub fn takes_grants(&self) -> bool {
+        self.route
+            .module_provides("cingulate", OPTION_GRANT_CAPABILITY)
+    }
+
     /// Whether a person signs with "Verify it's you" now, and Approvals takes what they sign.
     ///
     /// The person can change it at any time, so nothing of the answer is kept. Where a tap is
     /// enough, no device can sign yet. Every other answer, or none, means no.
     pub fn takes_checked_grants(&self) -> bool {
-        self.route
-            .module_provides("cingulate", OPTION_GRANT_CAPABILITY)
+        self.takes_grants()
             && self
                 .route
                 .call_unscoped(CARD_CHECK, serde_json::json!({}), CARD_CHECK_TIMEOUT)
@@ -1332,5 +1338,50 @@ mod tests {
         assert!(crate::secret_input::contains_secret_input(
             &json!({"credential_handle": "x"})
         ));
+    }
+
+    /// Catches a label that is cut after "on this computer" was added to it: the person would then
+    /// believe that the choice counts everywhere.
+    #[test]
+    fn a_long_label_keeps_the_words_that_say_where_the_choice_counts() {
+        use crate::manifest::{ActionWords, TargetKind};
+        use crate::storage::target_rules::{Declaration, LocalRuleHolder, Reach, RuleOffer};
+
+        let declaration = Declaration {
+            targets: Some(Vec::new()),
+            words: Some(ActionWords {
+                to: format!("open {} at", "pages ".repeat(20)),
+                does: "opens pages".into(),
+            }),
+            ..Default::default()
+        };
+        let host = crate::targets::Target {
+            kind: TargetKind::WebHost,
+            value: format!("{}.{}.example.com", "a".repeat(60), "b".repeat(60)),
+        };
+        let mut offer = RuleOffer::once(LocalRuleHolder::new(Some("agent")), &declaration)
+            .local_card("direct", "pages", "open", std::iter::once(&host));
+        offer.choices.insert(
+            crate::storage::target_rules::ALWAYS_ACTION.into(),
+            Vec::new(),
+        );
+        let labels = |offer: &RuleOffer| -> Vec<String> {
+            standing_rule_options(offer, &"Cedar ".repeat(30), "open pages")
+                .iter()
+                .map(|option| option["label"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let before = labels(&offer);
+        offer.reach = Some(Reach::default());
+        let after = labels(&offer);
+        assert_eq!((before.len(), after.len()), (3, 3));
+        for label in &before {
+            assert!(!label.contains("on this computer"), "{label}");
+        }
+        for label in &after {
+            assert!(label.ends_with(" on this computer"), "{label}");
+            assert!(label.chars().count() <= 200, "{label}");
+        }
+        assert!(after[1].contains("and its subdomains"), "{}", after[1]);
     }
 }

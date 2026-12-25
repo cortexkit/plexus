@@ -6,6 +6,7 @@
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
+use crate::fleet_guard::writing::OnCards;
 use plexus_core::catalog::{check_local_server_entry, LocalMcpTransport};
 use plexus_core::credentials::CLAUSTRUM_MODULE_ID;
 use plexus_core::github::credential::{HandleCredentialPreparer, HandleCredentialProvider};
@@ -218,7 +219,7 @@ impl Transport for VendorTransportRouter {
 
 pub struct ModuleRuntime {
     pub(crate) machine_id: Option<String>,
-    pub(crate) fleet_guard: crate::fleet_guard::Shared,
+    pub(crate) fleet_guard: Arc<crate::fleet_guard::Shared>,
     pub(crate) federated_admission: crate::federated::Admission,
     pub(crate) catalog_consumer_connection_file: Option<std::path::PathBuf>,
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
@@ -364,6 +365,8 @@ impl ModuleRuntime {
             with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let probe_waits = Arc::new(crate::health_probes::ProbeWaits::default());
         let engine = with_call_observer(engine, &probe_waits);
+        let fleet_guard: Arc<crate::fleet_guard::Shared> = Arc::default();
+        let engine = engine.with_persons_computers(Arc::new(OnCards(Arc::clone(&fleet_guard))));
         let engine = match consent_cards {
             Some(cards) => engine.with_consent_cards(cards),
             None => engine,
@@ -398,7 +401,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer,
             machine_id: None,
-            fleet_guard: Default::default(),
+            fleet_guard,
             probe_waits,
             watch_github,
             bot_skips: Default::default(),
@@ -468,6 +471,8 @@ impl ModuleRuntime {
             with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let probe_waits = Arc::new(crate::health_probes::ProbeWaits::default());
         let engine = with_call_observer(engine, &probe_waits);
+        let fleet_guard: Arc<crate::fleet_guard::Shared> = Arc::default();
+        let engine = engine.with_persons_computers(Arc::new(OnCards(Arc::clone(&fleet_guard))));
         let reconciler = CatalogReconciler::new(
             Arc::clone(&store),
             Arc::clone(&mcp_transport),
@@ -489,7 +494,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer: None,
             machine_id: None,
-            fleet_guard: Default::default(),
+            fleet_guard,
             probe_waits,
             watch_github: Arc::new(crate::role_lease::RoleLease::test_admitted()),
             bot_skips: Default::default(),
@@ -558,6 +563,8 @@ impl ModuleRuntime {
             with_freshness_check(engine, &store, &mcp_transport, &rest_transport, &local_mcp);
         let probe_waits = Arc::new(crate::health_probes::ProbeWaits::default());
         let engine = with_call_observer(engine, &probe_waits);
+        let fleet_guard: Arc<crate::fleet_guard::Shared> = Arc::default();
+        let engine = engine.with_persons_computers(Arc::new(OnCards(Arc::clone(&fleet_guard))));
         let reconciler = CatalogReconciler::new(
             Arc::clone(&store),
             Arc::clone(&mcp_transport),
@@ -579,7 +586,7 @@ impl ModuleRuntime {
             plugin_tools,
             vault_peer: None,
             machine_id: None,
-            fleet_guard: Default::default(),
+            fleet_guard,
             probe_waits,
             watch_github: Arc::new(crate::role_lease::RoleLease::test_admitted()),
             bot_skips: Default::default(),

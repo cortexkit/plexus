@@ -10,6 +10,7 @@ use plexus_core::{
         GrantRevokeDrain,
     },
     storage::{
+        fleet_allows::is_shared_allow,
         fleet_denies::is_shared_deny,
         fleet_guard::{is_shared_row, FleetRevokeRef},
         now_ms,
@@ -47,11 +48,12 @@ struct FleetTarget {
 }
 
 impl FleetTarget {
-    /// The shared permissions of this module are access to plugins. A rule or
-    /// a paired computer's permission is never one, so its removal goes the
-    /// usual way, with the device check for a denial.
+    /// The shared permissions of this module are access to plugins and "Always
+    /// allow". A rule of this computer or a paired computer's permission is
+    /// never one, so its removal goes the usual way, with the device check for
+    /// a denial.
     fn applies_to(row_id: &str) -> bool {
-        row_id.starts_with("plx_")
+        row_id.starts_with("plx_") || is_shared_allow(row_id)
     }
 
     /// A shared "Don't allow" is never removed, so what the event names doesn't matter. The

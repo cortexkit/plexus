@@ -564,6 +564,8 @@ impl PlexusStore {
                     conn, principal, connection, now,
                 )?;
             }
+            let tools_differ =
+                !(names.added.is_empty() && names.changed.is_empty() && names.removed.is_empty());
             let change = if listed_before {
                 record_tool_list_change(conn, principal, connection, &names, now)?
             } else {
@@ -580,14 +582,20 @@ impl PlexusStore {
                 )?;
                 self.withdraw_allows_for_changed_tool(conn, principal, connection, name)?;
             }
-            Ok(Some((change, listing)))
+            Ok(Some((change, listing, tools_differ)))
         })?;
-        let Some((change, listing)) = accepted else {
+        let Some((change, listing, tools_differ)) = accepted else {
             return Err(StoreError::Backend(
                 "server tool observation refused: address changed or observation was empty".into(),
             ));
         };
         self.remember_listing(principal, connection, listing);
+        if tools_differ {
+            // Whether an "Always allow" for several computers fits a tool can have changed. The
+            // check of a call knows it already; the other computers and the pages hear it from
+            // the next step, and one that fits again counts from then on.
+            self.wake_fleet_recheck();
+        }
         if let Some(change) = change {
             tracing::info!(
                 target: "catalog",

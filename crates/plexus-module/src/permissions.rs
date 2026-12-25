@@ -362,6 +362,32 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
         )));
     }
     // The `plx_` rows are always allows.
+    if plexus_core::storage::fleet_allows::is_shared_allow(id) {
+        let read = blocking_section(|| {
+            let rules = core_permissions::list_rules(store, None, now, RuleDateZone::Local)?;
+            let email = core_permissions::list_shared_email(store, None, now)?;
+            Ok::<_, cortexkit_store::StoreError>((rules, email))
+        });
+        let (rules, email) = read.map_err(revoke_failure)?;
+        let rule = rules.iter().find(|row| row.rule().rule_id == id);
+        let email = email.iter().find(|row| row.id() == id);
+        let holder = match (rule, email) {
+            (Some(rule), _) => rule.agent_id().map(str::to_owned),
+            (None, Some(email)) => Some(email.agent_id().to_owned()),
+            (None, None) => None,
+        };
+        let holder = agent_name(state, &holder.ok_or_else(missing)?).await;
+        let scope = match (rule, email) {
+            (Some(rule), _) => rule.scope_label(&rule.holder_label(Some(&holder), None)),
+            (None, Some(email)) => email.scope_label(&holder),
+            (None, None) => return Err(missing()),
+        };
+        // This removes it here only, and the person must not think that it's gone everywhere.
+        return Ok(RevokeCheck::Revoke(format!(
+            "Remove on this computer: {}",
+            label(&scope, 175, "this standing permission")
+        )));
+    }
     if !id.starts_with("plx_") {
         return Err(missing());
     }
@@ -411,15 +437,16 @@ pub(super) async fn list_reply(
         let rules = core_permissions::list_rules(state.store(), agent_id, now, zone)?;
         let store = state.store();
         let email = store.list_email_rules("direct", agent_id)?;
+        let shared_email = core_permissions::list_shared_email(store, agent_id, now)?;
         let stopped_email = store.stopped_email_rules("direct")?;
         let mut denies = core_permissions::list_shared_denies(store, agent_id, None, now)?;
         // An older Approvals would offer to remove such a row, and nothing here can.
         if !denies.is_empty() && !approvals_can_lift(state) {
             denies.clear();
         }
-        Ok((grants, rules, email, stopped_email, denies))
+        Ok((grants, rules, email, shared_email, stopped_email, denies))
     });
-    let (mut grants, rules, email, stopped_email, denies) = match rows {
+    let (mut grants, rules, email, shared_email, stopped_email, denies) = match rows {
         Ok(rows) => rows,
         Err(core_permissions::ListError::LivenessUnavailable) => {
             return json!({"error": {
@@ -440,6 +467,7 @@ pub(super) async fn list_reply(
         .iter()
         .filter_map(core_permissions::RuleRow::agent_id)
         .chain(email.iter().map(|row| row.agent_id.as_str()))
+        .chain(shared_email.iter().map(|row| row.agent_id()))
         .chain(denies.iter().filter_map(|row| row.agent_id()))
         .collect();
     let computer = if email.is_empty() {
@@ -473,6 +501,10 @@ pub(super) async fn list_reply(
             wire["stopped_by"] = json!(id);
         }
         wire
+    }));
+    grants.extend(shared_email.iter().map(|row| {
+        let label = agents.get(row.agent_id()).map(String::as_str);
+        row.to_wire(label)
     }));
     grants.extend(denies.iter().map(|row| {
         let agent = row.agent_id().and_then(|id| agents.get(id));

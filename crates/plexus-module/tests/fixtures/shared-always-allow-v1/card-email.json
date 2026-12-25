@@ -1,0 +1,63 @@
+{
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "args_digest": "sha256:5b7fa0b09b976d184f76f1f64b13f929877ba7b34d50cb11ef61e3df2dfff519",
+      "dedup_key": "req_fixture",
+      "default": "deny",
+      "everyday": true,
+      "expires_in_ms": 300000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "grant",
+          "grant": {
+            "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6InVzZSIsImV4cGlyZXNfYXRfbXMiOm51bGwsImdyYW50X2lkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDIiLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZ3JhbnQtcGF5bG9hZC92MSIsInJlcGxhY2VzIjpbXSwicm93cyI6W3siYWN0aW9ucyI6W3siZGVmaW5pdGlvbl9kaWdlc3QiOiJmYzgwNDUyNTk0OWZkMzA0NGRlNjgwYzg0MzZiNTRlNDg2NjBhN2I1ODljOTk0YWYwM2I3MmEzNjZhYzZmM2ZiIiwiZWZmZWN0Ijoic2VuZCIsImlkIjoiZW1haWwuc2VuZF91bmFza2VkIiwibGFiZWwiOiJTZW5kIGVtYWlsIn1dLCJob2xkZXIiOnsiYWdlbnRfaWQiOiJhZ2VudF9jZWRhciIsImtpbmQiOiJhZ2VudCJ9LCJyZXNvdXJjZSI6eyJrZXkiOiJleGFjdDphbm5hQGV4YW1wbGUuY29tIiwia2luZCI6ImVtYWlsIiwibGFiZWwiOiJhbm5hQGV4YW1wbGUuY29tIn0sInN1YmplY3QiOnsiaWQiOiJAZXhhbXBsZS9wbHVnaW4tbWFpbDptZUBleGFtcGxlLmNvbSIsImtpbmQiOiJjb25uZWN0aW9uIn19XX0",
+            "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODAwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAyIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDAwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6ImZiOTBiZmIxZDYwM2IzN2ZkYWEzMmU4ODg0MTA3NGI4OGQyZTI0YjIyYzg3OGE4Zjg4ZjNmZDdjNzE4NjU5OGYifQ",
+            "subject_names": {
+              "@example/plugin-mail:me@example.com": "Mail (me@example.com)"
+            }
+          },
+          "id": "always_exact",
+          "label": "Always allow emails to anna@example.com",
+          "local_label": "Always allow emails to anna@example.com on this computer",
+          "require_presence": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email with Mail?",
+      "requester_ref": "req_fixture",
+      "scope": {
+        "computer": "0000000000000000000000000000000a",
+        "connection_id": "plugin-example__mail",
+        "operation": "gmail.send"
+      },
+      "target": {
+        "id": "@example/plugin-mail",
+        "kind": "service",
+        "label": "Mail"
+      },
+      "title": "Send email with Mail",
+      "transient_preview": {
+        "complete": true,
+        "label": "Email",
+        "text": "From: Me@example.com\nTo: anna@example.com\nSubject: Hello\n\nHello."
+      },
+      "urgency": "normal"
+    }
+  }
+}

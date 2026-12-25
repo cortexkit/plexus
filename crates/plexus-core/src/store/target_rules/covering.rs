@@ -10,10 +10,34 @@ use cortexkit_fleet_guard::cingulate_grant::{
     AccessRequest, DenyRow, RequestedResource, RequestedSubject, SubjectKind,
 };
 
+use super::super::catalog_plugins::mail_tools_on_conn;
 use super::super::email_rules::{self, EmailRule};
+use super::super::fleet_allows::{self, SharedAllow};
 use super::super::fleet_denies::{self, tool_action, SharedDeny, SEND_EMAIL};
 use super::*;
 use crate::email::{Account, Recipients};
+use crate::fleet_guard::unasked::{account_key, What};
+
+/// The account that a permission lets email out from.
+#[derive(Clone, Copy)]
+enum Sender<'a> {
+    SignIn(&'a Account),
+    /// A shared permission knows only the address, in the form of [`account_key`].
+    Address(&'a str),
+}
+
+impl Sender<'_> {
+    /// The address of a sign-in is only shown. The other two say which sign-in it is.
+    fn is(self, account: &Account) -> bool {
+        match self {
+            Self::SignIn(sender) => {
+                sender.credential_id == account.credential_id
+                    && sender.account_id == account.account_id
+            }
+            Self::Address(address) => account_key(&account.address) == address,
+        }
+    }
+}
 
 /// A permission, as far as the question needs it.
 pub(in crate::storage) struct Allowed<'a> {
@@ -24,8 +48,8 @@ pub(in crate::storage) struct Allowed<'a> {
     /// One destination that stands for all of them. `None` when the permission is about calls
     /// without one, too.
     destination: Option<Target>,
-    /// The sign-in that sends, when this permission lets email out.
-    sender: Option<&'a Account>,
+    /// The account that sends, when this permission lets email out.
+    sender: Option<Sender<'a>>,
 }
 
 impl<'a> Allowed<'a> {
@@ -49,6 +73,33 @@ impl<'a> Allowed<'a> {
         connection: &'a str,
         agent: &str,
         sender: &'a Account,
+        tools: &'a [String],
+        recipients: &Recipients,
+    ) -> Self {
+        Self::by_email(connection, agent, Sender::SignIn(sender), tools, recipients)
+    }
+
+    /// `mail_tools` are the tools with which the plugin sends email.
+    fn by_shared(connection: &'a str, allow: &'a SharedAllow, mail_tools: &'a [String]) -> Self {
+        let agent = &allow.unasked.agent_id;
+        match &allow.unasked.what {
+            What::Tool(tool) => Self {
+                connection,
+                holder: Cow::Owned(RuleHolder::Agent(agent.clone())),
+                tools: Some(std::slice::from_ref(tool)),
+                destination: None,
+                sender: None,
+            },
+            What::Email { account, to } => {
+                Self::by_email(connection, agent, Sender::Address(account), mail_tools, to)
+            }
+        }
+    }
+
+    fn by_email(
+        connection: &'a str,
+        agent: &str,
+        sender: Sender<'a>,
         tools: &'a [String],
         recipients: &Recipients,
     ) -> Self {
@@ -124,11 +175,7 @@ impl No<'_> {
             Self::Mail(block) => {
                 block.connection_id == allow.connection
                     && matches!(&*allow.holder, RuleHolder::Agent(id) if *id == block.agent_id)
-                    // The address is only shown. These two say which sign-in it is.
-                    && allow.sender.is_some_and(|sender| {
-                        sender.credential_id == block.account.credential_id
-                            && sender.account_id == block.account.account_id
-                    })
+                    && allow.sender.is_some_and(|sender| sender.is(&block.account))
                     && allow
                         .destination
                         .as_ref()
@@ -293,6 +340,45 @@ pub(in crate::storage) fn stopped_rules_on_conn(
             stopped.extend(covering.map(|deny| (row.rule_id, deny.row_id)));
         }
     }
+    let mut shared = fleet_allows::permissions_on_conn(conn)?;
+    shared.retain(|allow| matches!(allow.unasked.what, What::Tool(_)));
+    stopped.extend(stopped_shared_on_conn(conn, &denies, connection, &shared)?);
+    Ok(stopped)
+}
+
+/// The same for shared permissions that aren't in the table, because they're paused.
+pub(crate) fn stopped_while_paused_on_conn<'a>(
+    conn: &Connection,
+    owner: &str,
+    allows: impl IntoIterator<Item = &'a SharedAllow>,
+) -> rusqlite::Result<BTreeMap<String, String>> {
+    let denies = Denies::read_on_conn(conn, owner, None)?;
+    stopped_shared_on_conn(conn, &denies, None, allows)
+}
+
+/// Which of these shared permissions have no effect here.
+fn stopped_shared_on_conn<'a>(
+    conn: &Connection,
+    denies: &Denies,
+    connection: Option<&str>,
+    allows: impl IntoIterator<Item = &'a SharedAllow>,
+) -> rusqlite::Result<BTreeMap<String, String>> {
+    let mut stopped = BTreeMap::new();
+    let connections = fleet_allows::connections_on_conn(conn)?;
+    for allow in allows {
+        let Some(here) = connections
+            .get(&allow.unasked.package)
+            .filter(|here| connection.is_none_or(|wanted| *here == wanted))
+        else {
+            continue;
+        };
+        let mail_tools = match &allow.unasked.what {
+            What::Email { .. } => mail_tools_on_conn(conn, &allow.unasked.package)?,
+            What::Tool(_) => Vec::new(),
+        };
+        let covering = denies.covering(&Allowed::by_shared(here, allow, &mail_tools));
+        stopped.extend(covering.map(|deny| (allow.id(), deny.row_id)));
+    }
     Ok(stopped)
 }
 
@@ -315,6 +401,9 @@ pub(in crate::storage) fn stopped_email_rules_on_conn(
             stopped.extend(covering.map(|deny| (rule.rule_id, deny.row_id)));
         }
     }
+    let mut shared = fleet_allows::permissions_on_conn(conn)?;
+    shared.retain(|allow| matches!(allow.unasked.what, What::Email { .. }));
+    stopped.extend(stopped_shared_on_conn(conn, &denies, None, &shared)?);
     Ok(stopped)
 }
 

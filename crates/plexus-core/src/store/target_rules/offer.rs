@@ -107,8 +107,32 @@ pub(crate) struct RuleOffer<H = LocalRuleHolder> {
     /// that filing the card again says so again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub service_asked: bool,
+    /// Set when the person has other computers for which a lasting choice could
+    /// count, too. Each choice then says where it counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
     pub words: Option<ActionWords>,
     pub choices: BTreeMap<String, Vec<OfferedRule<H>>>,
+}
+
+/// Where the lasting choices of a card count.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Reach {
+    /// The one choice that can count on several computers. Every other one is
+    /// for this computer only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed: Option<SignableChoice>,
+}
+
+/// A choice with the permission that the person's device signs for it. Made once
+/// for a request, because a card that is filed again has to show the same one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct SignableChoice {
+    pub choice: String,
+    pub record_b64url: String,
+    pub payload_b64url: String,
+    /// Names for what the permission is about, by the ids in its payload.
+    pub subject_names: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +221,13 @@ impl RuleOffer {
         self.choices.insert(ALWAYS_EXACT.into(), vec![rule]);
     }
 
+    /// Whether an answer can leave something behind.
+    pub(crate) fn has_lasting_choice(&self) -> bool {
+        [ALWAYS_EXACT, ALWAYS_SCOPE, ALWAYS_ACTION]
+            .iter()
+            .any(|choice| self.choices.contains_key(*choice))
+    }
+
     /// The sender, rule and recipient address of an offered email rule.
     pub(crate) fn email_rule(&self) -> Option<(&crate::email::Account, &OfferedRule, &str)> {
         let sender = self.email_sender.as_ref()?;
@@ -228,6 +259,7 @@ impl<H: Clone + PartialEq> RuleOffer<H> {
             email_sender: None,
             paired_temporary: None,
             service_asked: false,
+            reach: None,
             words: declaration.words.clone(),
             choices: choices.into_iter().map(|id| (id.into(), vec![])).collect(),
         }
@@ -305,6 +337,11 @@ impl<H: Clone + PartialEq> RuleOffer<H> {
             (None, Some(_)) => crate::consent_card::email::LABEL,
             (None, None) => crate::consent_card::preview::UNSTORED_LABEL,
         }
+    }
+
+    pub(crate) fn signable(&self, choice: &str) -> Option<&SignableChoice> {
+        let signed = self.reach.as_ref()?.signed.as_ref();
+        signed.filter(|signed| signed.choice == choice)
     }
 
     pub(crate) fn same_context(&self, other: &Self) -> bool {

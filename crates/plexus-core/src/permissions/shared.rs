@@ -1,9 +1,10 @@
-//! Shared "Don't allow" rows of the pages, and the signed record behind a shared row.
+//! Shared rows of the pages: what a person doesn't allow and what they always allow on several
+//! computers, and the signed record behind each.
 //!
-//! The rows come from the same table that the check of a call reads. Plexus can show one but not
-//! remove it: only a lift that one of the person's devices signs ends it.
+//! The rows come from the same tables that the check of a call reads. Plexus can show a "Don't
+//! allow" but not remove it: only a lift that one of the person's devices signs ends it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cortexkit_fleet_guard::cingulate_grant::{
     render_deny, DenyComputers, DenyHolder, DenyRow, Name, Names, Resource, ResourceKind,
@@ -14,11 +15,18 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 
 use super::{joined, uppercase_first, ListedRow, MODULE, RULE_ALL_ACTIONS};
+use crate::fleet_guard::unasked::What;
 use crate::fleet_guard::SignedGrant;
 use crate::manifest::TargetKind;
 use crate::storage::catalog_plugins::{installed_manifest, installs_on_conn, is_local_plugin};
+use crate::storage::fleet_allows::{self, is_shared_allow, SharedAllow};
 use crate::storage::fleet_denies::{self, is_shared_deny, SharedDeny};
-use crate::storage::target_rules::RuleHolder;
+use crate::storage::fleet_guard::catching_up::catching_up_on_conn;
+use crate::storage::fleet_guard::FleetRow;
+use crate::storage::target_rules::{
+    stopped_while_paused_on_conn, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    TargetRule,
+};
 use crate::storage::PlexusStore;
 use crate::targets::TargetScope;
 
@@ -216,8 +224,235 @@ pub fn list_shared_denies(
     })
 }
 
+/// What a row of the page says while its permission doesn't count yet, because a removal could be
+/// missing here. All CortexKit modules say it in these words.
+pub(super) fn catching_up_problem() -> Value {
+    json!({
+        "reason": "catching_up",
+        "text": "Doesn't count yet: this computer is still catching up with your other computers. \
+                 Until then, you're asked.",
+    })
+}
+
+/// Each "Always allow" that counts here, with its record and the time when it was signed.
+fn shared_allows_on_conn(
+    store: &PlexusStore,
+    conn: &Connection,
+    now: i64,
+) -> rusqlite::Result<Vec<AllowRow>> {
+    let allows = fleet_allows::permissions_on_conn(conn)?;
+    if allows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let seen = store.seen_grants_on_conn(conn, now)?;
+    let rows = allows.into_iter().map(|allow| {
+        let grant = seen.get(&allow.grant_id);
+        let fleet = FleetRow {
+            grant_id: allow.grant_id.clone(),
+            record_digest: allow.record_digest.clone(),
+            row_key: allow.row_key.clone(),
+            computers: grant.map_or_else(Vec::new, |grant| grant.computers.clone()),
+        };
+        let signed_at_ms = grant.map_or(0, |grant| {
+            i64::try_from(grant.issued_at_ms).unwrap_or(i64::MAX)
+        });
+        (allow, fleet, signed_at_ms)
+    });
+    Ok(rows.collect())
+}
+
+type AllowRow = (SharedAllow, FleetRow, i64);
+
+/// The same for those that are paused, and which "Don't allow" stops one all the same.
+fn paused_allows_on_conn(
+    conn: &Connection,
+    now: i64,
+) -> rusqlite::Result<(Vec<AllowRow>, BTreeMap<String, String>)> {
+    let paused = catching_up_on_conn(conn, now)?.allows;
+    let allows = paused.iter().map(|(allow, ..)| allow);
+    let stopped = stopped_while_paused_on_conn(conn, super::RULE_OWNER, allows)?;
+    Ok((paused, stopped))
+}
+
+/// The part of a rule's row that only a shared permission has.
+pub(super) struct SharedRule {
+    pub fleet: FleetRow,
+    /// It doesn't count until this computer has caught up with the others.
+    pub catching_up: bool,
+    /// Known here only for one that is catching up.
+    pub stopped_by: Option<String>,
+}
+
+/// The shared permissions for one tool in the form of rules of this computer, so that the pages
+/// say the same words about both. The page of one connection has no place for a permission that
+/// doesn't count yet, so those come only without a connection.
+pub(super) fn tool_rules(
+    store: &PlexusStore,
+    connection: Option<&str>,
+    now: i64,
+) -> Result<Vec<(TargetRule, SharedRule)>, StoreError> {
+    store.read_permission_rows(|conn| {
+        let connections = fleet_allows::connections_on_conn(conn)?;
+        let allows = shared_allows_on_conn(store, conn, now)?;
+        let (paused, mut stopped) = match connection {
+            Some(_) => Default::default(),
+            None => paused_allows_on_conn(conn, now)?,
+        };
+        Ok(allows
+            .into_iter()
+            .map(|allow| (allow, false))
+            .chain(paused.into_iter().map(|allow| (allow, true)))
+            .filter_map(|((allow, fleet, signed_at_ms), catching_up)| {
+                let What::Tool(tool) = &allow.unasked.what else {
+                    return None;
+                };
+                let here = connections.get(&allow.unasked.package)?;
+                if connection.is_some_and(|wanted| wanted != here) {
+                    return None;
+                }
+                let rule = TargetRule {
+                    rule_id: allow.id(),
+                    connection_id: here.clone(),
+                    rule: NewTargetRule {
+                        holder: RuleHolder::Agent(allow.unasked.agent_id.clone()),
+                        action: tool.clone(),
+                        target: RuleTarget::Action,
+                        effect: RuleEffect::Allow,
+                        made_by: RuleOrigin::App,
+                    },
+                    created_at_ms: signed_at_ms,
+                };
+                let shared = SharedRule {
+                    stopped_by: stopped.remove(&rule.rule_id),
+                    fleet,
+                    catching_up,
+                };
+                Some((rule, shared))
+            })
+            .collect())
+    })
+}
+
+/// A permission to send email from one account to one address or domain without asking.
+pub struct SharedEmailRow {
+    allow: SharedAllow,
+    fleet: FleetRow,
+    signed_at_ms: i64,
+    /// The plugin's name for a person.
+    subject: String,
+    stopped_by: Option<String>,
+    /// It doesn't count until this computer has caught up with the others.
+    catching_up: bool,
+}
+
+impl SharedEmailRow {
+    pub fn id(&self) -> String {
+        self.allow.id()
+    }
+
+    pub fn agent_id(&self) -> &str {
+        &self.allow.unasked.agent_id
+    }
+
+    /// The same sentence as for an email rule of this computer.
+    pub fn scope_label(&self, holder: &str) -> String {
+        let (account, to) =
+            fleet_allows::email_parts(&self.allow).expect("only permissions for email are here");
+        format!("{holder} may send email from {account} to {}", to.label())
+    }
+
+    /// The row as `permissions.list` sends it. It names no sign-in of this computer.
+    pub fn to_wire(&self, fleet_label: Option<&str>) -> Value {
+        let agent_id = self.agent_id();
+        let holder = RuleHolder::Agent(agent_id.to_owned())
+            .local_label(fleet_label)
+            .expect("a Fonso of this computer has a label");
+        let mut row = json!({
+            "id": self.id(),
+            "module": MODULE,
+            "agent_id": agent_id,
+            "holder": {"kind": "agent", "agent_id": agent_id, "label": holder},
+            "subject_label": self.subject,
+            "scope": "email_send",
+            "scope_label": self.scope_label(&holder),
+            "granted_at_ms": self.signed_at_ms,
+            "fleet": self.fleet,
+        });
+        if let Some(id) = &self.stopped_by {
+            row["stopped_by"] = json!(id);
+        }
+        if self.catching_up {
+            row["problem"] = catching_up_problem();
+        }
+        row
+    }
+}
+
+/// The shared permissions to send email that count here or will once this computer has caught
+/// up, or those of one Fonso.
+pub fn list_shared_email(
+    store: &PlexusStore,
+    agent_id: Option<&str>,
+    now: i64,
+) -> Result<Vec<SharedEmailRow>, StoreError> {
+    let mut stopped = store.stopped_email_rules(super::RULE_OWNER)?;
+    store.read_permission_rows(|conn| {
+        let allows = shared_allows_on_conn(store, conn, now)?;
+        let (paused, stopped_too) = paused_allows_on_conn(conn, now)?;
+        stopped.extend(stopped_too);
+        let titles = plugin_titles_on_conn(conn)?;
+        Ok(allows
+            .into_iter()
+            .map(|allow| (allow, false))
+            .chain(paused.into_iter().map(|allow| (allow, true)))
+            .filter(|((allow, ..), _)| {
+                fleet_allows::email_parts(allow).is_some()
+                    && agent_id.is_none_or(|wanted| allow.unasked.agent_id == wanted)
+            })
+            .map(|((allow, fleet, signed_at_ms), catching_up)| {
+                let package = &allow.unasked.package;
+                SharedEmailRow {
+                    subject: titles.get(package).unwrap_or(package).clone(),
+                    stopped_by: stopped.remove(&allow.id()),
+                    allow,
+                    fleet,
+                    signed_at_ms,
+                    catching_up,
+                }
+            })
+            .collect())
+    })
+}
+
+/// What a person reads for the account of a plugin.
+pub(crate) fn account_name(plugin: &str, account: &str) -> String {
+    format!("{plugin} ({account})")
+}
+
+/// The names of what signed rows are about: plugins, and accounts that are signed in with one.
+fn names_of(
+    subjects: BTreeSet<String>,
+    titles: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    subjects
+        .into_iter()
+        .filter_map(|subject| {
+            let name = match titles.get(&subject) {
+                Some(title) => title.clone(),
+                None => {
+                    let (package, account) = subject.split_once(':')?;
+                    account_name(titles.get(package)?, account)
+                }
+            };
+            Some((subject, name))
+        })
+        .collect()
+}
+
 /// The names of the installed plugins that a signed record can speak about, by package.
-fn plugin_titles_on_conn(conn: &Connection) -> rusqlite::Result<BTreeMap<String, String>> {
+pub(super) fn plugin_titles_on_conn(
+    conn: &Connection,
+) -> rusqlite::Result<BTreeMap<String, String>> {
     let mut titles = BTreeMap::new();
     for install in installs_on_conn(conn)? {
         if is_local_plugin(&install.package) {
@@ -234,7 +469,7 @@ fn plugin_titles_on_conn(conn: &Connection) -> rusqlite::Result<BTreeMap<String,
     Ok(titles)
 }
 
-/// The signed record behind a shared row, with names for the plugins in it.
+/// The signed record behind a shared row, with names for the plugins and accounts in it.
 pub struct SignedRow {
     /// Byte for byte as it was delivered.
     pub container: Vec<u8>,
@@ -254,6 +489,18 @@ pub fn signed_row(
             return Ok(None);
         };
         (row.deny.deny_id.clone(), Some(row.deny))
+    } else if is_shared_allow(id) {
+        let allow = store.read_permission_rows(|conn| {
+            let paused = catching_up_on_conn(conn, now)?.allows;
+            Ok(fleet_allows::read_on_conn(conn)?
+                .into_iter()
+                .chain(paused.into_iter().map(|(allow, ..)| allow))
+                .find(|allow| allow.id() == id))
+        })?;
+        let Some(allow) = allow else {
+            return Ok(None);
+        };
+        (allow.grant_id, None)
     } else {
         let fleet = super::list(store, None, now)?
             .into_iter()
@@ -271,7 +518,7 @@ pub fn signed_row(
         let Some(container) = store.fleet_container_on_conn(conn, &record_id, now)? else {
             return Ok(None);
         };
-        let packages: Vec<String> = match denied {
+        let subjects: BTreeSet<String> = match denied {
             Some(deny) => deny
                 .payload
                 .rows()
@@ -280,15 +527,12 @@ pub fn signed_row(
                 .collect(),
             None => SignedGrant::read(&container)
                 .into_iter()
-                .flat_map(|grant| grant.pairs)
-                .map(|(_, package)| package)
+                .flat_map(|grant| grant.subjects)
                 .collect(),
         };
-        let mut subject_names = plugin_titles_on_conn(conn)?;
-        subject_names.retain(|package, _| packages.contains(package));
         Ok(Some(SignedRow {
             container,
-            subject_names,
+            subject_names: names_of(subjects, &plugin_titles_on_conn(conn)?),
         }))
     })
 }

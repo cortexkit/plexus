@@ -119,6 +119,21 @@ impl SqliteStore {
                  CREATE TEMP TRIGGER plexus_watch_shared_deny_added AFTER INSERT ON main.fleet_denies
                      BEGIN SELECT plexus_note_target_rules(); END;
                  CREATE TEMP TRIGGER plexus_watch_shared_deny_gone AFTER DELETE ON main.fleet_denies
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_shared_allow_added AFTER INSERT ON main.fleet_allows
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_shared_allow_gone AFTER DELETE ON main.fleet_allows
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 -- Paused permissions are on the Permissions page too, and in no table.
+                 CREATE TEMP TRIGGER plexus_watch_paused_records AFTER UPDATE ON main.fleet_guard
+                     WHEN CASE WHEN json_valid(OLD.state_json)
+                               THEN json_extract(OLD.state_json,'$.caught_up') IS NOT OLD.fleet_id END
+                       OR CASE WHEN json_valid(NEW.state_json)
+                               THEN json_extract(NEW.state_json,'$.caught_up') IS NOT NEW.fleet_id END
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_agent_retired AFTER INSERT ON main.fleet_retired_agents
+                     BEGIN SELECT plexus_note_target_rules(); END;
+                 CREATE TEMP TRIGGER plexus_watch_agent_back AFTER DELETE ON main.fleet_retired_agents
                      BEGIN SELECT plexus_note_target_rules(); END;",
             )?;
             Ok(())

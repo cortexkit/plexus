@@ -1,0 +1,55 @@
+{
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "args_digest": "sha256:0d388417a138d21f0f22424344f5dfab63ae77977801351835f4cecd39dba2ee",
+      "dedup_key": "req_fixture",
+      "default": "deny",
+      "everyday": true,
+      "expires_in_ms": 300000,
+      "facts": [],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Send",
+          "once": true
+        },
+        {
+          "effect": "grant",
+          "id": "always_exact",
+          "label": "Always allow emails to anna@example.com on this computer",
+          "require_presence": true
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't send"
+        }
+      ],
+      "prompt": "Send this email with Mail?",
+      "requester_ref": "req_fixture",
+      "scope": {
+        "computer": "0000000000000000000000000000000a",
+        "connection_id": "plugin-example__mail",
+        "operation": "gmail.send"
+      },
+      "target": {
+        "id": "@example/plugin-mail",
+        "kind": "service",
+        "label": "Mail"
+      },
+      "title": "Send email with Mail",
+      "transient_preview": {
+        "complete": true,
+        "label": "Email",
+        "text": "From: Me@example.com\nTo: anna@example.com\nSubject: Again\n\nHello."
+      },
+      "urgency": "normal"
+    }
+  }
+}
