@@ -24,6 +24,7 @@ mod agent_move;
 mod answer_shape;
 mod app_ops;
 mod background;
+mod card_retries;
 mod catalog_consumer;
 #[cfg(feature = "test-support")]
 pub use catalog_consumer::test_support as catalog_consumer_test_support;
@@ -145,6 +146,7 @@ mod bot_permissions;
 mod built_in_connections;
 mod github_app;
 mod github_key_auto;
+mod keep_permissions;
 mod label_admin;
 mod manifest_binding;
 mod more_access;
