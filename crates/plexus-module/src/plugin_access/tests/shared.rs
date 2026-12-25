@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::fleet_guard::tests::{
-    call_step, install as install_notes, install_version, plugin_at, samples::*, signed,
-    SharingRig, PACKAGE as NOTES,
+    call_step, cancel_row, install as install_notes, install_version, plugin_at, samples::*,
+    set_time, signed, SharingRig, PACKAGE as NOTES, REMOVED_AT,
 };
 
 const ADA: &str = A;
@@ -161,6 +161,47 @@ async fn a_permission_for_the_version_before_an_update_is_refused_and_not_kept()
     assert_eq!(page.grant(ADA, &container).await, granted());
 }
 
+fn remove_access_ahead(rig: &SharingRig, action_id: Option<&str>) {
+    let cancel = cancel_row(&format!("package:{NOTES}"), row_key(ADA, NOTES), action_id);
+    rig.deliver(&removal_with(90, vec![cancel], REMOVED_AT));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ahead_removal_of_one_action_keeps_the_switch_here_until_its_time() {
+    let page = Page::new("switch-removal-ahead").await;
+    page.rig.for_samples();
+    remove_access_ahead(&page.rig, Some("plugin.change"));
+    assert_eq!(
+        page.prepare(ADA).await,
+        json!({"result": {
+            "records": [], "reason": "stays_here", "from_ms": REMOVED_AT
+        }})
+    );
+    assert!(page.prepare(GRACE).await["result"]["records"][0].is_object());
+    set_time(&page.rig.state, REMOVED_AT);
+    assert!(page.prepare(ADA).await["result"]["records"][0].is_object());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ahead_removal_between_prepare_and_signing_keeps_nothing() {
+    let page = Page::new("switch-removal-race").await;
+    page.rig.for_samples();
+    let prepared = page.prepare(ADA).await;
+    remove_access_ahead(&page.rig, None);
+    let before = page.rig.records_held();
+    let signed = sign_prepared(&prepared, &phone());
+    let reply = page.grant(ADA, &signed).await;
+    assert_eq!(reply["error"]["code"], "grant_changed", "{reply}");
+    assert_eq!(page.rig.records_held(), before);
+    assert!(!page.rig.may_use(ADA, NOTES));
+    assert_eq!(
+        page.prepare(ADA).await,
+        json!({"result": {
+            "records": [], "reason": "stays_here", "from_ms": REMOVED_AT
+        }})
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_exactly_this_permission_is_taken() {
     let page = Page::new("switch-exact").await;
@@ -299,6 +340,12 @@ async fn shared_switch_samples_are_recorded() {
         "switch-grant-changed.json",
         grant_request(GRACE, &outdated),
         &reply,
+    );
+    remove_access_ahead(&page.rig, Some("plugin.change"));
+    record(
+        "switch-prepare-stays-here-until.json",
+        prepare_request(ADA),
+        &page.prepare(ADA).await,
     );
     page.rig.key_book(|book| book["fleet_id"] = Value::Null);
     record(

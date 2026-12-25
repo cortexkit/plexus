@@ -7,8 +7,10 @@
 use super::email::{save_failure, vault_failure, CheckedEmail};
 use super::*;
 use crate::fleet_guard::writing;
-use crate::plugin_access::{decode_container, grant_refusal, prepared_reply, Signing, CONTAINER};
-use plexus_core::fleet_guard::{prepare_always_allow, PageNames};
+use crate::plugin_access::{
+    decode_container, grant_refusal, prepared_reply, stays_here_reply, Signing, CONTAINER,
+};
+use plexus_core::fleet_guard::{prepare_always_allow, PageNames, Preparation};
 use plexus_core::storage::fleet_guard::{PageAllow, PageAllowRefused, PageChoice};
 
 fn wrong_field(field: &str, reason: &str) -> ErrorBody {
@@ -142,32 +144,39 @@ impl Request {
             writing::computer_names(state, &place.computers),
         );
         let shared = &state.runtime.fleet_guard;
-        let prepared = prepare_always_allow(
-            &place,
-            &to_sign,
-            &PageNames {
-                agent_id: &agent_id,
-                agent: name.as_deref(),
-                computers: &computers,
-            },
-            shared.now_ms(),
-            &mut || shared.new_record_id(),
-        );
+        let prepared = crate::blocking_section(|| {
+            prepare_always_allow(
+                state.store(),
+                &place,
+                &to_sign,
+                &PageNames {
+                    agent_id: &agent_id,
+                    agent: name.as_deref(),
+                    computers: &computers,
+                },
+                shared.now_ms(),
+                &mut || shared.new_record_id(),
+            )
+        })
+        .map_err(|error| store_failure(&error))?;
+        let prepared = match prepared {
+            Preparation::Ready(prepared) => prepared,
+            Preparation::StaysHere(from_ms) => return Ok(Some(stays_here_reply(from_ms))),
+            Preparation::Unavailable => return Ok(None),
+        };
         let names: BTreeMap<_, _> = name
             .into_iter()
             .map(|name| (agent_id.clone(), name))
             .collect();
-        Ok(prepared.map(|prepared| {
-            // The person verifies that it's them for every "Always allow" on a page, whatever
-            // they chose for everyday permissions.
-            prepared_reply(
-                state,
-                prepared,
-                Signing::Check,
-                json!(names),
-                json!(to_sign.subject_names),
-            )
-        }))
+        // The person verifies that it's them for every "Always allow" on a page, whatever
+        // they chose for everyday permissions.
+        Ok(Some(prepared_reply(
+            state,
+            prepared,
+            Signing::Check,
+            json!(names),
+            json!(to_sign.subject_names),
+        )))
     }
 
     /// Save what the person signed, if it is exactly `allow`. It gives the ids of the rows on

@@ -17,6 +17,7 @@ Each file holds `{request, reply}` unless the table says something else.
 | `install-answer.json` | `card_status`: the approved answer to the second check, with one signed permission. `signed_record`: its record, readable. `access_after_the_installation`: Ada may use both plugins, on both computers |
 | `switch-prepare.json` | What the switch lets the person sign |
 | `switch-prepare-only-this-computer.json` | No group, so the app goes on with `plugin_access.grant` as before |
+| `switch-prepare-stays-here-until.json` | A removal keeps this permission on one computer until `from_ms`; the app can grant it here as before |
 | `switch-grant.json` | The signed permission comes back and counts at once |
 | `switch-grant-changed.json` | The plugin was updated after `prepare`. Read `prepare` again and show the new lines |
 | `switch-grant-signer-unknown.json` | This computer doesn't know the signing device yet. Send the same again later |
@@ -29,6 +30,8 @@ A refusal with `retryable: true` can go away by itself. `plugin_access.grant` ha
 them, which are rare: `resync_pending`, while this computer hasn't heard of all removals yet, and
 `state_full`. A permission that isn't exactly for this Fonso, this plugin, this computer and its
 group gets `invalid_request` with the field `container_b64url`.
+
+If `from_ms` is present, say “Counts on this computer only. On all your computers from <time>.” Format the Unix milliseconds in the reader's time zone, rounding up to the next full minute and including the day when it isn't today.
 
 `computers` names a computer with `name_source: "paired"`. For one whose name Connected Devices
 doesn't know, `name` is missing and `name_source` is `"unknown"`; an app then says "another

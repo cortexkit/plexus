@@ -12,6 +12,9 @@ use std::path::Path;
 #[test]
 fn the_digest_of_every_shipped_plugin_is_pinned() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let descriptor =
+        plexus_core::storage::plexus_store_descriptor(plexus_core::test_scratch::store_path());
+    let store = plexus_core::test_scratch::open_store(&descriptor).unwrap();
     let mut digests = BTreeMap::new();
     for folder in std::fs::read_dir(root.join("../../plugins")).unwrap() {
         let folder = folder.unwrap().path();
@@ -52,7 +55,7 @@ fn the_digest_of_every_shipped_plugin_is_pinned() {
             computers: ["0".repeat(32)].into(),
         };
         let question = (vec![&plugin], vec!["agent_example"]);
-        let offer = offer_sections(&place, &[question], 1, &mut new_record_id);
+        let offer = offer_sections(&store, &place, &[question], 1, &mut new_record_id).unwrap();
         assert!(offer.is_some(), "{name} can't be shared");
     }
     assert!(!digests.is_empty());

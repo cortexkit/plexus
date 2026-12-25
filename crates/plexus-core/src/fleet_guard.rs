@@ -25,7 +25,7 @@ pub(crate) mod unasked;
 pub(crate) use drawing::{draw_always_allow, draw_to_keep, DELIVER_WITHIN_MS, MAX_CARD_RECORDS};
 pub use drawing::{
     offer_sections, prepare_always_allow, prepare_switch, AllowToSign, PageNames, PlaceForRecords,
-    PluginDescription, PreparedRecord,
+    PluginDescription, Preparation, PreparedRecord,
 };
 use unasked::{is_unasked, ListedTool, Unasked, What};
 

@@ -140,9 +140,14 @@ where
             definition_digest,
         };
         let computers = self.persons_computers.as_ref()?;
-        let drawn = draw_always_allow(place, &unasked, reads, computers.now_ms(), &mut || {
-            computers.new_record_id()
-        })?;
+        let drawn = draw_always_allow(
+            &self.store,
+            place,
+            &unasked,
+            reads,
+            computers.now_ms(),
+            &mut || computers.new_record_id(),
+        )?;
         Some(SignableChoice {
             choice: choice.into(),
             record_b64url: drawn.record_b64url,

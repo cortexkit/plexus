@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::catalog_consumer::picks::ModuleFleet;
-use crate::fleet_guard::tests::{call_step, samples::*, signed, signed_with, SharingRig};
+use crate::fleet_guard::tests::{
+    call_step, cancel_row, samples::*, set_time, signed, signed_with, SharingRig, REMOVED_AT,
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::cortexkit_fleet_records::Record;
 
@@ -283,6 +285,70 @@ async fn a_tick_that_nobody_signed_counts_on_this_computer_only() {
     activate(&rig, "one", &[&alpha], &status).await;
     assert!(rig.is_shared(ADA, ALPHA));
     assert!(rig.may_use(GRACE, ALPHA) && !rig.is_shared(GRACE, ALPHA));
+}
+
+fn remove_beta_ahead(rig: &SharingRig, agents: &[&str]) {
+    let cancels = agents.iter().map(|agent| {
+        cancel_row(
+            &format!("package:{BETA}"),
+            row_key(agent, BETA),
+            Some("plugin.read"),
+        )
+    });
+    rig.deliver(&removal_with(90, cancels.collect(), REMOVED_AT));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ahead_removal_keeps_just_that_fonsos_install_picks_here() {
+    let rig = rig("shared-removal-ahead");
+    rig.for_samples();
+    let plugins = [&plugin(ALPHA, "1.0.0"), &plugin(BETA, "1.0.0")];
+    remove_beta_ahead(&rig, &[GRACE]);
+    let reply = check(&rig, &plugins).await;
+    let grant = grant_of(&reply);
+    let holders = grant["records"][0]["holders"].as_object().unwrap();
+    assert_eq!(
+        holders.keys().map(String::as_str).collect::<Vec<_>>(),
+        [ADA]
+    );
+    let containers = signed(grant, &[ADA, GRACE]);
+    let answer = status(&reply, &[ADA, GRACE], &containers);
+
+    set_time(&rig.state, REMOVED_AT);
+    let after = check(&rig, &plugins).await;
+    assert!(grant_of(&after)["records"][0]["holders"][GRACE].is_object());
+
+    set_time(&rig.state, REMOVED_AT - 1);
+    activate(&rig, "partly-shared", &plugins, &answer).await;
+    for package in [ALPHA, BETA] {
+        assert!(rig.is_shared(ADA, package));
+        assert!(rig.may_use(GRACE, package) && !rig.is_shared(GRACE, package));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_question_without_a_signable_pick_keeps_the_whole_install_card_here() {
+    let rig = rig("shared-question-removed-ahead");
+    rig.for_samples();
+    let (alpha, beta) = (plugin(ALPHA, "1.0.0"), plugin(BETA, "1.0.0"));
+    let mut params = sharing_request(&[&alpha, &beta]);
+    params["accepts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|accept| accept != "picks.packages");
+    remove_beta_ahead(&rig, &[ADA, GRACE]);
+    let local = check_as(&rig, &[&alpha, &beta], &params).await;
+    assert_eq!(sections(&local).len(), 2);
+    assert!(sections(&local)
+        .iter()
+        .all(|section| section.get("grant").is_none()));
+
+    set_time(&rig.state, REMOVED_AT);
+    let shared = check_as(&rig, &[&alpha, &beta], &params).await;
+    assert_eq!(sections(&shared).len(), 2);
+    assert!(sections(&shared)
+        .iter()
+        .all(|section| section["grant"].is_object()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -337,19 +337,24 @@ pub fn removal(number: u64, grants: &[u64], issued_at_ms: u64) -> Vec<u8> {
 }
 
 pub fn removal_of(number: u64, grants: &[String], issued_at_ms: u64) -> Vec<u8> {
+    let cancels = grants
+        .iter()
+        .map(|grant| Cancel::Grant {
+            grant_id: grant.clone(),
+            row_key: None,
+            action_id: None,
+        })
+        .collect();
+    removal_with(number, cancels, issued_at_ms)
+}
+
+pub fn removal_with(number: u64, cancels: Vec<Cancel>, issued_at_ms: u64) -> Vec<u8> {
     let record = Record::Revoke(Revoke {
         id: id(number),
         fleet_id: FLEET.into(),
         issuer: "plexus".into(),
         computers: Computers::Fleet,
-        cancels: grants
-            .iter()
-            .map(|grant| Cancel::Grant {
-                grant_id: grant.clone(),
-                row_key: None,
-                action_id: None,
-            })
-            .collect(),
+        cancels,
         issued_at_ms,
     });
     by_device(&record, &phone(), None)

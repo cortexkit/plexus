@@ -479,6 +479,48 @@ async fn a_card_offers_exactly_this_permission_for_all_computers() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removals_dated_ahead_keep_lasting_card_choices_here_until_their_time() {
+    let rig = CardRig::new("card-removals-ahead");
+    let now = now();
+    let from = now + 60_001;
+    set_time(&rig.rig.state, now);
+    let mail = format!("connection:{MAIL}:{ME}");
+    let tool = cancel_row(
+        &format!("package:{MAIL}"),
+        row_key(CEDAR, MAIL),
+        Some("tool.unasked:save_note"),
+    );
+    let email = cancel_row(
+        &mail,
+        format!("agent:{CEDAR}|{mail}|email:exact:{ANNA}"),
+        Some("email.send_unasked"),
+    );
+    rig.rig.deliver(&removal_with(90, vec![tool, email], from));
+    for (card, id, label) in [
+        (
+            rig.card_of(rig.save("Milk")),
+            ALWAYS_ACTION,
+            "Always allow Cedar to do this",
+        ),
+        (
+            rig.card_of(rig.mail(ANNA, "Hello")),
+            ALWAYS_EXACT,
+            "Always allow emails to anna@example.com",
+        ),
+    ] {
+        let always = option(&card, id);
+        assert_eq!(always["label"], format!("{label} on this computer"));
+        assert!(always.get("grant").is_none());
+        assert!(always.get("local_label").is_none());
+    }
+    set_time(&rig.rig.state, from);
+    let tool = rig.card_of(rig.save("Apples"));
+    let email = rig.card_of(rig.mail(ANNA, "Hello again"));
+    assert!(option(&tool, ALWAYS_ACTION)["grant"].is_object());
+    assert!(option(&email, ALWAYS_EXACT)["grant"].is_object());
+}
+
 /// Catches an offer that a person signs and that then counts nowhere.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_choice_that_stays_on_this_computer_says_so() {
