@@ -235,10 +235,8 @@ def validate_revision(revision):
         raise ValueError("expected a full 40-character Git commit SHA")
 
 
-def core_floor(dry_run):
+def core_floor():
     floor = os.environ.get("PLEXUS_REQUIRES_CORE", "")
-    if not floor and dry_run:
-        return None
     if not re.fullmatch(TRIPLET, floor):
         raise ValueError("PLEXUS_REQUIRES_CORE must be set to the confirmed MAJOR.MINOR.PATCH floor before publishing")
     return floor
@@ -314,14 +312,14 @@ def store_schema(revision):
 
 def assemble(args):
     validate_revision(args.revision)
-    floor = core_floor(args.dry_run)
+    floor = core_floor()
     archives = [archive_path(args.directory, target, binary) for target in TARGETS for binary in BINARIES]
     files = {path.name for path in archives} | {f"{path.name}.sha256" for path in archives}
     actual = {path.name for path in args.directory.iterdir()}
     if actual != files:
         raise ValueError(f"wrong asset inventory: missing {sorted(files - actual)}; unexpected {sorted(actual - files)}")
     args.output.mkdir(parents=True)
-    publish_targets = [target for target in TARGETS if not target.startswith("windows-") or args.dry_run or args.publish_windows]
+    publish_targets = [target for target in TARGETS if not target.startswith("windows-") or args.publish_windows]
     for target in TARGETS:
         for binary in BINARIES:
             path = archive_path(args.directory, target, binary)
@@ -342,9 +340,8 @@ def assemble(args):
     manifest: dict[str, object] = {
         "binaries": {binary: {"reports": args.revision} for binary in BINARIES},
         "stores": {STORE: store_schema(args.revision)},
+        "requires_core": floor,
     }
-    if floor is not None:
-        manifest["requires_core"] = floor
     (args.output / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Verified {len(archives)} binary ZIPs and sidecars; prepared {len(list(args.output.iterdir()))} files in {args.output}")
 
@@ -367,7 +364,6 @@ def main():
     assembly.add_argument("directory", type=Path)
     assembly.add_argument("output", type=Path)
     assembly.add_argument("revision")
-    assembly.add_argument("--dry-run", action="store_true")
     assembly.add_argument("--publish-windows", action="store_true")
     commands.add_parser("check-floor")
     glibc = commands.add_parser("check-glibc")
@@ -383,7 +379,7 @@ def main():
         elif args.command == "assemble":
             assemble(args)
         elif args.command == "check-floor":
-            print(f"requires_core: {core_floor(dry_run=False)}")
+            print(f"requires_core: {core_floor()}")
         elif args.command == "check-glibc":
             check_glibc(args)
         elif args.command == "check-windows-crt":

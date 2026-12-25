@@ -1,9 +1,8 @@
 # plexus
 
 > [!WARNING]
-> **Alpha.** plexus is in early development and is not yet released for general use.
-> Breaking changes will happen between versions, including changes to its settings,
-> stored data and interfaces. Pin an exact version if you depend on it.
+> **Alpha.** Service Connections is part of the CortexKit alpha, which is open to
+> everybody. It works, but expect rough edges and changes between versions.
 
 plexus is the connectors plane for CortexKit. It gives Fonsos (the long-lived
 AI partners of the Alfonso app) structured, credentialed access to external
@@ -44,17 +43,22 @@ computer and browser plane, for services with no structured interface.
 
 ## Install
 
-On supported macOS and Linux targets, install the module, `ck-plexus-admin`
-operator client and reviewed vendor catalog with:
+It comes with CortexKit. On macOS and Linux:
 
 ```sh
-ck setup plexus
+curl -fsSL https://cortexkit.io/install | bash
 ```
 
-Setup uses the public CortexKit release index. The first release must be
-published and indexed before this command can install plexus. Setup copies the
-vendor manifests into `catalog/` under the module's data directory. Windows
-release archives are not published until the native test suite passes there.
+On Windows, in PowerShell:
+
+```powershell
+irm https://cortexkit.io/install/win | iex
+```
+
+Setup installs the module, the `ck-plexus-admin` operator client and the reviewed
+vendor manifests, which go into `catalog/` under the module's data directory.
+There are packages for macOS 15 or newer on Apple silicon, and for Linux and
+Windows on x64 and Arm.
 
 ## Prerequisites
 
@@ -115,9 +119,9 @@ target/debug/plexus-conformance run --fixture <name>
 3. The script pushes the commit to the branch `train/landing`, and CI runs
    there. This is the complete check: Linux, Windows, macOS and the probe guest,
    the WebAssembly program that Plexus carries to run probe scripts in. CI
-   builds it anew and compares it with the checked-in file. Every train uses this one branch, so that CI finds
-   the dependencies that the train before it built. `<name>` only tells people
-   which train it is.
+   builds it anew and compares it with the checked-in file. Every train uses
+   this one branch, so that CI finds the dependencies that the train before it
+   built. `<name>` only tells people which train it is.
 4. When every required CI check is green, the script moves `main` to exactly
    that commit. If `main` moved in the meantime, it rebases, runs the quick
    check for the new commit and lets CI run again.
@@ -125,8 +129,8 @@ target/debug/plexus-conformance run --fixture <name>
 6. Only one train can run at a time. While another one holds `train/landing`,
    the script refuses, says whose commit it is and how to give up a train that
    nobody runs any more.
-7. For a release, tag the commit that the train landed. A tag on `main` needs no
-   check of its own.
+7. To release that commit, go on with [Release](#release). Its tag is on `main`,
+   so it needs no pass of the quick check.
 
 `scripts/install-hooks.sh` installs a hook that asks for the same things on any
 `git push`: green CI for `main`, nothing for a tag on `main`, and a pass of the
@@ -149,13 +153,24 @@ from the committed lockfile and the checked-in probe guest. It refuses a dirty
 tree and checks that both binaries report the source commit. This is separate
 from the maintainer's local macOS staging and deployment scripts.
 
-The GitHub Release workflow accepts a `v<version>` tag matching the
-`plexus-module` crate version. The commit must already be on `main`, with a
-successful push CI run in which every check named in
-`scripts/ci-test-checks.json` ran. Set `PLEXUS_REQUIRES_CORE` in the
-workflow to the oldest public core that accepts plexus's registration before
-tagging. A manual workflow run rehearses the lane without publishing a release
-and can run before the core floor is set.
+A release publishes the very files that somebody installed and tried:
+
+1. Set `PLEXUS_REQUIRES_CORE` in `.github/workflows/release.yml` to the oldest
+   public core that accepts plexus's registration, and land the commit on `main`.
+2. Start the Release workflow by hand on that commit. It builds, signs and checks
+   the packages of every target and publishes nothing. Its summary shows the line
+   `packages: <digest>`.
+3. Download its `release-assets`, install them and try them.
+   `scripts/release/take-tested-packages.py digest <folder>` gives the same digest.
+4. Push an annotated tag `v<version>` on the commit, with that line in its
+   message. The version is the one of the `plexus-module` crate. The tag's run
+   builds nothing. It checks that CI passed every check named in
+   `scripts/ci-test-checks.json` on the commit, takes exactly the tested packages
+   and publishes them.
+
+To rehearse step 4, start the workflow by hand with the digest in `packages`. It
+does all that a tag does, but deletes the draft instead of publishing it. GitHub keeps the packages of a run
+for a limited time; after that, start again at step 2.
 
 Each target gets two program ZIPs carrying a generated `THIRD-PARTY-NOTICES.md`.
 On macOS, `ck-plexus-darwin-arm64.zip` holds `Service Connections.app` (with the
