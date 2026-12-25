@@ -398,76 +398,80 @@ impl Request {
         params: AddRule,
     ) -> Result<CheckedRule, ErrorBody> {
         self.store_work(state.store(), move |store| {
-                let connection = operator_connection(store, &params.connection_id)?;
-                let manifest = reviewed_manifest(store, &connection)?;
-                if manifest.actions_baseline.iter().any(|action| action.name == params.action && action.email_send == Some(true)) {
-                    return Err(ErrorBody::new("email_rule_required", "Email actions need an account-bound email rule")
-                        .with_detail(json!({"field":"action", "action":plexus_core::text::refusal_echo(&params.action)})));
+            let connection = operator_connection(store, &params.connection_id)?;
+            let manifest = reviewed_manifest(store, &connection)?;
+            if manifest
+                .actions_baseline
+                .iter()
+                .any(|action| action.name == params.action && action.email_send == Some(true))
+            {
+                return Err(no_rule_for_email(&params.action));
+            }
+            let allow = matches!(params.effect, Effect::Allow);
+            let catalog = if params.action != "*" && (allow || manifest.tools.is_some()) {
+                store
+                    .catalog_action(
+                        &connection.principal,
+                        &connection.connection_id,
+                        &params.action,
+                    )
+                    .map_err(|error| store_failure(&error))?
+            } else {
+                None
+            };
+            if allow
+                && catalog
+                    .as_ref()
+                    .is_some_and(|action| !action_available(action))
+            {
+                return Err(action_unavailable());
+            }
+            if allow
+                && store
+                    .destructive_tool_allow_forbidden(
+                        &connection.principal,
+                        &connection.connection_id,
+                        &params.action,
+                    )
+                    .map_err(|error| store_failure(&error))?
+            {
+                return Err(destructive_tool_allow_forbidden());
+            }
+            let discovered = manifest.tools.is_some()
+                && catalog
+                    .as_ref()
+                    .is_some_and(|action| action.tool_label.is_some());
+            let rule = params.rule(&manifest, discovered)?;
+            let phrase = if allow {
+                if rule.action != "*" && catalog.is_none() {
+                    return Err(unknown_action());
                 }
-                let allow = matches!(params.effect, Effect::Allow);
-                let catalog = if params.action != "*" && (allow || manifest.tools.is_some()) {
-                    store
-                        .catalog_action(
-                            &connection.principal,
-                            &connection.connection_id,
-                            &params.action,
-                        )
-                        .map_err(|error| store_failure(&error))?
-                } else {
-                    None
-                };
-                if allow
-                    && catalog
-                        .as_ref()
-                        .is_some_and(|action| !action_available(action))
+                if let Some(deny) = store
+                    .covering_target_deny(&connection.principal, &connection.connection_id, &rule)
+                    .map_err(|error| store_failure(&error))?
                 {
-                    return Err(action_unavailable());
+                    return Err(stopped_by_deny(&deny));
                 }
-                if allow
-                    && store
-                        .destructive_tool_allow_forbidden(
-                            &connection.principal,
-                            &connection.connection_id,
-                            &params.action,
-                        )
-                        .map_err(|error| store_failure(&error))?
-                {
-                    return Err(destructive_tool_allow_forbidden());
-                }
-                let discovered = manifest.tools.is_some()
-                    && catalog
-                        .as_ref()
-                        .is_some_and(|action| action.tool_label.is_some());
-                let rule = params.rule(&manifest, discovered)?;
-                let phrase = if allow {
-                    if rule.action != "*" && catalog.is_none() {
-                        return Err(unknown_action());
-                    }
-                    if let Some(deny) = store.covering_target_deny(
-                        &connection.principal, &connection.connection_id, &rule,
-                    ).map_err(|error| store_failure(&error))? {
-                        return Err(stopped_by_deny(&deny));
-                    }
-                    let display_name = store
-                        .connection_name_with_account(&connection, Some(&manifest.name))
-                        .map_err(|error| store_failure(&error))?;
-                    let title = if rule.target == RuleTarget::Action {
-                        catalog.as_ref().map_or(rule.action.as_str(), action_title)
-                    } else {
-                        &rule.action
-                    };
-                    Some(add_rule_phrase(&manifest, &display_name, &rule, title))
+                let display_name = store
+                    .connection_name_with_account(&connection, Some(&manifest.name))
+                    .map_err(|error| store_failure(&error))?;
+                let title = if rule.target == RuleTarget::Action {
+                    catalog.as_ref().map_or(rule.action.as_str(), action_title)
                 } else {
-                    None
+                    &rule.action
                 };
-                Ok(CheckedRule {
-                    connection: params.connection_id,
-                    rule,
-                    phrase,
-                    manifest,
-                })
+                Some(add_rule_phrase(&manifest, &display_name, &rule, title))
+            } else {
+                None
+            };
+            Ok(CheckedRule {
+                connection: params.connection_id,
+                rule,
+                phrase,
+                manifest,
             })
-            .await
+        })
+        .await
     }
 
     async fn add_rule(
@@ -661,9 +665,12 @@ impl Request {
                 .store_work(state.store(), move |store| {
                     let connection = operator_connection(store, &params.connection_id)?;
                     let manifest = reviewed_manifest(store, &connection)?;
-                    if params.action != "*" && manifest.actions_baseline.iter().any(|action| action.name == params.action && action.email_send == Some(true)) {
-                        return Err(ErrorBody::new("email_rule_required", "Email actions need an account-bound email rule")
-                            .with_detail(json!({"field":"action", "action":plexus_core::text::refusal_echo(&params.action)})));
+                    if params.action != "*"
+                        && manifest.actions_baseline.iter().any(|action| {
+                            action.name == params.action && action.email_send == Some(true)
+                        })
+                    {
+                        return Err(no_rule_for_email(&params.action));
                     }
                     let owner = &connection.principal;
                     let label = if params.action == "*" {
@@ -679,7 +686,11 @@ impl Request {
                         // Such a tool asks each time whatever is set, so the
                         // person must not verify a setting that does nothing.
                         if store
-                            .destructive_tool_allow_forbidden(owner, &params.connection_id, &params.action)
+                            .destructive_tool_allow_forbidden(
+                                owner,
+                                &params.connection_id,
+                                &params.action,
+                            )
                             .map_err(|error| store_failure(&error))?
                         {
                             return Err(destructive_tool_allow_forbidden());
@@ -705,7 +716,8 @@ impl Request {
                             allow_all_listed_tools_summary(&display_name)
                         } else {
                             let words = action_words_to(&manifest, &params.action);
-                            let phrase = action_phrase(&display_name, &params.action, &label, words);
+                            let phrase =
+                                action_phrase(&display_name, &params.action, &label, words);
                             format!("Let Fonsos {phrase} without asking")
                         };
                         (params, Some((manifest, summary)))
@@ -958,6 +970,15 @@ fn destructive_tool_allow_forbidden() -> ErrorBody {
         "destructive_tool_allow_forbidden",
         DESTRUCTIVE_ASKS_EACH_TIME,
     )
+}
+
+/// Neither a rule nor a policy lets a tool send email without asking.
+fn no_rule_for_email(action: &str) -> ErrorBody {
+    ErrorBody::new(
+        "email_rule_required",
+        "This tool sends email. You can allow that on the card of an email, or block the tool here.",
+    )
+    .with_detail(json!({"field":"action", "action":plexus_core::text::refusal_echo(action)}))
 }
 
 fn validate_rule_action(

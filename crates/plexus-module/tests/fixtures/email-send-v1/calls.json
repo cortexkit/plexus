@@ -681,7 +681,7 @@
           "action": "send_message",
           "field": "action"
         },
-        "message": "Email actions need an account-bound email rule"
+        "message": "This tool sends email. You can allow that on the card of an email, or block the tool here."
       },
       "request": {
         "method": "rules.add",
@@ -703,7 +703,7 @@
           "action": "send_message",
           "field": "action"
         },
-        "message": "Email actions need an account-bound email rule"
+        "message": "This tool sends email. You can allow that on the card of an email, or block the tool here."
       },
       "request": {
         "method": "policies.set",
