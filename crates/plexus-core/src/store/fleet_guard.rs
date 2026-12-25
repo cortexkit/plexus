@@ -732,7 +732,10 @@ impl PlexusStore {
                     }
                 }
                 FleetCall::CaughtUp { through, fleet_id } => {
-                    match guard.records_caught_up(&document.state, *through, *fleet_id, &env) {
+                    // Nobody has asked for the records of a group that this very step finds out
+                    // about. So this can't be the answer, and the group stays paused.
+                    let fleet_id = fleet_id.filter(|_| known.0 == document.fleet_id);
+                    match guard.records_caught_up(&document.state, *through, fleet_id, &env) {
                         Ok(step) => step,
                         Err(refusal) => return Ok(Err(refusal)),
                     }
