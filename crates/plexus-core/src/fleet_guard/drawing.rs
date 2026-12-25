@@ -434,19 +434,26 @@ pub(crate) fn draw_always_allow(
     })
 }
 
-/// Draw up one permission of this computer so that the person can keep it on all computers of
-/// `place`. `replaces` names what they signed for the same permission before. `None` for what a
-/// record can't hold.
-pub(crate) fn draw_to_keep(
+/// One permission of this computer, as the person can keep it on all computers of `place`.
+/// `replaces` names what they signed for the same permission before.
+pub(crate) fn draft_to_keep(
     place: &PlaceForRecords,
     row: RowInput,
     replaces: Vec<String>,
-    now_ms: i64,
-    new_id: &mut dyn FnMut() -> String,
-) -> Option<Prepared> {
+) -> Draft {
     let mut draft = draft(place, vec![row]);
     draft.replaces = replaces;
     draft.decision = Decision::KeepExisting;
+    draft
+}
+
+/// Draw it up. `None` for what a record can't hold.
+pub(crate) fn draw_to_keep(
+    place: &PlaceForRecords,
+    draft: Draft,
+    now_ms: i64,
+    new_id: &mut dyn FnMut() -> String,
+) -> Option<Prepared> {
     prepare(place, draft, now_ms, new_id)?.ok()
 }
 

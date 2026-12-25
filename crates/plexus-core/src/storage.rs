@@ -583,6 +583,14 @@ impl PlexusStore {
                 "store schema is ahead of this binary; serving under the rehearsed rollback posture"
             );
         }
+        // What the replay below takes from "Keep these permissions?" can have ended because it
+        // became shared, so it's compared with what was missing before.
+        let replays = revocations != 0 || rule_revocations != 0;
+        let missing_before = if replays {
+            store.with_read(|conn| fleet_guard::missing_on_conn(conn, now_ms()))?
+        } else {
+            Default::default()
+        };
         // A store restore replaces store.db but not the revocation journal beside
         // it, so a restored database can be missing revocations the journal still
         // holds. Replay them before returning any handle that grants authority,
@@ -645,6 +653,16 @@ impl PlexusStore {
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
                 Ok(())
             })?;
+        }
+        if replays {
+            let mut missing =
+                store.with_read(|conn| fleet_guard::missing_on_conn(conn, now_ms()))?;
+            missing.retain(|keep_id| !missing_before.contains(keep_id));
+            if !missing.is_empty() {
+                store.with_conn_fenced(|conn| {
+                    fleet_guard::wait_for_records_on_conn(conn, &missing)
+                })?;
+            }
         }
         if let Some(path) = &restriction_journal {
             restrictions::restore(&store, path, &restrictions)?;

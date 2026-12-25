@@ -84,6 +84,19 @@ pub(in crate::storage) fn described_plugins_on_conn(
     Ok(plugins)
 }
 
+/// The installed plugins whose manifest this version can't read. Their grants are still there, but
+/// they give nothing until a version runs that can.
+pub(in crate::storage) fn unreadable_on_conn(
+    conn: &Connection,
+) -> rusqlite::Result<BTreeSet<String>> {
+    let mut installs = installs_on_conn(conn)?;
+    installs.retain(|install| installed_manifest(conn, install).is_err());
+    Ok(installs
+        .into_iter()
+        .map(|install| install.package)
+        .collect())
+}
+
 /// The same for the check of one call. It knows one tool only, and says nothing about access.
 pub(in crate::storage) fn described_for_call_on_conn(
     conn: &Connection,

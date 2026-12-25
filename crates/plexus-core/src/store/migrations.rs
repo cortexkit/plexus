@@ -2133,7 +2133,8 @@ CREATE TABLE fleet_allows (
     //
     // `fleet_keep` is the list. `action` is `access` for the use of a plugin, else it is as in
     // `fleet_allows`, and so are `account` and `resource_key`. `ended` is a permission that this
-    // computer doesn't have any more, or that no card can ask about.
+    // computer doesn't have any more, or that no card can ask about. `unclear` marks one that a
+    // store from a backup lacks: it stays open until all records have been delivered again.
     //
     // `fleet_keep_cards` holds the cards that nobody has answered yet. `card_id` is empty until
     // Approvals has confirmed the filing, and `grants` is the JSON list of the grant ids on it.
@@ -2157,6 +2158,7 @@ CREATE TABLE fleet_keep (
     resource_key TEXT,
     state TEXT NOT NULL DEFAULT 'open'
         CHECK(state IN ('open', 'shared', 'declined', 'unanswered', 'ended')),
+    unclear INTEGER NOT NULL DEFAULT 0 CHECK(unclear IN (0, 1)),
     CHECK((account IS NULL) = (resource_key IS NULL))
 );
 CREATE TABLE fleet_keep_cards (

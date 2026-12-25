@@ -18,10 +18,10 @@ use super::*;
 use crate::email::Recipients;
 use crate::fleet_guard::unasked::{account_key, account_subject, Unasked, What};
 use crate::fleet_guard::{
-    draw_to_keep, PlaceForRecords, SignedGrant, DELIVER_WITHIN_MS, MAX_CARD_RECORDS,
+    draft_to_keep, draw_to_keep, PlaceForRecords, SignedGrant, DELIVER_WITHIN_MS, MAX_CARD_RECORDS,
 };
 use crate::storage::catalog_plugins::{
-    mail_tools_on_conn, pairs_with_access_on_conn, shared_pairs_on_conn, OWNER,
+    mail_tools_on_conn, pairs_with_access_on_conn, shared_pairs_on_conn, unreadable_on_conn, OWNER,
 };
 use crate::storage::email_rules::{self, EmailRule};
 use crate::storage::fleet_allows::SharedAllow;
@@ -31,7 +31,7 @@ use crate::storage::target_rules::{
     RuleEffect, RuleHolder, RuleOrigin, RuleTarget, TargetRule,
 };
 use cortexkit_fleet_guard::cingulate_grant::RowInput;
-use cortexkit_fleet_guard::Class;
+use cortexkit_fleet_guard::{Class, Draft};
 
 /// Approvals keeps a card for a day at most.
 const CARD_LASTS_MS: i64 = 24 * 60 * 60 * 1_000;
@@ -53,6 +53,8 @@ struct Item {
     package: String,
     /// `None` for the use of the plugin itself.
     what: Option<What>,
+    /// It was missing when a store from a backup was opened, and nobody knows yet why.
+    unclear: bool,
 }
 
 impl Item {
@@ -111,6 +113,9 @@ pub struct KeepCard {
 /// What is still to be asked in a group.
 pub struct KeepList {
     items: Vec<KeepItem>,
+    /// What nobody is asked about yet, because a removal that is dated ahead would still take
+    /// the signed permission away, and from when on it wouldn't.
+    later: Vec<(i64, i64)>,
     /// The newest open card, and what it shows.
     card: Option<(KeepCard, Vec<(i64, serde_json::Value)>)>,
     /// No card may be filed before this moment.
@@ -128,6 +133,11 @@ impl KeepList {
 
     pub fn open_card(&self) -> Option<&KeepCard> {
         self.card.as_ref().map(|(card, _)| card)
+    }
+
+    /// When the first of those can be asked that have to wait now.
+    pub fn next_later_ms(&self) -> Option<i64> {
+        self.later.iter().map(|(_, from_ms)| *from_ms).min()
     }
 
     /// Nobody has answered for two weeks.
@@ -237,6 +247,8 @@ struct Here {
     emails: Vec<EmailRule>,
     /// By connection.
     packages: BTreeMap<String, String>,
+    /// Plugins whose manifest this version can't read, so that nobody has access to them now.
+    unreadable: BTreeSet<String>,
 }
 
 impl Here {
@@ -254,6 +266,7 @@ impl Here {
             rules,
             emails,
             packages: packages_on_conn(conn, OWNER, None)?,
+            unreadable: unreadable_on_conn(conn)?,
         })
     }
 
@@ -304,6 +317,13 @@ impl Here {
         }
     }
 
+    /// Whether it can be missing for a while only. The journals beside a store from a backup end
+    /// what ended after that backup, also what ended because it became shared. Until all records
+    /// have been delivered again, nobody can tell that from what the person took away.
+    fn may_come_back(&self, item: &Item) -> bool {
+        item.unclear || (item.what.is_none() && self.unreadable.contains(&item.package))
+    }
+
     /// Everything that counts on this computer only and that a record can say.
     fn candidates(&self) -> Vec<Item> {
         let item = |agent_id: &str, package: &str, what| Item {
@@ -311,6 +331,7 @@ impl Here {
             agent_id: agent_id.to_owned(),
             package: package.to_owned(),
             what,
+            unclear: false,
         };
         let access = self
             .pairs
@@ -351,15 +372,30 @@ impl Here {
 /// What it takes to say whether a person can be asked about a permission.
 struct Asking<'a> {
     conn: &'a Connection,
+    document: &'a Document,
     here: &'a Here,
     plugins: PluginRules,
     retired: BTreeSet<String>,
 }
 
+/// What the person would be asked about one permission now.
+struct Question {
+    draft: Draft,
+    /// The same as a whole record, without its id.
+    content: serde_json::Value,
+    /// A removal that is dated ahead takes it away until then, so it isn't asked yet.
+    from_ms: Option<i64>,
+}
+
 impl<'a> Asking<'a> {
-    fn read(conn: &'a Connection, here: &'a Here) -> rusqlite::Result<Self> {
+    fn read(
+        conn: &'a Connection,
+        document: &'a Document,
+        here: &'a Here,
+    ) -> rusqlite::Result<Self> {
         Ok(Self {
             conn,
+            document,
             here,
             plugins: PluginRules::new(described_plugins_on_conn(conn)?),
             retired: retired_on_conn(conn)?,
@@ -461,27 +497,42 @@ impl<'a> Asking<'a> {
         Ok(covering_deny_on(self.conn, OWNER, &allowed)?.is_some())
     }
 
-    /// The same as a whole record, without its id.
-    fn content(
+    /// `None` when there is nothing to sign, see [`Self::row`].
+    fn question(
         &self,
         place: &PlaceForRecords,
         item: &Item,
         now: i64,
-    ) -> rusqlite::Result<Option<serde_json::Value>> {
+    ) -> rusqlite::Result<Option<Question>> {
         let Some(row) = self.row(item)? else {
             return Ok(None);
         };
         let replaces = signed_before_on_conn(self.conn, item.keep_id)?;
-        let drawn = draw_to_keep(place, row, replaces, now, &mut || "0".repeat(32));
-        Ok(drawn.and_then(|drawn| content(&drawn.payload)))
+        let draft = draft_to_keep(place, row, replaces);
+        let env = self.document.env(FleetMoment::at(now));
+        let from_ms = Guard::new(AnyRow)
+            .counts_from(&self.document.state, &draft, &env)
+            .into_iter()
+            .flatten()
+            .max()
+            .map(|from_ms| i64::try_from(from_ms).unwrap_or(i64::MAX));
+        let drawn = draw_to_keep(place, draft.clone(), now, &mut || "0".repeat(32));
+        let content = drawn.and_then(|drawn| content(&drawn.payload));
+        Ok(content.map(|content| Question {
+            draft,
+            content,
+            from_ms,
+        }))
     }
 }
 
-fn open_items_on_conn(conn: &Connection, fleet_id: &str) -> rusqlite::Result<Vec<Item>> {
+/// What is still open on the list of this group, or on every list.
+fn open_items_on_conn(conn: &Connection, fleet_id: Option<&str>) -> rusqlite::Result<Vec<Item>> {
     let rows = conn
         .prepare_cached(
-            "SELECT keep_id, agent_id, package, action, account, resource_key FROM fleet_keep
-             WHERE fleet_id=?1 AND state='open' ORDER BY keep_id",
+            "SELECT keep_id, agent_id, package, action, account, resource_key, unclear
+             FROM fleet_keep
+             WHERE (?1 IS NULL OR fleet_id=?1) AND state='open' ORDER BY keep_id",
         )?
         .query_map([fleet_id], |row| {
             let action: String = row.get(3)?;
@@ -493,6 +544,7 @@ fn open_items_on_conn(conn: &Connection, fleet_id: &str) -> rusqlite::Result<Vec
                 agent_id: row.get(1)?,
                 package: row.get(2)?,
                 what,
+                unclear: row.get(6)?,
             }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -503,6 +555,58 @@ fn set_state_on_conn(conn: &Connection, keep_id: i64, state: &str) -> rusqlite::
     conn.execute(
         "UPDATE fleet_keep SET state=?2 WHERE keep_id=?1 AND state='open'",
         (keep_id, state),
+    )?;
+    Ok(())
+}
+
+fn set_unclear_on_conn(conn: &Connection, keep_id: i64, unclear: bool) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE fleet_keep SET unclear=?2 WHERE keep_id=?1",
+        (keep_id, unclear),
+    )?;
+    Ok(())
+}
+
+/// The permissions of every list that nobody has answered and that aren't here.
+pub(in crate::storage) fn missing_on_conn(
+    conn: &Connection,
+    now: i64,
+) -> rusqlite::Result<BTreeSet<i64>> {
+    let items = open_items_on_conn(conn, None)?;
+    if items.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let here = Here::read(conn, now)?;
+    let missing = items
+        .iter()
+        .filter(|item| !here.stands(item) && !here.is_shared(item));
+    Ok(missing.map(|item| item.keep_id).collect())
+}
+
+/// Leave these open until all records have been delivered again.
+pub(in crate::storage) fn wait_for_records_on_conn(
+    conn: &Connection,
+    missing: &BTreeSet<i64>,
+) -> rusqlite::Result<()> {
+    for keep_id in missing {
+        set_unclear_on_conn(conn, *keep_id, true)?;
+    }
+    Ok(())
+}
+
+pub(super) fn waits_for_records_on_conn(
+    conn: &Connection,
+    fleet_id: &str,
+) -> rusqlite::Result<bool> {
+    let items = open_items_on_conn(conn, Some(fleet_id))?;
+    Ok(items.iter().any(|item| item.unclear))
+}
+
+/// All records of this group have been delivered, so what is still missing has ended.
+pub(super) fn has_all_records_on_conn(conn: &Connection, fleet_id: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE fleet_keep SET unclear=0 WHERE fleet_id=?1 AND unclear=1",
+        [fleet_id],
     )?;
     Ok(())
 }
@@ -632,10 +736,11 @@ impl PlexusStore {
             self.settle_keep_on_conn(conn, &mut document, None, FleetMoment::at(now))?;
             forget_old_records_on_conn(conn, now)?;
             let here = Here::read(conn, now)?;
-            let asking = Asking::read(conn, &here)?;
+            let asking = Asking::read(conn, &document, &here)?;
             if is_new {
                 for item in here.candidates() {
-                    if asking.content(place, &item, now)?.is_none() {
+                    // What has to wait belongs on the list, too: nothing is added later.
+                    if asking.question(place, &item, now)?.is_none() {
                         continue;
                     }
                     let place = item.what.as_ref().and_then(What::place);
@@ -658,11 +763,16 @@ impl PlexusStore {
             }
             let titles = crate::permissions::plugin_titles_on_conn(conn)?;
             let mut items = Vec::new();
-            for item in open_items_on_conn(conn, fleet_id)? {
+            let mut later = Vec::new();
+            for item in open_items_on_conn(conn, Some(fleet_id))? {
                 if waits_to_be_taken_on_conn(conn, item.keep_id)? {
                     continue;
                 }
-                if let Some(content) = asking.content(place, &item, now)? {
+                if let Some(question) = asking.question(place, &item, now)? {
+                    if let Some(from_ms) = question.from_ms {
+                        later.push((item.keep_id, from_ms));
+                        continue;
+                    }
                     let title = titles.get(&item.package).unwrap_or(&item.package).clone();
                     items.push(KeepItem {
                         plugin: title,
@@ -670,7 +780,7 @@ impl PlexusStore {
                         package: item.package,
                         keep_id: item.keep_id,
                         agent_id: item.agent_id,
-                        content,
+                        content: question.content,
                     });
                 }
             }
@@ -694,6 +804,7 @@ impl PlexusStore {
             )?;
             Ok(Some(KeepList {
                 items,
+                later,
                 card,
                 not_before_ms,
                 asked_since_ms,
@@ -714,12 +825,13 @@ impl PlexusStore {
         new_id: &mut dyn FnMut() -> String,
     ) -> Result<Option<KeepDraft>, StoreError> {
         self.fleet_write(|conn| {
-            if !Document::read(conn)?.is_in(place, now) {
+            let document = Document::read(conn)?;
+            if !document.is_in(place, now) {
                 return Ok(None);
             }
             let here = Here::read(conn, now)?;
-            let asking = Asking::read(conn, &here)?;
-            let items = open_items_on_conn(conn, &place.fleet_id)?;
+            let asking = Asking::read(conn, &document, &here)?;
+            let items = open_items_on_conn(conn, Some(&place.fleet_id))?;
             let open = open_card_on_conn(conn, &place.fleet_id)?;
             let shown = open.as_ref().map_or(&[][..], |card| &card.grants);
             let mut grants = Vec::new();
@@ -728,15 +840,16 @@ impl PlexusStore {
                 let Some(item) = items.iter().find(|item| item.keep_id == *id) else {
                     continue;
                 };
-                let Some(row) = asking.row(item)? else {
+                let question = asking.question(place, item, now)?;
+                let Some(question) = question.filter(|question| question.from_ms.is_none()) else {
                     continue;
                 };
-                let now_says = asking.content(place, item, now)?;
                 let mut same = None;
                 for grant_id in shown {
                     let drawn = drawn_on_conn(conn, grant_id)?;
                     if drawn.is_some_and(|drawn| {
-                        drawn.keep_id == *id && content(&drawn.payload) == now_says
+                        drawn.keep_id == *id
+                            && content(&drawn.payload).as_ref() == Some(&question.content)
                     }) {
                         same = Some(grant_id.clone());
                     }
@@ -744,8 +857,7 @@ impl PlexusStore {
                 let grant_id = match same {
                     Some(grant_id) => grant_id,
                     None => {
-                        let replaces = signed_before_on_conn(conn, *id)?;
-                        let Some(drawn) = draw_to_keep(place, row, replaces, now, &mut *new_id)
+                        let Some(drawn) = draw_to_keep(place, question.draft, now, &mut *new_id)
                         else {
                             continue;
                         };
@@ -891,15 +1003,26 @@ impl PlexusStore {
         })
     }
 
-    /// Nobody answered for two weeks: what is still open stays on this computer.
-    pub fn keep_give_up(&self, fleet_id: &str) -> Result<(), StoreError> {
+    /// Nobody answered for two weeks: what is still open stays on this computer. What has to
+    /// wait because of a removal dated ahead stays open: it comes on a later card.
+    pub fn keep_give_up(&self, fleet_id: &str, list: &KeepList) -> Result<(), StoreError> {
+        let later: Vec<_> = list.later.iter().map(|(keep_id, _)| *keep_id).collect();
         self.inner.with_conn_fenced(|conn| {
             conn.execute(
+                "UPDATE fleet_keep_groups SET asked_since_ms=NULL, not_before_ms=NULL
+                 WHERE fleet_id=?1",
+                [fleet_id],
+            )?;
+            conn.execute(
                 "UPDATE fleet_keep SET state='unanswered' WHERE fleet_id=?1 AND state='open'
+                     AND keep_id NOT IN (SELECT value FROM json_each(?2))
                      AND NOT EXISTS (SELECT 1 FROM fleet_keep_records r
                          WHERE r.keep_id=fleet_keep.keep_id AND r.container IS NOT NULL
                            AND r.taken=0)",
-                [fleet_id],
+                (
+                    fleet_id,
+                    serde_json::to_string(&later).expect("numbers are JSON"),
+                ),
             )?;
             Ok(())
         })
@@ -946,6 +1069,13 @@ impl PlexusStore {
             }
             self.settle_keep_on_conn(conn, &mut document, Some(grant_id), moment)?;
             let kept = drawn_on_conn(conn, grant_id)?.unwrap_or(kept);
+            let open = open_items_on_conn(conn, Some(&kept.fleet_id))?;
+            if open
+                .iter()
+                .any(|item| item.keep_id == kept.keep_id && item.unclear)
+            {
+                return Ok(Err(GrantRefused::CatchingUp));
+            }
             let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
             let mut step = None;
             if let (Some(container), "open", false) =
@@ -989,34 +1119,38 @@ impl PlexusStore {
                 self.apply_step_on_conn(conn, &mut document, guard.rules(), step, false, moment)?;
             set_taken_on_conn(conn, grant_id)?;
             self.settle_keep_on_conn(conn, &mut document, None, moment)?;
-            self.end_if_asked_the_same_on_conn(conn, &kept, grant_id, moment.now_ms)?;
+            self.end_if_asked_the_same_on_conn(conn, &document, &kept, grant_id, moment.now_ms)?;
             Ok(Ok(document.stepped(&guard, applied, moment)))
         })
     }
 
     /// A record that was taken in and doesn't count, although the permission still looks exactly
-    /// as the person signed it. The next card would ask the same again, and again.
+    /// as the person signed it. The next card would ask the same again, and again. Only when a
+    /// removal that is dated ahead took it away does asking again help, once its time has come.
     fn end_if_asked_the_same_on_conn(
         &self,
         conn: &Connection,
+        document: &Document,
         kept: &Drawn,
         grant_id: &str,
         now: i64,
     ) -> rusqlite::Result<()> {
-        let items = open_items_on_conn(conn, &kept.fleet_id)?;
+        let items = open_items_on_conn(conn, Some(&kept.fleet_id))?;
         let Some(item) = items.iter().find(|item| item.keep_id == kept.keep_id) else {
             return Ok(());
         };
         let rows = |payload: &[u8]| content(payload).map(|content| content["rows"].clone());
         let here = Here::read(conn, now)?;
-        let row = Asking::read(conn, &here)?.row(item)?;
         let place = PlaceForRecords {
             fleet_id: kept.fleet_id.clone(),
-            computers: BTreeSet::from(["0".repeat(32)]),
+            // Only the rows are compared, so the other computers don't matter.
+            computers: document.machine_id.iter().cloned().collect(),
         };
-        let drawn =
-            row.and_then(|row| draw_to_keep(&place, row, Vec::new(), now, &mut || "0".repeat(32)));
-        if drawn.is_some_and(|drawn| rows(&drawn.payload) == rows(&kept.payload)) {
+        let question = Asking::read(conn, document, &here)?.question(&place, item, now)?;
+        if question.is_some_and(|question| {
+            question.from_ms.is_none()
+                && Some(&question.content["rows"]) == rows(&kept.payload).as_ref()
+        }) {
             tracing::warn!(
                 target: "governance",
                 %grant_id,
@@ -1033,6 +1167,9 @@ impl PlexusStore {
     /// It runs around each step of the guard, so that nothing comes back that the person took
     /// away: what they signed for it can come from another computer before anybody has read the
     /// answer to the card. `delivered` is the grant that arrives with this step.
+    ///
+    /// What can be missing for a while only stays open until that is clear. While the grants of
+    /// a plugin are being recovered after a failed write, no step runs at all.
     pub(super) fn settle_keep_on_conn(
         &self,
         conn: &Connection,
@@ -1044,13 +1181,17 @@ impl PlexusStore {
             return Ok(());
         };
         let mut gone = BTreeSet::new();
-        let items = open_items_on_conn(conn, &fleet_id)?;
+        let items = open_items_on_conn(conn, Some(&fleet_id))?;
         if !items.is_empty() {
             let here = Here::read(conn, moment.now_ms)?;
             for item in &items {
                 if here.is_shared(item) {
                     set_state_on_conn(conn, item.keep_id, "shared")?;
-                } else if !here.stands(item) {
+                } else if here.stands(item) {
+                    if item.unclear {
+                        set_unclear_on_conn(conn, item.keep_id, false)?;
+                    }
+                } else if !here.may_come_back(item) {
                     set_state_on_conn(conn, item.keep_id, "ended")?;
                     gone.extend(document.signed_for(conn, item, moment)?);
                 }

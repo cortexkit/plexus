@@ -53,6 +53,9 @@ permissions otherwise.
   added later: a new permission is signed when it's given.
 - A card is filed after a minute in which nothing changed. That's also so for a card that changes,
   because a computer joined or a permission ended: it changes once, a minute after the last change.
+- A device with a wrong clock can date a removal ahead. Until that time a new permission for the
+  same thing would give nothing, so nobody is asked about it. It stays on the list and comes on a
+  later card.
 - An open card gets nothing new. What didn't fit comes on the next one, after the answer.
 
 ## The answer

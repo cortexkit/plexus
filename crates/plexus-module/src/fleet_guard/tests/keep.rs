@@ -967,6 +967,90 @@ async fn a_changed_permission_stays_here_and_is_asked_about_as_it_is_now() {
     assert_eq!(rows[0]["fleet"]["grant_id"], json!(new[0]));
 }
 
+/// Cedar's "Always allow" for saving notes, removed by a device whose clock is ahead.
+fn remove_notes_at(rig: &Rig, at: u64) {
+    let cancel = cancel_row(
+        &format!("package:{MAIL}"),
+        row_key(CEDAR, MAIL),
+        Some("tool.unasked:save_note"),
+    );
+    rig.page.rig.deliver(&removal_with(90, vec![cancel], at));
+}
+
+/// Catches a card about a permission that would give nothing after the yes, and one that is
+/// forgotten because it had to wait when the list was written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_removal_dated_ahead_would_take_away_is_asked_later() {
+    let mut rig = Rig::with_three("keep-ahead").await;
+    let at = NOW + 90_000;
+    remove_notes_at(&rig, at);
+    rig.quiet();
+    assert_eq!(rig.card(), [BIRCH_WRITES, CEDAR_USES_POST]);
+    assert_eq!(rig.states(), ["open"; 3]);
+    rig.yes();
+    let next = rig.pass();
+    assert_eq!(rig.states(), ["shared", "open", "shared"]);
+    assert_eq!(next, Duration::from_millis(at - rig.now));
+    rig.quiet();
+    rig.quiet();
+    assert_eq!(rig.card(), [CEDAR_SAVES]);
+    rig.yes();
+    rig.pass();
+    assert_eq!(rig.states(), ["shared"; 3]);
+    assert_eq!(rig.allows(), (2, 0, 0));
+    assert_eq!(rig.removed(), []);
+}
+
+/// The same when the removal arrives while the person is answering.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_yes_that_a_removal_dated_ahead_takes_away_is_asked_again() {
+    let mut rig = Rig::with_three("keep-ahead-late").await;
+    rig.quiet();
+    assert_eq!(rig.card().len(), 3);
+    let at = rig.now + 90_000;
+    remove_notes_at(&rig, at);
+    rig.yes();
+    rig.pass();
+    assert_eq!(rig.states(), ["shared", "open", "shared"]);
+    assert_eq!(rig.allows(), (1, 1, 0), "the rule of this computer stays");
+    rig.later(at - rig.now);
+    rig.quiet();
+    assert_eq!(rig.card(), [CEDAR_SAVES]);
+    rig.yes();
+    rig.pass();
+    assert_eq!(rig.states(), ["shared"; 3]);
+    assert_eq!(rig.allows(), (2, 0, 0));
+    assert_eq!(rig.removed(), []);
+}
+
+/// Catches the end of the two weeks that also ends what can't be asked about at that moment.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_has_to_wait_outlives_the_two_weeks() {
+    let mut rig = Rig::with_three("keep-ahead-long").await;
+    rig.quiet();
+    let end = rig.now + 14 * DAY;
+    while rig.now < end - DAY {
+        rig.later(DAY);
+        rig.answer(|card| card.state = "expired");
+        rig.pass();
+        rig.later(HOUR);
+        rig.quiet();
+    }
+    remove_notes_at(&rig, end + HOUR);
+    rig.quiet();
+    assert_eq!(rig.card(), [BIRCH_WRITES, CEDAR_USES_POST]);
+    rig.later(end - rig.now);
+    rig.answer(|card| card.state = "expired");
+    rig.pass();
+    rig.pass();
+    assert_eq!(rig.states(), ["unanswered", "open", "unanswered"]);
+    rig.quiet();
+    assert_eq!(rig.card(), Vec::<String>::new());
+    rig.later(HOUR);
+    rig.quiet();
+    assert_eq!(rig.card(), [CEDAR_SAVES]);
+}
+
 /// Catches a card that is filed twice, and an answer that gets lost, wherever the program stops.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restart_files_nothing_twice_and_loses_no_answer() {

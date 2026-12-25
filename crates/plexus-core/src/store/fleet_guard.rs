@@ -42,6 +42,7 @@ pub(crate) use signed::SignedChoice;
 pub use signed::{GrantRefused, InstallAnswer, SignedAnswer};
 #[path = "fleet_guard/keeping.rs"]
 mod keeping;
+pub(super) use keeping::{missing_on_conn, wait_for_records_on_conn};
 pub use keeping::{KeepAnswer, KeepCard, KeepDraft, KeepItem, KeepList};
 #[path = "fleet_guard/moving.rs"]
 mod moving;
@@ -734,6 +735,13 @@ impl PlexusStore {
                 FleetCall::Deliver { container } => keeping::grant_in(container),
                 _ => None,
             };
+            // The same comparison with which the guard pauses.
+            let restored = matches!(call, FleetCall::Opened { .. })
+                && (mark.is_none() || document.state.mark() != mark);
+            if restored {
+                let missing = missing_on_conn(conn, moment.now_ms)?;
+                wait_for_records_on_conn(conn, &missing)?;
+            }
             // What the list of another group says is compared only after the permissions of the
             // old group have ended or stayed here.
             if works_out && !fleet_changed {
@@ -771,9 +779,6 @@ impl PlexusStore {
             if fleet_changed && known.0.is_some() && document.fleet_id.is_some() {
                 self.keep_after_move_on_conn(conn, guard.rules(), moment)?;
             }
-            // The same comparison with which the guard paused.
-            let restored = matches!(call, FleetCall::Opened { .. })
-                && (mark.is_none() || document.state.mark() != mark);
             let applied = self.apply_step_on_conn(
                 conn,
                 &mut document,
@@ -787,12 +792,26 @@ impl PlexusStore {
             {
                 self.share_denies_on_conn(conn, &mut document, &mut place)?;
             }
+            let mut list_waits = false;
+            if let Some(fleet_id) = &document.fleet_id {
+                match &call {
+                    FleetCall::CaughtUp {
+                        fleet_id: named, ..
+                    } if !fleet_changed && *named == Some(fleet_id) => {
+                        keeping::has_all_records_on_conn(conn, fleet_id)?;
+                    }
+                    FleetCall::Opened { .. } => {
+                        list_waits = keeping::waits_for_records_on_conn(conn, fleet_id)?;
+                    }
+                    _ => {}
+                }
+            }
             if works_out {
                 self.settle_keep_on_conn(conn, &mut document, delivered.as_deref(), moment)?;
             }
             let step = document.stepped(&guard, applied, moment);
             Ok(Ok(FleetStep {
-                all_records_wanted: restored || (fleet_changed && step.paused),
+                all_records_wanted: restored || list_waits || (fleet_changed && step.paused),
                 fleet_changed,
                 ..step
             }))

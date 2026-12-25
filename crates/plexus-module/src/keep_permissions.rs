@@ -245,9 +245,12 @@ impl Follow {
         };
         if list.is_over(now) {
             self.planned = None;
-            store.keep_give_up(&place.fleet_id)?;
+            store.keep_give_up(&place.fleet_id, &list)?;
             return Ok(LOOK_MS);
         }
+        let look_ms = list.next_later_ms().map_or(LOOK_MS, |from_ms| {
+            from_ms.saturating_sub(now).clamp(1, LOOK_MS)
+        });
         let open = list.open_card();
         if open.is_some_and(|card| card.card_id.is_none()) {
             // It isn't known yet whether this one was filed.
@@ -260,7 +263,7 @@ impl Follow {
             || list.card_ends_soon(now)
         {
             self.planned = None;
-            return Ok(LOOK_MS);
+            return Ok(look_ms);
         }
         let since = match &self.planned {
             Some((planned, since)) if *planned == content => *since,
