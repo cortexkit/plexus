@@ -7,9 +7,7 @@
 //! computer asks the same library.
 
 use cortexkit_fleet_guard::cingulate_grant::{
-    covers, resource_label, AccessRequest, Covers, DenyComputers, DenyHolder, DenyInput,
-    DenyPayload, DenyRowInput, DenySubject, RequestedResource, RequestedSubject, Resource,
-    ResourceKind, SubjectKind,
+    resource_covers, resource_label, Covers, ResourceKind,
 };
 
 use super::TargetScope;
@@ -42,14 +40,13 @@ impl TargetKind {
             TargetScope::Exact => self.requested_key(stored),
             TargetScope::Domain => format!("domain:{stored}"),
         };
-        let requested = self.requested_key(normalized);
         // The library has no form for some destinations, such as an address with letters
-        // outside ASCII before the `@`. About those it can't tell, whatever the other side is,
-        // and "can't tell" is a no: one rule would then stop every email.
-        if resource_label(kind, &refused).is_none() || resource_label(kind, &requested).is_none() {
+        // outside ASCII before the `@`. About a refusal of one it can never tell, and "can't
+        // tell" is a no: that one rule would then stop every email.
+        if resource_label(kind, &refused).is_none() {
             return self.matches_rule_value(scope, stored, normalized);
         }
-        resource_covers(kind, &refused, &requested) != Covers::No
+        resource_covers(kind, &refused, &self.requested_key(normalized)) != Covers::No
     }
 
     /// One destination to ask about when the question is whether everything in this scope is
@@ -66,54 +63,6 @@ impl TargetKind {
     pub(crate) fn anywhere(self) -> String {
         self.any_within(TargetScope::Domain, "any-domain.example")
     }
-}
-
-/// Whether the refused place contains the requested one.
-///
-/// The library's own function for this isn't public before 0.6.2, so the question goes through
-/// a "Don't allow" with a single row.
-fn resource_covers(kind: ResourceKind, refused_key: &str, requested_key: &str) -> Covers {
-    const PACKAGE: &str = "@example/any";
-    let Some(label) = resource_label(kind, refused_key) else {
-        return Covers::CannotTell;
-    };
-    let deny = DenyPayload::encode(DenyInput {
-        deny_id: "0".repeat(32),
-        issuer: crate::fleet_guard::ISSUER.into(),
-        computers: DenyComputers::Fleet,
-        rows: vec![DenyRowInput {
-            holder: DenyHolder::EveryAgent,
-            subject: DenySubject {
-                kind: SubjectKind::Package,
-                id: PACKAGE.into(),
-            },
-            resource: Some(Resource {
-                kind,
-                key: refused_key.into(),
-                label,
-            }),
-            actions: None,
-        }],
-    });
-    let Ok(deny) = deny else {
-        return Covers::CannotTell;
-    };
-    covers(
-        &deny,
-        &AccessRequest {
-            agent_id: "",
-            project_root: None,
-            subject: RequestedSubject {
-                kind: SubjectKind::Package,
-                id: PACKAGE,
-            },
-            resource: Some(RequestedResource {
-                kind,
-                key: requested_key,
-            }),
-            action_id: "",
-        },
-    )
 }
 
 #[cfg(test)]
@@ -167,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn what_the_library_has_no_form_for_is_compared_as_it_stands() {
+    fn a_refusal_that_the_library_has_no_form_for_is_compared_as_it_stands() {
         for (scope, stored, requested, refused) in [
             // Outside ASCII before the `@`, on either side.
             (Exact, "press@example.com", "jörg@example.org", false),
@@ -175,8 +124,10 @@ mod tests {
             (Domain, "example.org", "jörg@example.org", true),
             (Exact, "jörg@example.org", "anna@example.org", false),
             (Exact, "jörg@example.org", "jörg@example.org", true),
-            // At an IP number.
-            (Exact, "press@example.com", "anna@[192.0.2.1]", false),
+            // The library reads it widely where it can.
+            (Domain, "example.org", "jörg@mail.example.org", true),
+            // At an IP number. Nobody can tell which domain that mailbox belongs to.
+            (Exact, "press@example.com", "anna@[192.0.2.1]", true),
             (Exact, "anna@[192.0.2.1]", "press@example.com", false),
             (Exact, "anna@[192.0.2.1]", "anna@[192.0.2.1]", true),
         ] {

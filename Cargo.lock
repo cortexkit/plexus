@@ -30,6 +30,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -442,9 +443,9 @@ dependencies = [
 
 [[package]]
 name = "cingulate-grant"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a1aabd71979b4ce88884e5576cd2cbae6ec714c9726c5a0ea2d1b5ac69ed3ef9"
+checksum = "0ee6aa06ce97e1a3226c27cf417fbb552143b49a896cf02b77c412a262b0e44b"
 dependencies = [
  "aft-secret-rules",
  "cortexkit-fleet-records",
@@ -3799,7 +3800,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
