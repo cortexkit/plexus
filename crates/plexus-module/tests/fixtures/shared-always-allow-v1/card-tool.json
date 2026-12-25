@@ -1,0 +1,65 @@
+{
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "args_digest": "sha256:5980b2f042786f2b77f835febf57d7af078e2fec6712a7b221f3d5b71d94c14b",
+      "dedup_key": "req_fixture",
+      "default": "deny",
+      "everyday": true,
+      "expires_in_ms": 300000,
+      "facts": [
+        {
+          "label": "Action",
+          "value": "use “Mail” for Save note"
+        },
+        {
+          "label": "Effect",
+          "value": "Changes data"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Allow once"
+        },
+        {
+          "effect": "grant",
+          "grant": {
+            "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6InVzZSIsImV4cGlyZXNfYXRfbXMiOm51bGwsImdyYW50X2lkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDEiLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZ3JhbnQtcGF5bG9hZC92MSIsInJlcGxhY2VzIjpbXSwicm93cyI6W3siYWN0aW9ucyI6W3siZGVmaW5pdGlvbl9kaWdlc3QiOiIzZWFjOTc4MzM3ODc1MjQ2NTczZWQ1NzBiODZhMDUxMGEzNDU1YmFmNTQyZDg1NTkzMTNjNzZkMDhjZGM1YzY0IiwiZWZmZWN0IjoiY2hhbmdlIiwiaWQiOiJ0b29sLnVuYXNrZWQ6c2F2ZV9ub3RlIiwibGFiZWwiOiJVc2Ugc2F2ZV9ub3RlIn1dLCJob2xkZXIiOnsiYWdlbnRfaWQiOiJhZ2VudF9jZWRhciIsImtpbmQiOiJhZ2VudCJ9LCJzdWJqZWN0Ijp7ImlkIjoiQGV4YW1wbGUvcGx1Z2luLW1haWwiLCJraW5kIjoicGFja2FnZSJ9fV19",
+            "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODAwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDAwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6IjVjZWFiZDgxMDIyMjgyYTRkNDE1NmNlMWE5OTllNTlhZDBlY2QxMjExZjlkZDdjMWE5MDZhZTE1Y2NmMmM3NWEifQ",
+            "subject_names": {
+              "@example/plugin-mail": "Mail"
+            }
+          },
+          "id": "always_action",
+          "label": "Always allow Cedar to do this",
+          "local_label": "Always allow Cedar to do this on this computer"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Allow Save note to run once on Mail with the arguments shown? It changes data in Mail.",
+      "requester_ref": "req_fixture",
+      "target": {
+        "id": "@example/plugin-mail",
+        "kind": "service",
+        "label": "Mail"
+      },
+      "title": "Save note on Mail",
+      "transient_preview": {
+        "complete": true,
+        "label": "Save note in Mail",
+        "text": "note: Milk"
+      },
+      "urgency": "normal"
+    }
+  }
+}

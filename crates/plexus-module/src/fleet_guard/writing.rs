@@ -2,15 +2,19 @@
 //! on any of them.
 //!
 //! `plexus_core::fleet_guard` draws the records up. This file says whether there is any point in
-//! offering one now, and takes the signed one from the switch on a plugin's page.
+//! offering one now, also to the engine for the "Always allow" of its cards, and takes the signed
+//! one from the switch on a plugin's page.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
 use cortexkit_store::StoreError;
 use plexus_core::fleet_guard::PlaceForRecords;
 use plexus_core::storage::fleet_guard::{CurrentFleet, FleetStep, GrantRefused, PlaceForDenies};
+use plexus_core::{OtherComputers, PersonsComputers, PlexusStore};
 use serde_json::{json, Value};
 
 use super::{carrier, run_step, Book};
@@ -109,37 +113,74 @@ impl super::Shared {
     }
 }
 
+impl super::Shared {
+    /// The person's other computers and this one, while permissions for several computers are on.
+    ///
+    /// `None` for this computer alone: a permission names its computers, so one for this computer
+    /// would give nothing that a permission stored here doesn't, and would reach no later one.
+    fn several_computers(&self) -> Option<Group> {
+        if !self.writes() {
+            return None;
+        }
+        let group = self.group.lock().unwrap().clone()?;
+        (group.place.computers.len() > 1).then_some(group)
+    }
+
+    /// Where a permission for this group counts that is signed now, if it counts at all.
+    fn place_in(&self, group: Group, store: &PlexusStore) -> Option<PlaceForRecords> {
+        if group.place.computers.len() > MAX_COMPUTERS {
+            return None;
+        }
+        // A record for another group than the one that the store follows wouldn't count, and
+        // while this computer has to catch up with its group nothing new does either.
+        let known = match blocking_section(|| store.fleet_place_here(self.now_ms())) {
+            Ok(known) => known?,
+            Err(error) => {
+                tracing::warn!(
+                    target: "governance",
+                    %error,
+                    "shared permissions could not be read; a new one counts on this computer only"
+                );
+                return None;
+            }
+        };
+        (known == (group.place.fleet_id.clone(), group.here)).then_some(group.place)
+    }
+}
+
 /// The group and the computers for which a person can sign now, or `None` when a permission can
 /// only be for this computer.
 ///
 /// It asks Approvals each time, for up to five seconds, and keeps nothing.
 pub(crate) fn place(state: &ModuleState) -> Option<PlaceForRecords> {
     let shared = &state.runtime.fleet_guard;
-    if !shared.writes() {
-        return None;
-    }
-    let group = shared.group.lock().unwrap().clone()?;
-    if group.place.computers.len() > MAX_COMPUTERS {
-        return None;
-    }
-    // A record for another group than the one that the store follows wouldn't count, and while
-    // this computer has to catch up with its group nothing new does either.
-    let known = match blocking_section(|| state.store().fleet_place_here(shared.now_ms())) {
-        Ok(known) => known?,
-        Err(error) => {
-            tracing::warn!(
-                target: "governance",
-                %error,
-                "shared permissions could not be read; a new one counts on this computer only"
-            );
-            return None;
-        }
-    };
-    if known != (group.place.fleet_id.clone(), group.here) {
-        return None;
-    }
+    let place = shared.place_in(shared.several_computers()?, state.store())?;
     let approvals = state.runtime.engine.consent_card_client()?;
-    blocking_section(|| approvals.takes_checked_grants()).then_some(group.place)
+    blocking_section(|| approvals.takes_checked_grants()).then_some(place)
+}
+
+/// What the engine asks when a card offers "Always allow".
+pub(crate) struct OnCards(pub(crate) Arc<super::Shared>);
+
+impl PersonsComputers for OnCards {
+    fn others(&self, store: &PlexusStore) -> Option<OtherComputers> {
+        let group = self.0.several_computers()?;
+        Some(OtherComputers {
+            place: self.0.place_in(group, store),
+        })
+    }
+
+    fn keys(&self) -> Option<Arc<dyn KeyBook + Send + Sync>> {
+        self.0.keys().map(|keys| keys as Arc<_>)
+    }
+
+    fn new_record_id(&self) -> String {
+        self.0.new_record_id()
+    }
+
+    fn now_ms(&self) -> i64 {
+        self.0.now_ms()
+    }
 }
 
 /// The group in which a "Don't allow" counts on all computers, or `None` when it has to stay on

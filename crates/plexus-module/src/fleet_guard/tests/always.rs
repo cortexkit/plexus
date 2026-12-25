@@ -3,7 +3,7 @@
 use super::denies::{app, cingulate, listed, mail_rig, CEDAR, CONNECTION, MAIL};
 use super::*;
 
-const ME: &str = "me@example.com";
+pub(super) const ME: &str = "me@example.com";
 /// What the plugin's server says about its tools.
 const MARKS: &str = r#"{"destructiveHint":false}"#;
 
@@ -12,7 +12,7 @@ fn hash(value: &Value) -> String {
 }
 
 /// The digest that a person signs for a tool, worked out from its published form.
-fn tool_digest(tool: &str) -> String {
+pub(super) fn tool_digest(tool: &str) -> String {
     let marks: Value = serde_json::from_str(MARKS).unwrap();
     let form = json!({
         "version": 1, "server": "https://mail.example.com/mcp", "tool": tool,
@@ -21,7 +21,7 @@ fn tool_digest(tool: &str) -> String {
     hash(&form)["sha256:".len()..].to_owned()
 }
 
-fn email_digest() -> String {
+pub(super) fn email_digest() -> String {
     let form = json!({"version": 1, "tools": {
         "send_message": {"args_allowed": ["bcc", "body", "cc", "subject", "to"]}}});
     hash(&form)["sha256:".len()..].to_owned()
@@ -40,7 +40,7 @@ fn writes_to_anna() -> GrantSpec {
 }
 
 /// What the first tool list of the service leaves behind.
-fn list_tools(rig: &SharingRig) {
+pub(super) fn list_tools(rig: &SharingRig) {
     let marks: Value = serde_json::from_str(MARKS).unwrap();
     rusqlite::Connection::open(&*rig.database)
         .unwrap()
@@ -60,7 +60,7 @@ fn rig(label: &str) -> SharingRig {
     rig
 }
 
-fn shared_rows(list: &Value) -> Vec<Value> {
+pub(super) fn shared_rows(list: &Value) -> Vec<Value> {
     let rows = list["result"]["grants"].as_array().unwrap();
     rows.iter()
         .filter(|row| row.get("fleet").is_some())
@@ -134,6 +134,7 @@ async fn shared_always_allow_samples_are_recorded() {
         let reply = ask(&rig.state, &approvals, request.clone()).await;
         record(name, request, reply);
     }
+    samples.extend(super::on_cards::samples().await);
     crate::test_fixtures::check_captured_samples(
         "shared-always-allow-v1",
         "PLEXUS_REGENERATE_SHARED_ALWAYS_ALLOW",

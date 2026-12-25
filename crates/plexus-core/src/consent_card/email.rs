@@ -1,5 +1,6 @@
 //! Gmail's complete send preview and the Approvals Send-once wire members.
 
+use super::local_options::{Place, HERE_ONLY, LABEL_CHARS};
 use super::preview::{TEXT_MAX_BYTES, UNSEEN_NOTICE};
 use super::{CardPreview, OPTION_APPROVE, OPTION_DENY};
 use crate::email::{Account, MisleadingText, NAME_CHARS};
@@ -172,14 +173,24 @@ pub(crate) fn sole_recipient(args: &Value) -> Option<String> {
     TargetKind::Email.normalize_rule_value(TargetScope::Exact, address)
 }
 
-/// The option that saves a lasting rule for `address`. Answers None when the
+/// The option that saves a lasting rule for `address`. Answers None when a
 /// label could not show the whole address unchanged: the person must read
 /// exactly the address the rule will name.
-pub(crate) fn always_option(address: &str) -> Option<Value> {
+pub(crate) fn always_option(address: &str, place: Place) -> Option<Value> {
     let label = format!("Always allow emails to {address}");
-    (bounded_label(&label, super::local_options::LABEL_CHARS).as_ref() == Some(&label)).then(
-        || json!({"id":ALWAYS_EXACT, "label":label, "effect":"grant", "require_presence":true}),
-    )
+    let suffix = if place == Place::Unsaid {
+        ""
+    } else {
+        HERE_ONLY
+    };
+    let longest = format!("{label}{suffix}");
+    if bounded_label(&longest, LABEL_CHARS).as_ref() != Some(&longest) {
+        return None;
+    }
+    let mut option =
+        json!({"id":ALWAYS_EXACT, "label":"", "effect":"grant", "require_presence":true});
+    place.say(&mut option, |_| label.clone());
+    Some(option)
 }
 
 pub(crate) fn apply(body: &mut Value, args: &Value, local: Option<(EmailScope<'_>, &str)>) {
@@ -382,12 +393,24 @@ mod tests {
         let prefix = "Always allow emails to ";
         let fits = "a".repeat(200 - prefix.len());
         assert_eq!(
-            always_option(&fits).unwrap(),
+            always_option(&fits, Place::Unsaid).unwrap(),
             json!({"id":"always_exact","label":format!("{prefix}{fits}"),"effect":"grant","require_presence":true})
         );
-        assert_eq!(always_option(&format!("{fits}a")), None);
+        assert_eq!(always_option(&format!("{fits}a"), Place::Unsaid), None);
+        // The words "on this computer" are never cut, and neither is the address.
+        for place in [Place::Here, Place::Everywhere] {
+            assert_eq!(always_option(&fits, place), None);
+        }
+        let short = &fits[HERE_ONLY.len()..];
+        assert_eq!(
+            always_option(short, Place::Here).unwrap()["label"],
+            json!(format!("{prefix}{short}{HERE_ONLY}"))
+        );
         // A character that reverses the text direction can make the label read
         // as another address.
-        assert_eq!(always_option("zoe\u{202e}@example.com"), None);
+        assert_eq!(
+            always_option("zoe\u{202e}@example.com", Place::Unsaid),
+            None
+        );
     }
 }

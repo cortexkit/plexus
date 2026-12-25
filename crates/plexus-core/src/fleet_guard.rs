@@ -22,6 +22,7 @@ use crate::manifest::{ActionBaseline, AppManifest, AuthMode, Risk, TargetDeclara
 
 mod drawing;
 pub(crate) mod unasked;
+pub(crate) use drawing::draw_always_allow;
 pub use drawing::{
     offer_sections, prepare_switch, PlaceForRecords, PluginDescription, PreparedSwitch,
 };

@@ -242,6 +242,31 @@ pub(crate) fn connections_on_conn(conn: &Connection) -> rusqlite::Result<BTreeMa
         .collect())
 }
 
+impl PlexusStore {
+    /// The digest that a person signs for an "Always allow" from the card of a call of `tool`, and
+    /// whether the tool only reads. `None` when it can't count on several computers.
+    pub(crate) fn definition_to_sign(
+        &self,
+        connection: &str,
+        package: &str,
+        tool: &str,
+        what: &What,
+    ) -> Result<Option<(String, bool)>, StoreError> {
+        self.inner.with_read(|conn| {
+            // Whoever calls a tool destructive here wants to be asked.
+            if destructive_tool_allow_forbidden_on(conn, OWNER, connection, tool)? {
+                return Ok(None);
+            }
+            Ok(
+                described_for_call_on_conn(conn, package, tool)?.and_then(|plugin| {
+                    let (digest, reads) = plugin.definition(what)?;
+                    Some((digest.to_owned(), reads))
+                }),
+            )
+        })
+    }
+}
+
 /// Record that a person removed this one. A call that was reserved with it is judged again.
 pub(super) fn record_removal_on_conn(
     conn: &Connection,

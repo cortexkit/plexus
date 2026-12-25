@@ -1144,6 +1144,7 @@ where
             if email.is_none() {
                 offer.preview_label = Some(self.preview_label(&connection.app_key, &action)?);
             }
+            self.reach_other_computers(&connection, &mut offer);
             // A call that names destinations is refused when its whole text
             // wouldn't fit a request, instead of being shown in part.
             if offer.declares_targets || email.is_some() {

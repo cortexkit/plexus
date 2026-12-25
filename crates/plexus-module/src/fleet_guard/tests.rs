@@ -23,6 +23,7 @@ pub(crate) mod samples;
 
 mod always;
 mod denies;
+mod on_cards;
 mod said_here;
 
 pub(crate) const PACKAGE: &str = "@example/plugin-notes";

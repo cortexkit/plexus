@@ -21,8 +21,8 @@ mod offer;
 pub use covering::CoveringDeny;
 pub(super) use covering::{covering_deny_on, stopped_rules_on_conn, Allowed};
 pub(crate) use offer::{
-    Declaration, OfferedRule, PairedRuleHolder, PairedRuleOffer, RuleOffer, ALWAYS_ACTION,
-    ALWAYS_EXACT, ALWAYS_SCOPE,
+    Declaration, OfferedRule, PairedRuleHolder, PairedRuleOffer, Reach, RuleOffer, SignableChoice,
+    ALWAYS_ACTION, ALWAYS_EXACT, ALWAYS_SCOPE,
 };
 
 /// A standing rule's holder. `AnyLocal` covers calls from agents on this
@@ -621,7 +621,7 @@ impl TargetRuleCheck {
 /// card. A deny rule must go through `PlexusStore::add_target_rule_audited`,
 /// which records it so that it survives the restore of an older database.
 pub(crate) fn add_target_rule_on_conn(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     owner: &str,
     connection: &str,
     rule: &NewTargetRule,
@@ -1215,7 +1215,8 @@ fn match_rules_filtered_on(
 ) -> rusqlite::Result<TargetRuleMatches> {
     let rules = live_rules_on_conn(conn, owner, Some(connection), Some(action))?;
     let shared = CallDenies::read_on_conn(conn, owner, connection, action, caller.fonso)?;
-    // They come from a card, so they wait for the revoke drain like the rules from one.
+    // They come from a card, so like the rules from one they wait until every removal that was
+    // sent while Plexus was away has arrived.
     let allowed = if include_card_allows && !denies_only {
         CallAllows::of_tool_on_conn(conn, owner, connection, action, caller.holder)?.for_tool()
     } else {

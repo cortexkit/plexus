@@ -1,13 +1,14 @@
 //! "Always allow", as a person signs it for several computers.
 //!
 //! One Fonso may use one tool of a plugin, or send email from one account to one address or
-//! domain, without asking each time. [`Unasked::read`] reads its signed form. A row that isn't
+//! domain, without asking each time. Its signed form is defined here for both directions:
+//! [`Unasked::row`] draws a permission up and [`Unasked::read`] reads one back. A row that isn't
 //! exactly in this form counts for nothing, because whatever counts here runs without a question.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cortexkit_fleet_guard::cingulate_grant::{
-    Action, Effect, Holder, Resource, ResourceKind, Subject, SubjectKind,
+    resource_label, Action, Effect, Holder, Resource, ResourceKind, RowInput, Subject, SubjectKind,
 };
 use cortexkit_fleet_guard::Review;
 use serde::Serialize;
@@ -60,6 +61,11 @@ pub(super) fn is_unasked(action_id: &str) -> bool {
 /// The account as it's signed and compared.
 pub(crate) fn account_key(address: &str) -> String {
     address.to_lowercase()
+}
+
+/// The id of a sending account in a signed row. An npm package name has no colon.
+pub(crate) fn account_subject(package: &str, account: &str) -> String {
+    format!("{package}:{account}")
 }
 
 fn recipients_key(to: &Recipients) -> String {
@@ -126,6 +132,57 @@ impl What {
 }
 
 impl Unasked {
+    /// The signed row. `reads` says that the tool only reads things.
+    ///
+    /// `None` when the library has no form for the address.
+    pub(crate) fn row(&self, reads: bool) -> Option<RowInput> {
+        let (subject, resource, label, effect) = match &self.what {
+            What::Tool(name) => (
+                (SubjectKind::Package, self.package.clone()),
+                None,
+                tool_words(name),
+                if reads { Effect::Read } else { Effect::Change },
+            ),
+            What::Email { account, to } => {
+                let kind = ResourceKind::Email;
+                let key = recipients_key(to);
+                (
+                    (
+                        SubjectKind::Connection,
+                        account_subject(&self.package, account),
+                    ),
+                    Some(Resource {
+                        kind,
+                        label: resource_label(kind, &key)?,
+                        key,
+                    }),
+                    SEND_EMAIL_WORDS[0].to_owned(),
+                    Effect::Send,
+                )
+            }
+        };
+        Some(RowInput {
+            holder: Holder::Agent {
+                agent_id: self.agent_id.clone(),
+                workers: None,
+            },
+            subject: Subject {
+                kind: subject.0,
+                id: subject.1,
+                destination: None,
+            },
+            resource,
+            actions: vec![Action {
+                id: self.what.action_id(),
+                definition_digest: self.definition_digest.clone(),
+                label,
+                effect,
+            }],
+            groups: Vec::new(),
+            methods: None,
+        })
+    }
+
     /// Read one signed row. The second value says whether the person read that it only reads.
     pub(crate) fn read(
         holder: &Holder,
@@ -150,7 +207,6 @@ impl Unasked {
             (SubjectKind::Package, None) => (subject.id.as_str(), None),
             // Without an address it would allow every email, and nobody is ever asked that.
             (SubjectKind::Connection, Some(resource)) if resource.kind == ResourceKind::Email => {
-                // An npm package name has no colon.
                 let (package, account) = subject.id.split_once(':').ok_or(UNSUPPORTED)?;
                 (package, Some((account, resource.key.as_str())))
             }

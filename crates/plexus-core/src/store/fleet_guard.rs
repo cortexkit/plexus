@@ -32,6 +32,7 @@ use crate::permissions::DurableRevokeOutcome;
 mod allows;
 #[path = "fleet_guard/signed.rs"]
 mod signed;
+pub(crate) use signed::SignedChoice;
 pub use signed::{GrantRefused, InstallAnswer, SignedAnswer};
 #[path = "fleet_guard/sharing.rs"]
 mod sharing;

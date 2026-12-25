@@ -385,7 +385,7 @@ pub(super) fn live_rules_on_conn(
 /// approves the request. The sign-ins are the current ones: a sender that
 /// changed since the card was filed refuses the answer.
 pub(super) fn save_offered_rule_on(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     (sender, offered, address): (&Account, &target_rules::OfferedRule, &str),
     sign_ins: &[SignIn],
 ) -> rusqlite::Result<Result<(), Denial>> {

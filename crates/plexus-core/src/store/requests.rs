@@ -1043,14 +1043,19 @@ impl PlexusStore {
     /// `email_rule_sign_ins` are the sign-ins read after an answer that asks for
     /// a lasting email rule and carries the person's verified presence. Without
     /// them such an answer is refused; every other answer ignores them.
+    ///
+    /// `signed` is what the person signed with the answer, for all of their
+    /// computers. No rule of this computer is saved then, not even when it
+    /// turns out to be something else than the card offered.
     pub(crate) fn decide_local_card(
         &self,
         filed: &ActionRequestRecord,
         choice: &str,
         decider: &str,
         email_rule_sign_ins: Option<&[crate::email::SignIn]>,
+        signed: Option<super::fleet_guard::SignedChoice<'_>>,
     ) -> Result<Option<LocalCardRefusal>, StoreError> {
-        self.inner.with_conn_fenced(|tx| {
+        let decide = |tx: &Connection| {
             let current = tx.query_row(
                 &format!("SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests WHERE principal=?1 AND request_id=?2"),
                 (&filed.principal, &filed.request_id), map_action_request_row,
@@ -1064,55 +1069,121 @@ impl PlexusStore {
                     (&current.principal, &current.request_id))?;
                 return Ok(Some(Denial::Policy(PolicyDenial::ApprovalExpired).into()));
             }
-            if current.elicitation_id != filed.elicitation_id || current.args_snapshot != filed.args_snapshot
-                || current.args_hash != filed.args_hash || current.schema_hash != filed.schema_hash
+            if current.elicitation_id != filed.elicitation_id
+                || current.args_snapshot != filed.args_snapshot
+                || current.args_hash != filed.args_hash
+                || current.schema_hash != filed.schema_hash
                 || current.rule_offer != filed.rule_offer
                 || jcs_sqlite_hash(&current.args_snapshot)? != current.args_hash
             {
-                return Ok(Some(Denial::Policy(PolicyDenial::ApprovalShapeMismatch).into()));
+                return Ok(Some(
+                    Denial::Policy(PolicyDenial::ApprovalShapeMismatch).into(),
+                ));
             }
-            let offer = current.rule_offer.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
-            let email_rule = offer.email_rule().filter(|_| choice == super::target_rules::ALWAYS_EXACT);
+            let offer = current
+                .rule_offer
+                .as_ref()
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            let email_rule = offer
+                .email_rule()
+                .filter(|_| choice == super::target_rules::ALWAYS_EXACT);
             // The person can already save an email rule for a send tool with any
             // label, so the card's one-address rule is no wider permission.
             if email_rule.is_none()
-                && matches!(choice, super::target_rules::ALWAYS_ACTION | super::target_rules::ALWAYS_EXACT | super::target_rules::ALWAYS_SCOPE)
-                && super::target_rules::destructive_tool_allow_forbidden_on(tx, &current.principal, &current.connection_id, &current.action)?
+                && matches!(
+                    choice,
+                    super::target_rules::ALWAYS_ACTION
+                        | super::target_rules::ALWAYS_EXACT
+                        | super::target_rules::ALWAYS_SCOPE
+                )
+                && super::target_rules::destructive_tool_allow_forbidden_on(
+                    tx,
+                    &current.principal,
+                    &current.connection_id,
+                    &current.action,
+                )?
             {
-                return Ok(Some(Denial::Policy(PolicyDenial::DestructiveToolAllowForbidden).into()));
+                return Ok(Some(
+                    Denial::Policy(PolicyDenial::DestructiveToolAllowForbidden).into(),
+                ));
             }
             let Some(rules) = offer.choices.get(choice) else {
-                return Ok(Some(Denial::ConsentUnavailable { action: current.action }.into()));
+                return Ok(Some(
+                    Denial::ConsentUnavailable {
+                        action: current.action,
+                    }
+                    .into(),
+                ));
             };
             if choice == OPTION_DENY {
-                decide_action_request_on_conn(tx, &current.principal, &current.request_id, false, decider, now)?;
+                decide_action_request_on_conn(
+                    tx,
+                    &current.principal,
+                    &current.request_id,
+                    false,
+                    decider,
+                    now,
+                )?;
                 return Ok(None);
             }
 
-            let for_another_call = |rule: &super::target_rules::OfferedRule| rule.owner != current.principal
-                || rule.connection != current.connection_id || rule.action != current.action
-                || rule.holder != offer.holder || rule.holder.agent_id().is_none();
+            let for_another_call = |rule: &super::target_rules::OfferedRule| {
+                rule.owner != current.principal
+                    || rule.connection != current.connection_id
+                    || rule.action != current.action
+                    || rule.holder != offer.holder
+                    || rule.holder.agent_id().is_none()
+            };
             let (schema, declaration) = live_request_declaration_on_conn(tx, &current)?;
             let mut refusal: Option<LocalCardRefusal> = if schema != current.schema_hash {
                 Some(Denial::Policy(PolicyDenial::ApprovalShapeMismatch).into())
-            } else if declaration.hash() != offer.declaration_hash || !offer.valid_under_live_scopes() {
+            } else if declaration.hash() != offer.declaration_hash
+                || !offer.valid_under_live_scopes()
+            {
                 Some(Denial::Policy(PolicyDenial::TargetDeclarationChanged).into())
             } else {
                 let targets = if let Some(sender) = &offer.email_sender {
-                    crate::consent_card::email::build(&current.args_snapshot, sender, &current.action)
-                        .map_err(|_| rusqlite::Error::InvalidQuery)?.1
-                } else { declaration.targets.as_ref().map(|targets| {
-                    crate::targets::collect_targets(targets, &current.args_snapshot)
-                }).transpose().map_err(|_| rusqlite::Error::InvalidQuery)?.unwrap_or_default() };
-                let live = if let Some(sender) = &offer.email_sender {
-                    super::email_rules::match_rules_and_denies_on(tx, &current.principal, &current.connection_id,
-                        &current.action, &offer.holder.as_rule_holder(), sender, &targets)?
+                    crate::consent_card::email::build(
+                        &current.args_snapshot,
+                        sender,
+                        &current.action,
+                    )
+                    .map_err(|_| rusqlite::Error::InvalidQuery)?
+                    .1
                 } else {
-                    match_target_rules_on_conn(tx, &current.principal, &current.connection_id,
-                        &current.action, &offer.holder.as_rule_holder(), &targets)?
+                    declaration
+                        .targets
+                        .as_ref()
+                        .map(|targets| {
+                            crate::targets::collect_targets(targets, &current.args_snapshot)
+                        })
+                        .transpose()
+                        .map_err(|_| rusqlite::Error::InvalidQuery)?
+                        .unwrap_or_default()
+                };
+                let live = if let Some(sender) = &offer.email_sender {
+                    super::email_rules::match_rules_and_denies_on(
+                        tx,
+                        &current.principal,
+                        &current.connection_id,
+                        &current.action,
+                        &offer.holder.as_rule_holder(),
+                        sender,
+                        &targets,
+                    )?
+                } else {
+                    match_target_rules_on_conn(
+                        tx,
+                        &current.principal,
+                        &current.connection_id,
+                        &current.action,
+                        &offer.holder.as_rule_holder(),
+                        &targets,
+                    )?
                 };
                 live.first_deny().is_some().then_some(LocalCardRefusal {
-                    denial: Denial::Policy(PolicyDenial::TargetDenied), evaluated: Some((targets, live)),
+                    denial: Denial::Policy(PolicyDenial::TargetDenied),
+                    evaluated: Some((targets, live)),
                 })
             };
             if let Some(rule) = email_rule.filter(|_| refusal.is_none()) {
@@ -1120,18 +1191,51 @@ impl PlexusStore {
                     return Err(rusqlite::Error::InvalidQuery);
                 }
                 refusal = match email_rule_sign_ins {
-                    Some(sign_ins) => super::email_rules::save_offered_rule_on(tx, rule, sign_ins)?.err(),
-                    None => Some(Denial::ConsentUnavailable { action: current.action.clone() }),
-                }.map(Into::into);
+                    // The permission that the person signed takes the place of a rule.
+                    Some(_) if signed.is_some() => None,
+                    Some(sign_ins) => {
+                        super::email_rules::save_offered_rule_on(tx, rule, sign_ins)?.err()
+                    }
+                    None => Some(Denial::ConsentUnavailable {
+                        action: current.action.clone(),
+                    }),
+                }
+                .map(Into::into);
             }
             if let Some(refusal) = refusal {
-                tx.execute("UPDATE action_requests SET status='consumed', decider=?3, scope_outcome=?4,
+                tx.execute(
+                    "UPDATE action_requests SET status='consumed', decider=?3, scope_outcome=?4,
                          settled_outcome='not_sent' WHERE principal=?1 AND request_id=?2",
-                    rusqlite::params![current.principal, current.request_id, decider, format!("not_run:{}", refusal.denial.reason_code())])?;
+                    rusqlite::params![
+                        current.principal,
+                        current.request_id,
+                        decider,
+                        format!("not_run:{}", refusal.denial.reason_code())
+                    ],
+                )?;
                 return Ok(Some(refusal));
             }
-            if !decide_action_request_on_conn(tx, &current.principal, &current.request_id, true, decider, now)? {
+            if !decide_action_request_on_conn(
+                tx,
+                &current.principal,
+                &current.request_id,
+                true,
+                decider,
+                now,
+            )? {
                 return Err(rusqlite::Error::InvalidQuery);
+            }
+            if let Some(signed) = signed {
+                if rules.iter().any(for_another_call) {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                self.take_signed_choice_on_conn(
+                    tx,
+                    &current.request_id,
+                    signed,
+                    offer.signable(choice),
+                )?;
+                return Ok(None);
             }
             if email_rule.is_some() {
                 return Ok(None);
@@ -1142,16 +1246,39 @@ impl PlexusStore {
                 if for_another_call(rule) || offer.email_sender.is_some() {
                     return Err(rusqlite::Error::InvalidQuery);
                 }
-                let outcome = add_target_rule_on_conn(tx, &rule.owner, &rule.connection, &NewTargetRule {
-                    holder: rule.holder.as_rule_holder(), action: rule.action.clone(), target: rule.target.clone(),
-                    effect: RuleEffect::Allow, made_by: RuleOrigin::Card(current.elicitation_id.clone().ok_or(rusqlite::Error::InvalidQuery)?),
-                }, now)?;
-                if !matches!(outcome, AddRuleOutcome::Applied(_) | AddRuleOutcome::Unchanged(_)) {
+                let outcome = add_target_rule_on_conn(
+                    tx,
+                    &rule.owner,
+                    &rule.connection,
+                    &NewTargetRule {
+                        holder: rule.holder.as_rule_holder(),
+                        action: rule.action.clone(),
+                        target: rule.target.clone(),
+                        effect: RuleEffect::Allow,
+                        made_by: RuleOrigin::Card(
+                            current
+                                .elicitation_id
+                                .clone()
+                                .ok_or(rusqlite::Error::InvalidQuery)?,
+                        ),
+                    },
+                    now,
+                )?;
+                if !matches!(
+                    outcome,
+                    AddRuleOutcome::Applied(_) | AddRuleOutcome::Unchanged(_)
+                ) {
                     return Err(rusqlite::Error::InvalidQuery);
                 }
             }
             Ok(None)
-        })
+        };
+        if signed.is_some() {
+            // It changes the records, so the file that goes with them is written after it.
+            self.fleet_write(decide)
+        } else {
+            self.inner.with_conn_fenced(|tx| decide(tx))
+        }
     }
 
     /// Persist the decision plane's verdict without reviving a completed intent.
