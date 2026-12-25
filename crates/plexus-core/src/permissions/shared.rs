@@ -492,7 +492,7 @@ pub(crate) fn subject_names_on_conn(
 }
 
 /// The names of the installed plugins that a signed record can speak about, by package.
-pub(super) fn plugin_titles_on_conn(
+pub(crate) fn plugin_titles_on_conn(
     conn: &Connection,
 ) -> rusqlite::Result<BTreeMap<String, String>> {
     let mut titles = BTreeMap::new();

@@ -46,6 +46,12 @@ const TABLES: &[&str] = &[
     "plugin_accepted_reach",
     "fleet_retired_agents",
     "fleet_revoke_requests",
+    // Without these an open "Keep these permissions?" would have nobody to read its answer, and
+    // the person would be asked again.
+    "fleet_keep_groups",
+    "fleet_keep",
+    "fleet_keep_cards",
+    "fleet_keep_records",
     "label_grants",
     "label_grant_revocations",
     "policies",

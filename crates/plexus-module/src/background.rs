@@ -179,6 +179,9 @@ pub(super) fn spawn_background_tasks(
     let (access_shutdown, access_stop) = mpsc::channel::<()>(1);
     let access_task = more_access::spawn(Arc::clone(&state), access_stop);
 
+    let (keep_shutdown, keep_stop) = mpsc::channel::<()>(1);
+    let keep_task = keep_permissions::spawn(Arc::clone(&state), keep_stop);
+
     let (bots_shutdown, bots_stop) = mpsc::channel::<()>(1);
     let bots_task = bot_permissions::spawn(Arc::clone(&state), bots_stop, bots_wakes);
 
@@ -210,6 +213,7 @@ pub(super) fn spawn_background_tasks(
             plugin_offers_shutdown,
             manifest_shutdown,
             access_shutdown,
+            keep_shutdown,
             bots_shutdown,
             bot_package_shutdown,
             fleet_guard_shutdown,
@@ -239,6 +243,7 @@ pub(super) fn spawn_background_tasks(
             ),
             ("manifest binding", manifest_task, TASK_SHUTDOWN_GRACE),
             ("access requests", access_task, BUS_SHUTDOWN_GRACE),
+            ("permissions to keep", keep_task, TASK_SHUTDOWN_GRACE),
             ("bot permissions watch", bots_task, TASK_SHUTDOWN_GRACE),
             ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),
             ("shared permissions", fleet_guard_task, TASK_SHUTDOWN_GRACE),

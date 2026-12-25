@@ -619,6 +619,7 @@ async fn apply(
                             book: book.as_deref(),
                             tap,
                             now_ms,
+                            sign_ins: &[],
                         },
                     });
                     None

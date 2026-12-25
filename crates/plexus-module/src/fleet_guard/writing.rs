@@ -171,6 +171,51 @@ pub(crate) fn place(state: &ModuleState) -> Option<PlaceForRecords> {
     blocking_section(|| approvals.takes_grants()).then_some(place)
 }
 
+/// Whether the person can keep the permissions of this computer on others now.
+pub(crate) enum Standing {
+    In {
+        place: PlaceForRecords,
+        /// This computer.
+        here: String,
+    },
+    /// That can't be said now, or this computer has to catch up with its group first. An open
+    /// card stays.
+    Waits,
+    /// There's no other computer, or permissions for several computers are off.
+    Alone,
+}
+
+pub(crate) fn standing(state: &ModuleState) -> Standing {
+    let shared = &state.runtime.fleet_guard;
+    if !shared.writes() {
+        return Standing::Alone;
+    }
+    let Some(book) = shared.book() else {
+        return Standing::Waits;
+    };
+    let group = shared.group.lock().unwrap().clone();
+    match group {
+        Some(group) if group.place.computers.len() > 1 => {
+            let here = group.here.clone();
+            match shared.place_in(group, state.store()) {
+                Some(place) => Standing::In { place, here },
+                None => Standing::Waits,
+            }
+        }
+        // A key book that doesn't say which computer this is names no computers either.
+        None if book.fleet_id().is_some() => Standing::Waits,
+        _ => Standing::Alone,
+    }
+}
+
+/// This computer's id, as the key book or the daemon names it.
+pub(crate) fn here(state: &ModuleState) -> String {
+    let group = state.runtime.fleet_guard.group.lock().unwrap();
+    let here = group.as_ref().map(|group| group.here.clone());
+    here.or_else(|| state.runtime.machine_id.clone())
+        .unwrap_or_default()
+}
+
 /// What the engine asks when a card offers "Always allow".
 pub(crate) struct OnCards(pub(crate) Arc<super::Shared>);
 
@@ -298,4 +343,14 @@ pub(crate) fn take_page_allow(
         }))
     })?;
     Ok(step.map(|_| rows))
+}
+
+/// Take in one permission that a person signed on the card "Keep these permissions?".
+pub(crate) fn take_kept(
+    state: &ModuleState,
+    grant_id: &str,
+) -> Result<Result<FleetStep, GrantRefused>, StoreError> {
+    run_step(state, Some(tap(state)), |store, moment| {
+        store.fleet_take_kept(grant_id, moment)
+    })
 }

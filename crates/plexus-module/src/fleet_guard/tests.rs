@@ -25,6 +25,7 @@ mod after_a_tap;
 mod always;
 mod denies;
 mod from_page;
+mod keep;
 mod on_cards;
 mod said_here;
 
@@ -198,6 +199,8 @@ pub(crate) struct Approvals {
     pub(crate) signs_denies: bool,
     /// `None` when it doesn't answer.
     pub(crate) card_check: Option<Value>,
+    /// The cards that Plexus files by itself.
+    pub(crate) desk: keep::Desk,
 }
 
 /// Plexus's route to them.
@@ -217,6 +220,7 @@ impl ElicitationRoute for ToApprovals {
             ("cingulate", "permissions-sign/v1") => self.now().lifts_denies,
             ("cingulate", "card-check-setting/v1") => self.now().has_setting,
             ("callosum", "fleet-deny/v1") => self.now().signs_denies,
+            ("cingulate", capability) => self.now().desk.provides(capability),
             _ => false,
         }
     }
@@ -227,7 +231,10 @@ impl ElicitationRoute for ToApprovals {
         params: Value,
         _: Duration,
     ) -> Result<Value, ElicitationCallError> {
-        assert_eq!((operation, params), ("consent.card_check", json!({})));
+        if operation != "consent.card_check" {
+            return self.now().desk.call(operation, &params);
+        }
+        assert_eq!(params, json!({}));
         let mut now = self.now();
         now.asked += 1;
         if let Some(run) = &now.while_asked {
@@ -269,6 +276,7 @@ impl SharingRig {
             while_asked: None,
             signs_denies: true,
             card_check: Some(json!({"card_check": "tap_and_check"})),
+            desk: Default::default(),
         })));
         let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
         runtime.engine = runtime

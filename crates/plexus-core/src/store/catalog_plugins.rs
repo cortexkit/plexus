@@ -19,7 +19,8 @@ mod skills;
 use access::records::{accept_reach_on_conn, forget_reach_on_conn};
 pub(super) use access::records::{
     described_for_call_on_conn, described_plugins_on_conn, follow_records_on_conn,
-    mail_tools_on_conn, package_for_row_on_conn, record_agents_on_conn, shared_pairs_on_conn,
+    keep_shared_access_on_conn, mail_tools_on_conn, package_for_row_on_conn,
+    pairs_with_access_on_conn, record_agents_on_conn, shared_pairs_on_conn, unreadable_on_conn,
     Followed, Wanted, WantedPairs,
 };
 pub(super) use access::{agents_with_access_on_conn, RecoveryFence};

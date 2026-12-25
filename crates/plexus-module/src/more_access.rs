@@ -21,6 +21,7 @@
 //! Agent Coordination that knows them.
 
 use super::*;
+use crate::card_retries::Retries;
 use crate::catalog_consumer::activation;
 use crate::plugin_unlisted_tools::{unlisted_tools, UnlistedTool};
 use plexus_core::consent_card::sign_in::{
@@ -43,8 +44,6 @@ const NEEDS_MORE_ACCESS: &str = "needs_more_access";
 /// How often an open card is read although no event said that it was
 /// answered: the bus can be away, or have lost one.
 const CARD_CHECK: Duration = Duration::from_secs(60);
-const FIRST_RETRY_MS: i64 = 30_000;
-const LONGEST_RETRY_MS: i64 = 600_000;
 /// The most permissions one notice names.
 const NOTICE_PERMISSIONS: usize = 20;
 
@@ -536,39 +535,17 @@ fn read_lists_after_sign_ins(
     Ok(())
 }
 
-struct Retry {
-    delay_ms: i64,
-    next_at: i64,
-}
-
 /// The task's memory between passes: when to try again what failed, and when
 /// it last read the open cards. Everything else is in the store.
 #[derive(Default)]
 pub(crate) struct Follow {
-    retries: BTreeMap<String, Retry>,
+    retries: Retries,
     read_at: Option<i64>,
 }
 
 impl Follow {
-    fn due(&self, key: &str, now: i64) -> bool {
-        self.retries
-            .get(key)
-            .is_none_or(|retry| now >= retry.next_at)
-    }
-
-    fn wait(&mut self, key: &str, now: i64) -> bool {
-        let first = !self.retries.contains_key(key);
-        let retry = self.retries.entry(key.to_owned()).or_insert(Retry {
-            delay_ms: FIRST_RETRY_MS / 2,
-            next_at: now,
-        });
-        retry.delay_ms = (retry.delay_ms * 2).min(LONGEST_RETRY_MS);
-        retry.next_at = now.saturating_add(retry.delay_ms);
-        first
-    }
-
     fn failed(&mut self, key: &str, step: &str, error: &ElicitationCallError, now: i64) {
-        if self.wait(key, now) {
+        if self.retries.wait(key, now) {
             tracing::warn!(
                 target: "consent",
                 operation = step,
@@ -620,13 +597,7 @@ impl Follow {
             self.retries.clear();
             return None;
         }
-        let next_retry = self
-            .retries
-            .values()
-            .filter(|retry| retry.next_at > now)
-            .map(|retry| retry.next_at - now)
-            .min()
-            .map(|delay| Duration::from_millis(delay as u64));
+        let next_retry = self.retries.next(now);
         Some(next_retry.unwrap_or(CARD_CHECK).min(CARD_CHECK))
     }
 
@@ -645,14 +616,14 @@ impl Follow {
         };
         let mut open = false;
         for closing in closings {
-            if !self.due(&closing.card_id, now) {
+            if !self.retries.due(&closing.card_id, now) {
                 open = true;
                 continue;
             }
             match cards.close_sign_in(&closing.card_id, closing.reason.as_deref()) {
                 Ok(SignInCardState::Open) => {
                     open = true;
-                    self.wait(&closing.card_id, now);
+                    self.retries.wait(&closing.card_id, now);
                 }
                 Ok(settled) => {
                     self.retries.remove(&closing.card_id);
@@ -682,7 +653,7 @@ impl Follow {
         let key = request.connection_id.as_str();
         let store = state.store();
         let changed = request.revision != request.sent_revision;
-        if !self.due(key, now) || !(changed || read) {
+        if !self.retries.due(key, now) || !(changed || read) {
             return Ok(());
         }
         // Read before a change: filing on an answered card would open a new one
@@ -695,7 +666,7 @@ impl Follow {
                 Ok(SignInCardState::Ended) => {
                     // Approvals lost the card, or somebody closed it for it.
                     // File it again, but later each time that this happens.
-                    self.wait(key, now);
+                    self.retries.wait(key, now);
                     tracing::warn!(
                         target: "consent",
                         connection_id = key,
@@ -720,7 +691,7 @@ impl Follow {
         }
         if !cards.supports_sign_in(&request.credential_id) {
             // A restarting Approvals declares nothing for a moment.
-            self.wait(key, now);
+            self.retries.wait(key, now);
             return Ok(());
         }
         match cards.file_sign_in(store, request) {
@@ -749,11 +720,11 @@ impl Follow {
             self.retries.remove(KEY);
             return Ok(false);
         }
-        if !self.due(KEY, now) {
+        if !self.retries.due(KEY, now) {
             return Ok(true);
         }
         if !blocking_section(|| tells_fonsos(state)) {
-            self.wait(KEY, now);
+            self.retries.wait(KEY, now);
             return Ok(true);
         }
         let (live, installs) = blocking_section(|| {
@@ -767,7 +738,7 @@ impl Follow {
             .any(|install| store.catalog_plugin_awaiting_recovery(&install.connection_id))
         {
             // Access that is being restored reads as absent for a moment.
-            self.wait(KEY, now);
+            self.retries.wait(KEY, now);
             return Ok(true);
         }
         let mut waiting = false;
@@ -784,7 +755,7 @@ impl Follow {
                 let body = notice_body(&notice, labels.unwrap_or_default());
                 if let Err(code) = publish(notice.clone(), body.to_string().into_bytes()).await {
                     waiting = true;
-                    if self.wait(KEY, now) {
+                    if self.retries.wait(KEY, now) {
                         tracing::warn!(
                             target: "bus",
                             %code,

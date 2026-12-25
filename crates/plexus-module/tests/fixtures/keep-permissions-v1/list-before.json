@@ -1,0 +1,114 @@
+{
+  "reply": {
+    "result": {
+      "grants": [
+        {
+          "agent_id": "agent_birch",
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000386",
+            "record_digest": "3e1731dd26d01753e3da6c42cb3d8644cb8b61c6ea67440c4f2b6e3fca70f437",
+            "row_key": "agent:agent_birch|package:@example/plugin-mail|*"
+          },
+          "granted_at_ms": 1799999991000,
+          "holder": {
+            "agent_id": "agent_birch",
+            "kind": "agent"
+          },
+          "id": "plx_9009560874b846b6e3137585",
+          "module": "plexus",
+          "scope": "plugin_access",
+          "scope_label": "Can use Mail.",
+          "subject_label": "Mail"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000385",
+            "record_digest": "deaa579ec064c3766eeed0031d9207390296f1aecc7655edfd673979ed65b6c1",
+            "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
+          },
+          "granted_at_ms": 1799999991000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent"
+          },
+          "id": "plx_a7a2b16c783955ddfeadcd42",
+          "module": "plexus",
+          "scope": "plugin_access",
+          "scope_label": "Can use Mail.",
+          "subject_label": "Mail"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "granted_at_ms": 1799999992000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent"
+          },
+          "id": "plx_783e5ddeda301742005358e7",
+          "module": "plexus",
+          "scope": "plugin_access",
+          "scope_label": "Can use Post.",
+          "subject_label": "Post"
+        },
+        {
+          "agent_id": "agent_cedar",
+          "granted_at_ms": 1799999992000,
+          "holder": {
+            "agent_id": "agent_cedar",
+            "kind": "agent",
+            "label": "Cedar"
+          },
+          "id": "plxr_example",
+          "module": "plexus",
+          "scope": "action_rule",
+          "scope_label": "Cedar may use “Mail” for Save note",
+          "subject_label": "Mail: Save note"
+        },
+        {
+          "agent_id": "agent_birch",
+          "email_scope": {
+            "account": {
+              "account_id": "account-mail",
+              "address": "Me@example.com",
+              "credential_id": "oauth:mail"
+            },
+            "computer": "0000000000000000000000000000000a",
+            "connection_id": "plugin-example__mail",
+            "from": [
+              "Me@example.com"
+            ],
+            "method": "gmail",
+            "recipients": {
+              "kind": "exact",
+              "value": "anna@example.com"
+            }
+          },
+          "granted_at_ms": 1799999992000,
+          "holder": {
+            "agent_id": "agent_birch",
+            "kind": "agent",
+            "label": "Birch"
+          },
+          "id": "plxe_example",
+          "module": "plexus",
+          "scope": "email_send",
+          "scope_label": "Birch may send email from Me@example.com to anna@example.com",
+          "subject_label": "Gmail"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "permissions.list",
+    "params": {}
+  }
+}

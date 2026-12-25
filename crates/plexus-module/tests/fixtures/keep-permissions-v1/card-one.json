@@ -1,0 +1,20 @@
+{
+  "lines": [
+    "Cedar may read, and change things after asking you, with Post."
+  ],
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "dedup_key": "keep-permissions:3e070c7e84dba564b8370fb8b7c50a55",
+      "expires_in_ms": 86400000,
+      "grant": {
+        "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6ImtlZXBfZXhpc3RpbmciLCJleHBpcmVzX2F0X21zIjpudWxsLCJncmFudF9pZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaXNzdWVyIjoicGxleHVzIiwia2luZCI6ImdyYW50LXBheWxvYWQvdjEiLCJyZXBsYWNlcyI6W10sInJvd3MiOlt7ImFjdGlvbnMiOlt7ImRlZmluaXRpb25fZGlnZXN0IjoiZDY3NjI3NTk5YmNkODQ5M2IxMTc3YjU5NTBiYTAwOTdlMTRiZTQ0ZjUwZTcyZmVlZjNjOGYxZDUwMjBhODA5OSIsImVmZmVjdCI6ImNoYW5nZSIsImlkIjoicGx1Z2luLmNoYW5nZSIsImxhYmVsIjoiQ2hhbmdlIHRoaW5ncyBhZnRlciBhc2tpbmcgeW91In0seyJkZWZpbml0aW9uX2RpZ2VzdCI6ImQ2NzYyNzU5OWJjZDg0OTNiMTE3N2I1OTUwYmEwMDk3ZTE0YmU0NGY1MGU3MmZlZWYzYzhmMWQ1MDIwYTgwOTkiLCJlZmZlY3QiOiJyZWFkIiwiaWQiOiJwbHVnaW4ucmVhZCIsImxhYmVsIjoiUmVhZCJ9XSwiaG9sZGVyIjp7ImFnZW50X2lkIjoiYWdlbnRfY2VkYXIiLCJraW5kIjoiYWdlbnQifSwic3ViamVjdCI6eyJpZCI6IkBleGFtcGxlL3BsdWdpbi1wb3N0Iiwia2luZCI6InBhY2thZ2UifX1dfQ",
+        "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODYwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAxIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDYwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6IjU1N2QxNjNiODJkZjdlMDlmZGViNDIzYjhlM2NiNmM3YjUxN2U2YWQ3ZDUzZDUzNzVhMDRjODBhOGU5ODdlYjkifQ",
+        "subject_names": {
+          "@example/plugin-post": "Post"
+        }
+      },
+      "kind": "grant"
+    }
+  }
+}

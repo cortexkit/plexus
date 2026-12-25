@@ -174,12 +174,16 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
     };
     let store = state.store().clone();
     let _sequence = pointer.seq;
-    let (pending, access) = tokio::task::spawn_blocking(move || {
+    let (pending, access, keep) = tokio::task::spawn_blocking(move || {
         let card_id = pointer.elicitation_id.as_str();
         let pending = store.github_manifest_bindings()?.into_iter().any(|row| {
             row.present && row.state == "pending" && row.card_id.as_deref() == Some(card_id)
         });
-        Ok::<_, cortexkit_store::StoreError>((pending, store.is_access_card(card_id)?))
+        Ok::<_, cortexkit_store::StoreError>((
+            pending,
+            store.is_access_card(card_id)?,
+            store.is_keep_card(card_id)?,
+        ))
     })
     .await
     .map_err(|_| "manifest_card_lookup_join_failed")?
@@ -188,6 +192,8 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
         state.runtime.manifest_binding_wake.notify_one();
     } else if access {
         state.runtime.access_card_settled.notify_one();
+    } else if keep {
+        state.runtime.keep_card_settled.notify_one();
     } else {
         tracing::debug!(target: "bus", "card settlement is for no card that is followed here");
     }

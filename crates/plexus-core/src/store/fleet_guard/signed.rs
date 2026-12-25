@@ -69,7 +69,7 @@ pub(crate) struct SignedChoice<'a> {
 
 /// What a person signs for a choice: everything in the payload except its id, which another
 /// filing of the card can have changed.
-fn content(payload: &[u8]) -> Option<serde_json::Value> {
+pub(super) fn content(payload: &[u8]) -> Option<serde_json::Value> {
     let mut payload: serde_json::Value = serde_json::from_slice(payload).ok()?;
     payload.as_object_mut()?.remove("grant_id")?;
     Some(payload)
