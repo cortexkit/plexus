@@ -559,8 +559,9 @@ fn lines(card: &Card) -> Vec<String> {
         .collect()
 }
 
-const BIRCH_WRITES: &str = "Birch may send email with Mail (me@example.com) to anna@example.com.";
-const CEDAR_SAVES: &str = "Cedar may use save_note with Mail.";
+const BIRCH_WRITES: &str =
+    "Birch may always send email with Mail (me@example.com) to anna@example.com.";
+const CEDAR_SAVES: &str = "Cedar may always use save_note with Mail.";
 const CEDAR_USES_POST: &str = "Cedar may read, and change things after asking you, with Post.";
 
 fn paired(book: &mut Value, id: &str) {
@@ -729,14 +730,14 @@ async fn at_most_32_are_on_a_card_and_the_rest_comes_after_the_answer() {
     rig.quiet();
     let first = rig.card();
     assert_eq!(first.len(), 32);
-    assert_eq!(first[0], "Cedar may use tool_00 with Mail.");
+    assert_eq!(first[0], "Cedar may always use tool_00 with Mail.");
     rig.quiet();
     assert_eq!(rig.filed(), 1);
     rig.no();
     rig.quiet();
     let rest = rig.card();
     assert_eq!(rest.len(), 8);
-    assert_eq!(rest[0], "Cedar may use tool_32 with Mail.");
+    assert_eq!(rest[0], "Cedar may always use tool_32 with Mail.");
     rig.yes();
     rig.quiet();
     assert_eq!(rig.filed(), 2);
@@ -823,13 +824,13 @@ async fn an_answer_starts_the_two_weeks_anew() {
     }
     rig.yes();
     rig.quiet();
-    assert_eq!(rig.card(), ["Cedar may use tool_32 with Mail."]);
+    assert_eq!(rig.card(), ["Cedar may always use tool_32 with Mail."]);
     rig.later(DAY);
     rig.answer(|card| card.state = "expired");
     rig.pass();
     rig.later(DAY);
     rig.quiet();
-    assert_eq!(rig.card(), ["Cedar may use tool_32 with Mail."]);
+    assert_eq!(rig.card(), ["Cedar may always use tool_32 with Mail."]);
 }
 
 /// Catches a card that goes on asking about what is gone, and one that changes at once.

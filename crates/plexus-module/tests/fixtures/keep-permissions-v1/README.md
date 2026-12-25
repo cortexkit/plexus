@@ -25,6 +25,8 @@ is signed for all computers. Only what is said below under "Moving to another gr
   own route. So Approvals makes its words and always asks for "Verify it's you".
 - `grant.records` with **one record for each permission,** at most 32. A card about a single
   permission has `record_b64url` and `payload_b64url` instead.
+- What runs without asking says so: "Cedar may always use save_note with Mail.", "Birch may always
+  send email with Mail (me@example.com) to anna@example.com."
 - `subject_names` has the names of the plugins and accounts, if Approvals declares
   `grant-subject-names/v1`.
 - Sorted by the Fonso's name, then by the plugin's, then by what: the plugin itself, its tools, email.

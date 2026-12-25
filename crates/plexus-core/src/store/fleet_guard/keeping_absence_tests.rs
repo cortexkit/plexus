@@ -119,8 +119,9 @@ impl Asked {
         backup
     }
 
-    /// Only the database comes back. What lies beside it is from today. Without the file with the
-    /// mark, everything from records pauses.
+    /// Only the database comes back. What lies beside it is from today: the journals, and the
+    /// file by which the guard notices that a removal is missing in the store. Without that file
+    /// everything from records pauses.
     fn restore(self, backup: Scratch, with_mark: bool) -> Self {
         let Self {
             rig:
