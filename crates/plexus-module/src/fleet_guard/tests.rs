@@ -513,6 +513,36 @@ fn recorded_key_books_are_read_as_they_are_meant() {
     );
 }
 
+/// A computer that was removed from its account keeps the keys of the others, but it has no group,
+/// so no permission for all computers counts there.
+#[test]
+fn a_computer_removed_from_the_account_has_no_group() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/callosum-key-book-removed-v1/cases.json"
+    );
+    let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
+    let read: Vec<_> = recorded["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|case| {
+            let book = Book::parse(&case["reply"]).unwrap();
+            assert_eq!(book.paired.len(), 1, "{case}");
+            (case["name"].as_str().unwrap(), book.fleet)
+        })
+        .collect();
+    let group = CurrentFleet::Is("fixture-fleet".into());
+    assert_eq!(
+        read,
+        [
+            ("before_the_removal", group.clone()),
+            ("removed", CurrentFleet::None),
+            ("back_in_the_account", group),
+        ]
+    );
+}
+
 /// What Connected Devices recorded from its own handler as the answer to Plexus.
 #[test]
 fn a_computer_without_a_name_stays_without_one() {
