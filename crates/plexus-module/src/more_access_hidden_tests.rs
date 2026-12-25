@@ -582,6 +582,11 @@ async fn the_services_own_list_always_wins() {
     rig.service_lists(&["get_issue_details", "update_issue"]);
     rig.probe();
     assert_eq!(not_listed(&rig.state, tool, hidden, Some(CEDAR)), None);
+    // Another tool behind the same choice isn't hidden either: Sentry has it no
+    // more. What needs a choice that nothing listed proves stays marked.
+    let marked = rig.marked().await;
+    assert!(!marked.contains(&NOTE.to_owned()));
+    assert!(marked.contains(&RULE.to_owned()));
     assert_eq!(store.access_requests().unwrap(), []);
 }
 
