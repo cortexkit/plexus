@@ -585,7 +585,7 @@ fn email_rule_label(rule: &EmailRule, holder: &str) -> String {
     )
 }
 
-pub(super) fn email_rule_row(rule: &EmailRule, computer: &str, fleet_label: Option<&str>) -> Value {
+fn email_rule_row(rule: &EmailRule, computer: &str, fleet_label: Option<&str>) -> Value {
     let holder = RuleHolder::Agent(rule.agent_id.clone())
         .local_label(fleet_label)
         .expect("an email rule holder is local");

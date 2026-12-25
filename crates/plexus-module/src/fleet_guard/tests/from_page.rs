@@ -5,10 +5,10 @@ use super::denies::{
     app, listed, mail_plugin, mail_rig, permission, BIRCH, CEDAR, CONNECTION, MAIL,
 };
 use super::*;
-use cortexkit_fleet_guard::cingulate_grant::{ResourceKind, RowInput};
+use cortexkit_fleet_guard::cingulate_grant::RowInput;
 use plexus_core::credentials::{CredentialError, CredentialSource};
-use plexus_core::email::SignIn;
-use plexus_core::storage::fleet_guard::{PageAllow, PageAllowRefused, PageChoice};
+use plexus_core::email::{Account, Recipients, SignIn};
+use plexus_core::storage::fleet_guard::{PageAllow, PageAllowRefused};
 use plexus_core::storage::target_rules::{
     NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
@@ -166,19 +166,8 @@ impl Page {
         store
             .add_target_rule_audited("direct", CONNECTION, &rule, OPERATOR, None)
             .unwrap();
-        let of_page = to_anna();
         store
-            .add_email_rules(
-                "direct",
-                &serde_json::from_value::<Vec<_>>(of_page["email"]["accounts"].clone()).unwrap(),
-                &Mailboxes.email_sign_ins().unwrap(),
-                CEDAR,
-                &serde_json::from_value(of_page["email"]["recipients"].clone()).unwrap(),
-                RuleEffect::Allow,
-                OPERATOR,
-                None,
-            )
-            .unwrap()
+            .put_email_rule(CONNECTION, &my_account(), CEDAR, &anna(), RuleEffect::Allow)
             .unwrap();
         assert_eq!(self.allows(), (0, 1, 1));
     }
@@ -251,32 +240,16 @@ fn fonso(agent: &str) -> Value {
     json!({"kind": "agent", "agent_id": agent})
 }
 
-pub(super) fn my_account() -> Value {
-    json!({"connection_id": CONNECTION, "credential_id": "oauth:mail",
-           "account_id": "account-mail", "address": "Me@example.com"})
+pub(super) fn my_account() -> Account {
+    Account {
+        credential_id: "oauth:mail".into(),
+        account_id: "account-mail".into(),
+        address: "Me@example.com".into(),
+    }
 }
 
-fn work_account() -> Value {
-    json!({"connection_id": POST_CONNECTION, "credential_id": "oauth:post",
-           "account_id": "account-post", "address": WORK})
-}
-
-fn mailing(accounts: Vec<Value>, recipients: Value) -> Value {
-    json!({"holder": fonso(CEDAR), "effect": "allow",
-           "email": {"accounts": accounts, "recipients": recipients}})
-}
-
-pub(super) fn anna() -> Value {
-    json!({"kind": "exact", "value": ANNA})
-}
-
-fn to_anna() -> Value {
-    mailing(vec![my_account()], anna())
-}
-
-fn from_both() -> Value {
-    let anybody = json!({"kind": "domain", "value": "example.org"});
-    mailing(vec![work_account(), my_account()], anybody)
+pub(super) fn anna() -> Recipients {
+    Recipients::Exact(ANNA.into())
 }
 
 fn with_container(params: &Value, container: &[u8]) -> Value {
@@ -315,26 +288,22 @@ fn code(reply: &Value) -> &str {
 fn save_from_page() -> PageAllow {
     PageAllow {
         agent_id: CEDAR.into(),
-        what: PageChoice::Tool {
-            connection: CONNECTION.into(),
-            name: "save_note".into(),
-        },
+        connection: CONNECTION.into(),
+        tool: "save_note".into(),
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_ships_draws_nothing_up_and_takes_no_signature() {
     let page = Page::switched_off("page-off").await;
-    for params in [saving(fonso(CEDAR)), to_anna()] {
-        assert_eq!(page.prepare(&params).await, nothing("stays_here"));
-        assert_eq!(
-            page.add(&params, b"{}").await,
-            wrong_container("unknown_field")
-        );
-    }
+    let params = saving(fonso(CEDAR));
+    assert_eq!(page.prepare(&params).await, nothing("stays_here"));
+    assert_eq!(
+        page.add(&params, b"{}").await,
+        wrong_container("unknown_field")
+    );
     page.rig
         .key_book(|book| book["computers"].as_array_mut().unwrap().clear());
-    let params = saving(fonso(CEDAR));
     assert_eq!(page.prepare(&params).await, nothing("this_computer_only"));
 }
 
@@ -390,21 +359,19 @@ async fn a_signed_tool_counts_at_once_and_ends_the_rule_of_this_computer() {
 async fn the_same_container_again_changes_nothing_until_the_permission_is_taken_away() {
     let page = Page::new("page-again").await;
     let tool = saving(fonso(CEDAR));
-    let (note, mail) = (page.sign(&tool).await, page.sign(&from_both()).await);
+    let note = page.sign(&tool).await;
     let first = page.add(&tool, &note).await;
-    let mails = page.add(&from_both(), &mail).await;
     let mut again = first.clone();
     again["outcome"] = json!("unchanged");
     for _ in 0..2 {
         assert_eq!(page.add(&tool, &note).await, again);
-        assert_eq!(page.add(&from_both(), &mail).await, mails);
     }
     // A record can be delivered for a week. This one is here already.
     set_time(&page.rig.state, NOW + 30 * 86_400_000);
     assert_eq!(page.add(&tool, &note).await, again);
-    assert_eq!((page.rig.records_held(), page.allows()), (0, (3, 0, 0)));
+    assert_eq!((page.rig.records_held(), page.allows()), (0, (1, 0, 0)));
     set_time(&page.rig.state, NOW);
-    assert_eq!(page.rig.records_held(), 2);
+    assert_eq!(page.rig.records_held(), 1);
 
     let approvals = super::denies::cingulate(&page.rig).await;
     for row in page.rows().await {
@@ -413,67 +380,11 @@ async fn the_same_container_again_changes_nothing_until_the_permission_is_taken_
         assert_eq!(reply["result"]["outcome"], "revoked");
     }
     assert_eq!(code(&page.add(&tool, &note).await), "grant_changed");
-    assert_eq!(code(&page.add(&from_both(), &mail).await), "grant_changed");
     call_step(&page.rig.state);
     assert_eq!(page.allows(), (0, 0, 0));
     // Asking anew gives another record, and that one counts.
     let note = page.sign(&tool).await;
     assert_eq!(page.add(&tool, &note).await["outcome"], "added");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn several_accounts_are_rows_of_one_record() {
-    let page = Page::new("page-mail").await;
-    page.allow_here();
-    let prepared = page.prepare(&from_both()).await;
-    let result = &prepared["result"];
-    assert_eq!(
-        result["records"][0]["lines"],
-        json!([
-            "Cedar may always send email with Mail (me@example.com) to anyone at example.org.",
-            "Cedar may always send email with Post (work@example.com) to anyone at example.org.",
-        ])
-    );
-    assert_eq!(
-        result["subject_names"],
-        json!({format!("{MAIL}:{ME}"): "Mail (me@example.com)",
-               format!("{POST}:{WORK}"): "Post (work@example.com)"})
-    );
-    let reply = page.add(&from_both(), &sign(&prepared, &phone())).await;
-    // In the order in which the person chose the accounts.
-    let rules = reply["rules"].as_array().unwrap();
-    let labels: Vec<_> = rules.iter().map(|row| row["scope_label"].clone()).collect();
-    assert_eq!(
-        labels,
-        [
-            "Cedar may send email from work@example.com to anyone at example.org",
-            "Cedar may send email from me@example.com to anyone at example.org",
-        ]
-    );
-    assert!(rules
-        .iter()
-        .all(|row| row["fleet"]["computers"] == json!([HERE, ELSEWHERE])));
-    let listed = page.rows().await;
-    assert_eq!(listed.len(), 2);
-    assert!(rules.iter().all(|row| listed.contains(row)));
-    assert_eq!(
-        page.allows(),
-        (2, 1, 1),
-        "one to Anna is another permission"
-    );
-
-    let container = page.sign(&to_anna()).await;
-    page.add(&to_anna(), &container).await;
-    assert_eq!(page.allows(), (3, 1, 0));
-
-    let anyone = mailing(vec![my_account()], json!({"kind": "anyone"}));
-    let prepared = page.prepare(&anyone).await;
-    assert_eq!(
-        prepared["result"]["records"][0]["lines"],
-        json!(["Cedar may always send email with Mail (me@example.com) to anyone."])
-    );
-    let reply = page.add(&anyone, &sign(&prepared, &phone())).await;
-    assert_eq!(reply["rules"].as_array().unwrap().len(), 1, "{reply}");
 }
 
 /// Catches an app that lets a person sign what then counts here only, or nowhere.
@@ -495,7 +406,7 @@ async fn what_can_only_count_here_says_so() {
 
     type Change = fn(&Page);
     let as_it_is: Change = |_| {};
-    let cases: [(&str, Change, Vec<Value>); 7] = [
+    let cases: [(&str, Change, Vec<Value>); 6] = [
         (
             "never signed",
             as_it_is,
@@ -504,24 +415,14 @@ async fn what_can_only_count_here_says_so() {
         (
             "an older Approvals",
             |page| page.rig.approvals.now().takes_grants = false,
-            vec![tool.clone(), to_anna()],
+            vec![tool.clone()],
         ),
         (
             "catching up",
             |page| {
                 page.sql("UPDATE fleet_guard SET state_json=json_remove(state_json,'$.caught_up')")
             },
-            vec![tool.clone(), to_anna()],
-        ),
-        (
-            "the person calls sending destructive",
-            |page| {
-                page.sql(
-                    "UPDATE catalog_actions SET tool_label='destructive', tool_label_source='you'
-                         WHERE name='send_message' AND connection_id='plugin-example__post'",
-                )
-            },
-            vec![from_both()],
+            vec![tool.clone()],
         ),
         (
             "a server that the person added",
@@ -533,7 +434,7 @@ async fn what_can_only_count_here_says_so() {
                          WHERE plugin_package='@example/plugin-mail'",
                 )
             },
-            vec![tool.clone(), to_anna(), from_both()],
+            vec![tool.clone()],
         ),
         (
             "a connection made by hand",
@@ -543,7 +444,7 @@ async fn what_can_only_count_here_says_so() {
                          WHERE package='@example/plugin-mail'",
                 )
             },
-            vec![tool.clone(), to_anna()],
+            vec![tool.clone()],
         ),
         (
             "a tool that nobody has listed",
@@ -573,11 +474,8 @@ async fn both_calls_refuse_the_same_before_they_ask() {
         "UPDATE catalog_actions SET tool_label='destructive', tool_label_source='you'
              WHERE connection_id='plugin-example__post' AND name='open_page'",
     );
-    let place = Some((ResourceKind::Email, "exact:press@example.com"));
-    let press = may_not(None, MAIL, ("email.send", "Send email"), place);
     let birch = may_not(Some(BIRCH), MAIL, ("tool:save_note", "Use save_note"), None);
-    page.rig.deliver(&deny(1, vec![press], NOW - 2_000));
-    page.rig.deliver(&deny(2, vec![birch], NOW - 1_000));
+    page.rig.deliver(&deny(1, vec![birch], NOW - 1_000));
 
     let of_tool = |connection: &str, action: &str| {
         let mut params = saving(fonso(CEDAR));
@@ -585,16 +483,10 @@ async fn both_calls_refuse_the_same_before_they_ask() {
         params["action"] = json!(action);
         params
     };
-    let to = |kind: &str, value: &str| {
-        mailing(vec![my_account()], json!({"kind": kind, "value": value}))
-    };
-    let mut changed = my_account();
-    changed["account_id"] = json!("account-other");
     let mut unknown = saving(fonso(CEDAR));
     unknown["example"] = json!(1);
     let cases = [
         ("stopped_by_deny", saving(fonso(BIRCH))),
-        ("stopped_by_deny", to("exact", "press@example.com")),
         ("unknown_connection", of_tool("example", "save_note")),
         ("unknown_action", of_tool(CONNECTION, "example")),
         ("email_rule_required", of_tool(CONNECTION, "send_message")),
@@ -602,10 +494,6 @@ async fn both_calls_refuse_the_same_before_they_ask() {
             "destructive_tool_allow_forbidden",
             of_tool(POST_CONNECTION, "open_page"),
         ),
-        ("invalid_target_value", to("exact", "nobody")),
-        ("public_mail_domain", to("domain", "gmail.com")),
-        ("email_scope_changed", mailing(vec![changed], anna())),
-        ("invalid_request", mailing(vec![], anna())),
         ("invalid_request", unknown),
     ];
     for (expected, params) in cases {
@@ -625,6 +513,28 @@ async fn both_calls_refuse_the_same_before_they_ask() {
     assert_eq!(code(&page.prepare(&container).await), "invalid_request");
 }
 
+/// Catches a page that allows or forbids emails: only the card of an email does the first, and
+/// nothing the second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_for_emails_is_refused_like_every_unknown_member() {
+    let page = Page::new("page-email").await;
+    let mut unknown = saving(fonso(CEDAR));
+    unknown["example"] = json!(1);
+    let refused = page.prepare(&unknown).await;
+    let emails = |effect: &str| {
+        json!({"holder": fonso(CEDAR), "effect": effect, "email": {
+            "accounts": [{"connection_id": CONNECTION, "credential_id": "oauth:mail",
+                          "account_id": "account-mail", "address": "Me@example.com"}],
+            "recipients": {"kind": "exact", "value": ANNA}}})
+    };
+    assert_eq!(page.prepare(&emails("allow")).await, refused);
+    for effect in ["allow", "block", "deny"] {
+        assert_eq!(page.call("rules.add", &emails(effect)).await, refused);
+    }
+    assert_eq!(page.add(&emails("allow"), b"{}").await, refused);
+    assert_eq!(page.count("email_rules"), 0);
+}
+
 /// Catches trust in the request: only what was signed says what the person allowed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn only_exactly_these_rows_are_taken() {
@@ -632,23 +542,15 @@ async fn only_exactly_these_rows_are_taken() {
     let refused = wrong_container("not_this_permission");
     let signed = |rows: Vec<RowInput>| GrantSpec::new(50, rows, NOW - 1_000).sign();
     let tool = |agent, name| always_tool(agent, MAIL, name, &super::always::tool_digest(name));
-    let mail = |package, account, to: &str| {
-        always_email(
-            CEDAR,
-            package,
-            account,
-            &format!("exact:{to}"),
-            &email_digest(),
-        )
-    };
     let saves = || tool(CEDAR, "save_note");
-    let mine = || mail(MAIL, ME, ANNA);
-    let work = || mail(POST, WORK, ANNA);
+    let email = || {
+        let to = format!("exact:{ANNA}");
+        always_email(CEDAR, MAIL, ME, &to, &email_digest())
+    };
     let plain = GrantSpec::new(50, vec![saves()], NOW - 1_000);
     let mut ends = plain.clone();
     ends.expires_at_ms = Some(NOW as i64 + 1_000_000);
 
-    let both = mailing(vec![my_account(), work_account()], anna());
     let note = saving(fonso(CEDAR));
     let cases = [
         (
@@ -661,39 +563,13 @@ async fn only_exactly_these_rows_are_taken() {
             &note,
             signed(vec![tool(CEDAR, "send_message")]),
         ),
-        ("one more", &note, signed(vec![saves(), mine()])),
+        ("one more", &note, signed(vec![saves(), email()])),
         ("access", &note, permission(50, CEDAR).sign()),
         ("a time", &note, ends.sign()),
         ("a replacement", &note, plain.clone().replacing(1).sign()),
         ("not a permission", &note, removal(90, &[1], 1)),
         ("no record at all", &note, b"{}".to_vec()),
-        ("an address", &note, signed(vec![mine()])),
-        ("an account too few", &both, signed(vec![mine()])),
-        (
-            "an account too many",
-            &to_anna(),
-            signed(vec![mine(), work()]),
-        ),
-        (
-            "another account",
-            &to_anna(),
-            signed(vec![mail(MAIL, WORK, ANNA)]),
-        ),
-        (
-            "another plugin",
-            &to_anna(),
-            signed(vec![mail(POST, ME, ANNA)]),
-        ),
-        (
-            "another address",
-            &to_anna(),
-            signed(vec![mail(MAIL, ME, "ben@example.com")]),
-        ),
-        (
-            "one of two is another",
-            &both,
-            signed(vec![mine(), mail(POST, WORK, "ben@example.com")]),
-        ),
+        ("an address", &note, signed(vec![email()])),
         // Such a rule is never signed at all.
         (
             "any Fonso",
@@ -712,9 +588,6 @@ async fn only_exactly_these_rows_are_taken() {
 
     let reply = page.add(&note, &plain.sign()).await;
     assert_eq!(reply["outcome"], "added", "{reply}");
-    let signed = GrantSpec::new(51, vec![work(), mine()], NOW - 1_000).sign();
-    let reply = page.add(&both, &signed).await;
-    assert_eq!(reply["rules"].as_array().unwrap().len(), 2, "{reply}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -730,19 +603,13 @@ async fn a_signature_that_doesnt_count_now_leaves_nothing() {
     assert_eq!(page.allows(), (0, 0, 0), "it wasn't kept");
     assert_eq!(page.add(&note, &by_stranger).await["outcome"], "added");
 
-    // The service changes the tool, and one of the two plugins gets another email tool.
+    // The service changes the tool.
     let page = Page::new("page-changed").await;
-    let (saved, mailed) = (page.sign(&note).await, page.sign(&from_both()).await);
+    let saved = page.sign(&note).await;
     page.sql("UPDATE catalog_actions SET schema_hash='other' WHERE name='save_note'");
-    page.sql(
-        "UPDATE app_manifests SET manifest_json=json_set(manifest_json,
-             '$.actions_baseline[0].args_allowed', json('[\"to\"]')) WHERE key='example__post'",
-    );
-    for (params, container) in [(&note, &saved), (&from_both(), &mailed)] {
-        let refused = page.add(params, container).await;
-        assert_eq!(code(&refused), "grant_changed");
-        assert!(refused.get("detail").is_none(), "{refused}");
-    }
+    let refused = page.add(&note, &saved).await;
+    assert_eq!(code(&refused), "grant_changed");
+    assert!(refused.get("detail").is_none(), "{refused}");
     assert_eq!((page.rig.records_held(), page.allows()), (0, (0, 0, 0)));
 
     let page = Page::new("page-paused").await;
@@ -755,56 +622,19 @@ async fn a_signature_that_doesnt_count_now_leaves_nothing() {
     assert_eq!(page.rig.records_held(), 1);
 }
 
-/// A permission to send email always needs the check, whatever the person's setting is.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_email_permission_that_was_signed_after_a_tap_is_refused_and_not_kept() {
-    let page = Page::new("page-tapped-email").await;
-    page.rig.know_second_key();
-    page.rig.approvals.now().card_check = Some(json!({"card_check": "tap"}));
-    let prepared = page.prepare(&to_anna()).await;
-    assert_eq!(prepared["result"]["records"][0]["signing"], "check");
-    let refused = page
-        .add(&to_anna(), &sign(&prepared, &phone_after_a_tap()))
-        .await;
-    assert_eq!(code(&refused), "grant_changed");
-    assert_eq!((page.rig.records_held(), page.allows()), (0, (0, 0, 0)));
-}
-
 /// Catches a good signature that is stronger than a "no" from another computer, both before the
 /// call and between its first look and its write.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dont_allow_that_arrives_after_preparing_wins() {
     let page = Page::new("page-denied").await;
     let note = saving(fonso(CEDAR));
-    let (saved, mailed) = (page.sign(&note).await, page.sign(&from_both()).await);
-    let sends = may_not(None, POST, ("email.send", "Send email"), None);
+    let saved = page.sign(&note).await;
     let saves = may_not(Some(CEDAR), MAIL, ("tool:save_note", "Use save_note"), None);
-    page.rig.deliver(&deny(60, vec![sends, saves], NOW - 1_000));
-    for (params, container) in [(&note, &saved), (&from_both(), &mailed)] {
-        assert_eq!(code(&page.add(params, container).await), "stopped_by_deny");
-    }
-    let late = |allow: PageAllow, container: &[u8]| {
-        let sign_ins = Mailboxes.email_sign_ins().unwrap();
-        writing::take_page_allow(&page.rig.state, container, &allow, &sign_ins, OPERATOR)
-            .unwrap()
-            .unwrap_err()
-    };
-    assert!(matches!(
-        late(save_from_page(), &saved),
-        PageAllowRefused::StoppedByDeny(_)
-    ));
-    let email = from_both()["email"].clone();
-    let what = PageChoice::Email {
-        accounts: serde_json::from_value(email["accounts"].clone()).unwrap(),
-        to: serde_json::from_value(email["recipients"].clone()).unwrap(),
-    };
-    let agent_id = CEDAR.to_owned();
-    assert!(matches!(
-        late(PageAllow { agent_id, what }, &mailed),
-        PageAllowRefused::Email(
-            plexus_core::storage::email_rules::SaveEmailRulesError::StoppedByDeny(_)
-        )
-    ));
+    page.rig.deliver(&deny(60, vec![saves], NOW - 1_000));
+    assert_eq!(code(&page.add(&note, &saved).await), "stopped_by_deny");
+    let late =
+        writing::take_page_allow(&page.rig.state, &saved, &save_from_page(), OPERATOR).unwrap();
+    assert!(matches!(late, Err(PageAllowRefused::StoppedByDeny(_))));
     assert_eq!((page.rig.records_held(), page.allows()), (1, (0, 0, 0)));
 }
 
@@ -864,27 +694,6 @@ async fn a_removal_dated_ahead_keeps_a_rule_here_until_its_time() {
     assert!(page.prepare(&note).await["result"]["records"][0].is_object());
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_rule_for_two_accounts_waits_for_the_later_removal() {
-    let page = Page::new("page-two-removals-ahead").await;
-    for (number, package, account, time) in
-        [(90, MAIL, ME, REMOVED_AT + 1), (91, POST, WORK, REMOVED_AT)]
-    {
-        let subject = format!("connection:{package}:{account}");
-        let key = format!("agent:{CEDAR}|{subject}|email:domain:example.org");
-        let cancel = cancel_row(&subject, key, Some("email.send_unasked"));
-        page.rig.deliver(&removal_with(number, vec![cancel], time));
-    }
-    assert_eq!(
-        page.prepare(&from_both()).await,
-        json!({"result": {
-            "records": [], "reason": "stays_here", "from_ms": REMOVED_AT + 1
-        }})
-    );
-    set_time(&page.rig.state, REMOVED_AT + 1);
-    assert!(page.prepare(&from_both()).await["result"]["records"][0].is_object());
-}
-
 /// The calls and replies for the apps. See the README beside them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rules_prepare_samples_are_recorded() {
@@ -913,17 +722,6 @@ async fn rules_prepare_samples_are_recorded() {
         );
     }
 
-    let prepared = page.prepare(&to_anna()).await;
-    record("prepare-email.json", "rules.prepare", &to_anna(), &prepared);
-    let both = from_both();
-    let prepared = page.prepare(&both).await;
-    let name = "prepare-email-two-accounts.json";
-    record(name, "rules.prepare", &both, &prepared);
-    let mailed = sign(&prepared, &phone());
-    for name in ["add-email.json", "add-email-again.json"] {
-        let reply = page.add(&both, &mailed).await;
-        record(name, "rules.add", &with_container(&both, &mailed), &reply);
-    }
     let list = listed(&page.rig, None).await;
     record(
         "permissions-list.json",
@@ -932,11 +730,10 @@ async fn rules_prepare_samples_are_recorded() {
         &list,
     );
 
-    // The person takes the first one away again, and the app sends its container once more.
+    // The person takes it away again, and the app sends its container once more.
     let approvals = super::denies::cingulate(&page.rig).await;
     let rows = shared_rows(&list);
-    let row = rows.iter().find(|row| row["scope"] == "action_rule");
-    let request = json!({"method": "permissions.revoke", "params": {"id": row.unwrap()["id"]}});
+    let request = json!({"method": "permissions.revoke", "params": {"id": rows[0]["id"]}});
     ask(&page.rig.state, &approvals, request).await;
     let reply = page.add(&note, &container).await;
     assert_eq!(code(&reply), "grant_changed");

@@ -1058,7 +1058,6 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             crate::plugin_skills::LIST,
             crate::plugin_skills::READ,
             "connections.overview",
-            "connections.email_senders",
             "connections.sign_in_scopes",
             "connections.watch",
             "search.set_monthly_limit",
@@ -1111,33 +1110,13 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
 }
 
 #[test]
-fn email_senders_handler_is_declared_for_management_and_phone() {
-    let method = crate::connections_app::EMAIL_SENDERS;
-    assert!(crate::connections_app::is_method(method));
-    let manifest = build("plexus");
-    let ProviderRole::ManagementSurface { operations, .. } = &manifest.provides[1] else {
-        panic!("plexus must expose a ManagementSurface role");
-    };
-    assert!(operations
-        .iter()
-        .any(|op| op.name == method && op.kind == ManagementOperationKind::Query));
-    let wire = serde_json::to_value(manifest).unwrap();
-    let phone_operations = wire["provider_declarations"]["callosum"]["phone_operations"]
-        .as_array()
-        .expect("phone operations");
-    assert!(phone_operations
-        .iter()
-        .any(|row| row["name"] == method && row["audience"] == json!(["phone"])));
-}
-
-#[test]
 fn every_phone_operation_has_words_a_person_can_read() {
     let wire = serde_json::to_value(build("plexus")).unwrap();
     let rows = wire["provider_declarations"]["callosum"]["phone_operations"]
         .as_array()
         .expect("phone operations");
     let mut titles = std::collections::BTreeSet::new();
-    assert_eq!(rows.len(), 17);
+    assert_eq!(rows.len(), 16);
     for row in rows {
         // Connected Devices ignores a longer text and falls back to the name.
         for (field, limit) in [("title", 60), ("description", 120)] {

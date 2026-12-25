@@ -1,13 +1,13 @@
 use super::*;
 use plexus_core::consent_card::{ConsentCards, ElicitationCallError, ElicitationRoute};
 use plexus_core::credentials::{CkcredCredentialSource, CkcredRouteError, CkcredRoutePeer};
-use plexus_core::email::Recipients;
+use plexus_core::email::{Account, Recipients};
 use plexus_core::scope::CallScope;
-use plexus_core::storage::email_rules::{EmailRule, ReviewedAccount};
+use plexus_core::storage::email_rules::EmailRule;
 use plexus_core::storage::target_rules::{
     NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
-use plexus_core::storage::{AuditActor, CatalogActionInput, GrantInput};
+use plexus_core::storage::{CatalogActionInput, GrantInput};
 use plexus_core::{AuthorizationRequest, Denial, GovernanceEngine, MockResponse, MockTransport};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -321,30 +321,27 @@ impl Fixture {
     }
 
     fn add(&self, recipients: &Recipients, effect: RuleEffect) -> EmailRule {
-        let sign_ins = self.engine().credential_source().email_sign_ins().unwrap();
+        self.add_from(CONNECTION, recipients, effect)
+    }
+
+    fn add_from(&self, connection: &str, recipients: &Recipients, effect: RuleEffect) -> EmailRule {
         self.store()
-            .add_email_rules(
-                OWNER,
-                &[ReviewedAccount {
-                    connection_id: CONNECTION.into(),
-                    credential_id: CREDENTIAL.into(),
-                    account_id: ACCOUNT.into(),
-                    address: ADDRESS.into(),
-                }],
-                &sign_ins,
-                AGENT,
-                recipients,
-                effect,
-                AuditActor {
-                    kind: "direct",
-                    principal: OWNER,
-                },
-                None,
-            )
+            .put_email_rule(connection, &sender(), AGENT, recipients, effect)
             .unwrap()
+    }
+
+    /// The Permissions page's rows for email.
+    async fn listed_rules(&mut self) -> Vec<Value> {
+        let params = json!({"agent_id":AGENT});
+        let reply = self.rig.call("permissions.list", params).await;
+        assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+        body(&reply)["result"]["grants"]
+            .as_array()
             .unwrap()
-            .rules
-            .remove(0)
+            .iter()
+            .filter(|row| row.get("email_scope").is_some())
+            .cloned()
+            .collect()
     }
 
     fn allow_policy(&self) {
@@ -369,6 +366,14 @@ impl Fixture {
                 (CONNECTION, ACTION),
             )
             .unwrap();
+    }
+}
+
+fn sender() -> Account {
+    Account {
+        credential_id: CREDENTIAL.into(),
+        account_id: ACCOUNT.into(),
+        address: ADDRESS.into(),
     }
 }
 
@@ -1191,14 +1196,7 @@ fn recorded_vault_rows_only_verify_the_google_workspace_sender_with_email() {
             .iter()
             .find(|row| row.credential_id.as_deref() == Some(id))
     };
-    assert_eq!(
-        row(CREDENTIAL).unwrap().account().unwrap(),
-        plexus_core::email::Account {
-            credential_id: CREDENTIAL.into(),
-            account_id: ACCOUNT.into(),
-            address: ADDRESS.into(),
-        }
-    );
+    assert_eq!(row(CREDENTIAL).unwrap().account().unwrap(), sender());
     let unverified = row(UNVERIFIED).unwrap();
     assert_eq!(
         unverified.account_id.as_deref(),
@@ -1400,50 +1398,16 @@ fn revoked_email_allow_stays_revoked_after_restoring_the_pre_revoke_database() {
     assert!(restored.list_email_rules(OWNER, None).unwrap().is_empty());
 }
 
-fn email_params(kind: &str, value: Option<&str>, effect: &str) -> Value {
-    let mut recipients = json!({"kind":kind});
-    if let Some(value) = value {
-        recipients["value"] = json!(value);
-    }
-    json!({"holder":{"kind":"agent","agent_id":AGENT},"effect":effect,
-        "email":{"accounts":[{"connection_id":CONNECTION,"credential_id":CREDENTIAL,"account_id":ACCOUNT,"address":ADDRESS}],
-            "recipients":recipients}})
-}
-
-/// "Always allow" for something that a block of this computer covers would have no effect.
 #[tokio::test]
-async fn an_email_permission_that_a_block_covers_says_so_and_cannot_be_added() {
+async fn an_email_permission_that_a_block_covers_names_the_block() {
     let mut f = Fixture::new(true, "approve");
     f.rig.bind(Some("alfonso-desktop")).await;
-    let allow = email_params("exact", Some("press+news@example.com"), "allow");
-    let (id, check, _) = app_ops::begin_check(&mut f.rig, "rules.add", allow.clone()).await;
-    let added = app_ops::answer_check(&mut f.rig, id, &check, None).await;
-    let allow_id = body(&added)["rules"][0]["id"].clone();
-    let block = email_params("exact", Some("press@example.com"), "block");
-    let blocked = f.rig.call("rules.add", block).await;
-    let block_id = body(&blocked)["rules"][0]["id"].clone();
-
-    let refused = f.rig.call("rules.add", allow).await;
-    assert_eq!(refused.header.ty, FrameType::Error, "{}", body(&refused));
-    let refused = body(&refused);
-    assert_eq!(refused["code"], "stopped_by_deny");
-    assert_eq!(refused["detail"]["rule_id"], block_id);
-    assert_eq!(
-        refused["message"],
-        "A \"Don't allow\" for press@example.com is in force. Remove it first."
-    );
-    let list = body(
-        &f.rig
-            .call("permissions.list", json!({"agent_id":AGENT}))
-            .await,
-    );
-    let row = list["result"]["grants"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["id"] == allow_id)
-        .unwrap();
-    assert_eq!(row["stopped_by"], block_id);
+    let to = |address: &str| Recipients::Exact(address.into());
+    let allow = f.add(&to("press+news@example.com"), RuleEffect::Allow);
+    let block = f.add(&to("press@example.com"), RuleEffect::Deny);
+    let rows = f.listed_rules().await;
+    let row = rows.iter().find(|row| row["id"] == allow.rule_id).unwrap();
+    assert_eq!(row["stopped_by"], block.rule_id);
 }
 
 async fn shared_sign_in_rule_recording() -> Value {
@@ -1479,51 +1443,10 @@ async fn shared_sign_in_rule_recording() -> Value {
         .rebind_credential_reference(OWNER, SECOND_CONNECTION, generation, CREDENTIAL)
         .unwrap());
     f.rig.bind(Some("alfonso-desktop")).await;
-    let mut params = email_params("exact", Some(TO), "allow");
-    params["email"]["accounts"].as_array_mut().unwrap().push(json!({
-        "connection_id":SECOND_CONNECTION,"credential_id":CREDENTIAL,"account_id":ACCOUNT,"address":ADDRESS
-    }));
-    let (id, check, _) = app_ops::begin_check(&mut f.rig, "rules.add", params.clone()).await;
-    let added = app_ops::answer_check(&mut f.rig, id, &check, None).await;
-    assert_eq!(added.header.ty, FrameType::Response);
-    let mut added_body = body(&added);
-    let rows = added_body["rules"].as_array_mut().unwrap();
-    assert_eq!(rows.len(), 2);
-    let mut ids = Vec::new();
-    for row in rows.iter_mut() {
-        let connection = row["email_scope"]["connection_id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        ids.push((connection.clone(), row["id"].as_str().unwrap().to_owned()));
-        normalize_rule(row, &connection);
-    }
-    rows.sort_by(|a, b| {
-        a["email_scope"]["connection_id"]
-            .as_str()
-            .cmp(&b["email_scope"]["connection_id"].as_str())
-    });
-    let mut first = rows[0].clone();
-    let mut second = rows[1].clone();
-    assert_ne!(first["email_scope"], second["email_scope"]);
-    for row in [&mut first, &mut second] {
-        row.as_object_mut().unwrap().remove("id");
-        row["email_scope"]
-            .as_object_mut()
-            .unwrap()
-            .remove("connection_id");
-    }
-    assert_eq!(first, second);
-    let list_params = json!({"agent_id":AGENT});
-    let before = body(&f.rig.call("permissions.list", list_params.clone()).await);
-    let normalize_list = |reply: Value| {
-        let mut rows: Vec<Value> = reply["result"]["grants"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row.get("email_scope").is_some())
-            .cloned()
-            .collect();
+    let to = Recipients::Exact(TO.into());
+    let id = f.add(&to, RuleEffect::Allow).rule_id;
+    f.add_from(SECOND_CONNECTION, &to, RuleEffect::Allow);
+    let in_order = |mut rows: Vec<Value>| {
         for row in &mut rows {
             let connection = row["email_scope"]["connection_id"]
                 .as_str()
@@ -1538,26 +1461,28 @@ async fn shared_sign_in_rule_recording() -> Value {
         });
         rows
     };
-    let before = normalize_list(before);
-    assert_eq!(before, *added_body["rules"].as_array().unwrap());
-    let revoke_id = &ids
-        .iter()
-        .find(|(connection, _)| connection == CONNECTION)
-        .unwrap()
-        .1;
-    let revoke_params = json!({"id":revoke_id});
+    let before = in_order(f.listed_rules().await);
+    assert_eq!(before.len(), 2);
+    let [mut first, mut second] = [before[0].clone(), before[1].clone()];
+    assert_ne!(first["email_scope"], second["email_scope"]);
+    for row in [&mut first, &mut second] {
+        row.as_object_mut().unwrap().remove("id");
+        row["email_scope"]
+            .as_object_mut()
+            .unwrap()
+            .remove("connection_id");
+    }
+    assert_eq!(first, second);
+    let list_params = json!({"agent_id":AGENT});
     let (id, check, _) =
-        app_ops::begin_check(&mut f.rig, "permissions.revoke", revoke_params).await;
+        app_ops::begin_check(&mut f.rig, "permissions.revoke", json!({"id":id})).await;
     let revoked = app_ops::answer_check(&mut f.rig, id, &check, None).await;
     assert_eq!(body(&revoked)["result"]["outcome"], "revoked");
-    let after = normalize_list(body(
-        &f.rig.call("permissions.list", list_params.clone()).await,
-    ));
+    let after = in_order(f.listed_rules().await);
     assert_eq!(after.len(), 1);
     assert_eq!(after[0]["email_scope"]["connection_id"], SECOND_CONNECTION);
     assert_eq!(after[0], before[0]);
     json!({
-        "rules_add":{"request":{"method":"rules.add","params":params},"reply":added_body},
         "permissions_list_before":{"request":{"method":"permissions.list","params":list_params},"reply":{"result":{"grants":before}}},
         "permissions_revoke":{"request":{"method":"permissions.revoke","params":{"id":format!("plxe_fixture_{CONNECTION}")}},"reply":body(&revoked)},
         "permissions_list_after":{"request":{"method":"permissions.list","params":list_params},"reply":{"result":{"grants":after}}}
@@ -1573,12 +1498,7 @@ async fn shared_sign_in_rules_keep_connection_identity_on_revoke() {
 async fn email_send_recordings() {
     let mut f = Fixture::new(true, "approve");
     f.rig.bind(Some("alfonso-desktop")).await;
-    let local = f.rig.call("connections.email_senders", json!({})).await;
-    assert_eq!(local.header.ty, FrameType::Response);
-    let expected = json!({"senders":[{"connection_id":CONNECTION,"service":"Gmail","credential_id":CREDENTIAL,
-        "account_id":ACCOUNT,"address":ADDRESS,"available":true}]});
-    assert_eq!(body(&local), expected);
-    let mut recordings = json!({"discovery": {"request": {"method":"connections.email_senders","params":{}}, "reply": body(&local)}});
+    let mut recordings = json!({});
     recordings["shared_sign_in"] = shared_sign_in_rule_recording().await;
     rusqlite::Connection::open(f.scratch.path())
         .unwrap()
@@ -1630,118 +1550,42 @@ async fn email_send_recordings() {
     );
     recordings["refusals"]["policy_email_rule_required"] =
         json!({"request":{"method":"policies.set","params":allow_params},"reply":body(&allow)});
-    for (name, bind) in [
-        ("paired_desktop", paired_bind("fed-app", "app")),
-        ("paired_phone", phone_bind(None)),
-    ] {
-        assert_eq!(f.rig.bind_wire(bind).await.header.ty, FrameType::Response);
-        let params = json!({"connection_id": CONNECTION});
-        let paired = f
-            .rig
-            .call("connections.email_senders", params.clone())
-            .await;
-        assert_eq!(paired.header.ty, FrameType::Response);
-        assert_eq!(body(&paired), expected);
-        recordings["discovery"][name] = json!({"request":{"method":"connections.email_senders","params":params},"reply":body(&paired)});
-    }
-    f.rig.bind(None).await;
-    refused(
-        &f.rig.call("connections.email_senders", json!({})).await,
-        "caller_not_allowed",
-    );
-    f.rig.bind(Some("alfonso-desktop")).await;
+    let params = json!({"connection_id":CONNECTION,"action":ACTION,"holder":{"kind":"agent","agent_id":AGENT},"effect":"allow"});
+    let reply = f.rig.call("rules.add", params.clone()).await;
+    refused(&reply, "email_rule_required");
+    recordings["refusals"]["email_rule_required"] =
+        json!({"request":{"method":"rules.add","params":params},"reply":body(&reply)});
 
-    let mut ids = Vec::new();
-    for (name, kind, value, effect) in [
-        ("exact", "exact", Some(TO), "allow"),
-        ("domain", "domain", Some("example.com"), "allow"),
-        ("anyone", "anyone", None, "allow"),
-        ("block", "exact", Some("block@example.com"), "block"),
-    ] {
-        let params = email_params(kind, value, effect);
-        let reply = if effect == "allow" {
-            let (id, check, _) =
-                app_ops::begin_check(&mut f.rig, "rules.add", params.clone()).await;
-            app_ops::answer_check(&mut f.rig, id, &check, None).await
-        } else {
-            f.rig.call("rules.add", params.clone()).await
-        };
-        assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
-        let mut reply = body(&reply);
-        let row = &mut reply["rules"][0];
-        assert_eq!(row["email_scope"]["computer"], COMPUTER);
-        assert_eq!(row["email_scope"]["account"]["account_id"], ACCOUNT);
-        assert_eq!(
-            row["email_scope"]["recipients"],
-            params["email"]["recipients"]
-        );
-        let id = row["id"].as_str().unwrap().to_owned();
-        normalize_rule(row, name);
-        ids.push((id, name, row.clone()));
-        recordings["rules_add"][name] =
-            json!({"request":{"method":"rules.add","params":params},"reply":reply});
-    }
-
-    // The operator reviewed the old account. A replacement during the presence
-    // check must fail the write rather than saving a rule for another account.
-    let stale = email_params("exact", Some("later@example.com"), "allow");
-    let (id, check, _) = app_ops::begin_check(&mut f.rig, "rules.add", stale.clone()).await;
-    f.vault.change_account("replacement-sub");
-    let changed = app_ops::answer_check(&mut f.rig, id, &check, None).await;
-    refused(&changed, "email_scope_changed");
-    assert_eq!(
-        body(&changed)["detail"]["entries"],
-        json!([{"connection_id":CONNECTION,"reason":"account_changed"}])
-    );
-    assert_eq!(f.store().list_email_rules(OWNER, None).unwrap().len(), 4);
-    f.vault.change_account(ACCOUNT);
-    recordings["refusals"]["email_scope_changed"] =
-        json!({"request":{"method":"rules.add","params":stale},"reply":body(&changed)});
-    for (code, params) in [
+    let exact = |address: &str| Recipients::Exact(address.into());
+    let saved = [
+        ("exact", exact(TO), RuleEffect::Allow),
         (
-            "email_rule_required",
-            json!({"connection_id":CONNECTION,"action":ACTION,"holder":{"kind":"agent","agent_id":AGENT},"effect":"allow"}),
+            "domain",
+            Recipients::Domain("example.com".into()),
+            RuleEffect::Allow,
         ),
-        (
-            "public_mail_domain",
-            email_params("domain", Some("gmail.com"), "allow"),
-        ),
-        (
-            "invalid_target_value",
-            email_params("exact", Some("not an address"), "allow"),
-        ),
-    ] {
-        let reply = f.rig.call("rules.add", params.clone()).await;
-        refused(&reply, code);
-        recordings["refusals"][code] =
-            json!({"request":{"method":"rules.add","params":params},"reply":body(&reply)});
-    }
-
-    let params = json!({"agent_id":AGENT});
-    let permissions = f.rig.call("permissions.list", params.clone()).await;
-    assert_eq!(
-        permissions.header.ty,
-        FrameType::Response,
-        "{}",
-        body(&permissions)
-    );
-    let listed = body(&permissions);
+        ("anyone", Recipients::Anyone, RuleEffect::Allow),
+        ("block", exact("block@example.com"), RuleEffect::Deny),
+    ]
+    .map(|(name, recipients, effect)| (name, f.add(&recipients, effect)));
+    let listed = f.listed_rules().await;
     let mut rows = Vec::new();
-    for (id, name, added) in ids {
-        let mut row = listed["result"]["grants"]
-            .as_array()
-            .unwrap()
+    for (name, rule) in saved {
+        let mut row = listed
             .iter()
-            .find(|row| row["id"] == id)
+            .find(|row| row["id"] == rule.rule_id)
             .unwrap()
             .clone();
+        assert_eq!(row["email_scope"]["computer"], COMPUTER);
+        assert_eq!(row["email_scope"]["account"]["account_id"], ACCOUNT);
+        assert_eq!(row["email_scope"]["recipients"], json!(rule.recipients));
         normalize_rule(&mut row, name);
-        assert_eq!(row, added);
         if matches!(name, "exact" | "domain") {
             assert_permissions_contract(&row, name);
         }
         rows.push(row);
     }
+    let params = json!({"agent_id":AGENT});
     recordings["permissions_list"] = json!({"request":{"method":"permissions.list","params":params},"reply":{"result":{"grants":rows}}});
 
     for (name, settings, generic_deny, card_expected) in [
@@ -1891,7 +1735,6 @@ async fn email_send_recordings() {
         recordings["consent_request"][name] = json!({"method":"consent.request","params":card});
     }
 
-    // Apps offer a standing rule only from a card like this: one recipient, no copies.
     let single = Fixture::new(true, "pending");
     let args = json!({"to":[TO], "subject":"Status", "body":"First line.\nSecond line."});
     assert!(matches!(

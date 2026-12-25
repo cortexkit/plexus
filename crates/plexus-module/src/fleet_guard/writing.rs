@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use cortexkit_fleet_guard::CarrierBook;
 use cortexkit_store::StoreError;
-use plexus_core::email::SignIn;
 use plexus_core::fleet_guard::PlaceForRecords;
 use plexus_core::storage::fleet_guard::{
     FleetStep, GrantRefused, PageAllow, PageAllowRefused, PlaceForDenies,
@@ -325,24 +324,23 @@ pub(crate) fn take_grant(
     })
 }
 
-/// Take in the "Always allow" that a person signed on a page of an app. It gives the ids of its
-/// rows on the pages, and whether some of it is new.
+/// Take in the "Always allow" that a person signed on a page of an app. It gives the id of its
+/// row on the pages, and whether it is new.
 pub(crate) fn take_page_allow(
     state: &ModuleState,
     container: &[u8],
     allow: &PageAllow,
-    sign_ins: &[SignIn],
     actor: AuditActor<'_>,
-) -> Result<Result<(Vec<String>, bool), PageAllowRefused>, StoreError> {
-    let mut rows = Default::default();
+) -> Result<Result<(String, bool), PageAllowRefused>, StoreError> {
+    let mut row = Default::default();
     let step = run_step(state, Some(tap(state)), |store, moment| {
-        let taken = store.fleet_take_page_allow(container, allow, sign_ins, actor, moment)?;
+        let taken = store.fleet_take_page_allow(container, allow, actor, moment)?;
         Ok(taken.map(|taken| {
-            rows = (taken.row_ids, taken.is_new);
+            row = (taken.row_id, taken.is_new);
             taken.step
         }))
     })?;
-    Ok(step.map(|_| rows))
+    Ok(step.map(|_| row))
 }
 
 /// Take in one permission that a person signed on the card "Keep these permissions?".

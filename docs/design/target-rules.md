@@ -92,6 +92,8 @@ The Service Connections app can add a rule through `rules.add` for a named
 Fonso or any local Fonso. The app supplies the connection, action, holder
 and `allow` or `deny` effect. With a target, it supplies the kind, `exact` or
 `domain` scope, and value; without one, the rule covers the action itself.
+A tool that sends email (`email_send`) gets no rule this way. Its card can offer
+"Always allow emails to" one address.
 `policies.list` and `policies.set` read and change connection policy; `audit.list`
 pages through invoke decisions without returning message text. If one live deny
 covers an allow's entire target, action and holder scope, `policies.list` and

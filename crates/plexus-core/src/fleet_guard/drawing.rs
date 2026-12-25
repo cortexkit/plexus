@@ -364,13 +364,14 @@ pub fn prepare_switch(
 
 /// An "Always allow" from a page that a person can sign, as things are on this computer now.
 pub struct AllowToSign {
-    /// One for each row, and whether the tool only reads.
-    pub(crate) rows: Vec<(Unasked, bool)>,
-    /// The names of the plugins or accounts in it.
+    pub(crate) unasked: Unasked,
+    /// Whether the tool only reads.
+    pub(crate) reads: bool,
+    /// The name of its plugin.
     pub subject_names: BTreeMap<String, String>,
 }
 
-/// Draw it up as one record for all computers of `place`, if it can count now.
+/// Draw it up for all computers of `place`, if it can count now.
 pub fn prepare_always_allow(
     store: &PlexusStore,
     place: &PlaceForRecords,
@@ -379,14 +380,10 @@ pub fn prepare_always_allow(
     now_ms: i64,
     new_id: &mut dyn FnMut() -> String,
 ) -> Result<Preparation, StoreError> {
-    let rows = allow
-        .rows
-        .iter()
-        .map(|(unasked, reads)| unasked.row(*reads));
-    let Some(rows) = rows.collect::<Option<_>>() else {
+    let Some(row) = allow.unasked.row(allow.reads) else {
         return Ok(Preparation::Unavailable);
     };
-    let draft = draft(place, rows);
+    let draft = draft(place, vec![row]);
     if let Some(from_ms) = counts_from(store, &draft, now_ms)? {
         return Ok(Preparation::StaysHere(from_ms));
     }

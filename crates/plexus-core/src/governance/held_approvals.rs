@@ -9,7 +9,6 @@ use crate::consent_card::{
 };
 use crate::email::Account;
 use crate::manifest::TargetKind;
-use crate::storage::email_rules::ReviewedAccount;
 use crate::storage::fleet_guard::{FleetMoment, SignedChoice};
 use crate::storage::target_rules::{LocalRuleHolder, OfferedRule, TargetRuleMatches, ALWAYS_EXACT};
 use crate::targets::Target;
@@ -453,18 +452,16 @@ where
             return None;
         }
         let sign_ins = self.credential_source.email_sign_ins().ok()?;
-        let review = ReviewedAccount::new(&connection.connection_id, sender);
         self.store
-            .check_email_permission(
+            .can_allow_email(
                 &connection.principal,
-                &[review],
+                (&connection.connection_id, sender),
                 &sign_ins,
                 holder.agent_id()?,
                 &crate::email::Recipients::Exact(address.clone()),
             )
             .ok()?
-            .ok()?;
-        Some(address)
+            .then_some(address)
     }
 
     /// Whether the app's tools come from its server's own list. Nobody reviewed

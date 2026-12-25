@@ -6,8 +6,7 @@ Devices. `shared-dont-allow-v1` shows one that was said on another computer.
 | File | What it shows |
 | --- | --- |
 | `rules-add-tool.json` | "No Fonso may use this tool", said in the app: `{request, reply}` |
-| `rules-add-email.json` | "Cedar may not email this address", said in the app: `{request, reply}` |
-| `fleet-deny-sign.json` | `calls`: what Plexus then sends to Connected Devices, one call for each |
+| `fleet-deny-sign.json` | `calls`: what Plexus then sends to Connected Devices, one call for each "Don't allow". The second one was here before: "Cedar may not email this address" |
 | `permissions-list.json` | The Permissions page afterwards: `{request, reply}` |
 
 **`rules.add` for a tool** answers `shared: true` when the "Don't allow" counts on all computers.
@@ -19,9 +18,9 @@ group, and for what a shared record can't say: something on a connection that is
 the catalog, a tool together with a website, or an address that isn't plain, such as one with
 letters outside ASCII before the `@`.
 
-**`rules.add` for email** answers `rules` with the rows in the form of `permissions.list`. A shared
-one has `fleet`, and no `email_scope`: it's about every account of the plugin. Several accounts
-of one plugin give one row.
+**A "Don't allow" for email** can't be added in the app. One that is here already is shared like the
+others. Its row in `permissions.list` has `fleet`, and no `email_scope`: it's about every account
+of the plugin.
 
 **It counts on this computer at once,** before anybody has signed it. `permissions.record`
 answers `not_found` until Connected Devices has delivered the signed record, so nobody can take
@@ -38,9 +37,7 @@ exactly what the vault signs. Connected Devices answers `{"queued": true, "recor
 own samples have that reply and the refusals. Plexus repeats the call until it's taken, except
 after `fed_bad_request` with `deny_not_requested` or `deny_not_addressed` in `detail.reason`.
 
-All names, ids and addresses are invented, and the clock stood at `1800000000000`. In
-`rules-add-email.json` Cedar has no name, because the recording was made without Agents and
-Projects.
+All names, ids and addresses are invented, and the clock stood at `1800000000000`.
 
 A test compares the files byte for byte and checks `SHA256SUMS`. To write them again on purpose:
 

@@ -398,7 +398,6 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation { name: crate::plugin_skills::LIST.into(), kind: ManagementOperationKind::Query, description: Some("List verified skills from installed plugin packages the Fonso can use; reserved:prefrontal only".into()) },
                 ManagementOperation { name: crate::plugin_skills::READ.into(), kind: ManagementOperationKind::Query, description: Some("Read a pinned file from a skill in the current plugin skill inventory; reserved:prefrontal only".into()) },
                 ManagementOperation { name: crate::connections_app::OVERVIEW.into(), kind: ManagementOperationKind::Query, description: Some("Read connection health, bots and search usage for the operator app".into()) },
-                ManagementOperation { name: crate::connections_app::EMAIL_SENDERS.into(), kind: ManagementOperationKind::Query, description: Some("Read verified email sender accounts for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::SIGN_IN_SCOPES.into(), kind: ManagementOperationKind::Query, description: Some("Read the OAuth scopes installed plugins need for a sign-in provider".into()) },
                 ManagementOperation { name: crate::connections_app::WATCH.into(), kind: ManagementOperationKind::Query, description: Some("Watch for connection overview changes for the operator app".into()) },
                 ManagementOperation { name: crate::connections_app::LIMIT.into(), kind: ManagementOperationKind::Mutate, description: Some("Set or clear a search provider's monthly limit for the operator app".into()) },
@@ -676,12 +675,6 @@ fn phone_operations() -> Vec<serde_json::Value> {
             &["phone"],
             "Keep the page of connected services up to date",
             "Says only that something on that page has changed, not what.",
-        ),
-        (
-            connections_app::EMAIL_SENDERS,
-            &["phone"],
-            "See the addresses that mail is sent from",
-            "The email account behind each connected mail service.",
         ),
         (
             connections_app::SIGN_IN_SCOPES,
