@@ -31,8 +31,8 @@
               "0000000000000000000000000000000a",
               "0000000000000000000000000000000b"
             ],
-            "grant_id": "26c45e9b7b5831849238f2f9d70fab00",
-            "record_digest": "ccbebfeabef9aaf8c500071557023e4389bd9b029bfe46a03a1510ba70bce118",
+            "grant_id": "6622027fbd55b5214152511fbf5c3c12",
+            "record_digest": "7d11b92d6e57111d03d07c52560b51e0498d8084f1e30f8dac55e6b2d87f25c1",
             "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
           },
           "granted_at_ms": 1799999997500,
@@ -41,7 +41,7 @@
             "kind": "agent",
             "label": "Cedar"
           },
-          "id": "fleet-allow:26c45e9b7b5831849238f2f9d70fab00:f2da86d789a9ae49",
+          "id": "fleet-allow:6622027fbd55b5214152511fbf5c3c12:f2da86d789a9ae49",
           "module": "plexus",
           "scope": "action_rule",
           "scope_label": "Cedar may use “Mail” for Save note",

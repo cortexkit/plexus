@@ -78,7 +78,7 @@
                 },
                 "row_key": "agent:agent_cedar|connection:@example/plugin-mail:me@example.com|email:domain:example.org",
                 "sends": [
-                  "Send email"
+                  "Always send email"
                 ],
                 "subject": {
                   "id": "@example/plugin-mail:me@example.com",
@@ -100,7 +100,7 @@
                 },
                 "row_key": "agent:agent_cedar|connection:@example/plugin-post:work@example.com|email:domain:example.org",
                 "sends": [
-                  "Send email"
+                  "Always send email"
                 ],
                 "subject": {
                   "id": "@example/plugin-post:work@example.com",
@@ -112,11 +112,11 @@
             "title": "Allow this access?"
           },
           "lines": [
-            "Cedar may send email with Mail (me@example.com) to anyone at example.org.",
-            "Cedar may send email with Post (work@example.com) to anyone at example.org."
+            "Cedar may always send email with Mail (me@example.com) to anyone at example.org.",
+            "Cedar may always send email with Post (work@example.com) to anyone at example.org."
           ],
-          "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6InVzZSIsImV4cGlyZXNfYXRfbXMiOm51bGwsImdyYW50X2lkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMiLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZ3JhbnQtcGF5bG9hZC92MSIsInJlcGxhY2VzIjpbXSwicm93cyI6W3siYWN0aW9ucyI6W3siZGVmaW5pdGlvbl9kaWdlc3QiOiJmYzgwNDUyNTk0OWZkMzA0NGRlNjgwYzg0MzZiNTRlNDg2NjBhN2I1ODljOTk0YWYwM2I3MmEzNjZhYzZmM2ZiIiwiZWZmZWN0Ijoic2VuZCIsImlkIjoiZW1haWwuc2VuZF91bmFza2VkIiwibGFiZWwiOiJTZW5kIGVtYWlsIn1dLCJob2xkZXIiOnsiYWdlbnRfaWQiOiJhZ2VudF9jZWRhciIsImtpbmQiOiJhZ2VudCJ9LCJyZXNvdXJjZSI6eyJrZXkiOiJkb21haW46ZXhhbXBsZS5vcmciLCJraW5kIjoiZW1haWwiLCJsYWJlbCI6ImFueW9uZSBhdCBleGFtcGxlLm9yZyJ9LCJzdWJqZWN0Ijp7ImlkIjoiQGV4YW1wbGUvcGx1Z2luLW1haWw6bWVAZXhhbXBsZS5jb20iLCJraW5kIjoiY29ubmVjdGlvbiJ9fSx7ImFjdGlvbnMiOlt7ImRlZmluaXRpb25fZGlnZXN0IjoiZmM4MDQ1MjU5NDlmZDMwNDRkZTY4MGM4NDM2YjU0ZTQ4NjYwYTdiNTg5Yzk5NGFmMDNiNzJhMzY2YWM2ZjNmYiIsImVmZmVjdCI6InNlbmQiLCJpZCI6ImVtYWlsLnNlbmRfdW5hc2tlZCIsImxhYmVsIjoiU2VuZCBlbWFpbCJ9XSwiaG9sZGVyIjp7ImFnZW50X2lkIjoiYWdlbnRfY2VkYXIiLCJraW5kIjoiYWdlbnQifSwicmVzb3VyY2UiOnsia2V5IjoiZG9tYWluOmV4YW1wbGUub3JnIiwia2luZCI6ImVtYWlsIiwibGFiZWwiOiJhbnlvbmUgYXQgZXhhbXBsZS5vcmcifSwic3ViamVjdCI6eyJpZCI6IkBleGFtcGxlL3BsdWdpbi1wb3N0OndvcmtAZXhhbXBsZS5jb20iLCJraW5kIjoiY29ubmVjdGlvbiJ9fV19",
-          "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODAwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAzIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDAwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6ImVhMWMzMzJmZmI2ZThiNDI1ODQxYzFiNGRjYzM2NmZmNWQyNjVkZTU4M2U3YzNkNmU4NTliMGQxNDgxMDAwZjQifQ",
+          "payload_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWNpc2lvbiI6InVzZSIsImV4cGlyZXNfYXRfbXMiOm51bGwsImdyYW50X2lkIjoiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMiLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZ3JhbnQtcGF5bG9hZC92MSIsInJlcGxhY2VzIjpbXSwicm93cyI6W3siYWN0aW9ucyI6W3siZGVmaW5pdGlvbl9kaWdlc3QiOiJmYzgwNDUyNTk0OWZkMzA0NGRlNjgwYzg0MzZiNTRlNDg2NjBhN2I1ODljOTk0YWYwM2I3MmEzNjZhYzZmM2ZiIiwiZWZmZWN0Ijoic2VuZCIsImlkIjoiZW1haWwuc2VuZF91bmFza2VkIiwibGFiZWwiOiJBbHdheXMgc2VuZCBlbWFpbCJ9XSwiaG9sZGVyIjp7ImFnZW50X2lkIjoiYWdlbnRfY2VkYXIiLCJraW5kIjoiYWdlbnQifSwicmVzb3VyY2UiOnsia2V5IjoiZG9tYWluOmV4YW1wbGUub3JnIiwia2luZCI6ImVtYWlsIiwibGFiZWwiOiJhbnlvbmUgYXQgZXhhbXBsZS5vcmcifSwic3ViamVjdCI6eyJpZCI6IkBleGFtcGxlL3BsdWdpbi1tYWlsOm1lQGV4YW1wbGUuY29tIiwia2luZCI6ImNvbm5lY3Rpb24ifX0seyJhY3Rpb25zIjpbeyJkZWZpbml0aW9uX2RpZ2VzdCI6ImZjODA0NTI1OTQ5ZmQzMDQ0ZGU2ODBjODQzNmI1NGU0ODY2MGE3YjU4OWM5OTRhZjAzYjcyYTM2NmFjNmYzZmIiLCJlZmZlY3QiOiJzZW5kIiwiaWQiOiJlbWFpbC5zZW5kX3VuYXNrZWQiLCJsYWJlbCI6IkFsd2F5cyBzZW5kIGVtYWlsIn1dLCJob2xkZXIiOnsiYWdlbnRfaWQiOiJhZ2VudF9jZWRhciIsImtpbmQiOiJhZ2VudCJ9LCJyZXNvdXJjZSI6eyJrZXkiOiJkb21haW46ZXhhbXBsZS5vcmciLCJraW5kIjoiZW1haWwiLCJsYWJlbCI6ImFueW9uZSBhdCBleGFtcGxlLm9yZyJ9LCJzdWJqZWN0Ijp7ImlkIjoiQGV4YW1wbGUvcGx1Z2luLXBvc3Q6d29ya0BleGFtcGxlLmNvbSIsImtpbmQiOiJjb25uZWN0aW9uIn19XX0",
+          "record_b64url": "eyJjb21wdXRlcnMiOlsiMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMGEiLCIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwYiJdLCJkZWxpdmVyX3VudGlsX21zIjoxODAwNjA0ODAwMDAwLCJmbGVldF9pZCI6ImZsZWV0LWV4YW1wbGUiLCJpZCI6IjAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAzIiwiaXNzdWVkX2F0X21zIjoxODAwMDAwMDAwMDAwLCJpc3N1ZXIiOiJwbGV4dXMiLCJraW5kIjoiZmxlZXQtZ3JhbnQvdjEiLCJwYXlsb2FkX2RpZ2VzdCI6Ijg3YjlkY2YwZDBkY2I1ODAyOTlhNWNiZWQwYzZlNzczZmNiMDk5OGZmYjQzOGU2MzI5NjEwNGVkOWJlNGFiMmUifQ",
           "signing": "check"
         }
       ],

@@ -14,7 +14,6 @@ use cortexkit_fleet_guard::Review;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::tool_words;
 use crate::email::Recipients;
 use crate::manifest::{ActionBaseline, AppManifest, TargetKind, Tools};
 use crate::targets::TargetScope;
@@ -24,7 +23,13 @@ const USE_TOOL: &str = "tool.unasked:";
 const SEND_EMAIL: &str = "email.send_unasked";
 
 /// Every wording this action ever had. Plexus writes the first one; see `READ_WORDS`.
-const SEND_EMAIL_WORDS: &[&str] = &["Send email"];
+const SEND_EMAIL_WORDS: &[&str] = &["Always send email"];
+
+/// What the use of this tool is called. "Always", as on the card's choice: these run without a
+/// question, and access to a plugin has its own words for what asks first.
+fn use_words(tool: &str) -> String {
+    format!("Always use {tool}")
+}
 
 /// Changed only together with the forms below, because then every digest changes and each
 /// permission signed until then stops counting.
@@ -140,7 +145,7 @@ impl Unasked {
             What::Tool(name) => (
                 (SubjectKind::Package, self.package.clone()),
                 None,
-                tool_words(name),
+                use_words(name),
                 if reads { Effect::Read } else { Effect::Change },
             ),
             What::Email { account, to } => {
@@ -217,7 +222,7 @@ impl Unasked {
         // The person has to have read words that Plexus uses, and what it does to things outside.
         let shown_right = match &what {
             What::Tool(name) => {
-                label == tool_words(name) && matches!(action.effect, Effect::Read | Effect::Change)
+                label == use_words(name) && matches!(action.effect, Effect::Read | Effect::Change)
             }
             What::Email { .. } => {
                 SEND_EMAIL_WORDS.contains(&label) && action.effect == Effect::Send

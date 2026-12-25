@@ -350,7 +350,7 @@ async fn a_signed_tool_counts_at_once_and_ends_the_rule_of_this_computer() {
     let record = &result["records"][0];
     assert_eq!(
         record["lines"],
-        json!(["Cedar may use save_note with Mail."])
+        json!(["Cedar may always use save_note with Mail."])
     );
     assert_eq!(record["signing"], "check");
     assert_eq!(result["names"], json!({CEDAR: "Cedar"}));
@@ -430,8 +430,8 @@ async fn several_accounts_are_rows_of_one_record() {
     assert_eq!(
         result["records"][0]["lines"],
         json!([
-            "Cedar may send email with Mail (me@example.com) to anyone at example.org.",
-            "Cedar may send email with Post (work@example.com) to anyone at example.org.",
+            "Cedar may always send email with Mail (me@example.com) to anyone at example.org.",
+            "Cedar may always send email with Post (work@example.com) to anyone at example.org.",
         ])
     );
     assert_eq!(
@@ -470,7 +470,7 @@ async fn several_accounts_are_rows_of_one_record() {
     let prepared = page.prepare(&anyone).await;
     assert_eq!(
         prepared["result"]["records"][0]["lines"],
-        json!(["Cedar may send email with Mail (me@example.com) to anyone."])
+        json!(["Cedar may always send email with Mail (me@example.com) to anyone."])
     );
     let reply = page.add(&anyone, &sign(&prepared, &phone())).await;
     assert_eq!(reply["rules"].as_array().unwrap().len(), 1, "{reply}");

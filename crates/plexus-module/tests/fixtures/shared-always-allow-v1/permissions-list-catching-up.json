@@ -36,7 +36,7 @@
               "0000000000000000000000000000000b"
             ],
             "grant_id": "00000000000000000000000000000001",
-            "record_digest": "084b439d2239def1b041986e08ecc5c8309154d27926bb7f432026015f0ebb29",
+            "record_digest": "f5b67990f5482f21edfb963677cb4c4c74a7481be3228e5855ca3fa8b0d0fbff",
             "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
           },
           "granted_at_ms": 1799999997000,
@@ -63,7 +63,7 @@
               "0000000000000000000000000000000b"
             ],
             "grant_id": "00000000000000000000000000000002",
-            "record_digest": "3624b5d08a4a76abe6e1eff91bc9816796451eb64ef5fbb7d729be32f82ec3c8",
+            "record_digest": "27963aee6eb2b4eea4389c2759dd0f0008a3ff1d322cc23cc02bb8e5f5441a09",
             "row_key": "agent:agent_cedar|connection:@example/plugin-mail:me@example.com|email:exact:anna@example.com"
           },
           "granted_at_ms": 1799999998000,
