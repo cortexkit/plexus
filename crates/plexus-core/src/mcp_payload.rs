@@ -250,7 +250,7 @@ mod tests {
         assert_eq!(walk(vec![last]).0, Ok(vec!["a".into()]));
     }
 
-    /// Catches a button's tool of a server's own page that a Fonso is offered as if it were for it.
+    /// Catches a tool for a button on a server's own page that is offered to the model, too.
     #[test]
     fn tools_only_for_a_servers_own_pages_are_left_out() {
         let with = |name: &str, ui: Value| {

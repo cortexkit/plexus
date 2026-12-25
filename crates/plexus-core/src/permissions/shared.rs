@@ -2,7 +2,8 @@
 //! computers, and the signed record behind each.
 //!
 //! The rows come from the same tables that the check of a call reads. Plexus can show a "Don't
-//! allow" but not remove it: only a lift that one of the person's devices signs ends it.
+//! allow" but not remove it: that takes a lift, which is a record of its own that one of the
+//! person's devices signs.
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -23,7 +23,8 @@ use crate::manifest::AppManifest;
 const MAX_ROWS: usize = 64;
 /// How many records one answer can sign, over all sections of a card. The records themselves allow
 /// 64 (`cortexkit_fleet_records::MAX_DIGESTS`), but an app that can only sign 32 would show such a
-/// card as unreadable. Approvals doesn't hold it back, so this limit rises only with the last app.
+/// card as unreadable, and Approvals wouldn't hold the card back. So this limit may rise only once
+/// the desktop app and both phone apps that people run can sign 64.
 const MAX_CARD_RECORDS: usize = 32;
 /// How long a signed permission may take to reach the computers that it names.
 const DELIVER_WITHIN_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
