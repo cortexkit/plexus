@@ -107,30 +107,6 @@ fn declarations_are_the_shape_routing_reads() {
 }
 
 #[test]
-fn table_routes_follow_the_provider_table() {
-    assert_eq!(
-        table_routes(),
-        [
-            RouteRef::new("exa", "search"),
-            RouteRef::new("tavily", "search"),
-            RouteRef::new("brave", "web-search"),
-            RouteRef::new("deepseek", "search"),
-            RouteRef::new("kimi-for-coding", "search"),
-            RouteRef::new("ollama-cloud", "web-search"),
-            RouteRef::new("kagi", "search"),
-            RouteRef::new("perplexity", "search"),
-            RouteRef::new("parallel", "search"),
-            RouteRef::new("tinyfish", "search"),
-            RouteRef::new("firecrawl", "search"),
-            RouteRef::new("jina", "search"),
-            RouteRef::new("synthetic", "search"),
-            RouteRef::new("zai-coding-plan", "search"),
-            RouteRef::new("searxng", "search"),
-        ]
-    );
-}
-
-#[test]
 fn describe_must_serve_search_selection() {
     let serving = fake::FakeRouter::serving_search_describe();
     assert_eq!(

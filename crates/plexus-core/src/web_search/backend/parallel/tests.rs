@@ -234,17 +234,3 @@ fn capability_skips_outside_the_declared_query_and_domain_envelope() {
         );
     }
 }
-
-#[test]
-fn production_registry_uses_parallel_backend_and_named_vault_credential() {
-    let provider = crate::web_search::providers::provider_named("parallel").unwrap();
-    let backend = crate::web_search::registered_backend(provider).unwrap();
-    assert_eq!(
-        (backend.name(), backend.app_key(), backend.action()),
-        ("parallel", "parallel_rest", "search")
-    );
-    assert_eq!(
-        provider.credential,
-        crate::web_search::providers::VaultCredential::Required("apikey:parallel")
-    );
-}

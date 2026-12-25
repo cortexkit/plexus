@@ -230,6 +230,17 @@ mod tests {
     }
 
     #[test]
+    fn every_provider_in_the_table_is_served_by_its_own_backend() {
+        for provider in PROVIDER_NAMES {
+            let backend = crate::web_search::registered_backend(provider).unwrap();
+            assert_eq!(
+                (backend.name(), backend.app_key(), backend.action()),
+                (provider.name, provider.app_key, provider.action)
+            );
+        }
+    }
+
+    #[test]
     fn provider_table_pins_names_and_bindings() {
         assert_eq!(
             PROVIDER_NAMES

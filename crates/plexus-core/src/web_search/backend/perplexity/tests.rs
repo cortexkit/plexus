@@ -229,17 +229,3 @@ fn capability_skips_direct_preparation_beyond_query_and_domain_envelopes() {
         );
     }
 }
-
-#[test]
-fn production_registry_uses_perplexity_backend_and_named_vault_credential() {
-    let provider = crate::web_search::providers::provider_named("perplexity").unwrap();
-    let backend = crate::web_search::registered_backend(provider).unwrap();
-    assert_eq!(
-        (backend.name(), backend.app_key(), backend.action()),
-        ("perplexity", "perplexity_rest", "search")
-    );
-    assert_eq!(
-        provider.credential,
-        crate::web_search::providers::VaultCredential::Required("apikey:perplexity")
-    );
-}

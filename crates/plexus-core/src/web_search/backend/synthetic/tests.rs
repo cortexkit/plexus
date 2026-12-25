@@ -178,17 +178,3 @@ fn mapping_bounds_count_and_unicode_excerpts_and_drops_unlinked_items() {
         .unwrap()
         .is_empty());
 }
-
-#[test]
-fn production_registry_uses_synthetic_backend_and_named_vault_credential() {
-    let provider = crate::web_search::providers::provider_named("synthetic").unwrap();
-    let backend = crate::web_search::registered_backend(provider).unwrap();
-    assert_eq!(
-        (backend.name(), backend.app_key(), backend.action()),
-        ("synthetic", "synthetic_rest", "search")
-    );
-    assert_eq!(
-        provider.credential,
-        crate::web_search::providers::VaultCredential::Required("apikey:synthetic")
-    );
-}
