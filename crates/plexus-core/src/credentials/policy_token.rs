@@ -9,6 +9,7 @@ use zeroize::Zeroizing;
 pub(super) const OPERATION: &str = "credential.policy_token";
 pub(super) const ACTION_CAPABILITY: &str = "policy-token-action/v1";
 const ACTION_REQUIRED: &str = "action_required";
+const MAX_MISSING_PERMISSIONS: usize = 8;
 
 pub(super) fn params(identity: &str, kind: &str, resource: &str) -> Value {
     json!({"identity":identity, "service":"github", "kind":kind, "resource":resource})
@@ -44,6 +45,9 @@ pub enum PolicyTokenFailure {
     NotGiven,
     ApprovalRequired,
     ScopeUnavailable,
+    /// The App can't use the repository or lacks a GitHub permission, or the
+    /// vault refused a grants-mode scope without a reason Plexus knows.
+    AppScopeUnavailable,
     ActionDigestUnsupported,
     Unavailable,
     AuthRequired,
@@ -80,6 +84,44 @@ impl CredentialFailure<PolicyTokenFailure> {
     }
 }
 
+/// The `reason` of a `policy_token_scope_unavailable` refusal, reduced to what
+/// the sentence may say. `MissingPermissions` holds `(name, access)` pairs such
+/// as `("actions", "write")`, each checked before it is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ScopeReason {
+    RepositoryNotAccessible,
+    MissingPermissions(Vec<(String, String)>),
+}
+
+/// Read only `reason` and `missing` from the vault's error object. An unknown
+/// reason, or a `missing` list that isn't one to eight well-formed entries,
+/// counts as no `reason`: a partial list would name fewer permissions than the
+/// App lacks, and no other member of the reply reaches the sentence.
+fn scope_reason(error: &Value) -> Option<ScopeReason> {
+    match error.get("reason").and_then(Value::as_str) {
+        Some("repository_not_accessible") => Some(ScopeReason::RepositoryNotAccessible),
+        Some("permission_not_granted") => {
+            let items = error.get("missing")?.as_array()?;
+            if items.is_empty() || items.len() > MAX_MISSING_PERMISSIONS {
+                return None;
+            }
+            let mut permissions = Vec::with_capacity(items.len());
+            for item in items {
+                let (name, access) = item.as_str()?.split_once(':')?;
+                if name.is_empty()
+                    || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    || !matches!(access, "read" | "write" | "admin")
+                {
+                    return None;
+                }
+                permissions.push((name.to_owned(), access.to_owned()));
+            }
+            Some(ScopeReason::MissingPermissions(permissions))
+        }
+        _ => None,
+    }
+}
+
 fn unsupported(code: &str) -> bool {
     matches!(code, "unknown_method" | "unsupported_method")
 }
@@ -96,13 +138,19 @@ pub(super) fn decode(
         CredentialFailure::from_vault(InvalidReply, VaultRefusal::from_error(body))
     })?;
     if let Some(error) = result.get("error") {
-        let refusal = VaultRefusal::from_error(error);
+        let mut refusal = VaultRefusal::from_error(error);
         let failure = match Mode::decode(error.get("mode")) {
             Err(failure) => failure,
             Ok(Mode::Policy) => NotInGrantsMode,
             Ok(mode) => match (refusal.code.as_deref(), refusal.class.as_deref()) {
                 (Some("not_found"), Some("permanent")) => NotFound,
                 (Some("approval_required"), Some("permanent")) => ApprovalRequired,
+                (Some("policy_token_scope_unavailable"), Some("permanent"))
+                    if mode == Mode::Grants =>
+                {
+                    refusal.scope_reason = scope_reason(error);
+                    AppScopeUnavailable
+                }
                 (Some("policy_token_scope_unavailable"), Some("permanent")) => ScopeUnavailable,
                 (Some(crate::github::vocabulary::UNSUPPORTED), Some("permanent")) => {
                     ActionDigestUnsupported
@@ -214,6 +262,7 @@ impl SubcCkcredRoutePeer {
                                 VaultRefusal {
                                     code: Some(error.code),
                                     class: None,
+                                    scope_reason: None,
                                 },
                             ))
                         }
@@ -405,7 +454,8 @@ mod tests {
                 "policy_without_version" | "policy_needs_reauth" => NotInGrantsMode,
                 "grants_not_in_effect" => NotGiven,
                 "grants_paused" => Unavailable,
-                "grants_action_required" | "grants_scope_unavailable" => ScopeUnavailable,
+                "grants_action_required" => ScopeUnavailable,
+                "grants_scope_unavailable" => AppScopeUnavailable,
                 "grants_once_approval_unavailable" => ApprovalRequired,
                 _ => panic!("unrecognized vector {name}"),
             };
@@ -420,6 +470,99 @@ mod tests {
             let error = &case["body"]["result"]["error"];
             assert_eq!(refusal.code.as_deref(), error["code"].as_str(), "{name}");
             assert_eq!(refusal.class.as_deref(), error["class"].as_str(), "{name}");
+        }
+    }
+
+    #[test]
+    fn scope_unavailable_reads_only_checked_reason_and_missing() {
+        let decode_scope = |error: Value| {
+            let failure = decode(WipingValue(json!({"result": {"error": {
+                "code": "policy_token_scope_unavailable",
+                "class": "permanent",
+                "mode": "grants",
+                "reason": error["reason"],
+                "missing": error["missing"],
+            }}})))
+            .unwrap_err();
+            assert_eq!(failure.error, PolicyTokenFailure::AppScopeUnavailable);
+            assert!(!failure.is_action_required());
+            failure
+                .vault_refusal
+                .expect("vault refusal fields")
+                .scope_reason
+        };
+
+        assert_eq!(
+            decode_scope(json!({"reason":"repository_not_accessible"})),
+            Some(ScopeReason::RepositoryNotAccessible)
+        );
+        assert_eq!(
+            decode_scope(json!({
+                "reason":"permission_not_granted",
+                "missing":["actions:write","issues:read"]
+            })),
+            Some(ScopeReason::MissingPermissions(vec![
+                ("actions".into(), "write".into()),
+                ("issues".into(), "read".into()),
+            ]))
+        );
+
+        let fallback = [
+            json!({}),
+            json!({"reason": null}),
+            json!({"reason": "future_reason"}),
+            json!({"reason": "future_reason", "missing": ["actions:write"]}),
+            json!({"reason": "permission_not_granted"}),
+            json!({"reason": "permission_not_granted", "missing": []}),
+            json!({"reason": "permission_not_granted", "missing": "actions:write"}),
+            json!({"reason": "permission_not_granted", "missing": [
+                "a:read", "b:read", "c:read", "d:read",
+                "e:read", "f:read", "g:read", "h:read", "i:read"
+            ]}),
+            json!({"reason": "permission_not_granted", "missing": ["Actions:write"]}),
+            json!({"reason": "permission_not_granted", "missing": ["act1ons:write"]}),
+            json!({"reason": "permission_not_granted", "missing": [":write"]}),
+            json!({"reason": "permission_not_granted", "missing": ["actions:WRITE"]}),
+            json!({"reason": "permission_not_granted", "missing": ["actions:write:extra"]}),
+            json!({"reason": "permission_not_granted", "missing": ["actions-write"]}),
+            json!({"reason": "permission_not_granted", "missing": ["actions:write", 42]}),
+        ];
+        for error in fallback {
+            assert_eq!(decode_scope(error.clone()), None, "{error}");
+        }
+
+        // Eight well-formed entries still fit, and an action name may use
+        // underscores. `missing` is not read when `reason` names the repository.
+        assert_eq!(
+            decode_scope(json!({"reason": "permission_not_granted", "missing": [
+                "a:read", "b:write", "c:admin", "pull_requests:read",
+                "e:read", "f:read", "g:read", "h:read"
+            ]})),
+            Some(ScopeReason::MissingPermissions(vec![
+                ("a".into(), "read".into()),
+                ("b".into(), "write".into()),
+                ("c".into(), "admin".into()),
+                ("pull_requests".into(), "read".into()),
+                ("e".into(), "read".into()),
+                ("f".into(), "read".into()),
+                ("g".into(), "read".into()),
+                ("h".into(), "read".into()),
+            ]))
+        );
+
+        // Only a grants-mode reply carries the App-scope refusal to the bot.
+        for mode in [None, Some(json!("policy"))] {
+            let mut body = json!({"code":"policy_token_scope_unavailable","class":"permanent"});
+            if let Some(mode) = mode.clone() {
+                body["mode"] = mode;
+            }
+            let failure = decode(WipingValue(json!({"result":{"error":body}}))).unwrap_err();
+            let expected = if mode.is_some() {
+                PolicyTokenFailure::NotInGrantsMode
+            } else {
+                PolicyTokenFailure::ScopeUnavailable
+            };
+            assert_eq!(failure.error, expected, "{body}");
         }
     }
 

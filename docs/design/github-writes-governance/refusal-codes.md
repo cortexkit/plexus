@@ -102,6 +102,35 @@ cannot be checked by the target GET, such as comment creation. A close or
 reopen with a comment still posts the comment first; only the state change
 can be checked by reading back the target.
 
+## `bot_permission_not_given`
+
+Two vault answers share this code, with the same `retryable`, `retry_same_nonce`,
+`transmission` and `legs_sent` behaviour. `grant_not_in_effect` means the person
+hasn't given the bot the permission, or took it back; its sentence points to an
+approval card. `policy_token_scope_unavailable` (`class: permanent`,
+`mode: grants`) means the bot's GitHub App is not set up for this at GitHub; its
+sentence points to GitHub, never to an approval card or an operator on this
+computer.
+
+For `policy_token_scope_unavailable` the sentence has three forms:
+
+- `reason: "repository_not_accessible"`: the App can't use the repository yet.
+  The person adds it at `https://github.com/apps/<slug>/installations/new`
+  under "Repository access".
+- `reason: "permission_not_granted"` with `missing` naming 1 to 8 permissions:
+  lists them (for example `actions (write) and issues (read)`). Each entry must
+  have the form `<lowercase letters and underscores>:(read|write|admin)`. The
+  person adds them in the App's settings on GitHub and accepts them at
+  `https://github.com/apps/<slug>/installations/new` if the App asks for them.
+- No `reason`, a `reason` this version doesn't know, or a `missing` list outside
+  that shape: says the App can't do this at GitHub yet, names the install link
+  under "Repository access" as the likely fix, and says it may otherwise lack a
+  permission or have a new one waiting to be accepted.
+
+`<slug>` comes from Plexus's own `github_app:<slug>` reference, never from the
+vault reply. From the reply only `reason` and a checked `missing` list are used.
+`action_required` and every other vault refusal keep their codes.
+
 ## Refusal table
 
 | Exact code string | Produced at | GitHub transmission | Same-nonce retry | Who must act |
@@ -109,7 +138,7 @@ can be checked by reading back the target.
 | `action_digest_unsupported` | The relay's action or digest is unknown, or the definition omits a kind the request needs. The vault can also refuse the pair and kind at a mint. | The refusal reports `transmission: not_sent`; any earlier completed write steps are listed separately in `legs_sent`. | `retryable: false`. A local vocabulary refusal takes no claim; a vault refusal finishes the receipt. | Update the caller or the reader that does not carry the action definition. |
 | `pull_request_head_moved` | G8 merge-queue pre-read in `vendor_band.rs`; typed detail names `expected_head_sha` and `actual_head_sha`. | **Read only**, never a mutation. | Terminal refusal; same nonce replays it. | Caller reviews the new head and submits its SHA with a new nonce. |
 | `run_from_a_fork` | G8, before `run rerun` in every form (`vendor_band.rs`): GitHub's answer doesn't name the asked run and the bound repository as both the run's repository and its `head_repository`. A deleted fork, `head_repository: null`, counts as a fork. `detail.message` is the sentence for the Fonso. A read that fails isn't this code; see "Pre-read failures and write transmission". | **Read only**, never a mutation; `transmission: not_sent`. | Terminal refusal, `retryable: false`; same nonce replays it. | A person repeats the run on GitHub. |
-| `bot_permission_not_given` | G8 pre-read or G10 write, when the vault refuses the key with `grant_not_in_effect`: the person hasn't given the bot this permission, or took it back. `detail.message` is the sentence for the Fonso, with the action that was asked for and the repository. Bot reads carry the code and the sentence in `error.outcome`. Every other refusal of the vault keeps its code. | The current leg is not sent. `transmission: not_sent` unless an earlier write of the request went out; then `legs_sent` names it. | `retryable: false`, because a retry alone doesn't help. The claim is released and the refusal isn't kept, so the same nonce does the work once the permission is given. | The person gives the permission on an approval card. |
+| `bot_permission_not_given` | G8 pre-read or G10 write, when the vault refuses the key with `grant_not_in_effect` (the person hasn't given the bot this permission, or took it back) or with `policy_token_scope_unavailable` (`class: permanent`, `mode: grants`: the App can't use the repository or lacks a GitHub permission at GitHub). `detail.message` is the sentence for the Fonso, with the action that was asked for and the repository (see [`bot_permission_not_given`](#bot_permission_not_given)). Bot reads carry the code and the sentence in `error.outcome`. `action_required` and every other refusal of the vault keep their codes. | The current leg is not sent. `transmission: not_sent` unless an earlier write of the request went out; then `legs_sent` names it. | `retryable: false`, because a retry alone doesn't help. The claim is released and the refusal isn't kept, so the same nonce does the work once the permission is given or the App is fixed at GitHub. | The person gives the permission on an approval card (`grant_not_in_effect`), or adds the repository to the App or adds/accepts its permission on GitHub (`policy_token_scope_unavailable`). |
 | `pull_request_not_open` | G8 merge-queue pre-read in `vendor_band.rs`; closed and merged PRs are ineligible, including no-ops. | **Read only**, never a mutation. | Terminal refusal; same nonce replays it. | Caller targets an open bot-owned PR with a new nonce. |
 | `agent_grant_absent` | G6, also governance authorization on G8/G10. [gates.rs:550-564](../../../crates/plexus-core/src/github/facade/gates.rs) [taxonomy.rs:59-64](../../../crates/plexus-core/src/github/facade/taxonomy.rs) | G6: **never**. G8/G10: **maybe**; earlier reads or write steps may have been sent. | G6: no claim; retry after repair. G8/G10: terminal refusal; use a new nonce after repair. | Grant owner/operator must grant the Fonso capability. |
 | `agent_grant_excludes_request{request_kind: K, repository: R}` | G6. [gates.rs:620-645](../../../crates/plexus-core/src/github/facade/gates.rs) | **Never** on the fresh attempt. | No claim; retry after the grant or request is corrected. | Grant owner/operator adjusts the grant, or caller changes the request. |

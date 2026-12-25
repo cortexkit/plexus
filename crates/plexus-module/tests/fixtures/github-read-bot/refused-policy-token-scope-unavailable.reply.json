@@ -2,8 +2,8 @@
   "error": {
     "code": "read_dispatch_failed",
     "outcome": {
-      "code": "handle_credential_unresolvable{class: permanent}",
-      "message": "GitHub read dispatch did not complete",
+      "code": "bot_permission_not_given",
+      "message": "Your GitHub bot's app can't do this at GitHub yet (github.issue.get on org/repo). Mostly the app can't use the repository: the person adds it at https://github.com/apps/app-fixture/installations/new, under \"Repository access\". If it's there already, the app lacks a permission, or a new one waits there to be accepted.",
       "retryable": false,
       "transmission": "not_sent"
     },

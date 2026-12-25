@@ -160,6 +160,7 @@ impl Tokens {
                     Unavailable => BotCredentialDenial::Transient,
                     AuthRequired => BotCredentialDenial::AuthRequired,
                     NotGiven => BotCredentialDenial::NotGiven,
+                    AppScopeUnavailable => BotCredentialDenial::AppScopeUnavailable,
                     ActionDigestUnsupported if binding.is_some() => {
                         BotCredentialDenial::ActionDigestUnsupported
                     }

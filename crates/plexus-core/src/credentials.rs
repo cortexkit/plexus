@@ -20,6 +20,7 @@ pub use installation_repositories::{
     InstallationRepositories, InstallationRepositoriesFailure, InstallationRepository,
 };
 pub use policy_token::PolicyTokenFailure;
+pub(crate) use policy_token::ScopeReason;
 
 use crate::fingerprint;
 
@@ -570,7 +571,8 @@ pub enum CkcredRouteError {
 }
 
 /// A classified failure plus the vault's diagnostic fields, if a vault read
-/// produced the failure. These fields must not affect the caller's refusal.
+/// produced the failure. The refusal's code and retryability come from `error`;
+/// only a `VaultRefusal` field that was checked for a sentence may word it.
 pub struct CredentialFailure<E> {
     pub error: E,
     pub(crate) vault_refusal: Option<VaultRefusal>,
@@ -618,6 +620,9 @@ impl<E> From<E> for CredentialFailure<E> {
 pub(crate) struct VaultRefusal {
     pub(crate) code: Option<String>,
     pub(crate) class: Option<String>,
+    /// The checked `reason` and `missing` of a `policy_token_scope_unavailable`
+    /// refusal. Never holds raw text from the reply.
+    pub(crate) scope_reason: Option<ScopeReason>,
 }
 
 impl VaultRefusal {
@@ -625,6 +630,7 @@ impl VaultRefusal {
         Self {
             code: error["code"].as_str().map(str::to_owned),
             class: error["class"].as_str().map(str::to_owned),
+            scope_reason: None,
         }
     }
 }
@@ -1384,6 +1390,7 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
                         VaultRefusal {
                             code: Some(body.code),
                             class: None,
+                            scope_reason: None,
                         },
                     ),
                     subc_client_rs::CallError::NotSent(_) => CkcredRouteError::NotSent.into(),

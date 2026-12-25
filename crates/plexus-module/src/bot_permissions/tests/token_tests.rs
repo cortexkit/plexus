@@ -1515,7 +1515,7 @@ async fn repo_get_root_uses_its_kind_and_a_v1_suffix_uses_its_matching_kind() {
 async fn policy_token_scope_unavailable_is_a_non_retryable_bot_read() {
     let f = Fixture::new();
     f.vault.set_token_reply(json!({"result":{"error":{
-        "code":"policy_token_scope_unavailable", "class":"permanent"
+        "code":"policy_token_scope_unavailable", "class":"permanent", "mode":"grants"
     }}}));
     let body = send(
         &f.state,
@@ -1532,7 +1532,14 @@ async fn policy_token_scope_unavailable_is_a_non_retryable_bot_read() {
     assert_eq!(reply["error"]["transmission"], "not_sent");
     assert_eq!(
         reply["error"]["outcome"]["code"],
-        "handle_credential_unresolvable{class: permanent}"
+        "bot_permission_not_given"
+    );
+    assert_eq!(
+        reply["error"]["outcome"]["message"],
+        "Your GitHub bot's app can't do this at GitHub yet (github.issue.get on org/repo). \
+         Mostly the app can't use the repository: the person adds it at \
+         https://github.com/apps/app-fixture/installations/new, under \"Repository access\". \
+         If it's there already, the app lacks a permission, or a new one waits there to be accepted."
     );
     assert_eq!(reply["error"]["retryable"], false, "{reply}");
     assert_eq!(reply["error"]["outcome"]["retryable"], false, "{reply}");
