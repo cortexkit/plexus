@@ -139,7 +139,8 @@ fn only_search_tools_declare_a_version_wherever_the_catalog_serves_them() {
         (json!({}), CatalogReader::Display, &search[..]),
         (json!({}), CatalogReader::CodeProgram(&granted), &search[..]),
     ] {
-        let wire = catalog_reply(arguments.as_object().unwrap(), &plugins, reader, None).unwrap();
+        let wire =
+            catalog_reply(arguments.as_object().unwrap(), &plugins, reader, None, None).unwrap();
         let versioned: Vec<_> = wire["tools"]
             .as_array()
             .unwrap()
@@ -828,6 +829,7 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
         &snapshot,
         CatalogReader::Default,
         None,
+        None,
     )
     .unwrap();
     let answer: CatalogAnswer = serde_json::from_value(wire).unwrap();
@@ -845,6 +847,76 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
     for (i, tag) in tags.iter().enumerate() {
         assert_eq!(answer.capability_guides.contains_key(tag), i < 30, "{tag}");
     }
+}
+
+/// The space that a reply keeps for our own tools has to grow with them.
+#[test]
+fn catalog_facade_tools_fit_the_space_kept_for_them() {
+    let bytes: usize = facade_catalog().0.iter().map(row_bytes).sum();
+    println!("our own tools take {bytes} bytes");
+    assert!(bytes <= FACADE_TOOLS_BYTES, "{bytes}");
+}
+
+/// The longest guides, whose every character JSON doubles, together with more
+/// tools than a reply can carry.
+#[test]
+fn catalog_with_the_most_guides_and_tools_can_be_delivered() {
+    use cortexkit_role_tool_provider::catalog::check_capability_guides;
+
+    let mut snapshot = PluginSnapshot::default();
+    let mut selectors = vec![WEB_SEARCH_TOOL.to_owned(), CODE_SEARCH_TOOL.to_owned()];
+    for i in 0..40 {
+        let tag = format!("plugin:workspace{i:02}/v1");
+        // The higher the number, the bigger the plugin.
+        let filler = "x".repeat(50_000 + 100 * i);
+        let schema = json!({"type":"object", "description":filler});
+        for action in ["read", "write"] {
+            let name = format!("workspace{i:02}_{action}");
+            let definition =
+                CatalogTool::new(&name, schema_digest(&schema).unwrap(), 1, schema.clone())
+                    .with_capabilities(vec![tag.clone()])
+                    .with_modes(vec![CallMode::Codemode]);
+            snapshot.tools.insert(
+                name,
+                PluginTool {
+                    definition,
+                    flow: None,
+                    connection: format!("workspace{i:02}"),
+                    action: action.into(),
+                    advertised: true,
+                    learning: AnswerLearning::Off,
+                    hidden: None,
+                },
+            );
+        }
+        let mut guide = CapabilityGuide::titled("Workspace", "Finds documents.");
+        guide.guide = "\"".repeat(MAX_GUIDE_BYTES);
+        snapshot.guides.insert(tag.clone(), guide);
+        selectors.push(tag);
+    }
+    let arguments = json!({"preset":"head","params":{"tools":selectors}});
+    let wire = catalog_reply(
+        arguments.as_object().unwrap(),
+        &snapshot,
+        CatalogReader::Default,
+        None,
+        None,
+    )
+    .unwrap();
+    let bytes = serde_json::to_vec(&wire).unwrap().len();
+    assert!(HEADER_LEN + bytes <= MAX_DELIVERED_FRAME_LEN, "{bytes}");
+
+    let answer: CatalogAnswer = serde_json::from_value(wire).unwrap();
+    check_capability_guides(&answer).unwrap();
+    assert!(answer.capability_guides.len() > 10);
+    let listed: Vec<_> = names(&answer)
+        .into_iter()
+        .filter(|name| name.starts_with("workspace"))
+        .collect();
+    let expected: Vec<_> = snapshot.tools.keys().take(listed.len()).collect();
+    assert_eq!(listed, expected, "the biggest plugins go first");
+    assert_eq!(listed.len() % 2, 0, "no plugin is listed in part");
+    assert!((50..80).contains(&listed.len()), "{}", listed.len());
 }
 
 fn assert_catalog_guide_section(tool: &str, tag: &str, requires: &str, sentence: &str) {
@@ -1299,7 +1371,7 @@ fn catalog_omit_preserves_plugin_selectors_on_head_and_flow() {
             } else {
                 CatalogReader::FonsoFlow(&granted)
             };
-            catalog_reply(args, &plugins, reader, None)
+            catalog_reply(args, &plugins, reader, None, None)
         };
         let legacy = fetch(json!({"tools":[name]})).unwrap_err();
         assert_eq!(legacy.detail.unwrap()["field"], "params.tools[0]");

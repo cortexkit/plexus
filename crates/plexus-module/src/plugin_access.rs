@@ -2322,6 +2322,7 @@ pub(crate) mod tests {
                 TOOL_CATALOG,
                 arguments.as_object().unwrap(),
                 &snapshot,
+                None,
             )
             .unwrap();
             let tools = reply["tools"].as_array().unwrap();

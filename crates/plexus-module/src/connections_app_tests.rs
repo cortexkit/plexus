@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 mod added_mcp;
 mod app_ops;
+mod catalog_size;
 mod connection_problem;
 mod email_send;
 mod github_bot;

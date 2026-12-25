@@ -118,9 +118,8 @@ recorded frames, not additional fields on the wire.
   goes by the same name; when both come from servers, neither is offered),
   `invalid_name` (the name is too long or has characters a Fonso can't call),
   `invalid_schema` (Fonsos can't use the form in which it describes its
-  arguments) or `too_large` (all plugins' tools together don't fit one reply
-  to a Fonso, and this server's are the biggest, so all of them are left out;
-  no sample shows it). Every other row lacks the member. It says nothing about approval: `status` and
+  arguments) or `too_large` (this server's tools alone don't fit one reply
+  to a Fonso, so all of them are left out; no sample shows it). Every other row lacks the member. It says nothing about approval: `status` and
   `held_reason` are as they would be without it, so a row can be `active` and
   still not offered. Show a reason you don't know as "not offered".
   `overview_row` is the same connection's row in `connections.overview`: its
