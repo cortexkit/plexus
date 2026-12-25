@@ -101,7 +101,10 @@ pub(super) fn facade_events_register_probe(
                 cursor_state: &cursor_state,
             },
         ) {
-            Ok(Ok(subscription)) => json!({"result": {"subscription": subscription}}),
+            Ok(Ok(subscription)) => {
+                state.runtime.probe_activated.notify_one();
+                json!({"result": {"subscription": subscription}})
+            }
             Ok(Err(refusal)) => json!({
                 "error": {
                     "code": refusal.code(),
@@ -203,7 +206,12 @@ pub(super) fn facade_events_resume(call: &FacadeArguments<'_>) -> Result<Value, 
             );
         };
         match state.store().resume(principal_key, subscription_id) {
-            Ok(Ok(subscription)) => json!({"result": {"subscription": subscription}}),
+            Ok(Ok(subscription)) => {
+                if subscription.cursor_kind == "probe" {
+                    state.runtime.probe_activated.notify_one();
+                }
+                json!({"result": {"subscription": subscription}})
+            }
             Ok(Err(refusal)) => json!({
                 "error": {
                     "code": refusal.code(),

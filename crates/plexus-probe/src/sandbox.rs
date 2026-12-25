@@ -459,6 +459,12 @@ fn runtime_artifacts() -> Result<&'static RuntimeArtifacts, ProbeError> {
     let build = || -> Result<RuntimeArtifacts, String> {
         let mut config = Config::new();
         config.epoch_interruption(true);
+        // The engine keeps each compile thread's working memory for as long as
+        // the process runs, so a release build compiles on one thread (measured
+        // figures beside the dependency in Cargo.toml). An unoptimized compiler
+        // needs about 20 s for that, too long for tests, so debug builds use
+        // every core.
+        config.parallel_compilation(cfg!(debug_assertions));
         config
             .target(PULLEY_TARGET)
             .map_err(|error| error.to_string())?;

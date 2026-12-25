@@ -47,6 +47,7 @@ mod plugin_access;
 mod plugin_reply;
 mod plugin_skills;
 mod plugin_unlisted_tools;
+mod probe_warm_up;
 mod replies;
 mod routes;
 mod runtime_loop;

@@ -127,21 +127,8 @@ pub(super) fn spawn_background_tasks(
             }
         }
     });
-    // Compile the probe sandbox in the background so the first probe poll does
-    // not pay for it inside a scheduler pass. It must not delay the dispatch
-    // loop below: compiling can take seconds on a slow machine, and the
-    // supervisor's first health check gives the module only five seconds to
-    // answer. A probe that runs before warm-up finishes waits on the same
-    // one-time initialization.
-    tokio::task::spawn_blocking(|| {
-        if let Err(error) = plexus_probe::ProbeSandbox::warm_up() {
-            tracing::warn!(
-                target: "scheduler",
-                %error,
-                "probe sandbox warm-up failed; initialization will retry on use"
-            );
-        }
-    });
+    let (warm_up_shutdown, warm_up_stop) = mpsc::channel::<()>(1);
+    let warm_up_task = probe_warm_up::spawn(Arc::clone(&state), warm_up_stop);
     let (scheduler_shutdown, scheduler_stop) = mpsc::channel::<()>(1);
     let (scheduler_task, scheduler_legs) = spawn_watched_trigger_scheduler(
         SCHEDULER_TICK,
@@ -209,6 +196,7 @@ pub(super) fn spawn_background_tasks(
         shutdown: vec![
             watch_lease_shutdown,
             claim_shutdown,
+            warm_up_shutdown,
             scheduler_shutdown,
             probe_shutdown,
             outbox_shutdown,
@@ -229,6 +217,7 @@ pub(super) fn spawn_background_tasks(
         tasks: vec![
             ("watch.github lease", watch_lease_task, TASK_SHUTDOWN_GRACE),
             ("role refresh", claim_task, TASK_SHUTDOWN_GRACE),
+            ("probe warm-up", warm_up_task, TASK_SHUTDOWN_GRACE),
             (SCHEDULER_TASK, scheduler_task, TASK_SHUTDOWN_GRACE),
             (PROBE_TASK, probe_task, PROBE_SHUTDOWN_GRACE),
             ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
