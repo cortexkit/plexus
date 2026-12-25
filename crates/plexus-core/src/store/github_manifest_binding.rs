@@ -1,8 +1,10 @@
-//! Durable proposal progress and installation-presence observations. A declined
-//! repository is eligible again only after a complete listing omits it and a
-//! later complete listing contains it. Failed or partial lists change nothing.
-//! Once permission cards decide what bots may do, the vault remembers a "no",
-//! and its answer to each look replaces the record.
+//! What the vault last answered about each repository that a bot's App can see.
+//! The vault files the cards and remembers a "no", so its answer to each look
+//! replaces the record. Failed or partial lists change nothing.
+//!
+//! The columns `manifest_version`, `manifest_sha256`, `statement_b64url`,
+//! `expires_at_ms` and `card_approved` have no use here. Every write clears
+//! them, because an older version takes a row without them for the vault's own.
 
 use super::{append_audit_on_conn, AuditRecord, PlexusStore, StoreError};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -13,17 +15,12 @@ pub struct BindingRecord {
     pub repository: String,
     pub agent_id: String,
     pub proposal_id: Option<String>,
-    pub manifest_version: Option<i64>,
-    pub manifest_sha256: Option<String>,
-    pub statement_b64url: Option<String>,
-    pub expires_at_ms: Option<i64>,
     pub state: String,
     pub card_id: Option<String>,
-    pub card_approved: bool,
     pub present: bool,
     pub revision: i64,
     /// Why the vault refused to ask the person for this repository. Set only
-    /// while permission cards decide what bots may do, with state `observed`.
+    /// with state `observed`.
     pub refusal_code: Option<String>,
 }
 
@@ -34,13 +31,8 @@ impl BindingRecord {
             repository: repository.into(),
             agent_id: handle.agent_id.clone(),
             proposal_id: None,
-            manifest_version: None,
-            manifest_sha256: None,
-            statement_b64url: None,
-            expires_at_ms: None,
             state: "observed".into(),
             card_id: None,
-            card_approved: false,
             present: true,
             revision: -1,
             refusal_code: None,
@@ -48,22 +40,20 @@ impl BindingRecord {
     }
 }
 
+const COLUMNS: &str = "m.app_handle_id,m.repository,m.agent_id,m.proposal_id,m.state,
+    m.card_id,m.present,m.revision,m.refusal_code";
+
 fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<BindingRecord> {
     Ok(BindingRecord {
         app_handle_id: row.get(0)?,
         repository: row.get(1)?,
         agent_id: row.get(2)?,
         proposal_id: row.get(3)?,
-        manifest_version: row.get(4)?,
-        manifest_sha256: row.get(5)?,
-        statement_b64url: row.get(6)?,
-        expires_at_ms: row.get(7)?,
-        state: row.get(8)?,
-        card_id: row.get(9)?,
-        present: row.get(10)?,
-        revision: row.get(11)?,
-        card_approved: row.get(12)?,
-        refusal_code: row.get(13)?,
+        state: row.get(4)?,
+        card_id: row.get(5)?,
+        present: row.get(6)?,
+        revision: row.get(7)?,
+        refusal_code: row.get(8)?,
     })
 }
 
@@ -120,8 +110,11 @@ impl PlexusStore {
 
     pub fn github_manifest_bindings(&self) -> Result<Vec<BindingRecord>, StoreError> {
         self.inner.with_read(|conn| {
-            conn.prepare("SELECT app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved,refusal_code FROM github_manifest_binding ORDER BY app_handle_id,repository")?
-                .query_map([], row)?.collect()
+            conn.prepare(&format!(
+                "SELECT {COLUMNS} FROM github_manifest_binding m ORDER BY app_handle_id,repository"
+            ))?
+            .query_map([], row)?
+            .collect()
         })
     }
 
@@ -168,112 +161,69 @@ impl PlexusStore {
             return Ok(());
         }
         self.inner.with_conn_fenced(|conn| {
-            if super::github_bot_grants::last_seen_grants(conn)? {
-                conn.execute(
-                    "INSERT INTO github_installation_look(app_handle_id,nothing_to_ask)
-                     SELECT app_handle_id,?2 FROM github_app_handle
-                      WHERE app_handle_id=?1 AND status='enabled'
-                     ON CONFLICT(app_handle_id) DO UPDATE SET nothing_to_ask=excluded.nothing_to_ask",
-                    row,
-                )?;
-            }
+            conn.execute(
+                "INSERT INTO github_installation_look(app_handle_id,nothing_to_ask)
+                 SELECT app_handle_id,?2 FROM github_app_handle
+                  WHERE app_handle_id=?1 AND status='enabled'
+                 ON CONFLICT(app_handle_id) DO UPDATE SET nothing_to_ask=excluded.nothing_to_ask",
+                row,
+            )?;
             Ok(())
         })
     }
 
-    /// Compare-and-set progress and its audit event in one transaction. The
-    /// revision also fences answers or readiness read before a remove/re-add.
+    /// Compare-and-set a record and its audit event in one transaction. The
+    /// revision also fences an answer that was read before the repository was
+    /// removed from the App and added again.
     pub fn save_github_manifest_binding(
         &self,
         record: &BindingRecord,
         event: Option<&str>,
     ) -> Result<bool, StoreError> {
-        self.save_github_binding_proposal(record, event, false)
-    }
-
-    pub(crate) fn save_github_grants_proposal(
-        &self,
-        record: &BindingRecord,
-        event: Option<&str>,
-    ) -> Result<bool, StoreError> {
-        self.save_github_binding_proposal(record, event, true)
-    }
-
-    fn save_github_binding_proposal(
-        &self,
-        record: &BindingRecord,
-        event: Option<&str>,
-        grants: bool,
-    ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            if super::github_bot_grants::last_seen_grants(conn)? != grants {
-                return Ok(false);
-            }
             let changed = if record.revision == -1 {
-                conn.execute("INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved,refusal_code)
-                    SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,1,0,?11,?12
-                    WHERE EXISTS(SELECT 1 FROM github_app_handle WHERE app_handle_id=?1 AND agent_id=?3 AND status='enabled')
-                    ON CONFLICT(app_handle_id,repository) DO NOTHING",
-                    params![record.app_handle_id,record.repository,record.agent_id,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.card_approved,record.refusal_code])? == 1
-            } else { conn.execute("UPDATE github_manifest_binding SET proposal_id=?4,manifest_version=?5,manifest_sha256=?6,statement_b64url=?7,expires_at_ms=?8,state=?9,card_id=?10,revision=revision+1,card_approved=?12,refusal_code=?13
-                WHERE app_handle_id=?1 AND repository=?2 AND revision=?3 AND present=1 AND agent_id=?11",
-                params![record.app_handle_id,record.repository,record.revision,record.proposal_id,record.manifest_version,record.manifest_sha256,record.statement_b64url,record.expires_at_ms,record.state,record.card_id,record.agent_id,record.card_approved,record.refusal_code])? == 1 };
+                conn.execute(
+                    "INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,state,card_id,present,revision,refusal_code)
+                     SELECT ?1,?2,?3,?4,?5,?6,1,0,?7
+                     WHERE EXISTS(SELECT 1 FROM github_app_handle WHERE app_handle_id=?1 AND agent_id=?3 AND status='enabled')
+                     ON CONFLICT(app_handle_id,repository) DO NOTHING",
+                    params![record.app_handle_id, record.repository, record.agent_id, record.proposal_id,
+                        record.state, record.card_id, record.refusal_code],
+                )? == 1
+            } else {
+                conn.execute(
+                    "UPDATE github_manifest_binding SET proposal_id=?4,state=?5,card_id=?6,refusal_code=?7,revision=revision+1,
+                        manifest_version=NULL,manifest_sha256=NULL,statement_b64url=NULL,expires_at_ms=NULL,card_approved=0
+                     WHERE app_handle_id=?1 AND repository=?2 AND revision=?3 AND present=1 AND agent_id=?8",
+                    params![record.app_handle_id, record.repository, record.revision, record.proposal_id,
+                        record.state, record.card_id, record.refusal_code, record.agent_id],
+                )? == 1
+            };
             if changed {
-                if let Some(event) = event { audit(conn, record, event)?; }
-                if grants { close_grants_bound(conn)?; }
-            }
-            Ok(changed)
-        })
-    }
-
-    /// Close one-tap progress without writing a repository binding. The
-    /// policy switch and the exact installed binding must still match at commit.
-    pub(crate) fn close_policy_bound_manifest(
-        &self,
-        record: &BindingRecord,
-    ) -> Result<bool, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
-            let changed = conn.execute("UPDATE github_manifest_binding SET state='bound',revision=revision+1
-                WHERE app_handle_id=?1 AND repository=?2 AND revision=?3 AND present=1 AND agent_id=?4
-                AND state IN ('pending','card_conflict','awaiting_active')
-                AND EXISTS(SELECT 1 FROM policy_apply_switch WHERE service='github' AND enabled=1)
-                AND EXISTS(SELECT 1 FROM github_repo_binding b WHERE b.repository=?2 AND b.app_handle_id=?1)",
-                params![record.app_handle_id,record.repository,record.revision,record.agent_id])? == 1;
-            if changed {
-                audit(conn, record, "github_manifest_bound")?;
+                if let Some(event) = event {
+                    audit(conn, record, event)?;
+                }
+                close_bound(conn)?;
             }
             Ok(changed)
         })
     }
 }
 
-pub(super) fn finish_bind(conn: &Connection, record: &BindingRecord) -> rusqlite::Result<()> {
-    let changed = conn.execute("UPDATE github_manifest_binding SET state='bound',revision=revision+1
-        WHERE app_handle_id=?1 AND repository=?2 AND revision=?3 AND present=1 AND state='awaiting_active'
-        AND manifest_version=?4 AND manifest_sha256=?5 AND agent_id=?6
-        AND EXISTS(SELECT 1 FROM github_app_handle h WHERE h.app_handle_id=?1 AND h.agent_id=?6 AND h.status='enabled')",
-        params![record.app_handle_id, record.repository, record.revision, record.manifest_version, record.manifest_sha256, record.agent_id])?;
-    if changed != 1 {
-        return Err(rusqlite::Error::QueryReturnedNoRows);
-    }
-    audit(conn, record, "github_manifest_bound")
-}
-
-pub(super) fn close_grants_bound(conn: &Connection) -> rusqlite::Result<()> {
-    let mut query = conn.prepare(
-        "SELECT m.app_handle_id,m.repository,m.agent_id,m.proposal_id,m.manifest_version,
-                m.manifest_sha256,m.statement_b64url,m.expires_at_ms,m.state,m.card_id,
-                m.present,m.revision,m.card_approved,m.refusal_code
-         FROM github_manifest_binding m JOIN github_repo_binding b USING (app_handle_id,repository)
-         WHERE m.present=1 AND m.state IN ('pending','awaiting_active') AND m.manifest_version IS NULL",
-    )?;
-    let records = query
+/// Settle the records of the repositories that the vault's view has bound.
+pub(super) fn close_bound(conn: &Connection) -> rusqlite::Result<()> {
+    let records = conn
+        .prepare(&format!(
+            "SELECT {COLUMNS} FROM github_manifest_binding m
+             JOIN github_repo_binding b USING (app_handle_id,repository)
+             WHERE m.present=1 AND m.state IN ('pending','awaiting_active')"
+        ))?
         .query_map([], row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for record in records {
         conn.execute(
             "UPDATE github_manifest_binding SET state='bound',revision=revision+1
-                      WHERE app_handle_id=?1 AND repository=?2",
+              WHERE app_handle_id=?1 AND repository=?2",
             params![record.app_handle_id, record.repository],
         )?;
         audit(conn, &record, "github_manifest_bound")?;

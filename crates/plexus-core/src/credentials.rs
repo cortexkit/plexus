@@ -652,10 +652,6 @@ pub trait CkcredRoutePeer: Send + Sync {
         Err(CkcredRouteError::Transport)
     }
 
-    fn watch_manifest(&self) -> Result<CkcredWatch, CkcredRouteError> {
-        Err(CkcredRouteError::Transport)
-    }
-
     fn watch_policy(&self) -> Result<CkcredWatch, CkcredRouteError> {
         Err(CkcredRouteError::Transport)
     }
@@ -1301,10 +1297,6 @@ impl SubcCkcredRoutePeer {
 impl CkcredRoutePeer for SubcCkcredRoutePeer {
     fn watch_scoped(&self) -> Result<CkcredWatch, CkcredRouteError> {
         self.watch_operation("auth.watch_scoped")
-    }
-
-    fn watch_manifest(&self) -> Result<CkcredWatch, CkcredRouteError> {
-        self.watch_operation("manifest.watch")
     }
 
     fn watch_policy(&self) -> Result<CkcredWatch, CkcredRouteError> {

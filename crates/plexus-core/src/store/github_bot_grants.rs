@@ -111,7 +111,7 @@ impl PlexusStore {
                         &homes,
                     )?;
                     if matches!(applied, Ok(()) | Err(BindingsKept::SeveralOwners { .. })) {
-                        super::github_manifest_binding::close_grants_bound(conn)?;
+                        super::github_manifest_binding::close_bound(conn)?;
                     }
                     (RoutingMode::Grants, applied, changed)
                 }

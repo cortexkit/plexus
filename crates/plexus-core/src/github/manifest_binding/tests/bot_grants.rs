@@ -4,7 +4,7 @@ use crate::github::agent_policy::{
     bot_grants::{decode_active, ActiveBotGrants},
     AgentPolicy,
 };
-use crate::storage::github_bot_grants::{BindingsKept, RoutingMode};
+use crate::storage::github_bot_grants::BindingsKept;
 
 pub(super) fn local(_: &str) -> BotResidence {
     BotResidence::Local
@@ -21,12 +21,10 @@ pub(super) fn grants_view(repositories: &[&str]) -> ActiveBotGrants {
 #[test]
 fn the_vault_files_the_card_and_the_view_binds_the_repository() {
     let mut f = grants_mode();
-    f.cards.available.set(false);
     f.discover();
     let record = f.record();
     assert_eq!(record.state, "pending");
     assert_eq!(record.card_id.as_deref(), Some("grant-card-1"));
-    assert_eq!(f.cards.attempts.get(), 0);
     assert!(!f.bound());
 
     f.store
@@ -35,8 +33,6 @@ fn the_vault_files_the_card_and_the_view_binds_the_repository() {
         .unwrap();
     assert!(f.bound());
     assert_eq!(f.record().state, "bound");
-    assert!(f.cards.actions.borrow().is_empty());
-    assert!(f.cards.checked.borrow().is_empty());
 }
 
 #[test]
@@ -104,7 +100,6 @@ fn rollback_rebases_an_already_applied_policy_with_or_without_the_apply_switch()
             store.github_repo_binding_generation().unwrap(),
             before + 2 + i64::from(apply)
         );
-        assert_eq!(store.github_policy_apply_enabled().unwrap(), apply);
         assert_eq!(
             store.github_policy_applied_version(AGENT).unwrap(),
             Some((1, "signed-policy".into()))

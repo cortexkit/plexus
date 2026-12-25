@@ -1,12 +1,9 @@
-//! Repository discovery and manifest activation follow-up for the bots whose
-//! Fonso lives on this computer. The vault manifest watch and the pass run on
-//! every computer; installation reads, proposals, cards and repository binds
-//! skip a bot whose Fonso lives elsewhere or can't be placed.
+//! Repository discovery for the bots whose Fonso lives on this computer. The
+//! pass runs on every computer; installation reads and the questions to the
+//! vault skip a bot whose Fonso lives elsewhere or can't be placed.
 
 use crate::{blocking_section, ModuleState};
-use plexus_core::github::manifest_binding::{
-    ApprovalPass, BindingCards, CardReply, CardRequest, Progress, DISCOVERY_INTERVAL,
-};
+use plexus_core::github::manifest_binding::{DiscoveryPass, Progress, DISCOVERY_INTERVAL};
 use plexus_core::storage::github_bot_grants::RoutingMode;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -15,14 +12,6 @@ use tokio::sync::mpsc;
 /// vault refused a proposal for now. The vault's wait doubles with each such
 /// pass until it reaches the regular interval.
 const FIRST_RETRY: Duration = Duration::from_secs(60);
-
-struct NoCards;
-
-impl BindingCards for NoCards {
-    fn manifest_binding_card(&self, _: CardRequest<'_>) -> Result<CardReply, String> {
-        Ok(CardReply::KindNotAvailable)
-    }
-}
 
 pub(crate) fn spawn(
     state: Arc<ModuleState>,
@@ -40,69 +29,50 @@ fn spawn_every(
         let Some(peer) = state.runtime.vault_peer.as_ref() else {
             return;
         };
-        let cards = state.runtime.engine.consent_card_client();
         let mut progress = Progress::default();
-        let mut last_mode = None;
-        let mut watch: Option<plexus_core::credentials::CkcredWatch> = None;
+        let mut was_current = false;
         let mut last_discovery = None;
         let mut refusal_retry = FIRST_RETRY;
-        let mut last_watch_attempt = None;
-        let mut last_bus_pass = None;
-        let mut bus_pending = false;
+        let mut next_woken_pass = tokio::time::Instant::now();
+        let mut woken = false;
         let mut tick = tokio::time::interval(interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            let event = tokio::select! {
+            tokio::select! {
                 biased;
                 _ = stop.recv() => break,
                 _ = state.runtime.manifest_binding_wake.notified() => {
-                    bus_pending = true;
+                    woken = true;
                     continue;
                 },
-                _ = tokio::time::sleep_until(last_bus_pass.unwrap_or_else(tokio::time::Instant::now)), if bus_pending => {
-                    bus_pending = false;
-                    last_bus_pass = Some(tokio::time::Instant::now() + Duration::from_secs(10));
+                _ = tokio::time::sleep_until(next_woken_pass), if woken => {
+                    woken = false;
+                    next_woken_pass = tokio::time::Instant::now() + Duration::from_secs(10);
                     last_discovery = None;
-                    None
                 },
-                _ = tick.tick() => None,
-                value = async {
-                    match watch.as_mut() {
-                        Some(watch) => watch.events.recv().await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    match value {
-                        Some(value) => Some(value),
-                        None => { watch = None; continue; }
-                    }
-                }
-            };
+                _ = tick.tick() => {},
+            }
             blocking_section(|| {
-                let mode = state.store().github_bot_routing_mode();
-                if last_mode != Some(mode) {
-                    last_mode = Some(mode);
+                let current = state.store().github_bot_routing_mode() == RoutingMode::Grants;
+                if was_current != current {
+                    was_current = current;
                     progress = Progress::default();
                     last_discovery = None;
                     refusal_retry = FIRST_RETRY;
-                    last_watch_attempt = None;
-                    watch = None;
                 }
-                if mode == RoutingMode::Fenced || (mode == RoutingMode::Policy && cards.is_none()) {
+                let now = plexus_core::storage::now_ms();
+                if !current || !due(last_discovery, now, DISCOVERY_INTERVAL) {
                     return;
                 }
                 let Some(reader) = crate::github_control_reader(&state) else {
                     return;
                 };
                 let placements = crate::bot_setup::Placements::new(&state, "repository binding");
-                let lives_here = |agent: &str| placements.admits(agent);
-                let now = plexus_core::storage::now_ms();
-                let mut pass = ApprovalPass {
+                let result = DiscoveryPass {
                     store: state.store(),
                     vault: peer.as_ref(),
-                    cards: cards.map_or(&NoCards as &dyn BindingCards, |cards| cards),
                     reader: reader.as_ref(),
-                    lives_here: &lives_here,
+                    lives_here: &|agent| placements.admits(agent),
                     agent_projects: &state.runtime.agent_projects,
                     repository_registry: state
                         .runtime
@@ -110,39 +80,21 @@ fn spawn_every(
                         .as_deref()
                         .map(|r| r as _),
                     progress: &mut progress,
-                };
-                let result = if let Some(event) = event.filter(|_| mode == RoutingMode::Policy) {
-                    pass.notice(event, now)
-                } else if due(last_discovery, now, DISCOVERY_INTERVAL) {
-                    let result = pass.discover(now);
-                    let mut wait = DISCOVERY_INTERVAL;
-                    if placements.unanswered() {
-                        wait = FIRST_RETRY;
-                    }
-                    if progress.ask_again_soon() {
-                        wait = wait.min(refusal_retry);
-                        refusal_retry = (refusal_retry * 2).min(DISCOVERY_INTERVAL);
-                    } else {
-                        refusal_retry = FIRST_RETRY;
-                    }
-                    last_discovery = Some(discovered_at(now, wait));
-                    result
+                }
+                .discover(now);
+                let mut wait = DISCOVERY_INTERVAL;
+                if placements.unanswered() {
+                    wait = FIRST_RETRY;
+                }
+                if progress.ask_again_soon() {
+                    wait = wait.min(refusal_retry);
+                    refusal_retry = (refusal_retry * 2).min(DISCOVERY_INTERVAL);
                 } else {
-                    pass.follow_ready(now)
-                };
+                    refusal_retry = FIRST_RETRY;
+                }
+                last_discovery = Some(discovered_at(now, wait));
                 if let Err(code) = result {
                     tracing::warn!(target: "governance", refusal_code = %code, "manifest binding pass failed");
-                }
-                if progress.stopped() {
-                    watch = None;
-                }
-                if mode == RoutingMode::Policy
-                    && !progress.stopped()
-                    && watch.is_none()
-                    && due(last_watch_attempt, now, Duration::from_secs(30))
-                {
-                    last_watch_attempt = Some(now);
-                    watch = peer.watch_manifest().ok();
                 }
             });
         }
@@ -161,12 +113,15 @@ fn due(last: Option<i64>, now: i64, interval: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer, CkcredWatch};
+    use plexus_core::agent_registry::BotResidence;
+    use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
+    use plexus_core::github::agent_policy::bot_grants::ActiveBotGrants;
     use serde_json::{json, Value};
     use std::sync::{
         atomic::{AtomicUsize, Ordering},
         Mutex,
     };
+
     #[test]
     fn discovery_is_due_on_start_and_every_fifteen_minutes() {
         assert!(due(None, 0, DISCOVERY_INTERVAL));
@@ -180,19 +135,47 @@ mod tests {
         }
     }
 
-    struct Vault {
-        watches: Mutex<Vec<mpsc::Sender<Value>>>,
-    }
+    /// A vault that has no time for a list now, and the lists it was sent.
+    #[derive(Default)]
+    struct Vault(Mutex<Vec<Value>>);
     impl CkcredRoutePeer for Vault {
-        fn call(&self, method: &str, _: Value) -> Result<Value, CkcredRouteError> {
-            assert_eq!(method, "manifest.propose_binding");
-            Ok(json!({"result":{"error":{"code":"one_tap_disabled","class":"transient"}}}))
+        fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
+            if method == "manifest.propose_groups" {
+                return Ok(json!({"code":"unknown_method"}));
+            }
+            assert_eq!(method, "manifest.propose_bindings");
+            self.0.lock().unwrap().push(params["repos"].clone());
+            Ok(json!({"code":"unknown_method"}))
         }
-        fn watch_manifest(&self) -> Result<CkcredWatch, CkcredRouteError> {
-            let (sender, receiver) = mpsc::channel(16);
-            self.watches.lock().unwrap().push(sender);
-            Ok(CkcredWatch::from_events(receiver))
-        }
+    }
+    fn store_with_a_bot(name: &str) -> Arc<plexus_core::PlexusStore> {
+        let store = Arc::new(crate::test_support::open_memory_store(name));
+        store
+            .put_github_handle(&plexus_core::storage::github_store::GithubHandle {
+                app_handle_id: "test-app".into(),
+                agent_id: "test-agent".into(),
+                app_id: 7,
+                installation_id: None,
+                credential_reference: "github_app:test-app".into(),
+                credential_generation: 1,
+                status: "enabled".into(),
+                proven_at: None,
+                connection_principal: "direct".into(),
+                connection_id: "test-connection".into(),
+            })
+            .unwrap();
+        store
+    }
+    /// The vault answers with a view that names no bot.
+    fn view_arrives(store: &plexus_core::PlexusStore) {
+        let view = ActiveBotGrants::Grants {
+            generation: 1,
+            bindings: vec![],
+        };
+        store
+            .observe_github_bot_grants(&view, None, &|_| BotResidence::Local)
+            .unwrap()
+            .unwrap();
     }
     struct Reader(AtomicUsize);
     impl plexus_core::github::control::InstallationReader for Reader {
@@ -216,34 +199,14 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn bus_wake_runs_one_coalesced_discovery_pass_before_the_timer() {
-        let store = Arc::new(crate::test_support::open_memory_store(
-            "manifest-bus-worker",
-        ));
-        store
-            .put_github_handle(&plexus_core::storage::github_store::GithubHandle {
-                app_handle_id: "test-app".into(),
-                agent_id: "test-agent".into(),
-                app_id: 7,
-                installation_id: None,
-                credential_reference: "github_app:test-app".into(),
-                credential_generation: 1,
-                status: "enabled".into(),
-                proven_at: None,
-                connection_principal: "direct".into(),
-                connection_id: "test-connection".into(),
-            })
-            .unwrap();
+        let store = store_with_a_bot("manifest-bus-worker");
+        view_arrives(&store);
         let mut runtime = crate::runtime_for_test(store);
         let reader = Arc::new(Reader(AtomicUsize::new(0)));
-        runtime.vault_peer = Some(Arc::new(Vault {
-            watches: Mutex::new(vec![]),
-        }));
+        runtime.vault_peer = Some(Arc::new(Vault::default()));
         runtime.github_control_reader = Some(reader.clone());
         runtime.github_handle_credentials =
             Some(crate::consent_test_support::anonymous_handle_credentials());
-        runtime.engine = runtime
-            .engine
-            .with_consent_cards(crate::consent_test_support::pending_cards());
         let state = Arc::new(ModuleState {
             runtime,
             health: Arc::new(crate::health::HealthState::new()),
@@ -264,28 +227,38 @@ mod tests {
         task.await.unwrap();
     }
 
+    /// Nothing is asked until the vault's view is there, and the first look
+    /// then doesn't wait for the regular interval.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_first_look_waits_for_the_vaults_view() {
+        let store = store_with_a_bot("manifest-waiting");
+        let mut runtime = crate::runtime_for_test(store.clone());
+        let reader = Arc::new(Reader(AtomicUsize::new(0)));
+        let peer = Arc::new(Vault::default());
+        runtime.vault_peer = Some(peer.clone());
+        runtime.github_control_reader = Some(reader.clone());
+        let state = Arc::new(ModuleState {
+            runtime,
+            health: Arc::new(crate::health::HealthState::new()),
+        });
+        let (stop, rx) = mpsc::channel(1);
+        let task = spawn_every(state, rx, Duration::from_millis(10));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(reader.0.load(Ordering::SeqCst), 0);
+        assert!(peer.0.lock().unwrap().is_empty());
+        view_arrives(&store);
+        until(|| peer.0.lock().unwrap().len() == 1).await;
+        stop.send(()).await.unwrap();
+        task.await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn worker_reads_a_bot_only_while_its_fonso_lives_here() {
-        use plexus_core::agent_registry::{BotResidence, StubAgentRegistry};
-        let store = Arc::new(crate::test_support::open_memory_store("manifest-worker"));
-        store
-            .put_github_handle(&plexus_core::storage::github_store::GithubHandle {
-                app_handle_id: "test-app".into(),
-                agent_id: "test-agent".into(),
-                app_id: 7,
-                installation_id: None,
-                credential_reference: "github_app:test-app".into(),
-                credential_generation: 1,
-                status: "enabled".into(),
-                proven_at: None,
-                connection_principal: "direct".into(),
-                connection_id: "test-connection".into(),
-            })
-            .unwrap();
+        use plexus_core::agent_registry::StubAgentRegistry;
+        let store = store_with_a_bot("manifest-worker");
+        view_arrives(&store);
         let mut runtime = crate::runtime_for_test(store);
-        let peer = Arc::new(Vault {
-            watches: Mutex::new(vec![]),
-        });
+        let peer = Arc::new(Vault::default());
         let reader = Arc::new(Reader(AtomicUsize::new(0)));
         let registry = Arc::new(StubAgentRegistry::default().with_local_bots());
         registry.set_bot_residence("test-agent", BotResidence::Unavailable);
@@ -293,9 +266,6 @@ mod tests {
         runtime.github_control_reader = Some(reader.clone());
         runtime.github_handle_credentials =
             Some(crate::consent_test_support::anonymous_handle_credentials());
-        runtime.engine = runtime
-            .engine
-            .with_consent_cards(crate::consent_test_support::pending_cards());
         runtime.without_a_role();
         runtime.agent_registry = registry.clone();
         let state = Arc::new(ModuleState {
@@ -330,8 +300,8 @@ mod tests {
         assert_eq!(reader.0.load(Ordering::SeqCst), 0, "its move isn't over");
         crate::test_support::abort_arriving_bot(state.store(), "test-agent");
         let task = spawn_every(state.clone(), receiver, Duration::from_millis(10));
-        until(|| reader.0.load(Ordering::SeqCst) == 1).await;
-        assert!(!peer.watches.lock().unwrap().is_empty());
+        until(|| peer.0.lock().unwrap().len() == 1).await;
+        assert_eq!(*peer.0.lock().unwrap(), [json!(["org/repo"])]);
         assert!(state.store().github_manifest_bindings().unwrap().is_empty());
         stop.send(()).await.unwrap();
         task.await.unwrap();

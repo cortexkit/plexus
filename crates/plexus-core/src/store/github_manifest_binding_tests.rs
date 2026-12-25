@@ -30,13 +30,24 @@ fn migration_60_forward_rollback_and_reforward_preserves_proposals() {
         conn.execute("INSERT INTO github_manifest_binding(app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision) VALUES ('before','org/repo','before','proposal',29,'hash','statement',12345,'pending','card',1,7)",[])?;
         Ok(())
     }).unwrap();
-    let expected = inner.with_read(|conn|conn.query_row("SELECT app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,0,NULL FROM github_manifest_binding",[],row)).unwrap();
+    let stored = || {
+        inner
+            .with_read(|conn| {
+                conn.query_row("SELECT * FROM github_manifest_binding", [], |row| {
+                    (0..row.as_ref().column_count())
+                        .map(|column| row.get::<_, rusqlite::types::Value>(column))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+            })
+            .unwrap()
+    };
+    let expected = stored();
     let rollback = inner.migrate("plexus", older).unwrap();
     assert!(rollback.store_ahead());
     assert_eq!(rollback.applied, 0);
     old_write("during-rollback");
     assert_eq!(inner.migrate("plexus", through_60).unwrap().applied, 0);
-    let actual = inner.with_read(|conn|conn.query_row("SELECT app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,0,NULL FROM github_manifest_binding",[],row)).unwrap();
+    let actual = stored();
     assert_eq!(actual, expected);
     assert_eq!(
         inner
@@ -79,9 +90,11 @@ fn migration_101_lets_records_share_a_proposal_and_keeps_older_writers_working()
     old_write("org/b").unwrap();
     let records = inner
         .with_read(|conn| {
-            conn.prepare("SELECT app_handle_id,repository,agent_id,proposal_id,manifest_version,manifest_sha256,statement_b64url,expires_at_ms,state,card_id,present,revision,card_approved,refusal_code FROM github_manifest_binding ORDER BY repository")?
-                .query_map([], row)?
-                .collect::<rusqlite::Result<Vec<_>>>()
+            conn.prepare(&format!(
+                "SELECT {COLUMNS} FROM github_manifest_binding m ORDER BY repository"
+            ))?
+            .query_map([], row)?
+            .collect::<rusqlite::Result<Vec<_>>>()
         })
         .unwrap();
     let saved: Vec<_> = records

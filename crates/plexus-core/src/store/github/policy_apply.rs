@@ -55,10 +55,6 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn github_policy_apply_enabled(&self) -> Result<bool, StoreError> {
-        self.inner.with_read(enabled_on_conn)
-    }
-
     pub fn github_policy_applied_version(
         &self,
         agent: &str,
@@ -204,7 +200,7 @@ fn refusal(message: impl Into<String>) -> rusqlite::Error {
 /// The operator's choice always counts. Without one, a signed policy still
 /// waits for it, but the vault's own grants don't: the person approved each of
 /// them, and nobody on a new computer would know of a second switch.
-pub(super) fn enabled_on_conn(conn: &Connection) -> rusqlite::Result<bool> {
+fn enabled_on_conn(conn: &Connection) -> rusqlite::Result<bool> {
     let chosen = conn
         .query_row(
             "SELECT enabled FROM policy_apply_switch WHERE service='github'",

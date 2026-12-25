@@ -278,7 +278,7 @@ fn blocker(conn: &Connection, agent: &str, in_flight: bool) -> rusqlite::Result<
     let card: Option<(String, String)> = conn
         .query_row(
             "SELECT repository,card_id FROM github_manifest_binding
-         WHERE agent_id=?1 AND card_id IS NOT NULL AND card_approved=0
+         WHERE agent_id=?1 AND card_id IS NOT NULL
            AND state IN ('pending','card_conflict') AND present=1 ORDER BY repository LIMIT 1",
             [agent],
             |row| Ok((row.get(0)?, row.get(1)?)),
