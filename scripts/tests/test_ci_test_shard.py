@@ -1,6 +1,10 @@
 """Cargo shard selection and fail-closed execution regressions."""
 
 import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -26,75 +30,56 @@ class CiTestShardTests(unittest.TestCase):
             "cargo", "test", "--locked", "--workspace", "--no-fail-fast",
         ]])
 
-    def test_rest_selectors_cover_every_non_library_target_without_the_two_lib_unit_binaries(self):
-        metadata = SHARD.load_metadata()
-        commands = SHARD.commands_for("workspace-rest", metadata=metadata)
-        self.assertEqual(len(commands), 4)
-        self.assertEqual(commands[0], [
-            "cargo", "test", "--locked", "--workspace", "--exclude", "plexus-core",
-            "--exclude", "plexus-module", "--no-fail-fast",
-        ])
-        self.assertEqual(commands[1], [
-            "cargo", "build", "--locked", "-p", "plexus-core", "-p", "plexus-module", "--examples",
-        ])
-        selected = commands[2]
-        self.assertNotIn("--lib", selected)
-        for package in metadata["packages"]:
-            if package["name"] not in SHARD.SHARDED_PACKAGES:
-                continue
-            for target in package["targets"]:
-                kinds = set(target["kind"])
-                if "test" in kinds and target["test"]:
-                    flag = "--test"
-                elif "bin" in kinds and target["test"]:
-                    flag = "--bin"
-                elif "example" in kinds and target["test"]:
-                    flag = "--example"
-                else:
-                    continue
-                self.assertIn((flag, target["name"]), list(zip(selected, selected[1:])), package["name"])
-        self.assertEqual(commands[3], [
-            "cargo", "test", "--locked", "-p", "plexus-core", "-p", "plexus-module",
-            "--doc", "--no-fail-fast",
-        ])
+    def test_the_rest_is_one_build_of_the_whole_workspace(self):
+        commands = SHARD.commands_for("workspace-rest")
+        self.assertEqual(len(commands), 1)
+        command = commands[0]
+        workspace = SHARD.commands_for("workspace")[0]
+        # The same command as for all tests, apart from how programs start, so
+        # no target can be missing from the selection.
+        self.assertEqual(command[:2], ["cargo", "--config"])
+        self.assertEqual([command[0], *command[3:]], workspace)
+        key, runner = command[2].split("=", 1)
+        self.assertEqual(key, "target.'cfg(all())'.runner")
+        self.assertEqual(json.loads(runner), [
+            sys.executable, str(REPO / "scripts/lib/skip-library-tests.py"),
+            "plexus-core", "plexus-module", "--"])
 
-    def test_planted_metadata_excludes_test_false_launcher_but_compiles_both_example_shapes(self):
-        def package(name, targets):
-            return {"name": name, "targets": targets}
+    def test_the_rest_leaves_out_what_the_two_library_groups_run_and_nothing_else(self):
+        groups = [SHARD.commands_for(name)[0] for name in ("core-lib", "module-lib")]
+        self.assertEqual([group[group.index("-p") + 1] for group in groups], list(SHARD.SHARDED_PACKAGES))
+        runner = json.loads(SHARD.commands_for("workspace-rest")[0][2].split("=", 1)[1])
+        with tempfile.TemporaryDirectory() as folder:
+            for name, starts in [
+                ("plexus_core-0123456789abcdef", False),
+                ("plexus_module-0123456789abcdef", False),
+                ("plexus_probe-0123456789abcdef", True),
+                ("plexus_conformance-0123456789abcdef", True),
+                ("ck_plexus-0123456789abcdef", True),
+                ("ck_plexus_admin-0123456789abcdef", True),
+                ("it-0123456789abcdef", True),
+                ("governance-0123456789abcdef", True),
+                ("migration_rehearsal-0123456789abcdef", True),
+                # Names that only begin like a library that is left out.
+                ("plexus_core_golden-0123456789abcdef", True),
+                ("rust_out", True),
+            ]:
+                with self.subTest(program=name):
+                    program = Path(folder) / name
+                    program.write_text('#!/bin/sh\necho "started $*"\nexit 7\n')
+                    program.chmod(0o755)
+                    result = subprocess.run([*runner, str(program), "--list"], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 7 if starts else 0, result.stderr)
+                    # A program that isn't started is named, never left out in silence.
+                    self.assertIn("started --list" if starts else "left to its own group", result.stdout)
 
-        def target(name, kind, test):
-            return {"name": name, "kind": [kind], "test": test}
-
-        metadata = {"packages": [
-            package("plexus-core", [
-                target("plexus_core", "lib", True),
-                target("core_integration", "test", True),
-                target("core_example_compiled", "example", False),
-                target("core_example_run", "example", True),
-            ]),
-            package("plexus-module", [
-                target("plexus_module", "lib", True),
-                target("module_bin", "bin", True),
-                target("test_launcher", "bin", False),
-                target("module_integration", "test", True),
-            ]),
-        ]}
-        commands = SHARD.commands_for("workspace-rest", metadata=metadata)
-        self.assertEqual(commands[1], [
-            "cargo", "build", "--locked", "-p", "plexus-core", "-p", "plexus-module", "--examples",
-        ])
-        selected = commands[2]
-        self.assertEqual(selected[7:], [
-            "--test", "core_integration",
-            "--example", "core_example_run",
-            "--bin", "module_bin",
-            "--test", "module_integration",
-            "--no-fail-fast",
-        ])
-        self.assertNotIn("test_launcher", selected)
-        self.assertNotIn("core_example_compiled", selected)
-        self.assertNotIn("plexus_core", selected)
-        self.assertNotIn("plexus_module", selected)
+    def test_the_runner_knows_windows_program_names(self):
+        spec = importlib.util.spec_from_file_location("runner", REPO / "scripts/lib/skip-library-tests.py")
+        assert spec is not None and spec.loader is not None
+        runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(runner)
+        self.assertEqual(runner.library_of(r"D:\a\target\debug\deps\plexus_core-0123456789abcdef.exe"), "plexus-core")
+        self.assertEqual(runner.library_of(r"D:\a\target\debug\deps\ck_plexus-0123456789abcdef.exe"), "ck-plexus")
 
     def test_list_mode_only_appends_the_standard_harness_list_flag(self):
         run = Mock(return_value=Mock(returncode=0))
@@ -105,7 +90,7 @@ class CiTestShardTests(unittest.TestCase):
             "--", "--list",
         ])
 
-    def test_one_failed_cargo_group_does_not_suppress_the_other_rest_groups(self):
+    def test_one_failed_cargo_command_does_not_suppress_the_others(self):
         commands = [["cargo", "one"], ["cargo", "two"], ["cargo", "three"]]
         run = Mock(side_effect=[Mock(returncode=1), Mock(returncode=0), Mock(returncode=2)])
         with patch.object(SHARD, "commands_for", return_value=commands), \
