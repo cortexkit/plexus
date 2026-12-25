@@ -1087,8 +1087,8 @@ impl PlexusStore {
             let email_rule = offer
                 .email_rule()
                 .filter(|_| choice == super::target_rules::ALWAYS_EXACT);
-            // The person can already save an email rule for a send tool with any
-            // label, so the card's one-address rule is no wider permission.
+            // An email rule covers a send tool with any label. The one that a
+            // card saves lets email out to a single address only.
             if email_rule.is_none()
                 && matches!(
                     choice,

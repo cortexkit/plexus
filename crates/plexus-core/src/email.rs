@@ -2,7 +2,7 @@
 
 use crate::credentials::{CkcredRoutePeer, CredentialError, TransientCredentialError};
 use crate::manifest::TargetKind;
-use crate::targets::{RuleValueError, TargetScope};
+use crate::targets::TargetScope;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -63,16 +63,6 @@ impl SignIn {
             address: self.address.clone()?,
         })
     }
-
-    pub fn reason(&self) -> Option<&'static str> {
-        if self.credential_id.is_none() {
-            Some("sign_in_missing")
-        } else if self.account_id.is_none() || self.address.is_none() {
-            Some("sender_unverified")
-        } else {
-            None
-        }
-    }
 }
 
 /// A metadata-only read of the active sign-in rows under the existing connector grant.
@@ -113,13 +103,8 @@ pub fn list_sign_ins(peer: &dyn CkcredRoutePeer) -> Result<Vec<SignIn>, Credenti
     Ok(sign_ins.into_values().collect())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "kind",
-    content = "value",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Recipients {
     Exact(String),
     Domain(String),
@@ -127,15 +112,6 @@ pub enum Recipients {
 }
 
 impl Recipients {
-    pub fn normalized(&self) -> Result<Self, RuleValueError> {
-        let email = TargetKind::Email;
-        Ok(match self {
-            Self::Exact(s) => Self::Exact(email.validate_rule_value(TargetScope::Exact, s)?),
-            Self::Domain(s) => Self::Domain(email.validate_rule_value(TargetScope::Domain, s)?),
-            Self::Anyone => Self::Anyone,
-        })
-    }
-
     pub(crate) fn rank(&self, address: &str) -> Option<u8> {
         match self {
             Self::Exact(s) => (s == address).then_some(2),

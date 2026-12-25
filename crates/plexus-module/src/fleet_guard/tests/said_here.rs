@@ -2,35 +2,14 @@
 
 use super::denies::{app, cingulate, denies, listed, mail_rig, CEDAR, CONNECTION, MAIL};
 use super::*;
-use plexus_core::credentials::{CredentialError, CredentialSource};
-use plexus_core::email::SignIn;
-use plexus_core::{GovernanceEngine, MockTransport};
+use plexus_core::email::{Account, Recipients};
+use plexus_core::storage::target_rules::RuleEffect;
 
 const CREDENTIAL: &str = "oauth:mail";
 
-/// The sign-in of the mail plugin.
-struct Mailbox;
-
-impl CredentialSource for Mailbox {
-    fn email_sign_ins(&self) -> Result<Vec<SignIn>, CredentialError> {
-        Ok(vec![SignIn {
-            credential_id: Some(CREDENTIAL.into()),
-            account_id: Some("account-example".into()),
-            address: Some("me@example.com".into()),
-        }])
-    }
-}
-
 /// The mail plugin, signed in, with sharing turned on.
 fn rig(label: &str) -> SharingRig {
-    let mut rig = mail_rig(label);
-    let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
-    runtime.engine = GovernanceEngine::new(
-        Arc::clone(&runtime.store),
-        Arc::new(Mailbox) as Arc<dyn CredentialSource>,
-        Arc::new(MockTransport::default()) as Arc<dyn plexus_core::Transport>,
-    )
-    .with_consent_cards(Arc::new(ConsentCards::new(rig.approvals.clone())));
+    let rig = mail_rig(label);
     // It waits for a sign-in until now.
     rusqlite::Connection::open(&*rig.database)
         .unwrap()
@@ -57,13 +36,22 @@ fn every_fonso() -> Value {
     json!({"kind": "any_local"})
 }
 
-fn no_email(kind: &str, value: &str) -> Value {
-    json!({"method": "rules.add", "params": {
-        "effect": "block", "holder": {"kind": "agent", "agent_id": CEDAR},
-        "email": {
-            "accounts": [{"connection_id": CONNECTION, "credential_id": CREDENTIAL,
-                          "account_id": "account-example", "address": "me@example.com"}],
-            "recipients": {"kind": kind, "value": value}}}})
+fn cedar() -> Value {
+    json!({"kind": "agent", "agent_id": CEDAR})
+}
+
+/// A "no" to emails for one address, from before this computer shared any.
+fn earlier_no_email(rig: &SharingRig) {
+    let me = Account {
+        credential_id: CREDENTIAL.into(),
+        account_id: "account-example".into(),
+        address: "me@example.com".into(),
+    };
+    let press = Recipients::Exact("press@example.com".into());
+    rig.state
+        .store()
+        .put_email_rule(CONNECTION, &me, CEDAR, &press, RuleEffect::Deny)
+        .unwrap();
 }
 
 /// Catches a "no" that is shared although somebody it depends on isn't there, and one that then
@@ -95,10 +83,7 @@ async fn a_no_stays_here_until_everybody_it_needs_is_there() {
             "{name}"
         );
         assert!(reply.get("shared").is_none(), "{name}");
-        let email = no_email("exact", "press@example.com");
-        let reply = ask(&rig.state, &desktop, email).await;
-        assert!(reply["rules"][0].get("fleet").is_none(), "{name}: {reply}");
-        assert_eq!(reply["rules"][0]["scope"], "email_send");
+        earlier_no_email(&rig);
         assert!(rig
             .state
             .store()
@@ -152,19 +137,6 @@ async fn the_reply_names_the_row_on_the_pages() {
     assert_eq!(
         again,
         json!({"outcome": "unchanged", "rule_id": first["rule_id"], "shared": true})
-    );
-
-    let reply = ask(&rig.state, &desktop, no_email("domain", "example.org")).await;
-    let page = listed(&rig, None).await;
-    let shared = &reply["rules"][0];
-    let row = denies(&page)
-        .into_iter()
-        .find(|row| row["id"] == shared["id"])
-        .unwrap();
-    assert_eq!(row["fleet"], shared["fleet"]);
-    assert_eq!(
-        shared["granted_at_ms"], NOW,
-        "also before anybody signed it"
     );
 }
 
@@ -266,7 +238,9 @@ async fn a_no_that_is_never_signed_counts_here_and_is_not_asked_about_again() {
         assert_eq!(fake.take_calls().len(), 1);
         assert_eq!(denies(&listed(&rig, None).await).len(), 1);
         // Another one still goes out.
-        ask(&rig.state, &desktop, no_email("exact", "press@example.com")).await;
+        let mut another = no_saving(cedar());
+        another["params"]["action"] = json!("*");
+        ask(&rig.state, &desktop, another).await;
         *fake.refuses.lock().unwrap() = None;
         assert!(carrier::send_all(&rig.state, &fake).await);
         assert_eq!(fake.take_calls().len(), 1);
@@ -305,16 +279,14 @@ async fn shared_dont_allow_writing_samples_are_recorded() {
     let rig = rig("said-samples");
     let desktop = app(&rig).await;
     let mut samples = Vec::new();
-    for (name, request) in [
-        ("rules-add-tool.json", no_saving(every_fonso())),
-        (
-            "rules-add-email.json",
-            no_email("exact", "press@example.com"),
-        ),
-    ] {
-        let reply = ask(&rig.state, &desktop, request.clone()).await;
-        samples.push((name, json!({"request": request, "reply": reply})));
-    }
+    let request = no_saving(every_fonso());
+    let reply = ask(&rig.state, &desktop, request.clone()).await;
+    samples.push((
+        "rules-add-tool.json",
+        json!({"request": request, "reply": reply}),
+    ));
+    earlier_no_email(&rig);
+    rig.key_book(|_| {});
     let fake = Fake::default();
     assert!(carrier::send_all(&rig.state, &fake).await);
     let calls: Vec<_> = fake

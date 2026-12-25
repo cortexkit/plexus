@@ -24,52 +24,6 @@
           "scope": "action_rule",
           "scope_label": "Cedar may use “Mail” for Save note",
           "subject_label": "Mail: Save note"
-        },
-        {
-          "agent_id": "agent_cedar",
-          "fleet": {
-            "computers": [
-              "0000000000000000000000000000000a",
-              "0000000000000000000000000000000b"
-            ],
-            "grant_id": "00000000000000000000000000000003",
-            "record_digest": "5b056225341e87271f3769f0d8ecb94ecc81dd3245edc5277c848cef99c9194a",
-            "row_key": "agent:agent_cedar|connection:@example/plugin-mail:me@example.com|email:domain:example.org"
-          },
-          "granted_at_ms": 1800000000000,
-          "holder": {
-            "agent_id": "agent_cedar",
-            "kind": "agent",
-            "label": "Cedar"
-          },
-          "id": "fleet-allow:00000000000000000000000000000003:d61ebf92cc16e756",
-          "module": "plexus",
-          "scope": "email_send",
-          "scope_label": "Cedar may send email from me@example.com to anyone at example.org",
-          "subject_label": "Mail"
-        },
-        {
-          "agent_id": "agent_cedar",
-          "fleet": {
-            "computers": [
-              "0000000000000000000000000000000a",
-              "0000000000000000000000000000000b"
-            ],
-            "grant_id": "00000000000000000000000000000003",
-            "record_digest": "5b056225341e87271f3769f0d8ecb94ecc81dd3245edc5277c848cef99c9194a",
-            "row_key": "agent:agent_cedar|connection:@example/plugin-post:work@example.com|email:domain:example.org"
-          },
-          "granted_at_ms": 1800000000000,
-          "holder": {
-            "agent_id": "agent_cedar",
-            "kind": "agent",
-            "label": "Cedar"
-          },
-          "id": "fleet-allow:00000000000000000000000000000003:2d8efce0d4945d2d",
-          "module": "plexus",
-          "scope": "email_send",
-          "scope_label": "Cedar may send email from work@example.com to anyone at example.org",
-          "subject_label": "Post"
         }
       ]
     }

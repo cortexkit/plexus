@@ -4,14 +4,13 @@
 //! `container_b64url` takes it back signed: the signature is the person's yes, so nothing is
 //! asked a second time.
 
-use super::email::{save_failure, vault_failure, CheckedEmail};
 use super::*;
 use crate::fleet_guard::writing;
 use crate::plugin_access::{
     decode_container, grant_refusal, prepared_reply, stays_here_reply, Signing, CONTAINER,
 };
 use plexus_core::fleet_guard::{prepare_always_allow, PageNames, Preparation};
-use plexus_core::storage::fleet_guard::{PageAllow, PageAllowRefused, PageChoice};
+use plexus_core::storage::fleet_guard::{PageAllow, PageAllowRefused};
 
 fn wrong_field(field: &str, reason: &str) -> ErrorBody {
     invalid(&format!("{reason}: {field}")).with_detail(json!({"field":field, "reason":reason}))
@@ -51,23 +50,11 @@ pub(super) fn tool_allow(checked: &CheckedRule) -> Option<PageAllow> {
         (RuleHolder::Agent(agent_id), RuleTarget::Action) if rule.action != "*" => {
             Some(PageAllow {
                 agent_id: agent_id.clone(),
-                what: PageChoice::Tool {
-                    connection: checked.connection.clone(),
-                    name: rule.action.clone(),
-                },
+                connection: checked.connection.clone(),
+                tool: rule.action.clone(),
             })
         }
         _ => None,
-    }
-}
-
-fn email_allow(checked: CheckedEmail) -> PageAllow {
-    PageAllow {
-        agent_id: checked.agent_id,
-        what: PageChoice::Email {
-            accounts: checked.accounts,
-            to: checked.recipients,
-        },
     }
 }
 
@@ -75,7 +62,6 @@ fn refusal(refused: PageAllowRefused) -> ErrorBody {
     let refused = match refused {
         PageAllowRefused::StoppedByDeny(deny) => return stopped_by_deny(&deny),
         PageAllowRefused::Destructive => return destructive_tool_allow_forbidden(),
-        PageAllowRefused::Email(error) => return save_failure(error),
         PageAllowRefused::Record(refused) => refused,
     };
     let Some((code, message, retryable)) = grant_refusal(refused) else {
@@ -100,12 +86,8 @@ impl Request {
         if params["effect"] != "allow" {
             return Err(wrong_field("effect", "allow_required"));
         }
-        let allow = if params.get("email").is_some() {
-            Some(email_allow(self.check_email_rule(state, params).await?))
-        } else {
-            tool_allow(&self.check_rule(state, decode(params)?).await?)
-        };
-        let drawn = match allow {
+        let checked = self.check_rule(state, decode(params)?).await?;
+        let drawn = match tool_allow(&checked) {
             Some(allow) => self.draw_up(state, allow).await?,
             None => None,
         };
@@ -179,57 +161,23 @@ impl Request {
         )))
     }
 
-    /// Save what the person signed, if it is exactly `allow`. It gives the ids of the rows on
-    /// the pages, and whether some of it is new.
+    /// Save what the person signed, if it is exactly `allow`. It gives the id of its row on the
+    /// pages, and whether it is new.
     pub(super) async fn take_signed(
         &self,
         state: &Arc<ModuleState>,
         container: Vec<u8>,
         allow: Option<PageAllow>,
-    ) -> Result<(Vec<String>, bool), ErrorBody> {
+    ) -> Result<(String, bool), ErrorBody> {
         // Such a rule is never signed, so this container is about something else.
         let Some(allow) = allow else {
             return Err(wrong_field(CONTAINER, "not_this_permission"));
         };
-        let sign_ins = match &allow.what {
-            PageChoice::Tool { .. } => Vec::new(),
-            PageChoice::Email { .. } => {
-                let credentials = Arc::clone(state.runtime.credential_source());
-                self.store_work(state.store(), move |_| {
-                    credentials.email_sign_ins().map_err(vault_failure)
-                })
-                .await?
-            }
-        };
         let module = Arc::clone(state);
         self.write(state.store(), Method::AddRule, move |_, actor| {
-            writing::take_page_allow(&module, &container, &allow, &sign_ins, actor)
+            writing::take_page_allow(&module, &container, &allow, actor)
                 .map_err(|error| store_failure(&error))?
                 .map_err(refusal)
-        })
-        .await
-    }
-
-    pub(super) async fn add_signed_email(
-        &self,
-        state: &Arc<ModuleState>,
-        checked: CheckedEmail,
-        container: Vec<u8>,
-    ) -> Result<Value, ErrorBody> {
-        let agent_id = checked.agent_id.clone();
-        let allow = email_allow(checked);
-        let (ids, _) = self.take_signed(state, container, Some(allow)).await?;
-        let name = operator_confirmation::fleet_label(state, &agent_id).await;
-        let now = state.runtime.fleet_guard.now_ms();
-        self.store_work(state.store(), move |store| {
-            let listed = core_permissions::list_shared_email(store, Some(&agent_id), now)
-                .map_err(|error| store_failure(&error))?;
-            let rows: Vec<_> = ids
-                .iter()
-                .filter_map(|id| listed.iter().find(|row| row.id() == *id))
-                .map(|row| row.to_wire(name.as_deref()))
-                .collect();
-            Ok(json!({"rules": rows}))
         })
         .await
     }

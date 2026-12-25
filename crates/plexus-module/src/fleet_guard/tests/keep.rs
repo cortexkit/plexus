@@ -3,7 +3,7 @@
 
 use super::always::{list_tools, restore, tool_digest, ME};
 use super::denies::{listed, permission, BIRCH, CEDAR, CONNECTION, MAIL};
-use super::from_page::{anna, my_account, Mailboxes, Page, OPERATOR, POST, POST_CONNECTION};
+use super::from_page::{anna, my_account, Page, OPERATOR, POST, POST_CONNECTION};
 use super::*;
 use crate::keep_permissions::Follow;
 use cortexkit_fleet_guard::cingulate_grant::{permission_lines, GrantPayload, Name, Names};
@@ -360,21 +360,10 @@ impl Rig {
         self.add_rule(RuleHolder::Agent(agent.into()), tool, RuleEffect::Allow)
     }
 
-    fn allow_mail(&self, agent: &str, to: Value) {
-        let to: Recipients = serde_json::from_value(to).unwrap();
+    fn allow_mail(&self, agent: &str, to: Recipients) {
         self.state()
             .store()
-            .add_email_rules(
-                "direct",
-                &[serde_json::from_value(my_account()).unwrap()],
-                &Mailboxes.email_sign_ins().unwrap(),
-                agent,
-                &to,
-                RuleEffect::Allow,
-                OPERATOR,
-                None,
-            )
-            .unwrap()
+            .put_email_rule(CONNECTION, &my_account(), agent, &to, RuleEffect::Allow)
             .unwrap();
     }
 
@@ -643,7 +632,7 @@ async fn what_no_record_can_say_isnt_on_the_card() {
     store
         .add_target_rule_audited("direct", POST_CONNECTION, &website, OPERATOR, None)
         .unwrap();
-    rig.allow_mail(CEDAR, json!({"kind": "anyone"}));
+    rig.allow_mail(CEDAR, Recipients::Anyone);
     // Stopped by a "Don't allow".
     rig.allow_tool(CEDAR, "tool_01");
     let cedar = || RuleHolder::Agent(CEDAR.into());

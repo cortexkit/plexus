@@ -23,13 +23,14 @@ own `require_presence: true`.
 With a known daemon machine id, a local send card has
 `scope: {"operation":"gmail.send","connection_id":"gmail-work","computer":"0123456789abcdef0123456789abcdef"}`.
 This tells the apps which Service Connections connection on which computer would
-send, so they can offer a standing mail rule. Approvals stores and serves the scope
+send. Approvals stores and serves the scope
 unchanged; it is routing context, not an identity check for the caller or sender,
 and contains no email address, subject or body. If the machine id is unknown, the
 card omits `scope` rather than carrying a partial value. A paired caller's card
 never has `scope`: `consent_request.paired` records that unchanged shape.
-`consent_request.local_single_recipient` is the only recorded card from which an app
-may offer a standing rule: one address in `To`, and no `Cc` or `Bcc` line.
+`consent_request.local_single_recipient` has one address in `To`, and no `Cc` or `Bcc`
+line. The Approvals of that recording can't ask for the check on a single option
+(`option-presence/v1`), so the card offers no lasting rule.
 
 A local card with `scope` reads like the Apple Mail send card: `prompt` is
 `Send this email with Gmail?`, `title` is `Send email with Gmail`, and `facts` has
@@ -70,8 +71,8 @@ card. Generic allows do not authorize mail sends; account-bound email rules
 and Send-once approval remain separate from generic rules.
 
 The test substitutes stable request and rule IDs and timestamps. It puts the
-permission rows in the same scope order as the rule-save examples, rather than
-the sort order of their generated IDs.
+permission rows in a fixed order (one address, a domain, anyone, a "Don't allow"),
+rather than the sort order of their generated IDs.
 
 Regenerate on Linux with
 `PLEXUS_REGENERATE_EMAIL_SEND_FIXTURES=1 cargo test --locked -p plexus-module email_send_recordings`.
@@ -89,7 +90,7 @@ to `<address>`":
   card back. The Approvals stand-in supplies them. An `always_exact` answer
   without `presence: "verified"` saves nothing and sends nothing.
 - `permissions_list` is the saved rule as the Permissions page lists it. It is
-  the same row that `rules.add` saves for this address.
+  the same row as the first one of `permissions_list` in `calls.json`, apart from its id.
 
 Plexus files this card only for a Fonso (an agent) on the same computer, for a message
 with exactly one address in `to` and none in `cc` or `bcc`, and only when

@@ -1,7 +1,7 @@
 # "Always allow" on a page, for all of a person's computers
 
 Recorded from Plexus's own handlers, for the people who write the apps. A person adds an "Always
-allow" on a plugin's page, for one tool or for emails to an address, and signs it once for all of
+allow" for one tool on a plugin's page, and signs it once for all of
 their computers. `rules.prepare` draws up what they sign and stores nothing. `rules.add` takes it
 back signed. The form follows `plugin_access.prepare` and `plugin_access.grant`; the
 folder `../shared-permissions-writing-v1` has samples of those.
@@ -15,16 +15,13 @@ Each file holds `{request, reply}`.
 | File | What happens |
 | --- | --- |
 | `prepare-tool.json` | Cedar may use one tool |
-| `prepare-email.json` | Cedar may send email from one account to one address |
-| `prepare-email-two-accounts.json` | The same from two accounts to a domain: two rows and two `lines` in one record, so one signature |
 | `prepare-stays-here.json` | The person has other computers, but this kind of rule counts on one only |
 | `prepare-stays-here-until.json` | A removal keeps this rule on one computer until `from_ms` |
 | `prepare-only-this-computer.json` | No other computer is known, so nothing has to be said about computers |
 | `add-tool.json` | The signed permission for the tool counts at once |
 | `add-tool-again.json` | The same container once more, because the first answer got lost |
 | `add-tool-taken-away.json` | The same container after the person took the permission away: it doesn't come back |
-| `add-email.json`, `add-email-again.json` | The signed permission for the two accounts, and the same once more |
-| `permissions-list.json` | The Permissions page after that. The rows in the reply of `rules.add` are the same ones |
+| `permissions-list.json` | The Permissions page while it counts. `rule_id` in the reply of `rules.add` is the `id` of its row |
 | `add-grant-changed.json` | The service changed the tool after `rules.prepare` |
 | `add-stopped-by-deny.json` | A "Don't allow" arrived after `rules.prepare` |
 
@@ -44,9 +41,8 @@ Each file holds `{request, reply}`.
    beside the button that it counts on this computer only. With `this_computer_only`, say nothing.
    If `from_ms` is present, say “Counts on this computer only. On all your computers from <time>.” Format the Unix milliseconds in the reader's time zone, rounding up to the next full minute and including the day when it isn't today.
 
-**The reply of `rules.add`** has the form that it always had. For a tool it's `outcome`, `rule_id` and
-`shared: true`. The outcome is `added`, or `unchanged` if this permission already counted. For email
-it's `rules`, with a row for each account in the order of the request, each with `fleet`.
+**The reply of `rules.add`** has the form that it always had: `outcome`, `rule_id` and
+`shared: true`. The outcome is `added`, or `unchanged` if this permission already counted.
 
 **Refusals** are error frames like those of every operation of the app, so `reply` holds `code`,
 `message` and sometimes `detail`:

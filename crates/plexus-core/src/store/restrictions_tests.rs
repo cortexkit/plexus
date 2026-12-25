@@ -1,6 +1,6 @@
 use super::*;
 use crate::catalog::CatalogReconciler;
-use crate::email::{Account, Recipients, SignIn};
+use crate::email::{Account, Recipients};
 use crate::governance::Denial;
 use crate::manifest::{ingest_value, TargetKind};
 use crate::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
@@ -8,7 +8,6 @@ use crate::scope::{CallScope, ScopeDescription, ScopeReadError, ScopeReader, Sco
 use crate::storage::catalog_plugins::{
     AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth, OWNER, PLUGIN_CARRIER,
 };
-use crate::storage::email_rules::ReviewedAccount;
 use crate::storage::target_rules::{
     NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget, TargetRuleMatches,
 };
@@ -67,16 +66,12 @@ fn tool(name: &str, annotations: Value) -> DiscoveredAction {
     }
 }
 
-fn sign_in() -> SignIn {
-    SignIn {
-        credential_id: Some(CREDENTIAL.into()),
-        account_id: Some("account".into()),
-        address: Some("me@example.com".into()),
-    }
-}
-
 fn account() -> Account {
-    sign_in().account().unwrap()
+    Account {
+        credential_id: CREDENTIAL.into(),
+        account_id: "account".into(),
+        address: "me@example.com".into(),
+    }
 }
 
 /// One computer's store and the journals beside it.
@@ -381,17 +376,14 @@ const KINDS: &[Kind] = &[
         name: "email block",
         set: |c| {
             c.store()
-                .add_email_rules(
-                    OWNER,
-                    &[ReviewedAccount::new(MAIL, &account())],
-                    &[sign_in()],
+                .put_email_rule(
+                    MAIL,
+                    &account(),
                     AGENT,
                     &Recipients::Exact(FRIEND.into()),
                     RuleEffect::Deny,
-                    target_rules::owner_rule_actor(OWNER),
-                    None,
                 )
-                .map(|outcome| assert_eq!(outcome.unwrap().rules.len(), 1))
+                .map(|_| ())
                 .map_err(|error| error.to_string())
         },
         lift: |c| {

@@ -2418,15 +2418,6 @@
             "audience": [
               "phone"
             ],
-            "description": "The email account behind each connected mail service.",
-            "name": "connections.email_senders",
-            "surface": "management",
-            "title": "See the addresses that mail is sent from"
-          },
-          {
-            "audience": [
-              "phone"
-            ],
             "description": "What the installed plugins need from a service such as Google.",
             "name": "connections.sign_in_scopes",
             "surface": "management",
@@ -3419,11 +3410,6 @@
             "description": "Read connection health, bots and search usage for the operator app",
             "kind": "query",
             "name": "connections.overview"
-          },
-          {
-            "description": "Read verified email sender accounts for the operator app",
-            "kind": "query",
-            "name": "connections.email_senders"
           },
           {
             "description": "Read the OAuth scopes installed plugins need for a sign-in provider",

@@ -3,77 +3,31 @@
 use super::catalog_plugins::OWNER;
 use super::fleet_allows::CallAllows;
 use super::fleet_denies::CallDenies;
-use super::fleet_guard::PlaceForDenies;
 use super::target_rules::{
-    self, Allowed, CoveringDeny, RevokeReason, RevokeRuleOutcome, RuleCaller, RuleChange,
-    RuleEffect, RuleHolder, RuleMatch, TargetRuleMatches,
+    self, Allowed, RevokeReason, RevokeRuleOutcome, RuleCaller, RuleChange, RuleEffect, RuleHolder,
+    RuleMatch, TargetRuleMatches,
 };
 use super::*;
 use crate::email::{Account, Recipients, SignIn};
 use crate::fleet_guard::unasked::account_key;
-use crate::governance::{CatalogDenial, ConnectionDenial, Denial, PolicyDenial};
+use crate::governance::{CatalogDenial, ConnectionDenial, Denial};
 use crate::manifest::{AppManifest, TargetKind};
 use crate::{rule_journal, targets::Target};
 use rusqlite::{params, Row, Transaction};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ReviewedAccount {
-    pub connection_id: String,
-    pub credential_id: String,
-    pub account_id: String,
-    pub address: String,
+/// A connection of a plugin that can send email.
+struct MailConnection {
+    credential_id: Option<String>,
+    manifest: AppManifest,
 }
 
-impl ReviewedAccount {
-    pub(crate) fn new(connection: &str, account: &Account) -> Self {
-        Self {
-            connection_id: connection.into(),
-            credential_id: account.credential_id.clone(),
-            account_id: account.account_id.clone(),
-            address: account.address.clone(),
-        }
-    }
-}
-
-#[derive(Debug, Serialize)]
-pub struct ChangedAccount {
-    pub connection_id: String,
-    pub reason: &'static str,
-}
-
-#[derive(Debug)]
-pub enum SaveEmailRulesError {
-    ScopeChanged(Vec<ChangedAccount>),
-    ActionUnavailable,
-    /// The permission would have no effect.
-    StoppedByDeny(Box<CoveringDeny>),
-}
-
-/// What a person's choice about email left behind.
-#[derive(Debug, PartialEq, Eq)]
-pub struct SavedEmailRules {
-    /// The rules that count on this computer only.
-    pub rules: Vec<EmailRule>,
-    /// The rows of the "Don't allow" that count on all of the person's computers.
-    pub shared_rows: Vec<String>,
-}
-
-pub struct EmailConnection {
-    pub id: String,
-    pub service: String,
-    pub credential_id: Option<String>,
-}
-
-impl EmailConnection {
-    pub fn sign_in(&self, sign_ins: &[SignIn]) -> SignIn {
+impl MailConnection {
+    /// The account that it sends from now.
+    fn sender(&self, sign_ins: &[SignIn]) -> Option<Account> {
         sign_ins
             .iter()
-            .find(|row| row.credential_id == self.credential_id)
-            .cloned()
-            .unwrap_or_default()
+            .find(|row| row.credential_id == self.credential_id)?
+            .account()
     }
 }
 
@@ -124,88 +78,56 @@ impl PlexusStore {
         }
         .map_err(|_| Denial::StoreFailure)
     }
-    pub fn email_connections(
-        &self,
-        owner: &str,
-        connection: Option<&str>,
-    ) -> Result<Vec<EmailConnection>, StoreError> {
-        self.inner.with_read(|conn| {
-            load_connections(conn, owner, connection)
-                .map(|rows| rows.into_iter().map(|(row, _)| row).collect())
-        })
-    }
 
-    /// Whether a permission to send email could be saved now, asked before the person verifies.
-    pub fn check_email_permission(
+    /// Whether a person could let this Fonso send email from `sender` to these recipients now, so
+    /// that a card may offer it.
+    pub(crate) fn can_allow_email(
         &self,
         owner: &str,
-        reviews: &[ReviewedAccount],
+        (connection, sender): (&str, &Account),
         sign_ins: &[SignIn],
         agent: &str,
         recipients: &Recipients,
-    ) -> Result<Result<(), SaveEmailRulesError>, StoreError> {
+    ) -> Result<bool, StoreError> {
         self.inner.with_read(|conn| {
-            check_permission_on_conn(conn, owner, reviews, sign_ins, agent, recipients)
+            let Ok(tools) = sending_tools_on_conn(conn, owner, (connection, sender), sign_ins)?
+            else {
+                return Ok(false);
+            };
+            let allow = Allowed::by_email_rule(connection, agent, sender, &tools, recipients);
+            Ok(target_rules::covering_deny_on(conn, owner, &allow)?.is_none())
         })
     }
 
-    /// With a place, a block becomes one for all of the person's computers in
-    /// the same transaction, if it can.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_email_rules(
+    /// For tests that start with an existing rule, also with a "Don't allow", which no card makes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn put_email_rule(
         &self,
-        owner: &str,
-        reviews: &[ReviewedAccount],
-        sign_ins: &[SignIn],
+        connection: &str,
+        account: &Account,
         agent: &str,
         recipients: &Recipients,
         effect: RuleEffect,
-        actor: AuditActor<'_>,
-        place: Option<PlaceForDenies>,
-    ) -> Result<Result<SavedEmailRules, SaveEmailRulesError>, StoreError> {
+    ) -> Result<EmailRule, StoreError> {
+        let sign_in = SignIn {
+            credential_id: Some(account.credential_id.clone()),
+            account_id: Some(account.account_id.clone()),
+            address: Some(account.address.clone()),
+        };
         let journal = self.restriction_journal();
-        let add = |conn: &Connection| {
-            let scopes = match reviewed_actions(conn, owner, reviews, sign_ins)? {
-                Ok(scopes) => scopes,
-                Err(error) => return Ok(Err(error)),
+        self.inner.with_conn_fenced(|tx| {
+            let from = (connection, account);
+            let tools = sending_tools_on_conn(tx, OWNER, from, &[sign_in])?
+                .expect("this account can send email");
+            let rule = EmailRule {
+                effect,
+                ..new_allow(from, agent, tools, recipients)
             };
-            if effect == RuleEffect::Allow {
-                // A deny may have been added while the person was verifying.
-                if let Err(error) = refuse_without_effect(conn, owner, &scopes, agent, recipients)?
-                {
-                    return Ok(Err(error));
-                }
-            }
-            let rules = add_reviewed_rules(
-                conn, owner, scopes, agent, recipients, effect, actor, "applied",
-            )?;
-            for rule in &rules {
-                restrictions::record_email_block(conn, journal.as_deref(), &rule.rule_id, true)?;
-            }
-            Ok(Ok(rules))
-        };
-        let (rules, shared) = if effect == RuleEffect::Allow {
-            (
-                self.inner.with_conn_fenced(|tx| add(tx))?,
-                BTreeMap::default(),
-            )
-        } else {
-            self.write_deny(place, add)?
-        };
-        Ok(rules.map(|mut rules| {
-            // One plugin can have several accounts, and a shared block is about all of them.
-            let mut shared_rows = Vec::new();
-            rules.retain(|rule| match shared.get(&rule.rule_id) {
-                Some(row) => {
-                    if !shared_rows.contains(&row.row_id) {
-                        shared_rows.push(row.row_id.clone());
-                    }
-                    false
-                }
-                None => true,
-            });
-            SavedEmailRules { rules, shared_rows }
-        }))
+            let actor = target_rules::owner_rule_actor(OWNER);
+            let rule = add_rule(tx, OWNER, actor, rule, "applied")?;
+            restrictions::record_email_block(tx, journal.as_deref(), &rule.rule_id, true)?;
+            Ok(rule)
+        })
     }
 
     pub fn list_email_rules(
@@ -379,28 +301,24 @@ pub(super) fn keep_shared_on_conn(
     recipients: &Recipients,
     sign_ins: &[SignIn],
 ) -> rusqlite::Result<bool> {
-    let Some((connection, _)) = load_connections(conn, OWNER, Some(connection_id))?.pop() else {
+    let Some(mail) = mail_connection_on_conn(conn, OWNER, connection_id)? else {
         return Ok(false);
     };
-    let Some(sender) = connection
-        .sign_in(sign_ins)
-        .account()
+    let Some(sender) = mail
+        .sender(sign_ins)
         .filter(|sender| account_key(&sender.address) == account)
     else {
         return Ok(false);
     };
-    let review = ReviewedAccount::new(connection_id, &sender);
-    let Ok(scopes) = reviewed_actions(conn, OWNER, &[review], sign_ins)? else {
+    let from = (connection_id, &sender);
+    let Ok(tools) = sending_tools_on_conn(conn, OWNER, from, sign_ins)? else {
         return Ok(false);
     };
-    add_reviewed_rules(
+    add_rule(
         conn,
         OWNER,
-        scopes,
-        agent,
-        recipients,
-        RuleEffect::Allow,
         target_rules::PLEXUS_ACTOR,
+        new_allow(from, agent, tools, recipients),
         target_rules::GROUP_LEFT_REASON,
     )?;
     Ok(true)
@@ -431,41 +349,18 @@ pub(super) fn save_offered_rule_on(
         .holder
         .agent_id()
         .ok_or(rusqlite::Error::InvalidQuery)?;
-    let review = ReviewedAccount::new(&offered.connection, sender);
-    let scopes = match reviewed_actions(tx, &offered.owner, &[review], sign_ins)? {
+    let from = (offered.connection.as_str(), sender);
+    let tools = match sending_tools_on_conn(tx, &offered.owner, from, sign_ins)? {
         // A rule that leaves out the held action would not cover the next send.
-        Ok(scopes)
-            if scopes
-                .iter()
-                .all(|(_, _, actions)| actions.contains(&offered.action)) =>
-        {
-            scopes
-        }
-        Ok(_) | Err(SaveEmailRulesError::ActionUnavailable) => {
-            return Ok(Err(Denial::Catalog(CatalogDenial::Disabled)));
-        }
-        Err(SaveEmailRulesError::ScopeChanged(changes)) => {
-            let gone = changes
-                .iter()
-                .any(|change| change.reason == CONNECTION_GONE);
-            return Ok(Err(if gone {
-                Denial::Connection(ConnectionDenial::NotFound)
-            } else {
-                Denial::EmailSenderUnverified
-            }));
-        }
-        Err(SaveEmailRulesError::StoppedByDeny(_)) => {
-            return Ok(Err(Denial::Policy(PolicyDenial::TargetDenied)));
-        }
+        Ok(tools) if tools.contains(&offered.action) => tools,
+        Ok(_) => return Ok(Err(Denial::Catalog(CatalogDenial::Disabled))),
+        Err(denial) => return Ok(Err(denial)),
     };
-    add_reviewed_rules(
+    add_rule(
         tx,
         &offered.owner,
-        scopes,
-        agent,
-        &Recipients::Exact(address.into()),
-        RuleEffect::Allow,
         target_rules::owner_rule_actor(&offered.owner),
+        new_allow(from, agent, tools, &Recipients::Exact(address.into())),
         "applied",
     )?;
     Ok(Ok(()))
@@ -552,193 +447,107 @@ pub(super) fn match_rules_and_denies_on<'a>(
     Ok(TargetRuleMatches::Targets(winners))
 }
 
-fn load_connections(
+/// `None` when the connection is gone or its plugin can't send email.
+fn mail_connection_on_conn(
     conn: &Connection,
     owner: &str,
-    connection: Option<&str>,
-) -> rusqlite::Result<Vec<(EmailConnection, AppManifest)>> {
-    conn.prepare(
-        "SELECT c.connection_id, c.credential_binding, m.manifest_json
-        FROM connections c JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
-        WHERE c.principal=?1 AND (?2 IS NULL OR c.connection_id=?2) AND c.status<>'revoked'
-          AND m.status='active' ORDER BY c.connection_id",
-    )?
-    .query_map((owner, connection, CATALOG_PRINCIPAL), |row| {
-        let manifest = parse_json_column::<AppManifest>(&row.get::<_, String>(2)?)?;
-        let credential_id = row
-            .get::<_, Option<Vec<u8>>>(1)?
-            .map(|bytes| {
-                super::connections_store::decode_connection_binding(&bytes)
-                    .map(|binding| match binding {
-                        crate::credentials::ConnectionCredentialBinding::Reference(id) => id,
+    connection: &str,
+) -> rusqlite::Result<Option<MailConnection>> {
+    let found = conn
+        .query_row(
+            "SELECT c.credential_binding, m.manifest_json
+             FROM connections c JOIN app_manifests m ON m.principal=?3 AND m.key=c.app_key
+             WHERE c.principal=?1 AND c.connection_id=?2 AND c.status<>'revoked'
+               AND m.status='active'",
+            (owner, connection, CATALOG_PRINCIPAL),
+            |row| {
+                let manifest = parse_json_column::<AppManifest>(&row.get::<_, String>(1)?)?;
+                let credential_id = row
+                    .get::<_, Option<Vec<u8>>>(0)?
+                    .map(|bytes| {
+                        super::connections_store::decode_connection_binding(&bytes)
+                            .map(|binding| match binding {
+                                crate::credentials::ConnectionCredentialBinding::Reference(id) => {
+                                    id
+                                }
+                            })
+                            .map_err(|error| {
+                                rusqlite::Error::ToSqlConversionFailure(Box::new(
+                                    std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+                                ))
+                            })
                     })
-                    .map_err(|error| {
-                        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            error,
-                        )))
-                    })
-            })
-            .transpose()?;
-        Ok((
-            EmailConnection {
-                id: row.get(0)?,
-                service: manifest.name.clone(),
-                credential_id,
+                    .transpose()?;
+                Ok(MailConnection {
+                    credential_id,
+                    manifest,
+                })
             },
-            manifest,
-        ))
-    })?
-    .filter_map(|row| match row {
-        Ok((_, ref manifest))
-            if !manifest
-                .actions_baseline
-                .iter()
-                .any(|action| action.email_send == Some(true)) =>
-        {
-            None
-        }
-        other => Some(other),
-    })
-    .collect()
-}
-
-const CONNECTION_GONE: &str = "connection_gone";
-
-type ReviewedScopes = Vec<(String, Account, Vec<String>)>;
-
-fn reviewed_actions(
-    conn: &Connection,
-    owner: &str,
-    reviews: &[ReviewedAccount],
-    sign_ins: &[SignIn],
-) -> rusqlite::Result<Result<ReviewedScopes, SaveEmailRulesError>> {
-    let mut scopes = Vec::new();
-    let mut changes = Vec::new();
-    let mut missing_actions = false;
-    for review in reviews {
-        let changed = |reason| ChangedAccount {
-            connection_id: review.connection_id.clone(),
-            reason,
-        };
-        let Some((connection, manifest)) =
-            load_connections(conn, owner, Some(&review.connection_id))?.pop()
-        else {
-            changes.push(changed(CONNECTION_GONE));
-            continue;
-        };
-        let sign_in = connection.sign_in(sign_ins);
-        if connection.credential_id.as_deref() != Some(&review.credential_id)
-            || sign_in
-                .account_id
-                .as_deref()
-                .is_some_and(|id| id != review.account_id)
-        {
-            changes.push(changed("account_changed"));
-            continue;
-        }
-        let Some(account) = sign_in.account() else {
-            changes.push(changed("sender_unverified"));
-            continue;
-        };
-        if account.address != review.address {
-            changes.push(changed("address_changed"));
-            continue;
-        }
-        let mut actions = Vec::new();
-        for action in manifest
+        )
+        .optional()?;
+    Ok(found.filter(|mail| {
+        mail.manifest
             .actions_baseline
             .iter()
-            .filter(|action| action.email_send == Some(true) && action.unavailable.is_none())
-        {
-            let active = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM catalog_actions
-                WHERE principal=?1 AND connection_id=?2 AND name=?3 AND status='active')",
-                (owner, &connection.id, &action.name),
-                |row| row.get::<_, bool>(0),
-            )?;
-            if active {
-                actions.push(action.name.clone());
-            }
-        }
-        actions.sort();
-        missing_actions |= actions.is_empty();
-        scopes.push((connection.id, account, actions));
+            .any(|action| action.email_send == Some(true))
+    }))
+}
+
+/// The tools with which this connection can send email from `sender` now, or why it can't.
+fn sending_tools_on_conn(
+    conn: &Connection,
+    owner: &str,
+    (connection, sender): (&str, &Account),
+    sign_ins: &[SignIn],
+) -> rusqlite::Result<Result<Vec<String>, Denial>> {
+    let Some(mail) = mail_connection_on_conn(conn, owner, connection)? else {
+        return Ok(Err(Denial::Connection(ConnectionDenial::NotFound)));
+    };
+    if mail.sender(sign_ins).as_ref() != Some(sender) {
+        return Ok(Err(Denial::EmailSenderUnverified));
     }
-    Ok(if !changes.is_empty() {
-        Err(SaveEmailRulesError::ScopeChanged(changes))
-    } else if missing_actions {
-        Err(SaveEmailRulesError::ActionUnavailable)
+    let mut tools = Vec::new();
+    for action in mail
+        .manifest
+        .actions_baseline
+        .iter()
+        .filter(|action| action.email_send == Some(true) && action.unavailable.is_none())
+    {
+        let active = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM catalog_actions
+             WHERE principal=?1 AND connection_id=?2 AND name=?3 AND status='active')",
+            (owner, connection, &action.name),
+            |row| row.get::<_, bool>(0),
+        )?;
+        if active {
+            tools.push(action.name.clone());
+        }
+    }
+    tools.sort();
+    Ok(if tools.is_empty() {
+        Err(Denial::Catalog(CatalogDenial::Disabled))
     } else {
-        Ok(scopes)
+        Ok(tools)
     })
 }
 
-/// Whether this permission can be saved now.
-pub(super) fn check_permission_on_conn(
-    conn: &Connection,
-    owner: &str,
-    reviews: &[ReviewedAccount],
-    sign_ins: &[SignIn],
+/// A permission that isn't saved yet.
+fn new_allow(
+    (connection, account): (&str, &Account),
     agent: &str,
+    actions: Vec<String>,
     recipients: &Recipients,
-) -> rusqlite::Result<Result<(), SaveEmailRulesError>> {
-    match reviewed_actions(conn, owner, reviews, sign_ins)? {
-        Ok(scopes) => refuse_without_effect(conn, owner, &scopes, agent, recipients),
-        Err(error) => Ok(Err(error)),
+) -> EmailRule {
+    EmailRule {
+        rule_id: new_id("plxe"),
+        connection_id: connection.into(),
+        agent_id: agent.into(),
+        account: account.clone(),
+        actions,
+        recipients: recipients.clone(),
+        effect: RuleEffect::Allow,
+        created_at_ms: now_ms(),
     }
-}
-
-/// Refuse a permission that a "Don't allow" would leave without any effect.
-fn refuse_without_effect(
-    conn: &Connection,
-    owner: &str,
-    scopes: &ReviewedScopes,
-    agent: &str,
-    recipients: &Recipients,
-) -> rusqlite::Result<Result<(), SaveEmailRulesError>> {
-    for (connection, account, actions) in scopes {
-        let allow = Allowed::by_email_rule(connection, agent, account, actions, recipients);
-        if let Some(deny) = target_rules::covering_deny_on(conn, owner, &allow)? {
-            return Ok(Err(SaveEmailRulesError::StoppedByDeny(Box::new(deny))));
-        }
-    }
-    Ok(Ok(()))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn add_reviewed_rules(
-    tx: &Connection,
-    owner: &str,
-    scopes: ReviewedScopes,
-    agent: &str,
-    recipients: &Recipients,
-    effect: RuleEffect,
-    actor: AuditActor<'_>,
-    applied_reason: &'static str,
-) -> rusqlite::Result<Vec<EmailRule>> {
-    let now = now_ms();
-    scopes
-        .into_iter()
-        .map(|(connection_id, account, actions)| {
-            add_rule(
-                tx,
-                owner,
-                actor,
-                EmailRule {
-                    rule_id: new_id("plxe"),
-                    connection_id,
-                    agent_id: agent.into(),
-                    account,
-                    actions,
-                    recipients: recipients.clone(),
-                    effect,
-                    created_at_ms: now,
-                },
-                applied_reason,
-            )
-        })
-        .collect()
 }
 
 fn add_rule(

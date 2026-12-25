@@ -35,7 +35,7 @@ mod allows;
 pub(crate) mod catching_up;
 #[path = "fleet_guard/from_page.rs"]
 mod from_page;
-pub use from_page::{PageAllow, PageAllowRefused, PageAllowTaken, PageChoice};
+pub use from_page::{PageAllow, PageAllowRefused, PageAllowTaken};
 #[path = "fleet_guard/signed.rs"]
 mod signed;
 pub(crate) use signed::SignedChoice;

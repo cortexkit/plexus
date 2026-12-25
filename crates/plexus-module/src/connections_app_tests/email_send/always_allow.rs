@@ -344,27 +344,9 @@ fn a_change_between_card_and_answer_saves_nothing_and_sends_nothing() {
     type Change = fn(Between);
     let cases: [(&str, Change); 7] = [
         ("target_denied", |b| {
-            let sign_ins = plexus_core::email::list_sign_ins(&*b.vault).unwrap();
+            let to = Recipients::Exact(TO.into());
             b.store
-                .add_email_rules(
-                    OWNER,
-                    &[ReviewedAccount {
-                        connection_id: CONNECTION.into(),
-                        credential_id: CREDENTIAL.into(),
-                        account_id: ACCOUNT.into(),
-                        address: ADDRESS.into(),
-                    }],
-                    &sign_ins,
-                    AGENT,
-                    &Recipients::Exact(TO.into()),
-                    RuleEffect::Deny,
-                    AuditActor {
-                        kind: "direct",
-                        principal: OWNER,
-                    },
-                    None,
-                )
-                .unwrap()
+                .put_email_rule(CONNECTION, &sender(), AGENT, &to, RuleEffect::Deny)
                 .unwrap();
         }),
         ("target_denied", |b| b.deny(RuleTarget::Action)),

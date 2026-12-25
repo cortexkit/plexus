@@ -356,28 +356,10 @@ fn gmail_refuses_content_the_card_cannot_show_before_any_card() {
 #[test]
 fn gmail_sends_to_a_covered_address_without_a_card() {
     let google = Google::gmail("pending");
-    let sign_ins = google.engine.credential_source().email_sign_ins().unwrap();
+    let to = Recipients::Exact(TO.into());
     google
         .store
-        .add_email_rules(
-            OWNER,
-            &[ReviewedAccount {
-                connection_id: google.connection.clone(),
-                credential_id: CREDENTIAL.into(),
-                account_id: ACCOUNT.into(),
-                address: ADDRESS.into(),
-            }],
-            &sign_ins,
-            AGENT,
-            &Recipients::Exact(TO.into()),
-            RuleEffect::Allow,
-            AuditActor {
-                kind: "direct",
-                principal: OWNER,
-            },
-            None,
-        )
-        .unwrap()
+        .put_email_rule(&google.connection, &sender(), AGENT, &to, RuleEffect::Allow)
         .unwrap();
     let covered = json!({"to":[TO],"subject":"Status","body":"Hello"});
     let outcome = google.call(ACTION, covered).unwrap();

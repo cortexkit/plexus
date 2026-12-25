@@ -30,8 +30,6 @@ pub(super) const REMOVE_MCP: &str = "connections.remove_mcp";
 mod added_mcp;
 #[path = "app_ops/all_computers.rs"]
 mod all_computers;
-#[path = "app_ops/email.rs"]
-mod email;
 #[path = "connections_app/tools.rs"]
 mod tools;
 
@@ -244,11 +242,7 @@ impl Request {
             Method::AddRule => {
                 let mut params = envelope.params;
                 let signed = all_computers::take_container(state, &mut params)?;
-                if params.get("email").is_some() {
-                    self.add_email_rule(state, params, signed).await
-                } else {
-                    self.add_rule(state, decode(params)?, signed).await
-                }
+                self.add_rule(state, decode(params)?, signed).await
             }
             Method::PrepareRule => self.prepare_rule(state, envelope.params).await,
             Method::ListPolicies => self.list_policies(state, decode(envelope.params)?).await,
@@ -485,9 +479,9 @@ impl Request {
         let checked = self.check_rule(state, params).await?;
         if let Some(container) = signed {
             let allow = all_computers::tool_allow(&checked);
-            let (rows, is_new) = self.take_signed(state, container, allow).await?;
+            let (row_id, is_new) = self.take_signed(state, container, allow).await?;
             let outcome = if is_new { "added" } else { "unchanged" };
-            return Ok(json!({"outcome":outcome,"rule_id":rows[0],"shared":true}));
+            return Ok(json!({"outcome":outcome,"rule_id":row_id,"shared":true}));
         }
         let CheckedRule {
             connection,
