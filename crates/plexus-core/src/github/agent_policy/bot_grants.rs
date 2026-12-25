@@ -1,11 +1,23 @@
 //! This computer's vault snapshot and wake-up stream for GitHub bot grants.
 
-use super::{model::lower_hex, wire::refuse, ReadFailure};
+use super::model::lower_hex;
 use crate::credentials::CkcredRoutePeer;
 use serde::Deserialize;
 use serde_json::Value;
 
 pub use super::model::Binding;
+
+/// Why there is no view of the vault's bot grants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadFailure {
+    /// The vault doesn't know the call.
+    Unsupported,
+    /// The vault doesn't decide by its grants.
+    NotInGrantsMode,
+    /// It didn't answer, or not in a form that can be read. This says nothing
+    /// about its grants.
+    Unreadable,
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "snake_case")]
@@ -14,13 +26,11 @@ enum Mode {
     Grants,
 }
 
+/// Which bot has which repositories.
 #[derive(Debug)]
-pub enum ActiveBotGrants {
-    Policy,
-    Grants {
-        generation: u64,
-        bindings: Vec<Binding>,
-    },
+pub struct ActiveBotGrants {
+    pub generation: u64,
+    pub bindings: Vec<Binding>,
 }
 
 #[derive(Deserialize)]
@@ -50,15 +60,28 @@ pub fn decode_active(value: Value) -> Result<ActiveBotGrants, ReadFailure> {
         .ok_or(ReadFailure::Unreadable)?;
     let fields = Fields::deserialize(result).map_err(|_| ReadFailure::Unreadable)?;
     match (fields.mode, fields.generation, fields.bindings) {
-        (Mode::Policy, None, None) => Ok(ActiveBotGrants::Policy),
+        (Mode::Policy, None, None) => Err(ReadFailure::NotInGrantsMode),
         (Mode::Grants, Some(generation), Some(bindings)) if bindings.iter().all(valid_binding) => {
-            Ok(ActiveBotGrants::Grants {
+            Ok(ActiveBotGrants {
                 generation,
                 bindings,
             })
         }
         _ => Err(ReadFailure::Unreadable),
     }
+}
+
+fn refuse(value: &Value) -> Result<(), ReadFailure> {
+    for path in ["/code", "/error", "/result/error"] {
+        if let Some(error) = value.pointer(path) {
+            let code = error.as_str().or_else(|| error["code"].as_str());
+            return Err(match code {
+                Some("unknown_method" | "unsupported_method") => ReadFailure::Unsupported,
+                _ => ReadFailure::Unreadable,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn valid_binding(binding: &Binding) -> bool {

@@ -429,7 +429,7 @@ pub struct PlexusStore {
     hub_events_ready: tokio::sync::Notify,
     pub(crate) usage_outbox: usage_outbox::Wake,
     github_bot_binding_changed: tokio::sync::Notify,
-    github_bot_routing: std::sync::RwLock<github_bot_grants::RoutingMode>,
+    github_vault_view: std::sync::RwLock<github_bot_grants::VaultView>,
     github_move_dispatches: github_store::agent_move::Dispatches,
     /// Resume removal of outbox markers whose trigger event is gone; restart on open.
     orphan_sweep_after: std::sync::Mutex<Option<String>>,
@@ -669,13 +669,6 @@ impl PlexusStore {
                 &invalid.join(", "),
             )));
         }
-        let github_bot_routing = store.with_read(|conn| {
-            Ok(if github_bot_grants::last_seen_grants(conn)? {
-                github_bot_grants::RoutingMode::Fenced
-            } else {
-                github_bot_grants::RoutingMode::Policy
-            })
-        })?;
         fleet_watches::repair_local_watch_suspensions(&store)?;
         store.watch_committed_changes()?;
         Ok(Self {
@@ -688,7 +681,7 @@ impl PlexusStore {
             hub_events_ready: tokio::sync::Notify::new(),
             usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
-            github_bot_routing: std::sync::RwLock::new(github_bot_routing),
+            github_vault_view: Default::default(),
             github_move_dispatches: Default::default(),
             orphan_sweep_after: Default::default(),
             ci_runs: Default::default(),

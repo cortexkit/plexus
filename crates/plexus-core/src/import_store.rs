@@ -84,16 +84,14 @@ const TABLES: &[&str] = &[
     "github_attested_probe",
     "github_repo_binding",
     "github_bot_package_decision",
-    // Keep the switch and each agent's recorded policy version across cutover.
+    // Only an older version uses these two. Its own store move carried them, so
+    // it must find them again if it runs on this store once more.
     "policy_apply_switch",
     "policy_applied",
-    // Imported bot bindings must wait for a successful bot_grants.active read,
-    // just like bindings restored from a database backup.
+    // That the vault once gave its view of the bots, and which one.
     "github_bot_grants_observation",
-    // One-tap repository proposals and cards for the approving device (phone or
-    // desktop). Without them the new store would propose again and file a second
-    // card from a session that cannot claim the first, so the owner's answer would
-    // be lost.
+    // What the vault answered about each bot's repositories. The next look asks
+    // again, but until then the settings page tells from these how far a bot is.
     "github_manifest_binding",
     "github_installation_look",
     "github_bot_receipt",

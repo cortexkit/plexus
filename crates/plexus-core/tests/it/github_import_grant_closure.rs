@@ -670,61 +670,25 @@ fn create_issue_stays_grantable_but_is_implied_by_no_write() {
     assert_eq!(actions(&calls), ["create_issue"]);
 }
 
-/// The signed policy with only `actions`, and the bots it binds.
-fn signed_policy(
-    version: u64,
-    actions: &[&str],
-    bindings: Value,
-) -> (
-    plexus_core::github::agent_policy::ActivePolicy,
-    plexus_core::github::agent_policy::CheckedGitHub,
-) {
-    signed_policy_with(version, actions, bindings, |_| {})
-}
+type Served = plexus_core::github::agent_policy::CheckedGitHub;
 
-/// As [`signed_policy`], with a last change to its GitHub rules.
-fn signed_policy_with(
-    version: u64,
-    actions: &[&str],
-    bindings: Value,
-    change: impl FnOnce(&mut Value),
-) -> (
-    plexus_core::github::agent_policy::ActivePolicy,
-    plexus_core::github::agent_policy::CheckedGitHub,
-) {
-    use plexus_core::github::agent_policy::{check_github, ActivePolicy, AgentPolicy};
-    use sha2::{Digest, Sha256};
-
-    let mut rules: Value = serde_json::from_str(include_str!(
-        "../fixtures/vault-wire/agent-policy-v1/github.json"
-    ))
-    .unwrap();
-    rules["source"] = json!({"release":"test-seed", "sha256":"aca7b285dce9d1ebff602aae291d0205779a932fc47cf2afd380b3ee5d91f1a7"});
-    rules["actions"].as_array_mut().unwrap().retain(|rule| {
-        rule["action"]
-            .as_str()
-            .is_some_and(|action| actions.contains(&action))
-    });
+/// What the carried rules serve with the shipped catalog, after a last change.
+fn served(change: impl FnOnce(&mut plexus_core::github::agent_policy::Rules)) -> Served {
+    let mut rules = plexus_core::github::vocabulary::rules().clone();
     change(&mut rules);
-    let bytes = json!({
-        "schema":"ck-agent-policy/v1", "version":version, "issued_at_unix_secs":1,
-        "root_key_id":"56fae12f77164627", "rule_sets":{"github":rules}, "bindings":bindings
-    })
-    .to_string();
-    let policy = AgentPolicy::parse(&bytes).unwrap();
-    let checked = check_github(&policy, &github_manifest().manifest.actions_baseline);
-    let active = ActivePolicy {
-        policy,
-        policy_sha256: format!("{:x}", Sha256::digest(&bytes)),
-        manifest_version: 41,
-        rollout: None,
-    };
-    (active, checked)
+    plexus_core::github::agent_policy::check_github(
+        &rules,
+        &github_manifest().manifest.actions_baseline,
+    )
 }
 
-fn the_imported_bot() -> Value {
-    json!([{"service":"github","agent":"agent-fixture",
-        "identity":"github_app:app-fixture","resources":["org/repo"]}])
+/// As [`served`], with only `actions` of the requests.
+fn served_only(actions: &[&str]) -> Served {
+    served(|rules| {
+        rules
+            .actions
+            .retain(|rule| actions.contains(&rule.action.as_str()));
+    })
 }
 
 fn import_new_app(store: &PlexusStore) {
@@ -752,24 +716,23 @@ fn bind_by_the_vaults_grants(store: &PlexusStore) {
 
 /// Returns whether the plan still has changes afterwards.
 fn apply_the_vaults_grants(store: &PlexusStore) -> bool {
-    use plexus_core::agent_registry::BotResidence;
-    use plexus_core::github::agent_policy::{bot_grants::ActiveBotGrants, check_github};
-
-    let bindings = signed_policy(3, &[], the_imported_bot()).0.policy.bindings;
-    let view = ActiveBotGrants::Grants {
-        generation: 1,
-        bindings,
-    };
+    observe_the_vaults_view(store);
     store
-        .observe_github_bot_grants(&view, None, &|_| BotResidence::Local)
-        .unwrap()
-        .unwrap();
-    let rules = plexus_core::github::vocabulary::rules();
-    let checked = check_github(&rules.policy, &github_manifest().manifest.actions_baseline);
-    store
-        .apply_github_policy((&rules, &checked))
+        .apply_github_policy(&served(|_| {}))
         .unwrap()
         .has_eligible_agents()
+}
+
+fn observe_the_vaults_view(store: &PlexusStore) {
+    use plexus_core::agent_registry::BotResidence;
+    use plexus_core::github::agent_policy::bot_grants::decode_active;
+    let view = json!({"result":{"mode":"grants","generation":1,"bindings":[
+        {"service":"github","agent":"agent-fixture","identity":"github_app:app-fixture",
+         "resources":["org/repo"]}]}});
+    store
+        .observe_github_bot_grants(&decode_active(view).unwrap(), &|_| BotResidence::Local)
+        .unwrap()
+        .unwrap();
 }
 
 #[test]
@@ -806,39 +769,32 @@ const RUN_WRITES: [&str; 6] = [
 /// requests existed has neither.
 const RUN_READS: [&str; 2] = ["github.actions.job.get", "github.actions.run.get"];
 
-/// Each request on a workflow run with the vault's name for it and GitHub's
-/// path as the vault writes it.
-fn run_requests() -> [(&'static str, &'static str, Value); 6] {
+/// Each request on a workflow run with the vault's name for it.
+fn run_requests() -> [(&'static str, Value); 6] {
     let request = |action: &str, target: Value, body: Value| json!({"action":action, "repository":"org/repo", "target":target, "body":body});
     [
         (
             "github.actions.run.cancel",
-            "runs/{run_id}/cancel",
             request("run cancel", json!({"run_id":123}), json!({})),
         ),
         (
             "github.actions.run.force_cancel",
-            "runs/{run_id}/force-cancel",
             request("run cancel", json!({"run_id":123}), json!({"force":true})),
         ),
         (
             "github.actions.run.rerun",
-            "runs/{run_id}/rerun",
             request("run rerun", json!({"run_id":123}), json!({})),
         ),
         (
             "github.actions.run.rerun_failed",
-            "runs/{run_id}/rerun-failed-jobs",
             request("run rerun", json!({"run_id":123}), json!({"failed":true})),
         ),
         (
             "github.actions.job.rerun",
-            "jobs/{job_id}/rerun",
             request("run rerun", json!({"job_id":456}), json!({})),
         ),
         (
             "github.actions.workflow.dispatch",
-            "workflows/{workflow_id}/dispatches",
             request(
                 "workflow run",
                 json!({"workflow":"ci.yml"}),
@@ -846,47 +802,6 @@ fn run_requests() -> [(&'static str, &'static str, Value); 6] {
             ),
         ),
     ]
-}
-
-/// Rules like those of a vocabulary that defines the run requests.
-fn rules_with_run_requests() -> (
-    plexus_core::github::agent_policy::ActivePolicy,
-    plexus_core::github::agent_policy::CheckedGitHub,
-) {
-    run_rules(true)
-}
-
-fn run_rules(
-    run_read: bool,
-) -> (
-    plexus_core::github::agent_policy::ActivePolicy,
-    plexus_core::github::agent_policy::CheckedGitHub,
-) {
-    signed_policy_with(1, &["comment", "issue_create"], json!([]), |rules| {
-        // The older rules this starts from already have the read of a job.
-        if run_read {
-            rules["kinds"].as_array_mut().unwrap().push(json!({
-                "kind":"github.actions.run.get", "class":"read", "approval":"none",
-                "identity":"agent", "consent":null, "ownership":null,
-                "credential":{"github_permissions":{"actions":"read"}},
-                "requests":[{"rest":{"host":"api.github.com", "method":"GET",
-                    "path":"/repos/{owner}/{repo}/actions/runs/{id}"}}]
-            }));
-        }
-        for (kind, path, _) in run_requests() {
-            rules["kinds"].as_array_mut().unwrap().push(json!({
-                "kind":kind, "class":"speech", "approval":"none", "identity":"agent",
-                "consent":null, "ownership":null,
-                "credential":{"github_permissions":{"actions":"write"}},
-                "requests":[{"rest":{"host":"api.github.com", "method":"POST",
-                    "path":format!("/repos/{{owner}}/{{repo}}/actions/{path}")}}]
-            }));
-            rules["actions"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!({"action":kind, "legs":[{"kind":kind, "optional":false}]}));
-        }
-    })
 }
 
 /// Records the kind and action each key was asked for.
@@ -963,7 +878,7 @@ fn forget_run_requests(fixture: &Imported) {
 fn send_every_run_request(fixture: &Imported, label: &str) -> Vec<Value> {
     run_requests()
         .into_iter()
-        .map(|(kind, _, request)| send(fixture, &format!("{label}-{kind}"), request).0)
+        .map(|(kind, request)| send(fixture, &format!("{label}-{kind}"), request).0)
         .collect()
 }
 
@@ -1000,8 +915,8 @@ fn an_existing_bot_gets_the_run_requests_with_the_rules_that_define_them() {
         }
         assert!(fixture.transport.requests().is_empty(), "{label}");
 
-        let (active, checked) = rules_with_run_requests();
-        let apply = || fixture.store.apply_github_policy((&active, &checked));
+        let checked = served(|_| {});
+        let apply = || fixture.store.apply_github_policy(&checked);
         assert!(!apply().unwrap().has_eligible_agents(), "{label}");
         let keys = Arc::new(AskedKeys::default());
         fixture.engine.set_github_policy_tokens(keys.clone());
@@ -1067,7 +982,12 @@ fn an_existing_bot_gets_the_run_requests_with_the_rules_that_define_them() {
 #[test]
 fn rules_without_the_read_of_a_run_serve_no_repeats() {
     let served = |run_read| {
-        let mut served = run_rules(run_read).1.served;
+        let mut served = served(|rules| {
+            rules
+                .kinds
+                .retain(|kind| run_read || kind.kind != "github.actions.run.get");
+        })
+        .served;
         served.retain(|action| action.starts_with("github.actions."));
         served
     };
@@ -1115,23 +1035,29 @@ fn new_rules_restore_neither_a_block_nor_a_removed_carrier_grant() {
         });
         forget_run_requests(&fixture);
         narrow(&fixture.store);
-        let (active, checked) = rules_with_run_requests();
-        fixture
-            .store
-            .apply_github_policy((&active, &checked))
-            .unwrap();
-        let (_, _, start) = run_requests().into_iter().last().unwrap();
+        apply_the_vaults_grants(&fixture.store);
+        let (_, start) = run_requests().into_iter().last().unwrap();
         let (reply, calls) = send(&fixture, label, start);
         assert_eq!(reply["result"]["status"], "refused", "{label}: {reply}");
         assert!(calls.is_empty(), "{label}");
     }
 }
 
-/// The vault lists what a Fonso's bot may do once its own grants decide it, so
-/// the Permissions page doesn't get the same permission from here as well.
+/// The vault lists what a Fonso's bot may do, so the Permissions page doesn't get
+/// the same permission from here as well. Before the vault ever gave its view,
+/// nothing else would list it.
 #[test]
-fn a_bot_the_vaults_grants_decide_has_no_permission_row_here() {
-    let fixture = with_imported_bot("vault-grants-rows", import_new_app);
+fn a_bot_the_vaults_view_names_has_no_permission_row_here() {
+    let fixture = with_imported_bot("vault-grants-rows", |store| {
+        control::import(
+            store,
+            "direct",
+            &inventory(&["create_issue"]),
+            &Repositories,
+            false,
+        )
+        .unwrap();
+    });
     let of_the_bot = || {
         plexus_core::permissions::list(&fixture.store, Some("agent-fixture"), 1)
             .unwrap()
@@ -1139,13 +1065,7 @@ fn a_bot_the_vaults_grants_decide_has_no_permission_row_here() {
             .map(|row| row.to_wire()["scope"].clone())
             .collect::<Vec<_>>()
     };
-    let (active, checked) = signed_policy(1, &["comment"], the_imported_bot());
-    fixture.store.set_github_policy_apply(true).unwrap();
-    fixture
-        .store
-        .apply_github_policy((&active, &checked))
-        .unwrap();
-    assert_eq!(of_the_bot(), ["github_bot_speak"]);
+    assert_eq!(of_the_bot(), ["github_bot_open_issues"]);
     apply_the_vaults_grants(&fixture.store);
     let kept = fixture
         .store
@@ -1157,26 +1077,18 @@ fn a_bot_the_vaults_grants_decide_has_no_permission_row_here() {
     assert_eq!(of_the_bot(), Vec::<Value>::new());
 }
 
-/// Without a choice only the vault's own grants are applied. A signed policy
-/// waits for the operator, and an explicit "off" holds in either mode.
+/// An older version could keep the vault's grants from being applied here. The
+/// person decides about bots only on the vault's cards.
 #[test]
-fn the_apply_switch_decides_when_an_operator_set_it() {
-    let written = |name, prepare: fn(&PlexusStore)| {
-        let fixture = with_imported_bot(name, |store| {
-            import_new_app(store);
-            prepare(store);
-        });
-        let (reply, _) = send(&fixture, name, wire("v14-issue-create"));
-        reply["result"]["status"] == "completed"
-    };
-    assert!(!written("grants-switched-off", |store| {
-        store.set_github_policy_apply(false).unwrap();
-        apply_the_vaults_grants(store);
-    }));
-    assert!(!written("policy-without-a-choice", |store| {
-        let (active, checked) = signed_policy(1, &["issue_create"], the_imported_bot());
-        store.apply_github_policy((&active, &checked)).unwrap();
-    }));
+fn a_switch_that_an_older_version_stored_changes_nothing() {
+    let fixture = with_imported_bot("old-apply-switch", import_new_app);
+    rusqlite::Connection::open(fixture._scratch.path())
+        .unwrap()
+        .execute("INSERT INTO policy_apply_switch VALUES ('github',0)", [])
+        .unwrap();
+    bind_by_the_vaults_grants(&fixture.store);
+    let (reply, _) = send(&fixture, "old-switch", wire("v14-issue-create"));
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
 }
 
 /// The person's own narrowing outlives every refresh of the vault's view.
@@ -1201,22 +1113,16 @@ fn a_block_the_person_set_stays_when_the_vaults_grants_bind_the_bot() {
     assert!(actions(&calls).is_empty());
 }
 
+/// The connection's own allow rules follow what this version serves, so that a
+/// request it no longer serves doesn't keep one.
 #[test]
-fn vault_import_dispatches_only_the_writes_granted_by_signed_policy() {
-    let apply = |store: &PlexusStore, version: u64, actions: &[&str]| {
-        let (active, checked) = signed_policy(version, actions, the_imported_bot());
-        store.apply_github_policy((&active, &checked)).unwrap();
-    };
-    let fixture = with_imported_bot("vault-import-write", |store| {
+fn the_owners_allow_rules_follow_the_served_requests() {
+    let fixture = with_imported_bot("owner-rules", |store| {
         import_new_app(store);
-        store.set_github_policy_apply(true).unwrap();
-        apply(store, 1, &["issue_create", "comment"]);
+        observe_the_vaults_view(store);
     });
-    let (reply, calls) = send(&fixture, "vault-issue-create", wire("v14-issue-create"));
-    assert_eq!(reply["result"]["status"], "completed", "{reply}");
-    assert_eq!(actions(&calls), ["create_issue"]);
-
-    let owner_selectors = || {
+    let owner_selectors = |served: &Served| {
+        fixture.store.apply_github_policy(served).unwrap();
         fixture
             .store
             .list_policies("direct", Some("github-handle-app-fixture"))
@@ -1226,22 +1132,16 @@ fn vault_import_dispatches_only_the_writes_granted_by_signed_policy() {
             .collect::<std::collections::BTreeSet<_>>()
     };
     assert_eq!(
-        owner_selectors(),
+        owner_selectors(&served_only(&["comment"])),
+        ["add_issue_comment".into()].into()
+    );
+    assert_eq!(
+        owner_selectors(&served_only(&["issue_create", "comment"])),
         ["add_issue_comment".into(), "create_issue".into()].into()
     );
-    apply(&fixture.store, 2, &["comment"]);
-    assert_eq!(owner_selectors(), ["add_issue_comment".into()].into());
-    let (reply, calls) = send(
-        &fixture,
-        "vault-narrowed-issue-create",
-        wire("v14-issue-create"),
-    );
-    assert_eq!(reply["result"]["status"], "refused", "{reply}");
-    assert_eq!(
-        actions(&calls),
-        ["create_issue"],
-        "no second write was sent"
-    );
+    let (reply, calls) = send(&fixture, "owner-rules", wire("v14-issue-create"));
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    assert_eq!(actions(&calls), ["create_issue"]);
 }
 
 #[test]

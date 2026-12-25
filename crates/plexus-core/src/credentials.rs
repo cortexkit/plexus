@@ -19,7 +19,7 @@ pub mod vault_start;
 pub use installation_repositories::{
     InstallationRepositories, InstallationRepositoriesFailure, InstallationRepository,
 };
-pub use policy_token::{PolicyToken, PolicyTokenFailure, PolicyTokenMode, PolicyTokenRejection};
+pub use policy_token::PolicyTokenFailure;
 
 use crate::fingerprint;
 
@@ -652,14 +652,6 @@ pub trait CkcredRoutePeer: Send + Sync {
         Err(CkcredRouteError::Transport)
     }
 
-    fn watch_policy(&self) -> Result<CkcredWatch, CkcredRouteError> {
-        Err(CkcredRouteError::Transport)
-    }
-
-    fn policy_active(&self) -> Result<serde_json::Value, CkcredRouteError> {
-        self.call("policy.active", serde_json::json!({}))
-    }
-
     fn watch_bot_grants(&self) -> Result<CkcredWatch, CkcredRouteError> {
         Err(CkcredRouteError::Transport)
     }
@@ -673,15 +665,14 @@ pub trait CkcredRoutePeer: Send + Sync {
         identity: &str,
         kind: &str,
         resource: &str,
-        policy_version: Option<i64>,
         binding: Option<&crate::github::vocabulary::ActionBinding>,
-    ) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
-        let mut params = policy_token::params(identity, kind, resource, policy_version);
+    ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
+        let mut params = policy_token::params(identity, kind, resource);
         if binding.is_some() {
             policy_token::include_action(&mut params, binding, self.supports_policy_token_action());
         }
         self.call_with_refusal(policy_token::OPERATION, params)
-            .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable.into()))
+            .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable))
             .and_then(|reply| policy_token::decode(WipingValue(reply)))
             .map_err(CredentialFailure::after_vault_read)
     }
@@ -1207,7 +1198,7 @@ impl SubcCkcredRoutePeer {
         let connection_file = self.connection_file.clone();
         let mut subscription = run_on(runtime, async move {
             // The vault has one watch per route. Use a separate consumer's
-            // route so opening bot_grants.watch cannot replace policy.watch.
+            // route so opening bot_grants.watch cannot replace another watch.
             let consumer = if operation == "bot_grants.watch" {
                 bot_grants_consumer
                     .get_or_try_init(|| async {
@@ -1299,14 +1290,6 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         self.watch_operation("auth.watch_scoped")
     }
 
-    fn watch_policy(&self) -> Result<CkcredWatch, CkcredRouteError> {
-        self.watch_operation("policy.watch")
-    }
-
-    fn policy_active(&self) -> Result<serde_json::Value, CkcredRouteError> {
-        self.call_preserving_refusal("policy.active", serde_json::json!({}), Default::default())
-    }
-
     fn watch_bot_grants(&self) -> Result<CkcredWatch, CkcredRouteError> {
         self.watch_operation("bot_grants.watch")
     }
@@ -1324,14 +1307,10 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         identity: &str,
         kind: &str,
         resource: &str,
-        policy_version: Option<i64>,
         binding: Option<&crate::github::vocabulary::ActionBinding>,
-    ) -> Result<PolicyToken, CredentialFailure<PolicyTokenRejection>> {
-        self.call_policy_token(
-            policy_token::params(identity, kind, resource, policy_version),
-            binding,
-        )
-        .map_err(CredentialFailure::after_vault_read)
+    ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
+        self.call_policy_token(policy_token::params(identity, kind, resource), binding)
+            .map_err(CredentialFailure::after_vault_read)
     }
 
     fn manifest_call(

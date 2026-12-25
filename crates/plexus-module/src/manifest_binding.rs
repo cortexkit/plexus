@@ -4,7 +4,7 @@
 
 use crate::{blocking_section, ModuleState};
 use plexus_core::github::manifest_binding::{DiscoveryPass, Progress, DISCOVERY_INTERVAL};
-use plexus_core::storage::github_bot_grants::RoutingMode;
+use plexus_core::storage::github_bot_grants::VaultView;
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
@@ -53,7 +53,7 @@ fn spawn_every(
                 _ = tick.tick() => {},
             }
             blocking_section(|| {
-                let current = state.store().github_bot_routing_mode() == RoutingMode::Grants;
+                let current = state.store().github_vault_view() == VaultView::Current;
                 if was_current != current {
                     was_current = current;
                     progress = Progress::default();
@@ -168,12 +168,12 @@ mod tests {
     }
     /// The vault answers with a view that names no bot.
     fn view_arrives(store: &plexus_core::PlexusStore) {
-        let view = ActiveBotGrants::Grants {
+        let view = ActiveBotGrants {
             generation: 1,
             bindings: vec![],
         };
         store
-            .observe_github_bot_grants(&view, None, &|_| BotResidence::Local)
+            .observe_github_bot_grants(&view, &|_| BotResidence::Local)
             .unwrap()
             .unwrap();
     }

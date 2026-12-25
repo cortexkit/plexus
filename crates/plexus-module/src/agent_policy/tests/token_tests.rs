@@ -15,11 +15,6 @@ const IMPORTED_CONNECTION: &str = "github-handle-app-fixture";
 const IDENTITY: &str = "github_app:app-fixture";
 const FIXTURE: &str =
     include_str!("../../../../plexus-core/tests/fixtures/vault-policy-token-v1/cases.json");
-const DRAFT: &str = include_str!(
-    "../../../../plexus-core/tests/fixtures/agent_policy/github-rules-revision-2-kinds.draft.json"
-);
-const SEARCH_RULES: &str =
-    include_str!("../../../../plexus-core/tests/fixtures/agent_policy/github-rules-2026.12.6.json");
 const SEARCH_KIND: &str = "github.search.issues";
 const SEARCH_DIGEST: &str = "2cbf0e03742c6c3162ab574e191fa1bdaeebd8d1c9099263ae48e520d64938d2";
 const SEARCH_ACTION: &str = "github.issue.search";
@@ -31,22 +26,6 @@ const ISSUE_DIGEST: &str = "f1b5b722c455cee2c8a00420c04c6bbe34751fb3545ba470f3a6
 const ISSUE_EDIT_DIGEST: &str = "8a937a0a3e88ad4f638fdd2b5fb81893d94250ea045d2531f2066d6011195e33";
 const WRONG_DIGEST: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
-fn draft_policy() -> Value {
-    let mut reply = ready_for(2, AGENT, IDENTITY, REPO);
-    let mut policy: Value =
-        serde_json::from_str(reply["result"]["policy_text"].as_str().unwrap()).unwrap();
-    let rules = &mut policy["rule_sets"]["github"];
-    rules["revision"] = json!(2);
-    rules["kinds"]
-        .as_array_mut()
-        .unwrap()
-        .extend(serde_json::from_str::<Vec<Value>>(DRAFT).unwrap());
-    let text = policy.to_string();
-    reply["result"]["policy_sha256"] = json!(format!("{:x}", Sha256::digest(&text)));
-    reply["result"]["policy_text"] = json!(text);
-    reply
-}
-
 fn vector(name: &str) -> Value {
     serde_json::from_str::<Value>(FIXTURE).unwrap()["cases"]
         .as_array()
@@ -57,8 +36,25 @@ fn vector(name: &str) -> Value {
         .clone()
 }
 
+/// A recorded reply that gives a key, as the vault gives it by its grants.
+fn granted(name: &str) -> Value {
+    let mut reply = vector(name);
+    reply["result"]["mode"] = json!("grants");
+    reply
+}
+
+/// The bots' view with this bot's repositories, or without the bot.
+fn grants_view(generation: u64, repositories: &[&str]) -> Value {
+    let bindings = if repositories.is_empty() {
+        json!([])
+    } else {
+        json!([{"service":"github","agent":AGENT,"identity":IDENTITY,"resources":repositories}])
+    };
+    view_of(generation, bindings)
+}
+
 struct TokenVault {
-    active: Vault,
+    bots: Vault,
     reply: Mutex<Result<Value, CkcredRouteError>>,
     repo_replies: Mutex<BTreeMap<String, Value>>,
     calls: Mutex<Vec<(String, Value)>>,
@@ -81,9 +77,6 @@ impl CkcredRoutePeer for TokenVault {
     }
 
     fn call(&self, op: &str, args: Value) -> Result<Value, CkcredRouteError> {
-        if op == "policy.active" {
-            return self.active.call(op, args);
-        }
         let resource = args["resource"].as_str().unwrap_or("").to_owned();
         self.calls.lock().unwrap().push((op.into(), args));
         match op {
@@ -101,16 +94,12 @@ impl CkcredRoutePeer for TokenVault {
         }
     }
 
-    fn watch_policy(&self) -> Result<CkcredWatch, CkcredRouteError> {
-        self.active.watch_policy()
-    }
-
     fn bot_grants_active(&self) -> Result<Value, CkcredRouteError> {
-        self.active.bot_grants_active()
+        self.bots.bot_grants_active()
     }
 
     fn watch_bot_grants(&self) -> Result<CkcredWatch, CkcredRouteError> {
-        self.active.watch_bot_grants()
+        self.bots.watch_bot_grants()
     }
 }
 
@@ -122,54 +111,30 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(apply: bool) -> Self {
-        Self::with_policy(apply, ready_for(1, AGENT, IDENTITY, REPO))
+    /// The vault's view binds the bot to its repository.
+    fn new() -> Self {
+        Self::with_actions(&[])
     }
 
-    fn with_policy(apply: bool, active: Value) -> Self {
-        Self::with_policy_and_actions(apply, active, &[])
+    fn with_actions(extra_actions: &[&str]) -> Self {
+        let view = grants_view(1, &[REPO]);
+        Self::on_connection("conn-react", view, extra_actions, true)
     }
 
-    fn with_policy_and_actions(apply: bool, active: Value, extra_actions: &[&str]) -> Self {
-        Self::with_credential_setup(apply, active, extra_actions, true)
-    }
-
-    fn with_credential_setup(
-        apply: bool,
-        active: Value,
-        extra_actions: &[&str],
-        configure_policy_tokens: bool,
-    ) -> Self {
-        Self::on_connection(
-            "conn-react",
-            apply,
-            active,
-            extra_actions,
-            configure_policy_tokens,
-        )
-    }
-
-    /// A bot on an imported handle's connection, with version 1 applied, on a
-    /// computer that holds no role.
-    fn without_a_role() -> Self {
-        let active = ready_for(1, AGENT, IDENTITY, REPO);
-        let mut fixture = Self::on_connection(IMPORTED_CONNECTION, true, active, &[], true);
-        let runtime = &mut Arc::get_mut(&mut fixture.state).unwrap().runtime;
-        runtime.without_a_role();
-        fixture
+    /// The bot is set up, but the vault has no view to give.
+    fn waiting() -> Self {
+        Self::on_connection("conn-react", policy_mode(), &[], true)
     }
 
     fn on_connection(
         connection: &str,
-        apply: bool,
-        active: Value,
+        view: Value,
         extra_actions: &[&str],
         configure_policy_tokens: bool,
     ) -> Self {
-        let version = active["result"]["version"].clone();
         let vault = Arc::new(TokenVault {
-            active: Vault::new(active),
-            reply: Mutex::new(Ok(vector("issue_none_kind"))),
+            bots: Vault::new(view),
+            reply: Mutex::new(Ok(granted("issue_none_kind"))),
             repo_replies: Mutex::default(),
             calls: Mutex::default(),
             action_capability: AtomicBool::new(false),
@@ -209,12 +174,7 @@ impl Fixture {
         if configure_policy_tokens {
             configure_tokens(&mut state_mut.runtime, &state_mut.health);
         }
-        state.store().set_github_policy_apply(apply).unwrap();
         assert!(refresh(&state, vault.as_ref()));
-        if apply {
-            let status = health(&state);
-            assert_eq!(status["apply"]["applied_version"], version, "{status}");
-        }
         transport.set_response_for_method(
             "github.issue.get",
             "",
@@ -236,7 +196,12 @@ impl Fixture {
         }
     }
 
-    /// Start the policy worker and wait until it holds both vault watches.
+    fn view(&self, view: Value) {
+        self.vault.bots.answer(view);
+        refresh(&self.state, self.vault.as_ref());
+    }
+
+    /// Start the worker and wait until it holds the vault's watch.
     async fn start_worker(&self) -> (mpsc::Sender<()>, tokio::task::JoinHandle<()>) {
         let (stop, rx) = mpsc::channel(1);
         let worker = spawn(
@@ -244,29 +209,8 @@ impl Fixture {
             rx,
             self.state.health.agent_policy_wakes.clone(),
         );
-        let vault = &self.vault.active;
-        until(|| {
-            !vault.watches.lock().unwrap().is_empty()
-                && !vault.grants_watches.lock().unwrap().is_empty()
-        })
-        .await;
+        until(|| self.vault.bots.watched()).await;
         (stop, worker)
-    }
-
-    /// Publish a new policy version and tell the first policy watch about it.
-    async fn publish_policy(&self, version: i64) {
-        self.vault
-            .active
-            .reply(ready_for(version, AGENT, IDENTITY, REPO));
-        let watch = self.vault.active.watches.lock().unwrap()[0].clone();
-        watch
-            .send(
-                json!({"kind":"changed","epoch":"00112233445566778899aabbccddeeff",
-                "seq":version,"version":null,"policy_sha256":null}),
-            )
-            .await
-            .expect("the worker still holds its first policy watch");
-        until(|| health(&self.state)["apply"]["applied_version"] == version).await;
     }
 
     async fn send(&self, tool: &str, arguments: Value) -> Value {
@@ -303,11 +247,10 @@ impl Fixture {
         .await
     }
 
-    fn restart_without_active_policy(&self) {
-        *self.state.health.agent_policy.lock().unwrap() = Snapshot::default();
-        self.vault.active.reply(no_policy());
-        assert!(refresh(&self.state, self.vault.as_ref()));
-        assert_eq!(health(&self.state)["state"], "none");
+    /// As with a catalog that lacks every GitHub action.
+    fn serve_nothing(&self) {
+        let mut snapshot = self.state.health.agent_policy.lock().unwrap();
+        snapshot.checked.as_mut().unwrap().github = check_github(vocabulary::rules(), &[]);
     }
 
     fn reopen(self) -> Self {
@@ -345,79 +288,43 @@ impl Fixture {
             self.state.health.agent_policy_wakes.read.notified(),
         )
         .await
-        .expect("credential refusal should wake the policy reader");
+        .expect("credential refusal should wake the reader of the vault's view");
     }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_computer_without_a_role_loads_the_policy_and_serves_its_fonsos_bot() {
-    // The store keeps version 1 applied, as after a move or a restart.
-    let f = Fixture::without_a_role();
-    *f.state.health.agent_policy.lock().unwrap() = Snapshot::default();
-    f.vault.active.reply(ready_for(2, AGENT, IDENTITY, REPO));
+async fn a_computer_without_a_role_reads_the_view_and_serves_its_fonsos_bot() {
+    let mut f = Fixture::on_connection(IMPORTED_CONNECTION, policy_mode(), &[], true);
+    Arc::get_mut(&mut f.state).unwrap().runtime.without_a_role();
+    f.vault.bots.answer(grants_view(2, &[REPO]));
 
     let (stop, worker) = f.start_worker().await;
     assert!(!f.state.runtime.watch_github.held());
-    assert_loaded(&f.state, 2, &ready_for(2, AGENT, IDENTITY, REPO));
-    assert_eq!(health(&f.state)["apply"]["applied_version"], 2);
+    assert_eq!(health(&f.state)["state"], "current");
     let reply = f.write("without-a-role", comment()).await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
-    assert_eq!(f.vault.calls(), [narrowed("add_issue_comment", 2)]);
+    assert_eq!(f.vault.calls(), [narrowed("add_issue_comment")]);
     assert_eq!(f.transport.requests().len(), 1);
     stop.send(()).await.unwrap();
     worker.await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_policy_change_notice_applies_without_a_role() {
-    let f = Fixture::without_a_role();
-    let (stop, worker) = f.start_worker().await;
-    let reads = f.vault.active.calls();
-
-    f.publish_policy(2).await;
-    assert!(!f.state.runtime.watch_github.held());
-    assert_eq!(f.vault.active.calls(), reads + 1);
-    let reply = f.write("after-notice", comment()).await;
-    assert_eq!(reply["result"]["status"], "completed", "{reply}");
-    assert_eq!(f.vault.calls(), [narrowed("add_issue_comment", 2)]);
-    stop.send(()).await.unwrap();
-    worker.await.unwrap();
-}
-
-fn grants_view(generation: u64, repositories: &[&str]) -> Value {
-    let bindings = if repositories.is_empty() {
-        json!([])
-    } else {
-        json!([{"service":"github","agent":AGENT,"identity":IDENTITY,"resources":repositories}])
-    };
-    json!({"result":{"mode":"grants","generation":generation,"bindings":bindings}})
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bot_grants_switch_and_revoke_notices_reread_and_move_binding_generation() {
-    let f = Fixture::new(false);
-    let v = &f.vault.active;
-    *v.grants_view.lock().unwrap() =
-        Some(json!({"result":{"mode":"policy","generation":null,"bindings":null}}));
-    let (stop, rx) = mpsc::channel(1);
-    let worker = spawn(
-        f.state.clone(),
-        rx,
-        f.state.health.agent_policy_wakes.clone(),
-    );
-    until(|| !v.grants_watches.lock().unwrap().is_empty()).await;
-    let watch = v.grants_watches.lock().unwrap()[0].clone();
+    let f = Fixture::waiting();
+    let v = &f.vault.bots;
+    let (stop, worker) = f.start_worker().await;
+    let watch = v.watches.lock().unwrap()[0].clone();
     let store = f.state.store();
     let start = store.github_repo_binding_generation().unwrap();
     assert!(store.github_handle_for_repo(REPO).unwrap().is_some());
-    let reads = v.grants_reads.load(Ordering::SeqCst);
-    *v.grants_view.lock().unwrap() = Some(grants_view(7, &[SECOND_REPO]));
-    watch.send(json!({"mode":"grants","generation":1,"kind":"changed","epoch":"00000000000000000000000000000000","seq":2})).await.unwrap();
+    let reads = v.reads();
+    v.answer(grants_view(7, &[SECOND_REPO]));
+    watch.send(notice(1)).await.unwrap();
     until(|| store.github_handle_for_repo(SECOND_REPO).unwrap().is_some()).await;
-    assert_eq!(v.grants_reads.load(Ordering::SeqCst), reads + 1);
+    assert_eq!(v.reads(), reads + 1);
     assert!(store.github_handle_for_repo(REPO).unwrap().is_none());
     assert_eq!(store.github_repo_binding_generation().unwrap(), start + 2);
-    assert_eq!(store.github_policy_applied_version(AGENT).unwrap(), None);
     // The `gh` shim takes a repository's Fonso from these two reads alone, so
     // they must follow the grants with their members unchanged.
     let bindings =
@@ -433,24 +340,19 @@ async fn bot_grants_switch_and_revoke_notices_reread_and_move_binding_generation
         json!({"result":{"generation":start + 2,"bindings":bindings,"unusable":[]}})
     );
 
-    *v.grants_view.lock().unwrap() = Some(grants_view(8, &[]));
-    watch.send(json!({"mode":"grants","generation":8,"kind":"changed","epoch":"00000000000000000000000000000000","seq":3})).await.unwrap();
+    v.answer(grants_view(8, &[]));
+    watch.send(notice(8)).await.unwrap();
     until(|| store.github_handle_for_repo(SECOND_REPO).unwrap().is_none()).await;
     assert_eq!(store.github_repo_binding_generation().unwrap(), start + 3);
-    assert_eq!(v.grants_reads.load(Ordering::SeqCst), reads + 2);
+    assert_eq!(v.reads(), reads + 2);
     stop.send(()).await.unwrap();
     worker.await.unwrap();
 }
 
-/// The requests on workflow runs are newer than the carried vocabulary. Even a
-/// bot that already holds the action gets a refusal that names the reason, and
-/// the vault isn't asked for a key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_request_names_its_own_permission_to_the_vault() {
-    let f = Fixture::with_policy_and_actions(false, ready(1), &["cancel_workflow_run"]);
-    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
-    assert!(refresh(&f.state, f.vault.as_ref()));
-    grants_token(&f);
+    let f = Fixture::with_actions(&["cancel_workflow_run"]);
+    f.vault.action_capability.store(true, Ordering::SeqCst);
     let request = json!({"action":"run cancel","repository":REPO,"target":{"run_id":123}});
     let reply = f.write("run-cancel", request).await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
@@ -461,7 +363,7 @@ async fn a_run_request_names_its_own_permission_to_the_vault() {
     assert_eq!(f.transport.requests().len(), 1);
 }
 
-async fn grants_comment(f: &Fixture, nonce: &str) -> Value {
+async fn comment_with_digest(f: &Fixture, nonce: &str) -> Value {
     f.send(
         "github",
         write_arguments(nonce, comment(), Some(&json!(COMMENT_DIGEST))),
@@ -469,30 +371,11 @@ async fn grants_comment(f: &Fixture, nonce: &str) -> Value {
     .await
 }
 
-fn grants_token(f: &Fixture) {
-    f.vault.action_capability.store(true, Ordering::SeqCst);
-    let mut reply = vector("issue_none_kind");
-    reply["result"]["mode"] = json!("grants");
-    f.vault.set_token_reply(reply);
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bot_absent_from_frozen_policy_mints_grants_tokens_for_covered_legs() {
-    let f = Fixture::with_policy(false, ready(1));
-    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
-    assert!(refresh(&f.state, f.vault.as_ref()));
-    assert_eq!(
-        f.state
-            .store()
-            .github_policy_applied_version(AGENT)
-            .unwrap(),
-        None
-    );
-    grants_token(&f);
-    // A null policy reply does not replace the frozen rule sets with an empty set.
-    f.vault.active.reply(no_policy());
-    assert!(refresh(&f.state, f.vault.as_ref()));
-    let reply = grants_comment(&f, "grants-only-agent").await;
+async fn a_key_request_names_the_bot_the_repository_the_kind_and_the_action() {
+    let f = Fixture::new();
+    f.vault.action_capability.store(true, Ordering::SeqCst);
+    let reply = comment_with_digest(&f, "key-request").await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     let calls = f.vault.calls();
     assert_eq!(
@@ -508,15 +391,13 @@ async fn bot_absent_from_frozen_policy_mints_grants_tokens_for_covered_legs() {
     assert_eq!(f.transport.requests().len(), 1);
 }
 
-/// A new computer never had a signed policy. The vault's grants bind its bots,
-/// and the carried vocabulary says which requests exist.
+/// The vault's grants bind the bots, and the carried vocabulary says which
+/// requests exist.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn without_any_signed_policy_the_vocabulary_serves_the_bots_the_vault_binds() {
-    let f = Fixture::with_policy(true, no_policy());
-    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
-    grants_token(&f);
-    assert!(refresh(&f.state, f.vault.as_ref()));
-    let reply = f.write("no-policy-comment", comment()).await;
+async fn the_vocabulary_serves_the_bots_that_the_vault_binds() {
+    let f = Fixture::new();
+    f.vault.action_capability.store(true, Ordering::SeqCst);
+    let reply = f.write("vocabulary-comment", comment()).await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     for path in [
         "",
@@ -549,24 +430,19 @@ async fn without_any_signed_policy_the_vocabulary_serves_the_bots_the_vault_bind
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bot_grants_startup_fence_refuses_read_and_write_until_a_successful_read() {
-    let f = Fixture::with_policy(false, draft_policy());
-    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
-    assert!(refresh(&f.state, f.vault.as_ref()));
-
-    let f = f.reopen();
+async fn after_a_start_reads_and_writes_wait_for_the_vaults_view() {
+    let f = Fixture::new().reopen();
     assert!(
         f.state
             .store()
             .github_handle_for_repo(REPO)
             .unwrap()
             .is_some(),
-        "the stale binding survived restart"
+        "the binding from before survived the restart"
     );
-    *f.vault.active.grants_view.lock().unwrap() = None;
-    *f.vault.active.reply.lock().unwrap() = Err(CkcredRouteError::NotSent);
+    f.vault.bots.fail();
     refresh(&f.state, f.vault.as_ref());
-    let reply = grants_comment(&f, "wait-for-view").await;
+    let reply = comment_with_digest(&f, "wait-for-view").await;
     assert_eq!(
         reply["result"]["refusal_code"], "handle_credential_unresolvable{class: transient}",
         "{reply}"
@@ -579,20 +455,39 @@ async fn bot_grants_startup_fence_refuses_read_and_write_until_a_successful_read
     assert!(f.vault.calls().is_empty());
     assert!(f.transport.requests().is_empty());
 
-    grants_token(&f);
-    f.vault.active.reply(draft_policy());
-    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
-    refresh(&f.state, f.vault.as_ref());
-    let reply = grants_comment(&f, "wait-for-view").await;
+    f.view(grants_view(1, &[REPO]));
+    let reply = comment_with_digest(&f, "wait-for-view").await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     let reply = f.send("github_read", read_arguments("", REPO_DIGEST)).await;
     assert_eq!(reply["result"]["status"], 200, "{reply}");
     assert_eq!(f.transport.requests().len(), 2);
+    // A read that fails later changes nothing.
+    f.vault.bots.fail();
+    refresh(&f.state, f.vault.as_ref());
+    let reply = comment_with_digest(&f, "view-stays").await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+}
+
+/// Only bot work waits. A Fonso without a bot gets the answer that says so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fonso_without_a_bot_has_nothing_to_wait_for() {
+    let f = Fixture::waiting();
+    rusqlite::Connection::open(f.scratch.path())
+        .unwrap()
+        .execute_batch("DELETE FROM github_repo_binding; DELETE FROM github_app_handle;")
+        .unwrap();
+    let reply = f.write("no-bot", comment()).await;
+    assert_eq!(
+        reply["result"]["refusal_code"], "agent_handle_unknown",
+        "{reply}"
+    );
+    let reply = f.read_root("").await;
+    assert_eq!(reply["error"]["code"], "repository_not_visible", "{reply}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn draft_suffix_reads_narrow_to_their_concrete_kinds() {
-    let f = Fixture::with_policy(true, draft_policy());
+async fn suffix_reads_narrow_to_their_concrete_kinds() {
+    let f = Fixture::new();
     let sha = "a4ac141eb425b37be8767bec0288378eac16e9b5f1";
     for (path, query) in [
         (
@@ -613,12 +508,12 @@ async fn draft_suffix_reads_narrow_to_their_concrete_kinds() {
     assert_eq!(
         f.vault.calls(),
         [
-            narrowed("github.commit.check_runs", 2),
-            narrowed("github.git.matching_refs", 2),
-            narrowed("github.actions.run.jobs", 2),
-            narrowed("github.issue.get", 2),
-            narrowed("github.pull_request.get", 2),
-            narrowed("github.actions.job.get", 2),
+            narrowed("github.commit.check_runs"),
+            narrowed("github.git.matching_refs"),
+            narrowed("github.actions.run.jobs"),
+            narrowed("github.issue.get"),
+            narrowed("github.pull_request.get"),
+            narrowed("github.actions.job.get"),
         ]
     );
     assert_eq!(
@@ -628,8 +523,8 @@ async fn draft_suffix_reads_narrow_to_their_concrete_kinds() {
 }
 
 #[test]
-fn draft_timeline_narrows_as_a_named_catalog_leg() {
-    let f = Fixture::with_policy(true, draft_policy());
+fn the_timeline_narrows_as_a_named_catalog_leg() {
+    let f = Fixture::new();
     let engine = &f.state.runtime.engine;
     let action = "github.issue_timeline.list";
     let request = plexus_core::AuthorizationRequest::new(
@@ -649,7 +544,7 @@ fn draft_timeline_narrows_as_a_named_catalog_leg() {
         "{:?}",
         dispatch.outcome
     );
-    assert_eq!(f.vault.calls(), [narrowed(action, 2)]);
+    assert_eq!(f.vault.calls(), [narrowed(action)]);
     let status = health(&f.state);
     assert_eq!(
         status["token_legs"],
@@ -800,7 +695,7 @@ fn name_the_timeline_action(args: &mut Value) {
 fn poll_actor_timeline_uses_only_the_narrowed_handle_token() {
     let f = issue_search_fixture();
     let event = poll_actor_timeline(&f);
-    let (op, mut args) = narrowed(ACTOR_TIMELINE_ACTION, 6);
+    let (op, mut args) = narrowed(ACTOR_TIMELINE_ACTION);
     name_the_timeline_action(&mut args);
     assert_eq!(f.vault.calls(), [(op, args)]);
     assert_eq!(event.actor_logins, Some(vec!["timeline-reviewer".into()]));
@@ -818,7 +713,8 @@ fn poll_actor_timeline_uses_only_the_narrowed_handle_token() {
 
 #[test]
 fn poll_actor_timeline_uncovered_kind_never_reads_a_credential() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
+    f.serve_nothing();
     let event = poll_actor_timeline(&f);
     assert_eq!(f.vault.calls(), []);
     assert_handle_read_not_sent(&f, &event);
@@ -841,30 +737,18 @@ fn assert_handle_read_not_sent(f: &Fixture, event: &TriggerEvent) {
 }
 
 #[test]
-fn poll_actor_timeline_requires_a_grants_token_without_an_applied_policy() {
-    for token_is_grants in [true, false] {
-        let policy = issue_search_policy(ready_for(6, "other-agent", "github_app:other-app", REPO));
-        let f = Fixture::with_policy(false, policy);
-        *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
-        assert!(refresh(&f.state, f.vault.as_ref()));
-        assert_eq!(
-            f.state
-                .store()
-                .github_policy_applied_version(AGENT)
-                .unwrap(),
-            None
-        );
-        if token_is_grants {
-            grants_token(&f);
-        } else {
-            f.vault.action_capability.store(true, Ordering::SeqCst);
+fn poll_actor_timeline_uses_only_a_key_that_the_vaults_grants_gave() {
+    for by_grants in [true, false] {
+        let f = Fixture::new();
+        f.vault.action_capability.store(true, Ordering::SeqCst);
+        if !by_grants {
+            f.vault.set_token_reply(vector("issue_none_kind"));
         }
         let event = poll_actor_timeline(&f);
-        let (op, mut args) = narrowed(ACTOR_TIMELINE_ACTION, 6);
+        let (op, mut args) = narrowed(ACTOR_TIMELINE_ACTION);
         name_the_timeline_action(&mut args);
-        args.as_object_mut().unwrap().remove("policy_version");
         assert_eq!(f.vault.calls(), [(op, args)]);
-        if token_is_grants {
+        if by_grants {
             assert_eq!(event.actor_logins, Some(vec!["timeline-reviewer".into()]));
             assert!(f
                 .transport
@@ -878,21 +762,10 @@ fn poll_actor_timeline_requires_a_grants_token_without_an_applied_policy() {
 }
 
 #[test]
-fn poll_actor_timeline_is_fenced_even_with_a_checked_and_applied_policy() {
-    let f = issue_search_fixture();
-    *f.vault.active.grants_view.lock().unwrap() = Some(grants_view(1, &[REPO]));
+fn poll_actor_timeline_waits_for_the_vaults_view() {
+    let f = Fixture::new().reopen();
+    f.vault.bots.fail();
     assert!(refresh(&f.state, f.vault.as_ref()));
-    let f = f.reopen();
-    *f.vault.active.grants_view.lock().unwrap() = None;
-    assert!(refresh(&f.state, f.vault.as_ref()));
-    assert_eq!(health(&f.state)["version"], 6);
-    assert!(f
-        .state
-        .store()
-        .github_policy_applied_version(AGENT)
-        .unwrap()
-        .is_some());
-
     let event = poll_actor_timeline(&f);
     assert!(f.vault.calls().is_empty());
     assert_handle_read_not_sent(&f, &event);
@@ -908,38 +781,23 @@ fn comment() -> Value {
         "body":{"body":"verified"}})
 }
 
-fn narrowed(kind: &str, version: i64) -> (String, Value) {
+fn narrowed(kind: &str) -> (String, Value) {
     (
         "credential.policy_token".into(),
-        json!({"identity":IDENTITY,"service":"github",
-        "kind":kind,"resource":REPO,"policy_version":version}),
+        json!({"identity":IDENTITY,"service":"github","kind":kind,"resource":REPO}),
     )
 }
 
-fn issue_search_policy(mut reply: Value) -> Value {
-    let mut policy: Value =
-        serde_json::from_str(reply["result"]["policy_text"].as_str().unwrap()).unwrap();
-    let mut rules: Value = serde_json::from_str(SEARCH_RULES).unwrap();
-    rules["source"] = json!({"release":"cortexkit-defaults-2026.12.6",
-        "sha256":format!("{:x}", Sha256::digest(SEARCH_RULES))});
-    policy["rule_sets"]["github"] = rules;
-    policy["bindings"][0]["resources"] = json!([REPO, SECOND_REPO]);
-    let text = policy.to_string();
-    reply["result"]["policy_sha256"] = json!(format!("{:x}", Sha256::digest(&text)));
-    reply["result"]["policy_text"] = json!(text);
-    reply
-}
-
 fn issue_search_fixture() -> Fixture {
-    let reply = issue_search_policy(ready_for(6, AGENT, IDENTITY, REPO));
-    let f = Fixture::with_policy_and_actions(true, reply, &[SEARCH_ACTION, SEARCH_KIND]);
+    let f = Fixture::with_actions(&[SEARCH_ACTION, SEARCH_KIND]);
+    f.view(grants_view(2, &[REPO, SECOND_REPO]));
     f.vault.action_capability.store(true, Ordering::Relaxed);
     for (repository, token) in [(REPO, "first-narrowed"), (SECOND_REPO, "second-narrowed")] {
         f.vault.repo_replies.lock().unwrap().insert(
             repository.into(),
             json!({"result":{
                 "token":token,"expires_at_ms":4_102_444_800_000_i64,"repositories":[repository],
-                "permissions":{"issues":"read","pull_requests":"read"}
+                "permissions":{"issues":"read","pull_requests":"read"},"mode":"grants"
             }}),
         );
     }
@@ -947,7 +805,7 @@ fn issue_search_fixture() -> Fixture {
 }
 
 fn search_mint(repository: &str) -> (String, Value) {
-    let (op, mut args) = narrowed(SEARCH_KIND, 6);
+    let (op, mut args) = narrowed(SEARCH_KIND);
     args["resource"] = json!(repository);
     args["action"] = json!(SEARCH_KIND);
     args["action_digest"] = json!(SEARCH_DIGEST);
@@ -1136,7 +994,7 @@ fn assert_digest_write_refusal(reply: &Value) {
 }
 
 async fn assert_digest_refuses_before_claim(request: Value, digest: &str) {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     let nonce = "refused";
     let args = write_arguments(nonce, request, Some(&json!(digest)));
     let reply = f.send("github", args).await;
@@ -1170,7 +1028,7 @@ async fn action_digest_uncovered_pre_read_never_claims() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn action_digest_is_not_part_of_the_fingerprint_or_terminal_reply() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     let legacy = f.write("legacy", comment()).await;
     assert_eq!(legacy["result"]["status"], "completed", "{legacy}");
     let checked = f
@@ -1203,17 +1061,14 @@ async fn action_digest_is_not_part_of_the_fingerprint_or_terminal_reply() {
     }
     assert_eq!(
         f.vault.calls(),
-        [
-            narrowed("add_issue_comment", 1),
-            narrowed("add_issue_comment", 1)
-        ]
+        [narrowed("add_issue_comment"), narrowed("add_issue_comment")]
     );
     assert_eq!(f.transport.requests().len(), 2);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn action_digest_malformed_refuses_by_field_on_writes_and_reads() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     for digest in [
         json!("F".repeat(64)),
         json!({"authorization":"not a digest"}),
@@ -1252,7 +1107,7 @@ async fn action_digest_malformed_refuses_by_field_on_writes_and_reads() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn action_digest_vault_capability_controls_pair_and_suffix_names_its_own_action() {
     for supported in [false, true] {
-        let f = Fixture::new(true);
+        let f = Fixture::new();
         f.vault
             .action_capability
             .store(supported, Ordering::Relaxed);
@@ -1262,7 +1117,7 @@ async fn action_digest_vault_capability_controls_pair_and_suffix_names_its_own_a
         ] {
             let reply = f.send("github_read", read_arguments(path, digest)).await;
             assert_eq!(reply["result"]["status"], 200, "{reply}");
-            let mut expected = narrowed(action, 1);
+            let mut expected = narrowed(action);
             if supported {
                 expected.1["action"] = json!(action);
                 expected.1["action_digest"] = json!(digest);
@@ -1287,8 +1142,7 @@ async fn action_digest_vault_capability_controls_pair_and_suffix_names_its_own_a
 /// says what it does, so each key request names that action.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_request_without_a_digest_still_names_its_action_to_the_vault() {
-    let active = ready_for(1, AGENT, IDENTITY, REPO);
-    let f = Fixture::with_policy_and_actions(true, active, &["add_reaction"]);
+    let f = Fixture::with_actions(&["add_reaction"]);
     f.vault.action_capability.store(true, Ordering::Relaxed);
     for path in ["", "issues/42"] {
         let reply = f.read_root(path).await;
@@ -1329,7 +1183,7 @@ async fn a_request_without_a_digest_still_names_its_action_to_the_vault() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn action_digest_vault_refusal_is_permanent_and_not_sent() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     f.vault.action_capability.store(true, Ordering::Relaxed);
     let transcript: Value = serde_json::from_str(include_str!(
         "../../../tests/fixtures/claustrum-broker-action/cases.json"
@@ -1408,7 +1262,7 @@ async fn action_digest_reply_contract() {
             false,
         ),
     ] {
-        let f = Fixture::new(true);
+        let f = Fixture::new();
         let reply = f.send(tool, args.clone()).await;
         assert_eq!(
             f.transport.requests().len(),
@@ -1469,15 +1323,15 @@ fn assert_transient_code_read_refusal(reply: Value, retryable: bool) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bot_token_cutover_missing_provider_refuses_without_vault_io() {
-    let f = Fixture::with_credential_setup(true, ready_for(1, AGENT, IDENTITY, REPO), &[], false);
+    let f = Fixture::on_connection("conn-react", grants_view(1, &[REPO]), &[], false);
     assert_transient_code_read_refusal(f.read_root("").await, true);
     assert!(f.vault.calls().is_empty());
     assert!(f.transport.requests().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bot_token_cutover_unapplied_policy_refuses_without_vault_io() {
-    let f = Fixture::new(false);
+async fn a_bot_without_the_vaults_view_refuses_without_vault_io() {
+    let f = Fixture::waiting();
     assert_transient_code_read_refusal(f.read_root("").await, true);
     assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
     assert!(f.vault.calls().is_empty());
@@ -1485,45 +1339,30 @@ async fn bot_token_cutover_unapplied_policy_refuses_without_vault_io() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bot_token_cutover_unmatched_suffix_refuses_without_vault_io() {
-    let f = Fixture::with_policy(true, draft_policy());
-    assert_transient_code_read_refusal(f.read_root("branches/main/protection").await, false);
+async fn a_path_that_the_rules_deny_refuses_without_vault_io() {
+    let f = Fixture::new();
+    assert_transient_code_read_refusal(f.read_root("collaborators").await, false);
     assert!(f.vault.calls().is_empty());
     assert!(f.transport.requests().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bot_token_cutover_ambiguous_suffix_refuses_without_vault_io() {
-    let mut reply = draft_policy();
-    let mut policy: Value =
-        serde_json::from_str(reply["result"]["policy_text"].as_str().unwrap()).unwrap();
-    let kinds = policy["rule_sets"]["github"]["kinds"]
-        .as_array_mut()
-        .unwrap();
-    let mut duplicate = kinds
-        .iter()
-        .find(|k| k["kind"] == "github.issue.get")
-        .unwrap()
-        .clone();
-    duplicate["kind"] = json!("github.issue.other_get");
-    kinds.push(duplicate);
-    let text = policy.to_string();
-    reply["result"]["policy_sha256"] = json!(format!("{:x}", Sha256::digest(&text)));
-    reply["result"]["policy_text"] = json!(text);
-    let f = Fixture::with_policy(true, reply);
-    assert_transient_code_read_refusal(f.read_root("issues/42").await, false);
-    assert!(f.vault.calls().is_empty());
-    assert!(f.transport.requests().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn bot_token_cutover_unsupported_vault_refuses_after_policy_token_probe() {
-    for code in ["unknown_method", "unsupported_method"] {
-        let f = Fixture::new(true);
-        f.vault.set_token_reply(json!({"code":code}));
+async fn a_vault_that_does_not_decide_by_its_grants_gives_no_key() {
+    let mut needs_reauth = vector("issue_needs_reauth");
+    needs_reauth["result"]["error"]["mode"] = json!("policy");
+    for reply in [
+        json!({"code":"unknown_method"}),
+        json!({"code":"unsupported_method"}),
+        vector("issue_none_kind"),
+        needs_reauth,
+    ] {
+        let f = Fixture::new();
+        f.vault.set_token_reply(reply);
         assert_transient_code_read_refusal(f.read_root("").await, true);
-        assert_eq!(f.vault.calls(), [narrowed("github.repo.get", 1)]);
+        assert_eq!(f.vault.calls(), [narrowed("github.repo.get")]);
         assert!(f.transport.requests().is_empty());
+        // The vault may have lost its view, so it is asked for that again.
+        f.assert_reader_woken().await;
     }
 }
 
@@ -1532,11 +1371,18 @@ async fn bot_token_cutover_read_bulk_reply_contract() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../plexus-core/tests/fixtures/gh_shim_wire/policy-token-refusals-v1");
     let regenerate = std::env::var("PLEXUS_REGENERATE_GH_ROUTE_REPLIES").as_deref() == Ok("1");
-    for (name, apply, path) in [
-        ("unmatched-suffix", true, "branches/main/protection"),
-        ("policy-not-applied", false, ""),
+    // The two samples keep the names that AFT knows them by.
+    for (name, retryable, path) in [
+        ("unmatched-suffix", false, "branches/main/protection"),
+        ("policy-not-applied", true, ""),
     ] {
-        let f = Fixture::with_policy(apply, draft_policy());
+        let f = if retryable {
+            Fixture::waiting()
+        } else {
+            let f = Fixture::new();
+            f.serve_nothing();
+            f
+        };
         let request = json!({"method":"github.read.bulk","params":{
             "action":"github.repo.get","repository":REPO,"args":{"path":path,"query":{}}
         }});
@@ -1548,7 +1394,7 @@ async fn bot_token_cutover_read_bulk_reply_contract() {
         )
         .await;
         let reply: Value = serde_json::from_slice(&body).unwrap();
-        assert_transient_code_read_refusal(reply.clone(), !apply);
+        assert_transient_code_read_refusal(reply.clone(), retryable);
         assert!(f.vault.calls().is_empty());
         assert!(f.transport.requests().is_empty());
         let mut sample = json!({"name":name,"request":request,"reply":reply});
@@ -1565,14 +1411,13 @@ async fn bot_token_cutover_read_bulk_reply_contract() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bot_token_cutover_never_requests_scoped_app_credentials() {
-    let f = Fixture::new(false);
-    let _ = f.write("unapplied", issue_edit()).await;
+    let f = Fixture::waiting();
+    let _ = f.write("waiting", issue_edit()).await;
     let _ = f.read_root("").await;
     let _ = f.read_root("issues/42").await;
-    f.state.store().set_github_policy_apply(true).unwrap();
-    assert!(refresh(&f.state, f.vault.as_ref()));
+    f.view(grants_view(1, &[REPO]));
     assert_eq!(
-        f.write("applied", issue_edit()).await["result"]["status"],
+        f.write("current", issue_edit()).await["result"]["status"],
         "completed"
     );
     for (op, args) in f.vault.calls() {
@@ -1587,12 +1432,12 @@ async fn bot_token_cutover_never_requests_scoped_app_credentials() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn applied_agent_refuses_bot_legs_after_restart_without_active_policy() {
-    let f = Fixture::new(true);
-    f.restart_without_active_policy();
-    let reads_before = f.vault.active.calls();
+async fn bot_legs_stop_when_the_vault_no_longer_has_a_view() {
+    let f = Fixture::new();
+    f.view(policy_mode());
+    let reads_before = f.vault.bots.reads();
 
-    let reply = f.write("restart-no-policy", comment()).await;
+    let reply = f.write("no-view", comment()).await;
     assert_eq!(
         reply["result"],
         json!({"status":"refused",
@@ -1600,27 +1445,8 @@ async fn applied_agent_refuses_bot_legs_after_restart_without_active_policy() {
             "retry_same_nonce":true}),
         "{reply}"
     );
-    f.assert_reader_woken().await;
     assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
-    f.assert_reader_woken().await;
-    assert_eq!(f.vault.active.calls(), reads_before);
-    assert!(f.vault.calls().is_empty());
-    assert!(f.transport.requests().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unapplied_agent_refuses_bot_legs_without_active_policy() {
-    let f = Fixture::new(false);
-    f.restart_without_active_policy();
-    let reply = f.write("restart-unapplied", comment()).await;
-    assert_eq!(
-        reply["result"],
-        json!({"status":"refused",
-        "refusal_code":"handle_credential_unresolvable{class: transient}",
-        "retry_same_nonce":true}),
-        "{reply}"
-    );
-    assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
+    assert_eq!(f.vault.bots.reads(), reads_before);
     assert!(f.vault.calls().is_empty());
     assert!(f.transport.requests().is_empty());
     assert_eq!(
@@ -1630,8 +1456,8 @@ async fn unapplied_agent_refuses_bot_legs_without_active_policy() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn each_write_leg_uses_its_own_policy_kind() {
-    let f = Fixture::new(true);
+async fn each_write_leg_uses_its_own_kind() {
+    let f = Fixture::new();
     let reply = f.write("issue-edit", issue_edit()).await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
     assert_eq!(
@@ -1644,7 +1470,7 @@ async fn each_write_leg_uses_its_own_policy_kind() {
     );
     assert_eq!(
         f.vault.calls(),
-        [narrowed("github.issue.get", 1), narrowed("edit_issue", 1)]
+        [narrowed("github.issue.get"), narrowed("edit_issue")]
     );
     assert_eq!(
         health(&f.state)["token_legs"],
@@ -1653,17 +1479,8 @@ async fn each_write_leg_uses_its_own_policy_kind() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn applied_agent_still_narrows_when_automatic_apply_is_disabled() {
-    let f = Fixture::new(true);
-    f.state.store().set_github_policy_apply(false).unwrap();
-    let reply = f.write("apply-disabled", comment()).await;
-    assert_eq!(reply["result"]["status"], "completed", "{reply}");
-    assert_eq!(f.vault.calls(), [narrowed("add_issue_comment", 1)]);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repo_get_root_uses_its_kind_and_a_v1_suffix_uses_its_matching_kind() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     for path in ["issues/42", "", ""] {
         let reply = f.read_root(path).await;
         assert!(reply.get("result").is_some(), "{reply}");
@@ -1671,9 +1488,9 @@ async fn repo_get_root_uses_its_kind_and_a_v1_suffix_uses_its_matching_kind() {
     assert_eq!(
         f.vault.calls(),
         [
-            narrowed("github.issue.get", 1),
-            narrowed("github.repo.get", 1),
-            narrowed("github.repo.get", 1)
+            narrowed("github.issue.get"),
+            narrowed("github.repo.get"),
+            narrowed("github.repo.get")
         ]
     );
     assert_eq!(
@@ -1684,7 +1501,7 @@ async fn repo_get_root_uses_its_kind_and_a_v1_suffix_uses_its_matching_kind() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn policy_token_scope_unavailable_is_a_non_retryable_bot_read() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     f.vault.set_token_reply(json!({"result":{"error":{
         "code":"policy_token_scope_unavailable", "class":"permanent"
     }}}));
@@ -1697,7 +1514,7 @@ async fn policy_token_scope_unavailable_is_a_non_retryable_bot_read() {
     )
     .await;
     let reply: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(f.vault.calls(), [narrowed("github.issue.get", 1)]);
+    assert_eq!(f.vault.calls(), [narrowed("github.issue.get")]);
     assert!(f.transport.requests().is_empty());
     assert_eq!(reply["error"]["code"], "read_dispatch_failed");
     assert_eq!(reply["error"]["transmission"], "not_sent");
@@ -1720,12 +1537,12 @@ async fn policy_token_scope_unavailable_is_a_non_retryable_bot_read() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn grants_paused_is_a_retryable_bot_read() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     f.vault.set_token_reply(json!({"result":{"error":{
         "code":"grant_paused", "class":"transient", "mode":"grants"
     }}}));
     assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
-    assert_eq!(f.vault.calls(), [narrowed("github.issue.get", 1)]);
+    assert_eq!(f.vault.calls(), [narrowed("github.issue.get")]);
     assert!(f.transport.requests().is_empty());
 }
 
@@ -1734,7 +1551,7 @@ async fn grants_action_required_log_fixture() {
     if !crate::tests::diagnostic_child() {
         return;
     }
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     f.vault.set_token_reply(json!({"result":{"error":{
         "code":"action_required", "class":"permanent", "mode":"grants"
     }}}));
@@ -1750,10 +1567,7 @@ async fn grants_action_required_log_fixture() {
     }
     assert_eq!(
         f.vault.calls(),
-        [
-            narrowed("github.issue.get", 1),
-            narrowed("github.repo.get", 1)
-        ]
+        [narrowed("github.issue.get"), narrowed("github.repo.get")]
     );
     assert!(f.transport.requests().is_empty());
 }
@@ -1781,7 +1595,7 @@ async fn narrowed_refusal_log_fixture() {
     if !crate::tests::diagnostic_child() {
         return;
     }
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     f.vault.set_token_reply(json!({"result":{"error":{
         "code":"not_installed", "class":"permanent", "message":"vault-message-canary"
     }}}));
@@ -1797,10 +1611,7 @@ async fn narrowed_refusal_log_fixture() {
     }
     assert_eq!(
         f.vault.calls(),
-        [
-            narrowed("github.issue.get", 1),
-            narrowed("github.issue.get", 1)
-        ]
+        [narrowed("github.issue.get"), narrowed("github.issue.get")]
     );
     assert!(f.transport.requests().is_empty());
     let rows = f.state.store().list_audit("operator").unwrap();
@@ -1840,7 +1651,7 @@ async fn different_kinds_log_separately_fixture() {
     if !crate::tests::diagnostic_child() {
         return;
     }
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     f.vault.set_token_reply(json!({"result":{"error":{
         "code":"not_installed", "class":"permanent", "message":"vault-message-canary"
     }}}));
@@ -1860,10 +1671,7 @@ async fn different_kinds_log_separately_fixture() {
     }
     assert_eq!(
         f.vault.calls(),
-        [
-            narrowed("github.issue.get", 1),
-            narrowed("github.repo.get", 1)
-        ]
+        [narrowed("github.issue.get"), narrowed("github.repo.get")]
     );
     assert!(f.transport.requests().is_empty());
 }
@@ -1892,60 +1700,18 @@ fn different_policy_kinds_are_logged_separately_within_the_minute() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn applied_agent_refuses_while_a_newer_checked_policy_is_pending() {
-    let f = Fixture::new(true);
-    f.vault.active.reply(ready_for(2, AGENT, IDENTITY, REPO));
-    f.state.health.agent_policy.lock().unwrap().observe(
-        read_active(f.vault.as_ref()),
-        read_catalog(&f.state).as_ref(),
-    );
-    assert_eq!(health(&f.state)["version"], 2);
-    assert_eq!(health(&f.state)["apply"]["applied_version"], 1);
-    assert_transient_code_read_refusal(f.read_root("").await, true);
-    f.assert_reader_woken().await;
-    assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
-    f.assert_reader_woken().await;
-    assert!(f.vault.calls().is_empty());
-    assert!(f.transport.requests().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn applied_agent_refuses_when_checked_policy_no_longer_serves_the_kind() {
-    let f = Fixture::new(true);
-    {
-        let mut snapshot = f.state.health.agent_policy.lock().unwrap();
-        let checked = snapshot.checked.as_mut().unwrap();
-        checked.github = check_github(&checked.active.policy, &[]);
-    }
-
+async fn a_kind_that_the_catalog_no_longer_serves_refuses_without_vault_io() {
+    let f = Fixture::new();
+    f.serve_nothing();
     assert_transient_code_read_refusal(f.read_root("").await, false);
-    f.assert_reader_woken().await;
     assert_transient_code_read_refusal(f.read_root("issues/42").await, false);
-    f.assert_reader_woken().await;
-    assert!(f.vault.calls().is_empty());
-    assert!(f.transport.requests().is_empty());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unreadable_applied_policy_store_never_falls_back_to_broad() {
-    let f = Fixture::new(false);
-    f.restart_without_active_policy();
-    rusqlite::Connection::open(f.scratch.path())
-        .unwrap()
-        .execute("DROP TABLE policy_applied", [])
-        .unwrap();
-
-    assert_transient_code_read_refusal(f.read_root("").await, true);
-    f.assert_reader_woken().await;
-    assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
-    f.assert_reader_woken().await;
     assert!(f.vault.calls().is_empty());
     assert!(f.transport.requests().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn domain_and_route_refusals_stop_the_leg_without_broad_fallback() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     for (name, class, retry) in [
         ("issue_ungranted", "permanent", false),
         ("issue_wrong_service", "permanent", false),
@@ -1962,7 +1728,6 @@ async fn domain_and_route_refusals_stop_the_leg_without_broad_fallback() {
         ("issue_retired", "auth_required", false),
         ("issue_deleted_record", "permanent", false),
         ("issue_record_changed_twice", "transient", true),
-        ("issue_old_policy_without_proof", "transient", true),
         ("route-unavailable", "transient", true),
     ] {
         if name == "route-unavailable" {
@@ -1987,13 +1752,8 @@ async fn domain_and_route_refusals_stop_the_leg_without_broad_fallback() {
         );
     }
     assert!(f.transport.requests().is_empty());
-    let expected: Vec<_> = (0..13)
-        .flat_map(|_| {
-            [
-                narrowed("add_issue_comment", 1),
-                narrowed("github.repo.get", 1),
-            ]
-        })
+    let expected: Vec<_> = (0..12)
+        .flat_map(|_| [narrowed("add_issue_comment"), narrowed("github.repo.get")])
         .collect();
     assert_eq!(f.vault.calls(), expected);
     assert_eq!(
@@ -2004,12 +1764,12 @@ async fn domain_and_route_refusals_stop_the_leg_without_broad_fallback() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replaced_record_uses_the_retried_narrowed_token_for_the_leg() {
-    let f = Fixture::new(true);
+    let f = Fixture::new();
     f.vault
-        .set_token_reply(vector("issue_record_replaced_during_mint"));
+        .set_token_reply(granted("issue_record_replaced_during_mint"));
     let reply = f.write("record-replaced", comment()).await;
     assert_eq!(reply["result"]["status"], "completed", "{reply}");
-    assert_eq!(f.vault.calls(), [narrowed("add_issue_comment", 1)]);
+    assert_eq!(f.vault.calls(), [narrowed("add_issue_comment")]);
     let requests = f.transport.requests();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].action, "add_issue_comment");
@@ -2021,38 +1781,4 @@ async fn replaced_record_uses_the_retried_narrowed_token_for_the_leg() {
         health(&f.state)["token_legs"],
         json!({"narrowed":1,"broad":0,"without_action":{}})
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn old_version_refusal_wakes_policy_reread_and_releases_the_nonce() {
-    let f = Fixture::new(true);
-    let (stop, rx) = mpsc::channel(1);
-    let worker = spawn(
-        f.state.clone(),
-        rx,
-        Arc::clone(&f.state.health.agent_policy_wakes),
-    );
-    until(|| !f.vault.active.watches.lock().unwrap().is_empty()).await;
-    let calls_before = f.vault.active.calls();
-    f.vault.active.reply(ready_for(2, AGENT, IDENTITY, REPO));
-    f.vault
-        .set_token_reply(vector("issue_old_policy_without_proof"));
-    let reply = f.write("retry-after-policy", comment()).await;
-    assert_eq!(reply["result"]["retry_same_nonce"], true, "{reply}");
-    assert!(f.transport.requests().is_empty());
-    until(|| health(&f.state)["apply"]["applied_version"] == 2).await;
-    assert_eq!(f.vault.active.calls(), calls_before + 1);
-    f.vault.set_token_reply(vector("issue_none_kind"));
-    let reply = f.write("retry-after-policy", comment()).await;
-    assert_eq!(reply["result"]["status"], "completed", "{reply}");
-    assert_eq!(
-        f.vault.calls(),
-        [
-            narrowed("add_issue_comment", 1),
-            narrowed("add_issue_comment", 2)
-        ]
-    );
-    assert_eq!(f.transport.requests().len(), 1);
-    stop.send(()).await.unwrap();
-    worker.await.unwrap();
 }

@@ -286,14 +286,6 @@ fn bind_repo_on_conn(
 }
 
 pub(super) fn rewrite_filters(conn: &rusqlite::Connection, handle: &str) -> rusqlite::Result<()> {
-    rewrite_filters_with_generation(conn, handle, true)
-}
-
-fn rewrite_filters_with_generation(
-    conn: &rusqlite::Connection,
-    handle: &str,
-    bump_generation: bool,
-) -> rusqlite::Result<()> {
     let (principal, connection_id): (String, String) = conn.query_row(
         "SELECT connection_principal, connection_id FROM github_app_handle WHERE app_handle_id=?1",
         [handle],
@@ -327,16 +319,9 @@ fn rewrite_filters_with_generation(
             json_set(json_set(resource_filters, '$.values.repo', json(?3)),
                 '$.values.owner', ?4),
             '$.write_enabling', json('[\"owner\",\"repo\"]')),
-             generation=generation+?6, updated_at_ms=?5
+             generation=generation+1, updated_at_ms=?5
          WHERE principal=?1 AND connection_id=?2",
-        params![
-            principal,
-            connection_id,
-            json,
-            owner,
-            now_ms(),
-            bump_generation
-        ],
+        params![principal, connection_id, json, owner, now_ms()],
     )?;
     if updated != 1 {
         return Err(rusqlite::Error::QueryReturnedNoRows);
@@ -1344,8 +1329,8 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
         self.github_bot_move_gate(agent)
             .map_err(|_| "store_failure".into())
     }
-    fn bot_bindings_fenced(&self) -> bool {
-        self.github_bot_routing_mode() == super::github_bot_grants::RoutingMode::Fenced
+    fn waits_for_vault_view(&self) -> bool {
+        self.github_vault_view() == super::github_bot_grants::VaultView::Waiting
     }
 
     fn handle(&self, id: &str) -> Result<Option<crate::github::facade::gates::Handle>, String> {

@@ -719,10 +719,10 @@ pub(crate) fn list_on_conn(
     } else {
         Vec::new()
     };
-    // Once the vault decides what a Fonso's GitHub bot may do, it lists that
-    // permission itself, one row per repository. The grants kept here only
-    // follow it, and a second row for the same thing would mislead.
-    let mut listed: Vec<_> = if crate::storage::github_bot_grants::last_seen_grants(conn)? {
+    // The vault lists what a Fonso's GitHub bot may do itself, one row per
+    // repository. The grants kept here only follow it, and a second row for the
+    // same thing would mislead.
+    let mut listed: Vec<_> = if crate::storage::github_bot_grants::view_was_seen(conn)? {
         Vec::new()
     } else {
         rows(&legacy).into_iter().map(ListedRow::Agent).collect()

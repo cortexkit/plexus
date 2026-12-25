@@ -231,15 +231,6 @@ pub(super) fn close_bound(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-pub(super) fn reset_grants_proposals(conn: &Connection) -> rusqlite::Result<()> {
-    // Vault card IDs must never be treated as our own card IDs after rollback.
-    conn.execute("UPDATE github_manifest_binding SET state='observed',proposal_id=NULL,card_id=NULL,refusal_code=NULL,revision=revision+1
-                  WHERE manifest_version IS NULL AND (state IN ('pending','awaiting_active','bound') OR refusal_code IS NOT NULL)", [])?;
-    // Policy mode asks about repositories in another way and leaves no note.
-    conn.execute("DELETE FROM github_installation_look", [])?;
-    Ok(())
-}
-
 #[cfg(test)]
 #[path = "github_manifest_binding_tests.rs"]
 mod tests;

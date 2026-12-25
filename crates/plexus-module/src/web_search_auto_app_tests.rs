@@ -2,7 +2,7 @@ use super::*;
 use plexus_core::agent_registry::{AgentLookup, BotResidence, StubAgentRegistry};
 use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::{
-    agent_policy::{check_github, ActivePolicy},
+    agent_policy::{bot_grants::decode_active, check_github},
     control::{self, InstallationReader, Inventory, InventoryHandle},
     credential::HandleCredentialProvider,
 };
@@ -517,37 +517,28 @@ fn an_unanswered_call_ends_the_import_pass() {
 }
 
 #[test]
-fn an_imported_app_is_bound_only_when_policy_apply_is_enabled() {
+fn an_imported_app_is_bound_by_the_vaults_view() {
     let mut f = Fixture::new(AgentLookup::Known, true);
-    let mut seed: Value = serde_json::from_str(include_str!(
-        "../../plexus-core/tests/fixtures/vault-wire/agent-policy-v1/github.json"
-    ))
-    .unwrap();
-    seed["source"] = json!({"release":"cortexkit-defaults-2026.11", "sha256":"0".repeat(64)});
-    let text = json!({
-        "schema":"ck-agent-policy/v1", "version":1, "issued_at_unix_secs":1,
-        "root_key_id":"56fae12f77164627", "rule_sets":{"github":seed},
-        "bindings":[{"agent":AGENT,"identity":RECORD,"resources":["org/one", "org/two"],"service":"github"}]
-    });
-    let active = ActivePolicy {
-        policy: serde_json::from_value(text).unwrap(),
-        policy_sha256: "0".repeat(64),
-        manifest_version: 1,
-        rollout: None,
-    };
     f.attest();
+    assert!(f.handle().unwrap().1.is_empty());
     let store = f.state.store();
     let manifest = store.cached_manifest("github_rest").unwrap();
-    let checked = check_github(&active.policy, &manifest.actions_baseline);
-    store.apply_github_policy((&active, &checked)).unwrap();
-    assert!(f
-        .handle()
-        .expect("policy target must be imported first")
-        .1
-        .is_empty());
+    let checked = check_github(
+        plexus_core::github::vocabulary::rules(),
+        &manifest.actions_baseline,
+    );
+    store.apply_github_policy(&checked).unwrap();
     assert!(store.grants_held_by_agent(AGENT).unwrap().is_empty());
-    store.set_github_policy_apply(true).unwrap();
-    store.apply_github_policy((&active, &checked)).unwrap();
+
+    let view = decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":[
+        {"agent":AGENT,"identity":RECORD,"resources":["org/one","org/two"],"service":"github"}
+    ]}}))
+    .unwrap();
+    store
+        .observe_github_bot_grants(&view, &|_| plexus_core::agent_registry::BotResidence::Local)
+        .unwrap()
+        .unwrap();
+    store.apply_github_policy(&checked).unwrap();
     assert_eq!(f.handle().unwrap().1, ["org/one", "org/two"]);
     assert!(!store.grants_held_by_agent(AGENT).unwrap().is_empty());
 }
@@ -636,13 +627,13 @@ async fn a_failed_attested_probe_recovers_at_fifteen_minutes_even_after_watcher_
         f.state.health.agent_policy_wake.notified(),
     )
     .await
-    .expect("recovery wakes policy apply");
+    .expect("recovery wakes the grants of the bots");
     tokio::time::timeout(
         crate::bounded::HANG_GUARD,
         f.state.runtime.manifest_binding_wake.notified(),
     )
     .await
-    .expect("recovery wakes one-tap");
+    .expect("recovery wakes the look at the bot's repositories");
 }
 
 #[test]

@@ -1,6 +1,4 @@
-use super::model::{
-    AgentPolicy, Approval, Class, Kind, Operation, OwnershipCheck, Request, RuleSet,
-};
+use super::model::{Approval, Class, Kind, Operation, OwnershipCheck, Request, Rules};
 use super::suffix::is_suffix_get;
 use crate::github::facade::effects::{
     effects_for_kind, optional_effect, reads_for_kind, vocabulary_kind, REQUEST_KINDS,
@@ -28,17 +26,8 @@ pub struct Unserved {
     pub reason: &'static str,
 }
 
-pub fn check_github(policy: &AgentPolicy, catalog: &[ActionBaseline]) -> CheckedGitHub {
-    policy
-        .rule_sets
-        .github
-        .as_ref()
-        .map_or_else(CheckedGitHub::default, |rules| {
-            check_rule_set(rules, catalog)
-        })
-}
-
-pub(super) fn check_rule_set(rules: &RuleSet, catalog: &[ActionBaseline]) -> CheckedGitHub {
+/// Compare the rules with the actions of the installed GitHub catalog.
+pub fn check_github(rules: &Rules, catalog: &[ActionBaseline]) -> CheckedGitHub {
     let catalog: BTreeMap<_, _> = catalog
         .iter()
         .filter_map(|action| Some((vocabulary_kind(&action.name), action.http.as_ref()?)))
@@ -150,14 +139,13 @@ fn method_name(method: HttpMethod) -> &'static str {
     }
 }
 
-fn paths_match(catalog: &str, policy: &str) -> bool {
-    let (Some(catalog), Some(policy)) = (catalog.strip_prefix('/'), policy.strip_prefix('/'))
-    else {
+fn paths_match(catalog: &str, rule: &str) -> bool {
+    let (Some(catalog), Some(rule)) = (catalog.strip_prefix('/'), rule.strip_prefix('/')) else {
         return false;
     };
-    let mut policy = policy.split('/');
+    let mut rule = rule.split('/');
     catalog.split('/').all(|segment| {
-        let named = policy.next();
+        let named = rule.next();
         let typed = match segment {
             // The vault may name these by type or by GitHub's parameter name.
             "{run_id}" | "{job_id}" | "{workflow_id}" if named == Some(segment) => segment,
@@ -169,7 +157,7 @@ fn paths_match(catalog: &str, policy: &str) -> bool {
             _ => return false,
         };
         named == Some(typed)
-    }) && policy.next().is_none()
+    }) && rule.next().is_none()
 }
 
 // Only the catalog's fixed documents reach this reader, not arbitrary GraphQL.
@@ -290,7 +278,7 @@ fn ownership_matches(
     };
     let expected_reads = match (enforced, ownership.check) {
         // Selecting the App's latest comment also proves the selected comment
-        // belongs to the App. The weaker policy check needs only the item read.
+        // belongs to the App. The weaker check of the rules needs only the item read.
         (OwnLastComment, OwnComment) => &reads[1..],
         (actual, floor) if actual == floor => reads,
         _ => return false,

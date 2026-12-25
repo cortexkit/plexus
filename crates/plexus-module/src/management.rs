@@ -47,9 +47,6 @@ pub(super) async fn handle_management_request(
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
             | manifest::ADMIN_GITHUB_WATCH_EXPORT_OP
             | manifest::ADMIN_GITHUB_WATCH_PROVISION_OP
-            | manifest::ADMIN_AGENT_POLICY_PREVIEW_OP
-            | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
-            | manifest::ADMIN_AGENT_POLICY_DISABLE_OP
             | manifest::GITHUB_IMPORT_OP
             | manifest::GITHUB_PROBE_OP
             | manifest::GITHUB_GRANT_OP
@@ -179,37 +176,7 @@ pub(super) async fn handle_management_request(
     let bulk_invoke_grant = method == manifest::GITHUB_GRANT_OP
         && params["all_handles"] == true
         && params["kind"] != "read";
-    if matches!(
-        method,
-        manifest::ADMIN_AGENT_POLICY_PREVIEW_OP
-            | manifest::ADMIN_AGENT_POLICY_ENABLE_OP
-            | manifest::ADMIN_AGENT_POLICY_DISABLE_OP
-    ) && !params.as_object().is_some_and(|params| params.is_empty())
-    {
-        return send_tool_error(
-            writer,
-            version,
-            channel,
-            epoch,
-            correlation,
-            "invalid_request",
-            "Fonso policy management operations take no arguments",
-        )
-        .await;
-    }
-    let summary = if method == manifest::ADMIN_AGENT_POLICY_ENABLE_OP {
-        let plan = match blocking_section(|| agent_policy::preview(state)) {
-            Ok(plan) => plan,
-            Err(response) => {
-                return send_tool_response(writer, version, channel, epoch, correlation, response)
-                    .await
-            }
-        };
-        operator_confirmation::should_prompt(state, true).then(|| match plan.version {
-            Some(version) => format!("enable signed GitHub Fonso policies, starting with version {version} and continuing with newer versions"),
-            None => "enable automatic changes from signed GitHub Fonso policies when available".into(),
-        })
-    } else if bulk_invoke_grant {
+    let summary = if bulk_invoke_grant {
         let mut preview = params.clone();
         preview["dry_run"] = json!(true);
         let plan = github_handle_grant(state, &principal_key, &preview);
@@ -284,17 +251,6 @@ pub(super) async fn handle_management_request(
         bindings: route_bindings,
     };
     let mut response = match method {
-        manifest::ADMIN_AGENT_POLICY_PREVIEW_OP => {
-            blocking_section(|| match agent_policy::preview(state) {
-                Ok(plan) => json!({"result": plan}),
-                Err(response) => response,
-            })
-        }
-        manifest::ADMIN_AGENT_POLICY_ENABLE_OP | manifest::ADMIN_AGENT_POLICY_DISABLE_OP => {
-            blocking_section(|| {
-                agent_policy::set_enabled(state, method == manifest::ADMIN_AGENT_POLICY_ENABLE_OP)
-            })
-        }
         relay::STATUS_OP => json!({"result": state.health.relay.status()}),
         manifest::GITHUB_IMPORT_OP => {
             let inventory = serde_json::from_value::<plexus_core::github::control::Inventory>(

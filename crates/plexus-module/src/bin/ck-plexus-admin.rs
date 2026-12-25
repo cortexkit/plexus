@@ -145,8 +145,6 @@ commands:
   label-add          add a label to a connection after you verify it's you (or --dry-run)
   label-remove       remove a connection label without asking you to verify it's you
   grant-label        grant a module named actions for a label after you verify it's you (or --dry-run)
-  agent-policy <preview|enable|disable>
-                 read or switch automatic changes from signed Fonso policies
   import-store   offline cutover to a new store (no --subc required)
   issue-ticket   place a vault credential reference and issue a binding ticket
   rebind-credential replace a connection's credential reference (preview by default)
@@ -526,12 +524,10 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     };
     let subcommand = subcommand_position
         .map(|index| {
-            arguments.get(index).map(String::as_str).ok_or_else(|| {
-                Failure::usage(match command.as_str() {
-                    "agent-policy" => "agent-policy requires preview, enable, or disable",
-                    _ => "github-watch requires export or provision",
-                })
-            })
+            arguments
+                .get(index)
+                .map(String::as_str)
+                .ok_or_else(|| Failure::usage("github-watch requires export or provision"))
         })
         .transpose()?;
     if let Some(name) = subcommand {
@@ -611,7 +607,6 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     }
 
     let (method, params) = match command.as_str() {
-        "agent-policy" => agent_policy_request(subcommand.unwrap())?,
         "github-watch" => github_watch_request(subcommand.unwrap(), &flags)?,
         "grant" => grant_request(&flags)?,
         "label-add" | "label-remove" | "grant-label" => label_request(command, &flags)?,
@@ -826,40 +821,6 @@ mod github_watch_cli_tests {
     }
 }
 
-fn agent_policy_request(subcommand: &str) -> Result<(&'static str, Value), Failure> {
-    use plexus_module::manifest::*;
-    let operation = match subcommand {
-        "preview" => ADMIN_AGENT_POLICY_PREVIEW_OP,
-        "enable" => ADMIN_AGENT_POLICY_ENABLE_OP,
-        "disable" => ADMIN_AGENT_POLICY_DISABLE_OP,
-        other => {
-            return Err(Failure::usage(format!(
-                "unknown agent-policy subcommand '{other}'"
-            )))
-        }
-    };
-    Ok((operation, json!({})))
-}
-
-#[cfg(test)]
-#[test]
-fn agent_policy_subcommands_use_separate_management_operations() {
-    use plexus_module::manifest::*;
-    assert_eq!(
-        agent_policy_request("preview").unwrap(),
-        (ADMIN_AGENT_POLICY_PREVIEW_OP, json!({}))
-    );
-    assert_eq!(
-        agent_policy_request("enable").unwrap(),
-        (ADMIN_AGENT_POLICY_ENABLE_OP, json!({}))
-    );
-    assert_eq!(
-        agent_policy_request("disable").unwrap(),
-        (ADMIN_AGENT_POLICY_DISABLE_OP, json!({}))
-    );
-    assert!(agent_policy_request("apply").is_err());
-}
-
 struct CommandSpec {
     name: &'static str,
     description: &'static str,
@@ -877,7 +838,6 @@ macro_rules! command {
 }
 
 const COMMANDS: &[CommandSpec] = &[
-    command!("agent-policy", "Manage the Fonso policy gate", [], ["preview" => "Preview the Fonso policy gate", "enable" => "Enable the Fonso policy gate", "disable" => "Disable the Fonso policy gate"]),
     command!("github-watch", "Provision another computer for mirrored GitHub watches", ["--plan", "--apply"], ["export" => "Print a secret-free JSON plan", "provision" => "Preview or apply a GitHub watch plan"]),
     command!(
         "import-store",
@@ -2539,12 +2499,6 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             println!("status:          {}", text(&result["status"]));
             println!("schema_hash:     {}", text(&result["schema_hash"]));
         }
-        "agent-policy" => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(result).unwrap_or_default()
-            );
-        }
         "revoke-grant" => {
             let removed = result["revoked"].as_bool().unwrap_or(false);
             if removed {
@@ -3015,13 +2969,13 @@ mod tests {
 
     #[test]
     fn a_command_accepts_common_flags_before_its_subcommand() {
-        let args = ["agent-policy", "--subc", "/absent/daemon", "claim"].map(str::to_owned);
+        let args = ["github-watch", "--subc", "/absent/daemon", "claim"].map(str::to_owned);
         let error = super::run(&args).unwrap_err();
         assert_eq!(error.code, super::EXIT_USAGE);
         assert!(
             error
                 .message
-                .contains("unknown agent-policy subcommand 'claim'"),
+                .contains("unknown github-watch subcommand 'claim'"),
             "{}",
             error.message
         );
@@ -3305,14 +3259,14 @@ mod tests {
         );
 
         let refused = run(&args(&[
-            "agent-policy",
-            "preview",
+            "github-watch",
+            "export",
             "--subc",
             "x",
             "--reson",
             "r",
         ]))
-        .expect_err("agent-policy preview must refuse an unknown flag");
+        .expect_err("github-watch export must refuse an unknown flag");
         assert!(refused.message.contains("--reson"), "{}", refused.message);
     }
 

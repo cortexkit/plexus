@@ -1,35 +1,12 @@
 use super::*;
-use crate::github::agent_policy::{check_github, AgentPolicy};
+use crate::agent_registry::BotResidence;
+use crate::github::agent_policy::{bot_grants::decode_active, check_github};
 use crate::github::control::{self, AgentPermission, Inventory, InventoryHandle};
 use crate::test_scratch::Scratch;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
-
-const WRITES: &[&str] = &[
-    "add_issue_comment",
-    "add_pr_review",
-    "add_reaction",
-    "create_issue",
-    "create_pull_request",
-    "edit_issue",
-    "update_issue_comment",
-    "close_issue",
-    "reopen_issue",
-    "mark_pull_request_ready",
-    "convert_pull_request_to_draft",
-    "enqueue_pull_request",
-    "dequeue_pull_request",
-    "edit_pull_request",
-    "reply_to_review_comment",
-    "resolve_review_thread",
-    "unresolve_review_thread",
-    "create_pull_request_stack",
-    "add_to_pull_request_stack",
-    "unstack_pull_requests",
-];
 
 pub(in crate::storage::github_store) fn open(path: &Path) -> PlexusStore {
     crate::test_scratch::open_store(&StorageDescriptor {
@@ -127,50 +104,32 @@ pub(in crate::storage::github_store) fn binding(
     json!({"service":"github","agent":agent,"identity":format!("github_app:{handle}"),"resources":repos})
 }
 
-pub(in crate::storage::github_store) fn policy(
-    version: i64,
-    bindings: Vec<Value>,
-    only_action: Option<&str>,
-) -> (ActivePolicy, CheckedGitHub) {
-    let mut seed: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/vault-wire/agent-policy-v1/github.json"
-    )))
-    .unwrap();
-    seed["source"] = json!({"release":"test-seed", "sha256":"aca7b285dce9d1ebff602aae291d0205779a932fc47cf2afd380b3ee5d91f1a7"});
-    if let Some(only) = only_action {
-        seed["actions"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|action| action["action"] == only);
+/// What this version serves with the shipped catalog, or only one request of it.
+pub(in crate::storage::github_store) fn served(only: Option<&str>) -> CheckedGitHub {
+    let mut rules = crate::github::vocabulary::rules().clone();
+    if let Some(only) = only {
+        rules.actions.retain(|action| action.action == only);
     }
-    let text = json!({"schema":"ck-agent-policy/v1","version":version,"issued_at_unix_secs":1,
-        "root_key_id":"56fae12f77164627","rule_sets":{"github":seed},"bindings":bindings})
-    .to_string();
-    let policy = AgentPolicy::parse(&text).unwrap();
-    let checked = check_github(&policy, &catalog().manifest.actions_baseline);
-    (
-        ActivePolicy {
-            policy,
-            policy_sha256: format!("{:x}", Sha256::digest(&text)),
-            manifest_version: 41,
-            rollout: None,
-        },
-        checked,
-    )
+    check_github(&rules, &catalog().manifest.actions_baseline)
 }
 
-fn preview(store: &PlexusStore, policy: &(ActivePolicy, CheckedGitHub)) -> ApplyPlan {
+/// The vault gives this view of its bot grants. All Fonsos live here.
+pub(in crate::storage::github_store) fn observe(
+    store: &PlexusStore,
+    generation: u64,
+    bindings: Vec<Value>,
+) -> Result<(), crate::storage::github_bot_grants::BindingsKept> {
+    let view = json!({"result":{"mode":"grants","generation":generation,"bindings":bindings}});
     store
-        .github_policy_preview(Some((&policy.0, &policy.1)))
+        .observe_github_bot_grants(&decode_active(view).unwrap(), &|_| BotResidence::Local)
         .unwrap()
 }
 
 pub(in crate::storage::github_store) fn apply(
     store: &PlexusStore,
-    policy: &(ActivePolicy, CheckedGitHub),
+    checked: &CheckedGitHub,
 ) -> ApplyPlan {
-    store.apply_github_policy((&policy.0, &policy.1)).unwrap()
+    store.apply_github_policy(checked).unwrap()
 }
 
 fn generations(store: &PlexusStore, handle: &str) -> (i64, i64) {
@@ -190,69 +149,71 @@ pub(in crate::storage::github_store) fn ids(store: &PlexusStore, agent: &str) ->
         .collect()
 }
 
+/// Which grants a bot had before the vault bound it doesn't matter: they stay,
+/// and it gets what is missing under its own id.
 #[test]
-fn checked_seed_moves_only_the_hand_grant_ids() {
-    let (_dir, store) = store("seed-plan");
-    hand_onboard(&store, "agent-a", "app-a", "org/one", WRITES);
+fn a_bot_gets_what_it_lacks_and_keeps_what_an_operator_gave_it() {
+    let (_dir, store) = store("bot-apply");
     hand_onboard(
         &store,
-        "uncovered",
+        "agent-a",
+        "app-a",
+        "org/one",
+        &["add_issue_comment"],
+    );
+    hand_onboard(
+        &store,
+        "unbound",
         "app-other",
         "org/other",
         &["add_issue_comment"],
     );
+    // An older version named the grants it made after the version of a policy.
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE grants SET grant_id='policy:github:agent-a:'||connection_id||':v7'
+              WHERE agent_id='agent-a' AND rowid=(SELECT min(rowid) FROM grants WHERE agent_id='agent-a')",
+            [],
+        )
+    });
     let before = ids(&store, "agent-a");
-    let other = ids(&store, "uncovered");
-    let loaded = policy(1, vec![binding("agent-a", "app-a", &["org/one"])], None);
-    assert_eq!(loaded.1.served.len(), 21);
-    let plan = preview(&store, &loaded);
+    let other = ids(&store, "unbound");
+    observe(&store, 1, vec![binding("agent-a", "app-a", &["org/one"])]).unwrap();
+    let checked = served(None);
+    let plan = store.github_policy_preview(&checked).unwrap();
     let [row] = plan.agents.as_slice() else {
         panic!("{plan:#?}")
     };
-    assert!(!plan.enabled);
-    assert_eq!(
-        plan.module_layer,
-        [
-            "github.actions.job.get",
-            "github.actions.job_log",
-            "github.pr.review_threads",
-            "github.pulls.open",
-            "github.repo.get",
-            "github.search.code",
-            "github.search.issues"
-        ]
-    );
     assert!(row.held.is_none() && row.conflicts.is_empty(), "{row:#?}");
-    assert_eq!(row.revoke_grant_ids, before);
-    assert!(
-        row.add_selectors.is_empty()
-            && row.remove_selectors.is_empty()
-            && row.add_repos.is_empty()
-            && row.remove_repos.is_empty()
-            && row.allow_policies.is_empty(),
-        "{row:#?}"
-    );
-    let expected_id = format!(
-        "policy:github:agent-a:{}:v1",
+    assert!(!row.add_selectors.contains(&"add_issue_comment".into()));
+    let own = format!(
+        "policy:github:agent-a:{}:grants",
         row.target.as_ref().unwrap().connection
     );
-    assert_eq!(row.derived_grant.as_ref().unwrap().id, expected_id);
-    println!("{}", serde_json::to_string_pretty(&plan).unwrap());
-    let generations_before = generations(&store, "app-a");
-    assert_eq!(apply(&store, &loaded).applied_version, None);
-    store.set_github_policy_apply(true).unwrap();
-    assert_eq!(apply(&store, &loaded).applied_version, Some(1));
-    assert_eq!(ids(&store, "agent-a"), vec![expected_id]);
-    assert_eq!(ids(&store, "uncovered"), other);
-    assert_eq!(generations(&store, "app-a"), generations_before);
-    assert_eq!(apply(&store, &loaded).unchanged_agents, 1);
-    let same_contents = policy(2, vec![binding("agent-a", "app-a", &["org/one"])], None);
-    assert_eq!(apply(&store, &same_contents).applied_version, Some(2));
+    assert_eq!(row.derived_grant.as_ref().unwrap().id, own);
+    assert_eq!(ids(&store, "agent-a"), before, "a preview writes nothing");
+
+    let bindings = generations(&store, "app-a").0;
+    let left = apply(&store, &checked);
     assert_eq!(
-        ids(&store, "agent-a"),
-        vec![row.derived_grant.as_ref().unwrap().id.clone()]
+        (left.unchanged_agents, left.has_eligible_agents()),
+        (1, false)
     );
-    assert_eq!(generations(&store, "app-a"), generations_before);
+    let mut expected = before;
+    expected.push(own);
+    expected.sort_unstable();
+    let mut held = ids(&store, "agent-a");
+    held.sort_unstable();
+    assert_eq!(held, expected);
+    assert_eq!(
+        ids(&store, "unbound"),
+        other,
+        "the vault binds it to nothing"
+    );
+    let after = generations(&store, "app-a");
+    assert_eq!(after.0, bindings);
+    assert_eq!(apply(&store, &checked).unchanged_agents, 1);
+    assert_eq!(generations(&store, "app-a"), after);
 }
 
 #[test]
@@ -293,97 +254,30 @@ fn github_binding_wake_tracks_committed_binds_not_previews_or_refusals() {
     assert!(store.take_github_bot_binding_wake());
 }
 
+/// The bindings come from the vault's view as a whole. The grants then follow
+/// for each bot that has one.
 #[test]
-fn one_version_applies_eligible_agents_and_revisits_held_and_conflicts() {
-    let (_dir, store) = store("pending-policy");
+fn a_view_wakes_the_package_check_only_when_it_changes_a_binding() {
+    let (_dir, store) = store("view-wake");
     hand_onboard(&store, "agent-a", "app-a", "org/one", &[]);
     hand_onboard(&store, "agent-b", "app-b", "org/two", &[]);
-    hand_onboard(&store, "uncovered", "app-other", "org/conflict", &[]);
-    assert!(
-        store.take_github_bot_binding_wake(),
-        "GitHub handle import must wake the reconciler"
-    );
-    let policy2 = policy(
-        2,
+    assert!(store.take_github_bot_binding_wake());
+    let same = || {
         vec![
-            binding("agent-c", "app-c", &["org/three"]),
-            binding("agent-b", "app-b", &["org/conflict"]),
             binding("agent-a", "app-a", &["org/one"]),
-        ],
-        Some("issue_create"),
-    );
-    store.set_github_policy_apply(true).unwrap();
-    let applied = apply(&store, &policy2);
+            binding("agent-b", "app-b", &["org/two"]),
+        ]
+    };
+    observe(&store, 1, same()).unwrap();
+    assert!(!store.take_github_bot_binding_wake());
+    apply(&store, &served(None));
     assert!(
         !store.take_github_bot_binding_wake(),
-        "a grant-only apply doesn't change bindings"
+        "new grants don't change bindings"
     );
-    assert_eq!(applied.applied_version, Some(2));
-    assert_eq!(applied.unchanged_agents, 1);
-    let [conflict, held] = applied.agents.as_slice() else {
-        panic!("{applied:#?}")
-    };
-    assert_eq!(conflict.agent, "agent-b");
-    assert_eq!(
-        conflict.conflicts,
-        [PolicyConflict {
-            reason: "repository_bound_to_another_handle",
-            resource: Some("org/conflict".into()),
-            handle: Some("app-other".into()),
-        }]
-    );
-    assert_eq!(held.agent, "agent-c");
-    assert_eq!(held.held, Some("handle_not_imported"));
-    assert_eq!(
-        store
-            .github_handle_for_repo("org/conflict")
-            .unwrap()
-            .unwrap()
-            .agent_id,
-        "uncovered"
-    );
-    assert!(!ids(&store, "agent-b")[0].starts_with("policy:"));
-    assert!(!preview(
-        &store,
-        &policy(1, vec![binding("agent-b", "app-b", &["org/two"])], None)
-    )
-    .has_eligible_agents());
-    assert!(!store
-        .github_policy_preview(None)
-        .unwrap()
-        .has_eligible_agents());
-    hand_onboard(&store, "agent-c", "app-c", "org/three", &[]);
+    // The person took the second bot's permission back.
+    observe(&store, 2, vec![binding("agent-a", "app-a", &["org/one"])]).unwrap();
     assert!(store.take_github_bot_binding_wake());
-    control::unbind(
-        &store,
-        "direct",
-        "app-other",
-        "org/conflict",
-        "release-old-binding",
-        false,
-    )
-    .unwrap();
-    assert!(
-        store.take_github_bot_binding_wake(),
-        "the operator unbind must wake the reconciler"
-    );
-    let complete = apply(&store, &policy2);
-    assert!(
-        store.take_github_bot_binding_wake(),
-        "a binding-changing policy apply must wake the reconciler"
-    );
-    assert_eq!(complete.applied_version, Some(2));
-    assert_eq!(complete.unchanged_agents, 3);
-    assert!(complete.agents.is_empty());
-    assert!(ids(&store, "agent-c")[0].starts_with("policy:"));
-    assert_eq!(
-        store
-            .github_handle_for_repo("org/conflict")
-            .unwrap()
-            .unwrap()
-            .agent_id,
-        "agent-b"
-    );
     assert!(store.github_handle_for_repo("org/two").unwrap().is_none());
 }
 
@@ -396,152 +290,68 @@ fn a_failed_second_agent_rolls_back_the_entire_sql_apply() {
     ] {
         hand_onboard(&store, agent, handle, repo, &[]);
     }
-    store.set_github_policy_apply(true).unwrap();
-    let planned = policy(
-        1,
-        vec![
-            binding("agent-a", "app-a", &["org/new"]),
-            binding("agent-b", "app-b", &["org/two"]),
-        ],
-        None,
-    );
-    let a = ids(&store, "agent-a");
-    let b = ids(&store, "agent-b");
-    let generations_a = generations(&store, "app-a");
-    let generations_b = generations(&store, "app-b");
-    store
-        .inner
-        .with_conn_fenced(|conn| {
-            conn.execute_batch(
-                "CREATE TRIGGER refuse_second_policy BEFORE INSERT ON policy_applied
-         WHEN NEW.agent='agent-b' BEGIN SELECT RAISE(ABORT,'injected policy failure'); END;",
-            )
+    let bindings = vec![
+        binding("agent-a", "app-a", &["org/one"]),
+        binding("agent-b", "app-b", &["org/two"]),
+    ];
+    observe(&store, 1, bindings).unwrap();
+    let checked = served(None);
+    let state = |store: &PlexusStore| {
+        ["app-a", "app-b"].map(|handle| {
+            let agent = handle.replace("app", "agent");
+            (ids(store, &agent), generations(store, handle))
         })
-        .unwrap();
-    let error = store
-        .apply_github_policy((&planned.0, &planned.1))
-        .unwrap_err();
-    assert!(
-        error.to_string().contains("injected policy failure"),
-        "{error}"
-    );
-    assert_eq!(ids(&store, "agent-a"), a);
-    assert_eq!(ids(&store, "agent-b"), b);
-    assert_eq!(generations(&store, "app-a"), generations_a);
-    assert_eq!(generations(&store, "app-b"), generations_b);
-    assert!(store.github_handle_for_repo("org/new").unwrap().is_none());
-    assert!(store.github_handle_for_repo("org/one").unwrap().is_some());
-    assert_eq!(preview(&store, &planned).applied_version, None);
-    store
-        .inner
-        .with_conn_fenced(|conn| conn.execute_batch("DROP TRIGGER refuse_second_policy"))
-        .unwrap();
-    assert_eq!(apply(&store, &planned).applied_version, Some(1));
-    let (binding_gen_after, conn_gen_after) = generations(&store, "app-a");
-    assert_eq!(
-        binding_gen_after,
-        generations_a.0 + 2,
-        "one add and one remove"
-    );
-    assert_eq!(
-        conn_gen_after,
-        generations_a.1 + 1,
-        "ceiling and filters share one bump"
-    );
-    assert_eq!(
-        generations(&store, "app-b").1,
-        generations_b.1 + 1,
-        "ceiling-only bump"
-    );
+    };
+    let before = state(&store);
+    store.sql_for_test(|conn| {
+        conn.execute_batch(
+            "CREATE TRIGGER refuse_second BEFORE INSERT ON grants
+             WHEN NEW.agent_id='agent-b' BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
+        )
+    });
+    let error = store.apply_github_policy(&checked).unwrap_err();
+    assert!(error.to_string().contains("injected failure"), "{error}");
+    assert_eq!(state(&store), before);
+
+    store.sql_for_test(|conn| conn.execute_batch("DROP TRIGGER refuse_second"));
+    assert_eq!(apply(&store, &checked).unchanged_agents, 2);
+    for ((ids_before, before), (ids_after, after)) in before.iter().zip(state(&store)) {
+        assert_eq!(ids_after.len(), ids_before.len() + 1);
+        assert_eq!(after.0, before.0);
+        assert_eq!(after.1, before.1 + 1, "the ceiling grew once");
+    }
 }
 
+/// A grant that somebody took back stays away, also after the restore of a
+/// database that still has it.
 #[test]
-fn old_snapshots_cannot_revive_hand_grants_or_a_replaced_derived_id() {
-    let (dir, store) = store("policy-restore");
-    hand_onboard(&store, "agent-a", "app-a", "org/one", WRITES);
-    let take_backup = |name| {
-        let path = dir.join(name);
-        store
-            .inner
-            .with_conn(|conn| conn.execute("VACUUM INTO ?1", [path.to_str().unwrap()]))
-            .unwrap();
-        path
-    };
-    let hand_backup = take_backup("hand.db");
-    store.set_github_policy_apply(true).unwrap();
-    let loaded = policy(1, vec![binding("agent-a", "app-a", &["org/one"])], None);
-    assert_eq!(apply(&store, &loaded).applied_version, Some(1));
-    let v1 = ids(&store, "agent-a");
-    let derived_backup = take_backup("derived.db");
-    let narrowed = policy(
-        2,
-        vec![binding("agent-a", "app-a", &["org/one"])],
-        Some("issue_create"),
-    );
-    assert_eq!(apply(&store, &narrowed).applied_version, Some(2));
-    let v2 = ids(&store, "agent-a");
-    assert_ne!(v1, v2);
-    assert!(v2[0].ends_with(":v2"));
+fn an_older_database_does_not_revive_a_revoked_bot_grant() {
+    let (dir, store) = store("bot-restore");
+    hand_onboard(&store, "agent-a", "app-a", "org/one", &[]);
+    let bindings = || vec![binding("agent-a", "app-a", &["org/one"])];
+    observe(&store, 1, bindings()).unwrap();
+    let checked = served(None);
+    apply(&store, &checked);
+    let own = ids(&store, "agent-a")
+        .into_iter()
+        .find(|id| id.ends_with(":grants"))
+        .unwrap();
+    let backup = dir.join("backup.db");
+    store
+        .inner
+        .with_conn(|conn| conn.execute("VACUUM INTO ?1", [backup.to_str().unwrap()]))
+        .unwrap();
+    assert!(store.revoke_grant("direct", &own).unwrap());
     drop(store);
-    // Each snapshot is a consistent SQLite backup beside the original journal,
-    // so opening it exercises the normal restore replay without copying a live DB.
-    let restored = open(&hand_backup);
-    assert!(ids(&restored, "agent-a").is_empty());
-    restored.set_github_policy_apply(true).unwrap();
-    let refused = apply(&restored, &loaded);
+    // The backup is a consistent database beside the original journal, so
+    // opening it exercises the normal replay without copying a live file.
+    let restored = open(&backup);
+    assert!(!ids(&restored, "agent-a").contains(&own));
+    observe(&restored, 2, bindings()).unwrap();
+    let refused = apply(&restored, &checked);
     assert_eq!(
         refused.agents[0].conflicts[0].reason,
         "derived_grant_id_revoked"
     );
-    assert!(ids(&restored, "agent-a").is_empty());
-    drop(restored);
-    let restored = open(&derived_backup);
-    assert!(
-        ids(&restored, "agent-a").is_empty(),
-        "replaced derived id must remain revoked"
-    );
-    assert_eq!(apply(&restored, &narrowed).applied_version, Some(2));
-    assert_eq!(ids(&restored, "agent-a"), v2);
-}
-
-/// The bot's signed permissions allow an action that an operator had blocked.
-/// The next start must not put the block back.
-#[test]
-fn a_block_the_applied_policy_lifted_does_not_return_at_the_next_start() {
-    let (dir, store) = store("policy-lifts-block");
-    hand_onboard(&store, "agent-a", "app-a", "org/one", &[]);
-    control::grant(
-        &store,
-        "direct",
-        "app-a",
-        &["create_issue".into()],
-        crate::github::AFT_PRINCIPAL,
-        "block",
-        false,
-    )
-    .unwrap();
-    let effect = |store: &PlexusStore, principal: &str| -> String {
-        store.sql_for_test(|conn| {
-            conn.query_row(
-                "SELECT effect FROM policies WHERE principal=?1 AND action_selector='create_issue'",
-                [principal],
-                |row| row.get(0),
-            )
-        })
-    };
-    assert_eq!(effect(&store, "agent-a"), "block");
-    store.set_github_policy_apply(true).unwrap();
-    let loaded = policy(
-        1,
-        vec![binding("agent-a", "app-a", &["org/one"])],
-        Some("issue_create"),
-    );
-    assert_eq!(apply(&store, &loaded).applied_version, Some(1));
-    assert_eq!(effect(&store, "agent-a"), "allow");
-    // Set by the operator for the connection, which the bot's policy leaves.
-    let direct = effect(&store, "direct");
-    drop(store);
-    let store = open(&dir.join("store.db"));
-    assert_eq!(effect(&store, "agent-a"), "allow");
-    assert_eq!(effect(&store, "direct"), direct);
+    assert!(!ids(&restored, "agent-a").contains(&own));
 }

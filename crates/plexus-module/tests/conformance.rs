@@ -3357,16 +3357,13 @@ async fn vault_route_fixture() {
                 Some(
                     "auth.watch_scoped"
                         | "credential.list_scoped"
-                        | "policy.active"
-                        | "policy.watch"
                         | "bot_grants.active"
                         | "bot_grants.watch"
                 )
             )
         {
-            // Plexus reads three vault feeds in the background: stored keys and
-            // Apps (`auth.watch_scoped`, `credential.list_scoped`), the signed
-            // agent policy (`policy.active`, then `policy.watch`), and the bot
+            // Plexus reads two vault feeds in the background: stored keys and
+            // Apps (`auth.watch_scoped`, `credential.list_scoped`), and the bot
             // grants view (`bot_grants.active`, then `bot_grants.watch`). Whether any request lands
             // before a test ends depends on timing. This fixture models only
             // scoped reads, so it answers them all the way a vault without

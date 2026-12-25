@@ -97,10 +97,18 @@ move_row!(Policy, "policies", {
     effect: String, expires_at: Option<i64>, generation: i64, updated_at_ms: i64,
 });
 
-move_row!(PolicyApplied, "policy_applied", {
-    service: String, agent: String, policy_version: i64, policy_sha256: String, manifest_version: i64,
-    grant_ids: String, applied_at_ms: i64,
-});
+/// The signed policy that an older version had applied to a bot.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyApplied {
+    service: String,
+    agent: String,
+    policy_version: i64,
+    policy_sha256: String,
+    manifest_version: i64,
+    grant_ids: String,
+    applied_at_ms: i64,
+}
 
 move_row!(PackageDecision, "github_bot_package_decision", {
     agent_id: String, decision: String, version: i64, generation: i64, acked: i64,
@@ -173,6 +181,10 @@ pub struct Document {
     grants: Vec<Grant>,
     default_grant_revoked_at_ms: Option<i64>,
     policies: Vec<Policy>,
+    /// Read and checked, but never used, and always written as `null`. Packages
+    /// of archived Fonsos have it, and are kept for a long time. A package
+    /// counts only if writing it again gives the same bytes, here and in an
+    /// older version, so the member can't be left out either.
     policy_applied: Option<PolicyApplied>,
     package_decision: Option<PackageDecision>,
     receipts: Vec<Receipt>,
@@ -441,8 +453,6 @@ impl Document {
             "WHERE connection_id=?1 AND principal IN (?2,?3) ORDER BY principal,policy_id",
             params![id, principal, agent],
         )?;
-        let policy_applied =
-            PolicyApplied::select(conn, "WHERE service='github' AND agent=?1", [agent])?.pop();
         let package_decision = PackageDecision::select(conn, "WHERE agent_id=?1", [agent])?.pop();
         let now = crate::storage::now_ms();
         let mut receipts = Receipt::select(conn,
@@ -477,7 +487,7 @@ impl Document {
             grants,
             default_grant_revoked_at_ms,
             policies,
-            policy_applied,
+            policy_applied: None,
             package_decision,
             receipts,
             approval_decisions,
@@ -602,14 +612,9 @@ impl Document {
             bump_binding_generation(conn)?;
         }
 
-        let mut grant_ids = std::collections::BTreeMap::new();
         if !without_key {
             for (index, grant) in self.grants.iter_mut().enumerate() {
-                let new_id = format!("agent-move:{cut}:grant:{index}");
-                grant_ids.insert(
-                    std::mem::replace(&mut grant.grant_id, new_id.clone()),
-                    new_id,
-                );
+                grant.grant_id = format!("agent-move:{cut}:grant:{index}");
                 grant.insert(conn)?;
             }
         }
@@ -632,17 +637,6 @@ impl Document {
                     Some((&policy.effect, policy.expires_at)),
                 )?);
             }
-        }
-        conn.execute(
-            "DELETE FROM policy_applied WHERE service='github' AND agent=?1",
-            [agent],
-        )?;
-        if let Some(mut applied) = self.policy_applied {
-            let old_ids: Vec<String> =
-                serde_json::from_str(&applied.grant_ids).map_err(sql_json)?;
-            let mapped: Vec<_> = old_ids.iter().filter_map(|id| grant_ids.get(id)).collect();
-            applied.grant_ids = serde_json::to_string(&mapped).map_err(sql_json)?;
-            applied.insert(conn)?;
         }
         conn.execute(
             "DELETE FROM github_bot_package_decision WHERE agent_id=?1",
@@ -710,10 +704,6 @@ fn default_revoked_at(
     conn.query_row("SELECT MAX(revoked_at_ms) FROM (
         SELECT revoked_at_ms FROM grant_revocations WHERE principal=?1 AND grant_id=?2
         UNION ALL SELECT revoked_at_ms FROM label_grant_revocations WHERE principal=?1 AND grant_id=?2)", params![principal, id], |row| row.get(0))
-}
-
-fn sql_json(err: serde_json::Error) -> rusqlite::Error {
-    rusqlite::Error::ToSqlConversionFailure(Box::new(err))
 }
 
 fn bump_binding_generation(conn: &Connection) -> rusqlite::Result<()> {

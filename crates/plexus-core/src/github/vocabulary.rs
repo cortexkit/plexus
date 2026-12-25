@@ -1,5 +1,5 @@
 //! The vault's released GitHub action definitions, independent of local grants.
-use super::agent_policy::AgentPolicy;
+use super::agent_policy::{Action, Extractor, Leg, Rules};
 use super::facade::effects::{
     effects_for_kind, optional_effect, reads_for_kind, vocabulary_kind, REQUEST_KINDS,
 };
@@ -84,22 +84,23 @@ impl ActionBinding {
     }
 }
 
-/// The newest carried vocabulary as a policy that binds no bot.
-///
-/// Once the vault decides by its own bot grants, no signed policy says which
-/// GitHub requests exist: a new computer never had one, and an older one keeps
-/// its last. This has the policy's shape, so that both modes check, match and
-/// serve requests with the same code.
-pub fn rules() -> super::agent_policy::ActivePolicy {
-    rules_of(RELEASES.len() - 1)
+/// The rules of the newest carried vocabulary.
+pub fn rules() -> &'static Rules {
+    static RULES: LazyLock<Rules> = LazyLock::new(|| rules_of(RELEASES.len() - 1));
+    &RULES
 }
 
-fn rules_of(release: usize) -> super::agent_policy::ActivePolicy {
+fn rules_of(release: usize) -> Rules {
     let text = RELEASES[release];
-    let sha256 = format!("{:x}", Sha256::digest(text));
-    let document: Value = serde_json::from_str(text).expect("pinned GitHub vocabulary parses");
+    #[derive(Deserialize)]
+    struct Document {
+        #[serde(rename = "matcher_version")]
+        _matcher: Extractor,
+        kinds: Vec<super::agent_policy::Kind>,
+    }
+    let document: Document = serde_json::from_str(text).expect("pinned GitHub vocabulary parses");
     let version = &VERSIONS[release];
-    let actions: Vec<_> = REQUEST_KINDS
+    let actions = REQUEST_KINDS
         .iter()
         .filter(|action| {
             let kinds = effects_for_kind(action)
@@ -108,31 +109,29 @@ fn rules_of(release: usize) -> super::agent_policy::ActivePolicy {
                 .map(|kind| vocabulary_kind(kind));
             check_versions([version], action, None, kinds).is_ok()
         })
-        .map(|action| {
-            let legs = effects_for_kind(action)
+        .map(|action| Action {
+            action: (*action).to_owned(),
+            legs: effects_for_kind(action)
                 .iter()
-                .map(|kind| json!({"kind":vocabulary_kind(kind), "optional":optional_effect(action, kind)}));
-            json!({"action":action, "legs":legs.collect::<Vec<_>>()})
+                .map(|kind| Leg {
+                    kind: vocabulary_kind(kind).to_owned(),
+                    optional: optional_effect(action, kind),
+                })
+                .collect(),
         })
         .collect();
-    let policy = json!({
-        "schema":"ck-agent-policy/v1", "version":1, "issued_at_unix_secs":0,
-        "root_key_id":"0".repeat(16), "bindings":[],
-        "rule_sets":{"github":{
-            "rule_set":"github", "revision":1,
-            "source":{"release":document["rules_release"], "sha256":sha256},
-            "extractor":document["matcher_version"], "hosts":document["hosts"],
-            "redirect_hosts":document["redirect_hosts"], "kinds":document["kinds"],
-            "actions":actions,
-        }},
-    });
-    super::agent_policy::ActivePolicy {
-        policy: AgentPolicy::parse(&policy.to_string())
-            .expect("the pinned GitHub vocabulary has the policy's kinds"),
-        policy_sha256: sha256,
-        manifest_version: 0,
-        rollout: None,
-    }
+    Rules::new(
+        format!("{:x}", Sha256::digest(text)),
+        document.kinds,
+        actions,
+    )
+    .expect("the pinned GitHub vocabulary is valid")
+}
+
+/// The kinds of the newest carried vocabulary as it writes them.
+#[cfg(test)]
+pub(super) fn newest_kinds() -> Value {
+    serde_json::from_str::<Value>(RELEASES[RELEASES.len() - 1]).unwrap()["kinds"].take()
 }
 
 pub fn parse(value: Option<&Value>) -> Result<Option<&str>, &'static str> {
@@ -149,9 +148,9 @@ pub fn parse(value: Option<&Value>) -> Result<Option<&str>, &'static str> {
 }
 
 /// The released definition of `action` that covers `kinds`: the one the caller's
-/// digest names, or the newest for a caller that sent none. A vault in grants
-/// mode refuses a key request that names no action, and a request without a
-/// digest still says what it does.
+/// digest names, or the newest for a caller that sent none. The vault refuses a
+/// key request that names no action, and a request without a digest still says
+/// what it does.
 pub fn check<'a>(
     action: &str,
     digest: Option<&str>,
@@ -166,7 +165,7 @@ pub fn internal_read_binding(kind: &str) -> Option<ActionBinding> {
     check(kind, None, [kind]).ok()
 }
 
-/// A suffix's active policy kind must also be the unique match under the
+/// The kind that a suffix selects must also be the unique match under the
 /// released definition, not merely have the same name as a released kind.
 pub fn check_suffix(
     kind: &str,
@@ -318,8 +317,8 @@ mod tests {
         assert_eq!(newest.digest(), next.actions[0].definition_digest);
     }
 
-    /// A vault in grants mode decides by digests, so the newest version must not
-    /// change one that a caller may still send.
+    /// The vault decides by digests, so the newest version must not change one
+    /// that a caller may still send.
     #[test]
     fn a_newer_version_keeps_every_digest_of_the_one_before() {
         let [.., before, newest] = VERSIONS.as_slice() else {
@@ -344,13 +343,13 @@ mod tests {
             .actions_baseline
     }
 
-    /// The rules for grants mode: every bot request Plexus knows, and reads by
-    /// their own kind before the one for all other repository paths.
+    /// Every bot request Plexus knows is served, and a read by its own kind
+    /// before the one for all other repository paths.
     #[test]
     fn the_vocabularys_rules_serve_every_bot_request_and_read() {
         use crate::github::agent_policy::{check_github, SuffixMatch};
         let rules = rules();
-        let checked = check_github(&rules.policy, &catalog());
+        let checked = check_github(rules, &catalog());
         let mut every: Vec<_> = REQUEST_KINDS
             .iter()
             .map(|kind| (*kind).to_string())
@@ -363,7 +362,7 @@ mod tests {
         ] {
             let args = json!({"owner":"org","repo":"repo","path":path});
             assert_eq!(
-                rules.policy.match_repo_get_suffix("org/repo", &args),
+                rules.match_repo_get_suffix("org/repo", &args),
                 SuffixMatch::Unique(kind)
             );
             assert!(checked.serves_kind(kind), "{kind}");
@@ -376,10 +375,10 @@ mod tests {
     fn denied_paths_stay_closed_whatever_the_query_and_their_neighbours_open() {
         use crate::github::agent_policy::{check_github, SuffixMatch};
         let rules = rules();
-        let served = check_github(&rules.policy, &catalog());
+        let served = check_github(rules, &catalog());
         let selects = |path: &str, query: Value| {
             let args = json!({"owner":"org","repo":"repo","path":path,"query":query});
-            match rules.policy.match_repo_get_suffix("org/repo", &args) {
+            match rules.match_repo_get_suffix("org/repo", &args) {
                 SuffixMatch::Unique(kind) if served.serves_kind(kind) => Some(kind),
                 _ => None,
             }
@@ -425,7 +424,7 @@ mod tests {
         .unwrap();
         // The samples were recorded with v1.3.
         let rules = rules_of(2);
-        assert_eq!(samples["vocabulary_sha256"], rules.policy_sha256);
+        assert_eq!(samples["vocabulary_sha256"], rules.sha256);
         let repository = samples["repository"].as_str().unwrap();
         let (owner, repo) = repository.split_once('/').unwrap();
         let cases = samples["cases"].as_array().unwrap();
@@ -438,7 +437,7 @@ mod tests {
                 continue;
             }
             let args = json!({"owner":owner,"repo":repo,"path":case["path"],"query":case["query"]});
-            let selected = match rules.policy.match_repo_get_suffix(repository, &args) {
+            let selected = match rules.match_repo_get_suffix(repository, &args) {
                 SuffixMatch::Unique(kind) => kind,
                 SuffixMatch::None => "refused",
                 SuffixMatch::Ambiguous => "ambiguous",
@@ -549,7 +548,7 @@ mod tests {
             );
         }
         // With a gap Plexus takes back CAPABILITY, and callers stop sending the
-        // digests that a vault with its own bot grants asks for.
+        // digests that the vault asks for.
         assert!(gaps.is_empty(), "{gaps:?}");
         assert!(complete_coverage());
         let v1: Vocabulary = serde_json::from_str(RELEASES[0]).unwrap();

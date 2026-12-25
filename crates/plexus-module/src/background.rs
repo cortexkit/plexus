@@ -113,13 +113,13 @@ pub(super) fn spawn_background_tasks(
                         log_withdrawal_retry_failed(&error);
                     }
                     // A Fonso's bot runs on the computer where the Fonso
-                    // lives, so every computer keeps its bot policy current,
+                    // lives, so every computer keeps its bots current,
                     // with or without the lease.
                     if last_policy_backstop.elapsed() >= agent_policy::BACKSTOP_INTERVAL {
                         last_policy_backstop = tokio::time::Instant::now();
                         policy_maintenance.read.notify_one();
                     } else {
-                        // The 15-minute policy.active read also checks the
+                        // The 15-minute read of the vault also checks the
                         // catalog, so skip a separate lookup on that pass.
                         policy_maintenance.catalog.notify_one();
                     }

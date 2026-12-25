@@ -1,5 +1,5 @@
 use super::model::{
-    lower_hex, AgentPolicy, Approval, Class, Constraints, Request, RestRequest, MAX_INTEGER,
+    lower_hex, Approval, Class, Constraints, Request, RestRequest, Rules, MAX_INTEGER,
 };
 use crate::github::reads::bot::relative_path;
 use serde_json::{Map, Value};
@@ -22,17 +22,14 @@ pub(in crate::github) struct SuffixKind<'a> {
     pub requests: &'a [Request],
 }
 
-impl AgentPolicy {
+impl Rules {
     /// Selects by the concrete bot read only; the caller must still check that
-    /// the kind is served and the matching policy has been applied to the agent.
+    /// the kind is served.
     pub fn match_repo_get_suffix(&self, repository: &str, args: &Value) -> SuffixMatch<'_> {
-        let Some(rules) = self.rule_sets.github.as_ref() else {
-            return SuffixMatch::None;
-        };
         match_suffix_kinds(
             repository,
             args,
-            rules.kinds.iter().map(|kind| SuffixKind {
+            self.kinds.iter().map(|kind| SuffixKind {
                 kind: &kind.kind,
                 class: kind.class,
                 approval: kind.approval,

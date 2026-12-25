@@ -129,6 +129,7 @@ fn setup() -> (
         store: store.clone(),
         credential_provider: Some(wire.clone()),
     }));
+    store.assume_github_vault_view();
     engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(ResolvedCredential::new(
         NARROWED_READ.to_vec(),
         None,

@@ -122,7 +122,7 @@ fn permit(store: &PlexusStore, repositories: &[&str]) {
         decode_active(json!({"result":{"mode":"grants","generation":1,"bindings":bindings}}))
             .unwrap();
     store
-        .observe_github_bot_grants(&view, None, &|_| BotResidence::Local)
+        .observe_github_bot_grants(&view, &|_| BotResidence::Local)
         .unwrap()
         .unwrap();
 }

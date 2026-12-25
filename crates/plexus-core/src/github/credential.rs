@@ -94,8 +94,8 @@ pub trait HandleCredentialProvider: Send + Sync {
 /// Mints a policy token for a governed GitHub request. An error refuses the
 /// request; governed bot legs cannot use an installation-wide credential.
 pub trait GithubPolicyTokens: Send + Sync {
-    /// Mint for an ordinary handle read. This path requires an applied policy
-    /// and never gives the caller permission to use a broad credential.
+    /// Mint for an ordinary handle read. This path needs the vault's view of
+    /// the bots and never gives the caller permission to use a broad credential.
     fn prepare_handle_read(
         &self,
         agent: &str,
@@ -133,7 +133,7 @@ pub trait GithubPolicyTokens: Send + Sync {
     fn record_leg(&self);
 }
 
-/// A failed suffix read plus the policy kind selected for its narrowed
+/// A failed suffix read plus the kind selected for its narrowed
 /// attempt, if any. The vault refusal stays inside `failure`; the kind only
 /// names the fixed catalog entry so the refusal log can separate kinds.
 pub struct RepoGetFailure {

@@ -11,7 +11,7 @@ use crate::{
     github::control::InstallationReader,
     repository_ownership::{repositories_of, RepositoryRegistry},
     storage::{
-        github_bot_grants::RoutingMode, github_bot_reads_store::BotReadAdmission,
+        github_bot_grants::VaultView, github_bot_reads_store::BotReadAdmission,
         github_manifest_binding::BindingRecord, github_store::GithubHandle, PlexusStore,
     },
 };
@@ -187,7 +187,7 @@ impl DiscoveryPass<'_> {
     }
 
     fn view_is_current(&self) -> bool {
-        self.store.github_bot_routing_mode() == RoutingMode::Grants
+        self.store.github_vault_view() == VaultView::Current
     }
 
     /// Tell the vault, for every bot whose Fonso lives here, the complete list

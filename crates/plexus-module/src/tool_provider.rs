@@ -56,9 +56,8 @@ const _: () = assert!(
         <= subc_protocol::MAX_FRAME_BODY_LEN as usize - 1024 * 1024
 );
 /// The binding reads (`bindings.read_for_agent`, `github.bindings.list`) say on
-/// their own which Fonso's bot may work in a repository, whether the vault's
-/// signed policy or its per-bot grants decide it. AFT's `gh` shim then needs no
-/// signed repository list of its own.
+/// their own which Fonso's bot may work in a repository, so AFT's `gh` shim needs
+/// no repository list of its own.
 const GITHUB_BINDINGS_AUTHORITY: &str = "plexus:github.bindings-authority/v1";
 
 // Tags describe the tool's contract, not the caller's authority. Keep the

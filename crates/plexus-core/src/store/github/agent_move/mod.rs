@@ -1086,6 +1086,8 @@ fn bot_rows_fingerprint(
     let mut fingerprint = BotRowsFingerprint::new();
     // Include all row fields, including receipt claims not exported in a cut.
     // Only the digest is stored; local connection fields never enter the item.
+    // Nothing here writes `policy_applied`, but an older version that runs on
+    // this store again refuses an arrival whose fingerprint lacks it.
     let connected = "((r.principal=?2 AND r.connection_id=?3) OR EXISTS(
         SELECT 1 FROM github_app_handle h WHERE h.agent_id=?1 AND h.connection_id=r.connection_id
             AND h.connection_principal=r.principal))";

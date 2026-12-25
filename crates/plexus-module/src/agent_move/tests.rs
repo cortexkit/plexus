@@ -685,6 +685,63 @@ async fn archive_restore_handles_live_missing_and_already_absent_keys() {
     }
 }
 
+/// Archives keep packages that name the signed policy an older version had
+/// applied. They must open unchanged, and the bot gets nothing from that member.
+#[tokio::test]
+async fn an_archived_package_that_names_an_applied_policy_still_restores() {
+    const MAGIC: &[u8] = b"ck-plexus-agent/1\n";
+    let (_, source, _, _source_scratch) = crate::test_fixtures::imported_runtime();
+    let peers = PeersFixture::default();
+    peers.present.store(true, Ordering::SeqCst);
+    let cut = params(CUT, AGENT);
+    let _: PrepareReply = accepted(&source, &peers, Op::Prepare, &cut).await;
+    let _: ExportReply = accepted(&source, &peers, Op::Export, &cut).await;
+    let session = session_ref(AGENT, CUT);
+    let written = peers.streams.lock().unwrap()[&session].clone();
+    let package: Value = serde_json::from_slice(written.strip_prefix(MAGIC).unwrap()).unwrap();
+    // An older version refuses a package that lacks the member.
+    assert_eq!(package.get("policy_applied"), Some(&Value::Null));
+
+    let applied = json!({"service":"github","agent":AGENT,"policy_version":41,
+        "policy_sha256":"ab".repeat(32),"manifest_version":9,
+        "grant_ids":"[\"policy:github:agent-x:github-handle-app-x:v41\"]","applied_at_ms":1});
+    let mut other_agent = applied.clone();
+    other_agent["agent"] = json!("agent-y");
+    let mut unknown_member = applied.clone();
+    unknown_member["extra"] = json!(1);
+    for (member, opens) in [
+        (applied, true),
+        (other_agent, false),
+        (unknown_member, false),
+    ] {
+        let mut older = package.clone();
+        older["policy_applied"] = member;
+        let mut bytes = MAGIC.to_vec();
+        bytes.extend(plexus_core::jcs::canonicalize(&older).unwrap());
+        peers.streams.lock().unwrap().insert(session.clone(), bytes);
+        let (destination, destination_scratch) = empty_store();
+        let mut restore = params(RESTORE, AGENT);
+        restore["sourceCutId"] = json!(CUT);
+        if !opens {
+            assert!(run(&destination, &peers, Op::Import, &restore)
+                .await
+                .is_err());
+            continue;
+        }
+        let _: ImportReply = accepted(&destination, &peers, Op::Import, &restore).await;
+        let _: cortexkit_role_agent_data::EmptyReply =
+            accepted(&destination, &peers, Op::Activate, &restore).await;
+        let handles = destination.github_handles_for_agent(AGENT).unwrap();
+        assert_eq!(handles[0].status, "enabled");
+        assert_eq!(handles[0].repositories, ["o/x"]);
+        let applied_rows: i64 = rusqlite::Connection::open(&destination_scratch)
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM policy_applied", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(applied_rows, 0);
+    }
+}
+
 #[tokio::test]
 async fn export_aborts_if_vault_presence_changed_during_prepare_pass() {
     let (_, source, _, _source_scratch) = crate::test_fixtures::imported_runtime();

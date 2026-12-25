@@ -51,4 +51,3 @@ at `crates/credentials-module/tests/vectors/vault-access-approval-vectors-v1/log
 SHA-256: `cb7ea9b6d8f1907d37eaef52e5e1887b3747da47e876f027f191d236cc3d3eb8`.
 Its `mcp` provider row requires a resource for browser sign-in.
 
-The signed-policy inputs and their provenance are in [agent-policy-v1](agent-policy-v1/README.md).

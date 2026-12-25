@@ -145,6 +145,7 @@ fn runtime_with_carrier(
         })
         .unwrap();
     store.bind_github_repo("org/repo", "app-fixture").unwrap();
+    store.assume_github_vault_view();
     let grant = |grant_id: &str| GrantInput {
         grant_id: grant_id.into(),
         principal: owner.into(),

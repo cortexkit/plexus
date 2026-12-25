@@ -3,7 +3,6 @@
 
 use super::bot_grants::{enter_grants_mode, grants_mode, grants_view, local};
 use super::*;
-use crate::github::agent_policy::bot_grants::ActiveBotGrants;
 use crate::github_identity::{PrefrontalRouteError, PrefrontalRoutePeer};
 use crate::storage::github_bot_state::BotStage;
 
@@ -274,7 +273,7 @@ fn repositories_leave_the_list_and_the_last_one_sends_an_empty_list() {
     );
 
     f.store
-        .observe_github_bot_grants(&grants_view(&[bound]), None, &local)
+        .observe_github_bot_grants(&grants_view(&[bound]), &local)
         .unwrap()
         .unwrap();
     f.discover();
@@ -593,7 +592,7 @@ impl InstallationReader for Meanwhile<'_> {
     }
 }
 
-/// One look during whose installation read the vault's mode changes.
+/// One look during whose installation read something changes.
 fn look_while(f: &mut Fixture, change: impl Fn(&PlexusStore)) {
     DiscoveryPass {
         store: &f.store,
@@ -612,17 +611,12 @@ fn look_while(f: &mut Fixture, change: impl Fn(&PlexusStore)) {
 }
 
 #[test]
-fn a_look_that_loses_grants_mode_sends_no_list() {
+fn a_look_that_loses_the_vaults_view_sends_no_list() {
     let mut f = grants_mode();
     f.discover();
     let before = (f.lists(), f.records());
     f.selected(&[]);
-    look_while(&mut f, |store| {
-        let _ = store
-            .observe_github_bot_grants(&ActiveBotGrants::Policy, None, &local)
-            .unwrap();
-    });
-    assert_eq!(f.store.github_bot_routing_mode(), RoutingMode::Fenced);
+    look_while(&mut f, PlexusStore::lose_github_vault_view);
     assert_eq!((f.lists(), f.records()), before);
 }
 

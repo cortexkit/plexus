@@ -129,9 +129,6 @@ pub const ADMIN_GITHUB_WATCH_PROVISION_OP: &str = "plexus.admin.github_watch_pro
 /// Import, prove, bind and grant one GitHub App handle under a single
 /// operator confirmation.
 pub const ADMIN_ONBOARD_GITHUB_BOT_OP: &str = "plexus.admin.onboard_github_bot";
-pub const ADMIN_AGENT_POLICY_PREVIEW_OP: &str = "plexus.admin.agent_policy.preview";
-pub const ADMIN_AGENT_POLICY_ENABLE_OP: &str = "plexus.admin.agent_policy.enable";
-pub const ADMIN_AGENT_POLICY_DISABLE_OP: &str = "plexus.admin.agent_policy.disable";
 pub const GITHUB_IMPORT_OP: &str = "github.handle.import";
 pub const GITHUB_PROBE_OP: &str = "github.handle.probe";
 /// Add write abilities to one imported handle, widening its connection
@@ -561,21 +558,6 @@ pub fn build_with_launch_nonce_source(
                     name: ADMIN_GITHUB_WATCH_PROVISION_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
                     description: Some("Preview or provision GitHub watch connections and grants in one transaction after you verify it's you once; Direct only".into()),
-                },
-                ManagementOperation {
-                    name: ADMIN_AGENT_POLICY_PREVIEW_OP.to_string(),
-                    kind: ManagementOperationKind::Query,
-                    description: Some("Read the signed Fonso policy plan against the store; Direct only".into()),
-                },
-                ManagementOperation {
-                    name: ADMIN_AGENT_POLICY_ENABLE_OP.to_string(),
-                    kind: ManagementOperationKind::Mutate,
-                    description: Some("Enable automatic changes from checked Fonso policies after you verify it's you once; Direct only".into()),
-                },
-                ManagementOperation {
-                    name: ADMIN_AGENT_POLICY_DISABLE_OP.to_string(),
-                    kind: ManagementOperationKind::Mutate,
-                    description: Some("Stop automatic Fonso policy changes without undoing applied authority; Direct only".into()),
                 },
                 ManagementOperation {
                     name: crate::relay::STATUS_OP.to_string(),
