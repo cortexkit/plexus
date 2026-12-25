@@ -71,6 +71,9 @@ const HELD_PAGE: PageLimit = PageLimit {
 /// How long something may wait for Connected Devices before a person hears of it.
 const OVERDUE_MS: i64 = 60 * 60 * 1_000;
 
+/// How long no record may come after the question for all of them before Plexus asks again.
+const SILENCE_MS: i64 = 10 * 60 * 1_000;
+
 /// What the key book says beside the keys and the group, which `CarrierBook` reads.
 #[derive(Default)]
 pub(crate) struct Computers {
@@ -108,6 +111,51 @@ struct Unheard {
     since_ms: i64,
 }
 
+/// The question for all records, from when Connected Devices took it.
+struct Question {
+    /// Whether it went out with a name. Its answer then has the same name, whatever Connected
+    /// Devices declares by that time.
+    named: bool,
+    /// When the last record came, or the question itself before any did. Each question starts
+    /// the delivery from the beginning, so asking again while records come would never let a
+    /// slow one end.
+    heard_ms: i64,
+}
+
+#[derive(Default)]
+struct Questions {
+    open: Option<Question>,
+    /// Counts what makes an answer worthless or needless: the end of everything that waited for
+    /// the records, another group, the end of the key book's watch. A question can be on its way
+    /// to Connected Devices while that happens, and it must not count as open afterwards.
+    ended: u64,
+}
+
+impl Questions {
+    fn end(&mut self) -> Option<Question> {
+        self.ended += 1;
+        self.open.take()
+    }
+
+    /// When to stop waiting for the answer.
+    fn due_ms(&mut self, now: i64) -> Option<i64> {
+        let question = self.open.as_mut()?;
+        // The clock can be set back, and the wait must not get longer by that.
+        question.heard_ms = question.heard_ms.min(now);
+        Some(question.heard_ms + SILENCE_MS)
+    }
+}
+
+/// Why a "caught up" doesn't change anything.
+enum Unheeded {
+    /// The guard refused it.
+    Refused(Refusal),
+    /// The open question has a name, and this isn't its answer.
+    NotTheAnswer,
+    /// All records are wanted, and the question for them hasn't been taken yet.
+    Unasked,
+}
+
 /// What the module has to remember between two steps. After a restart, the first step gives
 /// every answer again that Connected Devices hasn't taken.
 #[derive(Default)]
@@ -130,8 +178,10 @@ pub(crate) struct Shared {
     /// The "Don't allow" that Connected Devices said it can never have signed. They count on
     /// this computer, and this process doesn't offer them again.
     never_signed: Mutex<BTreeSet<String>>,
-    /// Every record has to be delivered again before the catch-up can be trusted.
+    /// Every record has to be delivered again before the catch-up can be trusted, and Connected
+    /// Devices hasn't taken the question for that yet.
     all_records_wanted: AtomicBool,
+    questions: Mutex<Questions>,
     in_fleet: AtomicBool,
     next_change_ms: Mutex<Option<i64>>,
     /// Records are dated, so samples made of them need a clock that stands still.
@@ -185,11 +235,78 @@ impl Shared {
     }
 
     /// Connected Devices can't tell any more when a device is removed, so its keys are gone until
-    /// it sends the next key book. The group stays.
+    /// it sends the next key book. The group stays. An answer to the question for all records
+    /// could lack a removal now, so that question has to be asked again.
     fn lose_keys(&self) {
         if let Some(book) = self.book.lock().unwrap().as_mut() {
             Arc::make_mut(book).lost();
         }
+        let mut questions = self.questions.lock().unwrap();
+        if questions.end().is_some() {
+            self.all_records_wanted.store(true, Ordering::Release);
+        }
+    }
+
+    /// Connected Devices has taken the question for all records. `ended` is
+    /// [`Questions::ended`] from before it was asked.
+    fn question_taken(&self, ended: u64, named: bool) {
+        let mut questions = self.questions.lock().unwrap();
+        if questions.ended != ended {
+            return;
+        }
+        questions.open = Some(Question {
+            named,
+            heard_ms: self.now_ms(),
+        });
+        self.all_records_wanted.store(false, Ordering::Release);
+        self.timer.notify_one();
+    }
+
+    fn record_came(&self) {
+        if let Some(question) = &mut self.questions.lock().unwrap().open {
+            question.heard_ms = self.now_ms();
+        }
+    }
+
+    /// Whether a "caught up" with this `request` may go to the guard.
+    fn heeds(&self, request: Option<&str>) -> Result<(), Unheeded> {
+        if self.book().is_some_and(|book| book.answered(request)) {
+            return Ok(());
+        }
+        let questions = self.questions.lock().unwrap();
+        if questions.open.as_ref().is_some_and(|open| open.named) {
+            return Err(Unheeded::NotTheAnswer);
+        }
+        // A store that was restored lacks removals that Connected Devices believes to be here.
+        // Until it has agreed to deliver everything again, being caught up doesn't cover them.
+        if self.all_records_wanted() {
+            return Err(Unheeded::Unasked);
+        }
+        Ok(())
+    }
+
+    /// See whether the records have to be asked for after this step.
+    fn follow_need(&self, step: &FleetStep, now: i64) {
+        let mut questions = self.questions.lock().unwrap();
+        if !step.needs_records || step.fleet_changed {
+            questions.end();
+        } else if questions.due_ms(now).is_some_and(|due| due <= now) {
+            questions.open = None;
+        }
+        let unasked = step.needs_records && step.in_fleet && questions.open.is_none();
+        if step.all_records_wanted || unasked {
+            self.all_records_wanted.store(true, Ordering::Release);
+        } else if step.in_fleet && !step.needs_records {
+            // A late answer can come while the question waits to be asked again.
+            self.all_records_wanted.store(false, Ordering::Release);
+        }
+    }
+
+    /// When the next step is due because of time alone.
+    fn next_step_ms(&self) -> Option<i64> {
+        let change = *self.next_change_ms.lock().unwrap();
+        let silence = self.questions.lock().unwrap().due_ms(self.now_ms());
+        change.into_iter().chain(silence).min()
     }
 
     /// Whether some permission was given with a tap and, as the last step found, waits for the
@@ -234,9 +351,7 @@ impl Shared {
             );
         }
         drop(answers);
-        if step.all_records_wanted {
-            self.all_records_wanted.store(true, Ordering::Release);
-        }
+        self.follow_need(step, now);
         self.in_fleet.store(step.in_fleet, Ordering::Release);
         self.waits_for_setting
             .store(step.waits_for_setting, Ordering::Release);
@@ -275,7 +390,7 @@ fn step_with(
     call: FleetCall<'_>,
     tap: Option<Tap>,
 ) -> Result<Result<FleetStep, Refusal>, StoreError> {
-    let names_place = matches!(call, FleetCall::KeyBook { .. } | FleetCall::CaughtUp { .. });
+    let names_place = matches!(call, FleetCall::KeyBook { .. });
     let place = names_place
         .then(|| writing::place_for_denies(state))
         .flatten();
@@ -364,18 +479,46 @@ pub(crate) fn opened(state: &ModuleState) -> Result<(), StoreError> {
     step(state, FleetCall::Opened { machine_id }).map(|_| ())
 }
 
+/// Change the key book in its place, so that a change of another task at the same time isn't lost.
+fn with_book<T>(
+    state: &ModuleState,
+    change: impl FnOnce(&mut CarrierBook) -> T,
+) -> Result<T, StoreError> {
+    let shared = &state.runtime.fleet_guard;
+    // Before the first key book, the group is the one from before the start.
+    let last_group = match shared.book() {
+        Some(_) => None,
+        None => state.store().fleet_last_group()?,
+    };
+    let mut book = shared.book.lock().unwrap();
+    let book = book.get_or_insert_with(|| Arc::new(CarrierBook::new(last_group)));
+    Ok(change(Arc::make_mut(book)))
+}
+
+/// The name for the question for all records. `None` when this computer has left its group and
+/// only the step for that is still to come.
+fn name_question(state: &ModuleState) -> Result<Option<String>, StoreError> {
+    let mut random = |bytes: &mut [u8]| {
+        getrandom::fill(bytes).expect("the system random source can't be read");
+    };
+    with_book(state, |book| book.question(&mut random).map(str::to_owned))
+}
+
+/// Whether Connected Devices takes a name with the question for all records. It's read from the
+/// daemon's catalog, which can take a moment.
+fn names_resync(state: &ModuleState) -> bool {
+    let modules = state.runtime.engine.consent_card_client();
+    modules.is_some_and(|modules| blocking_section(|| modules.names_resync()))
+}
+
 /// Take over a new key book, as Connected Devices sent it. `false` when it can't be read.
 pub(crate) fn follow_key_book(state: &ModuleState, message: &[u8]) -> Result<bool, StoreError> {
     let shared = &state.runtime.fleet_guard;
-    let mut book = match shared.book() {
-        Some(book) => CarrierBook::clone(&book),
-        // A book that doesn't name the group leaves the one from before the start.
-        None => CarrierBook::new(state.store().fleet_last_group()?),
-    };
-    let taken = book.take(message);
     let computers = Computers::read(message);
-    let group = writing::Group::of(book.fleet_id(), &computers);
-    *shared.book.lock().unwrap() = Some(Arc::new(book));
+    let (taken, group) = with_book(state, |book| {
+        let taken = book.take(message);
+        (taken, writing::Group::of(book.fleet_id(), &computers))
+    })?;
     let taken = match taken {
         Ok(taken) => taken,
         Err(error) => {
@@ -454,6 +597,7 @@ fn deliver(state: &ModuleState, params: &Value) -> Result<Value, StoreError> {
     else {
         return Ok(invalid("container_b64url must hold one signed record"));
     };
+    state.runtime.fleet_guard.record_came();
     let call = FleetCall::Deliver {
         container: &container,
     };
@@ -493,21 +637,32 @@ fn caught_up(state: &ModuleState, params: &Value) -> Result<Value, StoreError> {
     let Some(through) = params["through"].as_u64() else {
         return Ok(invalid("through must be a number"));
     };
-    // A store that was restored lacks removals that Connected Devices believes to be here.
-    // Until it has agreed to deliver everything again, being caught up doesn't cover them.
-    if state.runtime.fleet_guard.all_records_wanted() {
-        return Ok(tool_error(
-            "resync_pending",
-            "all records have to be delivered again first",
-        ));
-    }
     let call = FleetCall::CaughtUp {
         through,
         fleet_id: params["fleet_id"].as_str(),
     };
-    Ok(match step(state, call)? {
+    let request = params["request"].as_str();
+    let tap = tap(state);
+    let place = writing::place_for_denies(state);
+    let step = run_step(state, Some(tap), |store, moment| {
+        // Only here no other step can start a pause between this check and the guard.
+        if let Err(unheeded) = state.runtime.fleet_guard.heeds(request) {
+            return Ok(Err(unheeded));
+        }
+        let step = store.fleet_step_with_denies(call, moment, place)?;
+        Ok(step.map_err(Unheeded::Refused))
+    });
+    state.runtime.fleet_guard.place.notify_one();
+    Ok(match step? {
         Ok(_) => json!({"result": {}}),
-        Err(refusal) => refused(&refusal),
+        Err(Unheeded::Refused(refusal)) => refused(&refusal),
+        Err(Unheeded::Unasked) if !names_resync(state) => tool_error(
+            "resync_pending",
+            "all records have to be delivered again first",
+        ),
+        // It was on its way before the question. That's no mistake of Connected Devices, and
+        // the answer still comes.
+        Err(Unheeded::NotTheAnswer | Unheeded::Unasked) => json!({"result": {}}),
     })
 }
 

@@ -149,7 +149,7 @@ impl Asked {
         let step = rig.step(FleetCall::Opened {
             machine_id: Some(HERE),
         });
-        assert!(step.all_records_wanted);
+        assert!(step.needs_records);
         assert_eq!(step.paused, !with_mark);
         Self {
             rig,
@@ -183,7 +183,8 @@ fn a_restored_store_waits_until_it_has_all_records() {
         let asked = asked.restore(backup, with_mark);
         assert!(!asked.may_use());
         assert!(!asked.rig.cedar_runs("save_issue"));
-        asked.rig.step(FleetCall::Recheck);
+        let step = asked.rig.step(FleetCall::Recheck);
+        assert!(step.needs_records, "every step says it, not only the first");
         for grant_id in asked.rig.store.keep_to_take().unwrap() {
             let moment = FleetMoment::at(now_ms());
             let taken = asked.rig.store.fleet_take_kept(&grant_id, moment).unwrap();
@@ -197,6 +198,7 @@ fn a_restored_store_waits_until_it_has_all_records() {
         asked.take();
         assert_eq!(asked.states(), ["shared"; 2]);
         assert_eq!(asked.removed(), 0);
+        assert!(!asked.rig.step(FleetCall::Recheck).needs_records);
         assert!(asked.may_use());
         assert!(asked.rig.cedar_runs("save_issue"));
     }

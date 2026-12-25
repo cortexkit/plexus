@@ -6,20 +6,19 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::OwnKind;
 use plexus_core::storage::fleet_guard::FleetCall;
-use plexus_core::storage::now_ms;
 use serde_json::{json, Value};
 use subc_client_rs::{CallError, CallOptions, SubcConsumer, SubscribeOptions};
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::sync::mpsc;
 
-use super::{follow_key_book, follow_setting, step};
+use super::{follow_key_book, follow_setting, name_question, names_resync, step};
 use crate::{blocking_section, ModuleState};
 
 pub(crate) const KEYBOOK_WATCH: &str = "callosum.fleet_keybook_watch";
@@ -188,8 +187,10 @@ impl Pause {
 async fn follow_keys(state: &ModuleState, carrier: &impl Carrier) {
     let mut pause = Pause(0);
     loop {
+        let opened = AtomicBool::new(false);
         let received = carrier
             .watch_key_book(&|book| {
+                opened.store(true, Ordering::Relaxed);
                 blocking_section(|| follow_key_book(state, book)).unwrap_or_else(|error| {
                     tracing::warn!(
                         target: "governance",
@@ -202,12 +203,45 @@ async fn follow_keys(state: &ModuleState, carrier: &impl Carrier) {
                 })
             })
             .await;
-        state.runtime.fleet_guard.lose_keys();
+        let shared = &state.runtime.fleet_guard;
+        // A watch that never opened told nothing that could be lost. Without this check, each
+        // try would have all records asked for again while they are being delivered.
+        if opened.into_inner() {
+            shared.lose_keys();
+        } else if shared.all_records_wanted() {
+            // The next key book would send the question, but it may not come for long.
+            shared.to_send.notify_one();
+        }
         if received {
             pause.reset();
         }
         pause.wait(state).await;
     }
+}
+
+/// Ask Connected Devices to deliver every record again.
+async fn ask_for_all_records(state: &ModuleState, carrier: &impl Carrier) -> Result<(), Failure> {
+    let shared = &state.runtime.fleet_guard;
+    let ended = shared.questions.lock().unwrap().ended;
+    let named = names_resync(state);
+    let mut params = json!({});
+    if named {
+        match blocking_section(|| name_question(state)) {
+            Ok(Some(request)) => params["request"] = json!(request),
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                tracing::warn!(
+                    target: "governance",
+                    %error,
+                    "all shared permissions could not be asked for again"
+                );
+                return Err(Failure::Unanswered);
+            }
+        }
+    }
+    carrier.call(RESYNC, params).await?;
+    shared.question_taken(ended, named);
+    Ok(())
 }
 
 /// Whether nothing is left to send.
@@ -216,8 +250,8 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
     let mut done = true;
     // Without a group there are no records to deliver.
     if shared.all_records_wanted() && shared.in_fleet.load(Ordering::Acquire) {
-        match carrier.call(RESYNC, json!({})).await {
-            Ok(_) => shared.all_records_wanted.store(false, Ordering::Release),
+        match ask_for_all_records(state, carrier).await {
+            Ok(()) => {}
             Err(Failure::Unanswered) => return false,
             Err(Failure::Refused { code, .. }) => {
                 log_refusal(RESYNC, &code);
@@ -348,14 +382,15 @@ async fn send(state: &ModuleState, carrier: &impl Carrier) {
     }
 }
 
-/// Look at the records again when a plugin or a Fonso changed, and when a time has come.
+/// Look at the records again when a plugin or a Fonso changed, and when a time has come. That's
+/// also how a question for all records is asked again when its answer doesn't come.
 async fn recheck(state: &ModuleState) {
     let shared = &state.runtime.fleet_guard;
     loop {
-        let next = *shared.next_change_ms.lock().unwrap();
+        let next = shared.next_step_ms();
         let due = match next {
             Some(at) => {
-                let left = u64::try_from(at - now_ms()).unwrap_or_default();
+                let left = u64::try_from(at - shared.now_ms()).unwrap_or_default();
                 Duration::from_millis(left).min(LONGEST_TIMER)
             }
             None => LONGEST_TIMER,
@@ -363,7 +398,7 @@ async fn recheck(state: &ModuleState) {
         tokio::select! {
             () = state.store().fleet_recheck_due() => {}
             () = tokio::time::sleep(due) => {
-                if next.is_none_or(|at| at > now_ms()) {
+                if next.is_none_or(|at| at > shared.now_ms()) {
                     continue;
                 }
             }

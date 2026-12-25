@@ -1120,7 +1120,7 @@ impl PlexusStore {
             set_taken_on_conn(conn, grant_id)?;
             self.settle_keep_on_conn(conn, &mut document, None, moment)?;
             self.end_if_asked_the_same_on_conn(conn, &document, &kept, grant_id, moment.now_ms)?;
-            Ok(Ok(document.stepped(&guard, applied, moment)))
+            Ok(Ok(document.stepped(conn, &guard, applied, moment)?))
         })
     }
 

@@ -23,6 +23,7 @@ pub(crate) mod samples;
 
 mod after_a_tap;
 mod always;
+mod asking_again;
 mod denies;
 mod from_page;
 mod keep;
@@ -132,15 +133,19 @@ pub(crate) fn follow(state: &ModuleState, book: &Value) {
 
 fn module(label: &str) -> (Scratch, Arc<ModuleState>) {
     let scratch = Scratch::database(label);
+    let state = module_on(&scratch);
+    (scratch, state)
+}
+
+fn module_on(scratch: &Scratch) -> Arc<ModuleState> {
     let descriptor = plexus_core::storage::plexus_store_descriptor(scratch.to_string_lossy());
     let store = plexus_core::test_scratch::open_store(&descriptor).unwrap();
     let mut runtime = crate::runtime_for_test(Arc::new(store));
     runtime.machine_id = Some(HERE.into());
-    let state = Arc::new(ModuleState {
+    Arc::new(ModuleState {
         health: Arc::new(crate::health::HealthState::new()),
         runtime,
-    });
-    (scratch, state)
+    })
 }
 
 /// Started at a fixed time, with the key book, and caught up.

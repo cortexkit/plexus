@@ -385,7 +385,7 @@ impl PlexusStore {
             }
             let applied =
                 self.apply_step_on_conn(conn, &mut document, guard.rules(), step, false, moment)?;
-            Ok(Ok(document.stepped(&guard, applied, moment)))
+            Ok(Ok(document.stepped(conn, &guard, applied, moment)?))
         })
     }
 
