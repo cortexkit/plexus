@@ -8,13 +8,16 @@
 # scripts/ci-test-checks.json (replaced with that repository's required test
 # check names), scripts/watch-ci.sh, scripts/lib/{operator-gh.sh,repository-identity.sh,
 # workflow-gates.py} and a .github/repository-id resolved from its GitHub API —
-# plus `python3`, `git`, and the real `gh` on PATH. The default branch
+# plus `python3`, `git`, and the real `gh` on PATH, and a scripts/prepush.sh that
+# knows --fast and --require-pass. The default branch
 # is read from origin/HEAD, and repo-local preflights run only when their
 # scripts exist (see "Repo-local preflights" below), with the header line
 # naming which ones ran.
 #
-# CI must pass on the exact commit that lands. A targeted local smoke test can
-# find an obvious break early, but does not replace the repository's CI gate.
+# CI must pass on the exact commit that lands. Before each push of the train
+# branch this script runs the repository's quick local check, unless it has
+# already passed for that commit. Neither that check nor a targeted local smoke
+# test replaces CI.
 #
 # The contract we keep is "main is never red". That is a property of what lands
 # on main, not of where the tests ran: nothing lands here except a sha whose CI
@@ -976,10 +979,16 @@ verified_sha=""
 # ref to have been refreshed along the way.
 
 push_train() {
-  # A rebase changes the commit, so verify a pre-push PASS for the current SHA
-  # on every round. CI is still checked after pushing.
-  bash "$script_dir/prepush.sh" --require-pass "$head_sha" ||
-    refuse "run scripts/prepush.sh for the train commit before pushing"
+  # A rebase changes the commit, so every round asks again. The pre-push hook
+  # asks for the same pass. It only keeps CI from finding what a minute here
+  # finds; CI is what decides about the default branch.
+  if ! bash "$script_dir/prepush.sh" --require-pass "$head_sha" 2>/dev/null; then
+    say "running the quick local check for $head_sha (scripts/prepush.sh --fast)"
+    (cd "$REPO" && bash "$script_dir/prepush.sh" --fast) ||
+      refuse "the quick local check failed for $head_sha (see above); the commit was not pushed"
+    bash "$script_dir/prepush.sh" --require-pass "$head_sha" ||
+      refuse "the checkout moved away from $head_sha during the quick local check; the commit was not pushed"
+  fi
   if [ -z "$train_remote_sha" ]; then
     # Create with a plain push: a mistyped train name must not be able to
     # clobber a branch that already exists.

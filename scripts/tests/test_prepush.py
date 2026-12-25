@@ -86,6 +86,11 @@ exit "${REMOTE_RC:-0}"
         self.assertEqual(self.log.read_text().splitlines(), ['fast --fast'])
         self.assertFalse(self.receipt().exists())
 
+    def test_a_quick_pass_does_not_outlive_a_complete_check_that_failed(self):
+        self.assertEqual(self.prepush('--fast').returncode, 0)
+        self.assertNotEqual(self.prepush(REMOTE_RC='23').returncode, 0)
+        self.assertFalse(self.receipt().exists())
+
     def test_failed_remote_retry_invalidates_an_older_pass(self):
         self.assertEqual(self.prepush().returncode, 0)
         result = self.prepush(REMOTE_RC='23')
@@ -98,7 +103,14 @@ exit "${REMOTE_RC:-0}"
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(f'PASS prepush-fast: {self.sha}', result.stdout)
         self.assertEqual(self.log.read_text().splitlines(), ['fast --fast'])
-        self.assertFalse(self.receipt().exists())
+        self.assertEqual(self.prepush('--require-pass', self.sha).returncode, 0)
+
+    def test_failed_quick_retry_invalidates_an_older_pass_of_either_check(self):
+        for older in [[], ['--fast']]:
+            with self.subTest(older=older):
+                self.assertEqual(self.prepush(*older).returncode, 0)
+                self.assertNotEqual(self.prepush('--fast', FAST_RC='17').returncode, 0)
+                self.assertFalse(self.receipt().exists())
 
     def test_fast_phase_refuses_unguarded_exit_trap_before_other_checks(self):
         write_executable(self.checkout / 'scripts/unsafe.sh', '#!/bin/bash\nset -euo pipefail\ntrap "true" EXIT\n')
@@ -172,7 +184,7 @@ printf 'Test (ubuntu)\t%s\n' "${{CI_CONCLUSION:-success}}"
         for ref in ['refs/heads/train/work', 'refs/tags/v1']:
             update = f'refs/heads/work {self.sha} {ref} {"0" * 40}\n'
             self.assertNotEqual(self.hook(update).returncode, 0)
-        self.assertEqual(self.prepush().returncode, 0)
+        self.assertEqual(self.prepush('--fast').returncode, 0)
         update = f'refs/heads/work {self.sha} refs/heads/train/work {"0" * 40}\n'
         self.assertEqual(self.hook(update).returncode, 0)
         old = self.sha
@@ -182,11 +194,31 @@ printf 'Test (ubuntu)\t%s\n' "${{CI_CONCLUSION:-success}}"
         deletion = f'(delete) {"0" * 40} refs/heads/train/old {old}\n'
         self.assertEqual(self.hook(deletion).returncode, 0)
 
-    def test_local_pass_does_not_replace_main_green_ci(self):
+    def test_hook_lets_a_tag_on_main_pass_and_asks_for_a_pass_of_any_other(self):
         self.prepare_hook()
-        self.assertEqual(self.prepush().returncode, 0)
+        on_main = self.sha
+        git('update-ref', 'refs/remotes/origin/main', on_main, cwd=self.checkout)
+        tag = git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                  'tag', '-a', 'annotated', '-m', 'tag', cwd=self.checkout)
+        self.assertEqual(tag.returncode, 0, tag.stderr)
+        annotated = git('rev-parse', 'annotated', cwd=self.checkout).stdout.strip()
+        self.assertNotEqual(annotated, on_main)
+        self.commit()
+        for tagged, returncode in [(on_main, 0), (annotated, 0), (self.sha, 1)]:
+            with self.subTest(tagged=tagged):
+                result = self.hook(f'refs/tags/v1 {tagged} refs/tags/v1 {"0" * 40}\n')
+                self.assertEqual(result.returncode, returncode, result.stderr)
+        # Being on main excuses the tag, not another ref beside it.
+        both = self.hook(f'refs/tags/v1 {on_main} refs/tags/v1 {"0" * 40}\n'
+                         f'refs/heads/work {self.sha} refs/heads/work {"0" * 40}\n')
+        self.assertEqual(both.returncode, 1)
+        self.assertIn('no PASS in the last 24 hours', both.stderr)
+
+    def test_green_ci_alone_decides_about_main(self):
+        self.prepare_hook()
         update = f'refs/heads/work {self.sha} refs/heads/main {"0" * 40}\n'
         self.assertEqual(self.hook(update).returncode, 0)
+        self.assertEqual(self.prepush().returncode, 0)
         failed = self.hook(update, CI_CONCLUSION='failure')
         self.assertNotEqual(failed.returncode, 0)
         self.assertIn('required native test shard did not succeed', failed.stderr)
@@ -206,10 +238,11 @@ remote=origin train_ref=train/test train_remote_sha= head_sha="$1" script_dir="$
 push_train
 head_sha="$2"
 push_train
-''', 'test', tested, self.sha, self.checkout / 'scripts'], cwd=self.checkout, env=self.env)
+''', 'test', tested, self.sha, self.checkout / 'scripts'], cwd=self.checkout, env={**self.env, 'REPO': str(self.checkout), 'FAST_RC': '17'})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f'recent PASS verified for {tested}', result.stdout)
-        self.assertIn('no PASS in the last 24 hours', result.stderr)
+        self.assertIn(f'the quick local check failed for {self.sha}', result.stderr)
+        self.assertEqual(self.log.read_text().splitlines()[-1], 'fast --fast')
         self.assertEqual(result.stdout.splitlines().count('pushed'), 1)
 
 

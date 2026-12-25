@@ -16,11 +16,12 @@
   `cargo test --locked -p plexus-module --lib flow_audience` and
   `cargo test --locked -p plexus-module --test flow_audience flow_audience::`.
   The integration target builds the launcher for cases with supervised peers.
-- Run `scripts/prepush.sh --fast` locally. It compiles nothing and takes seconds.
+- Run `scripts/prepush.sh --fast` locally on the final commit. It compiles nothing
+  and takes about a minute.
 - For a bug fix, show once that the new regression test fails without the fix.
 - Never run a whole crate or workspace suite, `scripts/prepush.sh --full`,
-  plain `scripts/prepush.sh`, or `scripts/rust-test-gate.sh`. The head runs the
-  full gate once over each merged batch before landing.
+  plain `scripts/prepush.sh`, or `scripts/rust-test-gate.sh`. CI runs
+  everything once over each merged batch, on the train branch, before `main` moves.
 - If a test that looks unrelated fails, rerun that one test by name on the base
   commit, never the suite, and report both results.
 - A filtered run that takes more than about 15 minutes means the filter is too

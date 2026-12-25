@@ -66,6 +66,11 @@ jobs:
       - name: Handwritten Rust source line ceilings (no compilation)
         run: python3 scripts/check-rust-source-lines.py
 
+      # Beside the ceilings, because rust-test-gate.sh runs neither: they are
+      # the two checks that scripts/prepush.sh --fast adds to the gate.
+      - name: Fail-closed shell EXIT traps
+        run: python3 scripts/check-exit-traps.py
+
       - name: Check for an already successful train run
         id: main-duplicate
         env:
@@ -149,6 +154,9 @@ jobs:
       - name: Conformance fixtures
         if: ${{ !cancelled() }}
         run: bash scripts/run-conformance-fixtures.sh
+
+      - name: The checks left the checkout unchanged
+        run: bash scripts/check-clean-checkout.sh
 
   windows:
     name: Test (${{ matrix.target }} / ${{ matrix.shard }})
@@ -283,3 +291,5 @@ jobs:
         run: bash scripts/build-probe-guest.sh --check
       - name: Match guest notices to the WASI dependency graph
         run: python3 scripts/check-guest-notices.py --resolved
+      - name: The checks left the checkout unchanged
+        run: bash scripts/check-clean-checkout.sh

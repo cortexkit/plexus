@@ -114,14 +114,34 @@ class PublicCiTests(unittest.TestCase):
         self.assertIn("NATS_SERVER_DARWIN_ARM64_SHA256", self.workflow["env"])
         self.assertRegex(self.workflow["env"]["NATS_SERVER_DARWIN_ARM64_SHA256"], r"^[0-9a-f]{64}$")
 
-    def test_required_check_inventory_matches_every_generated_test_job(self):
+    def test_required_check_inventory_matches_the_guest_and_every_generated_test_job(self):
         expected = json.loads((REPO / "scripts/ci-test-checks.json").read_text())
-        generated = ["Test (ubuntu)"]
+        generated = [self.jobs["test"]["name"], self.jobs["guest"]["name"]]
         for job_name in ("windows", "macos"):
             generated.extend(f"Test ({entry['target']} / {entry['shard']})"
                              for entry in self.jobs[job_name]["strategy"]["matrix"]["include"])
         self.assertCountEqual(expected, generated)
         self.assertEqual(len(expected), len(set(expected)))
+
+    def test_ci_proves_what_the_quick_and_the_complete_local_check_prove(self):
+        # main moves on CI alone, so a check that only scripts/prepush.sh ran
+        # would guard nothing.
+        fast = (REPO / "scripts/prepush.sh").read_text()
+        plan = [step.get("run") for step in self.jobs["plan"]["steps"]]
+        for check in ("python3 scripts/check-exit-traps.py", "python3 scripts/check-rust-source-lines.py"):
+            self.assertIn(check, fast)
+            self.assertIn(check, plan)
+        gate = (REPO / "scripts/rust-test-gate.sh").read_text()
+        for job, checks in {
+            "test": ("scripts/rust-test-gate.sh", "scripts/run-conformance-fixtures.sh"),
+            "guest": ("scripts/build-probe-guest.sh --check",),
+        }.items():
+            runs = [step.get("run", "") for step in self.jobs[job]["steps"]]
+            for check in checks:
+                self.assertIn(check.split("/")[1], gate)
+                self.assertTrue(any(check in run for run in runs), check)
+            self.assertEqual(runs[-1], "bash scripts/check-clean-checkout.sh")
+            self.assertNotIn("if", self.jobs[job]["steps"][-1])
 
     def test_vendor_updates_report_issues_and_need_no_pull_request_permission(self):
         parser = load_gates_module().parse_workflow

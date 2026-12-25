@@ -79,7 +79,8 @@ They are the checks CI's test job runs on a pull request.
 
 The train, staging, release and deployment-acceptance scripts under `scripts/`
 are maintainer tooling. They need repository push rights or a live operator
-installation, and a pull request never needs them.
+installation, and a pull request never needs them. [README.md](README.md) says how
+a maintainer lands a change.
 
 ## Log lines
 

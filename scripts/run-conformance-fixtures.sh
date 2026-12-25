@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by CI and the Linux pre-push gate. Report every failed fixture.
+# Shared by CI and scripts/prepush.sh. Report every failed fixture.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # The gate's test build has made the harness already. When that build failed, for

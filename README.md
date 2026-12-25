@@ -79,35 +79,50 @@ not need either.
 ## Build and test from source
 
 ```sh
-scripts/prepush.sh
+./scripts/rust-test-gate.sh
 ```
 
-Commit the intended changes first. The gate runs a no-compile local preflight,
-then dispatches the full CI checks to Linux with `ck motor run` at 8 vCPUs
-(network enabled for pinned tools). It requires the `ck` CLI and local Cargo
-metadata/rustfmt support; compilation and tests never run on the Mac.
-Delegated workers run only `scripts/prepush.sh --fast` plus the filtered tests
-for what they changed (`.cortexkit/WORKER.md`). The maintainer runs the full
-gate once over each merged batch. `scripts/prepush.sh --full` runs the full
-phase alone on Linux, without calling Motor.
-The full phase delegates to `scripts/rust-test-gate.sh --ci`. It runs
-source-convention checks, the check that the log-line list is current, the
-operator-script tests, `cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
-and `cargo test --workspace --locked`, one cargo command at a time, plus the
-CI-pinned NATS install, all conformance fixtures and the pinned guest rebuild.
-A final `PASS prepush: <sha> ...` from the combined command records a local
-receipt valid for 24 hours; separate phase runs do not write that receipt.
-The train and optional pre-push hook require that receipt for the pushed commit;
-rebasing requires a new PASS. Green GitHub CI is still required to land main.
-
-The gate and CI run every conformance fixture against stub vendors. For a
-targeted Linux investigation:
+This is the check that CI's Ubuntu job runs: source-convention checks, the check
+that the log-line list is current, the operator-script tests,
+`cargo fmt --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`
+and `cargo test --workspace --locked`, one cargo command at a time. CI also runs
+every conformance fixture against stub vendors. For a targeted investigation:
 
 ```sh
 cargo build --locked -p plexus-conformance --bin plexus-conformance
 target/debug/plexus-conformance list
 target/debug/plexus-conformance run --fixture <name>
 ```
+
+## Land a change (maintainers)
+
+1. Commit everything, and rebase onto `origin/main` if it moved.
+2. Run `scripts/train.sh <name>`. It runs the quick local check first,
+   `scripts/prepush.sh --fast`, unless that has passed for this exact commit in
+   the last 24 hours. The check takes about a minute and compiles nothing.
+3. The script pushes the commit to a train branch, and CI runs there. This is
+   the complete check: Linux, Windows, macOS and the rebuild of the embedded
+   probe guest.
+4. When every required CI check is green, the script moves `main` to exactly
+   that commit. If `main` moved in the meantime, it rebases, runs the quick
+   check for the new commit and lets CI run again.
+5. When CI is red, fix, commit and run the same command again.
+6. For a release, tag the commit that the train landed. A tag on `main` needs no
+   check of its own.
+
+`scripts/install-hooks.sh` installs a hook that asks for the same things on any
+`git push`: green CI for `main`, nothing for a tag on `main`, and a pass of the
+quick check for everything else.
+
+To know before a train what CI on Linux will say, run `scripts/prepush.sh`
+without `--fast`. It runs the quick check and then, with `ck motor run` on a
+Linux build server, what CI's Ubuntu and probe guest jobs run. It needs the `ck`
+CLI and takes 20 minutes and more. No push needs it; its pass counts as a pass
+of the quick check. `scripts/prepush.sh --full` is the part that runs on the
+server. Maintainers compile and test there, never on a Mac.
+
+Delegated workers don't land. They run `scripts/prepush.sh --fast` and the
+filtered tests for what they changed (`.cortexkit/WORKER.md`).
 
 ## Release
 
@@ -118,7 +133,8 @@ from the maintainer's local macOS staging and deployment scripts.
 
 The GitHub Release workflow accepts a `v<version>` tag matching the
 `plexus-module` crate version. The commit must already be on `main`, with a
-successful push CI run that ran `Test (ubuntu)`. Set `PLEXUS_REQUIRES_CORE` in the
+successful push CI run in which every check named in
+`scripts/ci-test-checks.json` ran. Set `PLEXUS_REQUIRES_CORE` in the
 workflow to the oldest public core that accepts plexus's registration before
 tagging. A manual workflow run rehearses the lane without publishing a release
 and can run before the core floor is set.

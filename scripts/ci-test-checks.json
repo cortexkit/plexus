@@ -1,5 +1,6 @@
 [
   "Test (ubuntu)",
+  "Embedded probe guest",
   "Test (windows-x64 / core-lib)",
   "Test (windows-x64 / module-lib)",
   "Test (windows-x64 / workspace-rest)",

@@ -1,6 +1,10 @@
 #!/bin/bash
-# Refuse to push a commit to main unless CI has already gone green on that exact
-# sha.
+# What a push needs, by where it goes:
+#   main                every required CI check green on that exact sha
+#   a tag on main       nothing more: CI has gone green on what is on main
+#   everything else     a pass of the quick local check for that exact commit
+#                       (scripts/prepush.sh --fast; a complete pass counts too)
+#   a deletion          nothing
 #
 # Local tests cannot guarantee that CI will pass on its own runner and Cargo
 # cache. Requiring a successful CI run for the exact commit prevents a direct
@@ -10,12 +14,12 @@
 # administrators bypass it, so this hook is still the gate for a maintainer's
 # own pushes.
 #
-# scripts/train.sh runs the gated landing flow: it pushes to train/<name>,
-# watches CI to completion on that sha, and fast-forwards main only on green. By
-# then the sha already has a successful run, so the train passes this hook
-# untouched. A direct push of a fresh commit has no run at all and is refused,
-# which is the entire point: the train becomes the only way onto main rather than
-# the preferred way.
+# scripts/train.sh runs the gated landing flow: it runs the quick check if its
+# pass is missing, pushes the train branch, watches CI to completion on that
+# sha, and fast-forwards main only on green. By then the sha already has a
+# successful run, so the train passes this hook untouched. A direct push of a
+# fresh commit has no run at all and is refused, which is the entire point: the
+# train becomes the only way onto main rather than the preferred way.
 #
 # Deliberate bypass remains `git push --no-verify`, which is an explicit act
 # rather than an accident.
@@ -44,12 +48,19 @@ while read -r _local_ref local_sha remote_ref _remote_sha; do
         *[!0]*) ;;
         *) continue ;;
     esac
-    # Local parity is required for every pushed commit, including train refs
-    # and annotated tags. The receipt checker peels tags to their commit.
+    case "$remote_ref" in
+        refs/heads/main)
+            remote_ref_is_main=1
+            sha="$local_sha"
+            continue ;;
+        refs/tags/*)
+            # An out-of-date origin/main only asks for a pass that isn't needed.
+            if git merge-base --is-ancestor "$local_sha^{commit}" refs/remotes/origin/main 2>/dev/null; then
+                continue
+            fi ;;
+    esac
+    # The receipt checker peels an annotated tag to its commit.
     bash "$repo_root/scripts/prepush.sh" --require-pass "$local_sha" || exit 1
-    [ "$remote_ref" = "refs/heads/main" ] || continue
-    remote_ref_is_main=1
-    sha="$local_sha"
 done
 
 [ "$remote_ref_is_main" -eq 1 ] || exit 0
@@ -97,9 +108,11 @@ if [ -z "$checks" ]; then
     exit 1
 fi
 
-# A green workflow summary is not enough: for every current Ubuntu, Windows and
-# macOS test check, the newest result under that check name must be successful.
-# Missing, superseded, pending and skipped shards therefore all fail closed.
+# A green workflow summary is not enough: for every check that
+# scripts/ci-test-checks.json names (the tests on Ubuntu, Windows and macOS, and
+# the rebuild of the WebAssembly guest that runs probe scripts), the newest
+# result under that name must be successful. Missing, superseded, pending and
+# skipped checks therefore all fail closed.
 if ! required_check_names="$(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)))' < "$repo_root/scripts/ci-test-checks.json")" ||
     [ -z "$required_check_names" ]; then
     echo "pre-push: refusing — could not read the required CI test check names." >&2
@@ -113,7 +126,7 @@ while IFS= read -r required; do
     fi
 done <<<"$required_check_names"
 if [ -n "$missing_required" ]; then
-    echo "pre-push: refusing — Test (ubuntu) or a required native test shard did not succeed on $sha." >&2
+    echo "pre-push: refusing — Test (ubuntu), the probe guest or a required native test shard did not succeed on $sha." >&2
     echo "  Missing or non-successful required checks: $missing_required" >&2
     exit 1
 fi
