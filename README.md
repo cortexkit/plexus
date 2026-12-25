@@ -100,14 +100,20 @@ target/debug/plexus-conformance run --fixture <name>
 2. Run `scripts/train.sh <name>`. It runs the quick local check first,
    `scripts/prepush.sh --fast`, unless that has passed for this exact commit in
    the last 24 hours. The check takes about a minute and compiles nothing.
-3. The script pushes the commit to a train branch, and CI runs there. This is
-   the complete check: Linux, Windows, macOS and the rebuild of the embedded
-   probe guest.
+3. The script pushes the commit to the branch `train/landing`, and CI runs
+   there. This is the complete check: Linux, Windows, macOS and the probe guest,
+   the WebAssembly program that Plexus carries to run probe scripts in. CI
+   builds it anew and compares it with the checked-in file. Every train uses this one branch, so that CI finds
+   the dependencies that the train before it built. `<name>` only tells people
+   which train it is.
 4. When every required CI check is green, the script moves `main` to exactly
    that commit. If `main` moved in the meantime, it rebases, runs the quick
    check for the new commit and lets CI run again.
 5. When CI is red, fix, commit and run the same command again.
-6. For a release, tag the commit that the train landed. A tag on `main` needs no
+6. Only one train can run at a time. While another one holds `train/landing`,
+   the script refuses, says whose commit it is and how to give up a train that
+   nobody runs any more.
+7. For a release, tag the commit that the train landed. A tag on `main` needs no
    check of its own.
 
 `scripts/install-hooks.sh` installs a hook that asks for the same things on any

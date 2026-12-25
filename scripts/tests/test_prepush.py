@@ -234,11 +234,13 @@ refuse() { echo "$*" >&2; exit 19; }
 say() { :; }
 push_to_origin() { echo pushed; }
 remote=origin train_ref=train/test train_remote_sha= head_sha="$1" script_dir="$3"
+train_name=test train_record="$PHASE_LOG.record"
 ''' + push_train + '''
 push_train
 head_sha="$2"
 push_train
-''', 'test', tested, self.sha, self.checkout / 'scripts'], cwd=self.checkout, env={**self.env, 'REPO': str(self.checkout), 'FAST_RC': '17'})
+''', 'test', tested, self.sha, self.checkout / 'scripts'], cwd=self.checkout,
+                     env={**self.env, 'REPO': str(self.checkout), 'FAST_RC': '17'})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f'recent PASS verified for {tested}', result.stdout)
         self.assertIn(f'the quick local check failed for {self.sha}', result.stderr)

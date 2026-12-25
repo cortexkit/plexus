@@ -150,3 +150,91 @@ exit "${CI_RC:-0}"
         required = json.loads(self.watched.read_text())
         self.assertEqual(required, json.loads((SCRIPTS / "ci-test-checks.json").read_text()))
         self.assertIn("Embedded probe guest", required)
+
+    def second_clone(self):
+        """Another clone of the same repository, as on another computer."""
+        other = self.tmp / "other clone"
+        self.git("clone", "-q", self.origin, other, cwd=self.tmp)
+        self.git("switch", "-q", "-c", "their-work", cwd=other)
+        self.skip_trigger_probe(other)
+        return other
+
+    def test_a_train_that_starts_while_another_runs_refuses_and_leaves_its_branch(self):
+        other = self.second_clone()
+        their_sha = self.commit("their change", cwd=other)
+        running = self.commit("change")
+        # It starts from another clone while CI checks the first train.
+        answer = self.tmp / "answer"
+        result = self.train("work", WHILE_CI_RUNS=(
+            f"cd '{other}'; env -u TRAIN_PUSH_EXEC_COPY WHILE_CI_RUNS= bash scripts/train-push.sh their-work > '{answer}' 2>&1; "
+            f"echo \"exit $?\" >> '{answer}'; git ls-remote '{self.origin}' refs/heads/train/landing >> '{answer}'"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = answer.read_text()
+        self.assertIn("another train, not pushed from this clone, holds origin/train/landing", text)
+        self.assertIn("only one train can run at a time", text)
+        self.assertIn("exit 2", text)
+        self.assertIn(running, text.splitlines()[-1])
+        self.assertEqual(self.on_origin("main"), running)
+        self.assertEqual([line.split()[1] for line in self.lines(self.watched)], [running])
+        # Once the first one has landed, the branch is free again.
+        self.git("fetch", "-q", cwd=other)
+        self.git("rebase", "-q", "origin/main", cwd=other)
+        self.git("branch", "-f", "main", "origin/main", cwd=other)
+        second = self.train("their-work", cwd=other)
+        self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+        self.assertNotEqual(self.on_origin("main"), their_sha)
+        self.assertEqual(self.git("rev-parse", "main^", cwd=self.origin), running)
+
+    def test_a_train_that_loses_the_race_for_the_branch_does_not_move_it(self):
+        other = self.second_clone()
+        # The other train's commit is an ancestor of this one, so a plain push
+        # would fast-forward its branch without a word.
+        theirs = self.commit("their change", cwd=other)
+        self.git("fetch", "-q", other, "their-work")
+        self.git("merge", "-q", "--ff-only", theirs)
+        self.commit("change")
+        write_executable(self.checkout / "scripts/train-push.local.sh",
+                         f"git -C '{other}' push -q origin {theirs}:refs/heads/train/landing\n")
+        self.commit("preflight")
+        result = self.train("work")
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("another train has just started", result.stderr)
+        self.assertEqual(self.on_origin("train/landing"), theirs)
+
+    def test_a_red_train_goes_on_under_its_name_and_blocks_any_other(self):
+        red = self.commit("change")
+        self.assertEqual(self.train("work", CI_RC="1").returncode, 1)
+        self.assertEqual(self.on_origin("train/landing"), red)
+        fixed = self.commit("fix")
+        for arguments in [["other"], ["other", "--land"]]:
+            with self.subTest(arguments=arguments):
+                refused = self.train(*arguments)
+                self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
+                self.assertIn("train 'work' of this clone holds origin/train/landing", refused.stderr)
+                self.assertEqual(self.on_origin("train/landing"), red)
+        again = self.train("work")
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertEqual(self.on_origin("main"), fixed)
+        self.assertEqual(self.trains_on_origin(), [])
+
+    def test_the_suggested_command_gives_up_exactly_the_other_train(self):
+        self.commit("change")
+        self.assertEqual(self.train("work", CI_RC="1").returncode, 1)
+        self.git("switch", "-q", "-c", "next", "origin/main")
+        landed = self.commit("next change")
+        refused = self.train("next")
+        command = next(line.strip() for line in refused.stderr.splitlines() if "--force-with-lease" in line)
+        given_up = run(["sh", "-c", command], cwd=self.checkout, env=self.env)
+        self.assertEqual(given_up.returncode, 0, given_up.stderr)
+        self.assertEqual(self.trains_on_origin(), [])
+        result = self.train("next")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.on_origin("main"), landed)
+
+    def test_a_landed_train_that_kept_its_branch_blocks_nobody(self):
+        self.git("push", "-q", "origin", "origin/main:refs/heads/train/landing")
+        landed = self.commit("change")
+        result = self.train("work")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.on_origin("main"), landed)
+        self.assertEqual(self.trains_on_origin(), [])

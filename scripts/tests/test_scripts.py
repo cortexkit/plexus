@@ -423,7 +423,7 @@ class TrainScriptTests(Scratch):
             (["name", "--bogus"], "unexpected argument '--bogus'"),
             (["name", "--land", "extra"], "--land does not accept a smoke command"),
             (["name", "--"], "-- given without a smoke command"),
-            (["bad..name"], "is not a usable branch name component"),
+            (["bad..name"], "is not a usable train name"),
         ]
         for args, message in cases:
             with self.subTest(args=args):

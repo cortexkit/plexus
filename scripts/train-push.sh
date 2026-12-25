@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Maintainer landing tool; outside contributors do not need this push lane.
-# Push a train to its own branch, let CI be the gate, and advance main only on
+# Push a train to the train branch, let CI be the gate, and advance main only on
 # green. Operator tooling runs through the real GitHub CLI (gh) via watch-ci.sh;
 # the shim is only for AI agent commands.
 #
@@ -48,7 +48,15 @@
 # suites you would rerun by hand), NOT the full gate. It exists to catch an
 # obvious break before spending a CI run.
 #
-# A red train leaves origin/train/<train-name> in place: fix, commit, and run
+# <train-name> is for people: it says in the log and the messages which train
+# this is. The branch is the same for every train, train/landing, because GitHub
+# gives a build cache only to runs of the same branch (see ci.yml).
+#
+# ONE TRAIN AT A TIME, THEN. The branch belongs to the train that created it until
+# that train has landed or somebody deletes the branch. Another train refuses to
+# start and says who holds it; it never overwrites a commit it didn't push.
+#
+# A red train leaves origin/train/landing in place: fix, commit, and run
 # this script again with the same name to update the branch and re-run CI.
 #
 # If main moves while CI runs, the train is re-queued automatically: rebase onto
@@ -171,12 +179,11 @@ if [ "$#" -gt 0 ]; then
   fi
 fi
 
-train_ref="train/$train_name"
-# Validate before the name reaches a refspec: a name with a space, a leading
-# dot, or '..' in it produces a confusing git error deep in the push instead of
-# a named refusal here.
-if ! git -C "$REPO" check-ref-format "refs/heads/$train_ref"; then
-  refuse "'$train_name' is not a usable branch name component"
+train_ref="train/landing"
+# The name goes into file names, a one-line record and the commands that messages
+# suggest. What git accepts in a branch name is safe in all of them.
+if ! git -C "$REPO" check-ref-format "refs/heads/$train_name"; then
+  refuse "'$train_name' is not a usable train name"
 fi
 
 # Resolve identity before any remote reads or local preflights. Recheck at each
@@ -200,18 +207,19 @@ push_to_origin() {
 # landing that succeeded. That false failure is the mild outcome; the dangerous
 # one is a train landing a sha its CI never tested.
 #
-# A remote train/* ref is NOT the signal: a ref outlives its process (a red CI
-# leaves the ref as the repush target, and the same train name is re-run round
-# after round), and a ref arrives late (a train between resolve-HEAD and push
-# holds no ref yet, so a second train in that window would be permitted - the
-# exact concurrency to refuse). A pid is the direct observable. The lock below
+# The remote train branch is NOT the signal here: it outlives its process (a red CI
+# leaves it as the repush target, and the same train is re-run round after round),
+# and it arrives late (a train between resolve-HEAD and push has no branch yet, so
+# a second train in that window would be permitted - the exact concurrency to
+# refuse). A pid is the direct observable. The lock below
 # is a record, not a mutex: it means nothing unless its process is alive, so a
 # SIGKILLed train (no trap runs) leaves a file the next scan clears. No EXIT
 # trap on purpose - bash traps are global and a function further down sets one.
 #
-# Limit: the lock is local, refs are remote, so this sees trains on this box
-# only. One operator, one box here; a second machine driving the same remote is
-# invisible to it, which is why leftover refs are still listed below.
+# Limit: the lock is local, so this sees trains of this clone only. A train from
+# another clone or machine is caught at the shared branch itself, see
+# `refuse_other_train` and the leases in `push_train`.
+#
 # Absolute so locks and heartbeats remain addressable after the launch cwd is
 # removed; later diagnostics can also name a path usable from anywhere.
 #
@@ -326,17 +334,15 @@ while true; do
   fi
 done
 
-# Leftover refs do not refuse - no process drives them, so they cannot race this
-# train. They are listed with the delete composed, because the operator reaching
-# this line is usually mid-CI-failure and composing `--delete train/<name>` by
-# hand next to several refs is where the wrong one gets deleted.
-stale_refs=$(git -C "$REPO" ls-remote --heads "$remote" 'train/*' 2>/dev/null | wc -l | tr -d ' ')
-if [ "${stale_refs:-0}" -gt 0 ]; then
-  printf 'train-push: %s train ref(s) on %s with no live train here:\n' \
-    "$stale_refs" "$remote" >&2
-  git -C "$REPO" ls-remote --heads "$remote" 'train/*' 2>/dev/null |
-    sed "s|.*refs/heads/|    git push $remote --delete |" >&2
-  printf '  (proceeding: a ref without a process cannot race this train)\n' >&2
+# Trains use one branch, so any other branch under train/ is a leftover, for
+# example the throwaway branch of `run_trigger_probe` below, if deleting it
+# failed. It cannot race this train. It is listed with the
+# delete composed, so that nobody deletes the wrong branch by hand.
+stale_refs="$(git -C "$REPO" ls-remote --heads "$remote" 'train/*' 2>/dev/null |
+  sed 's|.*refs/heads/||' | grep -vx "$train_ref" || true)"
+if [ -n "$stale_refs" ]; then
+  printf 'train-push: leftover branches on %s that no train uses:\n' "$remote" >&2
+  printf '%s\n' "$stale_refs" | sed "s|^|    git push $remote --delete |" >&2
 fi
 
 # watch-ci.sh receives the GitHub slug for its own REPO interface at each call;
@@ -562,8 +568,11 @@ land_verified_sha() {
   fi
 
   say "landed previously-verified sha $sha from $run_url on $remote/$default_branch"
-  if ! push_to_origin -q "$remote" --delete "$train_ref"; then
-    printf 'train-push: warning — could not delete %s/%s (delete it by hand)\n' "$remote" "$train_ref" >&2
+  # Only while it still holds what landed: the next train may already have it.
+  if push_to_origin -q --force-with-lease="refs/heads/$train_ref:$sha" "$remote" ":refs/heads/$train_ref"; then
+    rm -f "$train_record"
+  else
+    printf 'train-push: warning — did not delete %s/%s; the next train takes it over\n' "$remote" "$train_ref" >&2
   fi
   rm -f "$watch_heartbeat"
   say "done"
@@ -597,12 +606,49 @@ if git -C "$REPO" rev-parse --verify -q "refs/remotes/$remote/$train_ref" >/dev/
   train_remote_sha="$(git -C "$REPO" rev-parse "refs/remotes/$remote/$train_ref")"
 fi
 
+# The commit that this clone last pushed to the train branch, and the train's name.
+train_record="$git_common_dir/train-push-branch"
+
+# The train branch is shared, so a commit on it is either this train's own, or
+# already landed, or another train's. Never overwrite or land the last kind.
+refuse_other_train() {
+  local recorded_sha="" recorded_name="" holder
+  [ -n "$train_remote_sha" ] || return 0
+  if [ -f "$train_record" ]; then
+    read -r recorded_sha recorded_name < "$train_record" || true
+  fi
+  if [ "$recorded_sha" = "$train_remote_sha" ]; then
+    [ "$recorded_name" != "$train_name" ] || return 0
+    holder="train '$recorded_name' of this clone"
+  else
+    holder="another train, not pushed from this clone,"
+    recorded_name=""
+  fi
+  # Its train has landed and only failed to delete the branch.
+  if git -C "$REPO" merge-base --is-ancestor "$train_remote_sha" "$remote_default"; then
+    return 0
+  fi
+  {
+    printf 'train-push: %s holds %s/%s:\n' "$holder" "$remote" "$train_ref"
+    git -C "$REPO" log -1 --format='    %h %s (%an, committed %cr)' "$train_remote_sha"
+    printf '  Wait until it has landed. To finish it yourself:\n'
+    printf '    git switch --detach %s && scripts/train-push.sh %s\n' "$train_remote_sha" "${recorded_name:-$train_name}"
+    printf '  If nobody runs it any more, give it up:\n'
+    printf '    git push --force-with-lease=%s:%s %s :%s\n' "$train_ref" "$train_remote_sha" "$remote" "$train_ref"
+  } >&2
+  refuse "only one train can run at a time, and $remote/$train_ref belongs to another one"
+}
+
 recover_existing=0
 if [ "$land_only" -eq 1 ]; then
   [ -n "$train_remote_sha" ] || refuse "--land needs an existing $remote/$train_ref"
+  refuse_other_train
   recover_existing=1
 elif [ -n "$train_remote_sha" ] && [ "$train_remote_sha" = "$head_sha" ]; then
+  # HEAD is that very commit, so whoever pushed it, nothing is overwritten.
   recover_existing=1
+else
+  refuse_other_train
 fi
 
 if [ "$recover_existing" -eq 1 ]; then
@@ -990,18 +1036,21 @@ push_train() {
       refuse "the checkout moved away from $head_sha during the quick local check; the commit was not pushed"
   fi
   if [ -z "$train_remote_sha" ]; then
-    # Create with a plain push: a mistyped train name must not be able to
-    # clobber a branch that already exists.
-    say "creating $remote/$train_ref -> $head_sha"
-    push_to_origin "$remote" "$head_sha:refs/heads/$train_ref" ||
-      refuse "could not create $remote/$train_ref"
+    # The empty lease means: only if the branch doesn't exist. A plain push would
+    # move a branch that another train created a moment ago, if its commit
+    # happens to be an ancestor of this one.
+    say "creating $remote/$train_ref -> $head_sha for train $train_name"
+    push_to_origin --force-with-lease="refs/heads/$train_ref:" \
+      "$remote" "$head_sha:refs/heads/$train_ref" ||
+      refuse "could not create $remote/$train_ref; if it was rejected as stale, another train has just started: wait until it has landed"
   else
-    say "updating $remote/$train_ref -> $head_sha"
+    say "updating $remote/$train_ref -> $head_sha for train $train_name"
     push_to_origin --force-with-lease="refs/heads/$train_ref:$train_remote_sha" \
       "$remote" "$head_sha:refs/heads/$train_ref" ||
       refuse "could not update $remote/$train_ref (it moved since we pushed it — check who else is running this train)"
   fi
   train_remote_sha="$head_sha"
+  printf '%s %s\n' "$head_sha" "$train_name" > "$train_record"
 }
 
 # Rebase the checked-out train onto the new main. A conflict ends the run: the
@@ -1065,7 +1114,7 @@ while true; do
   push_train
 
   verified_sha=""
-  say "watching CI for $head_sha on $train_ref in $repo_slug (round $round of $max_rounds)"
+  say "watching CI for train $train_name, $head_sha on $train_ref in $repo_slug (round $round of $max_rounds)"
   set +e
   (cd "$REPO" && REPO="$repo_slug" WATCH_CI_BRANCH="$train_ref" WATCH_CI_HEARTBEAT="$watch_heartbeat" \
     WATCH_CI_REQUIRED_CHECKS_JSON="$ci_test_checks_json" \

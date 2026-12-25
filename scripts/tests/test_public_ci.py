@@ -140,8 +140,33 @@ class PublicCiTests(unittest.TestCase):
             for check in checks:
                 self.assertIn(check.split("/")[1], gate)
                 self.assertTrue(any(check in run for run in runs), check)
-            self.assertEqual(runs[-1], "bash scripts/check-clean-checkout.sh")
-            self.assertNotIn("if", self.jobs[job]["steps"][-1])
+            left = next(step for step in self.jobs[job]["steps"]
+                        if step.get("run") == "bash scripts/check-clean-checkout.sh")
+            self.assertNotIn("if", left)
+            self.assertNotIn("continue-on-error", left)
+            self.assertGreater(runs.index(left["run"]), max(
+                index for index, run in enumerate(runs) if any(check in run for check in checks)))
+
+    def test_a_train_finds_the_dependencies_that_the_train_before_it_built(self):
+        train = (REPO / "scripts/train-push.sh").read_text()
+        self.assertRegex(train, r'(?m)^train_ref="train/[a-z]+"$')
+        for name in ("test", "windows", "macos"):
+            with self.subTest(job=name):
+                steps = self.jobs[name]["steps"]
+                cache = next(step for step in steps if step.get("uses", "").startswith("actions/cache@"))["with"]
+                key, restore = cache["key"], cache["restore-keys"].split("\n")
+                same_lock, any_lock = [line for line in restore if line]
+                self.assertEqual(key, same_lock + "${{ github.sha }}")
+                self.assertTrue(same_lock.startswith(any_lock))
+                self.assertIn("hashFiles", same_lock)
+                self.assertNotIn("hashFiles", any_lock)
+                # A build for another system, compiler or test group is no use.
+                for part in ("runner.os", "runner.arch", "rust-identity.outputs.version"):
+                    self.assertIn(part, any_lock)
+                self.assertEqual("matrix.shard" in any_lock, name != "test")
+                # The cache is saved after the last step.
+                self.assertEqual(steps[-1]["run"], "bash scripts/ci-trim-build-cache.sh")
+                self.assertNotIn("if", steps[-1])
 
     def test_vendor_updates_report_issues_and_need_no_pull_request_permission(self):
         parser = load_gates_module().parse_workflow

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    # train/** carries the CI-gated train flow: work rides a train branch,
+    # train/** carries the CI-gated train flow: work rides train/landing,
     # CI runs there, and main only ever fast-forwards to an already-green
     # sha. Required status checks on main depend on this trigger existing -
     # without it a train push gets no run and main becomes unpushable.
@@ -17,7 +17,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
-  # Main's own run is independent of the train run and must finish.
+  # Main's own run is independent of the train run and must finish. All trains
+  # share one branch, and train-push.sh lets only one of them use it at a time,
+  # so what is cancelled here is an older commit of the same train.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
@@ -113,6 +115,15 @@ jobs:
       # Cache only public compiler inputs and build artifacts, never credentials,
       # Cargo configuration or the whole home directory. Fork caches are scoped
       # to their PR ref by Actions and cannot overwrite the default branch cache.
+      #
+      # A run sees only the caches of its own branch and of main. main skips
+      # these jobs and saves none, so a train can only use what the train before
+      # it saved. That is why scripts/train-push.sh uses one branch name for
+      # every train.
+      #
+      # The first restore key finds a build with the same Cargo.lock, the second
+      # the newest build of any lock: after a change of a few dependencies the
+      # others are still good.
       - name: Cache Rust build
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -123,6 +134,7 @@ jobs:
           key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('plexus/Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
             rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('plexus/Cargo.lock') }}-
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-
 
       - name: Install pinned nats-server
         run: bash scripts/install-nats-server.sh
@@ -157,6 +169,12 @@ jobs:
 
       - name: The checks left the checkout unchanged
         run: bash scripts/check-clean-checkout.sh
+
+      # The cache is saved after the last step, and only when the job succeeded.
+      # A failure here says nothing about the commit: the cache is just larger.
+      - name: Leave only the dependencies in the cache
+        continue-on-error: true
+        run: bash scripts/ci-trim-build-cache.sh
 
   windows:
     name: Test (${{ matrix.target }} / ${{ matrix.shard }})
@@ -215,12 +233,17 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git/db
             target
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.shard }}-${{ github.sha }}
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.shard }}-
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock') }}-
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ matrix.shard }}-
       - uses: ./.github/actions/windows-tests
         with:
           shard: ${{ matrix.shard }}
+      - name: Leave only the dependencies in the cache
+        continue-on-error: true
+        shell: bash
+        run: bash scripts/ci-trim-build-cache.sh
 
   macos:
     name: Test (${{ matrix.target }} / ${{ matrix.shard }})
@@ -259,9 +282,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git/db
             target
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.shard }}-${{ github.sha }}
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ hashFiles('Cargo.lock') }}-${{ matrix.shard }}-
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ matrix.shard }}-${{ hashFiles('Cargo.lock') }}-
+            rust-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust-identity.outputs.version }}-${{ matrix.shard }}-
       - name: Check native Rust architecture
         run: |
           case "$(rustc -vV)" in
@@ -274,6 +298,9 @@ jobs:
         env:
           TEST_SHARD: ${{ matrix.shard }}
         run: bash scripts/ci-test-shard.sh "$TEST_SHARD"
+      - name: Leave only the dependencies in the cache
+        continue-on-error: true
+        run: bash scripts/ci-trim-build-cache.sh
 
   guest:
     name: Embedded probe guest
