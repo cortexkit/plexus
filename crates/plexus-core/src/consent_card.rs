@@ -30,6 +30,9 @@ const CARD_CHECK: &str = "consent.card_check";
 const PUBLISH_NAMES_CAPABILITY: &str = "fleet-record-publish-names/v1";
 /// Connected Devices has a "Don't allow" signed and carries it to the other computers.
 const SHARED_DENY_CAPABILITY: &str = "fleet-deny/v1";
+/// Connected Devices takes a name with the question for all records and repeats it once they
+/// were delivered.
+const NAMED_RESYNC_CAPABILITY: &str = "fleet-resync-request/v1";
 /// Every step that takes in a shared permission waits for this answer, so it can't take long.
 const CARD_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
 /// The longest `target.id` that Approvals takes.
@@ -524,6 +527,13 @@ impl ConsentCards {
     pub fn can_sign_shared_denies(&self) -> bool {
         self.route
             .module_provides("callosum", SHARED_DENY_CAPABILITY)
+    }
+
+    /// Whether the question for all shared records may have a name. An older Connected Devices
+    /// refuses a call with a field that it doesn't know.
+    pub fn names_resync(&self) -> bool {
+        self.route
+            .module_provides("callosum", NAMED_RESYNC_CAPABILITY)
     }
 
     fn add_card_check(&self, body: &mut Value) {
