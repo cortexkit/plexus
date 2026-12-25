@@ -6,8 +6,8 @@ use crate::governance::{Denial, PolicyDenial};
 use crate::scope::{ScopeReader, ScopeStatus};
 use crate::storage::target_rules::{
     add_target_rule_on_conn, match_target_rules_on_conn, AddRuleOutcome, NewTargetRule,
-    PairedRuleHolder, PairedRuleOffer, RuleEffect, RuleOrigin, RuleTarget, TargetRuleMatches,
-    ALWAYS_EXACT, ALWAYS_SCOPE,
+    PairedRuleHolder, PairedRuleOffer, RuleCaller, RuleEffect, RuleOrigin, RuleTarget,
+    TargetRuleMatches, ALWAYS_EXACT, ALWAYS_SCOPE,
 };
 use crate::storage::{PlexusStore, SnapshotGenerations};
 use crate::transport::TransmissionState;
@@ -84,6 +84,8 @@ pub(crate) struct CommitInput<'a> {
 pub(crate) struct InvokeGrant<'a> {
     pub offer: &'a PairedRuleOffer,
     pub args: &'a serde_json::Value,
+    /// The Fonso behind the caller, for a shared "Don't allow".
+    pub fonso: Option<&'a str>,
     pub snapshot: &'a SnapshotGenerations,
 }
 
@@ -203,13 +205,18 @@ pub(super) fn validate_invoke_grant_on_conn(
             .map_err(|_| rusqlite::Error::InvalidQuery)?
             .unwrap_or_default()
     };
+    let rule_holder = holder.as_rule_holder();
+    let caller = RuleCaller {
+        holder: &rule_holder,
+        fonso: grant.fonso,
+    };
     let matches = if declaration.is_email_send() {
         super::target_rules::match_generic_denies_on(
             tx,
             &binding.owner_principal,
             &binding.subject,
             &binding.action,
-            &holder.as_rule_holder(),
+            caller,
             &targets,
         )?
     } else {
@@ -218,7 +225,7 @@ pub(super) fn validate_invoke_grant_on_conn(
             &binding.owner_principal,
             &binding.subject,
             &binding.action,
-            &holder.as_rule_holder(),
+            caller,
             &targets,
         )?
     };

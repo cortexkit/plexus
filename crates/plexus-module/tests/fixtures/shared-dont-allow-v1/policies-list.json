@@ -1,0 +1,82 @@
+{
+  "reply": {
+    "policies": [
+      {
+        "action": "save_note",
+        "action_label": "save_note",
+        "default": "ask_first",
+        "in_force": "ask_first",
+        "label": "Ask first before letting a Fonso use “Mail” for save_note",
+        "setting": null,
+        "targets": [],
+        "title": "Save_note"
+      },
+      {
+        "action": "send_message",
+        "action_label": "send_message",
+        "default": "ask_first",
+        "email_send": true,
+        "in_force": "ask_first",
+        "label": "Sends email only with Send once or a matching email rule",
+        "setting": null,
+        "targets": [],
+        "title": "Send email",
+        "words": {
+          "does": "sends email",
+          "to": "send email to"
+        }
+      }
+    ],
+    "rules": [
+      {
+        "action": "email.send",
+        "action_label": "Send email",
+        "effect": "deny",
+        "holder": {
+          "kind": "any_local"
+        },
+        "id": "fleet-deny:00000000000000000000000000000001:d86a574757b962a3",
+        "scope_label": "No Fonso may send email with Mail to press@example.com",
+        "shared": true,
+        "target": {
+          "kind": "email",
+          "scope": "exact",
+          "value": "press@example.com"
+        },
+        "title": "Send email"
+      },
+      {
+        "action": "save_note",
+        "action_label": "save_note",
+        "effect": "deny",
+        "holder": {
+          "agent_id": "agent_cedar",
+          "kind": "agent"
+        },
+        "id": "fleet-deny:00000000000000000000000000000004:2aa7f0a484b0114c",
+        "scope_label": "A Fonso (agent_cedar) may not use save_note with Mail",
+        "shared": true,
+        "title": "Save_note"
+      },
+      {
+        "action": "save_note",
+        "action_label": "save_note",
+        "effect": "allow",
+        "holder": {
+          "agent_id": "agent_cedar",
+          "kind": "agent"
+        },
+        "id": "plxr_fixture",
+        "scope_label": "A Fonso (agent_cedar) may use “Mail” for Save note",
+        "stopped_by": "fleet-deny:00000000000000000000000000000004:2aa7f0a484b0114c",
+        "title": "Save_note"
+      }
+    ]
+  },
+  "request": {
+    "method": "policies.list",
+    "params": {
+      "connection_id": "plugin-example__mail"
+    }
+  }
+}

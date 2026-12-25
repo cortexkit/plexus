@@ -6,10 +6,10 @@ use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 use plexus_core::manifest::{ActionWords, AppManifest, TargetKind};
 use plexus_core::permissions::{
     self as core_permissions, action_short_title, action_verb_phrase, rule_short_title,
-    rule_verb_phrase, RuleDateZone, RuleRow,
+    rule_verb_phrase, RuleDateZone, RuleRow, SharedDenyRow,
 };
 use plexus_core::storage::target_rules::{
-    AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    AddRuleOutcome, CoveringDeny, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
 use plexus_core::storage::{
     AuditActor, AuditRecord, CatalogAction, ConnectionRecord, PolicySummary,
@@ -502,7 +502,7 @@ impl Request {
         params: ListPolicies,
     ) -> Result<Value, ErrorBody> {
         let now = state.runtime.web_search.now_ms();
-        let (manifest, actions, stored, mut rules) = self
+        let (manifest, actions, stored, mut rules, shared) = self
             .store_work(state.store(), move |store| {
                 let connection = operator_connection(store, &params.connection_id)?;
                 let manifest = reviewed_manifest(store, &connection)?;
@@ -524,7 +524,10 @@ impl Request {
                     RuleDateZone::Local,
                 )
                 .map_err(|error| store_failure(&error))?;
-                Ok((manifest, actions, stored, rules))
+                let shared =
+                    core_permissions::list_shared_denies(store, None, Some(connection), now)
+                        .map_err(|error| store_failure(&error))?;
+                Ok((manifest, actions, stored, rules, shared))
             })
             .await?;
         let any = stored.get("*");
@@ -566,6 +569,7 @@ impl Request {
         let agents: Vec<_> = rules
             .iter()
             .filter_map(RuleRow::agent_id)
+            .chain(shared.iter().filter_map(SharedDenyRow::agent_id))
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
@@ -581,6 +585,10 @@ impl Request {
             catalog_consumer::card_fleet_labels(&fleet, &agents),
             self.pairing_names(pairings.into_iter()),
         );
+        let shared_rows = shared.iter().map(|row| {
+            let agent = row.agent_id().and_then(|id| agents.get(id));
+            shared_deny_row(row, &manifest, &actions, agent.map(String::as_str))
+        });
         let rule_rows = rules.iter().map(|row| {
             let agent = row.agent_id().and_then(|id| agents.get(id));
             let peer = row.pairing_key().and_then(|(fingerprint, pairing)| {
@@ -594,7 +602,10 @@ impl Request {
                 peer.map(String::as_str),
             )
         });
-        bounded_policy_list(&policies, rule_rows)
+        // The shared ones come first, because no other rule wins against them and a long list
+        // is cut at the end.
+        let rows: Vec<_> = shared_rows.chain(rule_rows).collect();
+        bounded_policy_list(&policies, rows.into_iter())
     }
 
     async fn set_policy(&self, state: &ModuleState, params: SetPolicy) -> Result<Value, ErrorBody> {
@@ -1195,17 +1206,58 @@ fn policy_rule_row(
     value
 }
 
-fn stopped_by_deny(deny: &plexus_core::storage::target_rules::TargetRule) -> ErrorBody {
-    let scope = match &deny.rule.target {
-        RuleTarget::Action => rule_short_title(&deny.rule.action, &deny.rule.action, None),
-        RuleTarget::Target { value, .. } => value.clone(),
+/// A shared "Don't allow" as a rule of the plugin's page.
+fn shared_deny_row(
+    row: &SharedDenyRow,
+    manifest: &AppManifest,
+    actions: &[CatalogAction],
+    fleet_label: Option<&str>,
+) -> Value {
+    let holder = match row.agent_id() {
+        Some(agent_id) => json!({"kind":"agent","agent_id":agent_id}),
+        // One for a project's Fonsos stops every Fonso here, too.
+        None => json!({"kind":"any_local"}),
     };
-    let scope = plexus_core::text::refusal_echo(&scope);
-    ErrorBody::new(
-        "stopped_by_deny",
-        format!("A \"Don't allow\" for {scope} is in force. Remove it first."),
-    )
-    .with_detail(json!({"rule_id":deny.rule_id}))
+    let name = row.action();
+    let action = actions.iter().find(|action| action.name == name);
+    let words = manifest
+        .actions_baseline
+        .iter()
+        .find(|row| row.name == name)
+        .and_then(|row| row.words.as_ref());
+    let signed_label = row.action_label();
+    let action_label = action.map_or(signed_label.as_str(), action_title);
+    let title = match action {
+        Some(_) => rule_short_title(name, action_label, words.map(|words| words.to.as_str())),
+        None => signed_label.clone(),
+    };
+    let mut value = json!({
+        "id":row.id(), "holder":holder, "action":name, "action_label":action_label,
+        "title":title, "effect":"deny", "scope_label":row.sentence(fleet_label), "shared":true,
+    });
+    if action.is_some_and(|action| !action_available(action)) {
+        value["available"] = json!(false);
+    }
+    if let Some(words) = words {
+        value["words"] = json!(words);
+    }
+    if let Some((kind, scope, target)) = row.target() {
+        value["target"] = json!({"kind":kind,"scope":scope,"value":target});
+    }
+    value
+}
+
+fn stopped_by_deny(deny: &CoveringDeny) -> ErrorBody {
+    let scope = plexus_core::text::refusal_echo(&deny.scope);
+    let message = if deny.shared {
+        format!(
+            "A \"Don't allow\" for {scope} counts on all your computers. Take it back on the \
+             Permissions page first."
+        )
+    } else {
+        format!("A \"Don't allow\" for {scope} is in force. Remove it first.")
+    };
+    ErrorBody::new("stopped_by_deny", message).with_detail(json!({"rule_id":deny.rule_id}))
 }
 
 fn bounded_policy_list(
@@ -1241,6 +1293,7 @@ fn bounded_policy_list(
         included.push(row);
         remaining -= 1;
     }
+    crate::permissions::name_only_listed_denies(included);
     if remaining == 0 {
         body.as_object_mut()
             .expect("policies reply")

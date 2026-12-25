@@ -122,6 +122,17 @@ pub fn canonicalize_claim(claim: Option<&RemoteClaim>) -> Result<CanonicalClaim,
     })
 }
 
+/// The Fonso behind a paired caller: itself, or the one that a worker, a run or an automation
+/// works for. The daemon stamped the claim, so a call can't name another one.
+pub(crate) fn acting_fonso(claim: Option<&RemoteClaim>) -> Option<&str> {
+    match claim? {
+        RemoteClaim::Agent { agent_id, .. } | RemoteClaim::Run { agent_id, .. } => Some(agent_id),
+        RemoteClaim::Worker { on_behalf_of, .. } => on_behalf_of.as_deref(),
+        RemoteClaim::Flow { agent_id, .. } => agent_id.as_deref(),
+        _ => None,
+    }
+}
+
 impl CanonicalClaim {
     /// Contract holder label, or no label for a non-grantable/invalid selector.
     /// Names are rechecked through the same normalization used before storage.

@@ -1,12 +1,13 @@
 //! Account-bound standing email rules, separate from generic target rules.
 
+use super::fleet_denies::CallDenies;
 use super::target_rules::{
-    self, RevokeReason, RevokeRuleOutcome, RuleChange, RuleEffect, RuleHolder, RuleMatch,
-    TargetRuleMatches,
+    self, Allowed, CoveringDeny, RevokeReason, RevokeRuleOutcome, RuleCaller, RuleChange,
+    RuleEffect, RuleHolder, RuleMatch, TargetRuleMatches,
 };
 use super::*;
 use crate::email::{Account, Recipients, SignIn};
-use crate::governance::{CatalogDenial, ConnectionDenial, Denial};
+use crate::governance::{CatalogDenial, ConnectionDenial, Denial, PolicyDenial};
 use crate::manifest::{AppManifest, TargetKind};
 use crate::{rule_journal, targets::Target};
 use rusqlite::{params, Row, Transaction};
@@ -42,6 +43,8 @@ pub struct ChangedAccount {
 pub enum SaveEmailRulesError {
     ScopeChanged(Vec<ChangedAccount>),
     ActionUnavailable,
+    /// The permission would have no effect.
+    StoppedByDeny(Box<CoveringDeny>),
 }
 
 pub struct EmailConnection {
@@ -118,14 +121,21 @@ impl PlexusStore {
         })
     }
 
-    pub fn check_email_rule_scope(
+    /// Whether a permission to send email could be saved now, asked before the person verifies.
+    pub fn check_email_permission(
         &self,
         owner: &str,
         reviews: &[ReviewedAccount],
         sign_ins: &[SignIn],
+        agent: &str,
+        recipients: &Recipients,
     ) -> Result<Result<(), SaveEmailRulesError>, StoreError> {
         self.inner.with_read(|conn| {
-            reviewed_actions(conn, owner, reviews, sign_ins).map(|result| result.map(|_| ()))
+            let scopes = match reviewed_actions(conn, owner, reviews, sign_ins)? {
+                Ok(scopes) => scopes,
+                Err(error) => return Ok(Err(error)),
+            };
+            refuse_without_effect(conn, owner, &scopes, agent, recipients)
         })
     }
 
@@ -146,6 +156,12 @@ impl PlexusStore {
                 Ok(scopes) => scopes,
                 Err(error) => return Ok(Err(error)),
             };
+            if effect == RuleEffect::Allow {
+                // A deny may have been added while the person was verifying.
+                if let Err(error) = refuse_without_effect(tx, owner, &scopes, agent, recipients)? {
+                    return Ok(Err(error));
+                }
+            }
             let rules = add_reviewed_rules(tx, owner, scopes, agent, recipients, effect, actor)?;
             for rule in &rules {
                 restrictions::record_email_block(tx, journal.as_deref(), &rule.rule_id, true)?;
@@ -159,14 +175,8 @@ impl PlexusStore {
         owner: &str,
         agent: Option<&str>,
     ) -> Result<Vec<EmailRule>, StoreError> {
-        self.inner.with_read(|conn| {
-            conn.prepare(&format!(
-                "SELECT {COLUMNS} FROM email_rules WHERE owner=?1
-                AND (?2 IS NULL OR agent_id=?2) AND revoked_at_ms IS NULL ORDER BY rule_id"
-            ))?
-            .query_map((owner, agent), read_rule)?
-            .collect()
-        })
+        self.inner
+            .with_read(|conn| live_rules_on_conn(conn, owner, agent))
     }
 
     pub fn email_rule_revoked(&self, owner: &str, id: &str) -> Result<Option<bool>, StoreError> {
@@ -249,6 +259,19 @@ impl PlexusStore {
     }
 }
 
+pub(super) fn live_rules_on_conn(
+    conn: &Connection,
+    owner: &str,
+    agent: Option<&str>,
+) -> rusqlite::Result<Vec<EmailRule>> {
+    conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM email_rules WHERE owner=?1
+         AND (?2 IS NULL OR agent_id=?2) AND revoked_at_ms IS NULL ORDER BY rule_id"
+    ))?
+    .query_map((owner, agent), read_rule)?
+    .collect()
+}
+
 /// Save the lasting rule a send card offered, inside the transaction that
 /// approves the request. The sign-ins are the current ones: a sender that
 /// changed since the card was filed refuses the answer.
@@ -284,6 +307,9 @@ pub(super) fn save_offered_rule_on(
                 Denial::EmailSenderUnverified
             }));
         }
+        Err(SaveEmailRulesError::StoppedByDeny(_)) => {
+            return Ok(Err(Denial::Policy(PolicyDenial::TargetDenied)));
+        }
     };
     add_reviewed_rules(
         tx,
@@ -298,22 +324,26 @@ pub(super) fn save_offered_rule_on(
 }
 
 /// A send can only be allowed by an account-bound rule. Denies can come from
-/// either rule set, so compare them together for each recipient.
-pub(super) fn match_rules_and_denies_on(
+/// either rule set or from another computer, so compare them together for each
+/// recipient.
+pub(super) fn match_rules_and_denies_on<'a>(
     conn: &Connection,
     owner: &str,
     connection: &str,
     action: &str,
-    holder: &RuleHolder,
+    caller: impl Into<RuleCaller<'a>>,
     account: &Account,
     recipients: &[Target],
 ) -> rusqlite::Result<TargetRuleMatches> {
+    let caller = caller.into();
+    let holder = caller.holder;
     // Missing recipients must never let a standing rule authorize a send.
     if recipients.is_empty() {
         return target_rules::match_generic_denies_on(
-            conn, owner, connection, action, holder, recipients,
+            conn, owner, connection, action, caller, recipients,
         );
     }
+    let shared = CallDenies::read_on_conn(conn, owner, connection, action, caller.fonso)?;
     let denies = target_rules::live_target_denies_for_call_on(conn, owner, connection, action)?;
     // An allow covers only the mail actions that existed when the person saved
     // it. A block covers every mail action, also one that is enabled later.
@@ -329,6 +359,9 @@ pub(super) fn match_rules_and_denies_on(
     let winners = recipients
         .iter()
         .map(|recipient| {
+            if let Some(deny) = shared.against(Some(recipient)) {
+                return Some(RuleMatch::shared(deny));
+            }
             let generic = denies
                 .iter()
                 .filter(|row| target_rules::rule_applies(&row.rule, holder, Some(recipient)))
@@ -343,7 +376,10 @@ pub(super) fn match_rules_and_denies_on(
                 .iter()
                 .filter(|_| recipient.kind == TargetKind::Email)
                 .filter_map(|row| {
-                    let scope = row.recipients.rank(&recipient.value)?;
+                    let scope = match row.effect {
+                        RuleEffect::Allow => row.recipients.rank(&recipient.value),
+                        RuleEffect::Deny => row.recipients.refusal_rank(&recipient.value),
+                    }?;
                     Some((
                         row.effect,
                         (scope, row.effect == RuleEffect::Allow, true),
@@ -484,6 +520,23 @@ fn reviewed_actions(
     } else {
         Ok(scopes)
     })
+}
+
+/// Refuse a permission that a "Don't allow" would leave without any effect.
+fn refuse_without_effect(
+    conn: &Connection,
+    owner: &str,
+    scopes: &ReviewedScopes,
+    agent: &str,
+    recipients: &Recipients,
+) -> rusqlite::Result<Result<(), SaveEmailRulesError>> {
+    for (connection, account, actions) in scopes {
+        let allow = Allowed::by_email_rule(connection, agent, account, actions, recipients);
+        if let Some(deny) = target_rules::covering_deny_on(conn, owner, &allow)? {
+            return Ok(Err(SaveEmailRulesError::StoppedByDeny(Box::new(deny))));
+        }
+    }
+    Ok(Ok(()))
 }
 
 fn add_reviewed_rules(

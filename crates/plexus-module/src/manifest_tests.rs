@@ -1046,6 +1046,7 @@ fn manifest_exposes_the_privileged_ops_on_a_management_surface() {
             crate::grants_would_ask::METHOD,
             plexus_core::permissions::LIST_METHOD,
             plexus_core::permissions::REVOKE_METHOD,
+            plexus_core::permissions::RECORD_METHOD,
             crate::plugin_access::GET,
             crate::plugin_access::LIST,
             crate::plugin_access::GRANT,

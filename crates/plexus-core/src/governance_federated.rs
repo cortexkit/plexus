@@ -1,10 +1,11 @@
 use super::dispatch::DecisionRuleAudit;
 use super::*;
+use crate::federated::acting_fonso;
 use crate::federated::card::{CallBinding, Scope};
 use crate::federated::matcher::{Call, Effect};
 use crate::storage::federated_store::{FederatedReservationInput, FederatedStandingRow};
 use crate::storage::target_rules::{
-    Declaration, PairedRuleHolder, TargetRuleCheck, TargetRuleMatches,
+    Declaration, PairedRuleHolder, RuleCaller, TargetRuleCheck, TargetRuleMatches,
 };
 use crate::targets::Target;
 
@@ -342,32 +343,70 @@ where
                     read_setting = true;
                 }
                 let holder = PairedRuleHolder::new((&caller).into());
+                let rule_holder = holder.as_rule_holder();
+                let rule_caller = RuleCaller {
+                    holder: &rule_holder,
+                    fonso: acting_fonso(caller.attributes.remote_claim.as_ref()),
+                };
+                let check = |email_sender, requires_rule_allow, include_card_allows| {
+                    Some(TargetRuleCheck {
+                        holder: rule_holder.clone(),
+                        fonso: rule_caller.fonso.map(str::to_owned),
+                        targets: targets.to_vec(),
+                        email_sender,
+                        requires_rule_allow,
+                        include_card_allows,
+                    })
+                };
+                // A card that is still open can't let the call through any more.
+                let retire_card = || {
+                    let declaration_hash = card_use
+                        .as_ref()
+                        .and_then(|(record, _)| record.rule_offer.as_ref())
+                        .map_or_else(
+                            || declaration.hash(),
+                            |offer| offer.declaration_hash.clone(),
+                        );
+                    let scope = if action.risk == "read" {
+                        Scope::Read
+                    } else {
+                        Scope::Write
+                    };
+                    self.store
+                        .retire_denied_federated_card(
+                            &CallBinding {
+                                caller: holder.caller.clone(),
+                                owner_principal: connection.principal.clone(),
+                                subject: connection.connection_id.clone(),
+                                action: action.name.clone(),
+                                args_digest: args_hash.clone(),
+                            },
+                            scope,
+                            &action.schema_hash,
+                            &declaration_hash,
+                        )
+                        .map_err(|_| Denial::StoreFailure)
+                };
                 if let Some((sender, _)) = email {
                     let denies = self.store.match_generic_denies(
                         &connection.principal,
                         &connection.connection_id,
                         &action.name,
-                        &holder.as_rule_holder(),
+                        rule_caller,
                         targets,
                     )?;
                     if denies.first_deny().is_some() {
                         matches = Some(denies);
                         return Err(Denial::Policy(PolicyDenial::TargetDenied));
                     }
-                    rule_check = Some(TargetRuleCheck {
-                        holder: holder.as_rule_holder(),
-                        targets: targets.to_vec(),
-                        email_sender: Some(sender.clone()),
-                        requires_rule_allow: false,
-                        include_card_allows: false,
-                    });
+                    rule_check = check(Some(sender.clone()), false, false);
                 } else if !targets.is_empty() {
                     let match_rules = |include_card_allows| {
                         self.store.match_target_rules_for_call(
                             &connection.principal,
                             &connection.connection_id,
                             &action.name,
-                            &holder.as_rule_holder(),
+                            rule_caller,
                             targets,
                             include_card_allows,
                         )
@@ -390,41 +429,26 @@ where
                     let denied = live.first_deny().is_some();
                     matches = Some(live);
                     if denied {
-                        let declaration_hash = card_use
-                            .as_ref()
-                            .and_then(|(record, _)| record.rule_offer.as_ref())
-                            .map_or_else(
-                                || declaration.hash(),
-                                |offer| offer.declaration_hash.clone(),
-                            );
-                        let scope = if action.risk == "read" {
-                            Scope::Read
-                        } else {
-                            Scope::Write
-                        };
-                        self.store
-                            .retire_denied_federated_card(
-                                &CallBinding {
-                                    caller: holder.caller,
-                                    owner_principal: connection.principal.clone(),
-                                    subject: connection.connection_id.clone(),
-                                    action: action.name.clone(),
-                                    args_digest: args_hash.clone(),
-                                },
-                                scope,
-                                &action.schema_hash,
-                                &declaration_hash,
-                            )
-                            .map_err(|_| Denial::StoreFailure)?;
+                        retire_card()?;
                         return Err(Denial::Policy(PolicyDenial::TargetDenied));
                     }
-                    rule_check = Some(TargetRuleCheck {
-                        holder: holder.as_rule_holder(),
-                        targets: targets.to_vec(),
-                        email_sender: None,
-                        requires_rule_allow: card_use.is_none(),
-                        include_card_allows,
-                    });
+                    rule_check = check(None, card_use.is_none(), include_card_allows);
+                } else if request.federated_search.is_none() {
+                    // No rule of this computer speaks about a paired call without a destination,
+                    // but a "Don't allow" for the tool from another computer does.
+                    let denies = self.store.match_generic_denies(
+                        &connection.principal,
+                        &connection.connection_id,
+                        &action.name,
+                        rule_caller,
+                        &[],
+                    )?;
+                    if denies.first_deny().is_some() {
+                        matches = Some(denies);
+                        retire_card()?;
+                        return Err(Denial::Policy(PolicyDenial::TargetDenied));
+                    }
+                    rule_check = check(None, false, false);
                 }
                 let covered = matches
                     .as_ref()
@@ -489,6 +513,7 @@ where
                                 invoke_grant: record.rule_offer.as_ref().map(|offer| InvokeGrant {
                                     offer,
                                     args: &request.args,
+                                    fonso: acting_fonso(caller.attributes.remote_claim.as_ref()),
                                     snapshot: &snapshot,
                                 }),
                             },

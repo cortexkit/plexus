@@ -1,0 +1,337 @@
+//! Whether a "Don't allow" leaves anything of a permission.
+//!
+//! A permission that is covered completely has no effect. The pages say so (`stopped_by`), and
+//! nobody can add one. The question is the same for a rule about a tool or an address, for an
+//! email rule, and for a "Don't allow" from this computer or from another one.
+
+use std::borrow::Cow;
+
+use cortexkit_fleet_guard::cingulate_grant::{
+    AccessRequest, DenyRow, RequestedResource, RequestedSubject, SubjectKind,
+};
+
+use super::super::email_rules::{self, EmailRule};
+use super::super::fleet_denies::{self, tool_action, SharedDeny, SEND_EMAIL};
+use super::*;
+use crate::email::{Account, Recipients};
+
+/// A permission, as far as the question needs it.
+pub(in crate::storage) struct Allowed<'a> {
+    connection: &'a str,
+    holder: Cow<'a, RuleHolder>,
+    /// `None` for every tool.
+    tools: Option<&'a [String]>,
+    /// One destination that stands for all of them. `None` when the permission is about calls
+    /// without one, too.
+    destination: Option<Target>,
+    /// The sign-in that sends, when this permission lets email out.
+    sender: Option<&'a Account>,
+}
+
+impl<'a> Allowed<'a> {
+    pub fn by_rule(connection: &'a str, rule: &'a NewTargetRule) -> Self {
+        Self {
+            connection,
+            holder: Cow::Borrowed(&rule.holder),
+            tools: (rule.action != "*").then(|| std::slice::from_ref(&rule.action)),
+            destination: match &rule.target {
+                RuleTarget::Action => None,
+                RuleTarget::Target { kind, scope, value } => Some(Target {
+                    kind: *kind,
+                    value: kind.any_within(*scope, value),
+                }),
+            },
+            sender: None,
+        }
+    }
+
+    pub fn by_email_rule(
+        connection: &'a str,
+        agent: &str,
+        sender: &'a Account,
+        tools: &'a [String],
+        recipients: &Recipients,
+    ) -> Self {
+        let kind = TargetKind::Email;
+        Self {
+            connection,
+            holder: Cow::Owned(RuleHolder::Agent(agent.into())),
+            tools: Some(tools),
+            destination: Some(Target {
+                kind,
+                value: match recipients {
+                    Recipients::Exact(address) => kind.any_within(TargetScope::Exact, address),
+                    Recipients::Domain(domain) => kind.any_within(TargetScope::Domain, domain),
+                    Recipients::Anyone => kind.anywhere(),
+                },
+            }),
+            sender: Some(sender),
+        }
+    }
+
+    /// Whether every tool of this permission is one that the test accepts.
+    fn all_tools(&self, test: impl Fn(&str) -> bool) -> bool {
+        match self.tools {
+            // No tool has this name, so only a "Don't allow" about all tools accepts it.
+            None => test("*"),
+            Some(tools) => !tools.is_empty() && tools.iter().all(|tool| test(tool)),
+        }
+    }
+
+    /// The Fonso that this permission is for. A "Don't allow" about one Fonso covers no
+    /// permission for several.
+    fn fonso(&self) -> String {
+        match &*self.holder {
+            RuleHolder::Agent(id) => id.clone(),
+            RuleHolder::Paired { caller, selector } if selector == "exact_claim" => {
+                serde_json::from_str::<Value>(&caller.canonical_claim_identity)
+                    .ok()
+                    .and_then(|claim| claim["agent_id"].as_str().map(str::to_owned))
+                    .unwrap_or_default()
+            }
+            _ => String::new(),
+        }
+    }
+}
+
+/// A "Don't allow" of any kind.
+enum No<'a> {
+    Rule(&'a TargetRule),
+    /// A block for email, which stops every tool that sends it.
+    Mail(&'a EmailRule),
+    /// One row of a shared one.
+    Shared(&'a SharedDeny, &'a DenyRow),
+}
+
+impl No<'_> {
+    fn covers_completely(&self, allow: &Allowed<'_>, packages: &BTreeMap<String, String>) -> bool {
+        match self {
+            Self::Rule(row) => {
+                let deny = &row.rule;
+                row.connection_id == allow.connection
+                    && allow.all_tools(|tool| deny.action == "*" || deny.action == tool)
+                    && (deny.holder == *allow.holder
+                        || (deny.holder == RuleHolder::AnyLocal
+                            && matches!(*allow.holder, RuleHolder::Agent(_))))
+                    && match (&deny.target, &allow.destination) {
+                        (RuleTarget::Action, _) => true,
+                        (RuleTarget::Target { kind, scope, value }, Some(target)) => {
+                            *kind == target.kind && kind.refuses(*scope, value, &target.value)
+                        }
+                        (RuleTarget::Target { .. }, None) => false,
+                    }
+            }
+            Self::Mail(block) => {
+                block.connection_id == allow.connection
+                    && matches!(&*allow.holder, RuleHolder::Agent(id) if *id == block.agent_id)
+                    // The address is only shown. These two say which sign-in it is.
+                    && allow.sender.is_some_and(|sender| {
+                        sender.credential_id == block.account.credential_id
+                            && sender.account_id == block.account.account_id
+                    })
+                    && allow
+                        .destination
+                        .as_ref()
+                        .is_some_and(|to| block.recipients.refusal_rank(&to.value).is_some())
+            }
+            Self::Shared(deny, row) => {
+                let Some(package) = packages.get(allow.connection) else {
+                    return false;
+                };
+                let fonso = allow.fonso();
+                let key = allow
+                    .destination
+                    .as_ref()
+                    .map(|target| (target.kind, target.kind.requested_key(&target.value)));
+                let resource = key.as_ref().map(|(kind, key)| RequestedResource {
+                    kind: kind.resource_kind(),
+                    key,
+                });
+                let refused = |action_id: &str| {
+                    deny.row_covers(
+                        row,
+                        &AccessRequest {
+                            agent_id: &fonso,
+                            project_root: None,
+                            subject: RequestedSubject {
+                                kind: SubjectKind::Package,
+                                id: package,
+                            },
+                            resource,
+                            action_id,
+                        },
+                    )
+                };
+                (allow.sender.is_some() && refused(SEND_EMAIL))
+                    || allow.all_tools(|tool| refused(&tool_action(tool)))
+            }
+        }
+    }
+}
+
+/// The "Don't allow" that leaves nothing of a permission.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoveringDeny {
+    /// The rule that a refused call would name.
+    pub rule_id: String,
+    /// Its row on the pages, which differs from the rule for a shared one: that can have several.
+    pub row_id: String,
+    /// What it's about, for a person.
+    pub scope: String,
+    /// It counts on several computers, so it can't be removed here.
+    pub shared: bool,
+}
+
+impl CoveringDeny {
+    fn new(no: &No<'_>) -> Self {
+        let local = |id: &str, scope: String| Self {
+            rule_id: id.to_owned(),
+            row_id: id.to_owned(),
+            scope,
+            shared: false,
+        };
+        match no {
+            No::Rule(row) => {
+                let action = &row.rule.action;
+                let scope = match &row.rule.target {
+                    RuleTarget::Action => {
+                        crate::permissions::rule_short_title(action, action, None)
+                    }
+                    RuleTarget::Target { value, .. } => value.clone(),
+                };
+                local(&row.rule_id, scope)
+            }
+            No::Mail(block) => local(&block.rule_id, block.recipients.label()),
+            No::Shared(deny, row) => Self {
+                rule_id: deny.rule_id(),
+                row_id: deny.row_id(row),
+                scope: match (row.resource(), row.actions()) {
+                    (Some(resource), _) => resource.label.clone(),
+                    (None, Some(actions)) => {
+                        let labels: Vec<_> =
+                            actions.iter().map(|action| action.label.clone()).collect();
+                        crate::permissions::joined(&labels)
+                    }
+                    (None, None) => "all actions".into(),
+                },
+                shared: true,
+            },
+        }
+    }
+}
+
+/// Everything that can leave a permission without effect.
+struct Denies {
+    rules: Vec<TargetRule>,
+    mail: Vec<EmailRule>,
+    shared: Vec<SharedDeny>,
+    packages: BTreeMap<String, String>,
+}
+
+impl Denies {
+    fn read_on_conn(
+        conn: &Connection,
+        owner: &str,
+        connection: Option<&str>,
+    ) -> rusqlite::Result<Self> {
+        let mut rules = live_rules_on_conn(conn, owner, connection, None)?;
+        rules.retain(|row| row.rule.effect == RuleEffect::Deny);
+        let mut mail = email_rules::live_rules_on_conn(conn, owner, None)?;
+        mail.retain(|rule| rule.effect == RuleEffect::Deny);
+        Ok(Self {
+            rules,
+            mail,
+            shared: fleet_denies::read_on_conn(conn, None)?,
+            packages: fleet_denies::packages_on_conn(conn, owner, connection)?,
+        })
+    }
+
+    /// Of several, one of this computer is named first: the person can remove it right here.
+    fn covering(&self, allow: &Allowed<'_>) -> Option<CoveringDeny> {
+        let covers = |no: &No<'_>| no.covers_completely(allow, &self.packages);
+        let rule = self
+            .rules
+            .iter()
+            .filter(|row| covers(&No::Rule(row)))
+            .max_by_key(|row| (rule_specificity(&row.rule), std::cmp::Reverse(&row.rule_id)))
+            .map(No::Rule);
+        let mail = || self.mail.iter().map(No::Mail).find(covers);
+        let shared = || {
+            self.shared
+                .iter()
+                .flat_map(|deny| {
+                    let rows = deny.payload.rows().iter();
+                    rows.map(move |row| No::Shared(deny, row))
+                })
+                .find(covers)
+        };
+        rule.or_else(mail)
+            .or_else(shared)
+            .map(|no| CoveringDeny::new(&no))
+    }
+}
+
+pub(in crate::storage) fn covering_deny_on(
+    conn: &Connection,
+    owner: &str,
+    allow: &Allowed<'_>,
+) -> rusqlite::Result<Option<CoveringDeny>> {
+    Ok(Denies::read_on_conn(conn, owner, Some(allow.connection))?.covering(allow))
+}
+
+/// The permissions that have no effect, each with the row of the "Don't allow" that covers it.
+pub(in crate::storage) fn stopped_rules_on_conn(
+    conn: &Connection,
+    owner: &str,
+    connection: Option<&str>,
+) -> rusqlite::Result<BTreeMap<String, String>> {
+    let denies = Denies::read_on_conn(conn, owner, connection)?;
+    let mut stopped = BTreeMap::new();
+    for row in live_rules_on_conn(conn, owner, connection, None)? {
+        if row.rule.effect == RuleEffect::Allow {
+            let covering = denies.covering(&Allowed::by_rule(&row.connection_id, &row.rule));
+            stopped.extend(covering.map(|deny| (row.rule_id, deny.row_id)));
+        }
+    }
+    Ok(stopped)
+}
+
+/// The same for permissions to send email.
+pub(in crate::storage) fn stopped_email_rules_on_conn(
+    conn: &Connection,
+    owner: &str,
+) -> rusqlite::Result<BTreeMap<String, String>> {
+    let denies = Denies::read_on_conn(conn, owner, None)?;
+    let mut stopped = BTreeMap::new();
+    for rule in email_rules::live_rules_on_conn(conn, owner, None)? {
+        if rule.effect == RuleEffect::Allow {
+            let covering = denies.covering(&Allowed::by_email_rule(
+                &rule.connection_id,
+                &rule.agent_id,
+                &rule.account,
+                &rule.actions,
+                &rule.recipients,
+            ));
+            stopped.extend(covering.map(|deny| (rule.rule_id, deny.row_id)));
+        }
+    }
+    Ok(stopped)
+}
+
+impl PlexusStore {
+    /// The rules of the operator that have no effect, with the row that stops each.
+    pub(crate) fn stopped_rules(
+        &self,
+        owner: &str,
+        connection: Option<&str>,
+    ) -> Result<BTreeMap<String, String>, StoreError> {
+        self.inner
+            .with_read(|conn| stopped_rules_on_conn(conn, owner, connection))
+    }
+
+    /// The email rules of the operator that have no effect, with the row that stops each.
+    pub fn stopped_email_rules(&self, owner: &str) -> Result<BTreeMap<String, String>, StoreError> {
+        self.inner
+            .with_read(|conn| stopped_email_rules_on_conn(conn, owner))
+    }
+}

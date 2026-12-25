@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
+use cortexkit_fleet_guard::OwnKind;
 use plexus_core::storage::fleet_guard::FleetCall;
 use plexus_core::storage::now_ms;
 use serde_json::{json, Value};
@@ -211,8 +212,8 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
             }
         }
     }
-    let removals = match blocking_section(|| state.store().fleet_removals_to_sign()) {
-        Ok(removals) => removals,
+    let records = match blocking_section(|| state.store().fleet_records_to_sign()) {
+        Ok(records) => records,
         Err(error) => {
             tracing::warn!(
                 target: "governance",
@@ -222,24 +223,28 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
             return false;
         }
     };
-    for (_, removal) in removals {
-        let Ok(record) = serde_json::from_slice::<Value>(&removal.record) else {
+    for (_, own) in records {
+        let Ok(record) = serde_json::from_slice::<Value>(&own.record) else {
             continue;
         };
-        match carrier.call(REVOKE_SIGN, json!({"record": record})).await {
-            Ok(reply) if reply["queued"] == true && reply["record_id"] == removal.id.as_str() => {
-                let call = FleetCall::Signed {
-                    revoke_id: &removal.id,
-                };
+        let (method, params) = match own.kind {
+            OwnKind::Removal => (REVOKE_SIGN, json!({"record": record})),
+            // A "Don't allow" said on this computer goes to `callosum.fleet_deny_sign`, with
+            // its payload. Plexus doesn't make one yet.
+            _ => continue,
+        };
+        match carrier.call(method, params).await {
+            Ok(reply) if reply["queued"] == true && reply["record_id"] == own.id.as_str() => {
+                let call = FleetCall::Signed { record_id: &own.id };
                 done &= saved(blocking_section(|| step(state, call)));
             }
             Ok(_) => {
-                log_refusal(REVOKE_SIGN, "reply_malformed");
+                log_refusal(method, "reply_malformed");
                 done = false;
             }
             Err(Failure::Unanswered) => return false,
             Err(Failure::Refused(code)) => {
-                log_refusal(REVOKE_SIGN, &code);
+                log_refusal(method, &code);
                 done = false;
             }
         }

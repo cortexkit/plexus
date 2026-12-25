@@ -23,6 +23,7 @@
         "scope-workdir/v1",
         "grant-revoke/v1",
         "grant-revoke-fleet/v1",
+        "fleet-deny/v1",
         "tool-views/v1",
         "doctor/v1",
         "tool-catalog-dynamic/v1",
@@ -3349,6 +3350,11 @@
             "name": "permissions.revoke"
           },
           {
+            "description": "Read the signed record behind one shared row of the permissions page; reserved:cingulate only",
+            "kind": "query",
+            "name": "permissions.record"
+          },
+          {
             "description": "Read a Fonso's access to an installed plugin; reserved:prefrontal and Direct only",
             "kind": "query",
             "name": "plugin_access.get"
@@ -3691,7 +3697,9 @@
       "fleet-guard/v1": {
         "kinds": [
           "fleet-grant/v1",
-          "fleet-revoke/v1"
+          "fleet-revoke/v1",
+          "fleet-deny/v1",
+          "fleet-deny-lift/v1"
         ]
       },
       "role-lease/v1": {

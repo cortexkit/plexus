@@ -9,7 +9,7 @@
   "request": {
     "method": "fleet.records_held",
     "params": {
-      "cursor": "1"
+      "cursor": "3.0"
     }
   }
 }

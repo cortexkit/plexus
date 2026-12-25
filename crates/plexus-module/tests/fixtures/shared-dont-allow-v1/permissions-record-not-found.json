@@ -1,0 +1,13 @@
+{
+  "reply": {
+    "result": {
+      "outcome": "not_found"
+    }
+  },
+  "request": {
+    "method": "permissions.record",
+    "params": {
+      "id": "plxr_fixture"
+    }
+  }
+}

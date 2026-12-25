@@ -4,6 +4,7 @@ use crate::manifest::{TargetDeclaration, TargetKind};
 use serde_json::Value;
 
 mod kinds;
+mod refused;
 pub(crate) use kinds::email_mailbox;
 pub use kinds::{RuleValueError, TargetScope};
 

@@ -21,6 +21,8 @@ use tokio::sync::mpsc;
 #[path = "../../../plexus-core/tests/support/fleet_records.rs"]
 pub(crate) mod samples;
 
+mod denies;
+
 pub(crate) const PACKAGE: &str = "@example/plugin-notes";
 const A: &str = "agent_example";
 pub(crate) const NOW: u64 = 1_800_000_000_000;
@@ -175,6 +177,7 @@ fn has_access(state: &ModuleState) -> bool {
 pub(crate) struct Approvals {
     pub(crate) takes_grants: bool,
     pub(crate) takes_names: bool,
+    pub(crate) lifts_denies: bool,
     /// `None` when it doesn't answer.
     pub(crate) card_check: Option<Value>,
 }
@@ -194,6 +197,7 @@ impl ElicitationRoute for ToApprovals {
             && match capability {
                 "option-grant/v1" => self.now().takes_grants,
                 "fleet-record-publish-names/v1" => self.now().takes_names,
+                "permissions-sign/v1" => self.now().lifts_denies,
                 _ => false,
             }
     }
@@ -225,7 +229,7 @@ impl ElicitationRoute for ToApprovals {
 pub(crate) struct SharingRig {
     pub(crate) state: Arc<ModuleState>,
     pub(crate) approvals: Arc<ToApprovals>,
-    _scratch: Scratch,
+    database: Scratch,
 }
 
 impl SharingRig {
@@ -234,6 +238,7 @@ impl SharingRig {
         let approvals = Arc::new(ToApprovals(Mutex::new(Approvals {
             takes_grants: true,
             takes_names: true,
+            lifts_denies: true,
             card_check: Some(json!({"card_check": "tap_and_check"})),
         })));
         let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
@@ -246,7 +251,7 @@ impl SharingRig {
         let rig = Self {
             state,
             approvals,
-            _scratch: scratch,
+            database: scratch,
         };
         rig.key_book(|_| {});
         let shared = &rig.state.runtime.fleet_guard;
@@ -320,7 +325,7 @@ impl SharingRig {
 
     /// The removals that this computer still has to send, each with the computers it's for.
     pub(crate) fn removals(&self) -> Vec<Value> {
-        let removals = self.state.store().fleet_removals_to_sign().unwrap();
+        let removals = self.state.store().fleet_records_to_sign().unwrap();
         removals
             .iter()
             .map(|(_, removal)| {
@@ -700,7 +705,7 @@ fn health_speaks_up_after_an_hour_and_only_then() {
         .store()
         .revoke_catalog_plugin_access(A, PACKAGE, "direct")
         .unwrap();
-    let made_at = state.store().fleet_removals_to_sign().unwrap()[0].0 as u64;
+    let made_at = state.store().fleet_records_to_sign().unwrap()[0].0 as u64;
     assert_eq!(
         notes(made_at + hour + 1)[0],
         "a permission you removed may still count on your other computers, because Connected \

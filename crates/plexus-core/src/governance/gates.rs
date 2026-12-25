@@ -1471,6 +1471,7 @@ where
             agent_grant: agent_grant_pin,
             approval_scope,
             target_rule_check: Some(TargetRuleCheck {
+                fonso: holder.agent_id().map(str::to_owned),
                 holder: holder.as_rule_holder(),
                 targets,
                 email_sender: email.map(|(sender, _)| sender),

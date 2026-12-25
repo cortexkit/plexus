@@ -216,7 +216,7 @@ impl Rig {
 
     fn removals(&self) -> Vec<Revoke> {
         self.store()
-            .fleet_removals_to_sign()
+            .fleet_records_to_sign()
             .unwrap()
             .into_iter()
             .map(|(_, removal)| match Record::decode(&removal.record) {
@@ -592,8 +592,8 @@ fn the_same_request_gets_the_same_record() {
     assert_eq!(rig.revoke_everywhere("revoke-1", 1, A).1, record);
     assert_eq!(rig.removals().len(), 1);
     // The signed form takes its place, and the request still names it.
-    let (_, own) = rig.store().fleet_removals_to_sign().unwrap().remove(0);
-    rig.step(FleetCall::Signed { revoke_id: &own.id });
+    let (_, own) = rig.store().fleet_records_to_sign().unwrap().remove(0);
+    rig.step(FleetCall::Signed { record_id: &own.id });
     assert!(rig.removals().is_empty());
     rig.deliver(&by_computer(&own.record));
     assert_eq!(rig.revoke_everywhere("revoke-1", 1, A).1, record);
@@ -746,6 +746,7 @@ fn held_records_come_back_as_they_were_delivered() {
     for container in &containers {
         rig.deliver(container);
     }
+    let [grant, removal] = containers;
     let page = rig
         .store()
         .fleet_records_held(
@@ -758,7 +759,8 @@ fn held_records_come_back_as_they_were_delivered() {
         )
         .unwrap()
         .unwrap();
-    assert_eq!(page.containers, containers);
+    // Removals come first, so that a cut-off transfer never leaves out what takes away.
+    assert_eq!(page.containers, [removal, grant]);
     assert_eq!(page.next_cursor, None);
 }
 

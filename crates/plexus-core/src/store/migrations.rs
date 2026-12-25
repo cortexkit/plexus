@@ -2078,6 +2078,21 @@ DROP TABLE plugin_grant_sources;
 ALTER TABLE plugin_grant_sources_next RENAME TO plugin_grant_sources;
 ",
     },
+    // What a person doesn't allow on several computers, worked out from the document in
+    // `fleet_guard` like the grants above. `payload` is the JSON text that was signed. A record
+    // about several plugins has a row for each of them.
+    Migration {
+        version: 109,
+        statements: "
+CREATE TABLE fleet_denies (
+    package TEXT NOT NULL,
+    deny_id TEXT NOT NULL,
+    record_digest TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY (package, deny_id)
+);
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

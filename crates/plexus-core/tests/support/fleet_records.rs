@@ -7,11 +7,13 @@
 use std::collections::BTreeMap;
 
 use cortexkit_fleet_guard::cingulate_grant::{
-    Action, Decision, Effect, GrantInput, GrantPayload, Holder, RowInput, Subject, SubjectKind,
+    resource_label, Action, Decision, DenyAction, DenyComputers, DenyHolder, DenyInput,
+    DenyPayload, DenyRowInput, DenySubject, Effect, GrantInput, GrantPayload, Holder, Resource,
+    ResourceKind, RowInput, Subject, SubjectKind,
 };
 use cortexkit_fleet_guard::cortexkit_fleet_records::{
-    encode_container, fingerprint, signing_input, Cancel, Computers, DeviceKey,
-    Grant as GrantRecord, KeyBook, Record, Revoke, Signer,
+    encode_container, fingerprint, signing_input, Cancel, Computers, Deny, DenyLift, DeviceKey,
+    Grant as GrantRecord, KeyBook, LiftedDeny, Record, Revoke, Signer,
 };
 use ed25519_dalek::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
@@ -257,4 +259,116 @@ pub fn by_computer(record: &[u8]) -> Vec<u8> {
 
 pub fn row_key(agent_id: &str, package: &str) -> String {
     format!("agent:{agent_id}|package:{package}|*")
+}
+
+/// "‹agent› may not ‹label›" with a plugin, or "No Fonso may …" without an agent. `place` is an
+/// email address or domain, or a website, in the form of a record.
+pub fn may_not(
+    agent_id: Option<&str>,
+    package: &str,
+    (action, label): (&str, &str),
+    place: Option<(ResourceKind, &str)>,
+) -> DenyRowInput {
+    DenyRowInput {
+        holder: agent_id.map_or(DenyHolder::EveryAgent, |agent_id| DenyHolder::Agent {
+            agent_id: agent_id.into(),
+        }),
+        subject: DenySubject {
+            kind: SubjectKind::Package,
+            id: package.into(),
+        },
+        resource: place.map(|(kind, key)| Resource {
+            kind,
+            key: key.into(),
+            label: resource_label(kind, key).unwrap(),
+        }),
+        actions: Some(vec![DenyAction {
+            id: action.into(),
+            label: label.into(),
+        }]),
+    }
+}
+
+/// A "Don't allow" for the whole group, signed by the person's phone.
+pub fn deny(number: u64, rows: Vec<DenyRowInput>, issued_at_ms: u64) -> Vec<u8> {
+    deny_on(number, rows, issued_at_ms, Computers::Fleet)
+}
+
+pub fn deny_on(
+    number: u64,
+    rows: Vec<DenyRowInput>,
+    issued_at_ms: u64,
+    computers: Computers,
+) -> Vec<u8> {
+    let payload = DenyPayload::encode(DenyInput {
+        deny_id: id(number),
+        issuer: "plexus".into(),
+        computers: match &computers {
+            Computers::Fleet => DenyComputers::Fleet,
+            Computers::Listed(ids) => DenyComputers::Listed(ids.clone()),
+        },
+        rows,
+    })
+    .unwrap();
+    deny_with_payload(
+        number,
+        payload.canonical_bytes(),
+        &payload.payload_digest(),
+        issued_at_ms,
+        computers,
+    )
+}
+
+/// A "Don't allow" of a later version, about a kind of place that this one doesn't know.
+pub fn unread_deny(number: u64, package: &str, issued_at_ms: u64) -> Vec<u8> {
+    let payload = format!(
+        r#"{{"computers":"fleet","deny_id":"{}","issuer":"plexus","kind":"deny-payload/v1","rows":[{{"holder":{{"kind":"every_agent"}},"resource":{{"key":"any","kind":"moon","label":"the moon"}},"subject":{{"id":"{package}","kind":"package"}}}}]}}"#,
+        id(number)
+    );
+    deny_with_payload(
+        number,
+        payload.as_bytes(),
+        &fingerprint(payload.as_bytes()),
+        issued_at_ms,
+        Computers::Fleet,
+    )
+}
+
+fn deny_with_payload(
+    number: u64,
+    payload: &[u8],
+    payload_digest: &str,
+    issued_at_ms: u64,
+    computers: Computers,
+) -> Vec<u8> {
+    let record = Record::Deny(Deny {
+        id: id(number),
+        fleet_id: FLEET.into(),
+        issuer: "plexus".into(),
+        computers,
+        payload_digest: payload_digest.into(),
+        issued_at_ms,
+    });
+    by_device(&record, &phone(), Some(payload))
+}
+
+/// Ends the "Don't allow" in this container.
+pub fn lift(number: u64, denied: &[u8], issued_at_ms: u64) -> Vec<u8> {
+    let container: serde_json::Value = serde_json::from_slice(denied).unwrap();
+    let record = serde_json::to_vec(&container["record"]).unwrap();
+    let Record::Deny(deny) = Record::decode(&record).unwrap() else {
+        panic!("not a \"Don't allow\"");
+    };
+    let record = Record::DenyLift(DenyLift {
+        id: id(number),
+        fleet_id: FLEET.into(),
+        issuer: "plexus".into(),
+        computers: deny.computers.clone(),
+        lifts: vec![LiftedDeny {
+            deny_id: deny.id.clone(),
+            deny_digest: Record::Deny(deny).canonical_digest().unwrap(),
+        }],
+        issued_at_ms,
+    });
+    by_device(&record, &phone(), None)
 }

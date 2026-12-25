@@ -728,6 +728,12 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
             }
             let mut notes = crate::watching_health::notes(metrics);
             notes.extend(crate::fleet_guard::health_notes(metrics));
+            if crate::fleet_guard::has_unread_denies(metrics) {
+                if *status == subc_protocol::session::HealthStatus::Ok {
+                    *status = subc_protocol::session::HealthStatus::Degraded;
+                }
+                *summary = Some(crate::fleet_guard::UNREAD_DENY.into());
+            }
             for note in notes {
                 match detail {
                     Some(detail) => {

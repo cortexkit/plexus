@@ -674,6 +674,12 @@ impl ConsentCards {
             .module_provides("cingulate", PUBLISH_NAMES_CAPABILITY)
     }
 
+    /// Whether Approvals can show a shared "Don't allow" and let a person lift it.
+    pub fn can_lift_shared_denies(&self) -> bool {
+        self.route
+            .module_provides("cingulate", crate::permissions::SIGNING_CAPABILITY)
+    }
+
     fn add_card_check(&self, body: &mut Value) {
         if body["kind"] != "consent" || body.get("sign_in").is_some() {
             return;

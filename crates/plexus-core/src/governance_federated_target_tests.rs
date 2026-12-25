@@ -410,3 +410,99 @@ fn broader_live_deny_at_claim_is_final_and_unsent() {
         TransmissionState::NotSent
     );
 }
+
+mod shared_denies {
+    use super::*;
+    use crate::storage::fleet_denies::tests::{deliver, GMAIL};
+    use crate::storage::fleet_guard::samples::{deny, lift, may_not};
+    use cortexkit_fleet_guard::cingulate_grant::ResourceKind;
+
+    /// Let the fixture's connection belong to a signed plugin.
+    ///
+    /// The first check refuses every paired call to a plugin, whatever the rules say. These
+    /// tests therefore do this after it, and look at what the claim of the call decides.
+    fn as_plugin(db: &rusqlite::Connection) {
+        db.execute(
+            "INSERT INTO catalog_plugin_installs (package,version,manifest_sha256,archive_sha256,
+                key,connection_id,generation_id) VALUES (?1,'1','m','a','mock','connection','g')",
+            [GMAIL],
+        )
+        .unwrap();
+    }
+
+    fn no(engine: &Engine, number: u64, place: Option<(ResourceKind, &str)>) -> Vec<u8> {
+        let row = may_not(Some("a"), GMAIL, ("tool:write_item", "Write items"), place);
+        let record = deny(number, vec![row], engine.now_ms() as u64 - 1_000);
+        deliver(engine.store(), &record);
+        record
+    }
+
+    fn worker_of(agent: &str) -> Value {
+        json!({"kind":"worker","owner_module_id":"core","worker_ref":"b".repeat(64),
+               "on_behalf_of":agent})
+    }
+
+    fn stopped_at_the_claim(engine: &Engine, reservation: &Reservation) {
+        let outcome = engine.revalidate_and_dispatch(reservation);
+        assert!(
+            matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. }
+                if code == "target_denied"),
+            "{outcome:?}"
+        );
+    }
+
+    #[test]
+    fn a_paired_fonso_and_its_worker_are_stopped_without_a_destination() {
+        let (engine, db, _, _) = setup();
+        for claim in [claim("a"), worker_of("a"), claim("b")] {
+            seed(&db, Some(claim), "read", "allow");
+        }
+        let [fonso, worker, other] = [claim("a"), worker_of("a"), claim("b")]
+            .map(|claim| engine.authorize(req(Some(claim))).unwrap());
+        as_plugin(&db);
+        no(&engine, 1, None);
+        for reservation in [&fonso, &worker] {
+            stopped_at_the_claim(&engine, reservation);
+        }
+        assert!(engine.transport().requests().is_empty());
+        assert_eq!(
+            engine.revalidate_and_dispatch(&other).transmission,
+            TransmissionState::Sent
+        );
+    }
+
+    #[test]
+    fn the_setting_for_reads_from_paired_computers_does_not_win_against_it() {
+        let (engine, db, _, _) = setup();
+        engine
+            .safety_settings()
+            .apply(crate::safety_settings::SafetyChoices {
+                allow_remote_reads: true,
+                ..Default::default()
+            });
+        let reservation = engine.authorize(req(Some(claim("a")))).unwrap();
+        as_plugin(&db);
+        no(&engine, 1, None);
+        stopped_at_the_claim(&engine, &reservation);
+    }
+
+    #[test]
+    fn a_rule_that_allows_an_address_does_not_win_against_it() {
+        let (engine, db, _, _) = targeted("allow");
+        rule(&engine, "a", TO, TargetScope::Exact, RuleEffect::Allow);
+        let authorize = || engine.authorize(mail("a", &[TO])).unwrap();
+        let [stopped, lifted] = [authorize(), authorize()];
+        as_plugin(&db);
+        let record = no(
+            &engine,
+            1,
+            Some((ResourceKind::Email, "domain:example.com")),
+        );
+        stopped_at_the_claim(&engine, &stopped);
+        deliver(engine.store(), &lift(2, &record, engine.now_ms() as u64));
+        assert_eq!(
+            engine.revalidate_and_dispatch(&lifted).transmission,
+            TransmissionState::Sent
+        );
+    }
+}

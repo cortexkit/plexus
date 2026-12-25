@@ -14,8 +14,8 @@ use std::sync::Mutex;
 use cortexkit_fleet_guard::cingulate_grant::{valid_row_key, Holder};
 use cortexkit_fleet_guard::cortexkit_fleet_records::{fingerprint, KeyBook, Record};
 use cortexkit_fleet_guard::{
-    Answer, AnswerState, Cancel, Env, Guard, InEffect, Mark, Page, PageLimit, Refusal,
-    RemovalToSign, Rules, Scope, State, Step, MARK_FILE,
+    Answer, AnswerState, Cancel, Env, Guard, InEffect, Mark, Page, PageLimit, RecordToSign,
+    Refusal, Rules, Scope, State, Step, MARK_FILE,
 };
 
 use super::catalog_plugins::{
@@ -150,9 +150,9 @@ pub enum FleetCall<'a> {
     Answered {
         answer: &'a Answer,
     },
-    /// Connected Devices has taken an own removal over for signing.
+    /// Connected Devices has taken a record of this computer over for signing.
     Signed {
-        revoke_id: &'a str,
+        record_id: &'a str,
     },
 }
 
@@ -256,6 +256,17 @@ impl Document {
             moment.keys,
             u64::try_from(moment.now_ms).unwrap_or_default(),
         )
+    }
+
+    fn proven_container(&self, record_id: &str, now: i64) -> Option<Vec<u8>> {
+        let env = self.env(FleetMoment {
+            keys: None,
+            now_ms: now,
+        });
+        Guard::new(AnyRow)
+            .record(&self.state, record_id, &env)
+            .filter(|record| record.proven)
+            .map(|record| record.container)
     }
 
     fn in_effect(&self, rules: impl Rules, moment: FleetMoment<'_>) -> InEffect {
@@ -512,7 +523,7 @@ impl PlexusStore {
                 Ok(document) => document,
                 Err(error) if matches!(call, FleetCall::Opened { .. }) && is_unreadable(&error) => {
                     // What it allows can't be checked any more, so it ends here. The document
-                    // stays for whoever can read it.
+                    // stays for whoever can read it, and what it forbade stays in force.
                     tracing::error!(
                         target: "governance",
                         %error,
@@ -566,9 +577,7 @@ impl PlexusStore {
                     guard.recheck(&document.state, &env)
                 }
                 FleetCall::Answered { answer } => guard.answered(&document.state, answer),
-                FleetCall::Signed { revoke_id } => {
-                    guard.signed(&document.state, &(*revoke_id).to_owned())
-                }
+                FleetCall::Signed { record_id } => guard.signed(&document.state, record_id),
             };
             let fleet_changed = known.0 != document.fleet_id;
             let identity_changed = fleet_changed || known.1 != document.machine_id;
@@ -592,7 +601,7 @@ impl PlexusStore {
         })
     }
 
-    /// Save what a step decided, and the grants that follow from it.
+    /// Save what a step decided, and the grants and denies that follow from it.
     fn apply_step_on_conn<T>(
         &self,
         conn: &Connection,
@@ -611,6 +620,8 @@ impl PlexusStore {
         }
         let applied = match step.in_effect {
             Some(in_effect) => {
+                // Also while the records are paused: a pause stops permissions, never a no.
+                super::fleet_denies::follow_on_conn(conn, &in_effect.denies)?;
                 let retired = retired_on_conn(conn)?;
                 let mut wanted = WantedPairs::new();
                 for pair in allowed_pairs(in_effect, rules) {
@@ -770,7 +781,7 @@ impl PlexusStore {
             let (_, applied) =
                 self.apply_step_on_conn(conn, &mut document, guard.rules(), step, false, moment)?;
             let record = guard
-                .removals_to_sign(&document.state, &document.env(moment))
+                .records_to_sign(&document.state, &document.env(moment))
                 .into_iter()
                 .find(|removal| removal.id == id)
                 .map(|removal| FleetRevokeRef {
@@ -893,31 +904,69 @@ impl PlexusStore {
         })
     }
 
-    /// This computer's removals that nobody has taken over for signing yet, oldest first,
-    /// each with the time at which the person made it.
-    pub fn fleet_removals_to_sign(&self) -> Result<Vec<(i64, RemovalToSign)>, StoreError> {
+    /// What a person decided on this computer and nobody has taken over for signing yet, oldest
+    /// first, each with the time of the decision.
+    pub fn fleet_records_to_sign(&self) -> Result<Vec<(i64, RecordToSign)>, StoreError> {
         self.inner.with_read(|conn| {
             let document = Document::read(conn)?;
             let env = document.env(FleetMoment {
                 keys: None,
                 now_ms: 0,
             });
-            let mut removals: Vec<_> = Guard::new(AnyRow)
-                .removals_to_sign(&document.state, &env)
+            let mut records: Vec<_> = Guard::new(AnyRow)
+                .records_to_sign(&document.state, &env)
                 .into_iter()
-                .map(|removal| {
-                    let made_at = match Record::decode(&removal.record) {
-                        Ok(Record::Revoke(revoke)) => {
-                            i64::try_from(revoke.issued_at_ms).unwrap_or(i64::MAX)
-                        }
-                        _ => 0,
-                    };
-                    (made_at, removal)
-                })
+                .map(|own| (issued_at_ms(&own.record).unwrap_or_default(), own))
                 .collect();
-            removals.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
-            Ok(removals)
+            records.sort_by(|a, b| (a.0, &a.1.id).cmp(&(b.0, &b.1.id)));
+            Ok(records)
         })
+    }
+
+    /// How many shared "Don't allow" would count here, but came in a form that only a later
+    /// version of Plexus can read. Nothing here can tell what they forbid.
+    pub fn fleet_unread_denies(&self, now: i64) -> Result<usize, StoreError> {
+        self.inner.with_read(|conn| {
+            let moment = FleetMoment {
+                keys: None,
+                now_ms: now,
+            };
+            let in_effect = Document::read(conn)?.in_effect(AnyRow, moment);
+            Ok(in_effect.unread_denies.len())
+        })
+    }
+
+    /// When the person signed each of these denies, as far as their records can be read.
+    pub(crate) fn fleet_deny_times_on_conn(
+        &self,
+        conn: &Connection,
+        denies: &[super::fleet_denies::SharedDeny],
+        now: i64,
+    ) -> BTreeMap<String, i64> {
+        let Ok(document) = Document::read(conn) else {
+            return BTreeMap::new();
+        };
+        denies
+            .iter()
+            .filter_map(|deny| {
+                let container = document.proven_container(&deny.deny_id, now)?;
+                let container: serde_json::Value = serde_json::from_slice(&container).ok()?;
+                let issued_at_ms = container["record"]["issued_at_ms"].as_i64()?;
+                Some((deny.deny_id.clone(), issued_at_ms))
+            })
+            .collect()
+    }
+
+    /// The signed container of one permission or one "Don't allow", byte for byte as it was
+    /// delivered. `None` also while nobody could check its signature: it's then only a claim of
+    /// whoever sent it.
+    pub(crate) fn fleet_container_on_conn(
+        &self,
+        conn: &Connection,
+        record_id: &str,
+        now: i64,
+    ) -> rusqlite::Result<Option<Vec<u8>>> {
+        Ok(Document::read(conn)?.proven_container(record_id, now))
     }
 
     /// Whether Agents and Projects called this Fonso retired, as far as shared permissions
@@ -992,6 +1041,15 @@ fn cancel(grant_id: &str, row_key: &str) -> Cancel {
         row_key: Some(row_key.to_owned()),
         action_id: None,
     }
+}
+
+fn issued_at_ms(record: &[u8]) -> Option<i64> {
+    let at = match Record::decode(record).ok()? {
+        Record::Revoke(revoke) => revoke.issued_at_ms,
+        Record::Deny(deny) => deny.issued_at_ms,
+        _ => return None,
+    };
+    Some(i64::try_from(at).unwrap_or(i64::MAX))
 }
 
 fn retired_on_conn(conn: &Connection) -> rusqlite::Result<BTreeSet<String>> {

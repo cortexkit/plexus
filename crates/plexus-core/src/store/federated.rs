@@ -228,23 +228,25 @@ impl PlexusStore {
             let standing = row.as_ref().filter(|row| {
                 row.effect == crate::federated::matcher::Effect::Allow && !input.ask_first
             });
+            let mut has_allow = standing.is_some();
             if let Some(check) = input.target_rules {
                 let live = super::target_rules::match_target_rules_for_call_on(
                     conn,
                     input.principal,
                     input.connection_id,
                     input.action,
-                    &check.holder,
+                    check.caller(),
                     &check.targets,
                     check.include_card_allows,
                 )?;
                 if live.first_deny().is_some() {
                     return Ok(Err(live));
                 }
-                if !live.covers_call() {
-                    return Ok(Ok((row, None)));
+                if check.has_destinations() {
+                    has_allow = live.covers_call();
                 }
-            } else if standing.is_none() {
+            }
+            if !has_allow {
                 return Ok(Ok((row, None)));
             }
             let id = super::new_id("res");

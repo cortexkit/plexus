@@ -1,0 +1,14 @@
+{
+  "reply": {
+    "error": {
+      "code": "lift_required",
+      "message": "This \"Don't allow\" also counts on your other computers, so take it back on the Permissions page, where you verify it's you."
+    }
+  },
+  "request": {
+    "method": "permissions.revoke",
+    "params": {
+      "id": "fleet-deny:00000000000000000000000000000001:d86a574757b962a3"
+    }
+  }
+}
