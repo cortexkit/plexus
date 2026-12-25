@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Maintainer deployment tool; outside contributors do not need to stage binaries.
-# Stage the built release binaries for placement: sign, write sidecars, publish a
-# currency pointer, and retire the superseded pair.
+# Stage release programs for placement: write sidecars, publish a currency
+# pointer, and retire the superseded pair. By default it signs target/release ad
+# hoc; with --package it takes a release's signed archives without re-signing.
 #
-# Run scripts/release-binaries.sh first — it refuses a binary whose embedded
-# commit is not HEAD, which is the check that catches a stale build-script stamp.
+# Without --package, run scripts/release-binaries.sh first — it refuses a binary
+# whose embedded commit is not HEAD, which catches a stale build-script stamp.
 #
 # WHY THIS IS A SCRIPT. Otherwise every step here is hand-typed identically on
 # each placement. Hand-typed steps drift, and the drift is invisible: a stale
@@ -44,12 +45,16 @@ CONTROL=""
 MARKER_NONE=0
 MARKER_BINARY=daemon
 CATALOG_DIR=""
+PACKAGE=""
+CHECK_DIR=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --catalog-dir) CATALOG_DIR="${2:?--catalog-dir needs a path}"; shift 2 ;;
+    --package) PACKAGE="${2:?--package needs a folder}"; shift 2 ;;
     --help|-h)
-      echo "usage: scripts/stage-binaries.sh [--catalog-dir <path>] --marker <string|none> [--control <string>] [--marker-binary daemon|admin]"
+      echo "usage: scripts/stage-binaries.sh [--package <folder>] [--catalog-dir <path>] --marker <string|none> [--control <string>] [--marker-binary daemon|admin]"
       echo "  --catalog-dir overrides PLEXUS_CATALOG_DIR in ~/.config/cortexkit/subc.jsonc"
+      echo "  --package takes ck-plexus-darwin-arm64.zip and ck-plexus-admin-darwin-arm64.zip from a release folder"
       finished=1
       exit 0 ;;
     --marker)
@@ -80,20 +85,41 @@ if [ "$(uname -s)" != Darwin ]; then
   exit 2
 fi
 
-# The binaries must exist and must carry this commit. release-binaries.sh already
-# refuses a mismatch, but staging is a separate act and a stale target/ directory
-# from an earlier build is exactly what it would not catch.
-for BIN in ck-plexus ck-plexus-admin; do
-  if [ ! -x "target/release/$BIN" ]; then
-    echo "missing target/release/$BIN: run scripts/release-binaries.sh first" >&2
+APP_BUNDLE_NAME="Service Connections.app"
+APP_STAGE_NAME="SIGNED.plexus-app.$SHA"
+PACKAGE_DIR=""
+if [ -n "$PACKAGE" ]; then
+  if [ ! -d "$PACKAGE" ] || [ ! -r "$PACKAGE" ] || [ ! -x "$PACKAGE" ]; then
+    echo "refusing: --package $PACKAGE is not a readable directory" >&2
     exit 1
   fi
-done
-# Read the declared build identity, not a substring which also matches -dirty.
-if ! bash "$REPO_ROOT/scripts/lib/verify-build-commit.sh" target/release/ck-plexus "$SHA_FULL"; then
-  echo "target/release/ck-plexus does not carry HEAD $SHA_FULL" >&2
-  echo "rebuild with scripts/release-binaries.sh (it refuses this case by name)" >&2
-  exit 1
+  PACKAGE_DIR="$(cd "$PACKAGE" && pwd)"
+  # Verify both release checksums before unpacking so a bad download never runs or reaches staging.
+  for zip_name in ck-plexus-darwin-arm64.zip ck-plexus-admin-darwin-arm64.zip; do
+    if [ ! -f "$PACKAGE_DIR/$zip_name" ] || [ ! -f "$PACKAGE_DIR/$zip_name.sha256" ]; then
+      echo "refusing: $PACKAGE_DIR is missing $zip_name or $zip_name.sha256" >&2
+      exit 1
+    fi
+    if ! ( cd "$PACKAGE_DIR" && shasum -c "$zip_name.sha256" >/dev/null ); then
+      echo "refusing: $zip_name does not match its checksum $zip_name.sha256" >&2
+      exit 1
+    fi
+  done
+fi
+
+if [ -z "$PACKAGE_DIR" ]; then
+  for BIN in ck-plexus ck-plexus-admin; do
+    if [ ! -x "target/release/$BIN" ]; then
+      echo "missing target/release/$BIN: run scripts/release-binaries.sh first" >&2
+      exit 1
+    fi
+  done
+  # Read the declared build identity, not a substring which also matches -dirty.
+  if ! bash "$REPO_ROOT/scripts/lib/verify-build-commit.sh" target/release/ck-plexus "$SHA_FULL"; then
+    echo "target/release/ck-plexus does not carry HEAD $SHA_FULL" >&2
+    echo "rebuild with scripts/release-binaries.sh (it refuses this case by name)" >&2
+    exit 1
+  fi
 fi
 
 # Check the candidate, not the running daemon: their manifest schemas can differ.
@@ -126,84 +152,8 @@ if [ ! -d "$CATALOG_DIR" ] || [ ! -r "$CATALOG_DIR" ] || [ ! -x "$CATALOG_DIR" ]
   echo "refusing: cannot check the deployed catalog: $CATALOG_DIR is not a readable directory" >&2
   exit 1
 fi
-# The catalog check executes the candidate, so it runs from a copy on the
-# internal disk, never from target/: target/ may live on an external volume,
-# and a new binary executed from there can raise a macOS removable-volume
-# prompt that stalls that volume for every process until someone answers it.
-# The copy keeps the linker's ad-hoc signature, and nothing is signed before
-# the catalog check passes. It lives in a new owner-only temp directory and
-# takes the ckdev- name, because process listings show
-# the file name: a temporary check must not look like the running ck-plexus
-# daemon to process-identity checks. EXIT removes the copy
-# on success and on every ordinary refusal path.
-source "$REPO_ROOT/scripts/lib/private-copy.sh"
-CHECK_DIR="$(private_executable_copy target/release/ck-plexus)" || {
-  echo "refusing: cannot prepare a private catalog-check copy" >&2
-  exit 1
-}
-CHECK_BINARY="$CHECK_DIR/ckdev-plexus"
-cleanup_catalog_check() {
-  local status=$?
-  local cleanup_status=0
-  rm -rf "$CHECK_DIR" || cleanup_status=$?
-  if [ "$status" -eq 0 ]; then status=$cleanup_status; fi
-  if [ "$status" -eq 0 ] && [ "$finished" -ne 1 ]; then status=1; fi
-  exit "$status"
-}
-trap cleanup_catalog_check EXIT
-if ! CATALOG_CHECK="$("$CHECK_BINARY" --check-catalog "$CATALOG_DIR" 2>&1)"; then
-  echo "refusing: ck-plexus cannot check the deployed catalog: $CATALOG_DIR" >&2
-  printf '%s\n' "$CATALOG_CHECK" >&2
-  exit 1
-fi
-printf '%s\n' "$CATALOG_CHECK"
-
-mkdir -p "$STAGING"
-echo "==> staging $SHA into $STAGING"
-STAGING_ROOT="$STAGING"
-STAGING="$(mktemp -d "$STAGING_ROOT/.candidate.XXXXXX")"
-PUBLISH_LOCK=""
-cleanup_candidate() {
-  local status=$?
-  local cleanup_status=0
-  rm -rf "$CHECK_DIR" "$STAGING" || cleanup_status=$?
-  if [ -n "$PUBLISH_LOCK" ]; then rmdir "$PUBLISH_LOCK" || cleanup_status=$?; fi
-  if [ "$status" -eq 0 ]; then status=$cleanup_status; fi
-  if [ "$status" -eq 0 ] && [ "$finished" -ne 1 ]; then status=1; fi
-  exit "$status"
-}
-trap cleanup_candidate EXIT
-
-for BIN in ck-plexus ck-plexus-admin; do
-  DEST="$STAGING/SIGNED.$BIN.$SHA"
-  cp "target/release/$BIN" "$DEST"
-  # The identifier is pinned to the deployed name rather than derived from the
-  # path: an ad-hoc signature otherwise embeds the staging filename, which makes
-  # the code identifier change every time the sha in the name changes.
-  #
-  # `-o runtime` is macOS hardened runtime, and no entitlements are granted.
-  # Without it any process running as the same user can attach a debugger to
-  # the module and read its launch nonce out of memory. Hardening is also what
-  # forbids running freshly generated native code, which is why the probe
-  # sandbox interprets its guests instead; the checks below prove both.
-  codesign --force --sign - -o runtime --identifier "$BIN" "$DEST"
-  ( cd "$STAGING" && shasum -a 256 "SIGNED.$BIN.$SHA" > "SIGNED.$BIN.$SHA.sha256" )
-  ( cd "$STAGING" && shasum -c "SIGNED.$BIN.$SHA.sha256" >/dev/null )
-  UUID="$(dwarfdump --uuid "$DEST" | awk '{print $2}')"
-  DIGEST="$(cut -d' ' -f1 "$STAGING/SIGNED.$BIN.$SHA.sha256")"
-  printf '    %-18s LC_UUID=%s\n' "$BIN" "$UUID"
-  printf '    %-18s sha256=%s\n' "" "$DIGEST"
-done
-
-# Read the signature BACK rather than trusting the command above. A signing
-# step that dropped `-o runtime` produces a perfectly valid signature, the
-# binary runs, and nothing anywhere else notices: the only symptom is that a
-# debugger can now attach. Another module's placement step once re-signed its
-# binary without `-o runtime` in exactly this way, unnoticed.
-#
-# An unreadable signature is refused as such, rather than read as "no
-# get-task-allow": the entitlement check below is an absence check, and an
-# absence reported by a command that failed means nothing.
+# A signature without hardened runtime runs fine while letting a same-user debugger attach.
+# Fail closed on an unreadable signature: the entitlement check is an absence check.
 require_hardened() {
   local path="$1" described flags entitlements
   if ! described="$(codesign -dv "$path" 2>&1)"; then
@@ -234,28 +184,160 @@ require_hardened() {
   esac
   printf '==> hardened    %-18s flags=%s\n' "$(basename "$path")" "$flags"
 }
-for BIN in ck-plexus ck-plexus-admin; do
-  require_hardened "$STAGING/SIGNED.$BIN.$SHA"
-done
 
-# The flags say what the signature permits, not whether the binary works under
-# it. A hardened binary that executes native generated code passes every check
-# above and is killed by the kernel the first time a probe runs. So run a real
-# guest through the signed file itself, with no supervisor environment. The
-# admin binary has no sandbox and so no smoke run; it is still checked above.
-if ! SMOKE="$(env -i "$STAGING/SIGNED.ck-plexus.$SHA" --smoke-probe 2>&1)"; then
-  echo "refusing: the signed ck-plexus cannot run a probe guest" >&2
+run_catalog_check() {
+  local binary="$1" output
+  if ! output="$("$binary" --check-catalog "$CATALOG_DIR" 2>&1)"; then
+    echo "refusing: ck-plexus cannot check the deployed catalog: $CATALOG_DIR" >&2
+    printf '%s\n' "$output" >&2
+    exit 1
+  fi
+  printf '%s\n' "$output"
+}
+
+cleanup_catalog_check() {
+  local status=$?
+  local cleanup_status=0
+  rm -rf "$CHECK_DIR" || cleanup_status=$?
+  if [ "$status" -eq 0 ]; then status=$cleanup_status; fi
+  if [ "$status" -eq 0 ] && [ "$finished" -ne 1 ]; then status=1; fi
+  exit "$status"
+}
+
+cleanup_candidate() {
+  local status=$?
+  local cleanup_status=0
+  rm -rf "$STAGING" || cleanup_status=$?
+  if [ -n "$CHECK_DIR" ]; then rm -rf "$CHECK_DIR" || cleanup_status=$?; fi
+  if [ -n "$PUBLISH_LOCK" ]; then rmdir "$PUBLISH_LOCK" || cleanup_status=$?; fi
+  if [ "$status" -eq 0 ]; then status=$cleanup_status; fi
+  if [ "$status" -eq 0 ] && [ "$finished" -ne 1 ]; then status=1; fi
+  exit "$status"
+}
+
+# A plain binary in target/ may sit on an external volume that macOS prompts about on first
+# start. A ckdev- copy on the internal temp volume avoids that prompt and never looks like
+# the live daemon in process listings.
+if [ -z "$PACKAGE_DIR" ]; then
+  source "$REPO_ROOT/scripts/lib/private-copy.sh"
+  CHECK_DIR="$(private_executable_copy target/release/ck-plexus)" || {
+    echo "refusing: cannot prepare a private catalog-check copy" >&2
+    exit 1
+  }
+  trap cleanup_catalog_check EXIT
+  run_catalog_check "$CHECK_DIR/ckdev-plexus"
+fi
+
+mkdir -p "$STAGING"
+echo "==> staging $SHA into $STAGING"
+STAGING_ROOT="$STAGING"
+STAGING="$(mktemp -d "$STAGING_ROOT/.candidate.XXXXXX")"
+PUBLISH_LOCK=""
+trap cleanup_candidate EXIT
+
+if [ -z "$PACKAGE_DIR" ]; then
+  for BIN in ck-plexus ck-plexus-admin; do
+    DEST="$STAGING/SIGNED.$BIN.$SHA"
+    cp "target/release/$BIN" "$DEST"
+    # Pin the identifier to the deployed name so the sha in the staging path does
+    # not change it, and add hardened runtime with no entitlements so a same-user
+    # process cannot attach a debugger to read the launch nonce.
+    codesign --force --sign - -o runtime --identifier "$BIN" "$DEST"
+    ( cd "$STAGING" && shasum -a 256 "SIGNED.$BIN.$SHA" > "SIGNED.$BIN.$SHA.sha256" )
+    ( cd "$STAGING" && shasum -c "SIGNED.$BIN.$SHA.sha256" >/dev/null )
+    UUID="$(dwarfdump --uuid "$DEST" | awk '{print $2}')"
+    DIGEST="$(cut -d' ' -f1 "$STAGING/SIGNED.$BIN.$SHA.sha256")"
+    printf '    %-18s LC_UUID=%s\n' "$BIN" "$UUID"
+    printf '    %-18s sha256=%s\n' "" "$DIGEST"
+  done
+  for BIN in ck-plexus ck-plexus-admin; do
+    require_hardened "$STAGING/SIGNED.$BIN.$SHA"
+  done
+  STAGED_DAEMON_PROGRAM="$STAGING/SIGNED.ck-plexus.$SHA"
+else
+  for zip_name in ck-plexus-darwin-arm64.zip ck-plexus-admin-darwin-arm64.zip; do
+    if ! ditto -x -k "$PACKAGE_DIR/$zip_name" "$STAGING"; then
+      echo "refusing: could not unpack $zip_name" >&2
+      exit 1
+    fi
+  done
+  UNPACKED_APP="$STAGING/$APP_BUNDLE_NAME"
+  if [ ! -d "$UNPACKED_APP" ] || [ ! -f "$UNPACKED_APP/Contents/MacOS/ck-plexus" ] || [ ! -x "$UNPACKED_APP/Contents/MacOS/ck-plexus" ]; then
+    echo "refusing: ck-plexus-darwin-arm64.zip lacks executable $APP_BUNDLE_NAME/Contents/MacOS/ck-plexus" >&2
+    exit 1
+  fi
+  if [ ! -f "$STAGING/ck-plexus-admin" ] || [ ! -x "$STAGING/ck-plexus-admin" ]; then
+    echo "refusing: ck-plexus-admin-darwin-arm64.zip lacks executable ck-plexus-admin" >&2
+    exit 1
+  fi
+  # Move whole programs on the same volume; never take ck-plexus out of its bundle.
+  mkdir "$STAGING/$APP_STAGE_NAME"
+  APP_BUNDLE="$STAGING/$APP_STAGE_NAME/$APP_BUNDLE_NAME"
+  APP_PROGRAM="$APP_BUNDLE/Contents/MacOS/ck-plexus"
+  ADMIN_PROGRAM="$STAGING/SIGNED.ck-plexus-admin.$SHA"
+  mv "$UNPACKED_APP" "$APP_BUNDLE"
+  mv "$STAGING/ck-plexus-admin" "$ADMIN_PROGRAM"
+
+  # Re-signing would replace the Developer ID signature and Apple's ticket, so only verify.
+  if ! codesign --verify --deep --strict "$APP_BUNDLE"; then
+    echo "refusing: $APP_BUNDLE_NAME signature does not verify" >&2
+    exit 1
+  fi
+  if ! STAPLE_OUT="$(xcrun stapler validate "$APP_BUNDLE" 2>&1)"; then
+    echo "refusing: $APP_BUNDLE_NAME does not carry a valid notarization ticket" >&2
+    printf '%s\n' "$STAPLE_OUT" >&2
+    exit 1
+  fi
+  if ! codesign --verify --strict --check-notarization "$ADMIN_PROGRAM"; then
+    echo "refusing: ck-plexus-admin signature or notarization does not verify" >&2
+    exit 1
+  fi
+  require_hardened "$APP_BUNDLE"
+  require_hardened "$ADMIN_PROGRAM"
+
+  ( cd "$STAGING/$APP_STAGE_NAME" && shasum -a 256 "$APP_BUNDLE_NAME/Contents/MacOS/ck-plexus" > "$APP_BUNDLE_NAME.sha256" )
+  ( cd "$STAGING/$APP_STAGE_NAME" && shasum -c "$APP_BUNDLE_NAME.sha256" >/dev/null )
+  ( cd "$STAGING" && shasum -a 256 "SIGNED.ck-plexus-admin.$SHA" > "SIGNED.ck-plexus-admin.$SHA.sha256" )
+  ( cd "$STAGING" && shasum -c "SIGNED.ck-plexus-admin.$SHA.sha256" >/dev/null )
+  APP_UUID="$(dwarfdump --uuid "$APP_PROGRAM" | awk '{print $2}')"
+  ADMIN_UUID="$(dwarfdump --uuid "$ADMIN_PROGRAM" | awk '{print $2}')"
+  printf '    %-18s LC_UUID=%s\n' "ck-plexus" "$APP_UUID"
+  printf '    %-18s LC_UUID=%s\n' "ck-plexus-admin" "$ADMIN_UUID"
+
+  # verify-build-commit.sh copies its argument out of the app before running it,
+  # which macOS kills; read --version where the program stands in the bundle.
+  if ! VERSION_OUT="$("$APP_PROGRAM" --version 2>&1)"; then
+    echo "refusing: cannot run $APP_PROGRAM --version inside its app" >&2
+    printf '%s\n' "$VERSION_OUT" >&2
+    exit 1
+  fi
+  if ! python3 -c '
+import re, sys
+match = re.fullmatch(r"ck-plexus(?:-admin)? \S+ \(commit ([0-9a-f]{40}(?:-dirty)?), lock [0-9a-f]+\)", sys.argv[1])
+if not match or match[1] != sys.argv[2]:
+    print("refusing: binary must report the exact clean HEAD commit " + sys.argv[2], file=sys.stderr)
+    sys.exit(1)
+' "$VERSION_OUT" "$SHA_FULL"; then
+    echo "refusing: $APP_BUNDLE_NAME program does not carry HEAD $SHA_FULL" >&2
+    exit 1
+  fi
+  run_catalog_check "$APP_PROGRAM"
+  STAGED_DAEMON_PROGRAM="$APP_PROGRAM"
+fi
+
+# Flags permit execution under hardened runtime but don't prove guests run under it;
+# run one guest through the staged daemon with no supervisor environment to prove that.
+# The admin binary runs no guests, so it has no smoke run.
+if ! SMOKE="$(env -i "$STAGED_DAEMON_PROGRAM" --smoke-probe 2>&1)"; then
+  echo "refusing: the staged ck-plexus cannot run a probe guest" >&2
   echo "  (no output usually means the kernel killed it)" >&2
   printf '%s\n' "$SMOKE" >&2
   exit 1
 fi
 printf '==> %s\n' "$SMOKE"
 
-# Marker verification runs BEFORE the currency pointer is published and before
-# any predecessor is retired. It used to run last, which meant a REFUSED marker
-# had already declared the new artifact current and already deleted the pair a
-# rollback would use -- the refusal was correct and arrived after the damage.
-# A check that gates nothing is a report.
+# Marker verification must finish before the pointer is published or predecessors are
+# retired, so a refused marker cannot leave a bad pointer or delete the rollback pair.
 # Candidate markers for THIS pair, derived rather than remembered.
 #
 # The live binary carries its own build commit, so the diff between it and HEAD
@@ -281,16 +363,11 @@ suggest_markers() {
     | tr -d '"' | sort -u | head -5 | sed 's/^/    /' >&2
 }
 
-# Which pair the marker is measured against. A change can be admin-only -- the
-# credential-free ceremony fix touched ck-plexus-admin.rs and nothing else -- and
-# then there is no daemon marker to find, because the daemon's source did not
-# move. Gating such a build against the daemon pair refuses every honest marker
-# and invites staging with --marker none, which is how a gate teaches you to
-# bypass it. Default stays the daemon so existing use is unchanged.
+# Default to the daemon pair; --marker-binary admin is for a change that moved only admin.
 case "$MARKER_BINARY" in
   daemon)
     LIVE_DAEMON="${PLEXUS_LIVE_BIN:-$HOME/.local/share/cortexkit/bin/ck-plexus}"
-    STAGED_DAEMON="$STAGING/SIGNED.ck-plexus.$SHA"
+    STAGED_DAEMON="$STAGED_DAEMON_PROGRAM"
     ;;
   admin)
     LIVE_DAEMON="${PLEXUS_LIVE_ADMIN_BIN:-$HOME/.local/share/cortexkit/bin/ck-plexus-admin}"
@@ -368,68 +445,56 @@ fi
 cleanup_published() {
   local status=$?
   local cleanup_status=0
-  rm -rf "$CHECK_DIR" || cleanup_status=$?
+  if [ -n "$CHECK_DIR" ]; then rm -rf "$CHECK_DIR" || cleanup_status=$?; fi
   rmdir "$PUBLISH_LOCK" || cleanup_status=$?
   if [ "$status" -eq 0 ]; then status=$cleanup_status; fi
   if [ "$status" -eq 0 ] && [ "$finished" -ne 1 ]; then status=1; fi
   exit "$status"
 }
 
-# EVERY PUBLISHING SIDE EFFECT LIVES HERE AND NOWHERE ELSE, and this function is
-# called exactly once, below, after the last thing that can refuse.
-#
-# The ordering used to be implicit and I got it wrong: the marker check ran after
-# the pointer was written and after predecessors were deleted, so a correct
-# refusal arrived having already published and already destroyed the rollback
-# pair. Fixing that by hand left the next guard to land wherever it was typed.
-#
-# With one publish point, "is this check in the right place" becomes "is it above
-# the call", which a reader can answer instead of remembering. Producing and
-# signing the artifacts must precede verification -- you cannot inspect a binary
-# you have not built -- so this is the publishing half only: what declares the
-# pair CURRENT and what destroys its predecessor.
+# The only publishing side effects: called once, after every check that can refuse.
 publish_staging() {
-  local stamp bin digest old retired=0
+  local stamp bin old name stage_path retired=0
   PUBLISH_LOCK="$STAGING_ROOT/.publish.lock"
   if ! mkdir "$PUBLISH_LOCK"; then
     PUBLISH_LOCK=""
     echo "refusing: another staging publisher holds the publication lock" >&2
     exit 1
   fi
-  for bin in ck-plexus ck-plexus-admin; do
-    if [ -e "$STAGING_ROOT/SIGNED.$bin.$SHA" ] || [ -L "$STAGING_ROOT/SIGNED.$bin.$SHA" ]; then
-      echo "refusing: immutable staging artifact already exists for $bin at $SHA" >&2
+  # A commit is staged at most once, whichever of the two daemon layouts holds it.
+  for name in "SIGNED.ck-plexus.$SHA" "$APP_STAGE_NAME" "SIGNED.ck-plexus-admin.$SHA"; do
+    if [ -e "$STAGING_ROOT/$name" ] || [ -L "$STAGING_ROOT/$name" ]; then
+      echo "refusing: immutable staging artifact already exists at $STAGING_ROOT/$name" >&2
       exit 1
     fi
   done
-  for bin in ck-plexus ck-plexus-admin; do
-    mv "$STAGING/SIGNED.$bin.$SHA" "$STAGING_ROOT/"
-    mv "$STAGING/SIGNED.$bin.$SHA.sha256" "$STAGING_ROOT/"
-  done
-  rmdir "$STAGING"
+  if [ -n "$PACKAGE_DIR" ]; then
+    mv "$STAGING/$APP_STAGE_NAME" "$STAGING_ROOT/"
+    mv "$STAGING/SIGNED.ck-plexus-admin.$SHA" "$STAGING_ROOT/"
+    mv "$STAGING/SIGNED.ck-plexus-admin.$SHA.sha256" "$STAGING_ROOT/"
+  else
+    for bin in ck-plexus ck-plexus-admin; do
+      mv "$STAGING/SIGNED.$bin.$SHA" "$STAGING_ROOT/"
+      mv "$STAGING/SIGNED.$bin.$SHA.sha256" "$STAGING_ROOT/"
+    done
+  fi
+  # Remove leftover unpacked files (such as admin notices) still in the candidate dir.
+  rm -rf "$STAGING"
   STAGING="$STAGING_ROOT"
   # The candidate directory is gone; cleanup must never delete the staging root.
   trap cleanup_published EXIT
   stamp="$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-  # The currency declaration, in the form the subconscious placer settled on: a
-  # keyed file at the STAGING ROOT naming which stage is current, rather than a
-  # file inside a stage attesting to itself. The difference matters because two
-  # self-attesting files in one directory cannot say which of them is live.
-  #
-  # NOTE ON `stage=`: the settled form names a per-stage DIRECTORY. This module
-  # stages flat sha-suffixed FILES in one root, so `stage` names the absolute
-  # artifact path instead. The parent of that path is still the staging root,
-  # which is what the reading gate derives, so the lookup lands correctly either
-  # way -- but a consumer that stats `stage` expecting a directory will find a
-  # regular file, and that is a difference to know rather than discover.
-  #
-  # Renamed through a temp file: a reader arrives at an arbitrary moment
-  # relative to this write, and a half-written declaration naming half a path
-  # sends it to a directory that does not exist, so its refusal names the wrong
-  # cause.
+  # Root-level key=value declarations name the current artifact. `stage=` names the
+  # app for package staging or the flat file for plain staging; the placer accepts
+  # either. Write via temp file and rename so readers never see half a path.
   for bin in ck-plexus ck-plexus-admin; do
+    if [ "$bin" = ck-plexus ] && [ -n "$PACKAGE_DIR" ]; then
+      stage_path="$STAGING/$APP_STAGE_NAME/$APP_BUNDLE_NAME"
+    else
+      stage_path="$STAGING/SIGNED.$bin.$SHA"
+    fi
     {
-      printf 'stage=%s\n' "$STAGING/SIGNED.$bin.$SHA"
+      printf 'stage=%s\n' "$stage_path"
       printf 'revision=%s\n' "$SHA_FULL"
       printf 'declared_at=%s\n' "$stamp"
     } > "$STAGING/.$bin.current.tmp.$$"
@@ -437,36 +502,25 @@ publish_staging() {
   done
   echo "==> currency declared at $stamp (root form, revision ${SHA_FULL})"
 
-  # Only artifacts this script would have produced, and never the running
-  # binaries or a rollback copy, which live outside the staging directory.
-  #
-  # The .current declarations are outside this glob by construction, not by an
-  # exclusion rule -- so a future rename that brought them inside would have
-  # this loop delete the declaration silently, on the run that publishes it.
-  # Refuse that explicitly rather than relying on the name.
-  for old in "$STAGING"/SIGNED.ck-plexus.* "$STAGING"/SIGNED.ck-plexus-admin.*; do
-    [ -e "$old" ] || continue
+  # Retire only superseded SIGNED artifacts this script produces: plain files or
+  # whole app stage folders. Currency files never match these globs, and the
+  # explicit case check refuses if a future rename ever brings one inside.
+  for old in "$STAGING"/SIGNED.ck-plexus.* "$STAGING"/SIGNED.plexus-app.* "$STAGING"/SIGNED.ck-plexus-admin.*; do
+    [ -e "$old" ] || [ -L "$old" ] || continue
     case "$old" in
-      *".$SHA"|*".$SHA.sha256") continue ;;
+      *.$SHA|*.$SHA.sha256) continue ;;
       *.current|*.current.tmp.*)
         echo "refusing: the retirement glob now reaches a currency declaration" >&2
         echo "  ($old) -- it would be deleted by the run that publishes it" >&2
         exit 1 ;;
     esac
-    rm -f "$old"
+    rm -rf "$old"
     retired=$((retired + 1))
   done
   echo "==> retired $retired superseded staging artifact(s)"
 
-  # The declaration must still exist after retirement ran. The refusal above
-  # catches the glob reaching a file NAMED *.current; this catches the class --
-  # any path by which the declaration fails to survive a publishing run,
-  # including a rename of either side that the name-based check cannot see.
-  #
-  # Worth the line because the failure is near-perfect: the declaration
-  # vanishes, the placing gate finds no root manifest, falls through to mtime,
-  # prints INFERRED, and PLACES. No refusal, no error, and a line that is not an
-  # error. A guard silently downgraded to a guess.
+  # Losing a root declaration makes the placer fall back to mtime (INFERRED) and
+  # place anyway, so prove both declarations survived retirement.
   for bin in ck-plexus ck-plexus-admin; do
     if [ ! -s "$STAGING/$bin.current" ]; then
       echo "refusing: $bin.current is missing or empty after publication" >&2
@@ -480,5 +534,5 @@ publish_staging() {
 publish_staging
 
 echo "==> staged pair and pointers:"
-ls -1 "$STAGING" | grep -E "^(SIGNED\.ck-plexus(-admin)?\.$SHA(\.sha256)?|ck-plexus(-admin)?\.current)$" | sed 's/^/    /'
+ls -1 "$STAGING" | grep -E "^(SIGNED\.ck-plexus(-admin)?\.$SHA(\.sha256)?|SIGNED\.plexus-app\.$SHA|ck-plexus(-admin)?\.current)$" | sed 's/^/    /'
 finished=1
