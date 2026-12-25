@@ -144,21 +144,20 @@ async fn a_question_offers_a_signature_only_where_one_can_count() {
             (GRACE): {"holder": {"kind": "agent", "agent_id": GRACE}},
         })
     );
-    // The answer is found again under the same digest.
-    assert_eq!(
-        reply["result"]["picks_digest"],
-        today["result"]["picks_digest"]
-    );
-    let mut without = reply.clone();
-    without["result"]["card_picks"]["sections"][0]
+    // The card of somebody with one computer. The digest covers the note, too.
+    let mut alone = reply.clone();
+    alone["result"]["card_picks"]["sections"][0]
         .as_object_mut()
         .unwrap()
         .remove("grant");
-    assert_eq!(without, today);
+    let mut here_only = alone.clone();
+    here_only["result"]["card_picks"]["sections"][0]["note"] = json!(HERE_ONLY);
+    here_only["result"]["picks_digest"] = today["result"]["picks_digest"].clone();
+    assert_eq!(here_only, today);
 
-    let nothing_to_sign = |case: &'static str| {
-        let (rig, alpha, today) = (&rig, &alpha, &today);
-        async move { assert_eq!(check(rig, &[alpha]).await, *today, "{case}") }
+    let nothing_to_sign = |case: &'static str, card: &Value| {
+        let (rig, alpha, card) = (&rig, &alpha, card.clone());
+        async move { assert_eq!(check(rig, &[alpha]).await, card, "{case}") }
     };
     // How the person signs is between Approvals and the app.
     for card_check in [Some(json!({"card_check": "tap"})), None] {
@@ -167,17 +166,17 @@ async fn a_question_offers_a_signature_only_where_one_can_count() {
     }
     rig.approvals.now().card_check = Some(json!({"card_check": "tap_and_check"}));
     rig.approvals.now().takes_grants = false;
-    nothing_to_sign("Approvals doesn't know such cards").await;
+    nothing_to_sign("Approvals doesn't know such cards", &here_only).await;
     rig.approvals.now().takes_grants = true;
     grant_of(&check(&rig, &[&alpha]).await);
     rig.key_book(|book| {
         book.as_object_mut().unwrap().remove("box_id");
     });
-    nothing_to_sign("this computer has no id yet").await;
+    nothing_to_sign("this computer has no id yet", &alone).await;
     rig.key_book(|book| book["fleet_id"] = json!("fleet-other"));
-    nothing_to_sign("not caught up with the new group").await;
+    nothing_to_sign("not caught up with the new group", &here_only).await;
     rig.key_book(|book| book["fleet_id"] = Value::Null);
-    nothing_to_sign("no group").await;
+    nothing_to_sign("no group", &alone).await;
 }
 
 /// Agents and Projects checks again at the press and compares it with what the person saw.
