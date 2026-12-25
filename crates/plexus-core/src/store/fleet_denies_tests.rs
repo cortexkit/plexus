@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::super::catalog_plugins::ReviewedPlugin;
 use super::super::fleet_guard::samples::*;
-use super::super::fleet_guard::{CurrentFleet, FleetCall, FleetMoment, FleetStep};
+use super::super::fleet_guard::{FleetCall, FleetMoment, FleetStep};
 use super::super::target_rules::{
     CoveringDeny, NewTargetRule, RuleCaller, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
     TargetRuleMatches,
@@ -30,15 +30,13 @@ const EMAIL: (&str, &str) = (SEND_EMAIL, "Send email");
 /// Take in a signed record the way Connected Devices brings it. This computer hasn't caught up
 /// with its group, so permissions from records are paused all the while.
 pub(crate) fn deliver(store: &PlexusStore, container: &[u8]) -> FleetStep {
-    let book = Book::new();
+    let book = Book::new().read();
     let moment = FleetMoment {
-        keys: Some(&book),
-        now_ms: now_ms(),
+        book: Some(&book),
+        ..FleetMoment::at(now_ms())
     };
     let step = |call| store.fleet_step(call, moment).unwrap().unwrap();
-    let fleet = CurrentFleet::Is(FLEET.into());
     step(FleetCall::KeyBook {
-        fleet: &fleet,
         machine_id: Some(HERE),
     });
     let step = step(FleetCall::Deliver { container });

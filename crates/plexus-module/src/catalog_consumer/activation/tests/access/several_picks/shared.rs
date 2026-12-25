@@ -151,14 +151,10 @@ async fn a_question_offers_a_signature_only_where_one_can_count() {
         let (rig, alpha, today) = (&rig, &alpha, &today);
         async move { assert_eq!(check(rig, &[alpha]).await, *today, "{case}") }
     };
-    for (case, card_check) in [
-        ("a tap is enough", Some(json!({"card_check": "tap"}))),
-        ("an unknown value", Some(json!({"card_check": "wave"}))),
-        ("an empty reply", Some(json!({}))),
-        ("no answer", None),
-    ] {
+    // How the person signs is between Approvals and the app.
+    for card_check in [Some(json!({"card_check": "tap"})), None] {
         rig.approvals.now().card_check = card_check;
-        nothing_to_sign(case).await;
+        grant_of(&check(&rig, &[&alpha]).await);
     }
     rig.approvals.now().card_check = Some(json!({"card_check": "tap_and_check"}));
     rig.approvals.now().takes_grants = false;
@@ -301,6 +297,25 @@ async fn an_unknown_signer_gives_a_fonso_nothing_until_the_key_is_there() {
     assert!(rig.may_use(GRACE, ALPHA));
     rig.meet_the_stranger();
     assert!(rig.is_shared(ADA, ALPHA));
+}
+
+/// Where the person's check is needed, a tapped permission isn't turned into one for this
+/// computer alone either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tap_on_an_install_card_counts_where_the_setting_takes_it() {
+    for (card_check, counts) in [("tap", true), ("tap_and_check", false)] {
+        let rig = rig("shared-tapped");
+        rig.know_second_key();
+        rig.approvals.now().card_check = Some(json!({"card_check": card_check}));
+        let alpha = plugin(ALPHA, "1.0.0");
+        let reply = check(&rig, &[&alpha]).await;
+        let containers = signed_with(grant_of(&reply), &[ADA], &phone_after_a_tap());
+        let status = status(&reply, &[ADA, GRACE], &containers);
+        activate(&rig, "one", &[&alpha], &status).await;
+        assert_eq!(rig.is_shared(ADA, ALPHA), counts, "{card_check}");
+        assert_eq!(rig.may_use(ADA, ALPHA), counts, "{card_check}");
+        assert!(rig.may_use(GRACE, ALPHA));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

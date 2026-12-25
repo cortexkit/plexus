@@ -4,7 +4,8 @@ use super::super::super::fleet_guard::PlaceForDenies;
 use super::super::super::target_rules::AddRuleOutcome;
 use super::*;
 use crate::shared_deny_journal;
-use cortexkit_fleet_guard::OwnKind;
+use cortexkit_fleet_guard::{CarrierBook, OwnKind};
+use std::cell::RefCell;
 
 const OTHER_FLEET: &str = "fleet-other";
 
@@ -12,6 +13,8 @@ const OTHER_FLEET: &str = "fleet-other";
 struct Rig {
     store: Option<PlexusStore>,
     scratch: Scratch,
+    /// `None` until Connected Devices has sent one after a start.
+    book: RefCell<Option<CarrierBook>>,
 }
 
 fn place_in(fleet: &str) -> PlaceForDenies {
@@ -44,6 +47,7 @@ impl Rig {
         let rig = Self {
             store: Some(store),
             scratch,
+            book: RefCell::default(),
         };
         rig.start();
         rig
@@ -60,10 +64,10 @@ impl Rig {
     }
 
     fn step(&self, call: FleetCall<'_>, place: Option<PlaceForDenies>) -> FleetStep {
-        let book = Book::new();
+        let book = self.book.borrow();
         let moment = FleetMoment {
-            keys: Some(&book),
-            now_ms: now_ms(),
+            book: book.as_ref(),
+            ..FleetMoment::at(now_ms())
         };
         self.store()
             .fleet_step_with_denies(call, moment, place)
@@ -73,19 +77,21 @@ impl Rig {
 
     fn start(&self) {
         let machine_id = Some(HERE);
+        *self.book.borrow_mut() = None;
         self.step(FleetCall::Opened { machine_id }, None);
     }
 
-    fn key_book(&self, fleet: CurrentFleet) {
-        let place = match &fleet {
-            CurrentFleet::Is(id) => Some(place_in(id)),
-            _ => place(),
-        };
-        let call = FleetCall::KeyBook {
-            fleet: &fleet,
-            machine_id: Some(HERE),
-        };
-        self.step(call, place);
+    fn key_book(&self, fleet: Option<&str>) {
+        self.take_book(
+            Book::new().in_fleet(fleet).read(),
+            fleet.map_or_else(place, |fleet| Some(place_in(fleet))),
+        );
+    }
+
+    fn take_book(&self, book: CarrierBook, place: Option<PlaceForDenies>) {
+        *self.book.borrow_mut() = Some(book);
+        let machine_id = Some(HERE);
+        self.step(FleetCall::KeyBook { machine_id }, place);
     }
 
     fn caught_up(&self, fleet: &str) {
@@ -97,7 +103,7 @@ impl Rig {
     }
 
     fn joins(&self, fleet: &str) {
-        self.key_book(CurrentFleet::Is(fleet.into()));
+        self.key_book(Some(fleet));
         self.caught_up(fleet);
     }
 
@@ -342,7 +348,7 @@ fn a_no_stays_here_without_the_group_and_while_this_computer_catches_up() {
     };
     let rig = Rig::alone();
     here(&rig, place());
-    rig.key_book(CurrentFleet::Is(FLEET.into()));
+    rig.key_book(Some(FLEET));
     here(&rig, place());
     here(&rig, Some(place_in(OTHER_FLEET)));
     rig.step(
@@ -362,7 +368,7 @@ fn a_no_stays_here_without_the_group_and_while_this_computer_catches_up() {
 fn a_no_from_before_the_group_is_shared_once_the_group_is_known() {
     let rig = Rig::alone();
     let old = rig.say_here(&may_not_use(agent(CEDAR), "search"));
-    rig.key_book(CurrentFleet::Is(FLEET.into()));
+    rig.key_book(Some(FLEET));
     assert_eq!(rig.stops("search"), Some(old));
     rig.caught_up(FLEET);
     let [(id, _, _)] = rig.to_sign().try_into().unwrap();
@@ -374,7 +380,7 @@ fn a_no_from_before_the_group_is_shared_once_the_group_is_known() {
 
     // A key book is enough when this computer has caught up before.
     rig.say_here(&may_not_use(RuleHolder::AnyLocal, "*"));
-    rig.key_book(CurrentFleet::Is(FLEET.into()));
+    rig.key_book(Some(FLEET));
     assert_eq!(rig.to_sign().len(), 2);
     assert!(rig.live_rules().is_empty());
 }
@@ -576,7 +582,7 @@ fn the_rule_behind_a_shared_no_can_only_be_lifted() {
     assert!(rig.stops("search").is_some());
 
     // On its own again, it can be taken back like any rule of this computer.
-    rig.key_book(CurrentFleet::None);
+    rig.key_book(None);
     assert_eq!(revoke().unwrap(), RevokeOutcome::RuleRevoked);
     assert_eq!(rig.stops("search"), None);
 }
@@ -595,7 +601,7 @@ fn a_restored_store_forbids_at_once_what_nobody_delivers_and_says_it_again() {
     assert!(rig.table()[0].restored);
     // Steps before the catch-up leave it alone, and nothing is said during the pause.
     rig.start();
-    rig.key_book(CurrentFleet::Is(FLEET.into()));
+    rig.key_book(Some(FLEET));
     assert_eq!(rig.stops("search"), Some(format!("fleet-deny:{lost}")));
     assert!(rig.to_sign().is_empty());
 
@@ -625,7 +631,7 @@ fn a_restored_store_lets_the_delivered_records_decide() {
     rig.restore(&copy);
     assert!(rig.stops("search").is_some());
     rig.start();
-    rig.key_book(CurrentFleet::Is(FLEET.into()));
+    rig.key_book(Some(FLEET));
     rig.deliver(&signed);
     let table = rig.table();
     assert_eq!((table.len(), table[0].restored), (1, false));
@@ -658,7 +664,7 @@ fn a_lift_alone_ends_a_restored_no() {
     let signed = rig.signed();
     rig.restore(&copy);
     rig.start();
-    rig.key_book(CurrentFleet::Is(FLEET.into()));
+    rig.key_book(Some(FLEET));
     assert_eq!(rig.table().len(), 1);
     // Nobody can check this one, so it decides nothing.
     let mut unchecked: Value = serde_json::from_slice(&lift(1, &signed, now())).unwrap();
@@ -701,10 +707,12 @@ fn a_no_said_here_counts_on_its_own_again_when_the_group_is_gone() {
     assert_eq!(rig.table().len(), 3);
 
     // A key book that doesn't name the group changes nothing.
-    rig.key_book(CurrentFleet::NotSaid);
+    let mut silent = Book::new();
+    silent.0.as_object_mut().unwrap().remove("fleet_id");
+    rig.take_book(silent.read_after(Some(FLEET)), place());
     assert_eq!(rig.table().len(), 3);
 
-    rig.key_book(CurrentFleet::None);
+    rig.key_book(None);
     assert!(rig.table().is_empty());
     assert_eq!(rig.live_rules(), [first.as_str(), "plxe_1", "plxe_2"]);
     assert_eq!(rig.stops("search"), Some(first));
@@ -731,7 +739,7 @@ fn only_what_is_missing_comes_back_when_the_group_is_gone() {
     // What the end of a connection does to its rules.
     rig.store()
         .sql_for_test(|conn| conn.execute("DELETE FROM email_rules", []));
-    rig.key_book(CurrentFleet::None);
+    rig.key_book(None);
     assert_eq!(rig.live_rules(), [same]);
     assert!(rig.table().is_empty());
 }
@@ -741,9 +749,9 @@ fn only_what_is_missing_comes_back_when_the_group_is_gone() {
 fn the_same_group_again_brings_the_same_record() {
     let rig = Rig::new();
     let shared = rig.say_search();
-    rig.key_book(CurrentFleet::None);
+    rig.key_book(None);
     assert_eq!(rig.live_rules().len(), 1);
-    rig.key_book(CurrentFleet::Is(FLEET.into()));
+    rig.key_book(Some(FLEET));
     assert!(rig.stops("search").is_some(), "also while it catches up");
     rig.caught_up(FLEET);
     let [(id, _, _)] = rig.to_sign().try_into().unwrap();
@@ -760,7 +768,7 @@ fn the_same_group_again_brings_the_same_record() {
 fn another_group_gets_a_record_of_its_own() {
     let rig = Rig::new();
     let first = rig.say_search();
-    rig.key_book(CurrentFleet::Is(OTHER_FLEET.into()));
+    rig.key_book(Some(OTHER_FLEET));
     assert!(rig.table().is_empty());
     assert_eq!(rig.live_rules().len(), 1);
     rig.caught_up(OTHER_FLEET);
@@ -784,7 +792,7 @@ fn a_lifted_no_does_not_come_back_when_the_group_is_gone() {
     rig.say_search();
     rig.deliver(&lift(1, &rig.signed(), now()));
     assert_eq!(rig.origins(), 0);
-    rig.key_book(CurrentFleet::None);
+    rig.key_book(None);
     assert!(rig.live_rules().is_empty());
     assert_eq!(rig.stops("search"), None);
 }

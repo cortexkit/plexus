@@ -41,7 +41,7 @@ fn digest(manifest: &AppManifest) -> String {
 
 /// The guard's answer about a grant with these rows, as `state` or `state: reason`.
 fn answer(rules: PluginRules, spec: &GrantSpec) -> String {
-    let book = Book::new();
+    let book = Book::new().read();
     let env = Env::new(Some(FLEET), HERE, Some(&book as &dyn KeyBook), NOW);
     let step = Guard::new(rules)
         .record_deliver(&State::default(), &spec.sign(), &env)
@@ -51,7 +51,7 @@ fn answer(rules: PluginRules, spec: &GrantSpec) -> String {
 
 /// What a later version answers that knows every kind of row, after this one had the grant.
 fn answer_after_update(rules: PluginRules, spec: &GrantSpec) -> String {
-    let book = Book::new();
+    let book = Book::new().read();
     let env = Env::new(Some(FLEET), HERE, Some(&book as &dyn KeyBook), NOW);
     let old = Guard::new(rules)
         .record_deliver(&State::default(), &spec.sign(), &env)
@@ -235,7 +235,7 @@ fn place() -> PlaceForRecords {
 
 /// The guard's answers about signed records that Plexus drew up itself.
 fn answers(rules: PluginRules, records: &[(Vec<u8>, Vec<u8>)]) -> Vec<String> {
-    let book = Book::new();
+    let book = Book::new().read();
     let env = Env::new(Some(FLEET), HERE, Some(&book as &dyn KeyBook), NOW);
     let guard = Guard::new(rules);
     let answer = |(record, payload): &(Vec<u8>, Vec<u8>)| {

@@ -19,7 +19,7 @@ use subc_client_rs::{CallError, CallOptions, SubcConsumer, SubscribeOptions};
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::sync::mpsc;
 
-use super::{follow_key_book, step, Book};
+use super::{follow_key_book, follow_setting, step};
 use crate::{blocking_section, ModuleState};
 
 pub(crate) const KEYBOOK_WATCH: &str = "callosum.fleet_keybook_watch";
@@ -34,6 +34,8 @@ const FIRST_PAUSE_MS: u64 = 1_000;
 const LONGEST_PAUSE_MS: u64 = 10 * 60 * 1_000;
 /// Look at the clock again after this long at the latest, because it can be set.
 const LONGEST_TIMER: Duration = Duration::from_secs(60 * 60);
+/// How often to ask for the person's setting while a permission waits because of it.
+const SETTING_ASKED_EVERY: Duration = Duration::from_secs(60);
 
 /// Why something wasn't taken.
 #[derive(Debug)]
@@ -56,10 +58,11 @@ pub(crate) trait Carrier: Sync {
         params: Value,
     ) -> impl Future<Output = Result<Value, Failure>> + Send;
 
-    /// Gives each key book to `receive` until the watch ends. `true` when at least one came.
+    /// Gives each key book, byte for byte as it came, to `receive` until the watch ends.
+    /// `receive` says whether it could read it. `true` when it could read at least one.
     fn watch_key_book(
         &self,
-        receive: &(dyn Fn(Value) + Send + Sync),
+        receive: &(dyn Fn(&[u8]) -> bool + Send + Sync),
     ) -> impl Future<Output = bool> + Send;
 }
 
@@ -132,7 +135,7 @@ impl Carrier for Daemon {
         })
     }
 
-    async fn watch_key_book(&self, receive: &(dyn Fn(Value) + Send + Sync)) -> bool {
+    async fn watch_key_book(&self, receive: &(dyn Fn(&[u8]) -> bool + Send + Sync)) -> bool {
         let Some(consumer) = connect(&self.connection_file).await else {
             return false;
         };
@@ -150,10 +153,7 @@ impl Carrier for Daemon {
         );
         if let Ok(mut stream) = subscribed.await {
             while let Some(book) = stream.events().recv().await {
-                if let Ok(book) = serde_json::from_slice(&book) {
-                    receive(book);
-                    received = true;
-                }
+                received |= receive(&book);
             }
         }
         let closed = consumer.close_handle(&route, Default::default());
@@ -190,22 +190,19 @@ async fn follow_keys(state: &ModuleState, carrier: &impl Carrier) {
     loop {
         let received = carrier
             .watch_key_book(&|book| {
-                let Some(book) = Book::parse(&book) else {
-                    tracing::warn!(
-                        target: "governance",
-                        "the key book from Connected Devices can't be read; the last one stays"
-                    );
-                    return;
-                };
-                if let Err(error) = blocking_section(|| follow_key_book(state, book)) {
+                blocking_section(|| follow_key_book(state, book)).unwrap_or_else(|error| {
                     tracing::warn!(
                         target: "governance",
                         %error,
                         "shared permissions could not follow a new key book"
                     );
-                }
+                    // The next step takes the group over.
+                    state.store().wake_fleet_recheck();
+                    true
+                })
             })
             .await;
+        state.runtime.fleet_guard.lose_keys();
         if received {
             pause.reset();
         }
@@ -385,11 +382,30 @@ async fn recheck(state: &ModuleState) {
     }
 }
 
+/// Notice when the person changes how much their everyday permissions need.
+async fn watch_setting(state: &ModuleState) {
+    loop {
+        tokio::time::sleep(SETTING_ASKED_EVERY).await;
+        if let Err(error) = blocking_section(|| follow_setting(state)) {
+            tracing::warn!(
+                target: "governance",
+                %error,
+                "shared permissions could not follow the setting for everyday permissions"
+            );
+        }
+    }
+}
+
 pub(crate) async fn run(state: &ModuleState, carrier: &impl Carrier, mut stop: mpsc::Receiver<()>) {
     tokio::select! {
         _ = stop.recv() => {}
-        ((), (), ()) = async {
-            tokio::join!(follow_keys(state, carrier), send(state, carrier), recheck(state))
+        ((), (), (), ()) = async {
+            tokio::join!(
+                follow_keys(state, carrier),
+                send(state, carrier),
+                recheck(state),
+                watch_setting(state),
+            )
         } => {}
     }
 }

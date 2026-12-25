@@ -17,7 +17,10 @@ const B: &str = "agent_b";
 struct Rig {
     store: Option<PlexusStore>,
     path: Scratch,
-    keys: Option<Book>,
+    /// `None` until Connected Devices has sent one.
+    book: Option<CarrierBook>,
+    /// What the person's setting says about a tap.
+    tap: Tap,
 }
 
 /// One version of the plugin. The scopes are what it asks for.
@@ -87,16 +90,14 @@ impl Rig {
     /// Started, in a group and caught up, without a plugin.
     fn new() -> Self {
         let path = Scratch::database("fleet-guard");
-        let rig = Self {
+        let mut rig = Self {
             store: Some(open(&path)),
             path,
-            keys: Some(Book::new()),
+            book: None,
+            tap: Tap::Unknown,
         };
         rig.start();
-        rig.step(FleetCall::KeyBook {
-            fleet: &CurrentFleet::Is(FLEET.into()),
-            machine_id: Some(HERE),
-        });
+        rig.take_book(&Book::new());
         rig.caught_up();
         rig
     }
@@ -113,10 +114,20 @@ impl Rig {
 
     fn try_step(&self, call: FleetCall<'_>) -> Result<FleetStep, Refusal> {
         let moment = FleetMoment {
-            keys: self.keys.as_ref().map(|book| book as &dyn KeyBook),
+            book: self.book.as_ref(),
+            tap: self.tap,
             now_ms: now_ms(),
         };
         self.store().fleet_step(call, moment).unwrap()
+    }
+
+    fn take_book(&mut self, book: &Book) -> FleetStep {
+        let last_fleet = self.book.take();
+        let last_fleet = last_fleet.as_ref().and_then(CarrierBook::fleet_id);
+        self.book = Some(book.read_after(last_fleet));
+        self.step(FleetCall::KeyBook {
+            machine_id: Some(HERE),
+        })
     }
 
     fn step(&self, call: FleetCall<'_>) -> FleetStep {
@@ -131,7 +142,7 @@ impl Rig {
 
     /// Ends the process and starts it again, before Connected Devices is there.
     fn restart(&mut self) -> FleetStep {
-        self.keys = None;
+        self.book = None;
         drop(self.store.take());
         self.store = Some(open(&self.path));
         self.start()
@@ -494,8 +505,9 @@ fn a_record_from_an_unknown_phone_counts_for_nothing_until_its_key_is_known() {
     assert!(!rig.has_access(A));
     assert_eq!(rig.row(A), None);
 
-    rig.keys.as_mut().unwrap().register(&stranger());
-    assert_eq!(said(&rig.step(FleetCall::Recheck).answers), ["1 applied -"]);
+    let mut book = Book::new();
+    book.register(&stranger());
+    assert_eq!(said(&rig.take_book(&book).answers), ["1 applied -"]);
     assert!(rig.has_access(A));
 }
 
@@ -560,19 +572,15 @@ fn a_removal_reaches_a_permission_that_counts_only_on_another_computer() {
 
 #[test]
 fn leaving_the_group_ends_what_came_from_it_and_removals_stay_local() {
-    let rig = Rig::new();
+    let mut rig = Rig::new();
     rig.install(plugin("1", &["notes.read", "notes.write"]), &[B]);
     rig.deliver(&grant_for(1, A).sign());
     // An answer without a group keeps the one that's known.
-    let step = rig.step(FleetCall::KeyBook {
-        fleet: &CurrentFleet::NotSaid,
-        machine_id: None,
-    });
+    let mut silent = Book::new();
+    silent.0.as_object_mut().unwrap().remove("fleet_id");
+    let step = rig.take_book(&silent);
     assert!(step.pair_changes.is_empty());
-    let step = rig.step(FleetCall::KeyBook {
-        fleet: &CurrentFleet::None,
-        machine_id: None,
-    });
+    let step = rig.take_book(&Book::new().in_fleet(None));
     assert_eq!(step.pair_changes.len(), 1);
     assert!(!rig.has_access(A));
     assert!(rig.has_access(B));
@@ -778,4 +786,162 @@ fn time_machine_leaves_the_mark_file_out() {
     let output = crate::bounded::child_output(&mut command, "tmutil").unwrap();
     let said = String::from_utf8_lossy(&output.stdout);
     assert!(said.starts_with("[Excluded]"), "{said}");
+}
+
+/// A computer that knows the phone's second key. `tap` is the person's setting on it.
+fn rig_with_taps(tap: Tap) -> Rig {
+    let mut rig = Rig::with_plugin();
+    let mut book = Book::new();
+    book.register_for_taps(&phone_after_a_tap());
+    rig.take_book(&book);
+    rig.tap = tap;
+    rig
+}
+
+/// Catches a step that accepts a permission by an older answer, and one that takes away what
+/// counted already.
+#[test]
+fn a_tapped_permission_starts_to_count_only_in_a_step_that_was_told_so() {
+    let mut rig = rig_with_taps(Tap::NeedsCheck);
+    let container = grant_for(1, A).sign_with(&phone_after_a_tap());
+    let step = rig.deliver(&container);
+    assert_eq!(said(&step.answers), ["1 waiting needs_check"]);
+    assert!(step.waits_for_setting);
+    // Nothing that reads the records or takes something away can let it count.
+    rig.store()
+        .revoke_catalog_plugin_access(B, PACKAGE, "direct")
+        .unwrap();
+    rig.revoke_everywhere("revoke-other", 9, B);
+    rig.tap = Tap::Unknown;
+    let step = rig.step(FleetCall::Recheck);
+    let of_first = |step: &FleetStep| {
+        let said = said(&step.answers);
+        said.into_iter().find(|said| said.starts_with("1 "))
+    };
+    assert_eq!(
+        of_first(&step).as_deref(),
+        Some("1 waiting guard_unavailable")
+    );
+    assert!(step.waits_for_setting && !rig.has_access(A));
+
+    rig.tap = Tap::Allowed;
+    let step = rig.step(FleetCall::Recheck);
+    assert_eq!(of_first(&step).as_deref(), Some("1 applied -"));
+    assert!(!step.waits_for_setting && rig.has_access(A));
+    for tap in [Tap::NeedsCheck, Tap::Unknown] {
+        rig.tap = tap;
+        rig.step(FleetCall::Recheck);
+        assert!(rig.has_access(A), "{tap:?}");
+    }
+}
+
+/// Turning a plugin off means all computers. On another one a tap can be enough.
+#[test]
+fn turning_a_plugin_off_names_the_permission_that_waits_here() {
+    let mut rig = rig_with_taps(Tap::NeedsCheck);
+    rig.install(plugin("2", &["notes.read", "notes.write"]), &[A]);
+    rig.deliver(&grant_for(1, A).sign_with(&phone_after_a_tap()));
+    assert!(rig.has_access(A), "by this computer alone");
+    rig.store()
+        .revoke_catalog_plugin_access(A, PACKAGE, "direct")
+        .unwrap();
+    assert_eq!(
+        rig.removals()[0].cancels,
+        [cancel(&id(1), &row_key(A, PACKAGE))]
+    );
+    rig.tap = Tap::Allowed;
+    rig.step(FleetCall::Recheck);
+    assert!(!rig.has_access(A));
+}
+
+/// The person can ask for a removal on the Permissions page while Plexus is stopped. It then also
+/// reaches a permission that waits for the check, unless that one was given after they asked.
+#[test]
+fn a_removal_that_waited_reaches_a_permission_that_waits_for_the_check() {
+    use crate::permissions::{apply_durable_revoke, list_with, NeedsCheck};
+    let rig = rig_with_taps(Tap::NeedsCheck);
+    let spec = grant_for(1, A);
+    rig.deliver(&spec.sign_with(&phone_after_a_tap()));
+    let listed = || list_with(rig.store(), None, NeedsCheck::Listed, now_ms()).unwrap();
+    let row = listed().remove(0).to_wire();
+    assert_eq!(row["waiting"], json!({"reason": "needs_check"}));
+    let given = spec.issued_at_ms as i64;
+    for (asked, outcome) in [
+        (given - 1, DurableRevokeOutcome::KeptRegranted),
+        (given, DurableRevokeOutcome::Revoked),
+        (given, DurableRevokeOutcome::NotFound),
+    ] {
+        let id = row["id"].as_str().unwrap();
+        let done = apply_durable_revoke(rig.store(), id, asked, now_ms(), false, |_, _| {});
+        assert_eq!(done.unwrap(), outcome);
+    }
+    assert!(listed().is_empty());
+}
+
+/// Whoever may use a plugin already is ticked on its install card. This one gives nothing here.
+#[test]
+fn an_install_card_doesnt_tick_a_fonso_whose_permission_waits() {
+    let rig = rig_with_taps(Tap::NeedsCheck);
+    rig.deliver(&grant_for(1, A).sign_with(&phone_after_a_tap()));
+    rig.deliver(&grant_for(2, B).sign());
+    let plugin = plugin("1", &["notes.read", "notes.write"]);
+    let manifest = &plugin.manifest.manifest;
+    let described = crate::fleet_guard::PluginDescription::new(
+        PACKAGE,
+        "Notes",
+        manifest,
+        None,
+        &plugin.scopes,
+    )
+    .unwrap();
+    let holders = rig.store().fleet_holders_of(&[&described], now_ms());
+    assert_eq!(
+        holders.unwrap(),
+        BTreeMap::from([(PACKAGE.to_owned(), BTreeSet::from([B.to_owned()]))])
+    );
+}
+
+/// Catches permissions of a group that this computer has left, when the step that should have
+/// saved it failed.
+#[test]
+fn a_later_step_takes_over_the_group_that_the_key_book_named() {
+    let mut rig = Rig::with_plugin();
+    rig.deliver(&grant_for(1, A).sign());
+    assert!(rig.has_access(A));
+    rig.book = Some(Book::new().in_fleet(None).read());
+    // This step changes no permission, so the next one has to find out that the group is gone.
+    let step = rig.step(FleetCall::Signed { record_id: &id(9) });
+    assert!(!step.fleet_changed && rig.has_access(A));
+    let step = rig.step(FleetCall::Recheck);
+    assert!(step.fleet_changed && !step.in_fleet);
+    assert!(!rig.has_access(A));
+}
+
+/// Catches a permission that the person took back while this computer was in no group, and that
+/// counts again as soon as it returns.
+#[test]
+fn a_computer_that_comes_back_to_its_group_waits_until_it_has_caught_up() {
+    let mut rig = Rig::with_plugin();
+    rig.deliver(&grant_for(1, A).sign());
+    rig.take_book(&Book::new().in_fleet(None));
+    let step = rig.take_book(&Book::new());
+    assert!(step.paused && step.all_records_wanted);
+    assert!(!rig.has_access(A));
+    rig.deliver(&removal(9, &[1], now()));
+    rig.caught_up();
+    assert!(!rig.has_access(A));
+}
+
+/// The same when the step for the key book couldn't be saved, and a catch-up comes first.
+#[test]
+fn a_catch_up_doesnt_end_the_pause_of_a_group_that_it_finds_out_about() {
+    let mut rig = Rig::with_plugin();
+    rig.deliver(&grant_for(1, A).sign());
+    rig.take_book(&Book::new().in_fleet(None));
+    rig.book = Some(Book::new().read());
+    let step = rig.caught_up();
+    assert!(step.paused && step.all_records_wanted);
+    assert!(!rig.has_access(A));
+    assert!(!rig.caught_up().paused);
+    assert!(rig.has_access(A));
 }

@@ -178,10 +178,7 @@ impl Run<'_> {
         if self.refused == Some(Refusal::StateFull) {
             return None;
         }
-        let moment = FleetMoment {
-            keys: None,
-            now_ms: self.place.now_ms,
-        };
+        let moment = FleetMoment::at(self.place.now_ms);
         let new_id = &mut self.place.new_id;
         let mut id = |bytes: &mut [u8]| {
             let id = hex::decode(new_id()).expect("an id is hexadecimal");
@@ -272,10 +269,7 @@ impl PlexusStore {
         document: &mut Document,
         place: &mut PlaceForDenies,
     ) -> rusqlite::Result<SharedRows> {
-        let moment = FleetMoment {
-            keys: None,
-            now_ms: place.now_ms,
-        };
+        let moment = FleetMoment::at(place.now_ms);
         if document.fleet_id.as_ref() != Some(&place.fleet_id)
             || document.machine_id.as_ref() != Some(&place.machine_id)
             || Guard::new(AnyRow).paused(&document.state, &document.env(moment))
@@ -350,10 +344,7 @@ impl PlexusStore {
         }
         if run.denies.is_some() || !said_again.is_empty() {
             let denies = run.denies.unwrap_or_else(|| {
-                let moment = FleetMoment {
-                    keys: None,
-                    now_ms: now,
-                };
+                let moment = FleetMoment::at(now);
                 run.document.in_effect(AnyRow, moment).denies
             });
             // Recorded as shared before the rules below are recorded as gone, so that no

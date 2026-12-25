@@ -131,6 +131,14 @@ impl SqliteStore {
                        OR CASE WHEN json_valid(NEW.state_json)
                                THEN json_extract(NEW.state_json,'$.caught_up') IS NOT NEW.fleet_id END
                      BEGIN SELECT plexus_note_target_rules(); END;
+                 -- So are those that wait for the person's check. A document has format 3 while
+                 -- it holds one that was given with a tap.
+                 CREATE TEMP TRIGGER plexus_watch_tapped_records AFTER UPDATE ON main.fleet_guard
+                     WHEN CASE WHEN json_valid(OLD.state_json)
+                               THEN json_extract(OLD.state_json,'$.format')=3 END
+                       OR CASE WHEN json_valid(NEW.state_json)
+                               THEN json_extract(NEW.state_json,'$.format')=3 END
+                     BEGIN SELECT plexus_note_target_rules(); END;
                  CREATE TEMP TRIGGER plexus_watch_agent_retired AFTER INSERT ON main.fleet_retired_agents
                      BEGIN SELECT plexus_note_target_rules(); END;
                  CREATE TEMP TRIGGER plexus_watch_agent_back AFTER DELETE ON main.fleet_retired_agents

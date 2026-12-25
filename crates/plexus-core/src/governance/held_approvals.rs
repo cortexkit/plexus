@@ -3,7 +3,6 @@
 use super::dispatch::DecisionRuleAudit;
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
 
 use crate::consent_card::{
     preview, preview_digest_matches, withdrawn_for_lost_preview, CardPreview,
@@ -818,11 +817,12 @@ where
                 .then(|| self.credential_source.email_sign_ins().unwrap_or_default());
                 let containers = grant_containers(&record);
                 let computers = self.persons_computers.as_ref();
-                let keys = computers.and_then(|computers| computers.keys());
+                let book = computers.and_then(|computers| computers.key_book());
                 let signed = (!containers.is_empty()).then(|| SignedChoice {
                     containers: &containers,
                     moment: FleetMoment {
-                        keys: keys.as_deref().map(|keys| keys as &dyn KeyBook),
+                        book: book.as_deref(),
+                        tap: cards.tap(),
                         now_ms: computers
                             .map_or_else(|| self.now_ms(), |computers| computers.now_ms()),
                     },

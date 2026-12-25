@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cortexkit_fleet_guard::Tap;
 use serde_json::{json, Value};
 
 use crate::scope::CallScope;
@@ -29,8 +30,8 @@ const CARD_CHECK: &str = "consent.card_check";
 const PUBLISH_NAMES_CAPABILITY: &str = "fleet-record-publish-names/v1";
 /// Connected Devices has a "Don't allow" signed and carries it to the other computers.
 const SHARED_DENY_CAPABILITY: &str = "fleet-deny/v1";
-/// An installation waits for this answer, so it can't take long.
-const CARD_CHECK_TIMEOUT: Duration = Duration::from_secs(3);
+/// Every step that takes in a shared permission waits for this answer, so it can't take long.
+const CARD_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
 /// The longest `target.id` that Approvals takes.
 const TARGET_ID_BYTES: usize = 214;
 pub const CONSENT_GET: &str = "consent.get";
@@ -483,16 +484,26 @@ impl ConsentCards {
             .module_provides("cingulate", OPTION_GRANT_CAPABILITY)
     }
 
-    /// Whether a person signs with "Verify it's you" now, and Approvals takes what they sign.
+    /// Whether a tap of the person is enough on this computer for an everyday permission.
     ///
-    /// The person can change it at any time, so nothing of the answer is kept. Where a tap is
-    /// enough, no device can sign yet. Every other answer, or none, means no.
-    pub fn takes_checked_grants(&self) -> bool {
-        self.takes_grants()
-            && self
-                .route
-                .call_unscoped(CARD_CHECK, serde_json::json!({}), CARD_CHECK_TIMEOUT)
-                .is_ok_and(|reply| reply["card_check"] == "tap_and_check")
+    /// The person can change it at any time, so ask for each decision and never decide by an
+    /// older answer. It can take a second, so don't ask inside a transaction of the store.
+    pub fn tap(&self) -> Tap {
+        // A module that doesn't run declares nothing, and then nobody has to wait for it.
+        if !self
+            .route
+            .module_provides("cingulate", EVERYDAY_CARD_CAPABILITY)
+        {
+            return Tap::Unknown;
+        }
+        let reply = self
+            .route
+            .call_unscoped(CARD_CHECK, json!({}), CARD_CHECK_TIMEOUT);
+        match reply.as_ref().map(|reply| reply["card_check"].as_str()) {
+            Ok(Some("tap")) => Tap::Allowed,
+            Ok(Some("tap_and_check")) => Tap::NeedsCheck,
+            _ => Tap::Unknown,
+        }
     }
 
     pub fn takes_names_of_grants(&self) -> bool {
@@ -500,8 +511,9 @@ impl ConsentCards {
             .module_provides("cingulate", PUBLISH_NAMES_CAPABILITY)
     }
 
-    /// Whether Approvals can show a shared "Don't allow" and let a person lift it.
-    pub fn can_lift_shared_denies(&self) -> bool {
+    /// Whether a person can sign on the Permissions page, which Approvals serves: to lift a
+    /// shared "Don't allow", or to confirm a permission that was given with a tap.
+    pub fn can_sign_on_the_page(&self) -> bool {
         self.route
             .module_provides("cingulate", crate::permissions::SIGNING_CAPABILITY)
     }

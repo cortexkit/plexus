@@ -1,5 +1,5 @@
 use super::*;
-use crate::permissions::list_with_scope_reader;
+use crate::permissions::{list_with_scope_reader, NeedsCheck};
 use crate::scope::{ScopeDescription, ScopeReadError};
 use crate::test_scratch::Scratch;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
@@ -87,7 +87,7 @@ fn reader(status: ScopeStatus, synced: bool, configured: bool) -> Reader {
     }
 }
 fn list(store: &PlexusStore, reader: &dyn ScopeReader) -> Result<Vec<Value>, ListError> {
-    list_with_scope_reader(store, Some(reader), None, 1_060_000)
+    list_with_scope_reader(store, Some(reader), None, NeedsCheck::LeftOut, 1_060_000)
 }
 fn shape(value: &Value) -> Value {
     match value {
@@ -247,7 +247,7 @@ fn list_liveness_table_deletes_only_confirmed_ended_and_journals() {
         Err(ListError::LivenessUnavailable)
     ));
     assert!(matches!(
-        list_with_scope_reader(&store, None, None, 0),
+        list_with_scope_reader(&store, None, None, NeedsCheck::LeftOut, 0),
         Err(ListError::LivenessUnavailable)
     ));
     assert_eq!(count(&store, "federated_rows"), 1);
@@ -266,9 +266,11 @@ fn list_skips_describe_without_federated_rows_or_with_agent_filter() {
         "web_search",
         "read",
     );
-    assert!(list_with_scope_reader(&store, Some(&read), Some("Sage"), 0)
-        .unwrap()
-        .is_empty());
+    assert!(
+        list_with_scope_reader(&store, Some(&read), Some("Sage"), NeedsCheck::LeftOut, 0)
+            .unwrap()
+            .is_empty()
+    );
     assert!(read.calls.lock().unwrap().is_empty());
     assert_eq!(count(&store, "federated_rows"), 1);
 }

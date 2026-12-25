@@ -4,19 +4,20 @@
 //! same signature for the same bytes, so a sample made from here never changes by itself.
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
-
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::cingulate_grant::{
     resource_label, Action, Decision, DenyAction, DenyComputers, DenyHolder, DenyInput,
     DenyPayload, DenyRowInput, DenySubject, Effect, GrantInput, GrantPayload, Holder, Resource,
     ResourceKind, RowInput, Subject, SubjectKind,
 };
 use cortexkit_fleet_guard::cortexkit_fleet_records::{
-    encode_container, fingerprint, signing_input, Cancel, Computers, Deny, DenyLift, DeviceKey,
-    Grant as GrantRecord, KeyBook, LiftedDeny, Record, Revoke, Signer,
+    encode_container, fingerprint, signing_input, Cancel, Computers, Deny, DenyLift,
+    Grant as GrantRecord, LiftedDeny, Record, Revoke, Signer,
 };
+use cortexkit_fleet_guard::CarrierBook;
 use ed25519_dalek::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
+use serde_json::{json, Value};
 
 pub const HERE: &str = "0000000000000000000000000000000a";
 pub const ELSEWHERE: &str = "0000000000000000000000000000000b";
@@ -37,6 +38,11 @@ pub fn stranger() -> SigningKey {
     SigningKey::from_slice(&[8; 32]).unwrap()
 }
 
+/// The phone's second key, which signs after a tap.
+pub fn phone_after_a_tap() -> SigningKey {
+    SigningKey::from_slice(&[10; 32]).unwrap()
+}
+
 fn computer_key() -> ed25519_dalek::SigningKey {
     ed25519_dalek::SigningKey::from_bytes(&[9; 32])
 }
@@ -52,40 +58,62 @@ pub fn computer_public_key() -> [u8; 32] {
     computer_key().verifying_key().to_bytes()
 }
 
-#[derive(Clone, Default)]
-pub struct Book(BTreeMap<String, DeviceKey>);
+/// The key book as Connected Devices sends it to this computer.
+#[derive(Clone)]
+pub struct Book(pub Value);
 
 impl Book {
+    /// With the phone and this computer, in the group. It names no second key.
     pub fn new() -> Self {
-        let mut book = Self::default();
+        let mut book = Self(json!({
+            "box_id": HERE,
+            "fleet_id": FLEET,
+            "devices": [],
+            "computers": [{
+                "box_id": HERE,
+                "public_keys_b64url": [URL_SAFE_NO_PAD.encode(computer_public_key())],
+            }],
+        }));
         book.register(&phone());
         book
     }
 
     pub fn register(&mut self, key: &SigningKey) {
-        let public_key = public_key(key);
-        self.0.insert(
-            fingerprint(&public_key),
-            DeviceKey {
-                public_key,
-                registered_at_ms: 1,
-                removed_after: None,
-            },
-        );
-    }
-}
-
-impl KeyBook for Book {
-    fn device(&self, fingerprint: &str) -> Option<DeviceKey> {
-        self.0.get(fingerprint).cloned()
+        self.add("devices", key);
     }
 
-    fn computer(&self, box_id: &str) -> Vec<[u8; 32]> {
-        if box_id == HERE {
-            vec![computer_public_key()]
-        } else {
-            Vec::new()
+    /// The key signs after a tap.
+    pub fn register_for_taps(&mut self, key: &SigningKey) {
+        if self.0.get("tap_devices").is_none() {
+            self.0["tap_devices"] = json!([]);
         }
+        self.add("tap_devices", key);
+    }
+
+    fn add(&mut self, list: &str, key: &SigningKey) {
+        let key = public_key(key);
+        self.0[list].as_array_mut().unwrap().push(json!({
+            "fingerprint": fingerprint(&key),
+            "public_key_b64url": URL_SAFE_NO_PAD.encode(&key),
+            "registered_at_ms": 1,
+        }));
+    }
+
+    pub fn in_fleet(mut self, fleet: Option<&str>) -> Self {
+        self.0["fleet_id"] = json!(fleet);
+        self
+    }
+
+    pub fn read(&self) -> CarrierBook {
+        self.read_after(None)
+    }
+
+    /// The same while `last_fleet` is the group that was known before.
+    pub fn read_after(&self, last_fleet: Option<&str>) -> CarrierBook {
+        let mut book = CarrierBook::new(last_fleet.map(str::to_owned));
+        let taken = book.take(self.0.to_string().as_bytes()).unwrap();
+        assert_eq!(taken.unread, []);
+        book
     }
 }
 
@@ -182,6 +210,8 @@ pub struct GrantSpec {
     pub issued_at_ms: u64,
     pub replaces: Vec<String>,
     pub expires_at_ms: Option<i64>,
+    /// In the place of the number's id.
+    pub grant_id: Option<String>,
 }
 
 impl GrantSpec {
@@ -192,6 +222,7 @@ impl GrantSpec {
             issued_at_ms,
             replaces: Vec::new(),
             expires_at_ms: None,
+            grant_id: None,
         }
     }
 
@@ -200,11 +231,27 @@ impl GrantSpec {
         self
     }
 
+    pub fn id(&self) -> String {
+        self.grant_id.clone().unwrap_or_else(|| id(self.number))
+    }
+
+    /// What Approvals prepares when the person confirms this permission: the same rows in a new
+    /// record that takes its place.
+    pub fn confirmed(&self) -> Self {
+        let digest = fingerprint(format!("ck-confirm/v1:{}", self.digest()).as_bytes());
+        Self {
+            replaces: vec![self.id()],
+            issued_at_ms: self.issued_at_ms + 500,
+            grant_id: Some(digest[..32].to_owned()),
+            ..self.clone()
+        }
+    }
+
     fn parts(&self) -> (Record, Vec<u8>) {
         let computers = vec![HERE.to_owned(), ELSEWHERE.to_owned()];
         let payload = GrantPayload::encode(
             GrantInput {
-                grant_id: id(self.number),
+                grant_id: self.id(),
                 issuer: "plexus".into(),
                 decision: Decision::Use,
                 rows: self.rows.clone(),
@@ -216,7 +263,7 @@ impl GrantSpec {
         )
         .unwrap();
         let record = Record::Grant(GrantRecord {
-            id: id(self.number),
+            id: self.id(),
             fleet_id: FLEET.into(),
             issuer: "plexus".into(),
             computers: Computers::Listed(computers),
@@ -401,7 +448,7 @@ fn deny_with_payload(
 
 /// Ends the "Don't allow" in this container.
 pub fn lift(number: u64, denied: &[u8], issued_at_ms: u64) -> Vec<u8> {
-    let container: serde_json::Value = serde_json::from_slice(denied).unwrap();
+    let container: Value = serde_json::from_slice(denied).unwrap();
     let record = serde_json::to_vec(&container["record"]).unwrap();
     let Record::Deny(deny) = Record::decode(&record).unwrap() else {
         panic!("not a \"Don't allow\"");

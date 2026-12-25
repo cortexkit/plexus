@@ -7,8 +7,8 @@ use super::{
     claims::Claims,
     key_is_loaded, picks, skills, Package, Refusal,
 };
-use crate::{blocking_section, fleet_guard::Keys, tool_provider::RevokedPlugins, ModuleState};
-use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
+use crate::{blocking_section, tool_provider::RevokedPlugins, ModuleState};
+use cortexkit_fleet_guard::{CarrierBook, Tap};
 use plexus_core::storage::catalog_plugins::{
     is_local_plugin, CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin,
     OWNER,
@@ -51,8 +51,13 @@ pub(crate) trait PluginAccessSink: Send + Sync {
     fn reread_install(&self) {}
 
     /// The keys that signed permissions are checked with, and the time.
-    fn signature_facts(&self) -> (Option<Arc<Keys>>, i64) {
+    fn signature_facts(&self) -> (Option<Arc<CarrierBook>>, i64) {
         (None, now_ms())
+    }
+
+    /// Whether a tap is enough here for the permissions that came with an answer.
+    fn tap(&self) -> Tap {
+        Tap::Unknown
     }
 }
 
@@ -83,9 +88,13 @@ impl PluginAccessSink for ModuleState {
         self.runtime.catalog_plugin_wakes.install.notify_one();
     }
 
-    fn signature_facts(&self) -> (Option<Arc<Keys>>, i64) {
+    fn signature_facts(&self) -> (Option<Arc<CarrierBook>>, i64) {
         let shared = &self.runtime.fleet_guard;
-        (shared.keys(), shared.now_ms())
+        (shared.book(), shared.now_ms())
+    }
+
+    fn tap(&self) -> Tap {
+        crate::fleet_guard::tap(self)
     }
 }
 
@@ -571,7 +580,7 @@ async fn apply(
                 .map_err(|error| plugin_error(&plugin.package, error))?;
         }
         let mut ignored = Vec::new();
-        let (keys, now_ms) = events.signature_facts();
+        let (book, now_ms) = events.signature_facts();
         let mut answer = None;
         let skipped = match status {
             Some(Ok(status)) => match picks::approved(
@@ -597,12 +606,18 @@ async fn apply(
                             .picks = Some(picks);
                     }
                     ignored = approved.ignored;
+                    let tap = if approved.signed.is_empty() {
+                        Tap::Unknown
+                    } else {
+                        events.tap()
+                    };
                     answer = Some(InstallAnswer {
                         signed: approved.signed,
                         offered: approved.offered,
                         asked_at_ms: approved.asked_at_ms,
                         moment: FleetMoment {
-                            keys: keys.as_deref().map(|keys| keys as &dyn KeyBook),
+                            book: book.as_deref(),
+                            tap,
                             now_ms,
                         },
                     });

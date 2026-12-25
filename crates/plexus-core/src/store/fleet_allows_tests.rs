@@ -1,11 +1,12 @@
 use cortexkit_fleet_guard::cingulate_grant::{ResourceKind, RowInput};
-use cortexkit_fleet_guard::cortexkit_fleet_records::{Computers, KeyBook, Record, Revoke};
-use cortexkit_fleet_guard::MARK_FILE;
+use cortexkit_fleet_guard::cortexkit_fleet_records::{Computers, Record, Revoke};
+use cortexkit_fleet_guard::{CarrierBook, Tap, MARK_FILE};
 use serde_json::{json, Value};
+use std::cell::{Cell, RefCell};
 
 use super::super::catalog_plugins::ReviewedPlugin;
 use super::super::fleet_guard::samples::*;
-use super::super::fleet_guard::{CurrentFleet, FleetCall, FleetMoment, FleetRevokeRef, FleetStep};
+use super::super::fleet_guard::{FleetCall, FleetMoment, FleetRevokeRef, FleetStep};
 use super::super::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleOrigin, RuleTarget, TargetRuleMatches,
 };
@@ -14,7 +15,7 @@ use crate::fleet_guard::unasked::{email_digest, ListedTool};
 use crate::manifest::{ingest_value, AppManifest, IngestedManifest};
 use crate::permissions::{
     apply_durable_fleet_revoke, apply_durable_revoke, list_rules, list_shared_email, revoke,
-    signed_row, DurableRevokeOutcome, FleetRevokeRequest, RevokeOutcome, RuleDateZone,
+    signed_row, DurableRevokeOutcome, FleetRevokeRequest, NeedsCheck, RevokeOutcome, RuleDateZone,
 };
 use crate::test_scratch::Scratch;
 
@@ -84,7 +85,10 @@ fn now() -> u64 {
 struct Rig {
     store: PlexusStore,
     path: Scratch,
-    book: Book,
+    /// `None` until Connected Devices has sent one.
+    book: RefCell<Option<CarrierBook>>,
+    /// What the person's setting says about a tap.
+    tap: Cell<Tap>,
 }
 
 impl Rig {
@@ -93,12 +97,13 @@ impl Rig {
         let rig = Self {
             store: open(&path),
             path,
-            book: Book::new(),
+            book: RefCell::default(),
+            tap: Cell::new(Tap::Unknown),
         };
         rig.step(FleetCall::Opened {
             machine_id: Some(HERE),
         });
-        rig.join(CurrentFleet::Is(FLEET.into()));
+        rig.join(Some(FLEET));
         rig.caught_up();
         rig.install("1", json!(["to", "cc", "bcc", "subject", "body"]));
         for tool in ["save_issue", "close_issue", "send_message", "open_page"] {
@@ -108,16 +113,20 @@ impl Rig {
     }
 
     fn step(&self, call: FleetCall<'_>) -> FleetStep {
+        let book = self.book.borrow();
         let moment = FleetMoment {
-            keys: Some(&self.book as &dyn KeyBook),
+            book: book.as_ref(),
+            tap: self.tap.get(),
             now_ms: now_ms(),
         };
         self.store.fleet_step(call, moment).unwrap().unwrap()
     }
 
-    fn join(&self, fleet: CurrentFleet) {
+    fn join(&self, fleet: Option<&str>) {
+        let mut book = Book::new().in_fleet(fleet);
+        book.register_for_taps(&phone_after_a_tap());
+        *self.book.borrow_mut() = Some(book.read());
         self.step(FleetCall::KeyBook {
-            fleet: &fleet,
             machine_id: Some(HERE),
         });
     }
@@ -132,12 +141,18 @@ impl Rig {
     /// Starts again as after a restore from a backup, which has no mark file: paused.
     fn restored(self) -> Self {
         std::fs::remove_file(self.path.with_file_name(MARK_FILE)).unwrap();
-        let Self { store, path, book } = self;
+        let Self {
+            store,
+            path,
+            book,
+            tap,
+        } = self;
         drop(store);
         let rig = Self {
             store: open(&path),
             path,
             book,
+            tap,
         };
         let step = rig.step(FleetCall::Opened {
             machine_id: Some(HERE),
@@ -284,7 +299,7 @@ impl Rig {
     fn page(&self) -> Vec<Value> {
         let (store, now) = (&self.store, now_ms());
         let access = crate::permissions::list(store, None, now).unwrap();
-        let rules = list_rules(store, None, now, RuleDateZone::Utc).unwrap();
+        let rules = list_rules(store, None, NeedsCheck::LeftOut, now, RuleDateZone::Utc).unwrap();
         let email = list_shared_email(store, None, now).unwrap();
         let denies = crate::permissions::list_shared_denies(store, None, None, now).unwrap();
         access
@@ -308,7 +323,14 @@ impl Rig {
 
     /// The ids of the shared rows on the Permissions page.
     fn listed(&self) -> Vec<String> {
-        let rules = list_rules(&self.store, None, now_ms(), RuleDateZone::Utc).unwrap();
+        let rules = list_rules(
+            &self.store,
+            None,
+            NeedsCheck::LeftOut,
+            now_ms(),
+            RuleDateZone::Utc,
+        )
+        .unwrap();
         let email = list_shared_email(&self.store, None, now_ms()).unwrap();
         rules
             .iter()
@@ -690,7 +712,14 @@ fn a_dont_allow_wins_and_the_permission_is_shown_without_effect() {
     let of_mail = rig.email_matches(CEDAR, ME, &[ANNA]);
     let no = format!("fleet-deny:{}", id(12));
     assert_eq!(denied(&of_mail), Some(no.as_str()));
-    let rules = list_rules(&rig.store, None, now_ms(), RuleDateZone::Utc).unwrap();
+    let rules = list_rules(
+        &rig.store,
+        None,
+        NeedsCheck::LeftOut,
+        now_ms(),
+        RuleDateZone::Utc,
+    )
+    .unwrap();
     assert!(rules[0]
         .stopped_by()
         .unwrap()
@@ -724,7 +753,14 @@ fn a_dont_allow_wins_and_the_permission_is_shown_without_effect() {
     };
     assert!(!rig.cedar_runs("save_issue"));
     assert_eq!(rig.sends(ME, &[ANNA]), None);
-    let rules = list_rules(&rig.store, Some(CEDAR), now_ms(), RuleDateZone::Utc).unwrap();
+    let rules = list_rules(
+        &rig.store,
+        Some(CEDAR),
+        NeedsCheck::LeftOut,
+        now_ms(),
+        RuleDateZone::Utc,
+    )
+    .unwrap();
     let shared = rules.iter().find(|row| row.is_shared()).unwrap();
     assert_eq!(shared.stopped_by(), Some(here.as_str()));
     let email = list_shared_email(&rig.store, Some(CEDAR), now_ms()).unwrap();
@@ -780,7 +816,7 @@ fn a_retired_fonso_and_a_fonso_after_the_group_have_nothing() {
     rig.step(FleetCall::Recheck);
     assert!(rig.cedar_runs("save_issue"));
 
-    rig.join(CurrentFleet::None);
+    rig.join(None);
     assert!(!rig.cedar_runs("save_issue"));
     assert_eq!(rig.sends(ME, &[ANNA]), None);
     assert!(rig.listed().is_empty());
@@ -883,7 +919,14 @@ fn removing_it_everywhere_names_its_grant_and_row() {
     let spec = GrantSpec::new(1, vec![rig.tool(CEDAR, "save_issue")], now() - 1_000);
     rig.deliver(&spec.sign());
     rig.sign(2, vec![rig.tool(CEDAR, "close_issue")]);
-    let rules = list_rules(&rig.store, None, now_ms(), RuleDateZone::Utc).unwrap();
+    let rules = list_rules(
+        &rig.store,
+        None,
+        NeedsCheck::LeftOut,
+        now_ms(),
+        RuleDateZone::Utc,
+    )
+    .unwrap();
     let row = rules
         .iter()
         .find(|row| row.rule().rule.action == "save_issue")
