@@ -10,7 +10,7 @@
               "0000000000000000000000000000000b"
             ],
             "grant_id": "00000000000000000000000000000001",
-            "record_digest": "33a6c0528396ff1496705dc90257f35e7ee4eda05fee59d27c12f72136bc35ac",
+            "record_digest": "4b98fdb45b335aded93978b68fefb07dd4fa9ac06a6dc176e255336c97c344bb",
             "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
           },
           "granted_at_ms": 1800000000000,
@@ -33,7 +33,7 @@
               "0000000000000000000000000000000b"
             ],
             "grant_id": "00000000000000000000000000000003",
-            "record_digest": "375cdd56f212967b1d2732ca582d656eeace059188a54699b2585e56c445b988",
+            "record_digest": "5b056225341e87271f3769f0d8ecb94ecc81dd3245edc5277c848cef99c9194a",
             "row_key": "agent:agent_cedar|connection:@example/plugin-mail:me@example.com|email:domain:example.org"
           },
           "granted_at_ms": 1800000000000,
@@ -56,7 +56,7 @@
               "0000000000000000000000000000000b"
             ],
             "grant_id": "00000000000000000000000000000003",
-            "record_digest": "375cdd56f212967b1d2732ca582d656eeace059188a54699b2585e56c445b988",
+            "record_digest": "5b056225341e87271f3769f0d8ecb94ecc81dd3245edc5277c848cef99c9194a",
             "row_key": "agent:agent_cedar|connection:@example/plugin-post:work@example.com|email:domain:example.org"
           },
           "granted_at_ms": 1800000000000,

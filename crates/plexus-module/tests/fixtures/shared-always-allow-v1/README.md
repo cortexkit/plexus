@@ -21,8 +21,8 @@ The files about the pages hold `{request, reply}`, those about cards `{request}`
 
 | | Subject | Action | Label | Resource |
 | --- | --- | --- | --- | --- |
-| A tool | `package`, the plugin | `tool.unasked:<tool>` | `Use <tool>` | none |
-| Email | `connection`, `<package>:<address in lower case>` | `email.send_unasked` | `Send email` | `email`, `exact:…`, `domain:…` or `anyone` |
+| A tool | `package`, the plugin | `tool.unasked:<tool>` | `Always use <tool>` | none |
+| Email | `connection`, `<package>:<address in lower case>` | `email.send_unasked` | `Always send email` | `email`, `exact:…`, `domain:…` or `anyone` |
 
 **In `permissions.list`** such a row has `fleet` with `grant_id`, `record_digest`, `row_key` and
 `computers`, like a shared access to a plugin. Its `id` is `fleet-allow:<grant_id>:<16 hex>`, because

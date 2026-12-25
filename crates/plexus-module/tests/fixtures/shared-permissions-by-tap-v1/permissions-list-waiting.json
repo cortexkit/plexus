@@ -35,7 +35,7 @@
               "0000000000000000000000000000000b"
             ],
             "grant_id": "00000000000000000000000000000002",
-            "record_digest": "17e9b09dfa9b60e2c07cf7ed4ef0b012c4c6612153b580b05770cd42e0cdfd2f",
+            "record_digest": "df797cc13beeb864d775ca588f73fdd0e06f4e51cb6900f45d9200e4f1be0da8",
             "row_key": "agent:agent_cedar|package:@example/plugin-mail|*"
           },
           "granted_at_ms": 1799999997000,
