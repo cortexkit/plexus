@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use plexus_core::poller::VendorLegWatch;
 use plexus_core::storage::ConnectionSummary;
-use plexus_core::{CallEnd, CatalogError};
+use plexus_core::{CallEnd, CatalogError, DiscoveredAction};
 use tokio::sync::mpsc;
 
 use crate::{blocking_section, health_probe_principals, ModuleState};
@@ -53,6 +53,16 @@ struct Waits {
     /// When the last complete list of a remote server was read.
     listed: BTreeMap<Key, Instant>,
     asked: BTreeSet<Key>,
+    /// How often [`ProbeWaits::forget`] was called for a connection.
+    changes: BTreeMap<Key, u64>,
+}
+
+/// One reading of a connection's tools, from its start on.
+struct Reading {
+    key: Key,
+    started: Instant,
+    /// The connection's count in [`Waits::changes`] at the start.
+    changes: u64,
 }
 
 struct Failing {
@@ -107,12 +117,23 @@ impl ProbeWaits {
     }
 
     /// Something about this connection changed, such as its sign-in, so its
-    /// earlier probes say nothing about the next one.
+    /// earlier probes say nothing about the next one. Neither does one that is
+    /// still waiting for its answer.
     pub(crate) fn forget(&self, principal: &str, connection_id: &str) {
         let key = (principal.into(), connection_id.into());
         let mut waits = self.lock();
         waits.failing.remove(&key);
         waits.listed.remove(&key);
+        *waits.changes.entry(key).or_default() += 1;
+    }
+
+    fn begin(&self, key: Key, started: Instant) -> Reading {
+        let changes = self.lock().changes.get(&key).copied().unwrap_or_default();
+        Reading {
+            key,
+            started,
+            changes,
+        }
     }
 
     /// An app shows this server's tools, so read them again unless that
@@ -214,15 +235,23 @@ impl ProbeWaits {
         std::mem::take(&mut self.lock().asked)
     }
 
-    fn finished(&self, key: &Key, started: Instant, probed: Probed) {
+    fn finished(&self, reading: Reading, probed: Probed) {
+        let Reading {
+            key,
+            started,
+            changes,
+        } = reading;
         let mut waits = self.lock();
-        waits.listed.remove(key);
-        let earlier = waits.failing.remove(key);
+        if waits.changes.get(&key).copied().unwrap_or_default() != changes {
+            return;
+        }
+        waits.listed.remove(&key);
+        let earlier = waits.failing.remove(&key);
         match probed {
             Probed::Failed => {
                 let failures = earlier.map_or(0, |failing| failing.failures);
                 waits.failing.insert(
-                    key.clone(),
+                    key,
                     Failing {
                         failures: failures.saturating_add(1),
                         probed_at: started,
@@ -230,7 +259,7 @@ impl ProbeWaits {
                 );
             }
             Probed::RemoteList => {
-                waits.listed.insert(key.clone(), started);
+                waits.listed.insert(key, started);
             }
             Probed::WithoutTraffic | Probed::NotAsked => {}
         }
@@ -243,10 +272,9 @@ impl ProbeWaits {
 /// probe rather than an edge case.
 ///
 /// A refresh failure sets `degraded`, and only a successful refresh clears it.
-/// Skipping non-active connections would make that recovery unreachable:
-/// nothing else re-runs discovery either, because reads return early from the
-/// freshness check (only writes reach it) and `connect` consumes a single-use
-/// ticket that no longer exists.
+/// Skipping non-active connections would make that recovery unreachable: the
+/// other readings of a list follow an install or a sign-in, or come before a
+/// write, and a connection that nobody changes or writes to has none of them.
 ///
 /// Without this, a connection can stay degraded indefinitely, across restarts,
 /// while its vendor is reachable the whole time. Every other status is
@@ -286,6 +314,40 @@ pub(crate) fn count_connections(state: &ModuleState, principals: &[String]) {
     state.health.stamp_connections(total, degraded);
 }
 
+/// Read one connection's tools with `read` and remember how it went, so that
+/// the passes don't ask a server again whose list was just read, whoever read
+/// it. Only the check before a write reads a list without this: it knows
+/// nothing of the passes, and costs one reading more at most.
+pub(crate) fn read_tools(
+    state: &ModuleState,
+    principal: &str,
+    connection_id: &str,
+    read: impl FnOnce() -> Result<Vec<DiscoveredAction>, CatalogError>,
+) -> Result<Vec<DiscoveredAction>, CatalogError> {
+    let waits = &state.runtime.probe_waits;
+    let reading = waits.begin((principal.into(), connection_id.into()), Instant::now());
+    let result = read();
+    let probed = match &result {
+        Ok(_) => {
+            let remote = state.store().remote_mcp_connections(principal);
+            if remote.is_ok_and(|remote| remote.contains(connection_id)) {
+                Probed::RemoteList
+            } else {
+                Probed::WithoutTraffic
+            }
+        }
+        Err(
+            CatalogError::Credential
+            | CatalogError::Manifest
+            | CatalogError::Store(_)
+            | CatalogError::Superseded,
+        ) => Probed::NotAsked,
+        Err(_) => Probed::Failed,
+    };
+    waits.finished(reading, probed);
+    result
+}
+
 /// Probe every connection that is due, or only the ones that were asked for.
 pub(crate) fn run_health_probes_for(
     state: &ModuleState,
@@ -297,10 +359,6 @@ pub(crate) fn run_health_probes_for(
     // A whole pass covers what was asked for as well.
     let asked = waits.take_asked();
     for principal in principals {
-        let remote = state
-            .store()
-            .remote_mcp_connections(principal)
-            .unwrap_or_default();
         for summary in probed_connections(state, principal) {
             let key = (principal.clone(), summary.connection_id);
             if summary.status != "active" {
@@ -316,24 +374,13 @@ pub(crate) fn run_health_probes_for(
             if stop_requested() {
                 return;
             }
-            let started = Instant::now();
-            let result = state.runtime.reconciler.health_probe_connection(
-                principal,
-                &key.1,
-                state.runtime.credential_source().as_ref(),
-            );
-            let probed = match &result {
-                Ok(_) if remote.contains(&key.1) => Probed::RemoteList,
-                Ok(_) => Probed::WithoutTraffic,
-                Err(
-                    CatalogError::Credential
-                    | CatalogError::Manifest
-                    | CatalogError::Store(_)
-                    | CatalogError::Superseded,
-                ) => Probed::NotAsked,
-                Err(_) => Probed::Failed,
-            };
-            waits.finished(&key, started, probed);
+            let result = read_tools(state, principal, &key.1, || {
+                state.runtime.reconciler.health_probe_connection(
+                    principal,
+                    &key.1,
+                    state.runtime.credential_source().as_ref(),
+                )
+            });
             state
                 .health
                 .log_connection_probe(principal, &key.1, result.map(|_| ()));

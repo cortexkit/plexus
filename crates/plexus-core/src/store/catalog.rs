@@ -488,7 +488,7 @@ fn seed_catalog_actions(
 }
 
 /// Insert a tool's row, or bring it up to date. A row that already says all of
-/// this is left alone: every list is read again each minute and nearly always
+/// this is left alone: every list is read again and again and nearly always
 /// says the same, so the time of a listing alone is no reason to write (see
 /// [`CompleteListing`]).
 fn upsert_catalog_action_row(

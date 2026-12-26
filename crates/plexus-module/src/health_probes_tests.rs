@@ -7,10 +7,14 @@ fn key() -> Key {
     ("direct".into(), "conn".into())
 }
 
+fn finished(waits: &ProbeWaits, started: Instant, probed: Probed) {
+    waits.finished(waits.begin(key(), started), probed);
+}
+
 fn waits_after(failures: u32, probed_at: Instant) -> ProbeWaits {
     let waits = ProbeWaits::default();
     for _ in 0..failures {
-        waits.finished(&key(), probed_at, Probed::Failed);
+        finished(&waits, probed_at, Probed::Failed);
     }
     waits
 }
@@ -36,7 +40,7 @@ fn repeated_failures_wait_longer_up_to_fifteen_minutes() {
     // Another connection isn't concerned, and a good probe ends the wait.
     let waits = waits_after(5, at);
     assert!(waits.due(&("direct".into(), "other".into()), None, at));
-    waits.finished(&key(), at, Probed::WithoutTraffic);
+    finished(&waits, at, Probed::WithoutTraffic);
     assert!(waits.due(&key(), None, at));
 }
 
@@ -46,7 +50,7 @@ fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so()
     let at = Instant::now();
     let listed = || {
         let waits = waits_after(3, at);
-        waits.finished(&key(), at, Probed::RemoteList);
+        finished(&waits, at, Probed::RemoteList);
         waits
     };
     let waits = listed();
@@ -55,12 +59,12 @@ fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so()
     assert!(waits.due(&key(), None, at + 15 * MINUTE));
 
     // The first failure after it brings back the minutely probe.
-    waits.finished(&key(), at + 15 * MINUTE, Probed::Failed);
+    finished(&waits, at + 15 * MINUTE, Probed::Failed);
     assert!(waits.due(&key(), None, at + 16 * MINUTE));
 
     // Nothing was read, so nothing says that the list can wait.
     let waits = listed();
-    waits.finished(&key(), at + 15 * MINUTE, Probed::NotAsked);
+    finished(&waits, at + 15 * MINUTE, Probed::NotAsked);
     assert!(waits.due(&key(), None, at + 15 * MINUTE));
 
     let waits = listed();
@@ -69,6 +73,22 @@ fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so()
         waits.due(&key(), None, at),
         "a new sign-in reads it at once"
     );
+    // What was asked before that sign-in and answered after it doesn't count.
+    for probed in [Probed::RemoteList, Probed::Failed] {
+        let waits = listed();
+        let slow = waits.begin(key(), at);
+        waits.forget("direct", "conn");
+        waits.finished(slow, probed);
+        assert!(waits.due(&key(), None, at), "nothing was read since");
+
+        finished(&waits, at, Probed::RemoteList);
+        let slow = waits.begin(key(), at);
+        waits.forget("direct", "conn");
+        finished(&waits, at + MINUTE, Probed::RemoteList);
+        waits.finished(slow, probed);
+        assert!(!waits.due(&key(), None, at + 15 * MINUTE));
+        assert!(waits.due(&key(), None, at + 16 * MINUTE));
+    }
 
     // A call without an answer, and an app that shows the tools.
     for end in [Some(CallEnd::NotSent), Some(CallEnd::Other), None] {
@@ -104,7 +124,7 @@ fn an_answered_call_asks_for_a_probe_at_once_but_only_once_a_minute() {
     assert!(waits.due(&key(), Some(&asked), at + 2 * MINUTE));
 
     // The server answers calls, but its list still fails.
-    waits.finished(&key(), at + 2 * MINUTE, Probed::Failed);
+    finished(&waits, at + 2 * MINUTE, Probed::Failed);
     waits.call_ended_at(
         "direct",
         "conn",
@@ -200,11 +220,8 @@ async fn a_governed_call_reaches_the_probe_waits() {
         .checked_sub(2 * MINUTE)
         .expect("the test host has run for two minutes");
     for _ in 0..5 {
-        waits.finished(
-            &("direct".into(), "conn-probed".into()),
-            long_ago,
-            Probed::Failed,
-        );
+        let key = ("direct".into(), "conn-probed".into());
+        waits.finished(waits.begin(key, long_ago), Probed::Failed);
     }
     let _vendor = connect_stub(&state);
     let engine = &state.runtime.engine;
@@ -260,4 +277,18 @@ async fn a_pass_reads_a_remote_list_only_when_its_time_has_come() {
         .unwrap();
     pass();
     assert_eq!(vendor.list_reads(), 2);
+
+    // A list that was read right after an install counts, too.
+    state.runtime.probe_waits.forget("direct", "conn-probed");
+    blocking_section(|| {
+        crate::catalog_consumer::activation::discover_added(&state, "conn-probed");
+    });
+    assert_eq!(vendor.list_reads(), 3);
+    pass();
+    assert_eq!(vendor.list_reads(), 3);
+
+    // But not for a sign-in that comes after it.
+    state.runtime.probe_waits.forget("direct", "conn-probed");
+    pass();
+    assert_eq!(vendor.list_reads(), 4);
 }

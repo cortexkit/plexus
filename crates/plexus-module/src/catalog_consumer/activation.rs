@@ -7,7 +7,9 @@ use super::{
     claims::Claims,
     key_is_loaded, picks, skills, Package, Refusal,
 };
-use crate::{blocking_section, tool_provider::RevokedPlugins, ModuleState};
+use crate::{
+    blocking_section, health_probes::read_tools, tool_provider::RevokedPlugins, ModuleState,
+};
 use cortexkit_fleet_guard::{CarrierBook, Tap};
 use plexus_core::storage::catalog_plugins::{
     is_local_plugin, CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin,
@@ -825,11 +827,13 @@ pub(crate) fn discover_added(state: &ModuleState, id: &str) {
     }) {
         return;
     }
-    let result = state.runtime.reconciler.health_probe_connection(
-        OWNER,
-        id,
-        state.runtime.credential_source().as_ref(),
-    );
+    let result = read_tools(state, OWNER, id, || {
+        state.runtime.reconciler.health_probe_connection(
+            OWNER,
+            id,
+            state.runtime.credential_source().as_ref(),
+        )
+    });
     state
         .health
         .log_connection_probe(OWNER, id, result.map(|_| ()));
@@ -848,11 +852,13 @@ pub(crate) fn discover_after_sign_in(
     }
     // A session at the service belongs to the sign-in it was opened with.
     refresh_connection(state, id);
-    let result = state.runtime.reconciler.discover_after_sign_in(
-        id,
-        state.runtime.credential_source().as_ref(),
-        sign_in,
-    );
+    let result = read_tools(state, OWNER, id, || {
+        state.runtime.reconciler.discover_after_sign_in(
+            id,
+            state.runtime.credential_source().as_ref(),
+            sign_in,
+        )
+    });
     let read = result.is_ok();
     state
         .health

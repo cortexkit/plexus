@@ -124,7 +124,7 @@ impl Rig {
         self.sign_in(&["event:read", "org:read"]);
     }
 
-    /// The reading of every list that happens once a minute.
+    /// The probe of a pass, long after the last reading of the list.
     fn probe(&self) {
         blocking_section(|| crate::test_support::run_health_probes(&self.state));
     }
@@ -471,6 +471,14 @@ async fn a_late_list_of_the_earlier_sign_in_takes_no_tool_away() {
     probe.await.unwrap();
     assert_eq!(rig.active_tools(), now);
     assert_eq!(rig.overview_row()["state"], "active");
+    // The list of the new sign-in was read just now, so the next pass doesn't
+    // ask again.
+    let reads = rig.list_reads();
+    blocking_section(|| {
+        let principals = crate::health_probe_principals(&rig.state);
+        crate::health_probes::run_health_probes_for(&rig.state, &principals, false, || false);
+    });
+    assert_eq!(rig.list_reads(), reads);
 
     // Its error doesn't make the new sign-in look broken either.
     rig.service.lock().unwrap().list_fails = true;
