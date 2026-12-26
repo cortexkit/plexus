@@ -1501,8 +1501,8 @@ fn a_former_name_belongs_to_the_repository_that_had_it_last() {
     );
     let names = store.github_app_former_names().unwrap();
     assert_eq!(
-        names.of("firm/three").collect::<Vec<_>>(),
-        ["org/one", "org/two"]
+        names.names_of("firm/three"),
+        ["firm/three", "org/one", "org/two"]
     );
     assert_eq!(names.present("org/other"), "org/other");
 
