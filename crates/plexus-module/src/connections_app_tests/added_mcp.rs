@@ -800,7 +800,7 @@ async fn discovery_uses_the_server_listed_path_and_only_the_selected_header() {
         );
         let url = format!("{url}/mcp");
         let dynamic_key = format!(
-            "apikey:mcp-remote:localhost-{}",
+            "apikey:mcp-remote:127.0.0.1-{}",
             &plexus_core::jcs::sha256_hex(url.as_bytes())[..8]
         );
         let mut rig = Rig::new();

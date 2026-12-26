@@ -145,9 +145,11 @@ recorded frames, not additional fields on the wire.
 - `mcp-add.json`: add an OAuth, API-key, or anonymous MCP server. The first
   waits for sign-in at its exact address. The other two queue discovery. The API
   key request contains only the scoped vault reference and its header name. The
-  reference is an `apikey:mcp-remote:` key whose label ends with the first 8
-  lowercase hex digits of the SHA-256 of the exact `url` string, so the key
-  names the server address it may be sent to.
+  reference is an `apikey:mcp-remote:` key whose label is the server's host
+  (its first 55 characters, with `-` for anything but ASCII letters, digits,
+  `.`, `_` and `-`), then `-` and the first 8 lowercase hex digits of the
+  SHA-256 of the exact `url` string, so the key names the server address it may
+  be sent to. A key with the right digits and another host is refused.
 - `mcp-add-refusals.json`: validation, address-bound key mismatch
   (`wrong_prefix`, `wrong_address`), an unknown picked Fonso
   (`unknown_pick`), duplicate address, and Verify it's you outcomes. The

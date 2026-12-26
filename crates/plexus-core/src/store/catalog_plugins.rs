@@ -37,8 +37,9 @@ pub use access::{
     PluginPairChangeCause,
 };
 pub use added::{
-    is_local_plugin, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
-    AddedMcpTarget, LocalEntryObservation, LocalServer, LocalServerRecord, McpAuth,
+    is_local_plugin, mcp_remote_key_label, AddLocalMcpOutcome, AddMcpOutcome,
+    AddedLocalMcpManifest, AddedMcpManifest, AddedMcpTarget, LocalEntryObservation, LocalServer,
+    LocalServerRecord, McpAuth,
 };
 pub use local_reviews::AcceptLocalChange;
 pub(super) use local_reviews::{accept_recorded_entry, change_on_conn, LocalServerChange};
