@@ -608,6 +608,13 @@ fn an_always_allow_from_before_an_accepted_change_is_gone() {
     }
 }
 
+fn holds_rows(path: &std::path::Path) -> bool {
+    let name = path.to_string_lossy();
+    [".db", "-wal", ".jsonl"]
+        .iter()
+        .any(|end| name.ends_with(end))
+}
+
 #[test]
 fn the_overview_names_what_differs_and_no_value_is_kept_anywhere() {
     let server = Server::listed(&[tool("same")]);
@@ -657,8 +664,14 @@ fn the_overview_names_what_differs_and_no_value_is_kept_anywhere() {
         if !path.is_file() {
             continue;
         }
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            // Windows lets nobody read the parts of a file that are locked, as in
+            // the lease and in SQLite's shared memory. Neither holds rows.
+            Err(_) if cfg!(windows) && !holds_rows(&path) => continue,
+            Err(error) => panic!("{}: {error}", path.display()),
+        };
         files += 1;
-        let bytes = std::fs::read(&path).unwrap();
         for text in &forbidden {
             let found = bytes
                 .windows(text.len())

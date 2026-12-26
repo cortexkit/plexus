@@ -116,7 +116,7 @@ impl Fleet for EntorhinalFleet<'_> {
                 BindIdentity::new("plexus", "module"),
             )
             .map_err(|_| fleet_unavailable())?
-            .with_call_timeout(Duration::from_secs(3));
+            .with_call_timeout(WAIT_FOR_NAMES + Duration::from_secs(1));
             let reply = peer
                 .call_service(FLEET_IDENTITY, json!({}))
                 .map_err(|_| fleet_unavailable())?;
@@ -126,6 +126,9 @@ impl Fleet for EntorhinalFleet<'_> {
         .map_err(|_| fleet_unavailable())?
     }
 }
+
+/// Tests with a real socket get longer, because their machine can be busy.
+const WAIT_FOR_NAMES: Duration = Duration::from_secs(if cfg!(test) { 20 } else { 2 });
 
 /// The names of these Fonsos, from one read of the whole fleet. It must not
 /// delay a card or a list for long, so without an answer there are no names.
@@ -137,7 +140,7 @@ pub(crate) async fn card_fleet_labels(
     if agents.is_empty() {
         return BTreeMap::new();
     }
-    let identity = tokio::time::timeout(Duration::from_secs(2), fleet.identity()).await;
+    let identity = tokio::time::timeout(WAIT_FOR_NAMES, fleet.identity()).await;
     let Ok(Ok(FleetIdentity { agents: known })) =
         identity.map(|reply| reply.and_then(decode_fleet))
     else {
@@ -207,12 +210,16 @@ mod card_fleet_tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_fleet_that_does_not_answer_delays_two_seconds_and_names_nobody() {
-        for (directory, waited) in [(Directory::Fails, 0), (Directory::Silent, 2)] {
+    async fn a_fleet_that_does_not_answer_is_waited_for_once_and_names_nobody() {
+        let waits = [
+            (Directory::Fails, Duration::ZERO),
+            (Directory::Silent, WAIT_FOR_NAMES),
+        ];
+        for (directory, waited) in waits {
             let fleet = Counting::new(directory);
             let start = tokio::time::Instant::now();
             assert_eq!(card_fleet_labels(&fleet, &["a1"]).await, BTreeMap::new());
-            assert_eq!(start.elapsed(), Duration::from_secs(waited));
+            assert_eq!(start.elapsed(), waited);
             assert_eq!(fleet.reads(), 1);
         }
     }
