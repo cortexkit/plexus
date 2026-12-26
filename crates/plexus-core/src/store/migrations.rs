@@ -2212,6 +2212,16 @@ DROP INDEX idx_trigger_events_delivery;
 DROP INDEX idx_trigger_events_unacked;
 ",
     },
+    // The ids that MCP servers added by the person had, so that a new one never gets the id of a
+    // removed one (`catalog_plugins/added.rs`). Without this index each added server reads the
+    // owner's whole history.
+    Migration {
+        version: 113,
+        statements: "
+CREATE INDEX idx_audit_added_servers ON audit_journal(principal, connection_id)
+    WHERE connection_id GLOB 'plugin-added__*';
+",
+    },
 ];
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

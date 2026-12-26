@@ -318,9 +318,9 @@ fn local_key_stem(server: &str) -> String {
     format!("added__{}", server.replace('-', "_"))
 }
 
-/// The connection ids with one name's stem that the audit history knows. The
-/// history has no index on the connection, so its rows are read before the
-/// write that adds the server, and the write reads only those added since.
+/// The connection ids with one name's stem that the audit history knows. They
+/// are read before the write that adds the server, and the write reads only
+/// the rows added since.
 struct AuditedIds {
     ids: BTreeSet<String>,
     last_row: i64,
@@ -330,6 +330,13 @@ struct AuditedIds {
 /// of the owner's rows instead of the few new ones.
 const AUDITED_SINCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM audit_journal
      WHERE journal_id>?1 AND +principal=?2 AND connection_id=?3)";
+
+/// Every added server's id begins like the second pattern. It says nothing new
+/// about the ids, but SQLite uses the index `idx_audit_added_servers` only for
+/// a query that repeats the index's own condition. The history can have
+/// millions of rows, and hardly any of them are in that index.
+const AUDITED_IDS_SQL: &str = "SELECT DISTINCT connection_id FROM audit_journal
+     WHERE principal=?1 AND connection_id GLOB ?2 AND connection_id GLOB 'plugin-added__*'";
 
 impl AuditedIds {
     fn read(store: &PlexusStore, key_stem: &str) -> Result<Self, StoreError> {
@@ -341,10 +348,7 @@ impl AuditedIds {
             )?;
             // A stem holds only letters, digits and underscores.
             let ids = conn
-                .prepare(
-                    "SELECT DISTINCT connection_id FROM audit_journal
-                     WHERE principal=?1 AND connection_id GLOB ?2",
-                )?
+                .prepare(AUDITED_IDS_SQL)?
                 .query_map((OWNER, format!("plugin-{key_stem}*")), |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             Ok(Self { ids, last_row })
@@ -931,5 +935,15 @@ mod tests {
         });
         let search = "SEARCH audit_journal USING INTEGER PRIMARY KEY (rowid>?)";
         assert!(plan.iter().any(|line| line == search), "{plan:?}");
+        let plan: Vec<String> = store.sql_for_test(|conn| {
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {AUDITED_IDS_SQL}"))?
+                .query_map((OWNER, format!("{ID}*")), |row| row.get(3))?
+                .collect()
+        });
+        assert_eq!(
+            plan,
+            ["SEARCH audit_journal USING COVERING INDEX idx_audit_added_servers (principal=? AND connection_id>? AND connection_id<?)"],
+            "adding a server must not read the whole history"
+        );
     }
 }
