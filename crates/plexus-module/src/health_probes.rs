@@ -69,7 +69,8 @@ enum Probed {
     /// server, or a service whose actions come with Plexus.
     WithoutTraffic,
     /// The server was never asked, because the credential, the manifest or the
-    /// store couldn't be read. That says nothing about the server.
+    /// store couldn't be read, or it answered for an earlier sign-in. That says
+    /// nothing about the server.
     NotAsked,
     Failed,
 }
@@ -324,9 +325,12 @@ pub(crate) fn run_health_probes_for(
             let probed = match &result {
                 Ok(_) if remote.contains(&key.1) => Probed::RemoteList,
                 Ok(_) => Probed::WithoutTraffic,
-                Err(CatalogError::Credential | CatalogError::Manifest | CatalogError::Store(_)) => {
-                    Probed::NotAsked
-                }
+                Err(
+                    CatalogError::Credential
+                    | CatalogError::Manifest
+                    | CatalogError::Store(_)
+                    | CatalogError::Superseded,
+                ) => Probed::NotAsked,
                 Err(_) => Probed::Failed,
             };
             waits.finished(&key, started, probed);

@@ -18,7 +18,7 @@ use crate::mcp_route::{
 };
 use crate::rest_api::{RestConnection, RestTransport};
 use crate::storage::catalog_plugins::{LocalServer, LocalServerRecord};
-use crate::storage::service_tool_lists::PersonSignIn;
+use crate::storage::service_tool_lists::{ListAccess, ListRead, PersonSignIn};
 use crate::storage::{
     CatalogAction, CatalogActionInput, PlexusStore, ServerObservation, CATALOG_PRINCIPAL,
 };
@@ -81,6 +81,10 @@ pub enum CatalogError {
     /// connection already knows of some. Treated as a failed observation rather
     /// than as a vendor that removed everything.
     EmptyDiscovery,
+    /// The connection got another sign-in, credential or address while its
+    /// tools were read, so the answer was ignored. It says nothing about the
+    /// connection as it is now, neither that it works nor that it fails.
+    Superseded,
     /// The connection's transport kind is not yet wired into this code path.
     TransportUnavailable {
         kind: String,
@@ -110,6 +114,8 @@ impl std::fmt::Display for CatalogError {
                 "vendor served no tools while the connection has active actions; \
                  refusing to disable them on one empty observation",
             ),
+            Self::Superseded => formatter
+                .write_str("the connection's sign-in or address changed while its tools were read"),
             Self::TransportUnavailable { kind } => {
                 write!(formatter, "transport kind '{kind}' is not available")
             }
@@ -292,6 +298,29 @@ fn mark_refresh_failed(
     start_error: Option<(&str, Option<&str>)>,
     problem: Option<ConnectProblem>,
 ) {
+    mark_reading_failed(
+        store,
+        principal,
+        connection_id,
+        listing_address,
+        None,
+        start_error,
+        problem,
+    );
+}
+
+/// [`mark_refresh_failed`] for a reading that began with `access`. Returns
+/// whether the failure is about the connection as it is now; only then it was
+/// marked.
+fn mark_reading_failed(
+    store: &PlexusStore,
+    principal: &str,
+    connection_id: &str,
+    listing_address: Option<&str>,
+    access: Option<&ListAccess>,
+    start_error: Option<(&str, Option<&str>)>,
+    problem: Option<ConnectProblem>,
+) -> bool {
     let mut health = serde_json::json!({"reason": "catalog_refresh_failed"});
     if let Some(problem) = problem {
         health["problem"] = serde_json::json!(problem.code());
@@ -302,14 +331,9 @@ fn mark_refresh_failed(
             health["env_var"] = serde_json::json!(name);
         }
     }
-    let result = if let Some(address) = listing_address {
-        store.mark_tool_listing_failed(principal, connection_id, address, &health)
-    } else {
-        store
-            .set_connection_health(principal, connection_id, "degraded", &health)
-            .map(|_| ())
-    };
-    if let Err(error) = result {
+    let marked =
+        store.mark_tool_listing_failed(principal, connection_id, listing_address, access, &health);
+    marked.unwrap_or_else(|error| {
         tracing::warn!(
             target: "catalog",
             %principal,
@@ -317,7 +341,8 @@ fn mark_refresh_failed(
             %error,
             "mark degraded health failed"
         );
-    }
+        true
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -397,20 +422,37 @@ impl CatalogReconciler {
         manifest: &AppManifest,
         credential: &ResolvedCredential,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
+        self.refresh_read(principal, connection, manifest, credential, None)
+    }
+
+    fn refresh_read(
+        &self,
+        principal: &str,
+        connection: &McpConnection,
+        manifest: &AppManifest,
+        credential: &ResolvedCredential,
+        read: Option<&ListRead<'_>>,
+    ) -> Result<Vec<DiscoveredAction>, CatalogError> {
         self.register_checked(principal, &connection.connection_id, || {
             self.transport.register_connection(connection.clone());
         })?;
         let address =
             (manifest.tools == Some(Tools::FromServer)).then_some(manifest.transport.url.as_str());
-        let fail = |problem| {
-            mark_refresh_failed(
+        let fail = |error, problem| {
+            let counts = mark_reading_failed(
                 &self.store,
                 principal,
                 &connection.connection_id,
                 address,
+                read.map(|read| read.access),
                 None,
                 problem,
-            )
+            );
+            Err(if counts {
+                error
+            } else {
+                CatalogError::Superseded
+            })
         };
         let listed = {
             let _watched =
@@ -420,16 +462,22 @@ impl CatalogReconciler {
         let discovered = match listed {
             Ok(discovered) => discovered,
             Err(error) => {
-                fail(match &error {
+                let problem = match &error {
                     McpRemoteError::NoConnection(problem) => Some(*problem),
                     _ => None,
-                });
-                return Err(CatalogError::Transport(error));
+                };
+                return fail(CatalogError::Transport(error), problem);
             }
         };
-        if let Err(error) = self.reconcile(principal, connection, manifest, &discovered) {
-            fail(None);
-            return Err(error);
+        if let Err(error) = self.reconcile_actions_held(
+            principal,
+            &connection.connection_id,
+            manifest,
+            &discovered,
+            None,
+            read,
+        ) {
+            return fail(error, None);
         }
         // Clear a previous refresh failure now that one has succeeded.
         //
@@ -454,15 +502,12 @@ impl CatalogReconciler {
         credential_source: &dyn CredentialSource,
         endpoint_override: Option<&str>,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
-        // Taken before the credential is resolved, so the list is never said
-        // to belong to a sign-in that arrived while it was read.
-        let sign_in = self.store.known_sign_in(principal, connection_id)?;
         self.discover_with_sign_in(
             principal,
             connection_id,
             credential_source,
             endpoint_override,
-            sign_in.as_ref().map(|sign_in| (sign_in, false)),
+            None,
         )
     }
 
@@ -479,43 +524,37 @@ impl CatalogReconciler {
             connection_id,
             credential_source,
             None,
-            Some((sign_in, true)),
+            Some(sign_in),
         )
     }
 
-    /// `sign_in` is the person's sign-in that the binding stands for, and
-    /// whether it is one that the store hasn't seen yet.
+    /// `new_sign_in` is one that the store hasn't seen yet. Without it the
+    /// list belongs to the one that the store knows.
     fn discover_with_sign_in(
         &self,
         principal: &str,
         connection_id: &str,
         credential_source: &dyn CredentialSource,
         endpoint_override: Option<&str>,
-        sign_in: Option<(&PersonSignIn, bool)>,
+        new_sign_in: Option<&PersonSignIn>,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
+        // Taken before the credential is resolved, so an answer never counts
+        // for a sign-in that arrived while the list was read.
+        let access = self.store.list_access(principal, connection_id)?;
         let (manifest, prepared, credential, binding) = self.prepare_connection(
             principal,
             connection_id,
             credential_source,
             endpoint_override,
         )?;
-        let outcome = self.refresh_prepared(principal, &prepared, &manifest, &credential);
-        if let (Ok(discovered), Some((sign_in, new)), Some(Tools::FromServer)) =
-            (&outcome, sign_in, manifest.tools)
-        {
-            let read_with = matches!(&binding, Some(ConnectionCredentialBinding::Reference(id))
-                if *id == sign_in.credential_id);
-            if read_with {
-                let listed = discovered.iter().map(|tool| tool.name.clone()).collect();
-                self.store.tool_list_read(
-                    connection_id,
-                    &manifest.transport.url,
-                    sign_in,
-                    new,
-                    &listed,
-                )?;
-            }
-        }
+        let read = ListRead {
+            access: &access,
+            sign_in: new_sign_in.or(access.sign_in.as_ref()).filter(|sign_in| {
+                matches!(&binding, Some(ConnectionCredentialBinding::Reference(id))
+                    if *id == sign_in.credential_id)
+            }),
+        };
+        let outcome = self.refresh_prepared(principal, &prepared, &manifest, &credential, &read);
         if matches!(
             &outcome,
             Err(CatalogError::Transport(McpRemoteError::AuthRejected))
@@ -942,10 +981,11 @@ impl CatalogReconciler {
         prepared: &PreparedConnection,
         manifest: &AppManifest,
         credential: &ResolvedCredential,
+        read: &ListRead<'_>,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
         match prepared {
             PreparedConnection::Mcp(connection) => {
-                self.refresh(principal, connection, manifest, credential)
+                self.refresh_read(principal, connection, manifest, credential, Some(read))
             }
             PreparedConnection::Rest(connection) => {
                 self.refresh_rest(principal, connection, manifest)
@@ -1031,7 +1071,7 @@ impl CatalogReconciler {
             }
         };
         if let Err(error) =
-            self.reconcile_actions_held(principal, id, manifest, &discovered, Some(&record))
+            self.reconcile_actions_held(principal, id, manifest, &discovered, Some(&record), None)
         {
             fail(None);
             return Err(error);
@@ -1115,6 +1155,7 @@ impl CatalogReconciler {
         if age < bound {
             return Ok(Freshness::AlreadyFresh);
         }
+        let access = self.store.list_access(principal, connection_id)?;
         match refresh() {
             Ok(_) => Ok(Freshness::Refreshed),
             Err(error) => {
@@ -1125,7 +1166,15 @@ impl CatalogReconciler {
                     %error,
                     "catalog freshness refresh failed"
                 );
-                self.mark_degraded_id(principal, connection_id);
+                mark_reading_failed(
+                    &self.store,
+                    principal,
+                    connection_id,
+                    None,
+                    Some(&access),
+                    None,
+                    None,
+                );
                 Err(CatalogError::StaleWrite)
             }
         }
@@ -1148,11 +1197,13 @@ impl CatalogReconciler {
         manifest: &AppManifest,
         discovered: &[DiscoveredAction],
     ) -> Result<(), CatalogError> {
-        self.reconcile_actions_held(principal, connection_id, manifest, discovered, None)
+        self.reconcile_actions_held(principal, connection_id, manifest, discovered, None, None)
     }
 
     /// When a local entry differs from the one reviewed, hold every tool,
     /// including tools seen for the first time, which otherwise start active.
+    /// `read` says with what a remote server was asked, and the store refuses
+    /// a list of an earlier sign-in.
     fn reconcile_actions_held(
         &self,
         principal: &str,
@@ -1160,6 +1211,7 @@ impl CatalogReconciler {
         manifest: &AppManifest,
         discovered: &[DiscoveredAction],
         local: Option<&LocalServerRecord>,
+        read: Option<&ListRead<'_>>,
     ) -> Result<(), CatalogError> {
         // A successful call that returned NO tools is a failed observation, not
         // a vendor that removed its entire surface.
@@ -1220,7 +1272,14 @@ impl CatalogReconciler {
                 .collect::<Result<Vec<_>, _>>()?;
             return self
                 .store
-                .reconcile_server_tools(principal, connection_id, address, &observations, hold_all)
+                .reconcile_server_tools(
+                    principal,
+                    connection_id,
+                    address,
+                    read,
+                    &observations,
+                    hold_all,
+                )
                 .map_err(CatalogError::from);
         }
         let severity = tier_name(manifest);
@@ -1333,7 +1392,13 @@ impl CatalogReconciler {
             .map(|tool| tool.name.clone())
             .collect();
         self.store
-            .reconcile_catalog_actions_taking(principal, connection_id, &actions, &still_taken)
+            .reconcile_catalog_actions_taking(
+                principal,
+                connection_id,
+                &actions,
+                &still_taken,
+                read.map(|read| read.access),
+            )
             .map_err(CatalogError::from)
     }
 

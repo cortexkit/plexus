@@ -604,13 +604,13 @@ fn an_answer_from_before_the_acceptance_changes_nothing() {
         .store
         .hold_local_server_after_failed_listing(OWNER, ID, &address, "server_changed")
         .unwrap());
-    server
+    assert!(!server
         .store
-        .mark_tool_listing_failed(OWNER, ID, &address, &json!({}))
-        .unwrap();
+        .mark_tool_listing_failed(OWNER, ID, Some(&address), None, &json!({}))
+        .unwrap());
     assert!(server
         .store
-        .reconcile_server_tools(OWNER, ID, &address, &[], true)
+        .reconcile_server_tools(OWNER, ID, &address, None, &[], true)
         .is_err());
     assert_eq!(server.listing(), "pending");
     assert_eq!(server.status("same"), "active");

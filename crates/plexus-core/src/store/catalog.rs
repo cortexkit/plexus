@@ -1113,18 +1113,26 @@ impl PlexusStore {
         connection_id: &str,
         actions: &[CatalogActionInput],
     ) -> Result<(), StoreError> {
-        self.reconcile_catalog_actions_taking(principal, connection_id, actions, &BTreeSet::new())
+        self.reconcile_catalog_actions_taking(
+            principal,
+            connection_id,
+            actions,
+            &BTreeSet::new(),
+            None,
+        )
     }
 
     /// [`Self::reconcile_catalog_actions`], naming the tools that take every
     /// request Plexus itself sends. On a connection it made by itself, their
-    /// changes need no review.
+    /// changes need no review. `access` is what a server was asked with; its
+    /// answer is refused when the connection has another one by now.
     pub(crate) fn reconcile_catalog_actions_taking(
         &self,
         principal: &str,
         connection_id: &str,
         actions: &[CatalogActionInput],
         still_taken: &BTreeSet<String>,
+        access: Option<&super::service_tool_lists::ListAccess>,
     ) -> Result<(), StoreError> {
         if actions
             .iter()
@@ -1135,6 +1143,12 @@ impl PlexusStore {
             ));
         }
         let accepted = self.inner.with_conn_fenced(|conn| {
+            if let Some(access) = access {
+                let now = super::service_tool_lists::access_on_conn(conn, principal, connection_id)?;
+                if now != *access {
+                    return Ok(None);
+                }
+            }
             let mut statement = conn.prepare("SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND status <> 'disabled'")?;
             let existing: Vec<String> = statement.query_map((principal, connection_id), |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
             if actions.is_empty() && !existing.is_empty() {
@@ -1157,7 +1171,7 @@ impl PlexusStore {
         })?;
         let Some(listing) = accepted else {
             return Err(StoreError::Backend(
-                "catalog observation refused: empty observation".into(),
+                "catalog observation refused: access changed or observation was empty".into(),
             ));
         };
         self.remember_listing(principal, connection_id, listing);

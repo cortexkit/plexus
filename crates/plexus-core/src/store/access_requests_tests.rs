@@ -1,6 +1,6 @@
 use super::*;
 use crate::storage::catalog_plugins::{AddedMcpManifest, InstallPicks, McpAuth};
-use crate::storage::service_tool_lists::PersonSignIn;
+use crate::storage::service_tool_lists::{list_read_on_conn, PersonSignIn};
 use crate::storage::{plexus_store_descriptor, AuditRecord, GrantSummary};
 use crate::test_scratch::{open_store, Scratch};
 
@@ -95,7 +95,8 @@ fn listed(store: &PlexusStore, at: i64, tools: &[&str]) -> Option<AccessRequest>
         signed_in_at_ms: Some(at),
     };
     store
-        .tool_list_read(ID, RESOURCE, &sign_in, true, &set(tools))
+        .inner
+        .with_overview_write(|conn| list_read_on_conn(conn, ID, RESOURCE, &sign_in, &set(tools)))
         .unwrap();
     open(store)
 }
@@ -547,7 +548,8 @@ fn only_a_list_of_the_same_account_decides() {
         signed_in_at_ms: Some(20),
     };
     store
-        .tool_list_read(ID, RESOURCE, &other, true, &set(&["a"]))
+        .inner
+        .with_overview_write(|conn| list_read_on_conn(conn, ID, RESOURCE, &other, &set(&["a"])))
         .unwrap();
     assert_eq!(open(&store), request);
 }

@@ -52,6 +52,23 @@ pub struct ServiceTools {
     pub switched_off: BTreeSet<String>,
 }
 
+/// The credential a connection uses and the person's sign-in it was last seen
+/// with. The two can change while a server still answers for the earlier ones.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ListAccess {
+    binding: Option<Vec<u8>>,
+    pub(crate) sign_in: Option<PersonSignIn>,
+}
+
+/// One reading of a server's tools. Its result counts only while the
+/// connection still has the access that the reading began with.
+pub(crate) struct ListRead<'a> {
+    pub(crate) access: &'a ListAccess,
+    /// The person's sign-in that a complete list is then known to belong to.
+    /// `None` when the credential stands for no known sign-in.
+    pub(crate) sign_in: Option<&'a PersonSignIn>,
+}
+
 /// The general MCP sign-in a connection uses now.
 fn mcp_sign_in(binding: Option<Vec<u8>>) -> Option<String> {
     let ConnectionCredentialBinding::Reference(id) = decode_connection_binding(&binding?).ok()?;
@@ -75,6 +92,48 @@ fn known_on_conn(
         },
     )
     .optional()
+}
+
+pub(super) fn access_on_conn(
+    conn: &Connection,
+    principal: &str,
+    connection_id: &str,
+) -> rusqlite::Result<ListAccess> {
+    let binding = conn
+        .query_row(
+            "SELECT credential_binding FROM connections WHERE principal=?1 AND connection_id=?2",
+            (principal, connection_id),
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    let sign_in = if principal == OWNER {
+        known_on_conn(conn, connection_id)?.map(|(sign_in, _)| sign_in)
+    } else {
+        None
+    };
+    Ok(ListAccess { binding, sign_in })
+}
+
+/// The service's list at `address` was read completely with `sign_in` and has
+/// `listed`. This belongs in the transaction that stores the tools: otherwise
+/// a list of an earlier sign-in can come between the two.
+pub(super) fn list_read_on_conn(
+    conn: &Connection,
+    connection_id: &str,
+    address: &str,
+    sign_in: &PersonSignIn,
+    listed: &BTreeSet<String>,
+) -> rusqlite::Result<()> {
+    put_on_conn(conn, connection_id, sign_in, Some(address))?;
+    tools_listed_on_conn(
+        conn,
+        connection_id,
+        &sign_in.credential_id,
+        sign_in.signed_in_at_ms,
+        listed,
+        super::now_ms(),
+    )
 }
 
 impl PlexusStore {
@@ -111,19 +170,14 @@ impl PlexusStore {
         })
     }
 
-    /// The sign-in that this connection was last seen with.
-    pub(crate) fn known_sign_in(
+    /// What a reading of this connection's tools begins with.
+    pub(crate) fn list_access(
         &self,
         principal: &str,
         connection_id: &str,
-    ) -> Result<Option<PersonSignIn>, StoreError> {
-        if principal != OWNER {
-            return Ok(None);
-        }
-        let known = self
-            .inner
-            .with_read(|conn| known_on_conn(conn, connection_id))?;
-        Ok(known.map(|(sign_in, _)| sign_in))
+    ) -> Result<ListAccess, StoreError> {
+        self.inner
+            .with_read(|conn| access_on_conn(conn, principal, connection_id))
     }
 
     /// Keep the sign-in that this connection uses now, without a list that was
@@ -135,53 +189,6 @@ impl PlexusStore {
     ) -> Result<(), StoreError> {
         self.inner
             .with_overview_write(|conn| put_on_conn(conn, connection_id, sign_in, None))
-    }
-
-    /// The service's list at `address` was read completely and has `listed`.
-    /// `sign_in` is the person's sign-in it was read with. When that isn't
-    /// `new` and the connection was seen with a newer one meanwhile, the list
-    /// says nothing about the newer one and is ignored here.
-    pub(crate) fn tool_list_read(
-        &self,
-        connection_id: &str,
-        address: &str,
-        sign_in: &PersonSignIn,
-        new: bool,
-        listed: &BTreeSet<String>,
-    ) -> Result<(), StoreError> {
-        // Every list is read again each minute and nearly always says the
-        // same, so look before taking the writer's turn.
-        let read = |conn: &Connection| -> rusqlite::Result<(bool, bool)> {
-            let known = known_on_conn(conn, connection_id)?;
-            let same = known
-                .as_ref()
-                .is_some_and(|(known, read)| known == sign_in && read.as_deref() == Some(address));
-            let superseded = !new && known.is_none_or(|(known, _)| known != *sign_in);
-            let waited_for: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM access_requests
-                     WHERE principal=?1 AND connection_id=?2 AND wanted<>'{}')",
-                (OWNER, connection_id),
-                |row| row.get(0),
-            )?;
-            Ok((superseded, same && !waited_for))
-        };
-        if matches!(self.inner.with_read(read)?, (true, _) | (_, true)) {
-            return Ok(());
-        }
-        self.inner.with_overview_write(|conn| {
-            if read(conn)?.0 {
-                return Ok(());
-            }
-            put_on_conn(conn, connection_id, sign_in, Some(address))?;
-            tools_listed_on_conn(
-                conn,
-                connection_id,
-                &sign_in.credential_id,
-                sign_in.signed_in_at_ms,
-                listed,
-                super::now_ms(),
-            )
-        })
     }
 
     /// The tools of one plugin connection at `address`, as far as they matter

@@ -21,6 +21,7 @@ use plexus_core::storage::catalog_plugins::{
 };
 use plexus_core::storage::{now_ms, plexus_store_descriptor};
 use plexus_core::test_scratch::Scratch;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
@@ -407,6 +408,8 @@ struct Service {
     listed: BTreeSet<String>,
     /// Refuse the next readings of the list.
     list_fails: bool,
+    /// Where the answer to the next reading of the list goes, instead of out.
+    holds_list: Option<std::sync::mpsc::Sender<HeldAnswer>>,
     list_reads: usize,
     /// The names of the tools that were really called.
     called: Vec<String>,
@@ -419,6 +422,18 @@ struct Service {
     /// The `WWW-Authenticate` value of a refusal, instead of one that names
     /// what the tool needs and what is granted.
     challenge: Option<String>,
+}
+
+/// An answer that the service has ready and doesn't send yet.
+struct HeldAnswer {
+    socket: std::net::TcpStream,
+    answer: String,
+}
+
+impl HeldAnswer {
+    fn send(mut self) {
+        self.socket.write_all(self.answer.as_bytes()).unwrap();
+    }
 }
 
 impl Service {
@@ -588,15 +603,27 @@ impl Rig {
     fn without_plugin(listing: Value) -> Self {
         let service = Arc::new(Mutex::new(Service::default()));
         let answering = service.clone();
-        let (endpoint, server) = FixedRequestServer::start_with_deadline(
+        let (endpoint, server) = FixedRequestServer::start_writing(
             usize::MAX,
             "more-access",
             crate::bounded::HANG_GUARD,
-            move |_, request| {
-                let rpc = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
-                let (status, headers, body) = answering.lock().unwrap().reply(&rpc);
+            move |_, request, socket| {
+                let rpc: Value =
+                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+                let mut service = answering.lock().unwrap();
+                let (status, headers, body) = service.reply(&rpc);
                 let body = body.to_string();
-                format!("HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                let answer = format!("HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let holds = (rpc["method"] == "tools/list")
+                    .then(|| service.holds_list.take())
+                    .flatten();
+                if let Some(held) = holds {
+                    // The copy keeps the connection open after this returns.
+                    let socket = socket.try_clone().unwrap();
+                    held.send(HeldAnswer { socket, answer }).unwrap();
+                } else {
+                    let _ = socket.write_all(answer.as_bytes());
+                }
             },
         );
         let approvals = Arc::new(Approvals::default());
