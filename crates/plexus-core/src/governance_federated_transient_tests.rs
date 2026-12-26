@@ -1,4 +1,4 @@
-//! A paired computer's card for a server-listed tool carries a temporary preview
+//! A paired computer's card carries a temporary preview, whatever the service,
 //! and binds approval to its digest. Without that ability in Approvals the call
 //! is refused and no card is filed.
 
@@ -100,24 +100,74 @@ fn a_paired_tool_renamed_while_its_card_is_open_still_runs_when_approved() {
     assert_eq!(requester.cards.lock().unwrap().len(), 1);
 }
 
-/// Filing can fail after the record of the call was made. When the connection's
-/// tools come from the server's own list by the time the call is repeated, the
-/// card must carry a temporary preview although the record says otherwise.
+/// The actions of a reviewed catalog file go the same way as a server's tools.
 #[test]
-fn a_paired_card_never_filed_follows_what_the_connection_is_now() {
+fn a_paired_card_for_a_reviewed_action_files_a_temporary_preview() {
     let (engine, _db, requester, _) = setup();
+    pending(&engine, req(None));
+    let filed = requester.filed.lock().unwrap()[0].clone();
+    assert!(filed.get("preview").is_none(), "{filed}");
+    assert_eq!(
+        filed["transient_preview"],
+        json!({"label": "Will send", "text": "repo: o/r"})
+    );
+    requester.answer(0, "answered", Some("allow_once"));
+    requester.cards.lock().unwrap()[0]["preview_digest"] = json!("0".repeat(64));
+    assert_eq!(
+        run(&engine, req(None)).unwrap_err().reason_code(),
+        "consent_unavailable"
+    );
+    assert!(engine.transport().requests().is_empty());
+}
+
+/// An older version kept in the record that the card has a stored preview. A
+/// card that it filed keeps its answer, which has no digest.
+fn recorded_by_an_older_version(db: &rusqlite::Connection) {
+    db.execute_batch(
+        "UPDATE federated_card_records SET offered_rules_json=
+            json_set(offered_rules_json, '$.paired_email_transient', json('false'))",
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_paired_card_filed_by_an_older_version_keeps_its_answer() {
+    let (engine, db, requester, _) = setup();
+    pending(&engine, req(None));
+    recorded_by_an_older_version(&db);
+    requester.answer(0, "answered", Some("allow_once"));
+    requester.cards.lock().unwrap()[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("preview_digest");
+    sent(&engine, req(None));
+    assert_eq!(requester.cards.lock().unwrap().len(), 1);
+}
+
+/// Filing can fail after the record of the call was made. When a newer version
+/// files the card, it must carry a temporary preview although the record says
+/// otherwise.
+#[test]
+fn a_paired_card_never_filed_by_an_older_version_gets_a_temporary_preview() {
+    let (engine, db, requester, _) = setup();
     *requester.fail.lock().unwrap() = Some("consent.request".into());
     assert_eq!(
         run(&engine, req(None)).unwrap_err().reason_code(),
         "consent_unavailable"
     );
     *requester.fail.lock().unwrap() = None;
-    list_from_server(&engine, false);
-    requester
-        .supports_transient_preview
-        .store(true, Ordering::SeqCst);
+    recorded_by_an_older_version(&db);
     pending(&engine, req(None));
     assert!(card(&requester, 0).get("filed_transient_preview").is_some());
+    let kept: bool = db
+        .query_row(
+            "SELECT json_extract(offered_rules_json, '$.paired_email_transient')
+             FROM federated_card_records",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(kept, "the answer must be checked against the digest");
     requester.answer(0, "answered", Some("allow_once"));
     sent(&engine, req(None));
 }

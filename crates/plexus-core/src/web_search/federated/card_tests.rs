@@ -8,6 +8,8 @@ use std::time::Instant;
 struct Requester {
     cards: Mutex<Vec<Value>>,
     ops: Mutex<Vec<String>>,
+    /// Approvals can't show a text without storing it.
+    stores_previews: std::sync::atomic::AtomicBool,
 }
 impl Requester {
     fn answer(&self, index: usize, state: &str, choice: Option<&str>) {
@@ -22,6 +24,12 @@ impl Requester {
     }
 }
 impl ElicitationRoute for Requester {
+    fn supports_transient_preview(&self) -> bool {
+        !self
+            .stores_previews
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn call_scoped(
         &self,
         scope: &CallScope,
@@ -37,6 +45,9 @@ impl ElicitationRoute for Requester {
             let mut card = params;
             card["elicitation_id"] = json!(id);
             card["state"] = json!("pending");
+            card["preview_digest"] = json!(crate::jcs::sha256_hex(
+                &crate::jcs::canonicalize(&card["transient_preview"]).unwrap()
+            ));
             cards.push(card);
             return Ok(json!({"elicitation_id":id}));
         }
@@ -167,6 +178,11 @@ fn first_search_cards_use_tool_inputs_and_allow_one_dispatch_or_cached_result() 
                 body["args_digest"],
                 crate::jcs::jcs_sha256(&args()).unwrap()
             );
+            assert!(body.get("preview").is_none(), "{body}");
+            assert_eq!(
+                body["transient_preview"],
+                json!({"label":"Will send","text":"query: rust async book"})
+            );
             assert_eq!(
                 body["options"]
                     .as_array()
@@ -192,6 +208,81 @@ fn first_search_cards_use_tool_inputs_and_allow_one_dispatch_or_cached_result() 
             assert_eq!(requester.count(), 2, "identical replay must ask again");
         }
     }
+}
+
+/// Approvals would store what the person's other computer searches for.
+#[test]
+fn a_search_is_refused_when_approvals_has_no_temporary_previews() {
+    for tool in [Tool::Web, Tool::Code] {
+        let (f, requester) = setup(tool);
+        let stores = |stores| {
+            requester
+                .stores_previews
+                .store(stores, std::sync::atomic::Ordering::SeqCst)
+        };
+        stores(true);
+        let wire = search(&f, &caller(), &args(), true).unwrap_err();
+        assert_eq!(wire["error"]["code"], "consent_unavailable");
+        assert_eq!(requester.count(), 0);
+        stores(false);
+        pending(&f, &requester, &args());
+    }
+}
+
+#[test]
+fn a_search_answer_counts_only_for_the_preview_that_was_filed() {
+    let (f, requester) = setup(Tool::Web);
+    pending(&f, &requester, &args());
+    requester.answer(0, "answered", Some("allow_once"));
+    let filed = requester.cards.lock().unwrap()[0]["preview_digest"].take();
+    requester.cards.lock().unwrap()[0]["preview_digest"] = json!("0".repeat(64));
+    let wire = search(&f, &caller(), &args(), true).unwrap_err();
+    assert_eq!(wire["error"]["code"], "consent_unavailable");
+    assert_eq!(state(&f, 0), "pending");
+    requester.cards.lock().unwrap()[0]["preview_digest"] = filed;
+    assert_eq!(search(&f, &caller(), &args(), true), Ok(false));
+}
+
+/// An older version filed the card with a stored preview, so Approvals names no
+/// digest. The person has answered, and must not be asked once more.
+#[test]
+fn a_search_card_filed_by_an_older_version_keeps_its_answer() {
+    let (f, requester) = setup(Tool::Web);
+    pending(&f, &requester, &args());
+    requester.answer(0, "answered", Some("allow_once"));
+    requester.cards.lock().unwrap()[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("preview_digest");
+    assert_eq!(search(&f, &caller(), &args(), true), Ok(false));
+    assert_eq!(requester.count(), 1);
+}
+
+#[test]
+fn a_search_card_whose_preview_was_lost_is_filed_once_more() {
+    let (f, requester) = setup(Tool::Web);
+    pending(&f, &requester, &args());
+    let lose = |index: usize| {
+        requester.answer(index, "withdrawn", None);
+        let mut cards = requester.cards.lock().unwrap();
+        cards[index]["withdrawn_reason"] = json!("preview_unavailable");
+        cards[index]["expires_at_ms"] = json!(i64::MAX);
+    };
+    let again = || {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        search_until(&f, &caller(), &args(), true, deadline).unwrap_err()["error"]["code"].clone()
+    };
+    lose(0);
+    assert_eq!(again(), "access_pending");
+    assert_eq!(requester.count(), 2);
+    {
+        let cards = requester.cards.lock().unwrap();
+        assert_eq!(cards[0]["transient_preview"], cards[1]["transient_preview"]);
+        assert_eq!(cards[0]["dedup_key"], cards[1]["dedup_key"]);
+    }
+    lose(1);
+    assert_eq!(again(), "consent_withdrawn");
+    assert_eq!(requester.count(), 2);
 }
 
 #[test]
@@ -619,6 +710,10 @@ fn one_call_allow_covers_all_backends_tried_but_not_the_next_call() {
 fn searches_hold_on_the_requester_and_serve_an_answer_received_during_the_wait() {
     struct AwaitAnswer(Arc<Requester>);
     impl ElicitationRoute for AwaitAnswer {
+        fn supports_transient_preview(&self) -> bool {
+            true
+        }
+
         fn call_scoped(
             &self,
             scope: &CallScope,

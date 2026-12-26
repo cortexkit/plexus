@@ -2087,6 +2087,8 @@ impl PlexusStore {
                 if let (Some(old), Some(restrictions), Some(id)) = (replaces, &taken, &replacement) {
                     let kept = restrictions.apply(self, tx, old, handle, id)?;
                     replace_bot::audit(tx, old, handle, &kept)?;
+                } else if attested.is_some() {
+                    self.carry_restrictions_over(tx, &handle.connection_principal, &handle.connection_id)?;
                 }
             }
             Ok(true)

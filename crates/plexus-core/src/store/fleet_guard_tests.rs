@@ -443,6 +443,119 @@ fn a_restored_store_pauses_until_it_has_caught_up() {
     assert!(!rig.has_access(B));
 }
 
+/// The doctor tells the person to move a damaged database away. What lies beside
+/// it stays: the journals and the mark.
+#[test]
+fn a_new_store_beside_the_journals_starts_and_gives_nothing_back_that_was_taken() {
+    const ONLY_HERE: &str = "agent_c";
+    let mut rig = Rig::with_plugin();
+    let grants = [grant_for(1, A).sign(), grant_for(2, B).sign()];
+    let taken = removal(90, &[2], now());
+    for record in grants.iter().chain([&taken]) {
+        rig.deliver(record);
+    }
+    rig.store()
+        .grant_catalog_plugin_access(ONLY_HERE, PACKAGE, "manifest-1", "request")
+        .unwrap();
+    assert!(rig.has_access(ONLY_HERE));
+    let may_search = |store: &PlexusStore| {
+        store.ensure_default_grants().unwrap();
+        let grants = store.list_label_grants(Some("direct"), None).unwrap();
+        ["reserved:broca", "reserved:prefrontal"].map(|module| {
+            grants
+                .iter()
+                .any(|grant| grant.grantee_principal == module && grant.label == "web-search")
+        })
+    };
+    assert_eq!(may_search(rig.store()), [true, true]);
+    let audit = AuditRecord::ceremony("direct", None, None, "revoke_label_grant", "read", None);
+    assert!(rig
+        .store()
+        .revoke_label_grant("direct", "lg_default-search:broca", &audit)
+        .unwrap());
+
+    drop(rig.store.take());
+    for name in ["store.db", "store.db-wal", "store.db-shm"] {
+        let _ = std::fs::rename(
+            rig.path.with_file_name(name),
+            rig.path.with_file_name(format!("moved-{name}")),
+        );
+    }
+    assert!(rig.mark_path().exists());
+    rig.book = None;
+    rig.store = Some(open(&rig.path));
+    // Connected Devices has to deliver everything again.
+    assert!(rig.start().all_records_wanted);
+    assert_eq!(may_search(rig.store()), [false, true]);
+    assert!(rig.store().catalog_plugin_installs().unwrap().is_empty());
+
+    // Agents and Projects still has the plugin. Nobody's access comes with it.
+    rig.install(plugin("1", &["notes.read", "notes.write"]), &[]);
+    rig.take_book(&Book::new());
+    for agent in [A, B, ONLY_HERE] {
+        assert!(!rig.has_access(agent), "{agent}");
+    }
+    for record in grants.iter().chain([&taken]) {
+        rig.deliver(record);
+    }
+    assert!(!rig.caught_up().paused);
+    assert!(rig.has_access(A));
+    assert!(!rig.has_access(B));
+    assert!(!rig.has_access(ONLY_HERE));
+}
+
+/// The doctor also tells the person to move a damaged journal away. The database
+/// that stays has everything that the journal said.
+#[test]
+fn a_damaged_journal_can_go_while_the_store_stays() {
+    use crate::{
+        federated_journal, grant_journal, label_journal, restriction_journal, rule_journal,
+        shared_deny_journal,
+    };
+    let mut rig = Rig::new();
+    rig.install(plugin("1", &["notes.read"]), &[A, B]);
+    rig.store()
+        .revoke_catalog_plugin_access(A, PACKAGE, "direct")
+        .unwrap();
+    rig.store()
+        .set_policy("direct", CONNECTION, "*", "block", None)
+        .unwrap();
+    drop(rig.store.take());
+    let descriptor = plexus_store_descriptor(rig.path.to_string_lossy());
+    for name in [
+        grant_journal::NAME,
+        rule_journal::NAME,
+        federated_journal::NAME,
+        label_journal::NAME,
+        restriction_journal::NAME,
+        shared_deny_journal::NAME,
+    ] {
+        let journal = rig.path.with_file_name(name);
+        let mut lines = std::fs::read(&journal).unwrap();
+        lines.extend_from_slice(b"damaged\n");
+        std::fs::write(&journal, lines).unwrap();
+        assert!(
+            crate::test_scratch::open_store(&descriptor).is_err(),
+            "{name}"
+        );
+        std::fs::rename(&journal, journal.with_extension("damaged")).unwrap();
+        rig.store = Some(open(&rig.path));
+        assert!(!rig.has_access(A), "{name}");
+        assert!(rig.has_access(B), "{name}");
+        let blocks: i64 = rig.store().sql_for_test(|conn| {
+            let sql = "SELECT count(*) FROM policies WHERE effect='block'";
+            conn.query_row(sql, [], |row| row.get(0))
+        });
+        assert_eq!(blocks, 1, "{name}");
+        drop(rig.store.take());
+    }
+    // What is forbidden is written down again, for the next backup.
+    let restrictions = rig.path.with_file_name(restriction_journal::NAME);
+    assert!(std::fs::read_to_string(restrictions)
+        .unwrap()
+        .contains(CONNECTION));
+}
+
 #[test]
 fn restarts_without_connected_devices_change_nothing() {
     let mut rig = Rig::with_plugin();

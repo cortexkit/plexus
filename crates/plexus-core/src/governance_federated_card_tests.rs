@@ -130,6 +130,9 @@ impl ScopeReader for Reader {
 fn setup() -> (Engine, rusqlite::Connection, Arc<Requester>, Arc<Reader>) {
     let (engine, db) = fixture();
     let requester = Arc::new(Requester::default());
+    requester
+        .supports_transient_preview
+        .store(true, Ordering::SeqCst);
     let reader = Arc::new(Reader {
         status: Mutex::new(ScopeStatus::Live),
         calls: AtomicUsize::new(0),
@@ -627,6 +630,7 @@ fn worker_and_constructed_run_answers_are_single_use_and_never_mint() {
                     filed_scope: request.scope.as_ref().unwrap(),
                     expires_in_ms: 60_000,
                     per_call_only: false,
+                    reads_complete: false,
                 },
                 &connection,
                 &action,

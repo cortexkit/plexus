@@ -146,6 +146,47 @@ async fn a_signed_permission_counts_without_a_second_question() {
     assert!(!page.rig.may_use(ADA, NOTES));
 }
 
+/// A phone turns a plugin off on all computers with what its row names. Without the record in
+/// this list it could only do that from the Permissions page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_list_names_the_signed_record_as_the_permissions_page_does() {
+    let page = Page::new("switch-record").await;
+    let state = &page.rig.state;
+    let install = state.store().catalog_plugin_installs().unwrap().remove(0);
+    state
+        .store()
+        .grant_catalog_plugin_access(GRACE, NOTES, &install.manifest_sha256, "request")
+        .unwrap();
+    let prepared = page.prepare(ADA).await;
+    let container = sign_prepared(&prepared, &phone());
+    assert_eq!(page.grant(ADA, &container).await, granted());
+
+    let approvals = bind(state, reserved("cingulate"), CallMode::Classic, None).await;
+    for (agent, signed) in [(ADA, true), (GRACE, false)] {
+        let listed = list(state, &page.routes, agent).await["result"]["plugins"][0].take();
+        assert_eq!(listed["state"], "granted", "{agent}");
+        let permissions = plugin_permission_rows(state, &approvals, agent).await;
+        assert_eq!(permissions.len(), 1, "{agent}");
+        assert_eq!(listed["permission_id"], permissions[0]["id"], "{agent}");
+        assert_eq!(listed.get("fleet"), permissions[0].get("fleet"), "{agent}");
+        assert_eq!(listed.get("fleet").is_some(), signed, "{listed}");
+        if signed {
+            let record: Value =
+                serde_json::from_slice(&record_of(&prepared, "record_b64url")).unwrap();
+            assert_eq!(listed["fleet"]["grant_id"], record["id"]);
+            assert_eq!(listed["fleet"]["row_key"], json!(row_key(ADA, NOTES)));
+        }
+    }
+
+    state
+        .store()
+        .revoke_catalog_plugin_access(ADA, NOTES, "direct")
+        .unwrap();
+    let listed = list(state, &page.routes, ADA).await["result"]["plugins"][0].take();
+    assert_eq!(listed["state"], "none");
+    assert!(listed.get("fleet").is_none(), "{listed}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_permission_for_the_version_before_an_update_is_refused_and_not_kept() {
     let page = Page::new("switch-updated").await;

@@ -176,11 +176,10 @@ pub struct ParkedApproval<'a> {
     pub risk: &'a str,
     /// The arguments the action will be sent with.
     pub args: &'a Value,
-    /// What the card shows of those arguments.
+    /// What the card shows of those arguments. It's always filed as
+    /// `transient_preview`, which Approvals keeps in memory only and drops when
+    /// the card settles.
     pub preview: &'a CardPreview,
-    /// Filed as `transient_preview`, which Approvals drops when the card
-    /// settles, in place of a stored `preview`. A mail is always filed so.
-    pub temporary_preview: bool,
     /// Whether Approvals reads `complete` on a temporary preview.
     pub reads_complete: bool,
     /// Plexus's JCS (RFC 8785) SHA-256 of those arguments, as stored on the
@@ -302,11 +301,12 @@ pub(crate) fn request_body(
             }},
         ],
     });
-    if parked.temporary_preview {
-        file_temporary_preview(&mut body, parked.preview, parked.reads_complete);
-    } else {
-        body["preview"] = parked.preview.to_wire();
+    // Never the member `preview`: Approvals would store that text.
+    let mut preview = parked.preview.to_wire();
+    if parked.reads_complete && parked.preview.shows_everything() {
+        preview["complete"] = Value::Bool(true);
     }
+    body["transient_preview"] = preview;
     if parked.email {
         email::apply(
             &mut body,
@@ -317,22 +317,6 @@ pub(crate) fn request_body(
         );
     }
     body
-}
-
-/// Show `preview` on the card without letting Approvals store it. A filing that
-/// carries both kinds of preview is refused, so this replaces the other one.
-pub(crate) fn file_temporary_preview(
-    body: &mut Value,
-    preview: &CardPreview,
-    reads_complete: bool,
-) {
-    let mut member = preview.to_wire();
-    if reads_complete && preview.shows_everything() {
-        member["complete"] = Value::Bool(true);
-    }
-    let body = body.as_object_mut().expect("card body object");
-    body.remove("preview");
-    body.insert("transient_preview".into(), member);
 }
 
 /// The app display name shared by local and federated cards: the manifest's
@@ -1035,7 +1019,6 @@ mod tests {
     fn parked<'a>(args: &'a Value, preview: &'a CardPreview, risk: &'a str) -> ParkedApproval<'a> {
         ParkedApproval {
             preview,
-            temporary_preview: false,
             reads_complete: false,
             email: false,
             email_scope: None,
@@ -1065,7 +1048,7 @@ mod tests {
             assert!(!rendered.contains(secret), "{secret} leaked: {rendered}");
         }
         assert!(!contains_secret_input(&body), "{body}");
-        let text = body["preview"]["text"].as_str().unwrap();
+        let text = body["transient_preview"]["text"].as_str().unwrap();
         assert!(text.contains("channel: #general"), "{text}");
         assert!(text.contains("api_token: [withheld]"), "{text}");
         // What stands beside a secret stays readable.
@@ -1092,7 +1075,7 @@ mod tests {
         let body = body(&args, "write");
         assert!(!body.to_string().contains(&token), "the token leaked");
         assert_eq!(
-            body["preview"]["text"],
+            body["transient_preview"]["text"],
             "channel: #general\ntext: use [withheld] for the deploy"
         );
         assert!(
@@ -1108,7 +1091,7 @@ mod tests {
         let args = json!({"query": sql, "a": long, "b": long, "c": long,
             "to": long, "visibility": "public"});
         let body = body(&args, "write");
-        let text = body["preview"]["text"].as_str().unwrap();
+        let text = body["transient_preview"]["text"].as_str().unwrap();
         for (name, value) in args.as_object().unwrap() {
             let line = format!("{name}: {}", value.as_str().unwrap());
             assert!(text.contains(&line), "{name} is not shown in full");
@@ -1124,20 +1107,16 @@ mod tests {
         let args = json!({"body": "x".repeat(200_000)});
         let preview = shown(&args);
         let mut card = parked(&args, &preview, "write");
-        let ordinary = consent_request_body(&card);
-        let text = ordinary["preview"]["text"].as_str().unwrap();
+        card.reads_complete = true;
+        let body = consent_request_body(&card);
+        assert!(body["transient_preview"].get("complete").is_none());
+        let text = body["transient_preview"]["text"].as_str().unwrap();
         assert_eq!(text.len(), preview::TEXT_MAX_BYTES);
         assert!(text.starts_with("Showing the first 80 KiB of 196 KiB\n\nbody: x"));
         assert_eq!(
-            ordinary["prompt"],
+            body["prompt"],
             "Allow Send message to run once on Slack? Its arguments are too long to show in full. It changes data in Slack."
         );
-
-        card.temporary_preview = true;
-        card.reads_complete = true;
-        let temporary = consent_request_body(&card);
-        assert!(temporary.get("preview").is_none());
-        assert_eq!(temporary["transient_preview"], ordinary["preview"]);
     }
 
     #[test]
@@ -1150,7 +1129,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_temporary_preview_without_gaps_is_filed_as_complete() {
+    fn only_a_preview_without_gaps_is_filed_as_complete() {
         for (args, reads_complete, complete) in [
             (json!({"body": "hello"}), true, Some(true)),
             (json!({"body": "hello"}), false, None),
@@ -1158,7 +1137,6 @@ mod tests {
         ] {
             let preview = shown(&args);
             let mut card = parked(&args, &preview, "write");
-            card.temporary_preview = true;
             card.reads_complete = reads_complete;
             let body = consent_request_body(&card);
             let filed = body["transient_preview"].get("complete");
@@ -1176,7 +1154,6 @@ mod tests {
             withheld: false,
         };
         let mut unscoped = parked(&args, &preview, "write");
-        unscoped.temporary_preview = true;
         unscoped.reads_complete = true;
         unscoped.email = true;
         let mut expected = consent_request_body(&unscoped);
@@ -1219,6 +1196,44 @@ mod tests {
             local_request_wire_bound(&scoped, &offer),
             wire_len(expected)
         );
+    }
+
+    /// The person may have chosen to verify it's them for each approval. When nobody
+    /// can say what Approvals does with that choice, the card must not leave the
+    /// check out. Only an Approvals that really declares nothing gets such a card.
+    #[test]
+    fn a_card_asks_for_a_check_when_approvals_could_not_be_read() {
+        struct Says(Declared);
+        impl ElicitationRoute for Says {
+            fn declared_by(&self, _: &str) -> Declared {
+                self.0.clone()
+            }
+            fn call_scoped(
+                &self,
+                _: &CallScope,
+                operation: &str,
+                _: Value,
+                _: Duration,
+            ) -> Result<Value, ElicitationCallError> {
+                panic!("unexpected call {operation}")
+            }
+        }
+        for (declared, expected) in [
+            (
+                Declared::Unread,
+                json!({"kind": "consent", "require_presence": true}),
+            ),
+            (
+                Declared::Read(vec![EVERYDAY_CARD_CAPABILITY.into()]),
+                json!({"kind": "consent", "everyday": true}),
+            ),
+            (Declared::Read(Vec::new()), json!({"kind": "consent"})),
+        ] {
+            let cards = ConsentCards::new(Arc::new(Says(declared)));
+            let mut body = json!({"kind": "consent"});
+            add_card_check(&cards.approvals_now(), &mut body);
+            assert_eq!(body, expected);
+        }
     }
 
     #[test]

@@ -145,6 +145,17 @@ fn held(engine: &Engine, request: AuthorizationRequest) -> String {
     request_id
 }
 
+/// The digest that Approvals has for the card of `row`, as if it had been filed
+/// just now.
+fn preview_digest(engine: &Engine, row: &ActionRequestRecord) -> String {
+    let label = row.rule_offer.as_ref().unwrap().filed_label();
+    engine
+        .call_preview("mock", &row.action, &row.args_snapshot, label)
+        .unwrap()
+        .digest()
+        .unwrap()
+}
+
 fn reopen_for_cutover(engine: Engine, path: &str) -> Engine {
     let credentials = engine.credential_source().clone();
     let transport = engine.transport().clone();
@@ -304,6 +315,10 @@ fn allowlist_upgrade_withdraws_cards_once_and_old_keys_cannot_be_reused() {
     #[derive(Default)]
     struct Cards(Mutex<Vec<(String, Value)>>);
     impl ElicitationRoute for Cards {
+        fn supports_transient_preview(&self) -> bool {
+            true
+        }
+
         fn call_scoped(
             &self,
             _: &CallScope,
@@ -884,7 +899,8 @@ fn answering_a_card_rechecks_the_filed_holder_not_the_decider() {
         .action_request("direct", &id)
         .unwrap()
         .unwrap();
-    let answer = json!({"elicitation_id":"card","kind":"consent","args_digest":row.args_hash,"state":"answered","answered_choice_id":"approve"});
+    let answer = json!({"elicitation_id":"card","kind":"consent","args_digest":row.args_hash,
+        "preview_digest":preview_digest(&engine, &row),"state":"answered","answered_choice_id":"approve"});
     let deny = add(
         &engine,
         RuleHolder::Agent("agent-a".into()),

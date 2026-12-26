@@ -63,6 +63,7 @@ fn context<'a>(caller: &'a FederatedCaller, scope: &'a CallScope) -> Context<'a>
         filed_scope: scope,
         expires_in_ms: 42_000,
         per_call_only: false,
+        reads_complete: false,
     }
 }
 
@@ -207,7 +208,7 @@ fn invoke_bodies_pin_every_requester_member_for_each_claim_and_scope() {
                         "late_execution":"notify_only","target":{"kind":"service","label":"mock"},
                         "expires_in_ms":42_000,"requester_ref":card.record.id,
                         "dedup_key":card.record.binding.dedup_key(card.record.scope).unwrap(),
-                        "args_digest":ARGS_DIGEST,"preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
+                        "args_digest":ARGS_DIGEST,"transient_preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
                         "facts":[{"label":"Action","value":"List items"},{"label":"Effect","value":if risk == "read" { "Reads only" } else { "Changes data" }}]
                     })
                 );
@@ -268,7 +269,7 @@ fn search_bodies_pin_tool_inputs_and_the_same_requester_members_for_every_claim(
                         "late_execution":"notify_only","target":{"kind":"service","label":label},
                         "expires_in_ms":42_000,"requester_ref":card.record.id,
                         "dedup_key":card.record.binding.dedup_key(Scope::Read).unwrap(),
-                        "args_digest":ARGS_DIGEST,"preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
+                        "args_digest":ARGS_DIGEST,"transient_preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
                         "facts":[{"label":"Action","value":label},{"label":"Effect","value":"Reads only"}]
                     })
                 );
@@ -430,7 +431,6 @@ fn expiry_preview_and_other_requester_members_reuse_the_local_body() {
             risk: "write",
             args: &args,
             preview: &shown(&args),
-            temporary_preview: false,
             reads_complete: false,
             args_digest: &card.record.binding.args_digest,
             expires_in_ms: expiry,
@@ -446,7 +446,7 @@ fn expiry_preview_and_other_requester_members_reuse_the_local_body() {
         assert_eq!(card.body["expires_in_ms"], expiry.clamp(1, 86_400_000));
         assert!(!card.body.to_string().contains("never shown"));
         assert!(!crate::secret_input::contains_secret_input(&card.body));
-        assert!(card.body["preview"]["text"]
+        assert!(card.body["transient_preview"]["text"]
             .as_str()
             .unwrap()
             .contains(&"x".repeat(1000)));
@@ -497,7 +497,6 @@ fn local_request_body_keeps_legacy_members_and_sentence() {
         risk: "read",
         args: &json!({"limit":2,"query":"rust"}),
         preview: &shown(&json!({"limit":2,"query":"rust"})),
-        temporary_preview: false,
         reads_complete: false,
         args_digest: ARGS_DIGEST,
         expires_in_ms: 42_000,
@@ -514,7 +513,7 @@ fn local_request_body_keeps_legacy_members_and_sentence() {
             "default":"deny","urgency":"normal","on_expiry":"deny","material_damage":false,
             "late_execution":"notify_only","target":{"kind":"service","label":"Mock app"},
             "expires_in_ms":42_000,"requester_ref":"request","dedup_key":"requester:call",
-            "args_digest":ARGS_DIGEST,"preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
+            "args_digest":ARGS_DIGEST,"transient_preview":{"label":"Will send","text":"limit: 2\nquery: rust"},
             "facts":[{"label":"Action","value":"List items"},{"label":"Effect","value":"Reads only"}]
         })
     );

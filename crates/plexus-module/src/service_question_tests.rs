@@ -61,6 +61,10 @@ struct Cards {
 }
 
 impl ElicitationRoute for Cards {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
     fn call_scoped(
         &self,
         _: &CallScope,
@@ -77,8 +81,11 @@ impl ElicitationRoute for Cards {
         if operation == CONSENT_AWAIT && pending {
             return Err(ElicitationCallError::NotSent);
         }
+        let card = filed.last().unwrap();
+        let shown = plexus_core::jcs::canonicalize(&card["transient_preview"]).unwrap();
         let mut record = json!({"elicitation_id": "card-1", "kind": "consent",
-            "args_digest": filed.last().unwrap()["args_digest"],
+            "args_digest": card["args_digest"],
+            "preview_digest": plexus_core::jcs::sha256_hex(&shown),
             "state": if pending { "pending" } else { "answered" }});
         if !pending {
             record["answered_choice_id"] = json!(self.choice);

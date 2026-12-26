@@ -960,3 +960,68 @@ fn a_repository_of_two_projects_is_named() {
     assert!(watches(&store).is_empty());
     assert!(run(&owned("owner", "repo")).is_empty());
 }
+
+/// Nobody is asked before the connections are made again, so a lost database must
+/// not lift what the person had forbidden for them.
+#[test]
+fn a_new_store_keeps_what_was_forbidden_and_leaves_out_what_was_removed() {
+    use crate::storage::target_rules::{
+        NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    };
+
+    let forbidden = |store: &PlexusStore| -> Vec<String> {
+        store.sql_for_test(|conn| {
+            conn.prepare(
+                "SELECT connection_id || ' ' || action_selector || ' ' || effect FROM policies
+                 WHERE effect<>'allow'
+                 UNION ALL SELECT connection_id || ' ' || action || ' deny' FROM target_rules
+                 WHERE effect='deny' AND revoked_at_ms IS NULL ORDER BY 1",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect()
+        })
+    };
+    let db = Scratch::database("github-key-new-store");
+    let store = set_up(&db);
+    let policy = |id: &str, effect: &str| {
+        store
+            .set_policy(OWNER, id, "list_issues", effect, None)
+            .unwrap();
+    };
+    policy(ISSUES, "block");
+    // The person's last word on this one is that it's allowed.
+    policy(COMMENTS, "block");
+    policy(COMMENTS, "allow");
+    let deny = NewTargetRule {
+        holder: RuleHolder::AnyLocal,
+        action: "search_issues".into(),
+        target: RuleTarget::Action,
+        effect: RuleEffect::Deny,
+        made_by: RuleOrigin::App,
+    };
+    store.add_target_rule(OWNER, ISSUES, &deny).unwrap();
+    store.revoke_connection(OWNER, RELEASES).unwrap();
+    let expected = [
+        format!("{ISSUES} list_issues block"),
+        format!("{ISSUES} search_issues deny"),
+    ];
+    assert_eq!(forbidden(&store), expected);
+    drop(store);
+
+    // The second time, the restrictions come from the journal lines that the first
+    // new store wrote.
+    for _ in 0..2 {
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", db.path().display()));
+        }
+        let store = set_up(&db);
+        assert_eq!(status(&store, ISSUES).as_deref(), Some("active"));
+        assert_eq!(status(&store, RELEASES), None);
+        assert_eq!(forbidden(&store), expected);
+        drop(store);
+        let journal = db.with_file_name(crate::restriction_journal::NAME);
+        let before = std::fs::read(&journal).unwrap();
+        assert_eq!(forbidden(&open(&db)), expected, "after a restart");
+        assert_eq!(std::fs::read(&journal).unwrap(), before);
+    }
+}

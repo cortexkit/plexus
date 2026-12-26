@@ -651,3 +651,72 @@ fn watches_and_open_approvals_dont_stay_with_the_old_bot() {
         );
     }
 }
+
+/// Nobody is asked before a bot whose key is stored in the vault comes back into a
+/// new store, together with the permissions that were approved for it.
+#[test]
+fn a_bot_that_comes_back_into_a_new_store_keeps_what_the_person_forbade() {
+    let (dir, store) = store("import-bot-new-store");
+    import(&store, "first", 1);
+    for (principal, action, effect) in [
+        ("direct", "create_issue", "block"),
+        (AGENT, "edit_issue", "ask_first"),
+        ("direct", "close_issue", "block"),
+        ("direct", "close_issue", "allow"),
+    ] {
+        store
+            .set_policy(principal, FIRST, action, effect, None)
+            .unwrap();
+    }
+    let deny = NewTargetRule {
+        holder: RuleHolder::Agent(AGENT.into()),
+        action: "add_reaction".into(),
+        target: RuleTarget::Action,
+        effect: RuleEffect::Deny,
+        made_by: RuleOrigin::App,
+    };
+    store.add_target_rule("direct", FIRST, &deny).unwrap();
+    drop(store);
+
+    let check = |store: &PlexusStore| {
+        let forbidden: BTreeSet<_> = rules(store, FIRST)
+            .into_iter()
+            .filter(|(_, _, effect)| effect != "allow")
+            .collect();
+        let rule = |principal: &str, action: &str, effect: &str| {
+            (principal.to_owned(), action.to_owned(), effect.to_owned())
+        };
+        assert_eq!(
+            forbidden,
+            BTreeSet::from([
+                rule("direct", "create_issue", "block"),
+                rule(AGENT, "edit_issue", "ask_first"),
+            ])
+        );
+        let denies: Vec<_> = store
+            .list_target_rules("direct", None)
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.connection_id, row.rule))
+            .collect();
+        assert_eq!(denies, [(FIRST.to_owned(), deny.clone())]);
+    };
+    let path = dir.join("store.db");
+    for _ in 0..2 {
+        for name in ["store.db", "store.db-wal", "store.db-shm"] {
+            let _ = std::fs::remove_file(dir.join(name));
+        }
+        let store = open(&path);
+        let catalog =
+            crate::ingest_value(crate::manifest::catalog_fixture("github_rest.jsonc")).unwrap();
+        store.upsert_manifest("system", &catalog).unwrap();
+        import(&store, "first", 1);
+        check(&store);
+        // The permissions that were approved for the bot don't undo a block.
+        approve_cards(&store, 1, "org/one");
+        assert!(!has(&rules(&store, FIRST), (AGENT, "edit_issue", "allow")));
+        check(&store);
+        drop(store);
+        check(&open(&path));
+    }
+}

@@ -26,6 +26,9 @@ install from before packages had one leaves `title` and `tag` out.
 one `permission_id` that `permissions.revoke` uses to remove both grants. The
 plugin stays listed with `state: "none"` and no `permission_id` after the revoke.
 A list row has a `permission_id` only when there is a matching Permissions row.
+When that row shows a permission that the person signed for several computers, the
+list row also has its `fleet`, as recorded in
+[`shared-permissions-writing-v1`](../shared-permissions-writing-v1/).
 `list-partial-grant.json` shows a legacy time-limited grant: the plugin has
 `state: "none"` and a `permission_id`. Current plugin grant operations never
 mint this shape. It can only remain from older grants. Governance's

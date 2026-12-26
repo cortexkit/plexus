@@ -61,8 +61,7 @@ impl ElicitationRoute for PendingCards {
         Ok(reply)
     }
 
-    // Approvals 0.50.0 advertises temporary previews; a server-listed plugin
-    // write files its card only when they are available.
+    // A card is filed only when Approvals can show its text without storing it.
     fn supports_transient_preview(&self) -> bool {
         true
     }
@@ -117,6 +116,11 @@ pub(super) fn worker_stamp(scope_ref: &str, epoch: u64) -> subc_protocol::scope:
 #[derive(Default)]
 pub(super) struct SearchCardSpy(pub std::sync::atomic::AtomicUsize);
 impl ElicitationRoute for SearchCardSpy {
+    // A card that must not come would otherwise be refused before it's counted.
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
     fn call_scoped(
         &self,
         _: &CallScope,

@@ -34,6 +34,10 @@ impl ScopeReader for LiveScope {
 }
 
 impl ElicitationRoute for Cards {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
     fn call_scoped(
         &self,
         _: &CallScope,
@@ -99,7 +103,8 @@ fn answer(
     choice: &str,
 ) -> Result<DispatchOutcome, Denial> {
     let answer = json!({"elicitation_id":row.elicitation_id,"kind":"consent",
-        "args_digest":row.args_hash,"state":"answered","answered_choice_id":choice});
+        "args_digest":row.args_hash,"preview_digest":preview_digest(engine, &row),
+        "state":"answered","answered_choice_id":choice});
     engine.finish_consent(row, &agent_scope("agent-a", false), answer)
 }
 
@@ -193,7 +198,10 @@ fn card_option_ids_effects_labels_and_complete_preview() {
         assert!(!label.chars().any(char::is_control));
     }
     assert!(body["options"][1]["label"].as_str().unwrap().ends_with('…'));
-    assert!(body["preview"]["text"].as_str().unwrap().contains(&address));
+    assert!(body["transient_preview"]["text"]
+        .as_str()
+        .unwrap()
+        .contains(&address));
     held(
         &engine,
         agent_call(&[

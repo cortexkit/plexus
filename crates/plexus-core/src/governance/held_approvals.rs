@@ -443,9 +443,6 @@ where
             .transpose()?;
         let is_email = email.is_some();
         let approvals = cards.approvals_now();
-        // Approvals must not store a mail, nor the arguments of a tool that
-        // nobody reviewed.
-        let temporary = is_email || self.server_listed(&connection.app_key)?;
         let preview = match email {
             Some(email) => email,
             None => self.call_preview(
@@ -455,27 +452,21 @@ where
                 offer.filed_label(),
             )?,
         };
-        if temporary {
-            // The request was marked when it was stored, unless the app's tools
-            // only became server-listed since. Mark first: a cancellation below
-            // must clear the arguments too.
-            if request.transient_preview_refiles.is_none() {
-                self.store
-                    .mark_transient_preview_request(&connection.principal, request_id)
-                    .map_err(|_| Denial::StoreFailure)?;
-            }
-            if let Some(missing) = approvals.missing_for_temporary_preview(is_email) {
-                tracing::warn!(
-                    target: "consent",
-                    %request_id,
-                    missing_capability = %missing,
-                    "consent card was not filed: Approvals can't show its text without storing it"
-                );
-                return Err(self.refuse_unfiled_preview_card(&request));
-            }
-        } else if request.transient_preview_refiles.is_some() {
-            // The person's first card promised that Approvals keeps no copy. An
-            // app whose tools have been reviewed since must not break that.
+        // Approvals must not store what a call sends, whatever the service. The
+        // request was marked when it was stored, unless an older version did
+        // that. Mark first: a cancellation below must clear the arguments too.
+        if request.transient_preview_refiles.is_none() {
+            self.store
+                .mark_transient_preview_request(&connection.principal, request_id)
+                .map_err(|_| Denial::StoreFailure)?;
+        }
+        if let Some(missing) = approvals.missing_for_temporary_preview(is_email) {
+            tracing::warn!(
+                target: "consent",
+                %request_id,
+                missing_capability = %missing,
+                "consent card was not filed: Approvals can't show its text without storing it"
+            );
             return Err(self.refuse_unfiled_preview_card(&request));
         }
         // Approvals can change between the offer and this filing. An answer is
@@ -507,7 +498,6 @@ where
             risk: action.risk_shown(),
             args: &request.args_snapshot,
             preview: &preview,
-            temporary_preview: temporary,
             reads_complete: approvals.supports_transient_preview_once(),
             args_digest: &request.args_hash,
             expires_in_ms,
@@ -529,11 +519,11 @@ where
                 target: "consent",
                 %request_id,
                 error = %error.code(),
-                "consent card was not filed; the request stays pending for the operator"
+                "consent card was not filed"
             );
-            // A temporary preview has no operator fallback: without a card the
-            // held arguments would wait in the store with nobody to show them.
-            if temporary && request.elicitation_id.is_none() {
+            // There is no operator fallback: without a card the held arguments
+            // would wait in the store with nobody to show them.
+            if request.elicitation_id.is_none() {
                 return Err(self.refuse_unfiled_preview_card(&request));
             }
         }
@@ -580,9 +570,8 @@ where
     }
 
     /// Whether the app's tools come from its server's own list. Nobody reviewed
-    /// what such a tool sends, so its card keeps the arguments out of what
-    /// Approvals stores.
-    pub(super) fn server_listed(&self, app_key: &str) -> Result<bool, Denial> {
+    /// how the card of such a tool reads, so its heading names the tool.
+    fn server_listed(&self, app_key: &str) -> Result<bool, Denial> {
         let manifest = self
             .store
             .cached_manifest(app_key)
@@ -994,7 +983,10 @@ where
                             .map(|(targets, winners)| (targets.as_slice(), winners)),
                     );
                     Err(refusal.denial)
-                } else if current.args_snapshot != request.args_snapshot
+                } else if (current.args_snapshot != request.args_snapshot
+                    // A request that ended since the caller read it has no
+                    // arguments any more, and its status says how it ended.
+                    && !current.holds_args(&request.args_snapshot))
                     || current.args_hash != request.args_hash
                     || current.schema_hash != request.schema_hash
                 {

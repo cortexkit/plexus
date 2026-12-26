@@ -1,6 +1,6 @@
-//! Ask-first cards for server-listed plugin tools: the call's own arguments are
-//! filed as a temporary preview, the approved digest is checked before
-//! dispatch, and the held arguments are cleared when the call settles.
+//! Ask-first cards: whatever the service, the call's own arguments are filed as
+//! a temporary preview, the approved digest is checked before dispatch, and the
+//! held arguments are cleared when the call settles.
 
 use super::*;
 use crate::consent_card::{
@@ -25,6 +25,8 @@ struct Approvals {
     /// The cards that were told how their call ended, and how.
     reports: Mutex<Vec<(String, String)>>,
     withdrawn: Mutex<Vec<String>>,
+    /// Takes no card.
+    fails: AtomicBool,
 }
 
 impl Approvals {
@@ -35,6 +37,7 @@ impl Approvals {
             outcomes: Mutex::default(),
             reports: Mutex::default(),
             withdrawn: Mutex::default(),
+            fails: false.into(),
         })
     }
 
@@ -90,6 +93,9 @@ impl ElicitationRoute for Approvals {
     ) -> Result<Value, ElicitationCallError> {
         let mut filed = self.filed.lock().unwrap();
         if operation == CONSENT_REQUEST {
+            if self.fails.load(Ordering::SeqCst) {
+                return Err(ElicitationCallError::NotSent);
+            }
             filed.push(params);
             return Ok(json!({"elicitation_id": format!("card-{}", filed.len())}));
         }
@@ -158,6 +164,18 @@ fn server_listed(store: &PlexusStore, transient_preview: bool) {
         .unwrap();
 }
 
+/// Whether the package of a server-listed plugin sets `transient_preview` on the
+/// tool, which must make no difference. `None` is a reviewed connector.
+const SERVICES: [Option<bool>; 3] = [Some(false), Some(true), None];
+
+/// The connector whose actions a reviewed catalog file lists.
+fn reviewed(store: &PlexusStore) {
+    // Both connectors share the catalog schema; `body` carries the call's text.
+    manifest_with(store, true, "Mail fixture", |baseline| {
+        baseline["input_schema"]["properties"]["body"] = json!({"type": "string"});
+    });
+}
+
 struct Plugin {
     engine: Engine,
     approvals: Arc<Approvals>,
@@ -167,10 +185,7 @@ struct Plugin {
 fn plugin_with(advertised: bool, server_preview: Option<bool>) -> Plugin {
     let database = Scratch::database("transient-preview");
     let engine = hash_test_engine_at(database.path().to_str().unwrap());
-    // Both connectors share the catalog schema; `body` carries the call's text.
-    manifest_with(engine.store(), true, "Mail fixture", |baseline| {
-        baseline["input_schema"]["properties"]["body"] = json!({"type": "string"});
-    });
+    reviewed(engine.store());
     if let Some(transient_preview) = server_preview {
         server_listed(engine.store(), transient_preview);
     }
@@ -273,15 +288,22 @@ fn assert_cleared(plugin: &Plugin, id: &str) {
 }
 
 #[test]
-fn every_server_listed_call_files_its_arguments_as_a_transient_preview() {
-    for declared in [false, true] {
-        let plugin = plugin_with(true, Some(declared));
+fn every_call_files_its_arguments_as_a_temporary_preview() {
+    for service in SERVICES {
+        let plugin = plugin_with(true, service);
+        // Nobody reviewed how the card of a server-listed tool reads, so its
+        // heading names the tool.
+        let label = if service.is_some() {
+            "Write item in Plugin fixture"
+        } else {
+            "Will send"
+        };
         let id = held(&plugin.engine, send("line one\nline two"));
         let card = &plugin.approvals.filed()[0];
         assert!(card.get("preview").is_none(), "{card}");
         assert_eq!(
             card["transient_preview"],
-            json!({"label": "Write item in Plugin fixture",
+            json!({"label": label,
                 "text": "repo: [\"bob@example.com\"]\nagent_id: agent-a\nbody: line one\nline two"})
         );
         assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(0));
@@ -291,22 +313,14 @@ fn every_server_listed_call_files_its_arguments_as_a_transient_preview() {
         );
         assert_cleared(&plugin, &id);
     }
-
-    // A reviewed connector keeps today's stored preview.
-    let reviewed = plugin_with(true, None);
-    let id = held(&reviewed.engine, send("hello"));
-    let card = &reviewed.approvals.filed()[0];
-    assert!(card.get("transient_preview").is_none(), "{card}");
-    assert_eq!(card["preview"]["label"], "Will send");
-    assert_eq!(stored(&reviewed, &id).transient_preview_refiles, None);
 }
 
 /// An ordinary preview is stored by Approvals, so it can't stand in for the
 /// temporary one: the call is refused and its text leaves the store too.
 #[test]
-fn a_server_listed_call_is_refused_when_approvals_has_no_temporary_previews() {
-    for declared in [false, true] {
-        let plugin = plugin_with(false, Some(declared));
+fn a_call_is_refused_when_approvals_has_no_temporary_previews() {
+    for service in SERVICES {
+        let plugin = plugin_with(false, service);
         let mut result = None;
         let logs = crate::test_log_capture::capture_logs(|| {
             result = Some(plugin.engine.authorize(send(MARKER)));
@@ -343,15 +357,86 @@ fn a_server_listed_call_is_refused_when_approvals_has_no_temporary_previews() {
             TransmissionState::Sent
         );
     }
+}
 
-    // The arguments of a reviewed connector may be stored, so its card needs
-    // no such ability.
-    let reviewed = plugin_with(false, None);
-    held(&reviewed.engine, send("hello"));
+/// An older version stored the call without the mark and filed its card with a
+/// stored preview. Its answer still counts, and a card filed from now on is a
+/// temporary one.
+#[test]
+fn a_call_held_by_an_older_version_is_answered_or_filed_again() {
+    let older = || {
+        let plugin = plugin_with(true, None);
+        let id = held(&plugin.engine, send("hello"));
+        plugin.engine.store().sql_for_test(|conn| {
+            conn.execute_batch("UPDATE action_requests SET transient_preview_refiles = NULL")
+        });
+        (plugin, id)
+    };
+    let (plugin, id) = older();
+    let row = stored(&plugin, &id);
+    let mut answer = record(&plugin.approvals.filed()[0], "card-1", "approve");
+    answer.as_object_mut().unwrap().remove("preview_digest");
     assert_eq!(
-        reviewed.approvals.filed()[0]["preview"]["label"],
-        "Will send"
+        settle_with(&plugin, row, answer).unwrap().transmission,
+        TransmissionState::Sent
     );
+
+    let (plugin, id) = older();
+    assert_eq!(held(&plugin.engine, send("hello")), id);
+    assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(0));
+    assert_eq!(
+        settle(&plugin, &id, "approve").unwrap().transmission,
+        TransmissionState::Sent
+    );
+    assert_cleared(&plugin, &id);
+}
+
+/// Without a card there is nobody to show the arguments to, so no call waits for
+/// an operator with them.
+#[test]
+fn a_call_whose_card_could_not_be_filed_is_refused_and_forgotten() {
+    for service in SERVICES {
+        let plugin = plugin_with(true, service);
+        plugin.approvals.fails.store(true, Ordering::SeqCst);
+        assert_eq!(
+            plugin.engine.authorize(send(MARKER)),
+            Err(Denial::ConsentUnavailable {
+                action: "write_item".into()
+            })
+        );
+        let rows = plugin
+            .engine
+            .store()
+            .list_action_requests("direct")
+            .unwrap();
+        assert_eq!(rows[0].status, "cancelled");
+        assert_cleared(&plugin, &rows[0].request_id);
+    }
+}
+
+/// A caller that withdrew its call, or whose time ran out, hears that instead of
+/// a mismatch with arguments that were cleared in the meantime.
+#[test]
+fn an_answer_to_a_call_that_ended_meanwhile_says_how_it_ended() {
+    for (change, reason) in [
+        ("status='cancelled'", PolicyDenial::ApprovalWithdrawn),
+        ("status='expired'", PolicyDenial::ApprovalExpired),
+    ] {
+        let plugin = plugin_with(true, None);
+        let id = held(&plugin.engine, send("hello"));
+        let row = stored(&plugin, &id);
+        plugin.engine.store().sql_for_test(|conn| {
+            conn.execute_batch(&format!("UPDATE action_requests SET {change}"))
+        });
+        assert_cleared(&plugin, &id);
+        let answer = record(&plugin.approvals.filed()[0], "card-1", "approve");
+        assert_eq!(
+            settle_with(&plugin, row, answer),
+            Err(Denial::Policy(reason)),
+            "{change}"
+        );
+        assert_eq!(sent(&plugin), 0);
+    }
 }
 
 #[test]
@@ -370,7 +455,7 @@ fn a_tool_renamed_while_its_card_is_open_still_runs_when_approved() {
 
 #[test]
 fn an_approval_dispatches_only_with_the_digest_of_the_held_arguments_preview() {
-    for (case, digest) in [
+    let digests = [
         ("wrong", Some(json!("0".repeat(64)))),
         ("absent", None),
         (
@@ -379,8 +464,12 @@ fn an_approval_dispatches_only_with_the_digest_of_the_held_arguments_preview() {
                 &json!({"label": "What it sends", "text": "body: other"})
             ))),
         ),
-    ] {
-        let plugin = plugin();
+    ];
+    for (service, (case, digest)) in [Some(true), None]
+        .into_iter()
+        .flat_map(|service| digests.clone().map(|digest| (service, digest)))
+    {
+        let plugin = plugin_with(true, service);
         let id = held(&plugin.engine, send("hello"));
         let row = stored(&plugin, &id);
         let mut answer = record(
@@ -452,8 +541,10 @@ fn only_the_credential_is_withheld_and_the_digest_check_still_passes() {
 
 #[test]
 fn a_settled_call_leaves_no_copy_of_its_arguments_in_the_database_file() {
-    for outcome in ["approve", "deny", "expired", "withdrawn"] {
-        let plugin = plugin();
+    for (service, outcome) in [Some(true), None].into_iter().flat_map(|service| {
+        ["approve", "deny", "expired", "withdrawn"].map(|outcome| (service, outcome))
+    }) {
+        let plugin = plugin_with(true, service);
         let id = held(&plugin.engine, send(&format!("{MARKER}\nsecond line")));
         assert!(
             store_holds(&plugin, MARKER),
@@ -477,29 +568,23 @@ fn a_settled_call_leaves_no_copy_of_its_arguments_in_the_database_file() {
 }
 
 #[test]
-fn a_reviewed_connector_keeps_its_arguments_after_settling() {
-    let reviewed = plugin_with(true, None);
-    let id = held(&reviewed.engine, send("hello"));
-    let _ = settle(&reviewed, &id, "deny");
-    assert_eq!(stored(&reviewed, &id).args_snapshot["body"], "hello");
-}
-
-#[test]
 fn a_lost_preview_is_refiled_once_with_the_same_preview() {
-    let plugin = plugin();
-    let id = held(&plugin.engine, send("hello"));
-    plugin.approvals.then(&["approve"]);
-    let outcome = settle(&plugin, &id, "lost").unwrap();
-    assert_eq!(outcome.transmission, TransmissionState::Sent);
-    let filed = plugin.approvals.filed();
-    assert_eq!(filed.len(), 2);
-    assert_eq!(filed[0]["transient_preview"], filed[1]["transient_preview"]);
-    assert_eq!(filed[0]["dedup_key"], filed[1]["dedup_key"]);
-    assert_eq!(filed[0]["args_digest"], filed[1]["args_digest"]);
-    let row = stored(&plugin, &id);
-    assert_eq!(row.elicitation_id.as_deref(), Some("card-2"));
-    assert_eq!(row.transient_preview_refiles, Some(1));
-    assert_cleared(&plugin, &id);
+    for service in SERVICES {
+        let plugin = plugin_with(true, service);
+        let id = held(&plugin.engine, send("hello"));
+        plugin.approvals.then(&["approve"]);
+        let outcome = settle(&plugin, &id, "lost").unwrap();
+        assert_eq!(outcome.transmission, TransmissionState::Sent);
+        let filed = plugin.approvals.filed();
+        assert_eq!(filed.len(), 2);
+        assert_eq!(filed[0]["transient_preview"], filed[1]["transient_preview"]);
+        assert_eq!(filed[0]["dedup_key"], filed[1]["dedup_key"]);
+        assert_eq!(filed[0]["args_digest"], filed[1]["args_digest"]);
+        let row = stored(&plugin, &id);
+        assert_eq!(row.elicitation_id.as_deref(), Some("card-2"));
+        assert_eq!(row.transient_preview_refiles, Some(1));
+        assert_cleared(&plugin, &id);
+    }
 }
 
 /// Every filing rings the person's phone. A call nobody waits for stays quiet,
@@ -585,19 +670,20 @@ fn a_lost_preview_cannot_refile_as_a_card_that_approvals_would_store() {
 }
 
 #[test]
-fn a_lost_preview_is_not_refiled_for_approvals_to_store_once_the_tools_are_reviewed() {
+fn a_lost_preview_is_refiled_unchanged_once_the_tools_are_reviewed() {
     let plugin = plugin();
     let id = held(&plugin.engine, send("hello"));
-    manifest_with(plugin.engine.store(), true, "Mail fixture", |_| {});
+    reviewed(plugin.engine.store());
 
-    assert_eq!(
-        settle(&plugin, &id, "lost"),
-        Err(Denial::ConsentUnavailable {
-            action: "write_item".into()
-        })
-    );
-    assert_eq!(plugin.approvals.filed().len(), 1);
-    assert_cleared(&plugin, &id);
+    // Nobody answers the second card.
+    let refusal = settle(&plugin, &id, "lost").unwrap_err();
+    assert_eq!(refusal.reason_code(), "access_pending");
+    let filed = plugin.approvals.filed();
+    let [first, second] = filed.as_slice() else {
+        panic!("{filed:?}")
+    };
+    assert_eq!(second["transient_preview"], first["transient_preview"]);
+    assert!(second.get("preview").is_none(), "{second}");
 }
 
 #[test]
@@ -792,31 +878,24 @@ fn a_card_is_filed_after_one_reading_of_what_approvals_declares() {
     assert_eq!(route.readings.load(Ordering::SeqCst), 2);
 }
 
-/// The person may have chosen that each approval needs a check. When nobody can
-/// say what Approvals does with that choice, the card must not leave the check
-/// out. Only an Approvals that really declares nothing gets such a card.
+/// A daemon that is restarting may not say what Approvals declares, and say it a
+/// moment later.
 #[test]
-fn an_ordinary_card_asks_for_a_check_when_approvals_could_not_be_read() {
+fn a_reading_that_failed_is_repeated_once() {
     const EVERYDAY: &[&str] = &["card-check-setting/v1"];
     const NOTHING: &[&str] = &[];
-    for (always, unanswered, readings, everyday, check) in [
-        (EVERYDAY, 1, 2, true, false),
-        (EVERYDAY, 2, 2, false, true),
-        (NOTHING, 1, 2, false, false),
-        (NOTHING, 0, 1, false, false),
+    for (always, unanswered, readings, everyday) in [
+        (EVERYDAY, 1, 2, true),
+        (NOTHING, 1, 2, false),
+        (NOTHING, 0, 1, false),
     ] {
         let case = format!("{always:?}, {unanswered} without an answer");
-        // A reviewed connector's card has no temporary preview.
-        let mut plugin = plugin_with(false, None);
+        let mut plugin = plugin();
         let route = Declaring::before(&mut plugin, always, unanswered);
         held(&plugin.engine, send("hello"));
         let card = &plugin.approvals.filed()[0];
         assert_eq!(card.get("everyday").is_some(), everyday, "{case}: {card}");
-        assert_eq!(
-            card.get("require_presence").is_some(),
-            check,
-            "{case}: {card}"
-        );
+        assert!(card.get("require_presence").is_none(), "{case}: {card}");
         assert_eq!(route.readings.load(Ordering::SeqCst), readings, "{case}");
     }
 }

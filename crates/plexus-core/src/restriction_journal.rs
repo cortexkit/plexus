@@ -288,7 +288,7 @@ impl LastWords {
         Ok(last)
     }
 
-    fn add(&mut self, entry: Entry) {
+    pub(crate) fn add(&mut self, entry: Entry) {
         match entry {
             Entry::Policy {
                 subject,

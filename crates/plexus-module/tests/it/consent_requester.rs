@@ -385,7 +385,6 @@ async fn cingulate_module_fixture() {
                 "dedup_key",
                 "requester_ref",
                 "args_digest",
-                "preview",
                 "transient_preview",
                 "facts",
             ];
@@ -411,16 +410,18 @@ async fn cingulate_module_fixture() {
             let mut record = params.clone();
             // Approvals keeps a temporary preview's text out of every read and
             // records only its digest.
-            if let Some(preview) = record.as_object_mut().unwrap().remove("transient_preview") {
-                assert!(params.get("preview").is_none(), "{params}");
-                // The digest covers the heading and the text, not `complete`.
-                record["preview_digest"] = json!(plexus_core::jcs::sha256_hex(
-                    &plexus_core::jcs::canonicalize(
-                        &json!({"label": preview["label"], "text": preview["text"]})
-                    )
-                    .unwrap()
-                ));
-            }
+            let preview = record
+                .as_object_mut()
+                .unwrap()
+                .remove("transient_preview")
+                .expect("every card has a temporary preview");
+            // The digest covers the heading and the text, not `complete`.
+            record["preview_digest"] = json!(plexus_core::jcs::sha256_hex(
+                &plexus_core::jcs::canonicalize(
+                    &json!({"label": preview["label"], "text": preview["text"]})
+                )
+                .unwrap()
+            ));
             record["elicitation_id"] = json!(id);
             record["state"] = json!("pending");
             cards.insert(id.clone(), record);
@@ -546,7 +547,7 @@ impl Fixture {
     }
 
     async fn build(targeted: bool, plugin: Option<Plugin>) -> Self {
-        let daemon = if plugin.as_ref().is_some_and(|p| p.advertised_preview) {
+        let daemon = if plugin.as_ref().is_none_or(|p| p.advertised_preview) {
             Daemon::providing(&[
                 "transient-preview/v1",
                 "transient-preview-once/v1",
@@ -721,7 +722,10 @@ async fn files_redacted_scoped_card_with_requester_ref_and_carrier_dedup_key() {
     let row = &f.rows()[0];
     assert_eq!(body["requester_ref"], row.request_id);
     assert_eq!(body["dedup_key"], format!("{CARRIER}:original"));
-    assert_eq!(body["preview"]["text"], "note: [withheld]\ntext: hello");
+    assert_eq!(
+        body["transient_preview"]["text"],
+        "note: [withheld]\ntext: hello"
+    );
     assert_eq!(
         body["options"][1],
         json!({"id":"always_action", "label":"Always allow this Fonso to do this", "effect":"grant"})
@@ -1344,8 +1348,8 @@ async fn approval_card_previews_are_recorded_for_the_apps() {
     ));
     let body = reviewed.ops(CONSENT_REQUEST)[0].clone();
     assert_eq!(
-        body["preview"],
-        json!({"label":"Will send","text":"text: hello\nsecond line"})
+        body["transient_preview"],
+        json!({"label":"Will send","text":"text: hello\nsecond line","complete":true})
     );
     pin_filing(folder, "reviewed-connection.json", body);
 }

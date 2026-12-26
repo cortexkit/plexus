@@ -3,7 +3,8 @@
 The `consent.request` params Service Connections (Plexus) sends to Approvals
 (Cingulate) for an ask-first call to a server-listed plugin tool
 (`tools: "from_server"`), whether or not the package names the tool. Each card carries the call's own arguments as
-`transient_preview` and never a stored `preview`; Approvals keeps the text in
+`transient_preview` and never a stored `preview`, like the cards of every other
+service; Approvals keeps the text in
 memory only and records `preview_digest`. The contract is the "Temporary
 previews (next)" sections of Cingulate's `consent-requester-v2.md`, and the
 Cingulate samples it is checked against are under

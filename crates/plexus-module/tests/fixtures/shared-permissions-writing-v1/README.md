@@ -21,7 +21,7 @@ Each file holds `{request, reply}` unless the table says something else.
 | `switch-grant.json` | The signed permission comes back and counts at once |
 | `switch-grant-changed.json` | The plugin was updated after `prepare`. Read `prepare` again and show the new lines |
 | `switch-grant-signer-unknown.json` | This computer doesn't know the signing device yet. Send the same again later |
-| `access-list.json` | `shared: true` on access that comes from such a permission. The member is missing otherwise |
+| `access-list.json` | `shared: true` and `fleet` on access that comes from such a permission. Both members are missing otherwise |
 
 `picks_digest` leaves out `grant`, because its ids and times differ at each check. Nothing else in
 `grant` differs between two checks of the same state.
@@ -37,6 +37,13 @@ If `from_ms` is present, say “Counts on this computer only. On all your comput
 doesn't know, `name` is missing and `name_source` is `"unknown"`; an app then says "another
 computer". Only `card`, which the library `cingulate-grant` makes, has "Unknown computer ‹short id›"
 there.
+
+`fleet` in a row of `plugin_access.list` is the same object as in the row of `permissions.list`
+whose `id` is the `permission_id`, and it's there under the same conditions. To turn the plugin off
+on all computers, name `grant_id` and `row_key` together with the `permission_id` (as `id`) in the
+removal that Approvals takes. A row with `shared: true` but without `fleet` comes from an older
+Service Connections, or from a computer that can't read its signed records just now. There's no
+record to name then.
 
 `publish_accepts: ["subject_names"]` in the reply of `plugin_access.prepare` says that Approvals on
 this computer takes the names together with the signed permission (`fleet.record_publish`), for its

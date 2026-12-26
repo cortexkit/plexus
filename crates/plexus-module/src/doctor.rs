@@ -15,13 +15,39 @@ use crate::{catalog_loader, settings, DEFAULT_MODULE_ID};
 mod store;
 
 const MANIFEST: &str = include_str!("../doctor-manifest.json");
-const CATALOG_UNREADABLE: &str = "Service Connections won't start because it can't read some catalog files. Run ck-plexus --check-catalog on the folder shown, or restore Service Connections from Backup & Restore in Alfonso Desktop.";
-const JOURNAL_UNREADABLE: &str = "A record of removed permissions is damaged, so Service Connections won't start. Restore Service Connections from Backup & Restore in Alfonso Desktop.";
+/// The folder that a person has to find. A plain report prints only the summary,
+/// without the path in the evidence.
+macro_rules! data_folder {
+    () => {
+        if cfg!(windows) {
+            r"%LOCALAPPDATA%\cortexkit\plexus"
+        } else {
+            "~/.local/share/cortexkit/plexus"
+        }
+    };
+}
+
+// `ck upgrade` leaves the catalog alone while the version is current.
+const CATALOG_UNREADABLE: &str = "Service Connections can't start because it can't read its catalog files. Run `ck setup plexus` to put them back.";
+const JOURNAL_AFTER: &str = "Move that file away only if you haven't put back an older store.db. Otherwise permissions that you removed since then count again.";
 // A running program and a crash both leave SQLite's extra files behind, and
 // nothing here can tell which it was. Say both, with the way out.
-const STORE_IN_USE: &str = "Service Connections' store is in use, or a crash or power cut left it open, so this check skipped it. If Service Connections won't start, restore it from Backup & Restore in Alfonso Desktop.";
+const STORE_IN_USE: &str = "Service Connections is running, or a crash left its database open, so this check skipped it. To check it, run `ck doctor --full`. If it isn't running, run `ck module start plexus`.";
 const STORE_NEWER_THAN_PROGRAM: &str = "Service Connections' store was upgraded by a newer build. This build still runs on it but may ignore what the newer build added. Run `ck upgrade` to install the newest release.";
-const STORE_CORRUPT: &str = "Service Connections' store failed its integrity check. Restore Service Connections from Backup & Restore in Alfonso Desktop.";
+const STORE_AFTER: &str = "With a new database, plugins, keys and bots come back. Set again: Fonsos' access, \"Always allow\", limits, watches, code search, added servers, blocks for services you reconnect. Keep the old file.";
+
+fn store_corrupt() -> String {
+    format!("Service Connections' database is damaged. Run `ck module stop plexus`, move store.db and any store.db-* files out of {}, then run `ck module start plexus`.", data_folder!())
+}
+
+/// Several files can be damaged at once, and their names don't all fit.
+fn journal_unreadable(files: &[&str]) -> String {
+    let files = match files {
+        [file] => *file,
+        _ => "what `ck doctor --json` names",
+    };
+    format!("A list of removed permissions is damaged, so Service Connections can't start. Run `ck module stop plexus`, move {files} out of {}, then start it.", data_folder!())
+}
 
 pub fn run(args: &[impl AsRef<OsStr>]) -> ExitCode {
     module::run(
@@ -126,6 +152,10 @@ fn check_journals(data_dir: &Path, findings: &mut Vec<Finding>) -> Result<(), Ch
     if issues.is_empty() {
         return Ok(());
     }
+    let files: Vec<_> = issues
+        .iter()
+        .filter_map(|issue| issue.path.file_name()?.to_str())
+        .collect();
     let mut evidence = Vec::new();
     for (index, issue) in issues.iter().enumerate() {
         let index = index + 1;
@@ -141,8 +171,14 @@ fn check_journals(data_dir: &Path, findings: &mut Vec<Finding>) -> Result<(), Ch
     findings.push(finding(
         "journal.unreadable",
         Severity::Error,
-        JOURNAL_UNREADABLE,
+        &journal_unreadable(&files),
         evidence,
+    )?);
+    findings.push(finding(
+        "journal.unreadable.after",
+        Severity::Error,
+        JOURNAL_AFTER,
+        Vec::new(),
     )?);
     Ok(())
 }
@@ -212,10 +248,14 @@ mod tests {
     fn doctor_finding_summaries_fit_the_wire_limit() {
         for summary in [
             CATALOG_UNREADABLE,
-            JOURNAL_UNREADABLE,
+            // The longest name of a journal.
+            &journal_unreadable(&["federated-deletions.jsonl"]),
+            &journal_unreadable(&["rule-revocations.jsonl", "restrictions.jsonl"]),
+            JOURNAL_AFTER,
             STORE_IN_USE,
             STORE_NEWER_THAN_PROGRAM,
-            STORE_CORRUPT,
+            &store_corrupt(),
+            STORE_AFTER,
         ] {
             assert!((1..=200).contains(&summary.chars().count()), "{summary}");
             assert!(

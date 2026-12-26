@@ -10,6 +10,13 @@ use plexus_core::storage::MIGRATIONS;
 use plexus_core::test_scratch::Scratch;
 use rusqlite::Connection;
 
+/// Where a person finds the files of an installed Service Connections.
+const DATA_FOLDER: &str = if cfg!(windows) {
+    r"%LOCALAPPDATA%\cortexkit\plexus"
+} else {
+    "~/.local/share/cortexkit/plexus"
+};
+
 const VALID_CATALOG: &str = include_str!("../../../../catalog/github_rest.jsonc");
 
 // Join each part: the conformance kit may hand out Windows verbatim roots, where
@@ -196,6 +203,10 @@ fn doctor_reports_store_corruption_only_in_full_mode() {
     let output = homes.check(Mode::Full);
     let finding = expect_finding(&output, "store.corrupt");
     expect_path(finding, "store_file", &store);
+    // A plain report prints only the summaries, so they must name the folder.
+    assert!(finding.summary().contains(DATA_FOLDER), "{finding:?}");
+    let after = expect_finding(&output, "store.corrupt.after");
+    assert_eq!(after.severity(), finding.severity());
     assert!(finding.evidence().iter().any(|entry| {
         entry.name() == "first_problem"
             && matches!(entry.value(), EvidenceValue::Ref(detail) if !detail.is_empty())
@@ -290,6 +301,19 @@ fn doctor_reports_malformed_journal_lines_without_replaying() {
         expect_count(finding, &format!("line_{index}"), line);
     }
     assert_eq!(finding.evidence().len(), 10);
+    let after = expect_finding(&output, "journal.unreadable.after");
+    assert_eq!(after.severity(), finding.severity());
+    // With one damaged file, its name is in the text itself.
+    for path in [&rule, &federated, &restrictions, &shared_denies] {
+        fs::remove_file(path).unwrap();
+    }
+    let output = homes.check(Mode::Quick);
+    let text = expect_finding(&output, "journal.unreadable").summary();
+    assert!(
+        text.contains("move grant-revocations.jsonl out of"),
+        "{text}"
+    );
+    assert!(text.contains(DATA_FOLDER), "{text}");
     assert_eq!(fs::read(grant).unwrap(), grant_content);
     assert!(!homes.store().exists());
 }

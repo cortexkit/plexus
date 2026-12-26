@@ -84,7 +84,9 @@ choice saves only the rules shown in that offer, for the identity on the card.
 The system keeps the offered choices with the request and checks them against
 the current call before granting new authority. Cards for declared targets show
 the complete secret-filtered argument preview rather than truncating recipient
-lists or message text.
+lists or message text. Approvals keeps that preview in memory only, while the card
+is pending. The labels of the lasting choices, which can name one address or
+domain, are part of the card that it stores.
 
 ## Managing and backing up rules
 
@@ -116,4 +118,7 @@ startup so restoring an older database with the journal cannot revive a revoked
 allow. Nightly backup captures the journal after the database. Added
 allow rules are not journaled. Deny rules are: adding and revoking one goes to
 `restrictions.jsonl` beside the database, so a restore of an older database
-can't drop a rule that is still in force.
+can't drop a rule that is still in force. If the database is lost altogether, a
+connection that a person makes again starts without the old deny rules. One that
+Plexus makes by itself (for a Fonso's bot, a stored search key or the GitHub key)
+takes over what the journal has in force for its id.

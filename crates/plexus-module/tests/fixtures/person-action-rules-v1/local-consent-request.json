@@ -40,10 +40,6 @@
       "label": "Don't allow"
     }
   ],
-  "preview": {
-    "label": "Will send",
-    "text": "to: abc@example.com\ntext: hello"
-  },
   "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",
   "requester_ref": "req_fixture",
   "target": {
@@ -51,5 +47,10 @@
     "label": "Mock Chat"
   },
   "title": "Post a message on Mock Chat",
+  "transient_preview": {
+    "complete": true,
+    "label": "Will send",
+    "text": "to: abc@example.com\ntext: hello"
+  },
   "urgency": "normal"
 }
