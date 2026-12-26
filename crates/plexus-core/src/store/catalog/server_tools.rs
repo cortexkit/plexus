@@ -1,5 +1,6 @@
 use super::tool_changes::{record_tool_list_change, ToolNames};
 use super::*;
+use std::collections::BTreeMap;
 
 const NEW_TOOL: &str = "new_tool_requires_approval";
 const CHANGED_TOOL: &str = "tool_changed_requires_approval";
@@ -281,6 +282,92 @@ fn follows_service_changes(conn: &rusqlite::Connection, principal: &str, connect
     .is_ok_and(|package| !crate::storage::catalog_plugins::is_local_plugin(&package))
 }
 
+/// An observation in the form that its row has. It is made before the writer is
+/// taken: a list can have thousands of tools with long schemas, it's read again
+/// each minute, and other writes must not wait while it's turned into text.
+struct EncodedObservation<'a> {
+    seen: &'a ServerObservation,
+    /// Without the schema, which is in `schema`.
+    action: CatalogActionInput,
+    schema: String,
+    reconciliation: Option<String>,
+    tags: String,
+    annotations: Option<String>,
+    output_schema: Option<String>,
+}
+
+impl<'a> EncodedObservation<'a> {
+    fn new(seen: &'a ServerObservation) -> serde_json::Result<Self> {
+        let encode = |value: &Value| serde_json::to_string(value);
+        let mut action = seen.action.clone();
+        let schema = encode(&std::mem::take(&mut action.schema))?;
+        Ok(Self {
+            seen,
+            schema,
+            reconciliation: action.reconciliation.as_ref().map(encode).transpose()?,
+            tags: serde_json::to_string(&seen.tags)?,
+            annotations: seen
+                .annotations
+                .is_object()
+                .then(|| encode(&seen.annotations))
+                .transpose()?,
+            output_schema: seen.output_schema.as_ref().map(encode).transpose()?,
+            action,
+        })
+    }
+}
+
+/// What the store has about a connection's tools, read once for a whole list.
+struct StoredTools {
+    rows: BTreeMap<String, PreviousTool>,
+    /// Whether the person switched a tool off, and their label for it.
+    choices: BTreeMap<String, (bool, Option<String>)>,
+    subscriptions: HashMap<String, Vec<ActiveSubscription>>,
+}
+
+impl StoredTools {
+    fn read(
+        conn: &rusqlite::Connection,
+        principal: &str,
+        connection: &str,
+    ) -> rusqlite::Result<Self> {
+        let rows = conn
+            .prepare_cached(
+                "SELECT name, tool_pinned_schema_hash, tool_pinned_annotations_hash,
+                    quarantine_reason, schema_hash, tool_annotations_hash, status='disabled'
+                 FROM catalog_actions WHERE principal=?1 AND connection_id=?2",
+            )?
+            .query_map((principal, connection), |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    PreviousTool {
+                        schema_pin: row.get(1)?,
+                        annotations_pin: row.get(2)?,
+                        reason: row.get(3)?,
+                        schema_hash: row.get(4)?,
+                        annotations_hash: row.get(5)?,
+                        disabled: row.get(6)?,
+                    },
+                ))
+            })?
+            .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+        let choices = conn
+            .prepare_cached(
+                "SELECT action, off, label_override FROM connection_tool_choices
+                 WHERE principal=?1 AND connection_id=?2",
+            )?
+            .query_map((principal, connection), |row| {
+                Ok((row.get::<_, String>(0)?, (row.get(1)?, row.get(2)?)))
+            })?
+            .collect::<rusqlite::Result<BTreeMap<_, _>>>()?;
+        Ok(Self {
+            rows,
+            choices,
+            subscriptions: active_subscriptions_by_action(conn, principal, connection)?,
+        })
+    }
+}
+
 /// A tool's row as the previous observation left it.
 struct PreviousTool {
     schema_pin: Option<String>,
@@ -307,44 +394,30 @@ struct Observed {
 
 fn observe(
     conn: &rusqlite::Connection,
-    observation: &ServerObservation,
+    encoded: &EncodedObservation<'_>,
+    stored: &StoredTools,
     first: bool,
     follows_service: bool,
     now: i64,
 ) -> rusqlite::Result<Observed> {
-    let mut action = observation.action.clone();
-    let key = (&action.principal, &action.connection_id, &action.name);
-    let previous = conn
-        .query_row(
-            "SELECT tool_pinned_schema_hash, tool_pinned_annotations_hash, quarantine_reason,
-                schema_hash, tool_annotations_hash, status='disabled' FROM catalog_actions
-             WHERE principal=?1 AND connection_id=?2 AND name=?3",
-            key,
-            |row| {
-                Ok(PreviousTool {
-                    schema_pin: row.get(0)?,
-                    annotations_pin: row.get(1)?,
-                    reason: row.get(2)?,
-                    schema_hash: row.get(3)?,
-                    annotations_hash: row.get(4)?,
-                    disabled: row.get(5)?,
-                })
-            },
-        )
-        .optional()?;
-    let same_as_last_seen = previous.as_ref().is_some_and(|previous| {
+    let observation = encoded.seen;
+    let mut action = encoded.action.clone();
+    let previous = stored.rows.get(&action.name);
+    let same_as_last_seen = previous.is_some_and(|previous| {
         previous.schema_hash == action.schema_hash
             && previous.annotations_hash.as_ref() == Some(&observation.annotations_hash)
     });
-    let was_offered = previous.as_ref().is_some_and(|previous| !previous.disabled);
+    let was_offered = previous.is_some_and(|previous| !previous.disabled);
     let known = previous.is_some();
     let (mut pins, previous_reason) = previous.map_or(((None, None), None), |previous| {
         (
-            (previous.schema_pin, previous.annotations_pin),
-            previous.reason,
+            (
+                previous.schema_pin.clone(),
+                previous.annotations_pin.clone(),
+            ),
+            previous.reason.as_deref(),
         )
     });
-    let previous_reason = previous_reason.as_deref();
     let pinned = pins.0.as_ref() == Some(&action.schema_hash)
         && pins.1.as_ref() == Some(&observation.annotations_hash);
     let current_pins = || {
@@ -418,42 +491,29 @@ fn observe(
             ),
         )? != 0;
     }
-    let choice: Option<(bool, Option<String>)> = conn
-        .query_row(
-            "SELECT off, label_override FROM connection_tool_choices
-         WHERE principal=?1 AND connection_id=?2 AND action=?3",
-            (&action.principal, &action.connection_id, &action.name),
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    if let Some(override_label) = choice.as_ref().and_then(|(_, label)| label.as_ref()) {
+    let (off, label_override) = match stored.choices.get(&action.name) {
+        Some((off, label)) => (*off, label.as_deref().filter(|_| !label_dropped)),
+        None => (false, None),
+    };
+    if let Some(override_label) = label_override {
         action.risk = risk_for_choice(override_label).into();
         action.ask_first = action.risk != "read" || observation.read_ask_first;
-        label.clone_from(override_label);
+        label = override_label.to_owned();
         source = "you";
     }
     if reason.is_some() {
         action.status = "quarantined".into();
         action.quarantine_reason = reason;
     }
-    let encode = |value: &Value| {
-        serde_json::to_string(value)
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
-    };
     upsert_catalog_action_row(
         conn,
         &action,
-        &encode(&action.schema)?,
-        action
-            .reconciliation
-            .as_ref()
-            .map(encode)
-            .transpose()?
-            .as_deref(),
+        &encoded.schema,
+        encoded.reconciliation.as_deref(),
         None,
         now,
     )?;
-    conn.execute(
+    conn.prepare_cached(
         "UPDATE catalog_actions SET tool_label=?4, tool_label_source=?5, tool_tags_json=?6,
             tool_annotations_json=?7, tool_annotations_hash=?8, tool_description=?9,
             tool_pinned_schema_hash=?10, tool_pinned_annotations_hash=?11, tool_read_ask_first=?12,
@@ -465,45 +525,43 @@ fn observe(
              OR tool_description IS NOT ?9 OR tool_pinned_schema_hash IS NOT ?10
              OR tool_pinned_annotations_hash IS NOT ?11 OR tool_read_ask_first IS NOT ?12
              OR tool_output_schema_json IS NOT ?13)",
-        rusqlite::params![
-            action.principal,
-            action.connection_id,
-            action.name,
-            label,
-            source,
-            encode(&serde_json::json!(observation.tags))?,
-            observation
-                .annotations
-                .as_object()
-                .map(|_| encode(&observation.annotations))
-                .transpose()?,
-            observation.annotations_hash,
-            observation.description,
-            pins.0,
-            pins.1,
-            observation.read_ask_first,
-            observation.output_schema.as_ref().map(encode).transpose()?,
-            now
-        ],
-    )?;
+    )?
+    .execute(rusqlite::params![
+        action.principal,
+        action.connection_id,
+        action.name,
+        label,
+        source,
+        encoded.tags,
+        encoded.annotations,
+        observation.annotations_hash,
+        observation.description,
+        pins.0,
+        pins.1,
+        observation.read_ask_first,
+        encoded.output_schema,
+        now
+    ])?;
     // From here on also for a tool whose row didn't change: a call can have been
     // reserved, or a watch resumed, since the tool was held or switched off.
-    let off = choice.is_some_and(|(off, _)| off);
     if off || replaced || action.status == "quarantined" {
         invalidate(conn, &action.principal, &action.connection_id, &action.name)?;
     }
-    suspend_subscriptions_for_action(
-        conn,
-        &action.principal,
-        &action.connection_id,
-        &action.name,
-        if off {
-            Some("disabled")
-        } else {
-            catalog_suspension_reason(&action)
-        },
-        now,
-    )?;
+    if let Some(subscriptions) = stored.subscriptions.get(&action.name) {
+        suspend_subscriptions(
+            conn,
+            &action.principal,
+            &action.connection_id,
+            subscriptions,
+            &action.schema_hash,
+            if off {
+                Some("disabled")
+            } else {
+                catalog_suspension_reason(&action)
+            },
+            now,
+        )?;
+    }
     Ok(Observed {
         added: !was_offered,
         changed: was_offered && (replaced || !same_as_last_seen),
@@ -526,11 +584,11 @@ fn invalidate(
     connection: &str,
     name: &str,
 ) -> rusqlite::Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "UPDATE reservations SET status='invalidated' WHERE principal=?1 AND connection_id=?2
          AND action=?3 AND status='reserved'",
-        (owner, connection, name),
-    )?;
+    )?
+    .execute((owner, connection, name))?;
     Ok(())
 }
 
@@ -565,20 +623,18 @@ impl PlexusStore {
         observations: &[ServerObservation],
         local_changed: bool,
     ) -> Result<(), StoreError> {
+        let observations = observations
+            .iter()
+            .map(EncodedObservation::new)
+            .collect::<serde_json::Result<Vec<_>>>()
+            .map_err(|error| StoreError::Backend(error.to_string()))?;
         let accepted = self.inner.with_overview_write(|conn| {
             // A response from the previous address cannot finish the new listing.
             if listing_address(conn, principal, connection)?.as_deref() != Ok(address) {
                 return Ok(None);
             }
-            let mut query = conn.prepare(
-                "SELECT name, status FROM catalog_actions WHERE principal=?1 AND connection_id=?2",
-            )?;
-            let existing = query
-                .query_map((principal, connection), |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let first = existing.is_empty();
+            let stored = StoredTools::read(conn, principal, connection)?;
+            let first = stored.rows.is_empty();
             let listed_before: bool = conn.query_row(
                 "SELECT tool_listing='listed' OR EXISTS(SELECT 1 FROM catalog_actions a
                     WHERE a.principal=?1 AND a.connection_id=?2 AND a.tool_annotations_hash IS NOT NULL)
@@ -586,7 +642,7 @@ impl PlexusStore {
                 (principal, connection),
                 |row| row.get(0),
             )?;
-            if observations.is_empty() && existing.iter().any(|(_, status)| status != "disabled") {
+            if observations.is_empty() && stored.rows.values().any(|row| !row.disabled) {
                 return Ok(None);
             }
             let now = now_ms();
@@ -594,9 +650,9 @@ impl PlexusStore {
             let mut names = ToolNames::default();
             let mut replaced = Vec::new();
             let mut dropped_labels = Vec::new();
-            for observation in observations {
+            for observation in &observations {
                 let name = observation.action.name.as_str();
-                let observed = observe(conn, observation, first, follows_service, now)?;
+                let observed = observe(conn, observation, &stored, first, follows_service, now)?;
                 if observed.added {
                     names.added.insert(name);
                 } else if observed.changed {
@@ -615,8 +671,8 @@ impl PlexusStore {
                 .iter()
                 .map(|o| o.action.name.as_str())
                 .collect::<std::collections::HashSet<_>>();
-            for (name, status) in &existing {
-                if status != "disabled" && !present.contains(name.as_str()) {
+            for (name, row) in &stored.rows {
+                if !row.disabled && !present.contains(name.as_str()) {
                     disable_catalog_action_on_conn(conn, principal, connection, name, now)?;
                     names.removed.insert(name);
                 }

@@ -1,6 +1,7 @@
 //! Reviewed catalog observations, manifests, and schema pinning.
 
 use super::*;
+use std::collections::{HashMap, HashSet};
 
 /// The open-object schema a catalog row holds before anything has pinned a
 /// reviewed argument schema on it. Governance's undeclared-argument check
@@ -498,7 +499,7 @@ fn upsert_catalog_action_row(
     reviewed_schema: Option<&str>,
     observed_at_ms: i64,
 ) -> rusqlite::Result<()> {
-    conn.execute(
+    conn.prepare_cached(
         "INSERT INTO catalog_actions
             (connection_id, principal, name, title, schema_json, schema_hash,
              risk, severity, status, quarantine_reason, reconciliation_json,
@@ -539,23 +540,23 @@ fn upsert_catalog_action_row(
             OR catalog_actions.reviewed_schema_json IS NOT COALESCE(
                 excluded.reviewed_schema_json, catalog_actions.reviewed_schema_json
             )",
-        rusqlite::params![
-            input.connection_id,
-            input.principal,
-            input.name,
-            input.title,
-            schema,
-            input.schema_hash,
-            input.risk,
-            input.severity,
-            input.status,
-            input.quarantine_reason,
-            reconciliation,
-            input.ask_first,
-            observed_at_ms,
-            reviewed_schema,
-        ],
-    )?;
+    )?
+    .execute(rusqlite::params![
+        input.connection_id,
+        input.principal,
+        input.name,
+        input.title,
+        schema,
+        input.schema_hash,
+        input.risk,
+        input.severity,
+        input.status,
+        input.quarantine_reason,
+        reconciliation,
+        input.ask_first,
+        observed_at_ms,
+        reviewed_schema,
+    ])?;
     Ok(())
 }
 
@@ -614,6 +615,59 @@ fn catalog_suspension_reason(input: &CatalogActionInput) -> Option<&'static str>
     }
 }
 
+/// An active subscription, as far as a look at one of its actions needs it.
+struct ActiveSubscription {
+    subscription_id: String,
+    /// `None` for a probe: it reads several actions and pins none of them.
+    pinned_schema_hash: Option<String>,
+    /// Its last success, or when it was made.
+    covered_until_ms: i64,
+}
+
+impl ActiveSubscription {
+    /// Reads the columns `subscription_id`, `schema_hash` (null for a probe)
+    /// and the time, from `first` on.
+    fn from_row(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            subscription_id: row.get(first)?,
+            pinned_schema_hash: row.get(first + 1)?,
+            covered_until_ms: row.get(first + 2)?,
+        })
+    }
+}
+
+/// Every active subscription of a connection under each action that it reads.
+fn active_subscriptions_by_action(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection_id: &str,
+) -> rusqlite::Result<HashMap<String, Vec<ActiveSubscription>>> {
+    let mut statement = conn.prepare_cached(
+        "SELECT action, subscription_id,
+                CASE WHEN cursor_kind='probe' THEN NULL ELSE schema_hash END,
+                COALESCE(last_success_at_ms, created_at_ms)
+         FROM trigger_subscriptions
+         WHERE principal=?1 AND connection_id=?2 AND status='active'
+         UNION
+         SELECT a.value, s.subscription_id, NULL,
+                COALESCE(s.last_success_at_ms, s.created_at_ms)
+         FROM trigger_subscriptions s
+         JOIN probe_subscriptions p ON p.subscription_id=s.subscription_id,
+              json_each(p.actions) a
+         WHERE s.principal=?1 AND s.connection_id=?2 AND s.status='active'
+           AND s.cursor_kind='probe' AND a.type='text'",
+    )?;
+    let mut rows = statement.query((principal, connection_id))?;
+    let mut by_action = HashMap::<String, Vec<_>>::new();
+    while let Some(row) = rows.next()? {
+        by_action
+            .entry(row.get(0)?)
+            .or_default()
+            .push(ActiveSubscription::from_row(row, 1)?);
+    }
+    Ok(by_action)
+}
+
 /// Suspend active subscriptions when the refreshed catalog no longer confirms
 /// that their action is read-only. The catalog caller invokes this helper inside
 /// its write transaction, and this helper records the suspension reason before
@@ -626,10 +680,11 @@ fn suspend_subscriptions_for_action(
     base_reason: Option<&str>,
     observed_at_ms: i64,
 ) -> rusqlite::Result<()> {
+    let current_hash = action_schema_hash(conn, principal, connection_id, action)?;
     let subscriptions = {
         let mut statement = conn.prepare(
-            "SELECT subscription_id, CASE WHEN cursor_kind='probe' THEN ?4 ELSE schema_hash END,
-                    last_success_at_ms, created_at_ms
+            "SELECT subscription_id, CASE WHEN cursor_kind='probe' THEN NULL ELSE schema_hash END,
+                    COALESCE(last_success_at_ms, created_at_ms)
              FROM trigger_subscriptions
               WHERE principal = ?1 AND connection_id = ?2
                 AND status = 'active'
@@ -637,26 +692,36 @@ fn suspend_subscriptions_for_action(
                     SELECT 1 FROM probe_subscriptions p, json_each(p.actions) a
                     WHERE p.subscription_id = trigger_subscriptions.subscription_id AND a.value = ?3)))",
         )?;
-        let current_hash = action_schema_hash(conn, principal, connection_id, action)?;
-        let rows =
-            statement.query_map((principal, connection_id, action, current_hash), |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<i64>>(2)?,
-                    row.get::<_, i64>(3)?,
-                ))
-            })?;
+        let rows = statement.query_map((principal, connection_id, action), |row| {
+            ActiveSubscription::from_row(row, 0)
+        })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
+    suspend_subscriptions(
+        conn,
+        principal,
+        connection_id,
+        &subscriptions,
+        &current_hash,
+        base_reason,
+        observed_at_ms,
+    )
+}
 
-    let current_hash = if subscriptions.is_empty() {
-        None
-    } else {
-        Some(action_schema_hash(conn, principal, connection_id, action)?)
-    };
-    for (subscription_id, pinned_schema_hash, last_success_at_ms, created_at_ms) in subscriptions {
-        let reason = if Some(&pinned_schema_hash) != current_hash.as_ref() {
+/// The same for subscriptions of one action that were read already.
+/// `current_hash` is the hash that the action's row has now.
+fn suspend_subscriptions(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection_id: &str,
+    subscriptions: &[ActiveSubscription],
+    current_hash: &str,
+    base_reason: Option<&str>,
+    observed_at_ms: i64,
+) -> rusqlite::Result<()> {
+    for subscription in subscriptions {
+        let pinned = subscription.pinned_schema_hash.as_deref();
+        let reason = if pinned.is_some_and(|pinned| pinned != current_hash) {
             Some("schema_changed")
         } else {
             base_reason
@@ -664,20 +729,22 @@ fn suspend_subscriptions_for_action(
         let Some(reason) = reason else {
             continue;
         };
+        // A probe can have been suspended for another of its actions since it
+        // was read. It gets one gap, not one for each.
         let changed = conn.execute(
             "UPDATE trigger_subscriptions
              SET status = 'suspended', suspended_reason = ?1,
                  generation = generation + 1
              WHERE subscription_id = ?2 AND status = 'active'",
-            (reason, &subscription_id),
+            (reason, &subscription.subscription_id),
         )?;
         if changed != 0 {
             insert_gap_row(
                 conn,
                 principal,
                 connection_id,
-                &subscription_id,
-                last_success_at_ms.unwrap_or(created_at_ms),
+                &subscription.subscription_id,
+                subscription.covered_until_ms,
                 observed_at_ms,
                 reason,
                 observed_at_ms,
@@ -1073,8 +1140,9 @@ impl PlexusStore {
                 let still_taken = own && still_taken.contains(&input.name);
                 refresh_catalog_action_on_conn(conn, input.clone(), now, still_taken)?;
             }
+            let present: HashSet<&str> = actions.iter().map(|input| input.name.as_str()).collect();
             for name in existing {
-                if !actions.iter().any(|input| input.name == name) {
+                if !present.contains(name.as_str()) {
                     disable_catalog_action_on_conn(conn, principal, connection_id, &name, now)?;
                 }
             }
