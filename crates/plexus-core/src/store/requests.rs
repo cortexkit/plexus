@@ -1027,18 +1027,32 @@ impl PlexusStore {
 
     /// Record that a scoped approval is held unsent, waiting for its scope to
     /// be confirmed. Only an approval still `approved` is marked.
+    ///
+    /// Answers whether the approval's call is still to end somewhere else than
+    /// in the attempt `attempt_request_id`: in a retry, or in another attempt
+    /// that has claimed the approval meanwhile.
     pub(crate) fn hold_scoped_approval(
         &self,
         principal: &str,
         request_id: &str,
-    ) -> Result<(), StoreError> {
+        attempt_request_id: &str,
+    ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute(
+            let held = conn.execute(
                 "UPDATE action_requests SET scope_outcome = ?1
                  WHERE principal = ?2 AND request_id = ?3 AND status = 'approved'",
                 rusqlite::params![crate::scope::APPROVED_WAITING, principal, request_id],
             )?;
-            Ok(())
+            if held != 0 {
+                return Ok(true);
+            }
+            conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM action_requests
+                 WHERE principal = ?1 AND request_id = ?2 AND status = 'consumed'
+                   AND claimed_request_id IS NOT NULL AND claimed_request_id <> ?3)",
+                (principal, request_id, attempt_request_id),
+                |row| row.get(0),
+            )
         })
     }
 
@@ -1047,20 +1061,19 @@ impl PlexusStore {
     /// it was not run and why. `consumed` rather than a new status keeps the
     /// table's status check intact, and a binary from before scopes, which
     /// does not know this column, still reads the row as spent after a
-    /// rollback.
+    /// rollback. Answers whether this call retired it.
     pub(crate) fn refuse_scoped_approval(
         &self,
         principal: &str,
         request_id: &str,
         reason: &str,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute(
+            Ok(conn.execute(
                 "UPDATE action_requests SET status = 'consumed', scope_outcome = ?1
                  WHERE principal = ?2 AND request_id = ?3 AND status = 'approved'",
                 rusqlite::params![format!("not_run:{reason}"), principal, request_id],
-            )?;
-            Ok(())
+            )? != 0)
         })
     }
 

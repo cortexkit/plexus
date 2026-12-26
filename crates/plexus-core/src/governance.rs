@@ -13,6 +13,7 @@ pub use lasting_choice::{OtherComputers, PersonsComputers};
 mod plugin_tests;
 mod reservation;
 
+use held_approvals::RetriedApproval;
 use reservation::{approval_scope_of, reservation_record};
 
 use std::{borrow::Cow, sync::Arc};
@@ -3090,7 +3091,7 @@ where
                 },
             });
         }
-        self.dispatch_approved(request, decider)
+        self.dispatch_approved(request, decider).result
     }
 
     /// Everything that must hold before `decider` may approve this request,
@@ -3175,21 +3176,12 @@ where
                 break;
             }
             tried += 1;
+            let waited = RetriedApproval::of(&request);
             let principal = request.principal.clone();
             let request_id = request.request_id.clone();
             if request.expires_at <= self.now_ms() {
                 // The approval lapsed while held: nothing will ever send it.
-                if let Err(error) =
-                    self.store
-                        .refuse_scoped_approval(&principal, &request_id, SCOPE_UNVERIFIABLE)
-                {
-                    tracing::error!(
-                        target: "governance",
-                        %request_id,
-                        %error,
-                        "could not retire lapsed approval"
-                    );
-                }
+                self.retire_waiting_approval(&waited, SCOPE_UNVERIFIABLE);
                 tracing::warn!(
                     target: "governance",
                     %request_id,
@@ -3217,15 +3209,17 @@ where
                     ApprovalScopeVerdict::Run => {}
                     ApprovalScopeVerdict::Hold(_) => continue,
                     ApprovalScopeVerdict::Refuse(code) => {
-                        let _ = self
-                            .store
-                            .refuse_scoped_approval(&principal, &request_id, code);
+                        self.retire_waiting_approval(&waited, code);
                         self.audit_approval_resolution(&request, &decider, code);
                         continue;
                     }
                 }
             }
-            if let Err(denial) = self.dispatch_approved(request, &decider) {
+            let dispatched = self.dispatch_approved(request, &decider);
+            if let (Ok(outcome), true) = (&dispatched.result, dispatched.ended) {
+                self.report_retried_approval(&waited, execution_from_dispatch(outcome));
+            }
+            if let Err(denial) = dispatched.result {
                 if denial.clears_by_waiting() {
                     // A passing condition (store, vault, residence, ...)
                     // refused it, not its authority: keep it waiting so a
@@ -3247,17 +3241,7 @@ where
                     reason = %denial.reason_code(),
                     "held approval not run: re-authorization refused it"
                 );
-                if let Err(error) =
-                    self.store
-                        .refuse_scoped_approval(&principal, &request_id, denial.reason_code())
-                {
-                    tracing::error!(
-                        target: "governance",
-                        %request_id,
-                        %error,
-                        "could not retire refused approval"
-                    );
-                }
+                self.retire_waiting_approval(&waited, denial.reason_code());
             }
         }
         tried

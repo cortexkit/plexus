@@ -174,10 +174,11 @@ where
                 scope_epoch = bound.scope_epoch,
                 "approval held unsent: its scope is not confirmed yet"
             );
-            if let Err(error) = self
-                .store
-                .hold_scoped_approval(&reservation.principal, &bound.request_id)
-            {
+            if let Err(error) = self.store.hold_scoped_approval(
+                &reservation.principal,
+                &bound.request_id,
+                &reservation.request_id,
+            ) {
                 tracing::error!(
                     target: "governance",
                     request_id = %bound.request_id,

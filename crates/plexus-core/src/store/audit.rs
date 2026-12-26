@@ -185,7 +185,9 @@ fn prune_ceremony_history_on_conn(
     retention: i64,
 ) -> rusqlite::Result<()> {
     let cutoff = now.saturating_sub(retention);
-    conn.execute("UPDATE action_requests SET status='expired' WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests WHERE status IN ('pending','approved') AND expires_at<=?1 ORDER BY expires_at LIMIT ?2)",(now, CEREMONY_RETENTION_BATCH_ROWS))?;
+    // An approval that waits for a retry is ended by that retry, which also
+    // tells the person's card that nothing was sent.
+    conn.execute("UPDATE action_requests SET status='expired' WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests WHERE status IN ('pending','approved') AND expires_at<=?1 AND scope_outcome IS NOT 'approved_waiting' ORDER BY expires_at LIMIT ?2)",(now, CEREMONY_RETENTION_BATCH_ROWS))?;
     conn.execute("UPDATE binding_tickets SET status='expired' WHERE (principal,ticket_id) IN (SELECT principal,ticket_id FROM binding_tickets WHERE status='issued' AND expires_at<=?1 ORDER BY expires_at LIMIT ?2)",(now, CEREMONY_RETENTION_BATCH_ROWS))?;
     conn.execute("DELETE FROM consent_call_keys WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests WHERE status IN ('consumed','denied','expired','cancelled') AND settled_at_ms<?1 ORDER BY settled_at_ms LIMIT ?2)",(cutoff, CEREMONY_RETENTION_BATCH_ROWS))?;
     conn.execute("DELETE FROM action_requests WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests WHERE status IN ('consumed','denied','expired','cancelled') AND settled_at_ms<?1 ORDER BY settled_at_ms LIMIT ?2)",(cutoff, CEREMONY_RETENTION_BATCH_ROWS))?;

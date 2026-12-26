@@ -5,7 +5,7 @@
 use super::*;
 use crate::consent_card::{
     ElicitationCallError, ElicitationRoute, CONSENT_AWAIT, CONSENT_DETACH, CONSENT_GET,
-    CONSENT_REQUEST,
+    CONSENT_REPORT_EXECUTION, CONSENT_REQUEST, CONSENT_WITHDRAW,
 };
 use crate::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
 use crate::test_scratch::Scratch;
@@ -22,6 +22,9 @@ struct Approvals {
     advertised: AtomicBool,
     filed: Mutex<Vec<Value>>,
     outcomes: Mutex<VecDeque<&'static str>>,
+    /// The cards that were told how their call ended, and how.
+    reports: Mutex<Vec<(String, String)>>,
+    withdrawn: Mutex<Vec<String>>,
 }
 
 impl Approvals {
@@ -30,6 +33,8 @@ impl Approvals {
             advertised: advertised.into(),
             filed: Mutex::default(),
             outcomes: Mutex::default(),
+            reports: Mutex::default(),
+            withdrawn: Mutex::default(),
         })
     }
 
@@ -39,6 +44,10 @@ impl Approvals {
 
     fn filed(&self) -> Vec<Value> {
         self.filed.lock().unwrap().clone()
+    }
+
+    fn reports(&self) -> Vec<(String, String)> {
+        self.reports.lock().unwrap().clone()
     }
 }
 
@@ -93,6 +102,16 @@ impl ElicitationRoute for Approvals {
                 .unwrap_or("pending");
             let id = params["elicitation_id"].as_str().unwrap();
             return Ok(record(filed.last().unwrap(), id, outcome));
+        }
+        let text = |member: &str| params[member].as_str().unwrap().to_owned();
+        match operation {
+            CONSENT_REPORT_EXECUTION => self
+                .reports
+                .lock()
+                .unwrap()
+                .push((text("elicitation_id"), text("execution"))),
+            CONSENT_WITHDRAW => self.withdrawn.lock().unwrap().push(text("elicitation_id")),
+            other => panic!("unexpected call {other}"),
         }
         Ok(Value::Null)
     }
@@ -752,4 +771,129 @@ fn a_card_is_filed_after_one_reading_of_what_approvals_declares() {
     );
     assert_eq!(plugin.approvals.filed().len(), 1);
     assert_eq!(route.readings.load(Ordering::SeqCst), 2);
+}
+
+/// A daemon that may not answer, as during its restart.
+#[derive(Default)]
+struct Daemon(Mutex<Option<ScopeStatus>>);
+
+impl Daemon {
+    fn says(&self, status: Option<ScopeStatus>) {
+        *self.0.lock().unwrap() = status;
+    }
+}
+
+impl ScopeReader for Daemon {
+    fn describe(&self, owner: &str, scope: &str) -> Result<ScopeDescription, ScopeReadError> {
+        match *self.0.lock().unwrap() {
+            Some(status) => Agent(status).describe(owner, scope),
+            None => Err(ScopeReadError("the daemon is restarting".into())),
+        }
+    }
+}
+
+/// A plugin whose call the person approved while the daemon didn't answer.
+fn approved_without_an_answer(call_key: &str) -> (Plugin, Arc<Daemon>, String) {
+    let mut plugin = plugin();
+    let daemon = Arc::new(Daemon::default());
+    daemon.says(Some(ScopeStatus::Live));
+    plugin.engine = plugin.engine.clone().with_scope_reader(daemon.clone());
+    let id = held(&plugin.engine, send("hello").with_call_key(call_key));
+    daemon.says(None);
+    let outcome = settle(&plugin, &id, "approve").unwrap();
+    assert_eq!(outcome.transmission, TransmissionState::NotSent);
+    assert_eq!(stored(&plugin, &id).status, "approved");
+    (plugin, daemon, id)
+}
+
+fn retry(plugin: &Plugin) {
+    plugin.engine.store().sql_for_test(|conn| {
+        conn.execute("UPDATE action_requests SET scope_checked_at_ms = 0", [])?;
+        Ok(())
+    });
+    assert_eq!(plugin.engine.retry_waiting_approvals(10), 1);
+}
+
+fn told(execution: &str) -> Vec<(String, String)> {
+    vec![("card-1".into(), execution.into())]
+}
+
+/// The person must not read "not executed" while the call can still run: they
+/// may do the work a second time.
+#[test]
+fn a_card_says_how_a_call_ended_only_when_no_retry_is_left() {
+    for (status, sends, execution) in [
+        (ScopeStatus::Live, 1, "executed"),
+        (ScopeStatus::Ended, 0, "approved_not_executed"),
+    ] {
+        let (plugin, daemon, id) = approved_without_an_answer("call-1");
+        assert!(plugin.approvals.reports().is_empty(), "{status:?}");
+        retry(&plugin);
+        assert!(plugin.approvals.reports().is_empty(), "{status:?}");
+
+        daemon.says(Some(status));
+        retry(&plugin);
+        assert_eq!(sent(&plugin), sends, "{status:?}");
+        assert_eq!(plugin.approvals.reports(), told(execution));
+        assert_cleared(&plugin, &id);
+
+        assert_eq!(plugin.engine.retry_waiting_approvals(10), 0);
+        assert_eq!(sent(&plugin), sends, "{status:?}");
+        assert_eq!(plugin.approvals.reports().len(), 1);
+    }
+}
+
+/// The minute sweep would end the approval without a word to the card.
+#[test]
+fn a_card_hears_that_its_approval_ran_out_while_it_waited() {
+    let (plugin, _, id) = approved_without_an_answer("call-1");
+    plugin.engine.store().sql_for_test(|conn| {
+        conn.execute("UPDATE action_requests SET expires_at = 1", [])?;
+        Ok(())
+    });
+    plugin
+        .engine
+        .store()
+        .prune_ceremony_history(crate::storage::now_ms(), 30 * 86_400_000)
+        .unwrap();
+    retry(&plugin);
+    assert_eq!(sent(&plugin), 0);
+    assert_eq!(plugin.approvals.reports(), told("approved_not_executed"));
+    assert_eq!(stored(&plugin, &id).status, "consumed");
+    assert_cleared(&plugin, &id);
+}
+
+#[test]
+fn a_card_hears_that_its_approved_call_was_withdrawn() {
+    let (plugin, _, _) = approved_without_an_answer("call-1");
+    let scope = agent_scope("agent-a", true);
+    let answer = plugin
+        .engine
+        .withdraw_call(&crate::withdraw::WithdrawCall {
+            caller: "direct",
+            call_key: "call-1",
+            carrier: None,
+            scope: Some(&scope),
+        })
+        .unwrap();
+    assert_eq!(answer, crate::withdraw::WithdrawAnswer::Withdrawn);
+    assert_eq!(plugin.approvals.reports(), told("approved_not_executed"));
+    assert_eq!(plugin.engine.retry_waiting_approvals(10), 0);
+    assert_eq!(sent(&plugin), 0);
+}
+
+/// Two attempts can meet on one approval. The one that finds it taken knows
+/// nothing about the call, so it leaves the card to the other.
+#[test]
+fn an_attempt_that_lost_the_approval_says_nothing_about_the_call() {
+    let (plugin, daemon, id) = approved_without_an_answer("call-1");
+    let waiting = stored(&plugin, &id);
+    daemon.says(Some(ScopeStatus::Live));
+    retry(&plugin);
+    let late = plugin
+        .engine
+        .dispatch_approved(waiting, "consent_card:card-1");
+    assert!(!late.ended, "{:?}", late.result);
+    assert_eq!(sent(&plugin), 1);
+    assert_eq!(plugin.approvals.reports(), told("executed"));
 }
