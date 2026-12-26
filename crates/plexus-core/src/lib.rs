@@ -44,6 +44,7 @@ pub mod catalog;
 pub mod clock;
 pub mod code_search;
 pub mod connect_problem;
+pub mod connection_routes;
 pub mod consent_card;
 pub mod credentials;
 pub mod decision_plane;

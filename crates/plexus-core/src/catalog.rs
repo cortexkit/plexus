@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::connect_problem::ConnectProblem;
+use crate::connection_routes::{ConnectionRoutes, Way};
 use crate::credentials::{
     ConnectionCredentialBinding, CredentialError, CredentialSource, TransientCredentialError,
 };
@@ -62,11 +63,6 @@ const S3_WRITE_CEILING: Duration = Duration::from_secs(60 * 60);
 /// How a server's tool listing is named while it is on the wire, in place of
 /// an action name, when shutdown reports what the scheduler is waiting on.
 const DISCOVERY_CALL: &str = "catalog discovery";
-// Startup registration and catalog refreshes can update the same transport
-// maps. Serialize the owner-collision check and registry updates, but never
-// hold this lock during credential or vendor I/O.
-static TRANSPORT_REGISTRATION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogError {
     Transport(McpRemoteError),
@@ -388,9 +384,7 @@ type ConnectionRefreshGates =
 /// while this type owns only observation freshness and catalog rows.
 pub struct CatalogReconciler {
     store: Arc<PlexusStore>,
-    transport: Arc<McpRemoteTransport>,
-    rest_transport: Arc<RestTransport>,
-    route_transport: Option<Arc<LocalMcpTransport>>,
+    routes: Arc<ConnectionRoutes>,
     refresh_gates: ConnectionRefreshGates,
     policy: CatalogRefreshPolicy,
     #[cfg(any(test, feature = "test-support"))]
@@ -403,11 +397,21 @@ impl CatalogReconciler {
         transport: Arc<McpRemoteTransport>,
         policy: CatalogRefreshPolicy,
     ) -> Self {
+        Self::with_routes(
+            store,
+            Arc::new(ConnectionRoutes::new(transport, Arc::default(), None)),
+            policy,
+        )
+    }
+
+    pub fn with_routes(
+        store: Arc<PlexusStore>,
+        routes: Arc<ConnectionRoutes>,
+        policy: CatalogRefreshPolicy,
+    ) -> Self {
         Self {
             store,
-            transport,
-            rest_transport: Arc::new(RestTransport::default()),
-            route_transport: None,
+            routes,
             refresh_gates: std::sync::Mutex::new(HashMap::new()),
             policy,
             #[cfg(any(test, feature = "test-support"))]
@@ -419,7 +423,11 @@ impl CatalogReconciler {
     /// registered here for discovery carries its config into dispatch. MCP-only
     /// callers can leave the default in place.
     pub fn with_rest_transport(mut self, rest_transport: Arc<RestTransport>) -> Self {
-        self.rest_transport = rest_transport;
+        self.routes = Arc::new(ConnectionRoutes::new(
+            self.routes.mcp.clone(),
+            rest_transport,
+            self.routes.local.clone(),
+        ));
         self
     }
 
@@ -427,13 +435,17 @@ impl CatalogReconciler {
     /// can be discovered and registered for dispatch. Without it their
     /// connections report the `mcp_stdio` transport as unavailable.
     pub fn with_route_transport(mut self, route_transport: Arc<LocalMcpTransport>) -> Self {
-        self.route_transport = Some(route_transport);
+        self.routes = Arc::new(ConnectionRoutes::new(
+            self.routes.mcp.clone(),
+            self.routes.rest.clone(),
+            Some(route_transport),
+        ));
         self
     }
 
     #[cfg(test)]
     fn rest_transport(&self) -> &Arc<RestTransport> {
-        &self.rest_transport
+        &self.routes.rest
     }
 
     /// Refresh at connect, health-probe, listChanged, or an explicit request.
@@ -455,9 +467,6 @@ impl CatalogReconciler {
         credential: &ResolvedCredential,
         read: Option<&ListRead<'_>>,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
-        self.register_checked(principal, &connection.connection_id, || {
-            self.transport.register_connection(connection.clone());
-        })?;
         let address =
             (manifest.tools == Some(Tools::FromServer)).then_some(manifest.transport.url.as_str());
         let fail = |error, problem| {
@@ -479,7 +488,7 @@ impl CatalogReconciler {
         let listed = {
             let _watched =
                 crate::poller::enter_watched_call(&connection.connection_id, DISCOVERY_CALL);
-            self.transport.discover_registered(connection, credential)
+            self.routes.mcp.discover_registered(connection, credential)
         };
         let discovered = match listed {
             Ok(discovered) => discovered,
@@ -684,10 +693,7 @@ impl CatalogReconciler {
     /// worker that loaded the old row must check its status again before it
     /// can change the router.
     pub fn unregister_connection_transport(&self, connection_id: &str) -> Result<(), CatalogError> {
-        let _registration = TRANSPORT_REGISTRATION.lock().map_err(|_| {
-            CatalogError::Store("transport registration lock is unavailable".into())
-        })?;
-        self.unregister_transports(connection_id);
+        self.routes.remove(connection_id);
         Ok(())
     }
 
@@ -925,9 +931,12 @@ impl CatalogReconciler {
                 {
                     mcp_connection.config.use_catalog_approval_policy();
                 }
-                self.register_checked(principal, connection_id, || {
-                    self.transport.register_connection(mcp_connection.clone());
-                })?;
+                self.routes.register_checked(
+                    &self.store,
+                    principal,
+                    &connection,
+                    Way::McpRemote(mcp_connection.clone()),
+                )?;
                 PreparedConnection::Mcp(mcp_connection)
             }
             TransportKind::RestApi => {
@@ -946,14 +955,16 @@ impl CatalogReconciler {
                     // reviewed manifest.
                     rest_connection.config.base_url = endpoint.to_string();
                 }
-                self.register_checked(principal, connection_id, || {
-                    self.rest_transport
-                        .register_connection(rest_connection.clone());
-                })?;
+                self.routes.register_checked(
+                    &self.store,
+                    principal,
+                    &connection,
+                    Way::Rest(rest_connection.clone()),
+                )?;
                 PreparedConnection::Rest(rest_connection)
             }
             TransportKind::McpStdio => {
-                let Some(route) = self.route_transport.as_ref() else {
+                let Some(route) = self.routes.local.as_ref() else {
                     return Err(CatalogError::TransportUnavailable {
                         kind: crate::manifest::transport_kind_label(manifest.transport.kind)
                             .to_string(),
@@ -971,12 +982,15 @@ impl CatalogReconciler {
                     connection_id,
                     discovery,
                 ) {
-                    route.unregister_connection(connection_id);
+                    self.routes.remove(connection_id);
                     return Err(error);
                 }
-                self.register_checked(principal, connection_id, || {
-                    route.register_connection(route_connection.clone());
-                })?;
+                self.routes.register_checked(
+                    &self.store,
+                    principal,
+                    &connection,
+                    Way::Local(route_connection.clone()),
+                )?;
                 PreparedConnection::Route(route_connection)
             }
             _ => {
@@ -987,49 +1001,6 @@ impl CatalogReconciler {
             }
         };
         Ok((manifest, prepared))
-    }
-
-    fn register_checked(
-        &self,
-        principal: &str,
-        connection_id: &str,
-        register: impl FnOnce(),
-    ) -> Result<(), CatalogError> {
-        let _registration = TRANSPORT_REGISTRATION.lock().map_err(|_| {
-            CatalogError::Store("transport registration lock is unavailable".into())
-        })?;
-        if self
-            .store
-            .connection(principal, connection_id)?
-            .is_some_and(|connection| matches!(connection.status.as_str(), "disabled" | "revoked"))
-        {
-            return Err(CatalogError::Store(
-                "connection transport is disabled or revoked".into(),
-            ));
-        }
-        let Some(other) = self.store.other_transport_owner(principal, connection_id)? else {
-            register();
-            return Ok(());
-        };
-        self.unregister_transports(connection_id);
-        tracing::error!(
-            target: "transport",
-            %connection_id,
-            %principal,
-            other_principal = %other,
-            "connection id cannot be registered for two owners"
-        );
-        Err(CatalogError::Store(
-            "connection transport is ambiguous".into(),
-        ))
-    }
-
-    fn unregister_transports(&self, connection_id: &str) {
-        self.transport.unregister_connection(connection_id);
-        self.rest_transport.unregister_connection(connection_id);
-        if let Some(route) = &self.route_transport {
-            route.unregister_connection(connection_id);
-        }
     }
 
     fn refresh_prepared(
@@ -1068,7 +1039,8 @@ impl CatalogReconciler {
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
         let id = &connection.connection_id;
         let route =
-            self.route_transport
+            self.routes
+                .local
                 .as_ref()
                 .ok_or_else(|| CatalogError::TransportUnavailable {
                     kind: "mcp_stdio".into(),
@@ -1150,9 +1122,6 @@ impl CatalogReconciler {
         connection: &RestConnection,
         manifest: &AppManifest,
     ) -> Result<Vec<DiscoveredAction>, CatalogError> {
-        self.register_checked(principal, &connection.connection_id, || {
-            self.rest_transport.register_connection(connection.clone());
-        })?;
         let discovered = discovered_from_manifest(manifest);
         if let Err(error) =
             self.reconcile_actions(principal, &connection.connection_id, manifest, &discovered)

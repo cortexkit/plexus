@@ -363,6 +363,14 @@ impl RestTransport {
         }
     }
 
+    pub(crate) fn matches_connection(&self, connection: &RestConnection) -> bool {
+        self.configs.lock().is_ok_and(|configs| {
+            configs
+                .get(&connection.connection_id)
+                .is_some_and(|config| **config == connection.config)
+        })
+    }
+
     pub fn unregister_connection(&self, connection_id: &str) {
         if let Ok(mut configs) = self.configs.lock() {
             configs.remove(connection_id);
