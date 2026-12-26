@@ -6,6 +6,10 @@ use plexus_core::storage::hub_events::HubEventReplay;
 
 const PAGE: usize = 32;
 const DELIVERY_BOUND: Duration = Duration::from_secs(30);
+/// How long the hub keeps a page's consumer that nobody listens to any more.
+/// It ends by itself, because deleting one takes a right that a reader of the
+/// hub needn't have. Each page makes its own, so the time is short.
+const UNUSED_CONSUMER_ENDS_AFTER: Duration = Duration::from_secs(5);
 
 pub(crate) async fn prepare(
     db: &Arc<PlexusStore>,
@@ -80,7 +84,7 @@ pub(crate) async fn replay_page(
             ack_wait: DELIVERY_BOUND * 2,
             max_ack_pending: PAGE as i64,
             max_deliver: 1,
-            inactive_threshold: DELIVERY_BOUND,
+            inactive_threshold: UNUSED_CONSUMER_ENDS_AFTER,
             ..Default::default()
         })
         .await
@@ -119,6 +123,5 @@ pub(crate) async fn replay_page(
         Ok(through)
     }
     .await;
-    let _ = stream.delete_consumer(&consumer.cached_info().name).await;
     checkpoint(db, range, result?).await
 }
