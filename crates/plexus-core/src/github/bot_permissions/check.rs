@@ -151,7 +151,7 @@ fn paths_match(catalog: &str, rule: &str) -> bool {
             "{owner}" | "{repo}" => segment,
             "{issue_number}" | "{pull_number}" | "{stack_number}" => "{number}",
             "{comment_id}" | "{job_id}" | "{run_id}" => "{id}",
-            "{label}" | "{workflow_id}" => "{name}",
+            "{label}" | "{workflow_id}" | "{username}" => "{name}",
             literal if !literal.contains(['{', '}']) => literal,
             _ => return false,
         };
@@ -268,6 +268,7 @@ fn ownership_matches(
         Owner::Anybody => return kind.ownership.is_none() && reads_served,
         Owner::OwnComment => OwnComment,
         Owner::OwnLastComment => OwnLastComment,
+        Owner::Stranger => StrangersComment,
         Owner::OwnIssue => OwnIssue,
         Owner::OwnPullRequest => OwnPullRequest,
         Owner::OwnPullRequests => OwnPullRequests,

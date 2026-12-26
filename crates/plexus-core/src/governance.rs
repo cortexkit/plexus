@@ -93,6 +93,7 @@ pub struct ReceiptClaim {
     pub request_nonce: String,
     pub claim_owner: String,
     pub effect_index: usize,
+    pub(crate) deletion_comment: Option<Value>,
 }
 
 /// Origin is internal authority, never decoded from caller arguments.
@@ -2780,7 +2781,12 @@ where
             consent: reservation.consent,
             vendor_approval: vendor_approval.clone(),
         };
+        let deletion = reservation
+            .receipt
+            .as_ref()
+            .and_then(|claim| Some((claim, claim.deletion_comment.as_ref()?)));
         if reservation.authority_baseline.is_some()
+            && deletion.is_none()
             && self
                 .seams
                 .as_ref()
@@ -2940,6 +2946,17 @@ where
                 reservation.origin == RequestOrigin::Facade,
                 &mut || {
                     refused = self.recheck_before_send(reservation, &connection, run_deadline_ms);
+                    if let Some((claim, comment)) = deletion.filter(|_| refused.is_none()) {
+                        if let Err(code) = self.store.mark_github_comment_dispatch(
+                            claim,
+                            &reservation.action,
+                            &reservation.request_id,
+                            crate::storage::now_ms(),
+                            comment,
+                        ) {
+                            refused = Some(self.deny_before_transmit(reservation, code.into()));
+                        }
+                    }
                     refused.is_none()
                 },
             );

@@ -121,6 +121,59 @@ async fn a_write_refused_after_its_read_was_not_sent() {
     assert_eq!(sent(&f), ["github.actions.run.get"]);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_bot_delete_is_sent_without_the_vault_permission() {
+    let permission = "github.collaborator_permission.get";
+    for (segment, read, write, action) in [
+        (
+            "issues",
+            "github.issue_comment.get",
+            "delete_issue_comment",
+            "comment_delete",
+        ),
+        (
+            "pulls",
+            "github.review_comment.get",
+            "delete_review_comment",
+            "review_comment_delete",
+        ),
+    ] {
+        let f = Fixture::with_actions(&[read, permission, write]);
+        f.vault.action_capability.store(true, Ordering::SeqCst);
+        f.vault.refuse_kind(write, not_given());
+        f.transport.set_response_for_method(read, "", MockResponse::Success(json!({
+            "id":123, "html_url":"https://github.com/org/repo/issues/1#issuecomment-123",
+            "user":{"login":"ada", "type":"User"}, "author_association":"NONE",
+            "created_at":"2026-12-26T01:02:03Z", "updated_at":"2026-12-26T01:02:03Z", "body":"text"
+        })));
+        f.transport.set_response_for_method(
+            permission,
+            "",
+            MockResponse::Success(json!({
+                "permission":"none", "role_name":"none"
+            })),
+        );
+        let reply = f
+            .write(
+                "delete-denied",
+                json!({
+                    "action":format!("api:DELETE:/repos/*/*/{segment}/comments/*"),
+                    "repository":REPO, "target":{"comment_id":"123"}
+                }),
+            )
+            .await;
+        assert_eq!(reply["result"], write_refusal(action), "{reply}");
+        assert_eq!(sent(&f), [read, permission]);
+        let calls = f.vault.calls();
+        assert_eq!(calls.len(), 3);
+        for ((_, args), kind) in calls.iter().zip([read, permission, write]) {
+            assert_eq!(args["kind"], kind);
+            assert_eq!(args["action"], action);
+            assert!(args["action_digest"].is_string());
+        }
+    }
+}
+
 /// The comment of a close is out when the vault refuses to close. The reply
 /// says so, and a later try with the same nonce doesn't post it again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

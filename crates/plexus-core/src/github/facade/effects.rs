@@ -61,6 +61,17 @@ pub(crate) fn primary_writes() -> impl Iterator<Item = &'static str> {
     BotAction::ALL.iter().map(|kind| kind.description().write)
 }
 
+/// A separate vault permission can add its write and required reads to an
+/// existing grant for the module that carries bot requests.
+pub(crate) fn vault_supplies_carrier_grant(action: &str) -> bool {
+    use crate::github::bot_action::Owner;
+    BotAction::ALL.iter().any(|kind| {
+        let description = kind.description();
+        description.write == action
+            && (description.sent == Sent::Run || description.owner == Owner::Stranger)
+    })
+}
+
 pub(super) fn plan(mapped: &MappedRequest) -> Vec<(&'static Leg, Value)> {
     let args = &mapped.args;
     let issue =

@@ -294,6 +294,11 @@ Every refusal code `src/github/facade/vendor_band.rs` writes as a string
 literal must have a reply file, or be listed with its reason in the test's
 `NOT_V22_REPLIES`; the test reads the source and fails otherwise.
 
+The `delete-*-comment-*.json` and `delete-comment-*.json` replies cover stranger
+comment deletion. The limit sample shows only the refused request; the harness
+first uses the bot's ten slots. In the unknown sample the last GET is the
+read after an uncertain DELETE. Its reply keeps the saved comment.
+
 Regenerate after an intended reply change, then review the diff:
 
 ```sh

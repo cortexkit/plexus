@@ -31,6 +31,7 @@ pub enum Nested {
     PrDequeue,
     ReviewReply,
     ReviewThread,
+    CommentDelete,
     StackCreate,
     StackAdd,
     StackUnstack,
@@ -54,6 +55,7 @@ pub enum Owner {
     Anybody,
     OwnComment,
     OwnLastComment,
+    Stranger,
     OwnIssue,
     OwnPullRequest,
     OwnPullRequests,
@@ -97,6 +99,7 @@ pub enum Answer {
     PullRequestState,
     RunAccepted,
     WorkflowDispatched,
+    CommentDeleted,
 }
 
 /// What one read can show about a write whose reply was lost.
@@ -109,6 +112,7 @@ pub enum LookUp {
     AssigneesAdded,
     AssigneesRemoved,
     Draft(bool),
+    CommentDeleted(Number),
 }
 
 /// How a write gets its arguments from the request's.
@@ -179,6 +183,27 @@ const STATE_COMMENT: Leg = Leg {
     ..COMMENT
 };
 const COMMENT_EDIT: Leg = leg("update_issue_comment", false, None, LegArgs::Mapped);
+const COMMENT_DELETE: Leg = leg(
+    "delete_issue_comment",
+    false,
+    Some(LookUp::CommentDeleted(Number::Issue)),
+    LegArgs::Mapped,
+);
+const REVIEW_COMMENT_DELETE: Leg = leg(
+    "delete_review_comment",
+    false,
+    Some(LookUp::CommentDeleted(Number::PullRequest)),
+    LegArgs::Mapped,
+);
+
+pub(super) const ISSUE_COMMENT_READ: &str = "github.issue_comment.get";
+pub(super) const REVIEW_COMMENT_READ: &str = "github.review_comment.get";
+pub(super) const COLLABORATOR_PERMISSION: &str = "github.collaborator_permission.get";
+
+/// These reads have no standalone vault permission or repo.get route.
+pub(super) fn moderation_read_only(kind: &str) -> bool {
+    matches!(kind, REVIEW_COMMENT_READ | COLLABORATOR_PERMISSION)
+}
 const ISSUE_EDIT: Leg = leg(
     "edit_issue",
     true,
@@ -303,6 +328,32 @@ describe_actions! {
         sent: Sent::Rest,
         answer: Answer::UrlAndId,
         command: "edit comment",
+    },
+    CommentDelete => Description {
+        name: "comment_delete",
+        write: COMMENT_DELETE.action,
+        writes: &[COMMENT_DELETE],
+        reads: &[ISSUE_COMMENT_READ, COLLABORATOR_PERMISSION],
+        arguments: &["comment_id"],
+        number: None,
+        shape: RequestShape::Nested(Nested::CommentDelete),
+        owner: Owner::Stranger,
+        sent: Sent::Rest,
+        answer: Answer::CommentDeleted,
+        command: "delete comment",
+    },
+    ReviewCommentDelete => Description {
+        name: "review_comment_delete",
+        write: REVIEW_COMMENT_DELETE.action,
+        writes: &[REVIEW_COMMENT_DELETE],
+        reads: &[REVIEW_COMMENT_READ, COLLABORATOR_PERMISSION],
+        arguments: &["comment_id"],
+        number: None,
+        shape: RequestShape::Nested(Nested::CommentDelete),
+        owner: Owner::Stranger,
+        sent: Sent::Rest,
+        answer: Answer::CommentDeleted,
+        command: "delete review comment",
     },
     PrReview => Description {
         name: "pr_review",

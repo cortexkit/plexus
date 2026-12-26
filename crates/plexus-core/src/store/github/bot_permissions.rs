@@ -3,6 +3,7 @@ use crate::github::bot_permissions::{
     plan::{self, is_write, Source, StoreView, StoredGrant, StoredPolicy},
     AgentChange, ApplyPlan, CheckedGitHub, PermissionConflict,
 };
+use crate::github::facade::effects::vault_supplies_carrier_grant;
 use crate::grant_journal;
 use crate::storage::{ceiling_store, now_ms, parse_json_column, PolicyInput};
 use cortexkit_store::StoreError;
@@ -219,20 +220,9 @@ fn apply_agent(conn: &Connection, row: &AgentChange, now: i64) -> rusqlite::Resu
     reconcile_owner_policies(conn, target, handle, now)
 }
 
-/// The writes that came after the first bots were imported. Such a bot's import
-/// couldn't name them, and nobody gives them by hand, so the vault's permission
-/// has to bring everything they need.
-fn is_run_write(action: &str) -> bool {
-    use crate::github::bot_action::{BotAction, Sent};
-    BotAction::named(crate::github::facade::effects::vocabulary_kind(action))
-        .is_some_and(|kind| kind.description().sent == Sent::Run)
-}
-
-/// Let AFT carry the workflow run requests of a bot that was imported before
-/// they existed. A bot needs both its own grant and one of the module that
-/// carries its requests, and the import wrote the second with the actions of
-/// its time. Only a write grant that is still there grows: AFT's grant may have
-/// been removed on purpose.
+/// A bot needs both its own grant and one for the module that carries its
+/// requests. Import gave the module the actions of its time. Only an existing
+/// write grant grows: the module's grant may have been removed on purpose.
 fn extend_carrier_grant(
     conn: &Connection,
     target: &plan::Target,
@@ -245,7 +235,7 @@ fn extend_carrier_grant(
             .selectors
             .iter()
             .map(String::as_str)
-            .filter(|action| is_run_write(action)),
+            .filter(|action| vault_supplies_carrier_grant(action)),
     );
     if wanted.is_empty() {
         return Ok(());
@@ -359,7 +349,7 @@ fn reconcile_owner_policies(
     // operator didn't name. The run writes are the vault's decision for every
     // bot, because no operator could have named them.
     for action in writes {
-        if vault_imported || is_run_write(action) {
+        if vault_imported || vault_supplies_carrier_grant(action) {
             // An exact allow would take precedence over a wildcard. Keep
             // either scope if the owner has already set a policy there.
             conn.execute(

@@ -44,6 +44,7 @@ fn effects() -> Vec<Effect> {
             dispatch_attempted_at: None,
             request_id: None,
             outcome: None,
+            comment_deletion: None,
         })
         .collect()
 }

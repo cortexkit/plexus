@@ -442,6 +442,38 @@ async fn the_vocabulary_serves_the_bots_that_the_vault_binds() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plain_comment_and_permission_reads_keep_the_v1_5_bot_binding() {
+    let f = Fixture::new();
+    f.vault.action_capability.store(true, Ordering::SeqCst);
+    let previous: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/github-vocabulary-v1.5/github-vocabulary.json"
+    ))
+    .unwrap();
+    let kind = "github.repo.read_other";
+    let previous = previous["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == kind)
+        .unwrap();
+    let mut expected = narrowed(kind);
+    expected.1["action"] = json!(kind);
+    expected.1["action_digest"] = previous["definition_digest"].clone();
+
+    for path in ["pulls/comments/123", "collaborators/ada/permission"] {
+        let reply = f.read_root(path).await;
+        assert_eq!(reply["result"]["status"], 200, "{path}: {reply}");
+        assert_eq!(f.vault.calls().last(), Some(&expected), "{path}");
+    }
+    assert_eq!(f.vault.calls().len(), 2);
+    assert!(f
+        .transport
+        .requests()
+        .iter()
+        .all(|request| request.action == "github.repo.get"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn after_a_start_reads_and_writes_wait_for_the_vaults_view() {
     let f = Fixture::new().reopen();
     assert!(
