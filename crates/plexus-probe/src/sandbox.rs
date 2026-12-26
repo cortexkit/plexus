@@ -99,8 +99,6 @@ pub struct ProbeSandbox {
     pre: InstancePre<StoreState>,
     ticker: mpsc::Sender<bool>,
     executor: mpsc::SyncSender<ExecutionRequest>,
-    #[cfg(test)]
-    module_imports: Vec<String>,
     allowed_actions: Arc<BTreeSet<String>>,
     wasi_policy: WasiPolicy,
 }
@@ -264,8 +262,6 @@ impl ProbeSandbox {
             pre: artifacts.pre.clone(),
             ticker: artifacts.ticker.clone(),
             executor: artifacts.executor.clone(),
-            #[cfg(test)]
-            module_imports: artifacts.module_imports.clone(),
             allowed_actions: Arc::new(allowed_actions.into_iter().map(Into::into).collect()),
             wasi_policy,
         })
@@ -414,12 +410,6 @@ impl ProbeSandbox {
                 ReturnValidationError::TooLarge { bytes, limit },
             )),
         }
-    }
-
-    /// Returns the imports requested by the guest so its host-facing interface can be verified.
-    #[cfg(test)]
-    pub fn module_imports(&self) -> &[String] {
-        &self.module_imports
     }
 }
 
@@ -1306,7 +1296,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(value, ProbeValue::Bool(true));
-        let mut imports = sandbox.module_imports().to_vec();
+        let mut imports = runtime_artifacts().unwrap().module_imports.clone();
         imports.sort();
         assert_eq!(
             imports,
