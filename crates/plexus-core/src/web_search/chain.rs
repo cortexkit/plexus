@@ -106,6 +106,27 @@ fn reports_search_usage(store: &PlexusStore, reservation: &Reservation) -> bool 
             .unwrap_or(false)
 }
 
+/// The vault's name of the key that will pay for this search. `None` if the
+/// connection got another key since the search was authorized; the recheck before
+/// sending refuses that search.
+fn paying_key(store: &PlexusStore, reservation: &Reservation) -> Option<String> {
+    let binding = store
+        .connection_credential_binding(&reservation.principal, &reservation.connection_id)
+        .ok()??;
+    let ConnectionCredentialBinding::Reference(id) = &binding;
+    (binding.fingerprint() == reservation.credential_fingerprint).then(|| id.clone())
+}
+
+/// Whether the limit that stopped a search is one that the person set for the key.
+/// Another provider is then paid with another key.
+fn is_limit_of_the_key(refusal: &WebSearchRefusal) -> bool {
+    matches!(
+        refusal,
+        WebSearchRefusal::SpendLimitReached { detail: Some(detail) }
+            if detail.limit.scope == cortexkit_role_budget::Scope::SignIn
+    )
+}
+
 fn dispatch_with_usage<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     reservation: &Reservation,
@@ -512,6 +533,8 @@ impl WebSearchService {
         let mut retry_after = None::<u64>;
         let mut request_rejected = false;
         let mut federated_gate_refusal = None;
+        // What to answer if no provider with another key can serve.
+        let mut key_limit_refusal = None;
         let mut federated_consent_refusal = None;
 
         // Which providers could serve this search right now, using only checks
@@ -998,6 +1021,7 @@ impl WebSearchService {
                                 &reservation.request_id,
                                 estimate,
                                 audit.budget_attribution.as_ref(),
+                                paying_key(engine.store(), &reservation),
                                 audit.wait_for_spending_card,
                                 self.charge_basis(&reservation.credential_fingerprint),
                             ),
@@ -1043,6 +1067,10 @@ impl WebSearchService {
                             refusal.message(),
                         );
                         audit.search.transmission = Some(dispatched.transmission);
+                        if is_limit_of_the_key(&refusal) {
+                            key_limit_refusal = Some(refusal);
+                            return Err(SkipReason::Allowance);
+                        }
                         terminal_search = Some(Err(refusal));
                         return Err(SkipReason::Unavailable);
                     }
@@ -1187,7 +1215,7 @@ impl WebSearchService {
                 retry_after_ms: retry_after.unwrap(),
             });
         }
-        if let Some(refusal) = federated_gate_refusal {
+        if let Some(refusal) = federated_gate_refusal.or(key_limit_refusal) {
             return Err(refusal);
         }
         Err(self.unavailable_providers(skipped.clone()))

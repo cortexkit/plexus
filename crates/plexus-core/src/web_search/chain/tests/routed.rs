@@ -561,6 +561,8 @@ fn monthly_search_limit_offers_priced_routes_and_drops_exhausted_ones() {
             report["budget_request_id"],
             verdicts[0]["params"]["request_id"]
         );
+        assert_eq!(verdicts[0]["params"]["credential_id"], "test:search");
+        assert_eq!(report["auth_selection"], "test:search");
     }
     // The second search reaches Tavily's monthly limit; from then on it is not
     // offered at all, so routing cannot choose it.
@@ -589,6 +591,99 @@ fn monthly_search_limit_offers_priced_routes_and_drops_exhausted_ones() {
             .unwrap(),
         2
     );
+}
+
+/// The person can set a limit for one key. It stops that key and no other: the
+/// search goes on to a provider that is paid with another one. Only when none is
+/// left is the limit the answer. A limit for everything ends the search at once.
+#[test]
+fn the_limit_of_one_key_moves_a_search_on_to_another_key() {
+    let refuse = |scope: &str| {
+        json!({"result": {"decision":"refuse", "limit": {
+            "scope":scope, "period":"month", "limit_nanos":5_000_000_000_u64,
+            "spent_nanos":5_000_000_000_u64, "resets_at_ms":1_900_000_900_000_i64,
+        }}})
+    };
+    for (case, scope, limited, served_by, asked) in [
+        (
+            "one key",
+            "sign_in",
+            vec!["test:search"],
+            Some("exa"),
+            vec!["test:search", "test:exa"],
+        ),
+        (
+            "both keys",
+            "sign_in",
+            vec!["test:search", "test:exa"],
+            None,
+            vec!["test:search", "test:exa"],
+        ),
+        (
+            "everything",
+            "overall",
+            vec!["test:search", "test:exa"],
+            None,
+            vec!["test:search"],
+        ),
+    ] {
+        let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-key");
+        add_connection(&engine, "tavily", "tavily", Some("direct"));
+        transport.set_response(hit());
+        let router = router(&["tavily", "exa"]);
+        let questions = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let captured = questions.clone();
+        let refusal = refuse(scope);
+        let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
+            .with_router(Arc::new(PricedRouter(router.clone())))
+            .with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(
+                false,
+                Arc::new(move |bytes| {
+                    let question: Value = serde_json::from_slice(bytes).unwrap();
+                    let key = question["params"]["credential_id"].as_str().unwrap();
+                    let reply = if limited.contains(&key) {
+                        refusal.clone()
+                    } else {
+                        json!({"result": {"decision":"allow"}})
+                    };
+                    captured.lock().unwrap().push(question);
+                    Some(serde_json::to_vec(&reply).unwrap())
+                }),
+            ));
+        let answer = search(&service, &engine, "direct");
+        match served_by {
+            Some(provider) => assert_eq!(answer.unwrap().backend, provider, "{case}"),
+            None => {
+                let refused = answer.unwrap_err();
+                assert_eq!(refused.code(), "spend_limit_reached", "{case}");
+                assert_eq!(
+                    refused.to_wire()["error"]["detail"]["limit"]["scope"],
+                    scope
+                );
+            }
+        }
+        let questions = questions.lock().unwrap();
+        let keys: Vec<_> = questions
+            .iter()
+            .map(|question| question["params"]["credential_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, asked, "{case}");
+        let ids: std::collections::BTreeSet<_> = questions
+            .iter()
+            .map(|question| question["params"]["request_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids.len(),
+            questions.len(),
+            "{case}: each key is asked about anew"
+        );
+        // Nothing went to a provider whose key has no room left.
+        assert_eq!(
+            transport.requests().len(),
+            usize::from(served_by.is_some()),
+            "{case}"
+        );
+    }
 }
 
 struct PricedRouter(Arc<FakeRouter>);

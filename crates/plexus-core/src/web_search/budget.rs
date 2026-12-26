@@ -147,6 +147,7 @@ impl CatalogBudgetPeer {
         attempt_id: &str,
         est_cost_nanos: Option<u64>,
         attribution: Option<&Attribution>,
+        credential_id: Option<String>,
         wait_for_spending_card: bool,
         charge_basis: crate::usage::ChargeBasis,
     ) -> Result<Check<'_>, WebSearchRefusal> {
@@ -159,6 +160,7 @@ impl CatalogBudgetPeer {
             contract::Kind::Search,
             est_cost_nanos,
             attribution,
+            credential_id,
         );
         let (owner, decision) = match self.call_verdict(&request, None, wait_for_spending_card) {
             Ok(verdict) => verdict,
@@ -383,11 +385,15 @@ pub(super) enum SearchVerdictRequest {
 }
 
 impl SearchVerdictRequest {
+    /// `credential_id` is the vault's name of the key that will pay, as the
+    /// usage report names it. The Tracker checks a key's own limit, and takes
+    /// off its free amount, only for a question that names the key.
     fn new(
         request_id: String,
         kind: contract::Kind,
         est_cost_nanos: Option<u64>,
         attribution: Option<&Attribution>,
+        credential_id: Option<String>,
     ) -> Self {
         let Attribution {
             agent_id,
@@ -397,11 +403,13 @@ impl SearchVerdictRequest {
             let mut request = contract::VerdictRequest::new(request_id, kind, nanos);
             request.agent_id = agent_id;
             request.project_id = project_id;
+            request.credential_id = credential_id;
             Self::Priced(request)
         } else {
             let mut request = contract::UnpricedVerdictRequest::new(request_id, kind);
             request.agent_id = agent_id;
             request.project_id = project_id;
+            request.credential_id = credential_id;
             Self::Unpriced(request)
         }
     }

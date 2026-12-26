@@ -68,6 +68,7 @@ fn capable_owner_pending_vectors_retain_the_budget_card_id() {
             "attempt",
             Some(500),
             None,
+            None,
             true,
             crate::usage::ChargeBasis::MeteredApi,
         ) else {
@@ -268,6 +269,7 @@ fn allowed_without_hold(peer: &CatalogBudgetPeer) -> bool {
             "attempt",
             Some(1),
             None,
+            None,
             false,
             crate::usage::ChargeBasis::MeteredApi
         ),
@@ -301,6 +303,7 @@ fn unpriced_requests_and_replies_match_the_recorded_tracker_exchange() {
             agent_id: None,
             project_id: Some("pj-example".into()),
         }),
+        None,
     );
     for (exchange, expected_decision) in [
         (allow, "allow"),
