@@ -209,10 +209,8 @@ pub(crate) enum HttpAttemptFailure {
     Redirect,
     /// Sending the request failed for a reason other than connect or timeout.
     Request,
-    /// A streaming request or response body failed.
+    /// A streaming request or response body failed, or broke off midway.
     Body,
-    /// Decoding a response body failed.
-    Decode,
     /// `Response::error_for_status` converted a status into an error.
     Status,
     /// Upgrading the HTTP connection failed.
@@ -232,7 +230,6 @@ impl HttpAttemptFailure {
             Self::Build => "http_request_invalid",
             Self::Redirect => "http_redirect_failed",
             Self::Request | Self::Body => "http_request_failed",
-            Self::Decode => "http_response_decode_failed",
             Self::Status => "http_status_failed",
             Self::Upgrade => "http_upgrade_failed",
             Self::Unknown => "outcome_unknown",
@@ -275,10 +272,10 @@ pub(crate) fn classify_reqwest_error(error: &reqwest::Error) -> HttpAttemptFailu
         HttpAttemptFailure::Redirect
     } else if error.is_request() {
         HttpAttemptFailure::Request
-    } else if error.is_body() {
+    } else if error.is_body() || error.is_decode() {
+        // reqwest calls a response that broke off midway a decode error, too. It
+        // is never about JSON here, because we parse that ourselves.
         HttpAttemptFailure::Body
-    } else if error.is_decode() {
-        HttpAttemptFailure::Decode
     } else if error.is_status() {
         HttpAttemptFailure::Status
     } else if error.is_upgrade() {
