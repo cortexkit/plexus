@@ -3050,7 +3050,7 @@
             }
           },
           {
-            "description": "Configure polling subscriptions with fixed_args for the watched vendor container, and pull durable connector events.",
+            "description": "Configure polling subscriptions with fixed_args for the watched vendor container, and list them. op list returns the watches, each with its subscription_id and state, not their events.",
             "execution_mode": "mutating",
             "name": "events",
             "schema": {
@@ -3095,23 +3095,6 @@
                     }
                   ]
                 },
-                "after": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "created_at_ms": {
-                      "type": "integer"
-                    },
-                    "event_id": {
-                      "minLength": 1,
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "created_at_ms",
-                    "event_id"
-                  ],
-                  "type": "object"
-                },
                 "cadence_s": {
                   "minimum": 1,
                   "type": "integer"
@@ -3128,12 +3111,6 @@
                     "null"
                   ]
                 },
-                "event_ids": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
                 "event_key": {
                   "pattern": "^[0-9a-f]{64}$",
                   "type": "string"
@@ -3144,12 +3121,6 @@
                 "fixed_args": {
                   "type": "object"
                 },
-                "limit": {
-                  "description": "op list: page size, default 500. The reply carries next_after while more events remain; pass it back as after to read the next page.",
-                  "maximum": 1000,
-                  "minimum": 1,
-                  "type": "integer"
-                },
                 "name": {
                   "type": "string"
                 },
@@ -3158,7 +3129,6 @@
                     "subscribe",
                     "resume",
                     "list",
-                    "ack",
                     "unsubscribe",
                     "set_project",
                     "set_deliver_to",

@@ -1,4 +1,4 @@
-//! Facade subscriptions, byte-paged event lists and individual event retrieval.
+//! Facade subscriptions and individual event retrieval.
 
 use super::*;
 
@@ -227,256 +227,36 @@ pub(super) fn facade_events_resume(call: &FacadeArguments<'_>) -> Result<Value, 
     })
 }
 
-/// Row-count upper bound when `events op:list` has no explicit `limit`.
-/// The rendered byte budget can end a page before this many rows fit.
-pub(super) const DEFAULT_EVENTS_LIST_LIMIT: usize = 500;
-
-pub(super) fn events_list_reply_fits(reply: &Value) -> bool {
-    reply_guard::EffectiveFormat::Legacy.fits(&with_call_tool_result_with_repo(
-        Some(manifest::EVENTS_TOOL),
-        reply.clone(),
-        None,
-        false,
-    ))
-}
-
-pub(super) fn events_page_prefix(metadata: &Value, events: &[Value], has_more: bool) -> Value {
-    let mut result = metadata["result"].as_object().unwrap().clone();
-    result.insert("events".to_string(), json!(events));
-    if has_more {
-        let event = events.last().unwrap();
-        result.insert(
-            "next_after".to_string(),
-            json!({
-                "created_at_ms": event["created_at_ms"], "event_id": event["event_id"]
-            }),
-        );
-    }
-    json!({"result": result})
-}
-
-pub(super) fn byte_budget_events_page(store: &PlexusStore, reply: Value, has_more: bool) -> Value {
-    byte_budget_events_page_with_measure(store, reply, has_more, events_list_reply_fits)
-}
-
-pub(super) fn byte_budget_events_page_with_measure(
-    store: &PlexusStore,
-    mut reply: Value,
-    has_more: bool,
-    mut fits: impl FnMut(&Value) -> bool,
-) -> Value {
-    let events = std::mem::take(reply["result"]["events"].as_array_mut().unwrap());
-    // Subscriptions and grants are complete authority metadata, not event rows.
-    // Trimming either could make a missing entry look like absent authority.
-    if !fits(&reply) {
-        return remaining_tool_guard::completed_fallback();
-    }
-    let count = events.len();
-    if count == 0 {
-        return reply;
-    }
-    // Try the full prefix first because terminal pages omit the cursor. Normal
-    // generated IDs make prefix fit monotonic, so binary search avoids rendering
-    // every row. Odd-length stored IDs can make the search miss a larger fit;
-    // only return an actually measured prefix, so that can shorten a page but
-    // never make it oversized or skip events.
-    let full = events_page_prefix(&reply, &events, has_more);
-    if fits(&full) {
-        return full;
-    }
-    let (mut low, mut high) = (0, count);
-    let mut retained = None;
-    while low + 1 < high {
-        let middle = low + (high - low) / 2;
-        let candidate = events_page_prefix(&reply, &events[..middle], true);
-        if fits(&candidate) {
-            low = middle;
-            retained = Some(candidate);
-        } else {
-            high = middle;
-        }
-    }
-    if let Some(retained) = retained {
-        return retained;
-    }
-    // A row that cannot fit alone must still advance the cursor. Keep its
-    // identity intact and disclose whether an exact outbox copy is readable.
-    let mut event = events[0].clone();
-    let key = match store.event_key_for_trigger_event(event["event_id"].as_str().unwrap()) {
-        Ok(key) => key,
-        Err(error) => {
-            return crate::wire::store_failure(
-                "event identity read",
-                "event identity could not be read",
-                &error,
-            )
-        }
-    };
-    let message = if key.is_some() {
-        "Read this event with events op:get or events_get using event_key."
-    } else {
-        "This event's body is too large to list and has no stored outbox copy to read separately."
-    };
-    event.as_object_mut().unwrap().remove("payload");
-    event["event_key"] = json!(key);
-    event["error"] = json!({"code": "event_body_too_large", "message": message});
-    let candidate = events_page_prefix(&reply, &[event], has_more || count > 1);
-    if fits(&candidate) {
-        candidate
-    } else {
-        remaining_tool_guard::completed_fallback()
-    }
-}
-
+/// The caller's watches, and those whose events a grant lets it read, with their
+/// state and the ids that the other operations take.
 pub(super) fn facade_events_list(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {
-    let state = call.state;
-    let arguments = call.arguments;
     let principal_key = call.principal_key;
-    Ok({
-        let limit = match arguments.get("limit") {
-            None => Some(DEFAULT_EVENTS_LIST_LIMIT),
-            Some(value) => match value.as_u64().filter(|size| (1..=1000).contains(size)) {
-                Some(size) => Some(size as usize),
-                None => {
-                    return Ok(tool_error(
-                        "invalid_request",
-                        "limit must be an integer from 1 to 1000",
-                    ))
-                }
-            },
-        };
-        let after = match arguments.get("after") {
-            None => None,
-            Some(value) => match (
-                value.get("created_at_ms").and_then(Value::as_i64),
-                value.get("event_id").and_then(Value::as_str),
-            ) {
-                (Some(at), Some(id))
-                    if !id.is_empty()
-                        && value.as_object().is_some_and(|cursor| cursor.len() == 2) =>
-                {
-                    Some((at, id))
-                }
-                _ => {
-                    return Ok(tool_error(
-                        "invalid_request",
-                        "after requires only created_at_ms and event_id",
-                    ))
-                }
-            },
-        };
-        let connection_id = arguments.get("connection").and_then(Value::as_str);
-        let subscription_id = subscription_id_arg(arguments);
-        // Log the principal resolved from the route stamp so an operator can
-        // distinguish a quiet feed from a consumer using the wrong identity.
-        // The caller's intended identity does not establish its actual authority.
-        tracing::info!(
-            target: "governance",
-            principal = %principal_key,
-            connection_id = %connection_id.unwrap_or("<any>"),
-            subscription_id = %subscription_id.unwrap_or("<any>"),
-            "events list"
-        );
-        // This projection names every grant the caller can exercise, so a
-        // principal and connection absent from `grants` has no consume grant.
-        // It reveals none of another principal's authority. Keep each stored
-        // grant separate: one connection can be live while another is
-        // expired, and a caller-wide scalar would hide that failure.
-        let now = plexus_core::now_ms();
-        match (
-            state.store().list_events_page_with_consume_authority(
-                principal_key,
-                connection_id,
-                subscription_id,
-                now,
-                limit,
-                after,
-            ),
-            state.store().list_subscriptions_including_granted(
-                principal_key,
-                connection_id,
-                subscription_id,
-                now,
-            ),
+    let connection_id = call.arguments.get("connection").and_then(Value::as_str);
+    let subscription_id = subscription_id_arg(call.arguments);
+    // Log which principal the daemon says is calling, so an operator can tell an
+    // empty list from a caller using the wrong identity.
+    tracing::info!(
+        target: "governance",
+        principal = %principal_key,
+        connection_id = %connection_id.unwrap_or("<any>"),
+        subscription_id = %subscription_id.unwrap_or("<any>"),
+        "events list"
+    );
+    Ok(
+        match call.state.store().list_subscriptions_including_granted(
+            principal_key,
+            connection_id,
+            subscription_id,
+            plexus_core::now_ms(),
         ) {
-            (Ok((listing, has_more)), Ok(subscriptions)) => {
-                let reply = json!({"result": {
-                    "events": listing.events,
-                    "subscriptions": subscriptions,
-                    "events_consume_authority": {"grants": listing.consume_authority}
-                }});
-                byte_budget_events_page(state.store(), reply, has_more)
-            }
-            // Each failed read is logged with its cause; the reply stays
-            // the same generic store_failure.
-            (Err(error), _) => {
-                crate::wire::store_failure("events listed", "events could not be read", &error)
-            }
-            (Ok(_), Err(error)) => crate::wire::store_failure(
-                "subscriptions listed",
-                "events could not be read",
-                &error,
-            ),
-        }
-    })
-}
-
-pub(super) fn facade_events_ack(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {
-    let state = call.state;
-    let arguments = call.arguments;
-    let principal_key = call.principal_key;
-    Ok({
-        let Some(event_ids) = arguments.get("event_ids").and_then(Value::as_array) else {
-            return Ok(
-                json!({"error": {"code": "invalid_request", "message": "ack requires event_ids"}}),
-            );
-        };
-        let event_ids = event_ids
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect::<Vec<_>>();
-        if event_ids.len() != arguments["event_ids"].as_array().map_or(0, Vec::len) {
-            return Ok(
-                json!({"error": {"code": "invalid_request", "message": "event_ids must contain only strings"}}),
-            );
-        }
-        let mut event_ids = event_ids;
-        event_ids.sort();
-        event_ids.dedup();
-        let ack_now = plexus_core::now_ms();
-        match state
-            .store()
-            .ack_events_including_granted(principal_key, &event_ids, ack_now)
-        {
-            // Report the count AND which ids did not land. A consumer acks
-            // what it has delivered, so an id that acks nothing means the
-            // two sides disagree about what exists: a wrong id, another
-            // principal's event, or one already acked. Returning only a
-            // count makes that indistinguishable from success -- the caller
-            // would have to compare it against its own request length to
-            // notice, and the failure is silent redelivery forever while
-            // both sides report healthy.
-            //
-            // Not an error: a partial ack genuinely acked something, and
-            // failing the whole call would make one stale id block a batch
-            // of good ones. The unacked list is the actionable half.
-            Ok(acked) if acked == event_ids.len() => {
-                json!({"result": {"acked": acked, "unacked": []}})
-            }
-            Ok(acked) => partial_ack_reply(
-                acked,
-                state
-                    .store()
-                    .unacked_of_at(principal_key, &event_ids, ack_now),
-            ),
+            Ok(subscriptions) => json!({"result": {"subscriptions": subscriptions}}),
             Err(error) => crate::wire::store_failure(
-                "events acknowledged",
-                "events could not be acknowledged",
+                "subscriptions listed",
+                "watches could not be read",
                 &error,
             ),
-        }
-    })
+        },
+    )
 }
 
 pub(super) fn facade_events_unsubscribe(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {
@@ -735,30 +515,6 @@ fn subscription_id_arg(arguments: &serde_json::Map<String, Value>) -> Option<&st
         .get("subscription_id")
         .or_else(|| arguments.get("subscription"))
         .and_then(Value::as_str)
-}
-
-/// Build the reply when a call acknowledges fewer events than it requested.
-///
-/// Return an error if reading the remaining unacknowledged IDs fails. An empty
-/// `unacked` list would falsely claim that the call acknowledged every named
-/// event. Include the count already acknowledged because those changes have
-/// committed even though the follow-up read failed.
-pub(super) fn partial_ack_reply<E: std::fmt::Display>(
-    acked: usize,
-    unacked: Result<Vec<String>, E>,
-) -> Value {
-    match unacked {
-        Ok(unacked) => json!({"result": {"acked": acked, "unacked": unacked}}),
-        Err(error) => {
-            let mut reply = crate::wire::store_failure(
-                "unacknowledged events read",
-                "some events were acknowledged, but which ones were not could not be read; list the events to see what remains",
-                &error,
-            );
-            reply["error"]["acked"] = json!(acked);
-            reply
-        }
-    }
 }
 
 /// The refusal when Agents and Projects can't say what belongs to a Fonso.

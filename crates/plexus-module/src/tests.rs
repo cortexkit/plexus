@@ -1155,22 +1155,6 @@ async fn an_approved_write_whose_schema_changed_while_waiting_is_not_sent() {
     assert_eq!(fixture.transport.requests().len(), 0);
 }
 
-/// When the ids still unacknowledged cannot be read, a partial ack is an
-/// error naming the committed count, never `"unacked": []`, which would
-/// claim every event was acknowledged.
-#[test]
-fn a_partial_ack_whose_unacked_read_fails_is_an_error() {
-    let failed = partial_ack_reply(2, Err::<Vec<String>, _>("store unavailable"));
-    assert_eq!(
-        failed["error"]["code"], "store_failure",
-        "an unreadable unacked list must be an error, not an empty list: {failed}"
-    );
-    assert_eq!(failed["error"]["acked"], 2, "{failed}");
-    assert!(failed.get("result").is_none(), "{failed}");
-    let read = partial_ack_reply(2, Ok::<_, String>(vec!["event-3".to_string()]));
-    assert_eq!(read["result"]["unacked"], json!(["event-3"]), "{read}");
-}
-
 /// A write whose freshness check cannot run (here the connection's
 /// credential cannot be resolved) is refused after authorization: a caller
 /// without a grant gets its grant refusal and learns nothing about the

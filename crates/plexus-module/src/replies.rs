@@ -430,9 +430,9 @@ pub(super) fn with_call_tool_result_with_repo(
     )
 }
 
-/// Full envelopes remain JSON text for relays. Large events/catalog listings
-/// and `events_get` replies keep their full legacy result but summarize text
-/// and omit `structuredContent`.
+/// Full envelopes remain JSON text for relays. Large catalog listings, lists of
+/// watches and `events_get` replies keep their full legacy result but summarize
+/// text and omit `structuredContent`.
 ///
 /// Model-facing callers, such as Broca routing a model's tool call here, read
 /// only `content[].text`, `structuredContent` and `isError`; relays that
@@ -523,8 +523,8 @@ pub(super) fn with_call_tool_result_for_route(
     let Some(result) = reply.get("result") else {
         return reply;
     };
-    let listing = matches!(tool, Some(manifest::EVENTS_TOOL | manifest::CATALOG_TOOL))
-        && ["events", "actions", "apps"]
+    let listing = tool == Some(manifest::CATALOG_TOOL)
+        && ["actions", "apps"]
             .into_iter()
             .any(|key| result[key].is_array());
     let bounded_listing = listing && !json_fits(&reply, reply_guard::DATA_REPLY_LIMIT_BYTES);
@@ -537,11 +537,14 @@ pub(super) fn with_call_tool_result_for_route(
     }
     reply["isError"] = Value::Bool(false);
 
-    // Measure the rendered event reply, including the escaped JSON in the text
-    // block. Keep the legacy result intact; the guard still checks the final size.
+    // Measure the rendered event or list of watches, including the escaped JSON in
+    // the text block. Keep the legacy result intact; the guard still checks the final size.
     let event_get = tool == Some(manifest::EVENTS_GET_TOOL);
-    let bounded =
-        bounded_listing || (event_get && !reply_guard::EffectiveFormat::Legacy.fits(&reply));
+    let watches = (tool == Some(manifest::EVENTS_TOOL))
+        .then(|| reply["result"]["subscriptions"].as_array().map(Vec::len))
+        .flatten();
+    let bounded = bounded_listing
+        || ((event_get || watches.is_some()) && !reply_guard::EffectiveFormat::Legacy.fits(&reply));
     if bounded {
         let result = &reply["result"];
         let summary = if event_get {
@@ -551,9 +554,12 @@ pub(super) fn with_call_tool_result_for_route(
                 result["event_name"].as_str().unwrap_or_default(),
                 result["body"].as_str().map_or(0, str::len),
             )
+        } else if let Some(watches) = watches {
+            format!(
+                "{watches} watches. The full list is in result; name a connection or a subscription_id for a shorter one."
+            )
         } else {
-            json!({"result":{"summary":"Listing is large; read result for full data or request an events page.",
-                "next_after":result["next_after"]}}).to_string()
+            json!({"result":{"summary":"Listing is large; read result for full data."}}).to_string()
         };
         if let Some(fields) = reply.as_object_mut() {
             fields.insert("content".to_string(), text_content(summary));

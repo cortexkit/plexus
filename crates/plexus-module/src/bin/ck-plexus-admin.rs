@@ -195,7 +195,7 @@ grant --connection <id> --actions a,b,c|'*' [--grantee <principal>]
     lapse on its own, and remember that a lapse stops the work SILENTLY -- the
     watches simply stop collecting, with no error anywhere. Revoking is the
     normal way to end a grant; use revoke-grant, or the grants list in the app.
-  --kind events_consume lets another principal read and ack the events this
+  --kind events_consume lets another principal read the events this
    connection already collected; --grantee is required (e.g. a supervised
   module as reserved:<module-id>). It grants no polling and no invoking.
 
@@ -1395,9 +1395,9 @@ fn validate_ticket_flags(flags: &Flags) -> Result<(), Failure> {
 ///   through the MCP gateway, so an agent cannot grant itself a standing
 ///   background loop. The expiry is optional; a grant without one lasts
 ///   until it is revoked.
-/// - `events_consume` lets a NAMED OTHER principal read and acknowledge the
-///   events that a connection's subscriptions already collected. Every read
-///   in the store is limited to the principal that owns the row, so without
+/// - `events_consume` lets a NAMED OTHER principal read the events that a
+///   connection's subscriptions already collected. Every read in the store is
+///   limited to the principal that owns the row, so without
 ///   this grant a supervising consumer correctly sees no events, and its only
 ///   alternative is to set up its own subscription that polls the same vendor
 ///   a second time. It is less authority than the other three kinds (no
@@ -2471,14 +2471,9 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
     Ok(())
 }
 
-/// The lines the `grant` command prints, built rather than printed.
-///
-/// Extracted so the mint-time drain notice can be ASSERTED. A bare `println!`
-/// is invisible to every test, so a warning that exists only as a print can be
-/// deleted in a refactor with the whole suite green -- and this particular
-/// warning is the only place an operator learns what the grant actually does.
+/// The lines the `grant` command prints.
 fn grant_lines(grant: &Value) -> Vec<String> {
-    let mut lines = vec![
+    vec![
         format!("grant_id:      {}", text(&grant["grant_id"])),
         format!("connection_id: {}", text(&grant["connection_id"])),
         format!("grantee:       {}", text(&grant["grantee_principal"])),
@@ -2488,30 +2483,7 @@ fn grant_lines(grant: &Value) -> Vec<String> {
             text(&grant["risk_ceiling"]),
             list(&grant["action_selectors"])
         ),
-    ];
-    // The drain consequence is INVISIBLE IN THE FLAG SYNTAX, so it is stated at
-    // the moment of minting rather than left to documentation.
-    // `--kind events_consume` reads like a read capability; what it actually
-    // does is hand acknowledgement of this connection's events to another
-    // principal, and because ack clears the payload, rows the grantee drains
-    // leave the OWNER's view too.
-    //
-    // An operator who did not intend to designate a drainer needs to learn that
-    // here, while the decision is still in front of them, rather than from a
-    // surprised reader wondering where the events went.
-    if text(&grant["authority_kind"]) == plexus_core::AUTHORITY_EVENTS_CONSUME {
-        lines.push(String::new());
-        lines.push(format!(
-            "  NOTE: this designates {} as the DRAINER of {} events.",
-            text(&grant["grantee_principal"]),
-            text(&grant["connection_id"])
-        ));
-        lines.push(
-            "  Acknowledging clears an event's payload, so rows it acks leave this".to_string(),
-        );
-        lines.push("  connection's own view as well. Mint it for one consumer.".to_string());
-    }
-    lines
+    ]
 }
 
 /// The lines `handle-grant` prints for a plan, applied or not.
@@ -2963,55 +2935,6 @@ mod tests {
                 .collect::<Vec<_>>(),
         )
         .expect("flags parse")
-    }
-
-    /// The drain notice appears for `events_consume` and for no other kind.
-    ///
-    /// Both arms, because the notice's value is that it is SPECIFIC. One arm
-    /// would pass against a renderer that prints it unconditionally, and a
-    /// warning shown on every grant is one an operator learns to skip -- which
-    /// costs more than never having printed it, since it also dilutes the
-    /// warnings that are load-bearing.
-    ///
-    /// Asserted on the substance rather than on exact wording: the grantee, the
-    /// connection, and that acking removes rows from this connection's own view.
-    /// Pinning the sentence would make every copy edit a test failure while
-    /// proving nothing more.
-    #[test]
-    fn the_drain_notice_is_shown_only_for_a_consume_grant() {
-        let grant = |kind: &str| {
-            serde_json::json!({
-                "grant_id": "grant-1",
-                "connection_id": "conn-github",
-                "grantee_principal": "reserved:prefrontal",
-                "authority_kind": kind,
-                "risk_ceiling": "read",
-                "action_selectors": ["list_issues"],
-            })
-        };
-
-        let consume = grant_lines(&grant("events_consume")).join("\n");
-        assert!(
-            consume.contains("DRAINER"),
-            "a consume grant must state that it designates a drainer: {consume}"
-        );
-        assert!(
-            consume.contains("reserved:prefrontal") && consume.contains("conn-github"),
-            "the notice must name WHO drains WHAT: {consume}"
-        );
-        assert!(
-            consume.contains("leave this"),
-            "the notice must say the rows leave this connection's own view: {consume}"
-        );
-
-        // Every other kind must stay quiet.
-        for kind in ["invoke", "connection_admin", "poll"] {
-            let other = grant_lines(&grant(kind)).join("\n");
-            assert!(
-                !other.contains("DRAINER"),
-                "{kind} must not carry the drain notice: {other}"
-            );
-        }
     }
 
     /// `--actions` has no default on `grant` or `issue-ticket`. A missing

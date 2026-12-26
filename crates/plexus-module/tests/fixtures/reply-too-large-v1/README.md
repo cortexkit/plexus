@@ -32,7 +32,7 @@ Oversized witnesses:
 | `connections` | Connection list with one large stored identifier | Top-level `error`, `transmission:"completed"` |
 | `catalog` | Connection action list with one large schema | Same completed error |
 | `requests` | Request list with a large stored `args_snapshot` | Same completed error |
-| `events` | `op:get` of an exact immutable stored body | Completed error, `retryable:false`, as `events_get`. `op:list` cuts event rows by the final rendered byte budget, preserving `next_after`; oversized metadata receives the completed error |
+| `events` | `op:get` of an exact immutable stored body | Completed error, `retryable:false`, as `events_get`. An `op:list` of many watches is returned as one copy, as `events_get` does it; if that is still too large, the completed error names the filters `connection` and `subscription_id` |
 | `invoke` | Completed mock vendor output | Keep dispatch envelope; replace only `result.response` with a nested error |
 | `events_get` | Exact immutable stored version-1 body that cannot fit in `result` alone | Completed error, `retryable:false`; the message suggests reading version 2 when plexus has stored that event's version 2 envelope (the small normalized summary `events_get` returns for `version: 2`) |
 | `tool.withdraw` | Oversized malformed-preset refusal before withdrawal | Preserve `invalid_request` and `field`; bound the preset echo |

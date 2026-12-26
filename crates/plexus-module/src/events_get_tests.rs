@@ -50,7 +50,6 @@ fn unbind_repo(path: &Path, repo: &str) {
 #[path = "../tests/support/event_fixtures.rs"]
 mod event_fixtures;
 pub(super) use event_fixtures::seed_test_events;
-use event_fixtures::seed_test_events_with_issue_payload;
 
 pub(crate) async fn execute_tool_call(
     store: Arc<PlexusStore>,
@@ -74,503 +73,76 @@ pub(crate) async fn execute_tool_call(
     reply
 }
 
+/// The list names every watch the caller may see, or is refused. A list that
+/// left some out would look complete.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn event_pages_preserve_full_listing_and_stable_ties() {
-    let (_scratch, store, path) = test_store("event_pages");
+async fn the_list_of_watches_is_complete_or_refused() {
+    let (_scratch, store, path) = test_store("watch_list");
     seed_test_events(&path, &store);
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute("UPDATE trigger_events SET created_at_ms=123", [])
-        .unwrap();
-    for principal in [
-        Principal::Direct,
-        Principal::Reserved {
-            module_id: "prefrontal".into(),
-        },
-    ] {
-        let full = execute_tool_call(
+    let list_with = |principal: Principal, arguments: Value| {
+        execute_tool_call(
             store.clone(),
-            principal.clone(),
+            principal,
             None,
             manifest::EVENTS_TOOL,
-            json!({"op":"list"}),
+            arguments,
         )
-        .await;
-        let mut expected = store.list_events("direct", None, None).unwrap();
-        if !matches!(principal, Principal::Direct) {
-            expected.retain(|event| event.connection_id == "conn-github");
-        }
-        assert_eq!(full["result"]["events"], json!(expected));
-        let first = execute_tool_call(
-            store.clone(),
-            principal.clone(),
-            None,
-            manifest::EVENTS_TOOL,
-            json!({"op":"list","limit":1}),
-        )
-        .await;
-        assert_eq!(first["result"]["events"].as_array().unwrap().len(), 1);
-        let mut collected = first["result"]["events"].as_array().unwrap().clone();
-        if full["result"]["events"].as_array().unwrap().len() > 1 {
-            assert!(first["result"]["next_after"].is_object());
-            let second = execute_tool_call(
-                store.clone(),
-                principal.clone(),
-                None,
-                manifest::EVENTS_TOOL,
-                json!({"op":"list","limit":1,"after":first["result"]["next_after"]}),
-            )
-            .await;
-            collected.extend(second["result"]["events"].as_array().unwrap().clone());
-            assert!(second["result"].get("next_after").is_none());
-        } else {
-            assert!(first["result"].get("next_after").is_none());
-        }
-        assert_eq!(json!(collected), full["result"]["events"]);
-        assert_eq!(
-            first["result"]["events_consume_authority"],
-            full["result"]["events_consume_authority"]
-        );
-        assert!(full["result"].get("next_after").is_none());
+    };
+    let list = |principal: Principal| list_with(principal, json!({"op":"list"}));
+    let prefrontal = || Principal::Reserved {
+        module_id: "prefrontal".into(),
+    };
+    for (principal, watches) in [(Principal::Direct, 2), (prefrontal(), 1)] {
+        let reply = list(principal).await;
+        let result = reply["result"].as_object().unwrap();
+        assert_eq!(result.keys().collect::<Vec<_>>(), ["subscriptions"]);
+        assert_eq!(result["subscriptions"].as_array().unwrap().len(), watches);
+        assert_eq!(reply["structuredContent"], reply["result"]);
     }
-    let invalid = execute_tool_call(
-        store,
-        Principal::Direct,
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op":"list","limit":1001}),
-    )
-    .await;
-    assert_eq!(invalid["error"]["code"], "invalid_request");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn event_list_without_limit_returns_a_bounded_page_and_a_cursor() {
-    let (_scratch, store, path) = test_store("event_default_page");
-    seed_test_events(&path, &store);
-    // Bring the backlog to 600 unacked events. Several events share each
-    // created_at_ms so the cursor's event_id tie-break is exercised too.
-    let mut conn = rusqlite::Connection::open(&path).unwrap();
-    let tx = conn.transaction().unwrap();
-    for n in 0..598 {
-        tx.execute(
-            "INSERT INTO trigger_events(event_id,principal,connection_id,subscription_id,vendor_event_id,payload_hash,payload,kind,observed_at_ms,created_at_ms)
-             VALUES (?1,'direct','conn-github','issue-sub-1',?1,?1,'{}','event',1,?2)",
-            rusqlite::params![format!("bulk-{n:04}"), (n / 7) as i64],
+    let pad = |bytes: usize| {
+        conn.execute(
+            "UPDATE trigger_subscriptions SET cursor_state=?1",
+            [json!({"data":"x".repeat(bytes)}).to_string()],
         )
         .unwrap();
-    }
-    tx.commit().unwrap();
-    let expected = store.list_events("direct", None, None).unwrap();
-    assert_eq!(expected.len(), 600);
+    };
+    // Both watches fit once, but not in the three places that a short list is in.
+    pad(28_000);
+    let reply = list(Principal::Direct).await;
+    let watches = reply["result"]["subscriptions"].as_array().unwrap();
+    assert_eq!(watches.len(), 2, "{}", reply["error"]);
+    assert!(reply.get("structuredContent").is_none());
+    let text = reply["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("2 watches."), "{text}");
+    assert!(reply_guard::EffectiveFormat::Legacy.fits(&reply));
 
-    let first = execute_tool_call(
-        store.clone(),
-        Principal::Direct,
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op":"list"}),
-    )
-    .await;
-    let first_events = first["result"]["events"].as_array().unwrap().clone();
-    assert!(!first_events.is_empty());
-    assert!(first_events.len() <= DEFAULT_EVENTS_LIST_LIMIT);
-    assert!(reply_guard::EffectiveFormat::Legacy.fits(&first));
-    assert_eq!(DEFAULT_EVENTS_LIST_LIMIT, 500);
-    assert!(first["result"]["next_after"].is_object());
-
-    let mut collected = first_events;
-    let mut cursor = first["result"]["next_after"].clone();
-    while !cursor.is_null() {
-        assert!(
-            collected.len() < expected.len(),
-            "cursor must make progress"
-        );
-        let page = execute_tool_call(
-            store.clone(),
-            Principal::Direct,
-            None,
-            manifest::EVENTS_TOOL,
-            json!({"op":"list","after":cursor}),
-        )
-        .await;
-        assert!(reply_guard::EffectiveFormat::Legacy.fits(&page));
-        let rows = page["result"]["events"].as_array().unwrap();
-        assert!(!rows.is_empty());
-        assert!(rows.len() <= DEFAULT_EVENTS_LIST_LIMIT);
-        collected.extend(rows.iter().cloned());
-        cursor = page["result"]["next_after"].clone();
-    }
-    assert_eq!(json!(collected), json!(expected));
-
-    // An explicit limit remains a row-count ceiling, not a promise to fill it.
-    let explicit = execute_tool_call(
-        store.clone(),
-        Principal::Direct,
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op":"list","limit":550}),
-    )
-    .await;
-    let rows = explicit["result"]["events"].as_array().unwrap();
-    assert!(!rows.is_empty() && rows.len() <= 550);
-    assert!(reply_guard::EffectiveFormat::Legacy.fits(&explicit));
-    assert!(explicit["result"]["next_after"].is_object());
-    let maximum = execute_tool_call(
-        store,
-        Principal::Direct,
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op":"list","limit":1000}),
-    )
-    .await;
-    let rows = maximum["result"]["events"].as_array().unwrap();
-    assert!(!rows.is_empty() && rows.len() <= 1000);
-    assert_eq!(json!(rows), json!(&expected[..rows.len()]));
-    assert_eq!(
-        maximum["result"].get("next_after").is_some(),
-        rows.len() < expected.len()
+    // Too long together, and the refusal says how to get them one by one.
+    pad(40_000);
+    let refused = list(Principal::Direct).await;
+    assert_eq!(refused["error"]["code"], "response_too_large");
+    assert_eq!(refused["error"]["transmission"], "completed");
+    let message = refused["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains("with connection or subscription_id"),
+        "{message}"
     );
-    assert!(reply_guard::EffectiveFormat::Legacy.fits(&maximum));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn event_byte_pages_preserve_backlog_and_timestamp_ties() {
-    let (_scratch, store, path) = test_store("event_byte_pages");
-    seed_test_events(&path, &store);
-    let mut conn = rusqlite::Connection::open(&path).unwrap();
-    let tx = conn.transaction().unwrap();
-    let payload = json!({"body": "😀\\\"\n".repeat(64)}).to_string();
-    // A null last_success_at_ms leaves subscriptions.cursor_age_ms null instead
-    // of increasing the elapsed time since the last success between page reads.
-    tx.execute(
-        "UPDATE trigger_subscriptions SET last_success_at_ms=NULL",
-        [],
-    )
-    .unwrap();
-    tx.execute(
-        "UPDATE trigger_events SET created_at_ms=123, payload=?1",
-        [&payload],
-    )
-    .unwrap();
-    for n in 0..598 {
-        tx.execute(
-            "INSERT INTO trigger_events(event_id,principal,connection_id,subscription_id,vendor_event_id,payload_hash,payload,kind,observed_at_ms,created_at_ms)
-             VALUES (?1,'direct','conn-github','issue-sub-1',?1,?1,?2,'event',1,123)",
-            rusqlite::params![format!("bulk-{n:04}"), payload],
-        ).unwrap();
-    }
-    tx.commit().unwrap();
-    for principal in [
-        Principal::Direct,
-        Principal::Reserved {
-            module_id: "prefrontal".into(),
-        },
-    ] {
-        let mut expected = store.list_events("direct", None, None).unwrap();
-        assert_eq!(expected.len(), 600);
-        if !matches!(principal, Principal::Direct) {
-            expected.retain(|event| event.connection_id == "conn-github");
-        }
-        let mut collected = Vec::new();
-        let mut arguments = json!({"op":"list"});
-        let mut metadata = None;
-        loop {
-            let page = execute_tool_call(
-                store.clone(),
-                principal.clone(),
-                None,
-                manifest::EVENTS_TOOL,
-                arguments,
-            )
-            .await;
-            assert!(reply_guard::EffectiveFormat::Legacy.fits(&page));
-            let rows = page["result"]["events"].as_array().unwrap();
-            assert!(!rows.is_empty() && rows.len() < DEFAULT_EVENTS_LIST_LIMIT);
-            let current_metadata = json!({
-                "subscriptions":page["result"]["subscriptions"],
-                "authority":page["result"]["events_consume_authority"]
-            });
-            if let Some(metadata) = &metadata {
-                assert_eq!(&current_metadata, metadata);
-            } else {
-                metadata = Some(current_metadata);
-            }
-            collected.extend(rows.iter().cloned());
-            assert_eq!(json!(collected), json!(&expected[..collected.len()]));
-            let Some(cursor) = page["result"].get("next_after") else {
-                break;
-            };
-            assert!(
-                collected.len() < expected.len(),
-                "terminal page must not claim more events"
-            );
-            let last = rows.last().unwrap();
+    assert!(reply_guard::EffectiveFormat::Legacy.fits(&refused));
+    for watch in watches {
+        for (filter, value) in [
+            ("connection", &watch["connection_id"]),
+            ("subscription_id", &watch["subscription_id"]),
+        ] {
+            let mut arguments = json!({"op":"list"});
+            arguments[filter] = value.clone();
+            let one = list_with(Principal::Direct, arguments).await;
             assert_eq!(
-                *cursor,
-                json!({"created_at_ms":123,"event_id":last["event_id"]})
-            );
-            arguments = json!({"op":"list","after":cursor});
-        }
-        assert_eq!(json!(collected), json!(expected));
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn event_list_oversized_body_marker_advances_with_or_without_outbox() {
-    for with_outbox in [true, false] {
-        let (_scratch, store, path) = test_store("event_oversized_marker");
-        let (key, _) = seed_test_events_with_issue_payload(
-            &path,
-            &store,
-            json!({"body":"😀\\\"\n".repeat(20_000)}),
-        );
-        let conn = rusqlite::Connection::open(&path).unwrap();
-        conn.execute("UPDATE trigger_events SET created_at_ms=CASE connection_id WHEN 'conn-github' THEN 0 ELSE 1 END", []).unwrap();
-        if !with_outbox {
-            conn.execute("DELETE FROM event_outbox WHERE event_key=?1", [&key])
-                .unwrap();
-        }
-        let expected = store.list_events("direct", None, None).unwrap();
-        let page = execute_tool_call(
-            store.clone(),
-            Principal::Direct,
-            None,
-            manifest::EVENTS_TOOL,
-            json!({"op":"list"}),
-        )
-        .await;
-        assert!(reply_guard::EffectiveFormat::Legacy.fits(&page));
-        let rows = page["result"]["events"].as_array().unwrap();
-        assert_eq!(rows.len(), 1);
-        let mut marker = json!(expected[0]);
-        marker.as_object_mut().unwrap().remove("payload");
-        marker["event_key"] = if with_outbox { json!(key) } else { Value::Null };
-        marker["error"] = json!({"code":"event_body_too_large", "message":if with_outbox {
-            "Read this event with events op:get or events_get using event_key."
-        } else {
-            "This event's body is too large to list and has no stored outbox copy to read separately."
-        }});
-        assert_eq!(rows[0], marker);
-        assert_eq!(
-            page["result"]["next_after"],
-            json!({"created_at_ms":0,"event_id":expected[0].event_id})
-        );
-        let next = execute_tool_call(
-            store.clone(),
-            Principal::Direct,
-            None,
-            manifest::EVENTS_TOOL,
-            json!({"op":"list","after":page["result"]["next_after"]}),
-        )
-        .await;
-        assert!(reply_guard::EffectiveFormat::Legacy.fits(&next));
-        assert_eq!(next["result"]["events"], json!(&expected[1..]));
-        assert!(next["result"].get("next_after").is_none());
-        assert_eq!(
-            store.list_events("direct", None, None).unwrap(),
-            expected,
-            "listing must not rewrite stored payloads"
-        );
-    }
-}
-
-#[test]
-fn event_byte_budget_uses_logarithmically_many_measurements() {
-    let (_scratch, store, _path) = test_store("event_measurement_count");
-    let events: Vec<_> = (0..500)
-        .map(|n| {
-            json!({
-                "event_id":format!("bulk-{n:04}"), "created_at_ms":123,
-                "payload":{"body":"x".repeat(512)}
-            })
-        })
-        .collect();
-    for has_more in [false, true] {
-        let mut measurements = 0;
-        let page = byte_budget_events_page_with_measure(
-            &store,
-            json!({"result":{
-                "events":events, "subscriptions":[], "events_consume_authority":{"grants":[]}
-            }}),
-            has_more,
-            |candidate| {
-                measurements += 1;
-                events_list_reply_fits(candidate)
-            },
-        );
-        let maximum_measurements = 2 * (events.len().ilog2() as usize + 1) + 2;
-        assert!(
-            measurements <= maximum_measurements,
-            "500 rows took {measurements} measurements; bound is {maximum_measurements}"
-        );
-        println!("500-row page, has_more={has_more}: {measurements} measurements");
-        let rows = page["result"]["events"].as_array().unwrap();
-        assert!(!rows.is_empty() && rows.len() < events.len());
-        assert_eq!(rows, &events[..rows.len()]);
-        assert!(events_list_reply_fits(&page));
-        assert!(!events_list_reply_fits(&events_page_prefix(
-            &json!({"result":{
-                "subscriptions":[], "events_consume_authority":{"grants":[]}
-            }}),
-            &events[..rows.len() + 1],
-            true
-        )));
-        assert_eq!(
-            page["result"]["next_after"],
-            json!({"created_at_ms":123,"event_id":rows.last().unwrap()["event_id"]})
-        );
-    }
-}
-
-#[test]
-fn event_byte_budget_keeps_odd_length_ids_bounded_and_advancing() {
-    let (_scratch, store, _path) = test_store("event_odd_length_ids");
-    let events = [
-        json!({"event_id":"a", "created_at_ms":123, "payload":"x".repeat(1000)}),
-        json!({"event_id":format!("b{}", "x".repeat(7000)), "created_at_ms":123, "payload":"x".repeat(7000)}),
-        json!({"event_id":"c", "created_at_ms":123, "payload":{}}),
-        json!({"event_id":"d", "created_at_ms":123, "payload":"x".repeat(70_000)}),
-    ];
-    let metadata = json!({"result":{"subscriptions":[],"events_consume_authority":{"grants":[]}}});
-    // Replacing the long second ID's cursor with the third ID can make a longer
-    // prefix smaller. A conservative binary search may miss that larger fit.
-    assert!(!events_list_reply_fits(&events_page_prefix(
-        &metadata,
-        &events[..2],
-        true
-    )));
-    assert!(events_list_reply_fits(&events_page_prefix(
-        &metadata,
-        &events[..3],
-        true
-    )));
-    let mut collected = Vec::new();
-    while collected.len() < events.len() {
-        let start = collected.len();
-        let mut input = metadata.clone();
-        input["result"]["events"] = json!(&events[start..]);
-        let page = byte_budget_events_page(&store, input, false);
-        assert!(events_list_reply_fits(&page));
-        let rows = page["result"]["events"].as_array().unwrap();
-        assert!(!rows.is_empty());
-        for (offset, row) in rows.iter().enumerate() {
-            assert_eq!(row["event_id"], events[start + offset]["event_id"]);
-            collected.push(row["event_id"].clone());
-        }
-        assert_eq!(
-            page["result"].get("next_after").is_some(),
-            collected.len() < events.len()
-        );
-        if collected.len() < events.len() {
-            assert_eq!(
-                page["result"]["next_after"],
-                json!({"created_at_ms":123,"event_id":rows.last().unwrap()["event_id"]})
+                one["result"]["subscriptions"][0]["subscription_id"], watch["subscription_id"],
+                "{}",
+                one["error"]
             );
         }
     }
-    assert_eq!(
-        collected,
-        events
-            .iter()
-            .map(|row| row["event_id"].clone())
-            .collect::<Vec<_>>()
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn event_list_metadata_stays_complete_or_returns_a_measured_refusal() {
-    let (_scratch, store, path) = test_store("event_metadata_budget");
-    seed_test_events(&path, &store);
-    let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute("UPDATE trigger_events SET acked_at_ms=1", [])
-        .unwrap();
-    for principal in [
-        Principal::Direct,
-        Principal::Reserved {
-            module_id: "prefrontal".into(),
-        },
-    ] {
-        let page = execute_tool_call(
-            store.clone(),
-            principal.clone(),
-            None,
-            manifest::EVENTS_TOOL,
-            json!({"op":"list"}),
-        )
-        .await;
-        assert_eq!(page["result"]["events"], json!([]));
-        assert!(reply_guard::EffectiveFormat::Legacy.fits(&page));
-        println!(
-            "empty-feed metadata for {principal:?}: {} model-visible bytes",
-            reply_guard::EffectiveFormat::Legacy
-                .model_visible_bytes(&page)
-                .unwrap()
-        );
-        assert_eq!(
-            page["result"]["subscriptions"].as_array().unwrap().len(),
-            if matches!(principal, Principal::Direct) {
-                2
-            } else {
-                1
-            }
-        );
-        assert_eq!(
-            page["result"]["events_consume_authority"]["grants"]
-                .as_array()
-                .unwrap()
-                .len(),
-            if matches!(principal, Principal::Direct) {
-                0
-            } else {
-                1
-            }
-        );
-    }
-    conn.execute(
-        "UPDATE trigger_subscriptions SET cursor_state=?1",
-        [json!({"data":"x".repeat(70_000)}).to_string()],
-    )
-    .unwrap();
-    let subscription_overflow = execute_tool_call(
-        store.clone(),
-        Principal::Direct,
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op":"list"}),
-    )
-    .await;
-    assert_eq!(subscription_overflow["error"]["code"], "response_too_large");
-    assert_eq!(subscription_overflow["error"]["transmission"], "completed");
-    assert!(reply_guard::EffectiveFormat::Legacy.fits(&subscription_overflow));
-    conn.execute("UPDATE trigger_subscriptions SET cursor_state='{}'", [])
-        .unwrap();
-    let connection_id = "c".repeat(70_000);
-    conn.execute("INSERT INTO connections(connection_id,principal,app_key,status,created_at_ms,updated_at_ms) VALUES (?1,'direct','github','active',1,1)", [&connection_id]).unwrap();
-    store
-        .insert_grant(&GrantInput {
-            grant_id: "large-metadata-grant".into(),
-            principal: "direct".into(),
-            connection_id,
-            grantee_principal: "reserved:prefrontal".into(),
-            risk_ceiling: "read".into(),
-            action_selectors: vec!["list_issues".into()],
-            authority_kind: "events_consume".into(),
-            expires_at: Some(i64::MAX / 2),
-        })
-        .unwrap();
-    let authority_overflow = execute_tool_call(
-        store,
-        Principal::Reserved {
-            module_id: "prefrontal".into(),
-        },
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op":"list"}),
-    )
-    .await;
-    assert_eq!(authority_overflow["error"]["code"], "response_too_large");
-    assert_eq!(authority_overflow["error"]["transmission"], "completed");
-    assert!(reply_guard::EffectiveFormat::Legacy.fits(&authority_overflow));
 }
 
 pub(crate) fn basal_flow_scope(agent_id: Option<&str>) -> CallScope {
@@ -924,7 +496,7 @@ async fn events_get_carrier_and_flow_scope_checks() {
     .await;
     assert_eq!(res["error"]["code"], "events_get_carrier_refused");
 
-    // 4. The consumer events lane is classic-only, including list and ack.
+    // 4. The events tool doesn't serve flow-mode calls.
     let res = execute_tool_call(
         store.clone(),
         Principal::Reserved {
@@ -933,22 +505,6 @@ async fn events_get_carrier_and_flow_scope_checks() {
         Some(basal_flow_scope(None)),
         manifest::EVENTS_TOOL,
         json!({"op": "list"}),
-    )
-    .await;
-    assert_eq!(res["error"]["code"], "call_mode_unsupported");
-    assert_eq!(
-        res["error"]["detail"],
-        json!({"tool":"events","mode":"flow"})
-    );
-
-    let res = execute_tool_call(
-        store.clone(),
-        Principal::Reserved {
-            module_id: "basal".to_string(),
-        },
-        Some(basal_flow_scope(None)),
-        manifest::EVENTS_TOOL,
-        json!({"op": "ack", "event_ids": ["123"]}),
     )
     .await;
     assert_eq!(res["error"]["code"], "call_mode_unsupported");
@@ -2015,74 +1571,5 @@ async fn events_get_body_matches_independent_sqlite_payload_bytes() {
     assert_eq!(
         reply["result"]["digest"],
         format!("{:x}", sha2::Sha256::digest(stored.as_bytes()))
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn events_get_read_only_and_survives_ack() {
-    let (_scratch, store, path) = test_store("events_get_ack");
-    let (issue_key, _) = seed_test_events(&path, &store);
-
-    // Core reads before ack
-    let res_before = execute_tool_call(
-        store.clone(),
-        Principal::Reserved {
-            module_id: "prefrontal".to_string(),
-        },
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op": "get", "event_key": issue_key, "event_name": "github_issue_changed"}),
-    )
-    .await;
-    let body_before = res_before["result"]["body"].as_str().unwrap();
-    let digest_before = res_before["result"]["digest"].as_str().unwrap();
-
-    // Core lists events
-    let list_res = execute_tool_call(
-        store.clone(),
-        Principal::Reserved {
-            module_id: "prefrontal".to_string(),
-        },
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op": "list"}),
-    )
-    .await;
-    let event_id = list_res["result"]["events"][0]["event_id"]
-        .as_str()
-        .unwrap();
-
-    // Core acks the event
-    let ack_res = execute_tool_call(
-        store.clone(),
-        Principal::Reserved {
-            module_id: "prefrontal".to_string(),
-        },
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op": "ack", "event_ids": [event_id]}),
-    )
-    .await;
-    assert_eq!(ack_res["result"]["acked"], 1);
-
-    // Core reads after ack: body is verbatim, sha256(body) == digest
-    let res_after = execute_tool_call(
-        store.clone(),
-        Principal::Reserved {
-            module_id: "prefrontal".to_string(),
-        },
-        None,
-        manifest::EVENTS_TOOL,
-        json!({"op": "get", "event_key": issue_key, "event_name": "github_issue_changed"}),
-    )
-    .await;
-    let body_after = res_after["result"]["body"].as_str().unwrap();
-    let digest_after = res_after["result"]["digest"].as_str().unwrap();
-
-    assert_eq!(body_before, body_after);
-    assert_eq!(digest_before, digest_after);
-    assert_eq!(
-        digest_after,
-        ContentDigest::of_bytes(body_after.as_bytes()).to_string()
     );
 }

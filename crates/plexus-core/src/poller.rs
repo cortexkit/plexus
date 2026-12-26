@@ -118,20 +118,15 @@ const WINDOW_DECAY_QUIET_MS: i64 = 24 * 60 * 60 * 1000;
 const MIN_WATERMARK_MS: i64 = -62_167_219_200_000 - 86_400_000;
 const MAX_WATERMARK_MS: i64 = 253_402_300_799_999 + 86_400_000;
 
-/// How long an unacked event is kept before pruning. Acked events are already
-/// reduced to metadata (their payload is cleared at ack), so this bound only
-/// governs events nobody has collected yet — the question it answers is "how
-/// long do we hold an event the agent has not pulled". 30 days is generous for
-/// a personal fleet where an agent may be offline for a stretch and still
-/// expects to find what it missed when it returns; beyond that the event is a
-/// coverage hole, which `prune` records as a gap marker rather than dropping
+/// How long an event is kept before pruning. Consumers learn of an event from
+/// the bus and read its body by key, and 30 days lets one that was offline for a
+/// stretch still find it. An event that nobody was ever told about is a coverage
+/// hole when it goes, which `prune` records as a gap marker rather than dropping
 /// silently.
 pub(crate) const UNACKED_MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-/// Maximum number of unacked events retained per subscription. A bursty feed
-/// that the agent never collects would otherwise grow without limit; 1000 is
-/// well above any realistic backlog a working agent accumulates between polls
-/// while keeping the table bounded. Pruned rows leave a gap marker, so the
-/// ceiling trades space for a visible coverage hole rather than a silent one.
+/// Maximum number of events retained per subscription, so that a bursty feed
+/// can't grow without limit. An event that nobody was told about leaves a gap
+/// marker when it is pruned.
 pub(crate) const UNACKED_MAX_ROWS: usize = 1000;
 
 /// Maximum governed actor-enrichment reads in one poll cycle.

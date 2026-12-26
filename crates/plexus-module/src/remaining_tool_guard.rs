@@ -105,6 +105,12 @@ pub(super) fn guard(
         event_body_too_large(
             tool == Some(manifest::EVENTS_GET_TOOL) && event_v1_has_v2 && !format.fits(&facade),
         )
+    } else if tool == Some(manifest::EVENTS_TOOL) && facade["result"]["subscriptions"].is_array() {
+        let mut fallback = completed_fallback();
+        fallback["error"]["message"] = json!(
+            "The list of watches is too large to return. Call list again with connection or subscription_id for a shorter one."
+        );
+        fallback
     } else {
         completed_fallback()
     };

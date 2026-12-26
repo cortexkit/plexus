@@ -1491,7 +1491,6 @@ fn facade_tool_reply_inner(
         ),
         (manifest::EVENTS_TOOL, Some("resume")) => return facade_events_resume(&call),
         (manifest::EVENTS_TOOL, Some("list")) => return facade_events_list(&call),
-        (manifest::EVENTS_TOOL, Some("ack")) => return facade_events_ack(&call),
         (manifest::EVENTS_TOOL, Some("unsubscribe")) => return facade_events_unsubscribe(&call),
         (manifest::EVENTS_TOOL, Some("set_project")) if principal == Principal::Direct => {
             *loosening = Some(LooseningCall::SetProject(arguments.clone()));

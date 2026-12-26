@@ -5330,8 +5330,7 @@ fn ordered_timestamp_pagination_manifest_is_optional_but_requires_sound_wiring()
     );
 }
 
-/// The event as a consumer receives it: read through the granted-events path
-/// the `events` facade serves from, then serialized exactly as the wire does.
+/// The stored event, serialized.
 fn served_event(
     engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
     id: &str,
@@ -5339,7 +5338,7 @@ fn served_event(
 ) -> Value {
     let events = engine
         .store()
-        .list_events_including_granted(PRINCIPAL, None, Some(id), plexus_core::now_ms())
+        .list_events(PRINCIPAL, None, Some(id))
         .expect("list served events");
     let event = events
         .iter()

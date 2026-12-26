@@ -58,8 +58,8 @@ reasons, both measured in shipped code:
    the `subscribe` shape — authority by grant possession, not by caller identity.
 
 Cross-principal resolution reuses the shipped `events_consume` pattern:
-`events_consume_connections` already returns `(owner, connection, selectors)` for
-grants naming the caller as grantee. Probe registration resolves the same way.
+`list_subscriptions_including_granted` already goes by the owner, connection and
+selectors of the grants naming the caller as grantee. Probe registration resolves the same way.
 
 The authority kind is the existing `poll`. A probe creates a subscription that
 polls; no new kind is needed, and inventing one would mean an operator has to

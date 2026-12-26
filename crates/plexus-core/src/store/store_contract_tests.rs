@@ -466,33 +466,6 @@ fn measure_writer_fence_read_contention() {
 }
 
 #[test]
-#[ignore = "granted-ack scaling measurement"]
-fn measure_granted_ack_scaling() {
-    let store = fixture();
-    store.inner.with_conn_fenced(|conn| {
-        conn.execute("INSERT INTO trigger_subscriptions(subscription_id,principal,connection_id,action,cadence_s,cursor_kind,cursor_state,fixed_args,schema_hash,status,generation,created_at_ms) VALUES ('sub','owner','connection','read',30,'ordered_timestamp','{}','{}','hash','active',0,0)",[])?;
-        for n in 0..40 {
-            conn.execute("INSERT INTO grants(grant_id,principal,connection_id,grantee_principal,risk_ceiling,action_selectors,authority_kind,generation,created_at_ms) VALUES (?1,'owner','connection','caller','read','[\"read\"]','events_consume',1,0)",[format!("g{n}")])?;
-        }
-        for n in 0..500 {
-            conn.execute("INSERT INTO trigger_events(event_id,principal,connection_id,subscription_id,vendor_event_id,payload_hash,payload,kind,observed_at_ms,created_at_ms) VALUES (?1,'owner','connection','sub',?1,?1,'{}','event',0,0)",[format!("e{n}")])?;
-        }
-        Ok(())
-    }).unwrap();
-    let start = std::time::Instant::now();
-    assert_eq!(
-        store
-            .ack_events_including_granted("caller", &["e0".into()], now_ms())
-            .unwrap(),
-        1
-    );
-    println!(
-        "granted ack: grants=40 events=500 targets=1 elapsed={}us",
-        start.elapsed().as_micros()
-    );
-}
-
-#[test]
 #[ignore = "subscription-list scaling measurement"]
 fn measure_subscription_listing() {
     let store = fixture();

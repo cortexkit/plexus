@@ -18,7 +18,9 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::actor_attribution::{served_actor_fields, ActorAttribution, ActorUnknown};
+use crate::actor_attribution::ActorAttribution;
+#[cfg(any(test, feature = "test-support"))]
+use crate::actor_attribution::{served_actor_fields, ActorUnknown};
 use crate::manifest::{AppManifest, CursorKind, PollShape, Risk};
 use crate::scope::CallScope;
 use crate::withdraw::{
@@ -142,17 +144,6 @@ pub(crate) fn reconciliation_retry_delay_ms(attempts: i64) -> i64 {
 const SUBSCRIPTION_EVENTS_PREDICATE: &str = "principal = ?1 AND subscription_id = ?2";
 const BINDING_TICKET_TTL_MS: i64 = 60_000;
 const MAX_DIAGNOSTIC_ACTION_CHARS: usize = 80;
-/// Maximum ids processed under one acknowledgement transaction, not a request cap.
-pub const MAX_EVENT_ACK_IDS: usize = 500;
-const EVENT_ACK_AUTHORITY: &str = "(principal=?1 OR EXISTS (
-    SELECT 1 FROM call_grants g JOIN trigger_subscriptions s
-    ON s.subscription_id=trigger_events.subscription_id
-    AND s.principal=trigger_events.principal AND s.connection_id=trigger_events.connection_id
-    JOIN json_each(g.action_selectors) selector
-    WHERE g.principal=trigger_events.principal AND g.connection_id=trigger_events.connection_id
-    AND g.grantee_principal=?1 AND g.grantee_principal<>'*' AND g.authority_kind='events_consume'
-    AND (g.expires_at IS NULL OR g.expires_at>?3)
-    AND (selector.value=s.action OR selector.value='*')))";
 
 /// True for a `catalog_actions` row whose connection's app is retired from the
 /// reviewed catalog. Written for a query that reads `catalog_actions` without

@@ -187,6 +187,7 @@ impl ActorUnknown {
     /// Rebuild the wire form from a stored reason. A value this binary does not
     /// recognise is served as stored and classed `unexpected`, rather than
     /// being dropped, which would break the one-of-two rule for that event.
+    #[cfg(any(test, feature = "test-support"))]
     fn from_stored(value: &str) -> Self {
         match ActorUnknownCode::from_stored(value) {
             Some(code) => ActorUnknown::from_code(code),
@@ -220,6 +221,7 @@ pub enum ActorAttribution {
 /// `unrecorded` only when it is an event (not a coverage gap) whose
 /// subscription has an actor source, because those rows predate the stored
 /// reason; every other row carries neither field, as before.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn served_actor_fields(
     actor_logins: Option<Vec<String>>,
     stored_reason: Option<&str>,
