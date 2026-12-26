@@ -1001,11 +1001,15 @@ impl SubcMcpRoutePeer {
             .map_err(|_| McpRouteError::Transport)?;
         let connection_file = connection_file.to_path_buf();
         let connected = run_on(&runtime, async move {
-            subc_client_rs::SubcConsumer::connect(
-                &connection_file,
-                subc_client_rs::ConsumerOptions::default(),
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                subc_client_rs::SubcConsumer::connect(
+                    &connection_file,
+                    subc_client_rs::ConsumerOptions::default(),
+                ),
             )
             .await
+            .map_err(|_| McpRouteError::NotSent)?
             .map_err(|_| McpRouteError::NotSent)
         });
         let consumer = match connected {

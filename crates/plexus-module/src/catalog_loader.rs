@@ -99,16 +99,88 @@ pub(super) fn parse_catalog_manifest(
         .map_err(|error| ModuleError::Message(format!("validate catalog manifest: {error}")))
 }
 
+/// A catalog folder that can't be used at all, whatever its files hold.
+#[derive(Debug)]
+pub(super) enum CatalogFolderError {
+    Unreadable(ModuleError),
+    /// A start withdraws every stored manifest that the folder doesn't contain.
+    /// A folder without any manifest is a wrong or half-copied one far more
+    /// often than a decision to withdraw every vendor, so it is refused.
+    NoManifests(PathBuf),
+}
+
+impl std::fmt::Display for CatalogFolderError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable(error) => write!(formatter, "{error}"),
+            Self::NoManifests(directory) => write!(
+                formatter,
+                "catalog directory {} holds no .jsonc manifests; refusing to boot rather \
+                 than retire every stored manifest (check catalog_dir or, on older daemons, PLEXUS_CATALOG_DIR)",
+                directory.display()
+            ),
+        }
+    }
+}
+
+pub(super) enum CatalogFileError {
+    Read(std::io::Error),
+    Refused(ModuleError),
+}
+
+/// One catalog file and what reading it gave.
+pub(super) struct CatalogFile {
+    pub(super) path: PathBuf,
+    pub(super) manifest: Result<plexus_core::IngestedManifest, CatalogFileError>,
+}
+
+/// Read and parse every manifest of a catalog folder, without a store.
+///
+/// The offline check, the doctor and the start all use this, so the first two
+/// refuse exactly what would stop the third.
+pub(super) fn read_catalog(directory: &Path) -> Result<Vec<CatalogFile>, CatalogFolderError> {
+    let paths = catalog_paths(directory).map_err(CatalogFolderError::Unreadable)?;
+    if paths.is_empty() {
+        return Err(CatalogFolderError::NoManifests(directory.to_path_buf()));
+    }
+    Ok(paths
+        .into_iter()
+        .map(|path| CatalogFile {
+            manifest: read_catalog_file(&path),
+            path,
+        })
+        .collect())
+}
+
+fn read_catalog_file(path: &Path) -> Result<plexus_core::IngestedManifest, CatalogFileError> {
+    // Reading a named pipe would wait forever for somebody to write to it.
+    if !std::fs::metadata(path)
+        .map_err(CatalogFileError::Read)?
+        .is_file()
+    {
+        return Err(CatalogFileError::Read(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a regular file",
+        )));
+    }
+    let source = std::fs::read_to_string(path).map_err(CatalogFileError::Read)?;
+    parse_catalog_manifest(&source).map_err(CatalogFileError::Refused)
+}
+
 pub(super) fn check_catalog(directory: &Path) -> i32 {
-    let paths = match catalog_paths(directory) {
-        Ok(paths) => paths,
+    let files = match read_catalog(directory) {
+        Ok(files) => files,
         Err(error) => {
             std::eprintln!("cannot check catalog {}: {error}", directory.display());
-            println!("catalog: 0 ok, 0 refused, 1 I/O errors");
-            return 2;
+            let (io_errors, status) = match error {
+                CatalogFolderError::Unreadable(_) => (1, 2),
+                CatalogFolderError::NoManifests(_) => (0, 1),
+            };
+            println!("catalog: 0 ok, 0 refused, {io_errors} I/O errors");
+            return status;
         }
     };
-    let (ok, refused, io_errors) = tally_catalog(&paths);
+    let (ok, refused, io_errors) = tally_catalog(&files);
     println!("catalog: {ok} ok, {refused} refused, {io_errors} I/O errors");
     if io_errors > 0 {
         2
@@ -119,14 +191,14 @@ pub(super) fn check_catalog(directory: &Path) -> i32 {
     }
 }
 
-/// Check each manifest and print one line per file; returns the counts of
-/// files that parsed, were refused, and could not be read. A file that cannot
-/// be read counts as an I/O error only, not also as a refusal, so the summary
-/// adds up to the number of files.
-pub(super) fn tally_catalog(paths: &[PathBuf]) -> (usize, usize, usize) {
+/// Print one line per manifest and return the counts of files that parsed,
+/// were refused, and could not be read. A file that cannot be read counts as
+/// an I/O error only, not also as a refusal, so the summary adds up to the
+/// number of files.
+pub(super) fn tally_catalog(files: &[CatalogFile]) -> (usize, usize, usize) {
     let (mut ok, mut refused, mut io_errors) = (0, 0, 0);
-    for path in paths {
-        match validate_catalog_file(path) {
+    for CatalogFile { path, manifest } in files {
+        match manifest {
             Err(CatalogFileError::Read(error)) => {
                 io_errors += 1;
                 println!(
@@ -134,7 +206,7 @@ pub(super) fn tally_catalog(paths: &[PathBuf]) -> (usize, usize, usize) {
                     path.display()
                 );
             }
-            Ok(()) => {
+            Ok(_) => {
                 ok += 1;
                 println!("ok {}", path.display());
             }
@@ -145,17 +217,6 @@ pub(super) fn tally_catalog(paths: &[PathBuf]) -> (usize, usize, usize) {
         }
     }
     (ok, refused, io_errors)
-}
-
-pub(super) enum CatalogFileError {
-    Read(std::io::Error),
-    Refused(ModuleError),
-}
-
-pub(super) fn validate_catalog_file(path: &Path) -> Result<(), CatalogFileError> {
-    let source = std::fs::read_to_string(path).map_err(CatalogFileError::Read)?;
-    parse_catalog_manifest(&source).map_err(CatalogFileError::Refused)?;
-    Ok(())
 }
 
 /// The catalog ingest itself, with the directory supplied rather than read from
@@ -171,41 +232,40 @@ pub(super) fn ingest_catalog_from(
     store: &PlexusStore,
     directory: &Path,
 ) -> Result<(), ModuleError> {
-    let paths = catalog_paths(directory)?;
-    // The retirement pass below withdraws every stored manifest the directory
-    // does not contain. A directory holding no manifests at all is a wrong or
-    // half-synced catalog path far more often than a deliberate
-    // withdrawal of every vendor, and following it would retire the whole
-    // catalog on this boot. Refuse to boot instead.
-    if paths.is_empty() {
-        return Err(ModuleError::Message(format!(
-            "catalog directory {} holds no .jsonc manifests; refusing to boot rather \
-             than retire every stored manifest (check catalog_dir or, on older daemons, PLEXUS_CATALOG_DIR)",
-            directory.display()
-        )));
+    // Parse the whole folder before the first write. A malformed file must stop
+    // the start with the store as it was: a manifest stored before it could
+    // already have suspended a watch, and putting the old file back doesn't
+    // resume that.
+    let mut manifests = Vec::new();
+    for CatalogFile { path, manifest } in
+        read_catalog(directory).map_err(|error| ModuleError::Message(error.to_string()))?
+    {
+        match manifest {
+            Ok(ingested) => manifests.push((path, ingested)),
+            Err(CatalogFileError::Read(error)) => {
+                return Err(ModuleError::Message(format!(
+                    "read catalog manifest {}: {error}",
+                    path.display()
+                )))
+            }
+            Err(CatalogFileError::Refused(error)) => {
+                return Err(ModuleError::Message(format!(
+                    "refused catalog manifest {}: {error}",
+                    path.display()
+                )))
+            }
+        }
     }
     let mut reviewed = Vec::new();
-    for path in &paths {
-        let source = std::fs::read_to_string(path).map_err(|error| {
-            ModuleError::Message(format!("read catalog manifest {}: {error}", path.display()))
-        })?;
-        let ingested = parse_catalog_manifest(&source).map_err(|error| {
+    for (path, ingested) in &manifests {
+        // The store records a content change in the upsert's own transaction.
+        store.upsert_manifest("system", ingested).map_err(|error| {
             ModuleError::Message(format!(
-                "refused catalog manifest {}: {error}",
+                "store catalog manifest {}: {error}",
                 path.display()
             ))
         })?;
-        let key = ingested.manifest.key.clone();
-        // The store records a content change in the upsert's own transaction.
-        store
-            .upsert_manifest("system", &ingested)
-            .map_err(|error| {
-                ModuleError::Message(format!(
-                    "store catalog manifest {}: {error}",
-                    path.display()
-                ))
-            })?;
-        reviewed.push(key);
+        reviewed.push(ingested.manifest.key.clone());
     }
 
     // Withdrawals need their own pass, because the loop above can only express

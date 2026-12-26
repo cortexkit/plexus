@@ -2473,9 +2473,9 @@ fn the_catalog_check_counts_an_unreadable_manifest_once() {
     std::fs::write(directory.join("broken.jsonc"), "{").expect("broken manifest");
     // A directory with the manifest extension cannot be read as a file.
     std::fs::create_dir(directory.join("unreadable.jsonc")).expect("unreadable entry");
-    let paths = catalog_paths(&directory).expect("paths");
+    let files = read_catalog(&directory).expect("a folder with manifests");
     assert_eq!(
-        tally_catalog(&paths),
+        tally_catalog(&files),
         (1, 1, 1),
         "an unreadable manifest is counted once, as an I/O error only"
     );
@@ -2877,6 +2877,10 @@ fn an_empty_catalog_directory_refuses_the_boot_and_retires_nothing() {
     let error = ingest_catalog_from(&store, &empty)
         .expect_err("an empty catalog directory must refuse the boot");
     assert!(error.to_string().contains("no .jsonc manifests"), "{error}");
+    let checked = read_catalog(&empty)
+        .err()
+        .expect("the offline check and the doctor refuse the folder too");
+    assert_eq!(checked.to_string(), error.to_string());
     let after: Vec<String> = store
         .list_manifest_summaries("direct")
         .expect("list manifests")
@@ -2888,6 +2892,82 @@ fn an_empty_catalog_directory_refuses_the_boot_and_retires_nothing() {
         vec!["deepwiki".to_string()],
         "nothing may be retired"
     );
+}
+
+/// A malformed file stops the start before anything of the folder is stored,
+/// also what sorts before it. Here the earlier file makes the watched read a
+/// write, which suspends its watch, and putting the old files back would not
+/// resume that.
+#[test]
+fn a_malformed_later_manifest_leaves_actions_watches_and_cursors_as_they_were() {
+    let directory = Scratch::directory("malformed-later");
+    let path = directory.join("store.db");
+    let store = plexus_core::test_scratch::open_store(&StorageDescriptor {
+        module_id: DEFAULT_MODULE_ID.to_string(),
+        storage_namespace: "malformed-later".into(),
+        isolation: cortexkit_store_types::Isolation::Module,
+        backend: cortexkit_store_types::StorageBackend::Sqlite {
+            path: path.to_string_lossy().into_owned(),
+        },
+    })
+    .expect("test store");
+    crate::rest_pool_tests::seed_poll_store(&store);
+    let db = rusqlite::Connection::open(&path).expect("raw store");
+    let state = || {
+        ["app_manifests", "catalog_actions", "trigger_subscriptions"].map(|table| {
+            let mut statement = db.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let columns = statement.column_count();
+            let rows: Vec<Vec<rusqlite::types::Value>> = statement
+                .query_map([], |row| {
+                    (0..columns).map(|column| row.get(column)).collect()
+                })
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            rows
+        })
+    };
+    let watch = || {
+        let watches = store.list_subscriptions("direct", None, None).unwrap();
+        assert_eq!(watches.len(), 1);
+        (
+            watches[0].status.clone(),
+            watches[0].suspended_reason.clone(),
+        )
+    };
+    let before = state();
+    assert_eq!(watch(), ("active".into(), None));
+
+    std::fs::write(
+        directory.join("poll_test.jsonc"),
+        json!({
+            "schema_version": 1, "key": "poll_test", "name": "Poll test", "tier": "S2",
+            "description": "The polled read is now a write",
+            "reuse_path": "openapi_shim", "reuse_rationale": "Static REST polling fixture",
+            "transport": {"kind": "rest_api", "url": "http://127.0.0.1:1"},
+            "auth": {"mode": "api_key"}, "credential_bindings": [{
+                "ref_role":"primary", "placement":"header", "key":"Authorization", "prefix":"Bearer ", "required":true
+            }],
+            "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+            "actions_baseline": [{"name": "poll", "risk": "write",
+                "http": {"method": "POST", "path": "/poll", "args_schema": {"type": "object"}}}],
+            "defaults": {"ask_first_risk": ["write", "destructive"], "rate_limit": {"calls_per_min": 120}},
+            "availability": "ga"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let malformed = directory.join("zz-malformed.jsonc");
+    std::fs::write(&malformed, "{").unwrap();
+    let error = ingest_catalog_from(&store, &directory).expect_err("a malformed file");
+    assert!(error.to_string().contains("zz-malformed.jsonc"), "{error}");
+    assert!(state() == before, "the refused folder changed the store");
+
+    // Without the malformed file the same change suspends the watch, so the
+    // check above had something to notice.
+    std::fs::remove_file(malformed).unwrap();
+    ingest_catalog_from(&store, &directory).expect("the folder is valid now");
+    assert_eq!(watch(), ("suspended".into(), Some("risk_drift".into())));
 }
 
 /// The boot ingest pins reviewed argument schemas on GitHub handle rows

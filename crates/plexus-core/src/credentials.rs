@@ -1099,11 +1099,15 @@ impl SubcCkcredRoutePeer {
         let connection_file = connection_file.to_path_buf();
         let consumer_file = connection_file.clone();
         let connected = run_on(&runtime, async move {
-            subc_client_rs::SubcConsumer::connect(
-                &consumer_file,
-                subc_client_rs::ConsumerOptions::default(),
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                subc_client_rs::SubcConsumer::connect(
+                    &consumer_file,
+                    subc_client_rs::ConsumerOptions::default(),
+                ),
             )
             .await
+            .map_err(|_| CkcredRouteError::NotSent)?
             .map_err(|_| CkcredRouteError::NotSent)
         });
         let consumer = match connected {

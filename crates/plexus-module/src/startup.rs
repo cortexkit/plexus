@@ -90,7 +90,7 @@ pub(super) fn spawn(
     health: Arc<health::HealthState>,
     writer: mpsc::Sender<Frame>,
     control_replies: Arc<PendingControlReplies>,
-    compose: impl FnOnce(Arc<PlexusStore>, &Path) -> ModuleRuntime + Send + 'static,
+    compose: impl FnOnce(Arc<PlexusStore>, &Path) -> Result<ModuleRuntime, ModuleError> + Send + 'static,
     boot: (Instant, PathBuf),
 ) -> Result<Startup, ModuleError> {
     let (started, catalog_dir) = boot;
@@ -136,7 +136,7 @@ pub(super) fn spawn(
                 check_cancelled()?;
 
                 let composition_started = Instant::now();
-                let mut runtime = compose(Arc::new(store), &connection_file);
+                let mut runtime = compose(Arc::new(store), &connection_file)?;
                 runtime.machine_id = hello_ack.machine_id.clone();
                 runtime.engine = runtime
                     .engine

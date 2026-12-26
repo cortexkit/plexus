@@ -5,21 +5,27 @@
 
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::fleet_guard::writing::OnCards;
+use crate::ModuleError;
+use plexus_core::agent_projects::AgentProjects;
 use plexus_core::catalog::{check_local_server_entry, LocalMcpTransport};
 use plexus_core::credentials::CLAUSTRUM_MODULE_ID;
 use plexus_core::github::credential::{HandleCredentialPreparer, HandleCredentialProvider};
+use plexus_core::repository_ownership::{
+    EntorhinalRepositoryRegistry, RepositoryRegistry, OWNERSHIP_CALL_TIMEOUT,
+};
 use plexus_core::storage::catalog_plugins::LocalServer;
 use plexus_core::storage::github_store::GithubGovernanceSeams;
+use plexus_core::usage::UsageDrain;
 use plexus_core::web_search::WebSearchService;
 use plexus_core::{
     AgentRegistry, CatalogReconciler, CatalogRefreshPolicy, CkcredCredentialSource, ConsentCards,
-    CredentialSource, EntorhinalAgentRegistry, ExpectDigestSupport, FailClosedAgentRegistry,
-    FailClosedCredentialSource, Freshness, GovernanceEngine, LocalRouteObserver,
-    McpManagementReply, McpRemoteTransport, McpRouteError, McpRouteFrame, McpRoutePeer,
-    McpRouteTransport, PlexusStore, RestTransport, SubcCkcredRoutePeer, SubcMcpRoutePeer,
-    SubcPrefrontalRoutePeer, Transport, TransportRequest, TransportResponse,
+    CredentialSource, EntorhinalAgentRegistry, ExpectDigestSupport, Freshness, GovernanceEngine,
+    LocalRouteObserver, McpManagementReply, McpRemoteTransport, McpRouteError, McpRouteFrame,
+    McpRoutePeer, McpRouteTransport, PlexusStore, RestTransport, SubcCkcredRoutePeer,
+    SubcMcpRoutePeer, SubcPrefrontalRoutePeer, Transport, TransportRequest, TransportResponse,
 };
 #[cfg(any(test, feature = "test-support"))]
 use plexus_core::{MockTransport, StubAgentRegistry, StubCredentialSource};
@@ -29,19 +35,154 @@ fn plexus_bind_identity() -> BindIdentity {
     BindIdentity::new("plexus", "module")
 }
 
-fn configured_peer<T, E>(result: Result<T, E>, role: &str, target: &str) -> Option<T> {
-    match result {
-        Ok(peer) => Some(peer),
-        Err(_) => {
-            // Called once per startup connection attempt, never by retry loops.
+/// How long a start keeps trying to open its connections to the daemon.
+///
+/// Just after a computer's start, or when it is short of memory, the daemon can
+/// be busy for a while. A restart does nothing that another try doesn't do, and
+/// the supervisor allows only three in ten minutes. It leaves a module alone that
+/// answers `module_warming`, but a new version that takes over from a running one
+/// has to be ready 100 seconds after its launch, so this stays well below that.
+const DAEMON_CONNECT_WINDOW: Duration = Duration::from_secs(60);
+
+/// Open one connection to the daemon, trying again until `deadline`.
+///
+/// This dials the daemon only. A module that isn't there yet, such as a vault
+/// that starts later, doesn't make it fail: that shows in the calls, and their
+/// callers retry.
+fn connect_peer<T, E>(
+    deadline: Instant,
+    role: &str,
+    target: &str,
+    connect: impl Fn() -> Result<T, E>,
+) -> Result<T, ModuleError> {
+    let mut failures = 0;
+    loop {
+        if let Ok(peer) = connect() {
+            return Ok(peer);
+        }
+        let wait =
+            Duration::from_millis(plexus_core::backoff::doubling_ms(100, failures, 4, 1_000));
+        if Instant::now() + wait >= deadline {
+            return Err(ModuleError::DaemonUnavailable(format!(
+                "the start couldn't open its {role} connection for {target}"
+            )));
+        }
+        if failures == 0 {
             // Peer error bodies and connection-file contents are not printable.
             tracing::warn!(
                 target: "wire",
                 role,
                 target_module = %crate::diagnostic_label(target),
-                "configured peer unavailable; keeping the route fail-closed"
+                "a connection to the daemon failed during the start; trying again"
             );
-            None
+        }
+        failures += 1;
+        std::thread::sleep(wait);
+    }
+}
+
+/// Everything that Plexus reaches through the daemon.
+///
+/// Its parts are options and stand-ins because tests compose a module without a
+/// daemon. A start opens all of them or ends: a missing one would stay missing
+/// until the next start, and without the vault nothing works that needs a key.
+struct DaemonPeers {
+    local_adapter: Option<Arc<dyn McpRoutePeer>>,
+    credentials: Arc<dyn CredentialSource>,
+    vault: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
+    handle_credentials: Option<Arc<dyn HandleCredentialProvider>>,
+    agent_registry: Arc<dyn AgentRegistry>,
+    consent_cards: Option<Arc<ConsentCards>>,
+    flow_audience: Option<SubcPrefrontalRoutePeer>,
+    agent_projects: AgentProjects,
+    repository_registry: Option<Arc<dyn RepositoryRegistry>>,
+    /// Routing and the Spending Tracker, whose modules are found in the
+    /// daemon's catalog.
+    routing: Option<Arc<SubcPrefrontalRoutePeer>>,
+}
+
+impl DaemonPeers {
+    fn connect(connection_file: &Path, window: Duration) -> Result<Self, ModuleError> {
+        let deadline = Instant::now() + window;
+        let vault = |role| {
+            connect_peer(deadline, role, CLAUSTRUM_MODULE_ID, || {
+                SubcCkcredRoutePeer::connect(
+                    connection_file,
+                    CLAUSTRUM_MODULE_ID,
+                    plexus_bind_identity(),
+                )
+            })
+            .map(Arc::new)
+        };
+        let management = |role, module_id: &str| {
+            connect_peer(deadline, role, module_id, || {
+                SubcPrefrontalRoutePeer::connect(connection_file, module_id, plexus_bind_identity())
+            })
+        };
+        let local_adapter = connect_peer(
+            deadline,
+            "local MCP adapter",
+            LOCAL_MCP_ADAPTER_MODULE_ID,
+            || {
+                SubcMcpRoutePeer::connect(
+                    connection_file,
+                    LOCAL_MCP_ADAPTER_MODULE_ID,
+                    plexus_bind_identity(),
+                )
+            },
+        )?;
+        let credentials = vault("credential source")?;
+        let routing = connect_peer(deadline, "web search routing", "routing/v1", || {
+            SubcPrefrontalRoutePeer::connect_unbound(connection_file, plexus_bind_identity())
+        })?;
+        Ok(Self {
+            local_adapter: Some(Arc::new(local_adapter)),
+            credentials: Arc::new(CkcredCredentialSource::new(credentials.clone())),
+            vault: Some(credentials),
+            handle_credentials: Some(Arc::new(HandleCredentialPreparer::new(
+                CkcredCredentialSource::new(vault("handle credential")?),
+                Arc::new(plexus_core::storage::now_ms),
+            ))),
+            // Background passes ask about one Fonso after another.
+            agent_registry: Arc::new(EntorhinalAgentRegistry::new(Arc::new(
+                management("agent registry", "entorhinal")?
+                    .with_call_timeout(Duration::from_secs(3)),
+            ))),
+            consent_cards: Some(consent_cards(
+                connection_file,
+                management("consent cards", "cingulate")?,
+            )),
+            // Basal approves automation flows, so it answers which projects an
+            // agentless flow may reach (`flow.audience`).
+            flow_audience: Some(
+                management("flow audience", FLOW_AUDIENCE_MODULE_ID)?
+                    .with_call_timeout(Duration::from_secs(3)),
+            ),
+            agent_projects: AgentProjects::new(Some(Arc::new(
+                management("Fonso projects", "entorhinal")?
+                    .with_call_timeout(OWNERSHIP_CALL_TIMEOUT),
+            ))),
+            repository_registry: Some(Arc::new(EntorhinalRepositoryRegistry::new(Arc::new(
+                management("repository ownership", "entorhinal")?
+                    .with_call_timeout(OWNERSHIP_CALL_TIMEOUT),
+            )))),
+            routing: Some(Arc::new(routing)),
+        })
+    }
+
+    #[cfg(test)]
+    fn none() -> Self {
+        Self {
+            local_adapter: None,
+            credentials: Arc::new(plexus_core::FailClosedCredentialSource),
+            vault: None,
+            handle_credentials: None,
+            agent_registry: Arc::new(plexus_core::FailClosedAgentRegistry),
+            consent_cards: None,
+            flow_audience: None,
+            agent_projects: AgentProjects::new(None),
+            repository_registry: None,
+            routing: None,
         }
     }
 }
@@ -54,9 +195,8 @@ pub type FacadeEngine = GovernanceEngine<dyn CredentialSource, dyn Transport>;
 /// The module id of the supervised adapter that runs local MCP servers.
 pub(crate) const LOCAL_MCP_ADAPTER_MODULE_ID: &str = "mcp-stdio-adapter";
 
-/// The route peer for the local MCP adapter. Production connects it once at
-/// composition; until then, and when the route cannot be opened, every
-/// request is refused as not sent. Tests put a stand-in adapter in its place.
+/// The route peer for the local MCP adapter, connected once at composition.
+/// Without one, as in most tests, every request is refused as not sent.
 #[derive(Default)]
 pub(crate) struct LocalAdapterPeer(std::sync::RwLock<Option<Arc<dyn McpRoutePeer>>>);
 
@@ -258,9 +398,9 @@ pub struct ModuleRuntime {
     pub(crate) agent_sweep_throttle: Arc<crate::bus_wakes::AgentSweepThrottle>,
     pub flow_audiences: crate::flow_audience::FlowAudiences,
     /// Which projects' stored events a Fonso's flow may read.
-    pub agent_projects: plexus_core::agent_projects::AgentProjects,
+    pub agent_projects: AgentProjects,
     pub(crate) github_bot_package: crate::github_bot_package::Runtime,
-    pub repository_registry: Option<Arc<dyn plexus_core::repository_ownership::RepositoryRegistry>>,
+    pub repository_registry: Option<Arc<dyn RepositoryRegistry>>,
     /// One cursor and whole-pass lock for hourly and bus-woken ownership checks.
     pub ownership_resume: Arc<plexus_core::repository_ownership::OwnershipResume>,
     /// Lets a changed GitHub key start scheduler work before its timer.
@@ -293,7 +433,8 @@ pub struct ModuleRuntime {
     pub(crate) search_declarations: Option<Arc<crate::search_declarations::SearchDeclarations>>,
     pub(crate) display_peer: Option<Arc<dyn crate::tool_display::DisplayPeer>>,
     pub(crate) display_discovery: Arc<crate::tool_display::DisplayDiscovery>,
-    pub(crate) usage_peer: Option<Arc<plexus_core::SubcPrefrontalRoutePeer>>,
+    /// The one consumer of the usage reports, until its background task takes it.
+    pub(crate) usage_drain: std::sync::Mutex<Option<UsageDrain>>,
 }
 
 impl ModuleRuntime {
@@ -314,11 +455,33 @@ impl ModuleRuntime {
             .with_dispatch_guard(self.watch_github.dispatch_guard());
     }
 
-    /// Production composition: REST and remote MCP transports,
-    /// and credentials supplied by the claustrum vault when its route is
-    /// configured and reachable. Missing or unreachable credential routes fail
-    /// closed; they never fall back to stubs.
-    pub fn production(store: Arc<PlexusStore>, connection_file: &Path) -> Self {
+    /// Production composition: REST and remote MCP transports, and credentials
+    /// supplied by the claustrum vault. When the daemon can't be reached for
+    /// `DAEMON_CONNECT_WINDOW`, the start fails, so that the supervisor tries
+    /// again. It never falls back to stubs.
+    pub fn production(
+        store: Arc<PlexusStore>,
+        connection_file: &Path,
+    ) -> Result<Self, ModuleError> {
+        Self::production_within(store, connection_file, DAEMON_CONNECT_WINDOW)
+    }
+
+    pub(crate) fn production_within(
+        store: Arc<PlexusStore>,
+        connection_file: &Path,
+        window: Duration,
+    ) -> Result<Self, ModuleError> {
+        let peers = DaemonPeers::connect(connection_file, window)?;
+        Ok(Self::compose(store, connection_file, peers))
+    }
+
+    /// The production composition for tests that run without a daemon.
+    #[cfg(test)]
+    pub(crate) fn production_without_daemon(store: Arc<PlexusStore>) -> Self {
+        Self::compose(store, Path::new("/unavailable-route"), DaemonPeers::none())
+    }
+
+    fn compose(store: Arc<PlexusStore>, connection_file: &Path, peers: DaemonPeers) -> Self {
         let watch_github = Arc::new(crate::role_lease::RoleLease::production(connection_file));
         let leg_gate = watch_github.vendor_gate();
         let connect_diagnostics = plexus_core::VendorConnectDiagnostics::default();
@@ -333,24 +496,14 @@ impl ModuleRuntime {
                 .with_connect_diagnostics(connect_diagnostics),
         );
         let (local_adapter, local_mcp) = compose_local_mcp(&store);
-        if let Some(peer) = configured_peer(
-            SubcMcpRoutePeer::connect(
-                connection_file,
-                LOCAL_MCP_ADAPTER_MODULE_ID,
-                plexus_bind_identity(),
-            ),
-            "local MCP adapter",
-            LOCAL_MCP_ADAPTER_MODULE_ID,
-        ) {
-            local_adapter.set(Arc::new(peer));
+        if let Some(peer) = peers.local_adapter {
+            local_adapter.set(peer);
         }
-        let (credentials, vault_peer) = production_credential_source(connection_file);
-        let agent_registry = production_agent_registry(connection_file);
-        let github_handle_credentials = production_handle_credential_provider(connection_file);
-        let consent_cards = production_consent_cards(connection_file);
+        let agent_registry = peers.agent_registry;
+        let github_handle_credentials = peers.handle_credentials;
         let engine = GovernanceEngine::new(
             Arc::clone(&store),
-            credentials,
+            peers.credentials,
             Arc::new(VendorTransportRouter {
                 mcp: Arc::clone(&mcp_transport),
                 rest: Arc::clone(&rest_transport),
@@ -370,7 +523,7 @@ impl ModuleRuntime {
         let engine = with_call_observer(engine, &probe_waits);
         let fleet_guard: Arc<crate::fleet_guard::Shared> = Arc::default();
         let engine = engine.with_persons_computers(Arc::new(OnCards(Arc::clone(&fleet_guard))));
-        let engine = match consent_cards {
+        let engine = match peers.consent_cards {
             Some(cards) => engine.with_consent_cards(cards),
             None => engine,
         };
@@ -387,7 +540,8 @@ impl ModuleRuntime {
             OnceLock::from(crate::plugin_access::bus_sink(route_facts.clone()));
         catalog_plugin_wakes.skills_sink =
             OnceLock::from(crate::plugin_skills::bus_sink(route_facts.clone()));
-        let (web_search, usage_peer) = production_web_search(connection_file);
+        let usage_peer = peers.routing;
+        let web_search = web_search_through(usage_peer.as_ref());
         if let Err(error) = web_search.recover_spending_cards(&store) {
             tracing::warn!(target: "wire", %error, "could not recover unsettled search cards");
         }
@@ -402,7 +556,7 @@ impl ModuleRuntime {
             #[cfg(test)]
             offline_added_discovery: false,
             plugin_tools,
-            vault_peer,
+            vault_peer: peers.vault,
             machine_id: None,
             fleet_guard,
             probe_waits,
@@ -419,13 +573,10 @@ impl ModuleRuntime {
             #[cfg(test)]
             local_adapter,
             agent_registry,
-            flow_audiences: crate::flow_audience::FlowAudiences::new(
-                production_flow_audience_peer(connection_file)
-                    .map(|peer| peer.with_call_timeout(std::time::Duration::from_secs(3))),
-            ),
-            agent_projects: production_agent_projects(connection_file),
+            flow_audiences: crate::flow_audience::FlowAudiences::new(peers.flow_audience),
+            agent_projects: peers.agent_projects,
             github_bot_package: Default::default(),
-            repository_registry: production_repository_registry(connection_file),
+            repository_registry: peers.repository_registry,
             ownership_resume: Default::default(),
             scheduler_wakes: Default::default(),
             agent_sweep_resume: Default::default(),
@@ -444,7 +595,9 @@ impl ModuleRuntime {
                 .as_ref()
                 .map(|peer| Arc::clone(peer) as Arc<dyn crate::tool_display::DisplayPeer>),
             display_discovery: Default::default(),
-            usage_peer,
+            usage_drain: std::sync::Mutex::new(
+                usage_peer.map(|peer| UsageDrain::new(Arc::clone(&store), peer)),
+            ),
             route_facts,
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,
@@ -515,7 +668,7 @@ impl ModuleRuntime {
             local_adapter,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::global_fixture(),
-            agent_projects: plexus_core::agent_projects::AgentProjects::without_agents(),
+            agent_projects: AgentProjects::without_agents(),
             github_bot_package: Default::default(),
             repository_registry: None,
             ownership_resume: Default::default(),
@@ -539,7 +692,7 @@ impl ModuleRuntime {
             search_declarations: None,
             display_peer: None,
             display_discovery: Default::default(),
-            usage_peer: None,
+            usage_drain: Default::default(),
         }
     }
 
@@ -609,7 +762,7 @@ impl ModuleRuntime {
             local_adapter,
             agent_registry,
             flow_audiences: crate::flow_audience::FlowAudiences::global_fixture(),
-            agent_projects: plexus_core::agent_projects::AgentProjects::without_agents(),
+            agent_projects: AgentProjects::without_agents(),
             github_bot_package: Default::default(),
             repository_registry: None,
             ownership_resume: Default::default(),
@@ -633,7 +786,7 @@ impl ModuleRuntime {
             search_declarations: None,
             display_peer: None,
             display_discovery: Default::default(),
-            usage_peer: None,
+            usage_drain: Default::default(),
         }
     }
 
@@ -664,40 +817,21 @@ fn compose_plugin_tools(
 }
 
 /// The web search service, choosing providers through the routing provider
-/// found in the daemon catalog. When no consumer connection can be opened the
-/// service has no router, and every search that needs a vendor is refused as
-/// retryable; cache hits still answer.
-fn production_web_search(
-    connection_file: &Path,
-) -> (
-    WebSearchService,
-    Option<Arc<plexus_core::SubcPrefrontalRoutePeer>>,
-) {
-    match plexus_core::SubcPrefrontalRoutePeer::connect_unbound(
-        connection_file,
-        plexus_bind_identity(),
-    ) {
-        Ok(route) => {
-            let route = Arc::new(route);
-            let search = WebSearchService::production()
-                .with_router(Arc::new(
-                    plexus_core::web_search::routing::CatalogRoutingPeer::new(route.clone()),
-                ))
-                .with_budget_peer(plexus_core::web_search::budget::CatalogBudgetPeer::new(
-                    route.clone(),
-                ));
-            (search, Some(route))
-        }
-        Err(_) => {
-            tracing::warn!(
-                target: "wire",
-                role = "web search routing",
-                target_module = "routing/v1",
-                "configured peer unavailable; keeping the route fail-closed"
-            );
-            (WebSearchService::production(), None)
-        }
-    }
+/// found in the daemon catalog. Without a route the service has no router, and
+/// every search that needs a vendor is refused as retryable; cache hits still
+/// answer.
+fn web_search_through(route: Option<&Arc<SubcPrefrontalRoutePeer>>) -> WebSearchService {
+    let search = WebSearchService::production();
+    let Some(route) = route else {
+        return search;
+    };
+    search
+        .with_router(Arc::new(
+            plexus_core::web_search::routing::CatalogRoutingPeer::new(Arc::clone(route)),
+        ))
+        .with_budget_peer(plexus_core::web_search::budget::CatalogBudgetPeer::new(
+            Arc::clone(route),
+        ))
 }
 
 /// Tell the health probes how each call ended, so that a server that is back is
@@ -799,129 +933,20 @@ fn with_freshness_check(
     }))
 }
 
-fn production_handle_credential_provider(
-    connection_file: &Path,
-) -> Option<Arc<dyn HandleCredentialProvider>> {
-    let identity = plexus_bind_identity();
-    let peer = configured_peer(
-        SubcCkcredRoutePeer::connect(connection_file, CLAUSTRUM_MODULE_ID, identity),
-        "handle credential",
-        CLAUSTRUM_MODULE_ID,
-    )?;
-    let source = CkcredCredentialSource::new(Arc::new(peer));
-    Some(Arc::new(HandleCredentialPreparer::new(
-        source,
-        Arc::new(plexus_core::storage::now_ms),
-    )))
-}
-
-fn production_credential_source(
-    connection_file: &Path,
-) -> (
-    Arc<dyn CredentialSource>,
-    Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
-) {
-    let identity = plexus_bind_identity();
-    match configured_peer(
-        SubcCkcredRoutePeer::connect(connection_file, CLAUSTRUM_MODULE_ID, identity),
-        "credential source",
-        CLAUSTRUM_MODULE_ID,
-    ) {
-        Some(peer) => {
-            let peer = Arc::new(peer);
-            (
-                Arc::new(CkcredCredentialSource::new(peer.clone())),
-                Some(peer),
-            )
-        }
-        None => (Arc::new(FailClosedCredentialSource), None),
-    }
-}
-
-fn production_repository_registry(
-    connection_file: &Path,
-) -> Option<Arc<dyn plexus_core::repository_ownership::RepositoryRegistry>> {
-    let identity = plexus_bind_identity();
-    match SubcPrefrontalRoutePeer::connect(connection_file, "entorhinal", identity) {
-        Ok(peer) => Some(Arc::new(
-            plexus_core::repository_ownership::EntorhinalRepositoryRegistry::new(Arc::new(
-                peer.with_call_timeout(plexus_core::repository_ownership::OWNERSHIP_CALL_TIMEOUT),
-            )),
-        )),
-        Err(_) => {
-            tracing::warn!(
-                target: "scheduler",
-                role = "repository ownership",
-                target_module = "entorhinal",
-                "configured peer unavailable; keeping the route fail-closed"
-            );
-            None
-        }
-    }
-}
-
-fn production_agent_registry(connection_file: &Path) -> Arc<dyn AgentRegistry> {
-    match configured_peer(
-        SubcPrefrontalRoutePeer::connect(connection_file, "entorhinal", plexus_bind_identity()),
-        "agent registry",
-        "entorhinal",
-    ) {
-        // Background passes ask about one Fonso after another.
-        Some(peer) => Arc::new(EntorhinalAgentRegistry::new(Arc::new(
-            peer.with_call_timeout(std::time::Duration::from_secs(3)),
-        ))),
-        None => Arc::new(FailClosedAgentRegistry),
-    }
-}
-
-fn production_agent_projects(connection_file: &Path) -> plexus_core::agent_projects::AgentProjects {
-    let peer = configured_peer(
-        SubcPrefrontalRoutePeer::connect(connection_file, "entorhinal", plexus_bind_identity()),
-        "Fonso projects",
-        "entorhinal",
-    );
-    plexus_core::agent_projects::AgentProjects::new(peer.map(|peer| {
-        Arc::new(peer.with_call_timeout(plexus_core::repository_ownership::OWNERSHIP_CALL_TIMEOUT))
-            as _
-    }))
-}
-
-/// Basal approves automation flows, so it answers which projects an agentless
-/// flow may reach (`flow.audience`). The route type is the generic daemon
-/// route peer that the other first-party lookups use.
-fn production_flow_audience_peer(connection_file: &Path) -> Option<SubcPrefrontalRoutePeer> {
-    configured_peer(
-        SubcPrefrontalRoutePeer::connect(
-            connection_file,
-            FLOW_AUDIENCE_MODULE_ID,
-            plexus_bind_identity(),
-        ),
-        "flow audience",
-        FLOW_AUDIENCE_MODULE_ID,
-    )
-}
-
 /// The module that serves `flow.audience`.
 pub(crate) const FLOW_AUDIENCE_MODULE_ID: &str = "basal";
 
 /// Filing, reading, withdrawing and detaching a card each get five seconds,
 /// so a stalled approval service cannot exhaust the held tool call's budget.
-const CONSENT_CARD_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const CONSENT_CARD_CALL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Cingulate is the consent module that shows approval cards on the user's
 /// phone. Each card is filed on a route opened under the held call's own
 /// session scope (its owner, reference and epoch), so Cingulate learns which
 /// agent is asking from the daemon's stamp on that route. The identity plexus
 /// binds with names only plexus; it never claims an agent or subject itself.
-fn production_consent_cards(connection_file: &Path) -> Option<Arc<ConsentCards>> {
-    let module_id = "cingulate";
-    let identity = plexus_bind_identity();
-    let peer = configured_peer(
-        SubcPrefrontalRoutePeer::connect(connection_file, module_id, identity),
-        "consent cards",
-        module_id,
-    )?
-    .with_call_timeout(CONSENT_CARD_CALL_TIMEOUT);
+fn consent_cards(connection_file: &Path, peer: SubcPrefrontalRoutePeer) -> Arc<ConsentCards> {
+    let peer = peer.with_call_timeout(CONSENT_CARD_CALL_TIMEOUT);
     let connection_file = connection_file.to_owned();
     let cards = ConsentCards::new(Arc::new(peer)).with_fleet_labels(move |agents| {
         use crate::catalog_consumer::{card_fleet_labels, EntorhinalFleet};
@@ -938,7 +963,7 @@ fn production_consent_cards(connection_file: &Path) -> Option<Arc<ConsentCards>>
             ))
         })
     });
-    Some(Arc::new(cards))
+    Arc::new(cards)
 }
 
 #[cfg(test)]
@@ -949,28 +974,25 @@ mod tests {
     use crate::test_logging as diagnostic_logging;
 
     #[test]
-    fn configured_peer_warning_names_role_and_target_without_error_contents() {
-        const TEST: &str = "composition::tests::configured_peer_warning_names_role_and_target_without_error_contents";
+    fn a_failing_daemon_connection_is_tried_again_then_named_without_error_contents() {
+        const TEST: &str = "composition::tests::a_failing_daemon_connection_is_tried_again_then_named_without_error_contents";
         if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
             let output = crate::bounded::child_output(
                 std::process::Command::new(std::env::current_exe().unwrap())
                     .args(["--exact", TEST, "--nocapture"])
                     .env("PLEXUS_LOG_STDERR_CHILD", "1"),
-                "configured peer warning child",
+                "daemon connection warning child",
             )
             .unwrap();
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert!(output.status.success(), "{stderr}");
-            assert!(
-                stderr.contains("configured peer unavailable"),
-                "configured peer failure must be visible: {stderr}"
-            );
-            let line = stderr
+            let lines: Vec<_> = stderr
                 .lines()
-                .find(|line| line.contains("configured peer unavailable"))
-                .expect("configured peer failure must be visible");
-            diagnostic_logging::assert_diagnostic(line, cortexkit_log::ParsedLevel::Warn, "plexus.wire",
-                "configured peer unavailable; keeping the route fail-closed role=\"agent registry\" target_module=entorhinal");
+                .filter(|line| line.contains("a connection to the daemon failed"))
+                .collect();
+            assert_eq!(lines.len(), 1, "one line, not one for each try: {stderr}");
+            diagnostic_logging::assert_diagnostic(lines[0], cortexkit_log::ParsedLevel::Warn, "plexus.wire",
+                "a connection to the daemon failed during the start; trying again role=\"agent registry\" target_module=entorhinal");
             assert!(
                 !stderr.contains("opaque-token-secret"),
                 "peer errors must not be dumped: {stderr}"
@@ -978,15 +1000,29 @@ mod tests {
             return;
         }
         diagnostic_logging::init_child();
-        assert!(configured_peer::<u8, _>(
-            Err("opaque-token-secret"),
-            "agent registry",
-            "entorhinal"
-        )
-        .is_none());
+        let tries = std::cell::Cell::new(0);
+        let dial = |answer_on| {
+            tries.set(0);
+            let window = Duration::from_millis(if answer_on == 0 { 0 } else { 60_000 });
+            connect_peer(
+                Instant::now() + window,
+                "agent registry",
+                "entorhinal",
+                || {
+                    tries.set(tries.get() + 1);
+                    if tries.get() == answer_on {
+                        Ok(7)
+                    } else {
+                        Err("opaque-token-secret")
+                    }
+                },
+            )
+        };
+        assert_eq!(dial(3).unwrap(), 7);
+        assert_eq!(tries.get(), 3);
         assert_eq!(
-            configured_peer::<u8, &str>(Ok(7), "agent registry", "entorhinal"),
-            Some(7)
+            dial(0).unwrap_err().to_string(),
+            "daemon_connection_unavailable: the start couldn't open its agent registry connection for entorhinal"
         );
     }
 
@@ -1109,7 +1145,7 @@ mod github_facade_wiring_tests {
             .unwrap();
         // A bot write sent straight to `authorize` is refused unless it came
         // through the GitHub bot-request entry point.
-        let runtime = ModuleRuntime::production(store, Path::new("/unavailable-route"));
+        let runtime = ModuleRuntime::production_without_daemon(store);
         let denied = runtime.engine.authorize(AuthorizationRequest::new(
             "direct",
             "github-connection",
@@ -1144,7 +1180,7 @@ mod web_search_composition_tests {
             })
             .unwrap(),
         );
-        let runtime = ModuleRuntime::production(store, Path::new("/unavailable-route"));
+        let runtime = ModuleRuntime::production_without_daemon(store);
 
         let mut registered = Vec::new();
         for provider in PROVIDER_NAMES {

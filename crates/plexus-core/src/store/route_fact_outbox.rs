@@ -59,9 +59,12 @@ impl PlexusStore {
     }
 
     /// Delete only after the body publisher confirms durable acceptance.
-    pub fn delete_published_route_fact(&self, msg_id: &str) -> Result<(), StoreError> {
+    pub fn delete_published_route_facts(&self, msg_ids: &[String]) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute("DELETE FROM route_fact_outbox WHERE msg_id=?1", [msg_id])?;
+            let mut statement = conn.prepare("DELETE FROM route_fact_outbox WHERE msg_id=?1")?;
+            for msg_id in msg_ids {
+                statement.execute([msg_id])?;
+            }
             Ok(())
         })
     }
@@ -144,7 +147,7 @@ mod tests {
             .enqueue_route_fact("large", &json!({"text":"x".repeat(4096)}), 1)
             .unwrap());
         assert_eq!(store.pending_route_facts(10).unwrap().len(), 1);
-        store.delete_published_route_fact("d").unwrap();
+        store.delete_published_route_facts(&["d".into()]).unwrap();
         assert!(store.pending_route_facts(10).unwrap().is_empty());
     }
 

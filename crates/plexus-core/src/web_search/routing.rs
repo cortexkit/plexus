@@ -14,6 +14,7 @@
 //! recorded from the routing provider's real handler.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -367,26 +368,45 @@ pub fn route_report_message_id(params: &Value) -> Option<String> {
     Some(format!("{decision}:outcome"))
 }
 
-/// Drain outside the search path; a failed publish leaves the row for retry.
+/// Drain outside the search path; a failed publish leaves its row and the ones
+/// after it for retry.
+///
+/// Accepted rows are deleted together at the end, also after a failed publish.
+/// A stop before that publishes them once more, with the same message ids, and
+/// the bus drops the repeats.
 pub async fn drain_route_facts(
-    store: &crate::PlexusStore,
+    store: &Arc<crate::PlexusStore>,
     publisher: &dyn RouteFactPublisher,
     limit: usize,
 ) -> Result<usize, String> {
-    let rows = store
-        .pending_route_facts(limit)
+    // Store calls wait for the disk and other writers, which must not hold up
+    // the other tasks of an async worker.
+    let db = Arc::clone(store);
+    let rows = tokio::task::spawn_blocking(move || db.pending_route_facts(limit))
+        .await
+        .map_err(|_| "route_fact_read_join_failed")?
         .map_err(|error| error.to_string())?;
-    let mut published = 0;
+    let mut accepted = Vec::new();
+    let mut failure = None;
     for row in rows {
-        publisher
+        if let Err(error) = publisher
             .publish_event("route_fact", 1, None, &row.msg_id, row.body.as_bytes())
-            .await?;
-        store
-            .delete_published_route_fact(&row.msg_id)
-            .map_err(|error| error.to_string())?;
-        published += 1;
+            .await
+        {
+            failure = Some(error);
+            break;
+        }
+        accepted.push(row.msg_id);
     }
-    Ok(published)
+    let published = accepted.len();
+    if published > 0 {
+        let db = Arc::clone(store);
+        tokio::task::spawn_blocking(move || db.delete_published_route_facts(&accepted))
+            .await
+            .map_err(|_| "route_fact_delete_join_failed")?
+            .map_err(|error| error.to_string())?;
+    }
+    failure.map_or(Ok(published), Err)
 }
 
 /// Check a `role.describe` reply: the router must be a version 1 routing

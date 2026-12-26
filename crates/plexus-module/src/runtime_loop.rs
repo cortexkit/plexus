@@ -63,7 +63,7 @@ pub async fn run_entry() -> Result<(), ModuleError> {
     // which would turn a bad command line into a crash with no usable message.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --smoke-probe | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest; 2: usage or I/O error\n  --smoke-probe          Run one guest through the probe sandbox without supervisor, store or network access\n                        Exit 0: the guest ran and answered correctly; 1: it did not; 2: usage error");
+        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --smoke-probe | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest or no .jsonc file; 2: usage or I/O error\n  --smoke-probe          Run one guest through the probe sandbox without supervisor, store or network access\n                        Exit 0: the guest ran and answered correctly; 1: it did not; 2: usage error");
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--version") {
@@ -227,7 +227,7 @@ pub(super) async fn module_loop_with_composition<R>(
     config: &ModuleConfig,
     health: Arc<health::HealthState>,
     route_bindings: Arc<RouteBindings>,
-    compose: impl FnOnce(Arc<PlexusStore>, &Path) -> ModuleRuntime + Send + 'static,
+    compose: impl FnOnce(Arc<PlexusStore>, &Path) -> Result<ModuleRuntime, ModuleError> + Send + 'static,
 ) -> Result<(), ModuleError>
 where
     R: AsyncRead + Unpin,
@@ -305,6 +305,11 @@ where
                 };
                 Ok((initialized, Some(live)))
             }
+            // Settings that a start reports as refused are replaced by the ones
+            // before them. A failed connection says nothing about the settings,
+            // so it isn't reported as a refusal, and the next start gets them
+            // again.
+            Err(error @ ModuleError::DaemonUnavailable(_)) => Err(error),
             Err(error) => {
                 if let (Some(managed), Some(report)) = (managed, pending_report) {
                     managed.nack_startup(report).await;

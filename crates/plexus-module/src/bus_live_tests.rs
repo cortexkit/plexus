@@ -536,7 +536,9 @@ async fn route_fact_exact_body_id_ack_and_duplicate_drain() {
     tokio::time::timeout(LIMIT, gate.entered.notified())
         .await
         .unwrap();
-    assert_eq!(store.pending_route_facts(10).unwrap(), original[1..]);
+    // Accepted rows are deleted together at the end of the batch, because a
+    // repeat after a crash is a duplicate that the stream drops.
+    assert_eq!(store.pending_route_facts(10).unwrap(), original);
     gate.release.notify_one();
     assert_eq!(
         tokio::time::timeout(LIMIT, drain)

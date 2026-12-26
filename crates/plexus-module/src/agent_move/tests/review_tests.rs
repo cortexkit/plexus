@@ -98,10 +98,7 @@ async fn activation_routes_the_first_resident_read_and_release_unregisters_the_s
             &crate::test_fixtures::github_manifest(),
         )
         .unwrap();
-    let mut runtime = crate::ModuleRuntime::production(
-        destination.clone(),
-        std::path::Path::new("missing-agent-move-daemon"),
-    );
+    let mut runtime = crate::ModuleRuntime::production_without_daemon(destination.clone());
     runtime.endpoint_override = Some(endpoint.clone());
     runtime.agent_registry = Arc::new(StubAgentRegistry::default().with_local_bots());
     runtime.engine = runtime

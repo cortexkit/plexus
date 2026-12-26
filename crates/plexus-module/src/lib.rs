@@ -228,6 +228,8 @@ impl ModuleState {
 #[derive(Debug)]
 pub enum ModuleError {
     RouteCapacity,
+    /// A start couldn't open its connections to the daemon in time.
+    DaemonUnavailable(String),
     Message(String),
     Json(serde_json::Error),
 }
@@ -236,6 +238,9 @@ impl std::fmt::Display for ModuleError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::RouteCapacity => write!(formatter, "route binding capacity exhausted"),
+            Self::DaemonUnavailable(message) => {
+                write!(formatter, "daemon_connection_unavailable: {message}")
+            }
             Self::Message(message) => write!(formatter, "{message}"),
             Self::Json(error) => write!(formatter, "json: {error}"),
         }
