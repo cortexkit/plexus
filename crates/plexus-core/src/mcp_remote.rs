@@ -2088,7 +2088,7 @@ pub(crate) fn classify_local_rpc_error(error: &Value) -> McpRemoteError {
     }
     tracing::warn!(
         target: "transport",
-        rpc_code = error.get("code").and_then(Value::as_i64),
+        rpc_code = error.get("code").and_then(serde_json::Value::as_i64),
         unlogged_error_bytes = serde_json::to_vec(error).map_or(0, |bytes| bytes.len()),
         "local MCP program answered with an rpc error"
     );
