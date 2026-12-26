@@ -512,7 +512,9 @@ async fn a_restored_store_sends_an_event_again_that_the_hub_already_gave_back() 
         .await
         .unwrap();
     taken.await.unwrap();
-    watcher.mark_hub_published(&[key.clone()]).unwrap();
+    watcher
+        .mark_hub_published(std::slice::from_ref(&key))
+        .unwrap();
     let backup = data.join("restored.db");
     rusqlite::Connection::open(path.path())
         .unwrap()
