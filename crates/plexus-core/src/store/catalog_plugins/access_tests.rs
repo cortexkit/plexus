@@ -188,6 +188,39 @@ fn skill_index_backfill_returns_fonso_ids_not_grant_instances() {
     );
 }
 
+#[test]
+fn skill_backfill_reopens_legacy_gaps_but_not_verified_digest_mismatches() {
+    let fixture = Fixture::new();
+    fixture.apply("1", "manifest", false, &["cedar"]);
+    let due = || fixture.store.catalog_skill_packages_to_backfill().unwrap();
+    let install = due().pop().unwrap();
+    let path = "skills/cedar/SKILL.md";
+    let mark = |problem| {
+        fixture
+            .store
+            .backfill_catalog_skill_index(
+                &install,
+                &PluginSkillIndex::Ready {
+                    skills: BTreeMap::new(),
+                    unavailable: BTreeMap::from([(path.into(), problem)]),
+                },
+            )
+            .unwrap()
+    };
+    mark(PluginSkillProblem::SkillFileUnverified);
+    assert_eq!(due().len(), 1);
+    assert!(fixture
+        .store
+        .backfill_catalog_skill_index(&install, &PluginSkillIndex::Unverified)
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        mark(PluginSkillProblem::SkillFileDigestMismatch),
+        BTreeSet::from(["cedar".into()])
+    );
+    assert!(due().is_empty());
+}
+
 fn change(agent: &str, state: PluginAccessState) -> PluginPairChange {
     PluginPairChange {
         package: PACKAGE.into(),
