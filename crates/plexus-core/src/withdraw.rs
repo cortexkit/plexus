@@ -11,11 +11,16 @@
 //! permitted caller, on every repeat, and across a restart. Plexus never
 //! answers `completed` with a result: once the approval has been claimed for
 //! sending, the answer is `already_started` with the outcome plexus recorded.
+//!
+//! A call of a code program that was answered with `held` has a row of its own,
+//! and its withdrawal ends only the call. The question to the person stays: the
+//! Fonso who ran the program can still use the answer.
 
 use serde_json::{json, Value};
 
 use crate::scope::CallScope;
-use crate::storage::PlexusStore;
+use crate::storage::held_calls::HeldState;
+use crate::storage::{PlexusStore, RequestScope};
 
 /// `refused` reason: the request was denied.
 pub const WITHDRAW_REFUSED_DENIED: &str = "denied";
@@ -119,6 +124,16 @@ pub fn withdraw_call(
         }
         None => call.caller,
     };
+    let permitted = |held: &RequestScope| may_withdraw_held(held, call.scope);
+    if let Some(found) = store.withdraw_held_call(carrier, call.call_key, permitted)? {
+        return if permitted(&found.scope) {
+            Ok(held_answer(found.state))
+        } else {
+            Err(WithdrawRefusal::NotPermitted(
+                "the call was raised under a different scope than this route's",
+            ))
+        };
+    }
     let Some(request) = store.keyed_action_request(carrier, call.call_key)? else {
         if let (true, None, Some(scope)) = (caller_is_owner, call.carrier, call.scope) {
             if store.call_key_held_in_scope(
@@ -149,4 +164,38 @@ pub fn withdraw_call(
         ));
     }
     Ok(store.withdraw_keyed_request(carrier, call.call_key)?)
+}
+
+/// A held call may be taken back from a route of its own scope. The scope can have a later epoch
+/// by then, because the daemon opens no route under one that has ended.
+fn may_withdraw_held(held: &RequestScope, route: Option<&CallScope>) -> bool {
+    route.is_some_and(|route| {
+        held.owner == route.owner
+            && held.scope_ref == route.scope_ref
+            && held.scope_epoch <= route.scope_epoch
+    })
+}
+
+fn held_answer(state: HeldState) -> WithdrawAnswer {
+    let started = |outcome: Option<String>| WithdrawAnswer::AlreadyStarted {
+        outcome: outcome.unwrap_or_else(|| WITHDRAW_OUTCOME_UNKNOWN.into()),
+    };
+    match state {
+        // Nothing else keeps a call waiting that this caller may take back.
+        HeldState::Waiting | HeldState::Withdrawn => WithdrawAnswer::Withdrawn,
+        HeldState::Sent(outcome) => started(outcome),
+        HeldState::Ended { reason, outcome } => match reason.as_deref() {
+            None => started(outcome),
+            Some("denied") => WithdrawAnswer::Refused {
+                reason: WITHDRAW_REFUSED_DENIED,
+            },
+            Some("expired") => WithdrawAnswer::Refused {
+                reason: WITHDRAW_REFUSED_EXPIRED,
+            },
+            Some("scope_ended") => WithdrawAnswer::Refused {
+                reason: WITHDRAW_REFUSED_SCOPE_ENDED,
+            },
+            Some(_) => WithdrawAnswer::Withdrawn,
+        },
+    }
 }

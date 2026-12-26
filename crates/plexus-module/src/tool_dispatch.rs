@@ -837,7 +837,13 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         return send_tool_response(writer, frame.header.ver, channel, epoch, correlation, reply)
             .await;
     }
-    if tool.is_some_and(tool_provider::is_metadata_op) {
+    // `late_results`, its acknowledgement and the withdrawal of a held call
+    // answer in the bare form of the tool-provider contract. A withdrawal of
+    // any other call keeps the wrapped form that its callers read today.
+    let is_custody_reply = (state.runtime.late_calls.holds()
+        && tool.is_some_and(late_calls::is_op))
+        || (tool == Some(manifest::WITHDRAW_TOOL) && reply.get("answer").is_some());
+    if is_custody_reply || tool.is_some_and(tool_provider::is_metadata_op) {
         // Role metadata is not an MCP tool result: consumers decode the role's
         // answer directly, and refusals are terminal ERROR frames.
         let (kind, body) = match reply.get("error") {

@@ -62,7 +62,7 @@ where
 
     /// Ask the daemon how the scope of a stored approval stands and judge the
     /// answer. Also returns why the daemon could not be asked.
-    fn read_approval_scope(
+    pub(super) fn read_approval_scope(
         &self,
         bound: &ApprovalScope,
     ) -> (ApprovalScopeVerdict, Option<ScopeReadError>) {
@@ -137,9 +137,12 @@ where
         bound: &ApprovalScope,
     ) -> Option<DispatchOutcome> {
         let (verdict, unread) = self.read_approval_scope(bound);
+        // A program that is over takes only its call along. The yes stays for
+        // its Fonso, and `follow_question` gives it to them.
+        let for_program = self.caller.program().is_some();
         let (code, held) = match verdict {
             ApprovalScopeVerdict::Run => return None,
-            ApprovalScopeVerdict::Refuse(code) => (code, false),
+            ApprovalScopeVerdict::Refuse(code) => (code, for_program),
             ApprovalScopeVerdict::Hold(_) if self.now_ms() >= bound.expires_at => {
                 (SCOPE_UNVERIFIABLE, false)
             }
@@ -174,11 +177,18 @@ where
                 scope_epoch = bound.scope_epoch,
                 "approval held unsent: its scope is not confirmed yet"
             );
-            if let Err(error) = self.store.hold_scoped_approval(
-                &reservation.principal,
-                &bound.request_id,
-                &reservation.request_id,
-            ) {
+            // The scheduler mustn't send a held program's call: the result
+            // would reach nobody.
+            let marked = if for_program {
+                Ok(true)
+            } else {
+                self.store.hold_scoped_approval(
+                    &reservation.principal,
+                    &bound.request_id,
+                    &reservation.request_id,
+                )
+            };
+            if let Err(error) = marked {
                 tracing::error!(
                     target: "governance",
                     request_id = %bound.request_id,

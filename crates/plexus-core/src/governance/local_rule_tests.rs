@@ -10,6 +10,8 @@ use serde_json::json;
 mod connection_wait_tests;
 #[path = "local_card_tests.rs"]
 mod local_card_tests;
+#[path = "open_questions_tests.rs"]
+mod open_questions_tests;
 #[path = "transient_preview_tests.rs"]
 mod transient_preview_tests;
 #[path = "vendor_approval_tests.rs"]
@@ -811,6 +813,18 @@ fn approve(engine: &Engine, id: &str) {
         .unwrap());
 }
 
+/// Undo the end of a question, with its card.
+pub(super) fn reopen(engine: &Engine, id: &str) {
+    engine.store().sql_for_test(|conn| {
+        conn.execute("DELETE FROM cards_to_close", [])?;
+        conn.execute(
+            "UPDATE action_requests SET status='pending', scope_outcome=NULL
+             WHERE request_id=?1 AND status='cancelled'",
+            [id],
+        )
+    });
+}
+
 fn assert_retired(engine: &Engine, id: &str) {
     let row = engine
         .store()
@@ -907,6 +921,9 @@ fn answering_a_card_rechecks_the_filed_holder_not_the_decider() {
         RuleEffect::Deny,
         email(TargetScope::Domain, "example.org"),
     );
+    // The rule has ended the question. Open it again: the answer is judged by
+    // itself as well.
+    reopen(&engine, &id);
     let engine = engine.with_consent_cards(Arc::new(ConsentCards::new(Arc::new(ExecutionReport))));
     assert_eq!(
         engine

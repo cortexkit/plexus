@@ -156,6 +156,7 @@ mod github_app;
 mod github_key_auto;
 mod keep_permissions;
 mod label_admin;
+mod late_calls;
 mod manifest_binding;
 mod more_access;
 mod tool_provider;

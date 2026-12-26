@@ -139,6 +139,8 @@ fn modes_for(name: &str) -> Vec<CallMode> {
         | ops::TOOL_CATALOG
         | ops::ROLE_DESCRIBE
         | ops::TOOL_WITHDRAW
+        | ops::LATE_RESULTS
+        | ops::LATE_RESULTS_ACK
         | ops::TOOL_VIEWS => {
             vec![CallMode::Classic, CallMode::Codemode, CallMode::Flow]
         }
@@ -1897,10 +1899,15 @@ fn catalog_answer(
         || request.params.contains_key("tools")
         || request.params.contains_key("direct")
     {
-        answer = answer.with_capabilities(Map::from_iter([(
-            session_capabilities::CALL_KEY.to_owned(),
-            Value::Bool(true),
-        )]));
+        let mut capabilities =
+            Map::from_iter([(session_capabilities::CALL_KEY.to_owned(), Value::Bool(true))]);
+        if code_program && crate::late_calls::HOLDS_PROGRAM_CALLS {
+            capabilities.insert(
+                session_capabilities::LATE_RESULTS.to_owned(),
+                Value::Bool(true),
+            );
+        }
+        answer = answer.with_capabilities(capabilities);
     }
     // Guides are hashed catalog content. Serve them with explicit tool
     // selection so existing callers keep exactly the catalog they pinned.
@@ -2028,16 +2035,20 @@ pub(super) fn reply_for_snapshot(
         if plexus_core::github::vocabulary::complete_coverage() {
             capabilities.push(plexus_core::github::vocabulary::CAPABILITY.to_owned());
         }
+        let mut served = vec![
+            ops::ROLE_DESCRIBE.to_owned(),
+            ops::TOOL_CATALOG.to_owned(),
+            ops::TOOL_WITHDRAW.to_owned(),
+            ops::TOOL_VIEWS.to_owned(),
+            plexus_core::github::reads::bot::BULK_METHOD.to_owned(),
+        ];
+        if crate::late_calls::HOLDS_PROGRAM_CALLS {
+            served.extend([ops::LATE_RESULTS, ops::LATE_RESULTS_ACK].map(str::to_owned));
+        }
         let describe = RoleDescribe::new(
             vec![Major {
                 version: PROVIDES.to_owned(),
-                ops: vec![
-                    ops::ROLE_DESCRIBE.to_owned(),
-                    ops::TOOL_CATALOG.to_owned(),
-                    ops::TOOL_WITHDRAW.to_owned(),
-                    ops::TOOL_VIEWS.to_owned(),
-                    plexus_core::github::reads::bot::BULK_METHOD.to_owned(),
-                ],
+                ops: served,
                 stability: "alpha".to_owned(),
             }],
             env!("CARGO_PKG_VERSION"),

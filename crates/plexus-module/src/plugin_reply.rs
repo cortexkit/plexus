@@ -60,6 +60,10 @@ fn valid(body: &Value) -> bool {
 
 /// The `tool-result/v1` body for one plugin call's facade reply.
 pub(super) fn tool_result(facade: &Value) -> Value {
+    // A held call has no outcome yet, only the words for the time until then.
+    if facade.get("held").is_some() {
+        return facade.clone();
+    }
     let (body, transmission) = match completed(facade) {
         Some(answer) => (success(answer), "completed".to_owned()),
         None => {

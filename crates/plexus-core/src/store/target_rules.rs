@@ -747,6 +747,9 @@ pub(super) fn add_target_rule_because(
             now,
         },
     )?;
+    if rule.effect == RuleEffect::Deny {
+        super::open_questions::end_unfounded_questions_on_conn(tx)?;
+    }
     Ok(if applied {
         AddRuleOutcome::Applied(id)
     } else {

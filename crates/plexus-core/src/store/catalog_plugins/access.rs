@@ -872,6 +872,27 @@ fn access_on_conn(
     grant_instance_for_manifest(conn, &install.connection_id, &manifest, agent_id)
 }
 
+/// Whether this agent may use the plugin installed on `connection_id` now. `None` means that no
+/// plugin is installed there.
+pub(in crate::storage) fn agent_may_use_on_conn(
+    conn: &Connection,
+    connection_id: &str,
+    agent_id: &str,
+) -> rusqlite::Result<Option<bool>> {
+    let install = conn
+        .query_row(
+            &format!(
+                "SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs WHERE connection_id=?1"
+            ),
+            [connection_id],
+            map_install,
+        )
+        .optional()?;
+    install
+        .map(|install| Ok(access_on_conn(conn, &install, agent_id)?.is_some()))
+        .transpose()
+}
+
 pub(super) fn access_for_manifest(
     conn: &Connection,
     connection_id: &str,
@@ -930,6 +951,7 @@ impl PlexusStore {
             let shared_before = records::shared_pairs_on_conn(conn)?;
             let value = work(conn)?;
             access_requests::follow_grants_on_conn(conn)?;
+            open_questions::end_unfounded_questions_on_conn(conn)?;
             let changed = (changes_overview && conn.total_changes() != rows_before)
                 || installed_pairs_on_conn(conn, now_ms())? != pairs_before
                 || records::shared_pairs_on_conn(conn)? != shared_before;

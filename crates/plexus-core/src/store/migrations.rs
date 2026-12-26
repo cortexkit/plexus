@@ -2310,7 +2310,16 @@ CREATE TABLE access_refused_tools (
 ALTER TABLE built_in_connections ADD COLUMN finished INTEGER NOT NULL DEFAULT 0 CHECK(finished IN (0, 1));
 ",
     },
+    // A question that waits for the person longer than the call that raised it: which session its
+    // card belongs to, the calls of code programs that were answered with `held`, their late
+    // results, and the cards that are still to be closed.
+    Migration {
+        version: 120,
+        statements: OPEN_QUESTIONS,
+    },
 ];
+
+const OPEN_QUESTIONS: &str = include_str!("migrations/open_questions.sql");
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
 

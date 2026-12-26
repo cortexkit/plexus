@@ -365,6 +365,10 @@ fn deny_fence_checks_live_rules_before_inserting_exact_allows() {
         RuleEffect::Deny,
         email(TargetScope::Domain, "example.com"),
     );
+    // The rule has ended the question. Open it again, as if the answer had
+    // been faster, because the fence has to hold by itself.
+    assert_eq!(request_row(&engine, &id).status, "cancelled");
+    reopen(&engine, &id);
     let before = generation(&engine);
     let refusal = answer(&engine, request_row(&engine, &id), "always_exact").unwrap_err();
     assert_eq!(refusal.reason_code(), "target_denied");

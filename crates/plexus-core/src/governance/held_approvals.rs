@@ -5,7 +5,8 @@ use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use crate::consent_card::{
-    preview, preview_digest_matches, withdrawn_for_lost_preview, ApprovalsNow, CardPreview,
+    own_cards::answered_at, preview, preview_digest_matches, withdrawn_for_lost_preview,
+    ApprovalsNow, CardPreview,
 };
 use crate::email::Account;
 use crate::manifest::TargetKind;
@@ -43,7 +44,7 @@ pub(super) struct ApprovedDispatch {
 
 /// The card on which the person approved this request, and the scope that it
 /// was filed under. None when an operator approved it, or nobody has yet.
-fn approving_card(request: &ActionRequestRecord) -> Option<(CallScope, String)> {
+pub(super) fn approving_card(request: &ActionRequestRecord) -> Option<(CallScope, String)> {
     let id = request.elicitation_id.as_ref()?;
     let decider = request.decider.as_deref()?;
     if decider.strip_prefix(CONSENT_CARD_DECIDER_PREFIX) != Some(id.as_str()) {
@@ -332,7 +333,13 @@ where
     /// it again (until its own expiry). Only a request still `approved` is
     /// marked; one the claim already consumed is left alone. Answers whether
     /// the call may still run after the attempt that just failed.
+    ///
+    /// The approval of a held program's call isn't marked: only
+    /// `follow_question` knows where its result belongs, and it tries again.
     fn hold_approval_for_retry(&self, principal: &str, request_id: &str, attempt: &str) -> bool {
+        if self.caller.program().is_some() {
+            return true;
+        }
         self.store
             .hold_scoped_approval(principal, request_id, attempt)
             .unwrap_or_else(|error| {
@@ -373,18 +380,25 @@ where
         }
     }
 
-    fn report_to_card(&self, scope: &CallScope, id: &str, execution: &str) {
+    /// Say on a card what became of the call. Answers whether Approvals could be
+    /// reached, also when it refused.
+    pub(super) fn report_to_card(&self, scope: &CallScope, id: &str, execution: &str) -> bool {
         let Some(cards) = self.consent_cards.as_ref() else {
-            return;
+            return false;
         };
-        if let Err(error) = cards.report_execution(scope, id, execution) {
-            tracing::warn!(
-                target: "consent",
-                card_id = %id,
-                error = %error.code(),
-                "could not report execution to a consent card"
-            );
-        }
+        let Err(error) = cards.report_execution(scope, id, execution) else {
+            return true;
+        };
+        tracing::warn!(
+            target: "consent",
+            card_id = %id,
+            error = %error.code(),
+            "could not report execution to a consent card"
+        );
+        matches!(
+            error,
+            crate::consent_card::ElicitationCallError::Refused { .. }
+        )
     }
 
     /// File the consent card for a call just held for approval, or refresh
@@ -420,7 +434,7 @@ where
             return Ok(());
         }
         let expires_in_ms = request.expires_at.saturating_sub(self.now_ms());
-        if expires_in_ms <= 0 {
+        if request.is_over(self.now_ms()) {
             return Ok(());
         }
         let service_label = self.service_label(&connection.app_key);
@@ -488,11 +502,14 @@ where
         }
         let parked = ParkedApproval {
             request_id,
-            dedup_key: &request
-                .call_key
-                .as_ref()
-                .map(|key| format!("{}:{key}", request.requester))
-                .unwrap_or_else(|| request_id.to_string()),
+            dedup_key: &open_questions::card_key(
+                &request.requester,
+                offer.holder.agent_id(),
+                (request.connection_id.as_str(), request.action.as_str()),
+                &request.args_hash,
+                request.call_key.as_deref(),
+                request_id,
+            ),
             action_label: &action_label,
             service_label: &service_label,
             risk: action.risk_shown(),
@@ -658,8 +675,19 @@ where
     pub(super) fn withdraw_consent_card(&self, request: &ActionRequestRecord) {
         if let Some((scope, id)) = approving_card(request) {
             self.report_to_card(&scope, &id, APPROVED_NOT_EXECUTED);
-        } else if let Some(cards) = self.consent_cards.as_ref() {
-            cards.withdraw(request);
+        } else if let (Some(cards), Some((place, _))) =
+            (self.consent_cards.as_ref(), self.card_of(request))
+        {
+            if !cards.withdraw(&place) {
+                if let Err(error) = self.store.close_card_later(request) {
+                    tracing::warn!(
+                        target: "consent",
+                        card_id = %place.id,
+                        %error,
+                        "could not note a card that is to be closed later"
+                    );
+                }
+            }
         }
     }
 
@@ -832,9 +860,12 @@ where
         };
         let cards = self.consent_cards.as_ref()?;
         let id = current.elicitation_id.clone()?;
+        if self.caller.program().is_some() {
+            // The program's call goes on waiting outside of this process.
+            return Some(Err(self.pending_denial(&current, &id)));
+        }
         Some(
-            self.wait_for_consent(cards, scope, &id, deadline)
-                .map_err(|error| self.consent_route_denial(&current.action, &error))
+            self.wait_on_card(cards, &current, scope, &id, deadline)
                 .and_then(|record| self.settle_card(current, scope, record, deadline)),
         )
     }
@@ -878,6 +909,18 @@ where
                 action: request.action,
             });
         }
+        if record["state"] != "answered" && !matches!(self.caller, Caller::Nobody) {
+            // The person said "always" on another card, and that answered this
+            // question as well.
+            let current = self
+                .store
+                .action_request(&request.principal, &request.request_id);
+            if let Ok(Some(current)) = current {
+                if self.has_recorded_yes(&current) {
+                    return self.send_recorded_yes(current);
+                }
+            }
+        }
         match (
             record.get("state").and_then(Value::as_str),
             record.get("answered_choice_id").and_then(Value::as_str),
@@ -895,27 +938,10 @@ where
                         }
                     }
                 }
-                let service = self
-                    .store
-                    .connection(&request.principal, &request.connection_id)
-                    .ok()
-                    .flatten()
-                    .map(|conn| self.service_label(&conn.app_key))
-                    .unwrap_or_else(|| request.connection_id.clone());
-                let action = self
-                    .store
-                    .catalog_action(&request.principal, &request.connection_id, &request.action)
-                    .ok()
-                    .flatten()
-                    .and_then(|action| {
-                        crate::text::short_title(action.title.as_deref()).map(str::to_string)
-                    })
-                    .unwrap_or_else(|| request.action.clone());
-                Err(Denial::AccessPending {
-                    elicitation_id: id.to_string(),
-                    service,
-                    action,
-                })
+                if matches!(self.caller, Caller::Waits) {
+                    self.note_detached(&request);
+                }
+                Err(self.pending_denial(&request, id))
             }
             (Some("answered"), Some(choice)) if choice != crate::consent_card::OPTION_DENY => {
                 let cards = self.consent_cards.as_ref().ok_or(Denial::StoreFailure)?;
@@ -958,6 +984,7 @@ where
                         &decider,
                         email_rule_sign_ins.as_deref(),
                         signed,
+                        answered_at(&record, self.now_ms()),
                     )
                     .map_err(|_| Denial::StoreFailure)?;
                 let current = self
@@ -1008,21 +1035,21 @@ where
                             .filter(|rule| containers.is_empty() || self.counts_for_email(rule))
                             .map(|(_, _, address)| address.to_owned());
                     }
+                    if matches!(self.caller, Caller::Nobody) {
+                        return Err(self.pending_denial(&request, id));
+                    }
                     let dispatched = self.dispatch_approved(current, &decider);
                     ended = dispatched.ended;
                     dispatched.result
                 } else {
-                    Err(Denial::Policy(
-                        if RequestStatus::of(&current.status) == RequestStatus::Cancelled {
-                            PolicyDenial::ApprovalWithdrawn
-                        } else if current.expires_at <= self.now_ms()
-                            || RequestStatus::of(&current.status) == RequestStatus::Expired
-                        {
-                            PolicyDenial::ApprovalExpired
-                        } else {
-                            PolicyDenial::ApprovalAlreadyDecided
-                        },
-                    ))
+                    Err(match RequestStatus::of(&current.status) {
+                        RequestStatus::Cancelled => open_questions::ended_here(&current),
+                        RequestStatus::Expired => Denial::Policy(PolicyDenial::ApprovalExpired),
+                        _ if current.is_over(self.now_ms()) => {
+                            Denial::Policy(PolicyDenial::ApprovalExpired)
+                        }
+                        _ => Denial::Policy(PolicyDenial::ApprovalAlreadyDecided),
+                    })
                 };
                 if ended {
                     let execution = result
@@ -1060,22 +1087,30 @@ where
                 if lost_preview {
                     // Nobody waits for this call any more. Keep the request, so
                     // that repeating the call while it lives files it again.
+                    let nobody_asks = matches!(self.caller, Caller::Nobody);
                     if request.transient_preview_refiles == Some(0)
-                        && request.expires_at > self.now_ms()
+                        && !request.is_over(self.now_ms())
+                        && !nobody_asks
                         && !self.caller_still_waits(deadline)
                     {
+                        self.leave_question(&request);
                         return Err(Denial::ConsentRefused {
                             code: "consent_withdrawn",
                             elicitation_id: id.to_string(),
                         });
                     }
-                    if let Some(result) = self.refile_lost_preview(&request, scope, deadline) {
+                    // An open question ends with its card. The Fonso hears so
+                    // from Approvals, and asks again if it still matters.
+                    let refiled = (!nobody_asks)
+                        .then(|| self.refile_lost_preview(&request, scope, deadline))
+                        .flatten();
+                    if let Some(result) = refiled {
                         return result;
                     }
                 }
                 // A lost preview that cannot be refiled because the call's
                 // approval window closed ends as an expiry, not a withdrawal.
-                let state = if lost_preview && request.expires_at <= self.now_ms() {
+                let state = if lost_preview && request.is_over(self.now_ms()) {
                     "expired"
                 } else {
                     state
@@ -1099,6 +1134,7 @@ where
                             &format!("{CONSENT_CARD_DECIDER_PREFIX}{id}"),
                             None,
                             None,
+                            answered_at(&record, self.now_ms()),
                         )
                         .map_err(|_| Denial::StoreFailure)?
                     {

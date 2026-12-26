@@ -27,7 +27,7 @@ pub(super) use access::records::{
     pairs_with_access_on_conn, record_agents_on_conn, shared_pairs_on_conn, unreadable_on_conn,
     Followed, Wanted, WantedPairs,
 };
-pub(super) use access::{agents_with_access_on_conn, RecoveryFence};
+pub(super) use access::{agent_may_use_on_conn, agents_with_access_on_conn, RecoveryFence};
 use access::{
     current_pairs, labels, labels_on_conn, pair_changes, GrantPlan, Grants, Guard, JournalIds,
     PairInstances, Served, Source,

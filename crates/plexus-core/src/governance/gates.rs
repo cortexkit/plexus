@@ -923,7 +923,7 @@ where
                         && approved.agent_id == receipt.agent_id
                         && request.attributed_agent_id.as_deref() == Some(receipt.agent_id.as_str())
                         && RequestStatus::of(&approved.status) == RequestStatus::Approved
-                        && approved.expires_at_ms > now
+                        && !open_questions::is_over(approved.expires_at_ms, APPROVAL_TTL_MS, now)
                 })
             })
         } else {
@@ -955,7 +955,7 @@ where
                                     decider.strip_prefix(CONSENT_CARD_DECIDER_PREFIX)
                                 }) == Some(id)
                             }))
-                        && approved.expires_at > now =>
+                        && !approved.is_over(now) =>
                 {
                     approved.args_snapshot == request.args
                 }
@@ -1058,16 +1058,16 @@ where
                     && (!targets.is_empty() || policy_effect == "ask_first")
                     && !evaluate_rules(false)?.covers_call()));
         if approval_id.is_some() && !approved {
-            let expires_at = facade_approval
+            let is_over = facade_approval
                 .as_ref()
-                .map(|row| row.expires_at_ms)
-                .or_else(|| ordinary_approval.as_ref().map(|row| row.expires_at));
-            let reason = match expires_at {
+                .map(|row| open_questions::is_over(row.expires_at_ms, APPROVAL_TTL_MS, now))
+                .or_else(|| ordinary_approval.as_ref().map(|row| row.is_over(now)));
+            let reason = match is_over {
                 None => PolicyDenial::ApprovalMissing,
                 Some(_) if ordinary_approval_withdrawn => PolicyDenial::ApprovalWithdrawn,
                 Some(_) if ordinary_approval_consumed => PolicyDenial::ApprovalConsumed,
-                Some(expires_at) if expires_at <= now => PolicyDenial::ApprovalExpired,
-                Some(_) => PolicyDenial::ApprovalShapeMismatch,
+                Some(true) => PolicyDenial::ApprovalExpired,
+                Some(false) => PolicyDenial::ApprovalShapeMismatch,
             };
             let denial = Denial::Policy(reason);
             audit_refusal(&denial, rule_audit);
@@ -1135,11 +1135,11 @@ where
                 audit_refusal(&denial, rule_audit);
                 return Err(denial);
             }
-            let expires_at = now.saturating_add(APPROVAL_TTL_MS);
             let approvals = self
                 .consent_cards
                 .as_ref()
                 .map(|cards| cards.approvals_now());
+            let expires_at = now.saturating_add(self.question_ms(approvals.as_ref(), &request));
             let mut offer = RuleOffer::once(holder.clone(), &declaration);
             offer.service_asked = request.service_asked;
             let mut offer = if let Some((sender, _)) = &email {
@@ -1179,11 +1179,14 @@ where
                 let service_label = self.service_label(&connection.app_key);
                 let action_label = action_label(&action, &request.action);
                 let preview_id = crate::storage::new_id("req");
-                let dedup_key = request
-                    .call_key
-                    .as_ref()
-                    .map(|key| format!("{}:{key}", request.principal))
-                    .unwrap_or_else(|| preview_id.clone());
+                let dedup_key = open_questions::card_key(
+                    &request.principal,
+                    holder.agent_id(),
+                    (request.connection_id.as_str(), request.action.as_str()),
+                    &args_hash,
+                    request.call_key.as_deref(),
+                    &preview_id,
+                );
                 let shown = match &email {
                     Some((_, preview)) => preview.clone(),
                     None => CardPreview::uncut(
@@ -1203,7 +1206,7 @@ where
                     preview: &shown,
                     reads_complete: true,
                     args_digest: &args_hash,
-                    expires_in_ms: APPROVAL_TTL_MS,
+                    expires_in_ms: open_questions::QUESTION_MS,
                     email: email.is_some(),
                     email_scope: email
                         .as_ref()

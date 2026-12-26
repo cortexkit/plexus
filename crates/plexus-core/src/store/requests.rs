@@ -1,5 +1,7 @@
 //! Action-request consent settlement and reservation fencing.
 
+use super::held_calls::HeldCallKey;
+use super::open_questions::{ends_too_late, not_over_sql, QUESTION_MS, YES_MS};
 use super::target_rules::{
     add_target_rule_on_conn, match_target_rules_on_conn, AddRuleOutcome, Declaration,
     NewTargetRule, RuleEffect, RuleOffer, RuleOrigin, TargetRuleCheck, TargetRuleMatches,
@@ -42,11 +44,12 @@ fn find_action_request_by_shape_on_conn(
              WHERE principal = ?1 AND connection_id = ?2 AND action = ?3
                AND args_hash = ?4 AND schema_hash = ?5
                AND status IN ('pending', 'approved')
-               AND expires_at > ?6
+               AND {}
                AND scope_owner IS ?7 AND scope_ref IS ?8 AND scope_epoch IS ?9
                 AND call_key IS NULL
                 AND requester = ?10
-              ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at_ms"
+              ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, created_at_ms",
+        not_over_sql("?6")
     ))?;
     let rows = statement.query_map(
         rusqlite::params![
@@ -77,7 +80,9 @@ fn find_action_request_by_shape_on_conn(
     Ok(None)
 }
 
-fn map_action_request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActionRequestRecord> {
+pub(super) fn map_action_request_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<ActionRequestRecord> {
     let args: String = row.get(4)?;
     Ok(ActionRequestRecord {
         request_id: row.get(0)?,
@@ -332,7 +337,8 @@ fn scope_refusal_reason(scope_outcome: &str) -> &'static str {
 
 /// The columns [`map_action_request_row`] reads, in its order. Every query that
 /// maps through it selects exactly this list, so a new column is added once.
-const ACTION_REQUEST_COLUMNS: &str = "request_id, principal, connection_id, action, args_snapshot,
+pub(super) const ACTION_REQUEST_COLUMNS: &str =
+    "request_id, principal, connection_id, action, args_snapshot,
     args_hash, schema_hash, requester, status, decision, decider, expires_at, decision_id,
     reconciliation_status, agent_id, scope_owner, scope_ref, scope_epoch, scope_delegates,
     scope_owner_authorized, scope_outcome, call_key, origin_carrier, origin_call_key,
@@ -369,6 +375,9 @@ pub(crate) struct ClaimTerms<'a> {
         Option<&'a crate::safety_settings::SafetySettings>,
     )>,
     pub target_rules: Option<&'a TargetRuleCheck>,
+    /// The call of a code program that this send is for. The claim fails when
+    /// that call was taken back or its program has ended.
+    pub held_call: Option<&'a HeldCallKey>,
 }
 
 /// Which side of its claim a reservation is judged on.
@@ -426,26 +435,31 @@ const TOOL_CHANGED_OUTCOME: &str = "not_run:tool_changed";
 /// person was asked about the tool as it was: the call has to ask again.
 ///
 /// Their cards are queued in the same transaction, and the engine closes them
-/// once it has committed ([`PlexusStore::take_card_withdrawal`]).
+/// once it has committed ([`PlexusStore::next_card_to_close`]).
 pub(super) fn withdraw_requests_for_changed_tool(
     conn: &Connection,
     principal: &str,
     connection: &str,
     action: &str,
 ) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT OR IGNORE INTO upgrade_card_withdrawals (request_id)
-         SELECT request_id FROM action_requests
-         WHERE principal=?1 AND connection_id=?2 AND action=?3
-           AND status IN ('pending','approved') AND elicitation_id IS NOT NULL",
-        (principal, connection, action),
-    )?;
-    conn.execute(
-        "UPDATE action_requests SET status='cancelled', scope_outcome=?4
-         WHERE principal=?1 AND connection_id=?2 AND action=?3
-           AND status IN ('pending','approved')",
-        (principal, connection, action, TOOL_CHANGED_OUTCOME),
-    )?;
+    let open = conn
+        .prepare(
+            "SELECT request_id FROM action_requests
+             WHERE principal=?1 AND connection_id=?2 AND action=?3
+               AND status IN ('pending','approved')",
+        )?
+        .query_map((principal, connection, action), |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for request_id in open {
+        super::open_questions::end_question_on_conn(
+            conn,
+            principal,
+            &request_id,
+            TOOL_CHANGED_OUTCOME,
+        )?;
+    }
     Ok(())
 }
 
@@ -459,6 +473,30 @@ fn live_request_declaration_on_conn(
         &request.connection_id,
         &request.action,
     )
+}
+
+/// Whether the call would be sent the same way as the request, apart from the
+/// run that it is made in.
+fn has_routing_of_on_conn(
+    conn: &Connection,
+    held: &ActionRequestRecord,
+    call: &crate::governance::AuthorizationRequest,
+) -> rusqlite::Result<bool> {
+    let stored: Option<String> = conn.query_row(
+        "SELECT routing_context FROM action_requests WHERE principal=?1 AND request_id=?2",
+        (&held.principal, &held.request_id),
+        |row| row.get(0),
+    )?;
+    let Some(stored) = stored else {
+        return Ok(true);
+    };
+    let without_run = |mut routing: Value| {
+        if let Some(members) = routing.as_object_mut() {
+            members.remove("plugin_run_id");
+        }
+        routing
+    };
+    Ok(without_run(parse_json_column(&stored)?) == without_run(call.routing_context()))
 }
 
 fn consent_request_context_matches_on_conn(
@@ -481,7 +519,13 @@ fn consent_request_context_matches_on_conn(
     Ok(schema == held.schema_hash && declaration.hash() == offer.declaration_hash)
 }
 
-fn decide_action_request_on_conn(
+/// Settle a pending request at `now`, the moment of the decision.
+///
+/// `expires_at` is the end of the question until then, and the end of the yes
+/// from then on: the caller has [`YES_MS`] to do what was approved. That can
+/// be later than the end of the question, because a person may answer in its
+/// last minute.
+pub(super) fn decide_action_request_on_conn(
     conn: &Connection,
     principal: &str,
     request_id: &str,
@@ -495,9 +539,13 @@ fn decide_action_request_on_conn(
         ("denied", "block")
     };
     Ok(conn.execute(
-        "UPDATE action_requests SET status = ?1, decision = ?2, decider = ?3
-         WHERE principal = ?4 AND request_id = ?5 AND status = 'pending' AND expires_at > ?6",
-        rusqlite::params![status, decision, decider, principal, request_id, now],
+        &format!(
+            "UPDATE action_requests SET status = ?1, decision = ?2, decider = ?3,
+                    expires_at = CASE WHEN ?1 = 'approved' THEN ?6 + ?7 ELSE expires_at END
+             WHERE principal = ?4 AND request_id = ?5 AND status = 'pending' AND {}",
+            not_over_sql("?6")
+        ),
+        rusqlite::params![status, decision, decider, principal, request_id, now, YES_MS],
     )? != 0)
 }
 
@@ -778,7 +826,7 @@ impl PlexusStore {
                 _ => false,
             };
             let reusable = matches!(existing.status.as_str(), "pending" | "approved")
-                && existing.expires_at > now_ms()
+                && !existing.is_over(now_ms())
                 && existing.principal == principal
                 && existing.connection_id == connection_id
                 && existing.action == action
@@ -863,9 +911,9 @@ impl PlexusStore {
         self.inner.with_conn_fenced(|conn| {
             let now = now_ms();
             let cancelled = conn.execute(
-                "UPDATE action_requests SET status = 'cancelled', scope_outcome = NULL
+                &format!("UPDATE action_requests SET status = 'cancelled', scope_outcome = NULL
                  WHERE requester = ?1 AND (call_key = ?2 OR request_id IN (SELECT request_id FROM consent_call_keys WHERE requester = ?1 AND call_key = ?2))
-                    AND status IN ('pending', 'approved') AND expires_at > ?3",
+                    AND status IN ('pending', 'approved') AND {}", not_over_sql("?3")),
                 rusqlite::params![requester, call_key, now],
             )?;
             if cancelled == 1 {
@@ -981,7 +1029,8 @@ impl PlexusStore {
 
     /// Approved requests held unsent because their scope could not yet be
     /// confirmed live. Checked rows rotate behind unchecked rows, so an unreachable
-    /// scope cannot monopolize the bounded scheduler batch.
+    /// scope cannot monopolize the bounded scheduler batch. A check in the
+    /// future was written while the clock was wrong and holds nothing up.
     pub(crate) fn waiting_scoped_approvals(
         &self,
         limit: usize,
@@ -991,8 +1040,9 @@ impl PlexusStore {
                 "SELECT {ACTION_REQUEST_COLUMNS}
                  FROM action_requests
                   WHERE status = 'approved' AND scope_outcome = ?1
-                    AND (expires_at <= ?3 OR scope_checked_at_ms <= ?4)
-                 ORDER BY scope_checked_at_ms,created_at_ms,principal,request_id LIMIT ?2"
+                    AND (NOT {} OR scope_checked_at_ms NOT BETWEEN ?4+1 AND ?3)
+                 ORDER BY scope_checked_at_ms,created_at_ms,principal,request_id LIMIT ?2",
+                not_over_sql("?3")
             ))?;
             let rows = statement.query_map(
                 rusqlite::params![crate::scope::APPROVED_WAITING, limit as i64, now_ms(), now_ms().saturating_sub(5_000)],
@@ -1133,7 +1183,18 @@ impl PlexusStore {
             if scoped_grant_refusal(grant.as_ref(), &action, &risk, now).is_some() {
                 return Ok(Err(Denial::Grant(GrantDenial::ConnectionAdminRequired)));
             }
-            Ok(Ok(decide_action_request_on_conn(conn, principal, request_id, approved, decider, now_ms())?))
+            let question_ends: i64 = conn.query_row(
+                "SELECT expires_at FROM action_requests WHERE principal=?1 AND request_id=?2",
+                (principal, request_id), |row| row.get(0))?;
+            let decided = decide_action_request_on_conn(conn, principal, request_id, approved, decider, now_ms())?;
+            if decided {
+                // An operator's yes is used at once, or for a bot's request in
+                // the short time that the request had, so it never lasts longer.
+                conn.execute(
+                    "UPDATE action_requests SET expires_at=MIN(expires_at, ?3) WHERE principal=?1 AND request_id=?2",
+                    (principal, request_id, question_ends))?;
+            }
+            Ok(Ok(decided))
         }).map_err(|_| Denial::StoreFailure)?
     }
 
@@ -1147,6 +1208,10 @@ impl PlexusStore {
     /// `signed` is what the person signed with the answer, for all of their
     /// computers. No rule of this computer is saved then, not even when it
     /// turns out to be something else than the card offered.
+    ///
+    /// `answered_at` is when the person answered. An answer that is read late,
+    /// because this program or the computer was off, has used up part of its
+    /// time already.
     pub(crate) fn decide_local_card(
         &self,
         filed: &ActionRequestRecord,
@@ -1154,8 +1219,9 @@ impl PlexusStore {
         decider: &str,
         email_rule_sign_ins: Option<&[crate::email::SignIn]>,
         signed: Option<super::fleet_guard::SignedChoice<'_>>,
+        answered_at: i64,
     ) -> Result<Option<LocalCardRefusal>, StoreError> {
-        let decide = |tx: &Connection| {
+        let settle = |tx: &Connection| {
             let current = tx.query_row(
                 &format!("SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests WHERE principal=?1 AND request_id=?2"),
                 (&filed.principal, &filed.request_id), map_action_request_row,
@@ -1164,7 +1230,12 @@ impl PlexusStore {
                 return Ok(None);
             }
             let now = now_ms();
-            if current.expires_at <= now {
+            let answered_at = answered_at.min(now);
+            // A no never runs out: it stands however late it is read.
+            if current.expires_at <= answered_at
+                || ends_too_late(current.expires_at, QUESTION_MS, now)
+                || (choice != OPTION_DENY && answered_at.saturating_add(YES_MS) <= now)
+            {
                 tx.execute("UPDATE action_requests SET status='expired' WHERE principal=?1 AND request_id=?2",
                     (&current.principal, &current.request_id))?;
                 return Ok(Some(Denial::Policy(PolicyDenial::ApprovalExpired).into()));
@@ -1222,7 +1293,7 @@ impl PlexusStore {
                     &current.request_id,
                     false,
                     decider,
-                    now,
+                    answered_at,
                 )?;
                 return Ok(None);
             }
@@ -1321,7 +1392,7 @@ impl PlexusStore {
                 &current.request_id,
                 true,
                 decider,
-                now,
+                answered_at,
             )? {
                 return Err(rusqlite::Error::InvalidQuery);
             }
@@ -1373,6 +1444,19 @@ impl PlexusStore {
             }
             Ok(None)
         };
+        let is_always = matches!(
+            choice,
+            super::target_rules::ALWAYS_ACTION
+                | super::target_rules::ALWAYS_EXACT
+                | super::target_rules::ALWAYS_SCOPE
+        );
+        let decide = |tx: &Connection| {
+            let refusal = settle(tx)?;
+            if is_always && refusal.is_none() {
+                super::open_questions::approve_covered_on_conn(tx, filed, decider, now_ms())?;
+            }
+            Ok(refusal)
+        };
         if signed.is_some() {
             // It changes the records, so the file that goes with them is written after it.
             self.fleet_write(decide)
@@ -1399,10 +1483,15 @@ impl PlexusStore {
         };
         self.inner.with_conn_fenced(|conn| {
             let changed = conn.execute(
-                "UPDATE action_requests SET status = ?1, decision = ?2, decider = ?3,
-                    decision_id = ?4
-                 WHERE principal = ?5 AND request_id = ?6
-                    AND status IN ('pending', 'approved') AND expires_at > ?7",
+                &format!(
+                    "UPDATE action_requests SET status = ?1, decision = ?2, decider = ?3,
+                            decision_id = ?4,
+                            expires_at = CASE WHEN ?1 = 'approved'
+                                THEN MIN(expires_at, ?7 + {YES_MS}) ELSE expires_at END
+                     WHERE principal = ?5 AND request_id = ?6
+                       AND status IN ('pending', 'approved') AND {}",
+                    not_over_sql("?7")
+                ),
                 rusqlite::params![
                     status,
                     decision,
@@ -1437,25 +1526,45 @@ impl PlexusStore {
         })
     }
 
+    /// The request that this call belongs to: an open one first, else the
+    /// newest that ended in the same session, whose answer still stands there.
+    ///
+    /// An open request with an agent belongs to that agent, not to the session
+    /// or the run that raised it. So the same agent's same call finds it from
+    /// anywhere on this computer. A call without an agent finds only what its
+    /// own session raised.
     pub(crate) fn matching_consent_request(
         &self,
         call: &crate::governance::AuthorizationRequest,
+        now: i64,
     ) -> Result<Option<ActionRequestRecord>, StoreError> {
         self.inner.with_read(|conn| {
             let mut query = conn.prepare(&format!("SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests
                 WHERE requester = ?1 AND connection_id = ?2 AND action = ?3 AND elicitation_id IS NOT NULL ORDER BY created_at_ms DESC, rowid DESC"))?;
             let rows = query.query_map((&call.principal, &call.connection_id, &call.action), map_action_request_row)?;
+            let mut ended = None;
             for row in rows {
                 let row = row?;
+                let is_open = matches!(row.status.as_str(), "pending" | "approved") && !row.is_over(now);
                 let same_scope = match (row.scope.as_ref(), call.scope()) {
                     (Some(held), Some(scope)) => held.owner == scope.owner && held.scope_ref == scope.scope_ref && held.scope_epoch == scope.scope_epoch,
                     _ => false,
                 };
-                if same_scope && row.holds_args(&call.args) && consent_request_context_matches_on_conn(conn, &row, call)? {
+                let of_the_agent = is_open
+                    && row.rule_offer.as_ref().is_some_and(|offer| offer.holder.agent_id().is_some())
+                    && has_routing_of_on_conn(conn, &row, call)?;
+                if !(same_scope || of_the_agent)
+                    || !row.holds_args(&call.args)
+                    || !consent_request_context_matches_on_conn(conn, &row, call)?
+                {
+                    continue;
+                }
+                if is_open {
                     return Ok(Some(row));
                 }
+                ended.get_or_insert(row);
             }
-            Ok(None)
+            Ok(ended)
         })
     }
 
@@ -1594,9 +1703,12 @@ impl PlexusStore {
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             Ok(conn.execute(
-                "UPDATE action_requests SET transient_preview_refiles = 1
-                 WHERE principal = ?1 AND request_id = ?2 AND transient_preview_refiles = 0
-                   AND status = 'pending' AND expires_at > ?3",
+                &format!(
+                    "UPDATE action_requests SET transient_preview_refiles = 1
+                     WHERE principal = ?1 AND request_id = ?2 AND transient_preview_refiles = 0
+                       AND status = 'pending' AND {}",
+                    not_over_sql("?3")
+                ),
                 (principal, request_id, now),
             )? == 1)
         })
@@ -1964,6 +2076,20 @@ impl PlexusStore {
                 return Ok(ReservationClaim::Refused(AuthorityLoss::Stale));
             };
             if let Some(approval_request_id) = approval_request_id.as_deref() {
+                let waits = match terms.held_call.filter(|_| loss.is_none()) {
+                    Some(call) => super::held_calls::claim_held_call_on_conn(
+                        conn,
+                        call,
+                        approval_request_id,
+                        attempt_request_id,
+                    )?,
+                    None => true,
+                };
+                if !waits {
+                    // The call was taken back, or its program has ended. The
+                    // approval stays: it's its Fonso's to use now.
+                    loss = Some(AuthorityLoss::Stale);
+                }
                 match &loss {
                     Some(AuthorityLoss::TargetDenied(_)) => {
                         retire_target_denied_on_conn(
@@ -1980,10 +2106,13 @@ impl PlexusStore {
                         // session to be confirmed live is cleared, since the
                         // approval is now being sent.
                         let consumed = conn.execute(
-                            "UPDATE action_requests SET status = 'consumed', scope_outcome = NULL,
-                                    claimed_request_id = ?4
-                             WHERE principal = ?1 AND request_id = ?2
-                               AND status = 'approved' AND expires_at > ?3",
+                            &format!(
+                                "UPDATE action_requests SET status = 'consumed',
+                                        scope_outcome = NULL, claimed_request_id = ?4
+                                 WHERE principal = ?1 AND request_id = ?2
+                                   AND status = 'approved' AND {}",
+                                not_over_sql("?3")
+                            ),
                             (
                                 reservation.principal.as_str(),
                                 approval_request_id,
@@ -1992,6 +2121,11 @@ impl PlexusStore {
                             ),
                         )?;
                         if consumed != 1 {
+                            super::held_calls::unclaim_held_call_on_conn(
+                                conn,
+                                approval_request_id,
+                                attempt_request_id,
+                            )?;
                             loss = Some(AuthorityLoss::Stale);
                         }
                     }
@@ -2099,6 +2233,9 @@ impl PlexusStore {
                    AND status = 'consumed' AND claimed_request_id = ?3",
                 rusqlite::params![principal, approval, attempt_request_id, args],
             )?;
+            if restored == 1 {
+                super::held_calls::unclaim_held_call_on_conn(conn, &approval, attempt_request_id)?;
+            }
             if restored == 1 && target_denied {
                 retire_target_denied_on_conn(conn, principal, &approval)?;
             }
