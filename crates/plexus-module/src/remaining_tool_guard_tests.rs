@@ -311,8 +311,8 @@ fn sample_case(tool: &str, large: bool) -> (Fixture, Value) {
             }
             json!({"op":"list"})
         }
-        // List pages cut by bytes; the immutable detail read instead exercises
-        // the guard's oversized-event refusal.
+        // The list has only watches. An event that is read by its key can be too
+        // large, and the guard refuses it.
         manifest::EVENTS_TOOL => {
             if large {
                 let (key, _) = fixture.event(true);
