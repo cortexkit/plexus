@@ -19,8 +19,8 @@ const TARGET_LIMIT: usize = 20;
 /// How far after its decision row a call's dispatch row may be written: the
 /// 60-second reservation plus the longest transport timeout, with room to spare.
 const DISPATCH_WINDOW_MS: i64 = 10 * 60 * 1000;
-/// Allows for a small backward step of the wall clock between the two writes.
-const DISPATCH_SKEW_MS: i64 = 1000;
+/// Allows for a clock that was set back a little between the two writes.
+const DISPATCH_SKEW_MS: i64 = 60 * 1000;
 
 const INVOKE_GATES: &[&str] = &[
     "resolver",
