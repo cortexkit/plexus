@@ -15,6 +15,7 @@ use plexus_core::repository_ownership::{run_app_and_report, OwnershipResume};
 use plexus_core::storage::github_app::AppSignIn;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch, Notify};
+use tokio::time::Instant;
 use zeroize::Zeroizing;
 
 use crate::web_search_auto::retry_delay_ms;
@@ -33,6 +34,10 @@ const PAUSE_MS: i64 = 10_000;
 /// How often to look in the vault while nothing says that a sign-in came or
 /// changed. An older vault doesn't list these records.
 const RECHECK_MS: i64 = 300_000;
+/// How long after a takeover events of an unknown repository are left at the
+/// relay. While one waits, every later event waits behind it, so a list that
+/// can't be read or matched for longer mustn't stop them all.
+const UNPLACED_BOUND: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SignIn {
@@ -134,6 +139,10 @@ struct Requests {
     listed: [Listed; 2],
     read_list: bool,
     match_projects: bool,
+    /// How often this computer began to receive the app's events, and when it
+    /// did last.
+    takeovers: u64,
+    taken_over_at: Option<Instant>,
     /// The sign-in that the relay refused. It isn't used again.
     refused: Option<Zeroizing<Vec<u8>>>,
 }
@@ -143,6 +152,9 @@ pub(crate) struct GithubApp {
     requests: Mutex<Requests>,
     wake: Notify,
     news: [watch::Sender<SignInNews>; 2],
+    /// The latest takeover since which the list was read completely and its
+    /// repositories were matched with the projects.
+    current_since: watch::Sender<u64>,
 }
 
 impl GithubApp {
@@ -187,11 +199,40 @@ impl GithubApp {
         }
     }
 
-    /// The app may see other repositories now, or this computer starts to
-    /// watch and should know the latest ones.
+    /// The app may see other repositories now.
     pub(crate) fn read_list(&self) {
         self.requests().read_list = true;
         self.wake.notify_one();
+    }
+
+    /// This computer begins to receive the app's events. Its list can be an
+    /// hour old, so until a new one is matched with the projects, a repository
+    /// without a watch may be one that it just doesn't know yet.
+    pub(crate) fn took_over(&self) {
+        {
+            let mut requests = self.requests();
+            requests.takeovers += 1;
+            requests.taken_over_at = Some(Instant::now());
+            requests.read_list = true;
+        }
+        self.wake.notify_one();
+    }
+
+    /// Whether a repository without a watch of the app is taken to have none:
+    /// because it is known, or because it took too long to find out.
+    pub(crate) fn watches_current(&self) -> bool {
+        let requests = self.requests();
+        *self.current_since.borrow() == requests.takeovers
+            || requests
+                .taken_over_at
+                .is_some_and(|at| at.elapsed() >= UNPLACED_BOUND)
+    }
+
+    pub(crate) async fn until_watches_current(&self) {
+        let takeovers = self.requests().takeovers;
+        let mut since = self.current_since.subscribe();
+        // The sender lives in `self`, so the wait can't end without a value.
+        let _ = since.wait_for(|since| *since == takeovers).await;
     }
 
     #[cfg(test)]
@@ -218,7 +259,7 @@ impl GithubApp {
 
 /// When to do what next. All times are wall-clock milliseconds.
 struct Schedule {
-    started: tokio::time::Instant,
+    started: Instant,
     spread_ms: i64,
     next_read: i64,
     /// Not even an event may cause a reading before this.
@@ -227,12 +268,14 @@ struct Schedule {
     next_match: i64,
     match_delay: Option<i64>,
     resume: OwnershipResume,
+    /// The takeover after which the stored list was read.
+    listed_since: u64,
 }
 
 impl Schedule {
     fn new() -> Self {
         Self {
-            started: tokio::time::Instant::now(),
+            started: Instant::now(),
             spread_ms: i64::from(getrandom::u32().unwrap_or_default() % SPREAD_MS),
             next_read: 0,
             earliest_read: 0,
@@ -240,6 +283,7 @@ impl Schedule {
             next_match: 0,
             match_delay: None,
             resume: Default::default(),
+            listed_since: 0,
         }
     }
 
@@ -251,28 +295,42 @@ impl Schedule {
     /// It asks the vault, the relay and the project registry, so it blocks.
     fn round(&mut self, state: &ModuleState, url: &str, now: i64) {
         let app = state.health.relay.app();
-        let (read, matching) = {
+        let (read, matching, takeovers, unusable) = {
             let mut requests = app.requests();
             (
                 std::mem::take(&mut requests.read_list),
                 std::mem::take(&mut requests.match_projects),
+                requests.takeovers,
+                matches!(
+                    requests.listed[SignIn::PublicApp as usize],
+                    Listed::Absent | Listed::Refused
+                ),
             )
         };
+        let listed_since = self.listed_since;
         if read {
             self.next_read = self.next_read.min(self.earliest_read.max(now));
         }
-        let changed = self.next_read <= now && self.read(state, url, now);
-        if matching || changed || self.next_match <= now {
+        // The pauses are for the relay. What the vault says about the sign-in
+        // counts at once, and nobody asks the relay without one that works.
+        let due = self.next_read <= now || (read && unusable);
+        let changed = due && self.read(state, url, now, takeovers);
+        // Events may wait for the match after a takeover, also when the list
+        // is the same as before.
+        let taken_over = self.listed_since != listed_since;
+        if matching || changed || taken_over || self.next_match <= now {
             self.match_projects(state, now);
         }
     }
 
-    /// Read the list if there is a sign-in. Returns whether it changed.
-    fn read(&mut self, state: &ModuleState, url: &str, now: i64) -> bool {
+    /// Read the list if there is a sign-in. `takeovers` is the number of them
+    /// before this reading. Returns whether the list changed.
+    fn read(&mut self, state: &ModuleState, url: &str, now: i64, takeovers: u64) -> bool {
         let store = state.store();
         let app = state.health.relay.app();
         let listed = app.requests().listed[SignIn::PublicApp as usize].clone();
-        self.next_read = now.saturating_add(RECHECK_MS);
+        // Another sign-in doesn't end a pause that the relay asked for.
+        self.next_read = now.saturating_add(RECHECK_MS).max(self.earliest_read);
         let credential = match &listed {
             Listed::Absent => {
                 self.signed_out(state);
@@ -330,6 +388,7 @@ impl Schedule {
                 self.next_read = now.saturating_add(HOUR_MS + self.spread_ms);
                 match store.replace_github_app_repositories(&listed, now) {
                     Ok(changed) => {
+                        self.listed_since = takeovers;
                         if changed {
                             tracing::info!(
                                 target: "relay",
@@ -417,6 +476,8 @@ impl Schedule {
             });
         let delay = if finished {
             self.match_delay = None;
+            let app = state.health.relay.app();
+            app.current_since.send_replace(self.listed_since);
             HOUR_MS + self.spread_ms
         } else {
             // Right after a start the registry may not answer yet. Until it

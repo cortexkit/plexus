@@ -315,6 +315,61 @@ fn a_repository_without_a_watch_is_not_heard() {
     assert_eq!(stored(&store), []);
 }
 
+/// Right after a takeover, "no watch" can mean "not matched yet". Then nothing
+/// may be decided about the event, because the relay forgets it afterwards.
+#[test]
+fn an_event_without_a_watch_is_left_open_until_the_watches_are_current() {
+    let commit_when = |store: &PlexusStore, event: &Event, current: bool| {
+        store
+            .commit_relay_event_or_leave_open("github", "stream", event, current)
+            .unwrap()
+    };
+    let position = |store: &PlexusStore| store.relay_cursor("github").unwrap().unwrap();
+    let store = store();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+        .unwrap();
+    // The number says that this is another repository than the one known by
+    // this name, which is the only thing the first event would write.
+    sql(
+        &store,
+        "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms) VALUES ('org/repo',3,1)",
+    );
+    poll(&store);
+    let known = "SELECT repo_id FROM github_repo_id_cache WHERE repo='org/repo'";
+    assert_eq!(commit_when(&store, &issue_event(1, 1), false), None);
+    assert_eq!(position(&store).committed_seq, 0);
+    assert_eq!(number(&store, known), 3);
+    assert_eq!(
+        number(
+            &store,
+            "SELECT coalesce(sum(value),0) FROM event_outbox_counters"
+        ),
+        0,
+        "it isn't counted as dropped"
+    );
+
+    store
+        .create_github_app_watch("org/repo", "project", 2)
+        .unwrap();
+    // An event that has a watch doesn't wait for the others.
+    assert_eq!(
+        commit_when(&store, &issue_event(1, 1), false),
+        Some(CommitOutcome::Stored)
+    );
+    assert_eq!(position(&store).committed_seq, 1);
+    assert_eq!(stored(&store).len(), 1);
+
+    store.clear_github_app().unwrap();
+    sql(&store, "UPDATE trigger_subscriptions SET status='retired'");
+    assert_eq!(commit_when(&store, &issue_event(2, 2), false), None);
+    assert_eq!(
+        commit_when(&store, &issue_event(2, 2), true),
+        Some(CommitOutcome::Dropped(DropReason::UnwatchedRepository))
+    );
+    assert_eq!(position(&store).committed_seq, 2);
+}
+
 /// A Fonso's bot can be installed where the person never connected the app, so
 /// its deliveries don't rest on the app's watch.
 #[test]
@@ -646,8 +701,84 @@ fn a_delivery_without_its_content_is_a_gap_where_nobody_polls() {
     assert_eq!(polled.github_app_watches().unwrap()[0].gap_since_ms, None);
 }
 
-/// Only a repository whose issues and pull requests are both polled catches up
-/// by itself after the relay lost something.
+/// The relay names the kind of an event whose content it left out. Only a poll
+/// that reads this kind brings it back.
+#[test]
+fn a_lost_event_is_a_gap_unless_its_own_kind_is_polled() {
+    for (name, action, poll_of_it) in [
+        ("issues", "opened", "list_issues"),
+        ("issue_comment", "created", "list_issues"),
+        ("issue_comment", "created", "list_pull_requests"),
+        ("pull_request", "opened", "list_pull_requests"),
+        ("workflow_run", "completed", "list_workflow_runs"),
+        ("workflow_job", "completed", "list_workflow_runs"),
+        ("release", "published", "get_latest_release"),
+    ] {
+        let store = watching();
+        poll(&store);
+        sql(
+            &store,
+            &format!(
+                "UPDATE trigger_subscriptions SET status='suspended',
+                    suspended_reason='circuit_breaker_vendor_failures' WHERE action='{poll_of_it}'"
+            ),
+        );
+        commit(&store, &stub(1, "rate_limited", name, action));
+        assert_eq!(
+            number(
+                &store,
+                "SELECT count(*) FROM trigger_events WHERE kind='gap' AND connection_id='github-app'"
+            ),
+            1,
+            "{name} without {poll_of_it}"
+        );
+        for (seq, told) in [(2, true), (3, false)] {
+            commit(&store, &issue_event(seq, seq as i64));
+            let said = body(&store, "github_issue_changed")
+                .get("earlier_changes_may_be_missing")
+                .is_some();
+            assert_eq!(said, told, "{name} without {poll_of_it}, event {seq}");
+        }
+
+        // The other polls don't matter, as long as its own one works.
+        let store = watching();
+        poll(&store);
+        sql(
+            &store,
+            &format!(
+                "UPDATE trigger_subscriptions SET status='suspended',
+                    suspended_reason='circuit_breaker_vendor_failures'
+                 WHERE action<>'{poll_of_it}' AND '{name}'<>'issue_comment'"
+            ),
+        );
+        commit(&store, &stub(1, "rate_limited", name, action));
+        assert_eq!(
+            store.github_app_watches().unwrap()[0].gap_since_ms,
+            None,
+            "{name} with {poll_of_it}"
+        );
+    }
+
+    // No poll says that a pull request left the merge queue or was reviewed.
+    for (name, action) in [
+        ("pull_request", "dequeued"),
+        ("pull_request_review", "submitted"),
+        ("pull_request_review_comment", "created"),
+    ] {
+        let store = watching();
+        poll(&store);
+        commit(&store, &stub(1, "oversized", name, action));
+        assert!(
+            store.github_app_watches().unwrap()[0]
+                .gap_since_ms
+                .is_some(),
+            "{name}"
+        );
+    }
+}
+
+/// When the relay can't say what it lost, only a repository whose issues and
+/// pull requests are both polled catches up by itself.
 #[test]
 fn a_repository_that_is_polled_in_part_keeps_its_gap() {
     let lost = |store: &PlexusStore| {

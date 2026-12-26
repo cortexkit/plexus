@@ -619,7 +619,12 @@ impl PlexusStore {
             // Before the first connection nothing was promised, so nothing
             // is missing.
             if reset.is_some() && old.is_some() && source == GITHUB_SOURCE {
-                github_app::mark_gap(conn, None, now)?;
+                github_app::mark_gap(
+                    conn,
+                    None,
+                    github_app::POLLS_AFTER_AN_UNKNOWN_LOSS,
+                    now,
+                )?;
             }
             let committed = i64::try_from(committed)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
@@ -652,7 +657,36 @@ impl PlexusStore {
         stream: &str,
         event: &Event,
     ) -> Result<CommitOutcome, StoreError> {
-        self.commit_relay_frame(source, stream, event, Some(event.installation_id), None)
+        self.commit_relay_frame(
+            source,
+            stream,
+            event,
+            Some(event.installation_id),
+            None,
+            true,
+        )
+        .map(decided)
+    }
+
+    /// The same for the events of CortexKit's app. With `app_watches_current`
+    /// false, a repository without a watch may be one that this computer
+    /// hasn't matched with a project yet. An event for it is then left open:
+    /// nothing is stored, not even that it arrived, and the result is `None`.
+    pub fn commit_relay_event_or_leave_open(
+        &self,
+        source: &str,
+        stream: &str,
+        event: &Event,
+        app_watches_current: bool,
+    ) -> Result<Option<CommitOutcome>, StoreError> {
+        self.commit_relay_frame(
+            source,
+            stream,
+            event,
+            Some(event.installation_id),
+            None,
+            app_watches_current,
+        )
     }
 
     pub fn commit_app_relay_event(
@@ -668,7 +702,9 @@ impl PlexusStore {
             event,
             event.installation_id,
             Some((app_id, metadata)),
+            true,
         )
+        .map(decided)
     }
 
     fn commit_relay_frame<I>(
@@ -678,7 +714,8 @@ impl PlexusStore {
         event: &Event<I>,
         installation_id: Option<i64>,
         app: Option<(Option<i64>, &AppRelayMetadata)>,
-    ) -> Result<CommitOutcome, StoreError> {
+        app_watches_current: bool,
+    ) -> Result<Option<CommitOutcome>, StoreError> {
         let received = parse_to_millis(&event.received_at)
             .ok_or_else(|| StoreError::Backend("invalid relay receipt time".into()))?;
         if event.seq == 0
@@ -697,7 +734,8 @@ impl PlexusStore {
         let mut due_watches = 0;
         let mut marker_reason = "pr_comment_reread";
         let mut late_ci = None;
-        self.inner.with_conn_fenced(|conn| {
+        let mut left_open = false;
+        let committed = self.inner.with_conn_fenced(|conn| {
             let current = cursor(conn, source)?.ok_or_else(protocol_error)?;
             if current.stream_id != stream {
                 return Err(protocol_error());
@@ -756,9 +794,11 @@ impl PlexusStore {
                         _ => "rate_limited",
                     };
                     due_watches += reread(conn, event)?;
-                    if source == GITHUB_SOURCE && could_be_announced(event) {
+                    if let Some(polls) =
+                        polls_that_announce(event).filter(|_| source == GITHUB_SOURCE)
+                    {
                         let named = repository(&event.body).map(|(_, id)| id);
-                        github_app::mark_gap(conn, named, received)?;
+                        github_app::mark_gap(conn, named, polls, received)?;
                     }
                 }
                 Some(Stub::Overflow) if app.is_some() => {
@@ -777,7 +817,12 @@ impl PlexusStore {
                     due_watches += reconcile(conn, None, ReconcileReason::WebhookMarker)?;
                     if source == GITHUB_SOURCE {
                         let named = repository(&event.body).map(|(_, id)| id);
-                        github_app::mark_gap(conn, named, received)?;
+                        github_app::mark_gap(
+                            conn,
+                            named,
+                            github_app::POLLS_AFTER_AN_UNKNOWN_LOSS,
+                            received,
+                        )?;
                     }
                 }
                 None if event.event == "cortexkit_installation_bound" => {
@@ -801,7 +846,7 @@ impl PlexusStore {
                     }
                 }
                 None => {
-                    if let Err(reason) = admit(
+                    match admit(
                         conn,
                         event,
                         source == GITHUB_SOURCE,
@@ -810,14 +855,24 @@ impl PlexusStore {
                         &mut due_watches,
                         &mut late_ci,
                     )? {
-                        outcome = record_drop(conn, event, reason)?;
-                    } else {
-                        outcome = CommitOutcome::Stored;
+                        Ok(()) => outcome = CommitOutcome::Stored,
+                        Err(
+                            DropReason::UnwatchedRepository | DropReason::RepositoryIdentityChanged,
+                        ) if !app_watches_current => {
+                            left_open = true;
+                            // Any error takes back what was written so far.
+                            return Err(protocol_error());
+                        }
+                        Err(reason) => outcome = record_drop(conn, event, reason)?,
                     }
                 }
             }
             advance()
-        })?;
+        });
+        if left_open {
+            return Ok(None);
+        }
+        committed?;
         if let Some(LateCiDelivery {
             repo,
             kind,
@@ -842,8 +897,12 @@ impl PlexusStore {
             self.outbox_ready.notify_one();
             self.hub_events_ready.notify_one();
         }
-        Ok(outcome)
+        Ok(Some(outcome))
     }
+}
+
+fn decided(outcome: Option<CommitOutcome>) -> CommitOutcome {
+    outcome.expect("only a commit without current app watches is left open")
 }
 
 fn repository_item(repo: &Value) -> Option<(String, i64)> {
@@ -967,10 +1026,11 @@ pub(super) fn covers_poll_watch(
     }))
 }
 
-/// Whether a delivery that came without its content can have been one that
-/// would have become a notice. The relay keeps the event's name, and its action
-/// unless that was too long.
-fn could_be_announced<I>(event: &Event<I>) -> bool {
+/// The polls that together bring what a delivery would have announced that came
+/// without its content. The list is empty if no poll does, and it is `None` if
+/// the delivery would have become no notice. The relay keeps the event's name,
+/// and its action unless that was too long.
+fn polls_that_announce<I>(event: &Event<I>) -> Option<&'static [&'static str]> {
     let action = |wanted: &str| {
         event
             .action
@@ -978,14 +1038,19 @@ fn could_be_announced<I>(event: &Event<I>) -> bool {
             .is_none_or(|action| action == wanted)
     };
     match event.event.as_str() {
-        "issues"
-        | "issue_comment"
-        | "pull_request"
-        | "pull_request_review"
-        | "pull_request_review_comment" => true,
-        "release" => action("published"),
-        "workflow_run" | "workflow_job" => action("completed"),
-        _ => false,
+        "issues" => Some(&["list_issues"]),
+        // The relay doesn't say whether the comment is on a pull request.
+        "issue_comment" => Some(&["list_issues", "list_pull_requests"]),
+        // These have a notice of their own, which only the relay brings.
+        "pull_request" if action("dequeued") => Some(&[]),
+        "pull_request_review" if action("submitted") => Some(&[]),
+        "pull_request_review_comment" if action("created") => Some(&[]),
+        "pull_request" | "pull_request_review" | "pull_request_review_comment" => {
+            Some(&["list_pull_requests"])
+        }
+        "release" if action("published") => Some(&["get_latest_release"]),
+        "workflow_run" | "workflow_job" if action("completed") => Some(&["list_workflow_runs"]),
+        _ => None,
     }
 }
 

@@ -37,14 +37,18 @@ App known here needs an enabled handle bound to the repository. An App without a
 handle here belongs to a Fonso on another computer; its events count when this
 computer watches the repository and has no bot of its own bound to it.
 Other refusals increment closed `relay_drop_*` counters in
-`event_outbox_counters`; they still advance the relay cursor and are acked.
+`event_outbox_counters`; they still advance the relay cursor and are acked. The
+one exception is a computer that has just taken over: until it has read the
+list of CortexKit's app again and matched it with the projects, an event of a
+repository without a watch stays unacknowledged at the relay.
 
 Oversized and rate-limited stubs never publish. They make existing watches for
 the repository due now; an absent repository conservatively makes the whole
-watch set due. Where CortexKit's app watches a repository whose issues and
-pull requests aren't both polled, nothing can read the change again, so such a
-stub is recorded as a gap, like an overflow. An overflow marker reports GitHub deliveries dropped for an
-installation. These markers and installation-bound frames with null
+watch set due. A stub names the kind of event. Where CortexKit's app watches a
+repository and no poll of the whole repository reads that kind, nothing can
+read the change again, so the stub is recorded as a gap. An overflow marker
+reports GitHub deliveries dropped for an installation, and doesn't say which. It
+is a gap where issues and pull requests aren't both polled. These markers and installation-bound frames with null
 repositories make all repository watches due. Fonso bot App installations are
 not the relay App's installations, and there is no authoritative installation
 mapping in the store: a learned subset could miss repositories that never sent

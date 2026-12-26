@@ -489,3 +489,184 @@ fn bodies_too_large_to_travel_leave_the_decision_to_the_login_in_v2() {
         );
     }
 }
+
+#[test]
+fn an_event_is_sent_again_ten_minutes_after_the_hub_took_it() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let keys: Vec<String> = (1..=4).map(|number| format!("{number:064x}")).collect();
+    for (number, key) in keys.iter().enumerate() {
+        commit(
+            &store,
+            "a",
+            &[input(&json!({"number": number}), key, &headers("p"))],
+        );
+    }
+    let sent = store.pending_hub_events(10).unwrap();
+    store.mark_hub_published(&keys).unwrap();
+    store.consume_hub_event(&sent[1]).unwrap();
+    let minutes = |minutes: i64| 1_000_000_000 + minutes * 60_000;
+    store
+        .inner
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(&format!(
+                "UPDATE event_outbox SET created_at_ms=1, hub_sent_at_ms={0};
+                 -- An older version doesn't say when it sent an event.
+                 UPDATE event_outbox SET created_at_ms={0}, hub_sent_at_ms=NULL
+                     WHERE event_key='{1}';
+                 -- Without its event, it could never go out and would hold up
+                 -- the positions of all watches.
+                 DELETE FROM trigger_events WHERE event_key='{2}';",
+                minutes(0),
+                keys[2],
+                keys[3]
+            ))
+        })
+        .unwrap();
+    let pending = || -> Vec<String> {
+        let events = store.pending_hub_events(10).unwrap();
+        events.into_iter().map(|event| event.event_key).collect()
+    };
+    assert_eq!(store.requeue_unreturned_hub_events(minutes(10)).unwrap(), 0);
+    assert!(pending().is_empty());
+    assert_eq!(store.requeue_unreturned_hub_events(minutes(11)).unwrap(), 2);
+    assert_eq!(pending(), [keys[0].clone(), keys[2].clone()]);
+
+    // The new sending starts the ten minutes anew.
+    let now = crate::now_ms();
+    store.mark_hub_published(&pending()).unwrap();
+    let soon = store.requeue_unreturned_hub_events(now + 5 * 60_000);
+    assert_eq!(soon.unwrap(), 0);
+}
+
+/// A notice says the same as the stored event, whatever the store has of the
+/// event's body.
+#[test]
+fn a_notice_has_the_digest_that_readers_check_the_body_with() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let keys: Vec<String> = (1..=5).map(|number| format!("{number:064x}")).collect();
+    for (number, key) in keys.iter().enumerate() {
+        commit(
+            &store,
+            "a",
+            &[input(&json!({"number": number}), key, &headers("p"))],
+        );
+    }
+    for event in store.pending_hub_events(10).unwrap() {
+        store.consume_hub_event(&event).unwrap();
+    }
+    store
+        .inner
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(&format!(
+                "UPDATE event_outbox SET agent='reader' WHERE event_key='{}';
+                 -- From before digests were stored, with the body in either place.
+                 UPDATE event_outbox SET digest_v1=NULL WHERE event_key='{}';
+                 UPDATE event_outbox SET digest_v1=NULL, body_v1='{{}}' WHERE event_key='{}';
+                 -- The announced bytes are gone.
+                 UPDATE event_outbox SET digest_v1='' WHERE event_key='{}';
+                 -- Too large to travel: only its digest came.
+                 UPDATE event_outbox SET hub_omitted_bodies=1 WHERE event_key='{}';",
+                keys[0], keys[1], keys[2], keys[3], keys[4]
+            ))
+        })
+        .unwrap();
+    for version in [1, 2] {
+        let events = store
+            .drain_event_outbox_version_after(10, version, None)
+            .unwrap();
+        let notices = store.waiting_notices_after(10, version, None).unwrap();
+        assert_eq!(notices.len(), keys.len());
+        for ((notice, position), (event, expected)) in notices.iter().zip(&events) {
+            let digest = if version == 2 {
+                event.digest_v2.clone().unwrap()
+            } else {
+                event.digest.clone()
+            };
+            assert_eq!(notice.digest, digest, "{} v{version}", event.event_key);
+            assert_eq!(position, expected);
+            assert_eq!(notice.event_key, event.event_key);
+            assert_eq!(notice.event_name, event.event_name);
+            assert_eq!(notice.headers, event.headers);
+            assert_eq!(notice.agent, event.notice_agent);
+        }
+        let rest = store
+            .waiting_notices_after(10, version, Some(&notices[3].1))
+            .unwrap();
+        assert_eq!(rest, notices[4..]);
+    }
+    assert!(store.waiting_notices_after(10, 3, None).is_err());
+    let v1 = store.waiting_notices_after(10, 1, None).unwrap();
+    assert_eq!(
+        v1.iter()
+            .filter(|(notice, _)| notice.digest.is_empty())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn stamps_of_both_versions_keep_the_first_time_and_end_the_wait() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let keys: Vec<String> = (1..=2).map(|number| format!("{number:064x}")).collect();
+    for (number, key) in keys.iter().enumerate() {
+        commit(
+            &store,
+            "a",
+            &[input(&json!({"number": number}), key, &headers("p"))],
+        );
+    }
+    assert!(
+        !store.notices_waiting().unwrap(),
+        "the hub's copy comes first"
+    );
+    for event in store.pending_hub_events(10).unwrap() {
+        store.consume_hub_event(&event).unwrap();
+    }
+    let stamps = |key: &str| {
+        let event = store.canonical_event_by_key(key).unwrap().unwrap();
+        (event.published_at_ms, event.published_v2_at_ms)
+    };
+    store
+        .mark_notices_published(&keys[..1], &keys, 100)
+        .unwrap();
+    assert_eq!(stamps(&keys[0]), (Some(100), Some(100)));
+    assert_eq!(stamps(&keys[1]), (None, Some(100)));
+    assert!(store.notices_waiting().unwrap());
+    store.mark_notices_published(&keys, &keys, 200).unwrap();
+    assert_eq!(stamps(&keys[0]), (Some(100), Some(100)));
+    assert_eq!(stamps(&keys[1]), (Some(200), Some(100)));
+    assert!(!store.notices_waiting().unwrap());
+}
+
+#[test]
+fn nothing_is_sent_again_while_nothing_comes_back() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let keys: Vec<String> = (1..=2).map(|number| format!("{number:064x}")).collect();
+    for (number, key) in keys.iter().enumerate() {
+        commit(
+            &store,
+            "a",
+            &[input(&json!({"number": number}), key, &headers("p"))],
+        );
+    }
+    let sent = store.pending_hub_events(10).unwrap();
+    store.mark_hub_published(&keys).unwrap();
+    let hour = 60 * 60_000;
+    store
+        .inner
+        .with_conn_fenced(|conn| {
+            conn.execute(
+                "UPDATE event_outbox SET hub_sent_at_ms=hub_sent_at_ms-?1 WHERE event_key=?2",
+                (hour, &keys[0]),
+            )
+        })
+        .unwrap();
+    let later = crate::now_ms() + hour;
+    assert_eq!(store.requeue_unreturned_hub_events(later).unwrap(), 0);
+    store.consume_hub_event(&sent[1]).unwrap();
+    assert_eq!(store.requeue_unreturned_hub_events(later).unwrap(), 1);
+}

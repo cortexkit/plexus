@@ -181,6 +181,27 @@ where
     result.map(|()| count)
 }
 
+/// Send what the hub took ten minutes ago or earlier once more if it hasn't come
+/// back. Only the hub's copy makes an event's notice go out here.
+pub(super) async fn requeue_unreturned(
+    db: &Arc<PlexusStore>,
+    now_ms: i64,
+) -> Result<(), &'static str> {
+    let store = db.clone();
+    let count = tokio::task::spawn_blocking(move || store.requeue_unreturned_hub_events(now_ms))
+        .await
+        .map_err(|_| "requeue_outbox_join")?
+        .map_err(|_| "requeue_outbox")?;
+    if count > 0 {
+        tracing::info!(
+            target: "bus",
+            event_count = count,
+            "GitHub events didn't come back from the hub; sending them again"
+        );
+    }
+    Ok(())
+}
+
 fn consumer_config(box_id: &BoxId, ack_wait: Duration) -> jetstream::consumer::push::Config {
     let name = format!("plexus-github-{box_id}");
     let prefix = module_deliver_prefix(box_id, MODULE).expect("fixed module id is valid");
@@ -366,7 +387,11 @@ pub(super) async fn consume(
 async fn publish_loop(js: &jetstream::Context, db: &Arc<PlexusStore>, outage_logged: &AtomicBool) {
     let mut failures = 0u32;
     loop {
-        match publish_pending(js, db).await {
+        let published = match requeue_unreturned(db, plexus_core::now_ms()).await {
+            Ok(()) => publish_pending(js, db).await,
+            Err(code) => Err(code),
+        };
+        match published {
             Ok(count) => {
                 if count > 0 {
                     outage_logged.store(false, Ordering::Relaxed);

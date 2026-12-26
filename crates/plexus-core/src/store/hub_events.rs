@@ -4,6 +4,7 @@ use super::{event_outbox, new_id, PlexusStore, StoreError};
 use event_outbox::{EventHeaders, KeyedEventIdentity};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::Ordering;
 
 pub(super) const OMITTED_V1: i64 = 1;
 pub(super) const OMITTED_V2: i64 = 2;
@@ -13,6 +14,15 @@ pub(super) const OMITTED_V2: i64 = 2;
 const STORED_BODY_V1: &str = "CASE WHEN o.digest_v1='' THEN NULL
     WHEN typeof(COALESCE(o.body_v1,e.payload))='text'
       THEN COALESCE(o.body_v1,e.payload) END";
+
+/// How long the hub's copy of an event may take to come back before the event is
+/// sent again. A restored store can wait for a copy that this computer took
+/// long ago: the hub remembers that, and doesn't deliver it twice.
+const RETURN_BOUND_MS: i64 = 10 * 60_000;
+
+/// Outbox rows that the hub took before `?1` and never gave back.
+const UNRETURNED: &str = "hub_phase=1 AND COALESCE(hub_sent_at_ms,created_at_ms)<?1
+    AND EXISTS (SELECT 1 FROM trigger_events e WHERE e.event_id=event_outbox.event_id)";
 
 /// Computers can run different versions during a rollout. Mark each new field
 /// `#[serde(default)]` so newer consumers can read records from older publishers.
@@ -177,13 +187,50 @@ impl PlexusStore {
 
     pub fn mark_hub_published(&self, keys: &[String]) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            let now = crate::now_ms();
             let mut stamp = conn.prepare(
-                "UPDATE event_outbox SET hub_phase=1 WHERE event_key=?1 AND hub_phase=0",
+                "UPDATE event_outbox SET hub_phase=1,hub_sent_at_ms=?2
+                 WHERE event_key=?1 AND hub_phase=0",
             )?;
             for key in keys {
-                stamp.execute([key])?;
+                stamp.execute((key, now))?;
             }
             Ok(())
+        })
+    }
+
+    /// Queue the events again that the hub took and that didn't come back.
+    /// Whoever has such an event already knows it by its key. Returns how many
+    /// there are.
+    ///
+    /// Only an event that was sent before one that did come back counts as lost.
+    /// While nothing comes back at all, the way from the hub is blocked, and
+    /// sending everything again every ten minutes would only fill the hub.
+    pub fn requeue_unreturned_hub_events(&self, now: i64) -> Result<usize, StoreError> {
+        let before = now
+            .saturating_sub(RETURN_BOUND_MS)
+            .min(self.hub_returned_sent_at_ms.load(Ordering::Relaxed));
+        let any: bool = self.inner.with_read(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM event_outbox
+                        INDEXED BY idx_event_outbox_unreturned WHERE {UNRETURNED})"
+                ),
+                [before],
+                |row| row.get(0),
+            )
+        })?;
+        if !any {
+            return Ok(0);
+        }
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                &format!(
+                    "UPDATE event_outbox INDEXED BY idx_event_outbox_unreturned
+                     SET hub_phase=0 WHERE {UNRETURNED}"
+                ),
+                [before],
+            )
         })
     }
 
@@ -194,13 +241,16 @@ impl PlexusStore {
         if event_outbox::validate_identity(&event.identity()).is_err() {
             return Ok(HubConsumeOutcome::InvalidIdentity);
         }
+        let mut sent_at_ms = None;
         let changed = self.inner.with_conn_fenced(|conn| {
-            let known: Option<(i64, bool)> = conn.query_row(
-                "SELECT hub_phase, published_at_ms IS NULL AND published_v2_at_ms IS NULL
+            let known: Option<(i64, bool, Option<i64>)> = conn.query_row(
+                "SELECT hub_phase, published_at_ms IS NULL AND published_v2_at_ms IS NULL,
+                    hub_sent_at_ms
                  FROM event_outbox WHERE event_key=?1",
-                [&event.event_key], |r| Ok((r.get(0)?, r.get(1)?)),
+                [&event.event_key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             ).optional()?;
-            if let Some((phase, unpublished)) = known {
+            if let Some((phase, unpublished, sent)) = known {
+                sent_at_ms = sent;
                 // The watcher already has the bytes. Its consumer can arrive
                 // before the publisher has stamped the hub acknowledgement.
                 if phase == 2 {
@@ -265,6 +315,10 @@ impl PlexusStore {
             )?;
             Ok(true)
         })?;
+        if let Some(sent) = sent_at_ms {
+            self.hub_returned_sent_at_ms
+                .fetch_max(sent, Ordering::Relaxed);
+        }
         if changed {
             self.outbox_ready.notify_one();
         }

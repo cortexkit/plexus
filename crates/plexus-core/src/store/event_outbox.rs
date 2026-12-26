@@ -110,7 +110,7 @@ impl TryFrom<u8> for OutboxVersion {
 }
 
 impl OutboxVersion {
-    fn published_column(self) -> &'static str {
+    pub(super) fn published_column(self) -> &'static str {
         match self {
             Self::V1 => "published_at_ms",
             Self::V2 => "published_v2_at_ms",
@@ -656,8 +656,9 @@ impl PlexusStore {
         })
     }
 
-    /// Read only rows beyond the last attempted publication, including ties in
-    /// creation time. A failing row cannot force later pages to rescan a prefix.
+    /// The events of the notices that `waiting_notices_after` gives, with their
+    /// bodies.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn drain_event_outbox_version_after(
         &self,
         limit: usize,
@@ -689,6 +690,7 @@ impl PlexusStore {
         self.mark_event_version_published(key, 1, at_ms)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn mark_event_version_published(
         &self,
         key: &str,
@@ -702,6 +704,7 @@ impl PlexusStore {
 
     /// Stamp an acknowledged batch in one fenced transaction. Existing stamps
     /// and canonical bodies stay unchanged when a publish is retried.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn mark_events_published(
         &self,
         keys: &[&str],
@@ -892,17 +895,23 @@ impl PlexusStore {
     }
 }
 
-fn pending_after_query(version: u8) -> String {
+/// The rows whose notice of `version` still has to go out, beyond the position
+/// `?2`, `?3`, and at most `?1` of them. `o` is the outbox row and `e` its event.
+pub(super) fn waiting_notices(version: u8) -> String {
     let predicate = if version == 2 {
         "o.digest_v2 IS NOT NULL AND o.published_v2_at_ms IS NULL"
     } else {
         "o.published_at_ms IS NULL"
     };
-    let select = CANONICAL_SELECT.replace(
-        "FROM event_outbox o",
-        ", o.created_at_ms FROM event_outbox o",
-    );
-    format!("{select} WHERE o.hub_phase=2 AND {predicate} AND NOT EXISTS (SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version={version}) AND (o.created_at_ms,o.event_key)>(?2,?3) ORDER BY o.created_at_ms,o.event_key LIMIT ?1")
+    format!("FROM event_outbox o JOIN trigger_events e ON e.event_id = o.event_id WHERE o.hub_phase=2 AND {predicate} AND NOT EXISTS (SELECT 1 FROM event_outbox_failures f WHERE f.event_key=o.event_key AND f.version={version}) AND (o.created_at_ms,o.event_key)>(?2,?3) ORDER BY o.created_at_ms,o.event_key LIMIT ?1")
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn pending_after_query(version: u8) -> String {
+    let (columns, _) = CANONICAL_SELECT
+        .split_once("FROM event_outbox o")
+        .expect("the canonical columns come from the outbox");
+    format!("{columns}, o.created_at_ms {}", waiting_notices(version))
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -3280,6 +3289,7 @@ mod tests {
             fleet_recheck: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
             hub_events_ready: tokio::sync::Notify::new(),
+            hub_returned_sent_at_ms: Default::default(),
             usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
             github_vault_view: Default::default(),
