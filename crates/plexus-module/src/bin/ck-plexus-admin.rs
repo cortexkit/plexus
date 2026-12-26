@@ -512,7 +512,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             if !argument.starts_with('-') {
                 break;
             }
-            index += if matches!(argument.as_str(), "--help" | "-h" | "--all" | "--apply") {
+            index += if matches!(argument.as_str(), "--all" | "--apply") {
                 1
             } else {
                 2
@@ -592,9 +592,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         );
         return Ok(());
     }
-    if let Some(accepted) = accepted_flags(command) {
-        flags.refuse_unknown(accepted, repeatable_flags(command))?;
-    }
+    flags.refuse_unknown(spec.flags, repeatable_flags(command))?;
     if command == "issue-ticket" {
         validate_ticket_flags(&flags)?;
         let connection_file = resolve_connection_file(&flags)?;
@@ -1036,6 +1034,7 @@ fn command_spec(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|spec| spec.name == name)
 }
 
+#[cfg(test)]
 fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
     command_spec(command).map(|spec| spec.flags)
 }
@@ -1135,7 +1134,6 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
     }
 }
 
-/// Parsed command line: flags with values, plus bare `--help`.
 /// Flags that take no value. An allowlist, so a mistyped value-taking flag
 /// still refuses rather than being read as a boolean.
 const BARE_FLAGS: &[&str] = &[
@@ -1157,6 +1155,8 @@ fn repeatable_flags(command: &str) -> &'static [&'static str] {
     }
 }
 
+/// Parsed command line, without the command and its subcommand. A request for
+/// help was answered before.
 struct Flags {
     values: Vec<(String, String)>,
     bare: Vec<String>,
@@ -1175,10 +1175,6 @@ impl Flags {
         let mut index = 0;
         while index < arguments.len() {
             let argument = &arguments[index];
-            if argument == "--help" || argument == "-h" {
-                index += 1;
-                continue;
-            }
             if !argument.starts_with("--") {
                 if allow_positionals {
                     positionals.push(argument.clone());
