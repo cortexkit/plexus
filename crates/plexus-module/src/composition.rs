@@ -407,8 +407,6 @@ pub struct ModuleRuntime {
     /// Lets a changed GitHub key start scheduler work before its timer.
     pub(crate) scheduler_wakes: Arc<plexus_core::scheduler::SchedulerWakes>,
     pub(crate) manifest_binding_wake: Arc<crate::manifest_binding::Wake>,
-    /// A probe was registered or resumed, so the probe sandbox is needed.
-    pub(crate) probe_activated: Arc<tokio::sync::Notify>,
     /// The person answered a card that asks for more access at a service.
     pub(crate) access_card_settled: Arc<tokio::sync::Notify>,
     pub(crate) keep_card_settled: tokio::sync::Notify,
@@ -578,7 +576,6 @@ impl ModuleRuntime {
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             manifest_binding_wake: Default::default(),
-            probe_activated: Default::default(),
             access_card_settled: Default::default(),
             keep_card_settled: Default::default(),
             late_calls: Default::default(),
@@ -673,7 +670,6 @@ impl ModuleRuntime {
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
             manifest_binding_wake: Default::default(),
-            probe_activated: Default::default(),
             access_card_settled: Default::default(),
             keep_card_settled: Default::default(),
             late_calls: Default::default(),
@@ -774,7 +770,6 @@ impl ModuleRuntime {
             endpoint_override,
             connect_built_ins: false,
             manifest_binding_wake: Default::default(),
-            probe_activated: Default::default(),
             access_card_settled: Default::default(),
             keep_card_settled: Default::default(),
             late_calls: Default::default(),

@@ -3059,12 +3059,6 @@
                 "action": {
                   "type": "string"
                 },
-                "actions": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
                 "actor_source": {
                   "oneOf": [
                     {
@@ -3121,9 +3115,6 @@
                 "fixed_args": {
                   "type": "object"
                 },
-                "name": {
-                  "type": "string"
-                },
                 "op": {
                   "enum": [
                     "subscribe",
@@ -3133,7 +3124,6 @@
                     "set_project",
                     "set_deliver_to",
                     "set_actor_source",
-                    "register_probe",
                     "get"
                   ],
                   "type": "string"
@@ -3143,19 +3133,6 @@
                     "string",
                     "null"
                   ]
-                },
-                "rearm": {
-                  "enum": [
-                    "once",
-                    "always"
-                  ],
-                  "type": "string"
-                },
-                "return_schema": {
-                  "type": "object"
-                },
-                "script_source": {
-                  "type": "string"
                 },
                 "subscription": {
                   "type": "string"

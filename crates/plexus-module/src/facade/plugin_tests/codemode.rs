@@ -628,7 +628,7 @@ async fn discovery_on_other_routes_lists_no_tools() {
 /// carries the generation of all tool definitions, so record it again when a
 /// definition changes, such as a tool's description.
 const DISCOVERY_DIGEST: &str =
-    "sha256:ea93da015757007761dd0575e1aa7255ba1555b2fa38422953f2302c38b68051";
+    "sha256:385c625571fff504914a0ca70cedd300b79895f51c6852a55513062bb5b07a83";
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_authority_is_limited_to_named_plugin_tools() {
     let (state, transport) = mock_module();

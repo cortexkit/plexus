@@ -57,7 +57,6 @@ mod plugin_access;
 mod plugin_reply;
 mod plugin_skills;
 mod plugin_unlisted_tools;
-mod probe_warm_up;
 mod replies;
 mod routes;
 mod runtime_loop;
@@ -130,7 +129,6 @@ pub mod role_lease;
 mod role_lease_tests;
 pub mod scope_reader;
 mod search_declarations;
-pub mod smoke;
 mod startup;
 #[cfg(any(test, feature = "test-support"))]
 mod test_fixtures;
