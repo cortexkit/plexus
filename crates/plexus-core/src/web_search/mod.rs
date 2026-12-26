@@ -564,7 +564,7 @@ impl WebSearchService {
 
     pub async fn drain_route_facts(
         &self,
-        store: &PlexusStore,
+        store: &Arc<PlexusStore>,
         limit: usize,
     ) -> Result<usize, String> {
         match self.route_fact_publisher.as_deref() {

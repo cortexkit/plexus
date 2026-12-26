@@ -31,7 +31,7 @@ impl routing::RouteFactPublisher for BodyPublisher {
 
 #[test]
 fn search_returns_while_route_fact_publisher_is_stuck() {
-    struct StuckPublisher;
+    struct StuckPublisher(Arc<tokio::sync::Notify>);
     impl routing::RouteFactPublisher for StuckPublisher {
         fn publish_event<'a>(
             &'a self,
@@ -42,6 +42,7 @@ fn search_returns_while_route_fact_publisher_is_stuck() {
             _: &'a [u8],
         ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>
         {
+            self.0.notify_one();
             Box::pin(std::future::pending())
         }
     }
@@ -57,8 +58,9 @@ fn search_returns_while_route_fact_publisher_is_stuck() {
             .unwrap()
             .push(json!("route_fact_stream"));
         router.set_describe(describe);
+        let publishing = Arc::new(tokio::sync::Notify::new());
         let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
-            .with_route_fact_publisher(Arc::new(StuckPublisher));
+            .with_route_fact_publisher(Arc::new(StuckPublisher(publishing.clone())));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -74,11 +76,12 @@ fn search_returns_while_route_fact_publisher_is_stuck() {
             .unwrap();
         // Poll an actual drain to its blocked publication, not just a publisher
         // that would block if some later caller invoked it.
-        assert!(runtime
-            .block_on(async {
-                tokio::time::timeout(Duration::from_millis(20), drain.as_mut()).await
-            })
-            .is_err());
+        runtime.block_on(async {
+            tokio::select! {
+                drained = drain.as_mut() => panic!("nothing was published: {drained:?}"),
+                () = publishing.notified() => {}
+            }
+        });
         let result = search(&service, &engine, "direct");
         tx.send((
             result.is_ok(),
@@ -154,6 +157,65 @@ fn route_reports_call_until_advertised_then_return_to_dual_delivery() {
     );
     assert!(engine.store().pending_route_facts(1).unwrap().is_empty());
     assert_eq!(publisher.0.lock().unwrap().len(), 3);
+}
+
+/// The bus session dies in the middle of a batch. What it had accepted is
+/// deleted, and the rest waits for the next session.
+#[test]
+fn a_failed_publish_keeps_only_the_reports_that_were_not_accepted() {
+    struct FailingAt(usize, std::sync::Mutex<Vec<String>>);
+    impl routing::RouteFactPublisher for FailingAt {
+        fn publish_event<'a>(
+            &'a self,
+            _: &'a str,
+            _: u32,
+            _: Option<&'a str>,
+            msg_id: &'a str,
+            _: &'a [u8],
+        ) -> routing::RouteFactPublish<'a> {
+            Box::pin(async move {
+                let mut sent = self.1.lock().unwrap();
+                sent.push(msg_id.into());
+                if sent.len() == self.0 {
+                    return Err("route_fact_publish_failed".into());
+                }
+                Ok(())
+            })
+        }
+    }
+    let (engine, _) = super::super::super::tests::granted_exa_engine("routed-stream-batch");
+    let store = engine.store();
+    let ids: Vec<_> = (0..50).map(|n| format!("{n:02}:outcome")).collect();
+    for (at, id) in ids.iter().enumerate() {
+        store
+            .enqueue_route_fact(id, &json!({"decision_id": id}), at as i64)
+            .unwrap();
+    }
+    let publisher = FailingAt(17, Default::default());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let mut drained = None;
+    let store_calls = store.count_store_calls_for_test(|| {
+        drained = Some(runtime.block_on(routing::drain_route_facts(store, &publisher, 50)));
+    });
+    assert_eq!(drained, Some(Err("route_fact_publish_failed".into())));
+    assert_eq!(store_calls, 0, "the async thread never waits for the store");
+    let waiting = || -> Vec<_> {
+        let rows = store.pending_route_facts(100).unwrap();
+        rows.into_iter().map(|row| row.msg_id).collect()
+    };
+    assert_eq!(waiting(), ids[16..]);
+
+    assert_eq!(
+        runtime.block_on(routing::drain_route_facts(store, &publisher, 50)),
+        Ok(34)
+    );
+    assert!(waiting().is_empty());
+    let mut sent = publisher.1.into_inner().unwrap();
+    assert_eq!(sent.remove(17), ids[16], "the refused report goes again");
+    assert_eq!(sent, ids);
 }
 
 #[test]
