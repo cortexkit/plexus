@@ -384,6 +384,10 @@ pub use federated_store::FederatedRevokeRow;
 mod connection_delete_tests;
 
 #[cfg(test)]
+#[path = "store/connection_restore_tests.rs"]
+mod connection_restore_tests;
+
+#[cfg(test)]
 #[path = "store/federated_tests.rs"]
 mod federated_tests;
 
@@ -676,6 +680,7 @@ impl PlexusStore {
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
                 Ok(())
             })?;
+            connections_store::revoke_restored_connections(&store)?;
         }
         if rule_revocations != 0 {
             store.with_conn_fenced(|tx| {

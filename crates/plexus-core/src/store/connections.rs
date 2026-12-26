@@ -195,6 +195,87 @@ pub(super) fn revoke_connection_on_conn(
     Ok(changed != 0)
 }
 
+/// The id under which the end of this connection is recorded. As for an added
+/// server that was removed, it's the revocation of a grant that never existed,
+/// because every version of the program replays such a line from the journal
+/// beside the database. The creation time tells the connection from one that
+/// somebody makes later under the same id.
+const ENDED_CONNECTION: &str =
+    "'lg_ended-connection:' || c.created_at_ms || ':' || c.connection_id";
+
+/// What to record about a connection that a person revokes or deletes, so that
+/// a restored older store doesn't bring it back. `None` when that isn't needed:
+/// - The connections made for the person's GitHub key have a record of their
+///   own, and a new key brings back the very connection that was revoked.
+/// - What removes a plugin or an added server also decides whether it comes back.
+fn connection_end_on_conn(
+    conn: &Connection,
+    principal: &str,
+    connection_id: &str,
+    deleted: bool,
+    now: i64,
+) -> rusqlite::Result<Option<crate::label_journal::Narrowing>> {
+    let grant_id: Option<String> = conn
+        .query_row(
+            &format!(
+                "SELECT {ENDED_CONNECTION} FROM connections c
+                 WHERE c.principal=?1 AND c.connection_id=?2
+                   AND NOT (c.principal=?3 AND EXISTS(SELECT 1 FROM github_key_connections k
+                       WHERE k.connection_id=c.connection_id))
+                   AND NOT (?4 AND c.principal=?5 AND EXISTS(SELECT 1 FROM catalog_plugin_installs i
+                       WHERE i.connection_id=c.connection_id))"
+            ),
+            rusqlite::params![
+                principal,
+                connection_id,
+                crate::github_watch::OWNER,
+                deleted,
+                catalog_plugins::OWNER
+            ],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(
+        grant_id.map(|grant_id| crate::label_journal::Narrowing::RevokeGrant {
+            principal: principal.into(),
+            grant_id,
+            at_ms: now,
+        }),
+    )
+}
+
+/// Revoke again what a person had revoked or deleted and an older store brought
+/// back. Its grants stay as they are, as they do for any revoked connection.
+pub(super) fn revoke_restored_connections(store: &SqliteStore) -> Result<(), StoreError> {
+    let restored = |conn: &Connection| {
+        conn.prepare(&format!(
+            "SELECT c.principal, c.connection_id FROM connections c
+             JOIN label_grant_revocations r
+               ON r.principal=c.principal AND r.grant_id={ENDED_CONNECTION}
+             WHERE c.status<>'revoked' ORDER BY 1,2"
+        ))?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<Vec<(String, String)>>>()
+    };
+    let connections = store.with_read(restored)?;
+    // Opening a copied store must not take the writer role for nothing.
+    if connections.is_empty() {
+        return Ok(());
+    }
+    let now = now_ms();
+    store.with_conn_fenced(|conn| {
+        connections.iter().try_for_each(|(principal, id)| {
+            revoke_connection_on_conn(conn, principal, id, now).map(|_| ())
+        })
+    })?;
+    tracing::info!(
+        target: "governance",
+        connection_count = connections.len(),
+        "revoked connections again that a restored database had brought back"
+    );
+    Ok(())
+}
+
 /// What would end with this connection, or `None` when it doesn't exist or is
 /// revoked already, so that nobody can use it.
 fn connection_ending_on_conn(
@@ -864,6 +945,9 @@ impl PlexusStore {
             let revoked = revoke_connection_on_conn(conn, principal, connection_id, now)?;
             self.note_github_key_removal(conn, principal, connection_id, now)?;
             self.note_built_in_removal(conn, principal, connection_id)?;
+            if revoked {
+                self.note_connection_end(conn, principal, connection_id, false, now)?;
+            }
             Ok(revoked)
         })
     }
@@ -938,12 +1022,31 @@ impl PlexusStore {
             let revoked = revoke_connection_on_conn(conn, owner, connection_id, now)?;
             self.note_github_key_removal(conn, owner, connection_id, now)?;
             self.note_built_in_removal(conn, owner, connection_id)?;
+            if revoked {
+                self.note_connection_end(conn, owner, connection_id, false, now)?;
+            }
             Ok(Written(if revoked {
                 ConnectionAdminRevokeOutcome::Revoked
             } else {
                 ConnectionAdminRevokeOutcome::ConnectionNotFound
             }))
         })
+    }
+
+    /// Record beside the database that this connection ended. Call it while the
+    /// connection is still in the store.
+    fn note_connection_end(
+        &self,
+        conn: &Connection,
+        principal: &str,
+        connection_id: &str,
+        deleted: bool,
+        now: i64,
+    ) -> rusqlite::Result<()> {
+        if let Some(end) = connection_end_on_conn(conn, principal, connection_id, deleted, now)? {
+            self.journal_label_narrowing(conn, &end)?;
+        }
+        Ok(())
     }
 
     /// Delete a connection on an operator's instruction, with every row keyed
@@ -1046,6 +1149,7 @@ impl PlexusStore {
         if apply {
             self.note_github_key_removal(conn, principal, connection_id, now)?;
             self.note_built_in_removal(conn, principal, connection_id)?;
+            self.note_connection_end(conn, principal, connection_id, true, now)?;
             self.delete_federated_connection_on_conn(conn, principal, connection_id, now)?;
             restrictions::record(
                 self.restriction_journal().as_deref(),
