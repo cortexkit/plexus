@@ -113,7 +113,7 @@ fn a_chosen_repository_of_exactly_one_project_gets_a_watch() {
     assert_eq!((report.created, report.changed), (0, 0));
 
     let resume = OwnershipResume::default();
-    assert!(run_app_and_report(&store, &registry, 7, &resume));
+    assert_eq!(run_app_and_report(&store, &registry, 7, &resume), None);
     assert_eq!(store.contested_repositories(), ["org/shared"]);
 }
 

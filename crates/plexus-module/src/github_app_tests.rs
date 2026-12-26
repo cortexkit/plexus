@@ -280,6 +280,26 @@ fn the_vaults_list_drives_the_sign_in() {
     assert_eq!(replaced(&mut news), (5, 4));
 }
 
+/// With many repositories the answers can take longer than a pass may. The rest
+/// is asked a minute later each time, and only silence makes the waits longer.
+#[test]
+fn matching_goes_on_a_minute_after_it_ran_out_of_time() {
+    const MINUTE_MS: i64 = 60_000;
+    let mut schedule = Schedule::new();
+    for (stopped, wait) in [
+        (StopReason::NoAnswer, MINUTE_MS),
+        (StopReason::NoAnswer, 2 * MINUTE_MS),
+        (StopReason::OutOfTime, MINUTE_MS),
+        (StopReason::OutOfTime, MINUTE_MS),
+        (StopReason::NoAnswer, MINUTE_MS),
+    ] {
+        schedule.matched(Some(stopped), NOW);
+        assert_eq!(schedule.next_match, NOW + wait, "{stopped:?}");
+    }
+    schedule.matched(None, NOW);
+    assert!(schedule.next_match >= NOW + HOUR_MS);
+}
+
 #[test]
 fn a_vault_without_an_answer_ends_nothing() {
     let mut rig = Rig::new();

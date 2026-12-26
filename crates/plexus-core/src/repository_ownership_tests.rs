@@ -517,6 +517,41 @@ fn hourly_throttle_runs_on_scheduler_pass_and_defers_unanswered() {
     assert_eq!(registry.calls.lock().unwrap().len(), 2);
 }
 
+/// The pass in the middle is one that a change of the projects started.
+#[test]
+fn a_pass_that_ran_out_of_time_goes_on_after_a_minute() {
+    let (store, engine, _) = fixture();
+    let registry = Arc::new(Registry::empty());
+    for repo in ["a", "z"] {
+        watch(&store, "owner", repo);
+        registry.answer("owner", repo, RemoteResolution::None);
+    }
+    let resume = Arc::new(OwnershipResume::default());
+    let scheduler = crate::scheduler::Scheduler::new(engine, 604_800_000)
+        .with_repository_registry(registry.clone())
+        .with_ownership_resume(resume.clone());
+    let asked = || -> Vec<String> {
+        std::mem::take(&mut *registry.calls.lock().unwrap())
+            .into_iter()
+            .map(|(_, repo)| repo)
+            .collect()
+    };
+    scheduler.run_pass(&[], 1_000);
+    assert_eq!(asked(), ["a", "z"]);
+
+    run_with_budget(&store, registry.as_ref(), 2_000, &resume, || {
+        std::time::Duration::from_secs(2)
+    });
+    assert_eq!(asked(), ["a"]);
+    scheduler.run_pass(&[], 61_999);
+    assert_eq!(asked(), Vec::<String>::new());
+    scheduler.run_pass(&[], 62_000);
+    assert_eq!(asked(), ["z", "a"]);
+    // It got through, so the hour counts again.
+    scheduler.run_pass(&[], 200_000);
+    assert_eq!(asked(), Vec::<String>::new());
+}
+
 #[test]
 fn a_replaced_repository_is_watched_again_on_the_next_pass() {
     let (store, engine, _) = fixture();

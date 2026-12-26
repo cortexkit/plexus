@@ -16,6 +16,8 @@ use crate::github_identity::PrefrontalRoutePeer;
 use crate::storage::{PlexusStore, WatchConsent};
 
 pub const RECONCILE_INTERVAL_MS: i64 = 3_600_000;
+/// How long after a pass that ran out of time the next one goes on.
+const CONTINUE_AFTER_MS: i64 = 60_000;
 pub const OWNERSHIP_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The connections that automatic watches poll. The ones that only read who
@@ -176,9 +178,9 @@ const PASS_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 /// tick runs it once per `RECONCILE_INTERVAL_MS` (one hour), and right after
 /// another repository took over a watched name. That change suspends the name's
 /// watches, and only this pass creates the ones for the new repository; until
-/// then, everything that happens in it goes unnoticed. A pass that stops early
-/// is not retried on the next tick; the remainder waits for the next interval,
-/// which goes on as [`OwnershipResume`] says.
+/// then, everything that happens in it goes unnoticed. A pass that got no answer
+/// is not retried on the next tick; the remainder waits for the next interval.
+/// One that ran out of time goes on sooner, as [`OwnershipResume`] says.
 #[derive(Default)]
 pub struct OwnershipThrottle(Mutex<Option<(i64, i64)>>);
 impl OwnershipThrottle {
@@ -206,8 +208,23 @@ impl OwnershipThrottle {
 /// hold the scheduler for that long per repository. Stopping alone, though,
 /// let a repository whose request always goes unanswered block every one
 /// after it in the fixed order, forever. So the next pass goes on just after it.
+///
+/// A pass that ran out of time got all its answers, so there is no reason to
+/// wait an hour with the rest.
 #[derive(Default)]
 pub struct OwnershipResume(Mutex<Progress>);
+
+impl OwnershipResume {
+    /// Whether the last pass ran out of time and it is time to go on.
+    pub(crate) fn due(&self, now_ms: i64) -> bool {
+        // While another pass runs, there is nothing to start.
+        self.0.try_lock().is_ok_and(|progress| {
+            progress
+                .out_of_time_at_ms
+                .is_some_and(|at| now_ms.saturating_sub(at) >= CONTINUE_AFTER_MS)
+        })
+    }
+}
 
 /// The two lists of repositories that a pass goes through.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +243,8 @@ struct Progress {
     first: Phase,
     watched_after: Option<(String, String)>,
     claimed_after: Option<(String, String)>,
+    /// When the last pass began, if it ran out of time.
+    out_of_time_at_ms: Option<i64>,
 }
 
 impl Progress {
@@ -278,20 +297,13 @@ pub fn reconcile(
     registry: &dyn RepositoryRegistry,
     now_ms: i64,
 ) -> Result<OwnershipReport, StoreError> {
-    reconcile_from(store, registry, now_ms, &mut Progress::default())
+    let started = std::time::Instant::now();
+    reconcile_with_budget(store, registry, now_ms, &mut Progress::default(), || {
+        started.elapsed()
+    })
 }
 
 /// [`reconcile`], going on where the passes before it stopped.
-fn reconcile_from(
-    store: &PlexusStore,
-    registry: &dyn RepositoryRegistry,
-    now_ms: i64,
-    progress: &mut Progress,
-) -> Result<OwnershipReport, StoreError> {
-    let started = std::time::Instant::now();
-    reconcile_with_budget(store, registry, now_ms, progress, || started.elapsed())
-}
-
 fn reconcile_with_budget(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,
@@ -866,11 +878,29 @@ pub fn run_and_report(
     now_ms: i64,
     resume: &OwnershipResume,
 ) {
+    let started = std::time::Instant::now();
+    run_with_budget(store, registry, now_ms, resume, || started.elapsed());
+}
+
+fn run_with_budget(
+    store: &PlexusStore,
+    registry: &dyn RepositoryRegistry,
+    now_ms: i64,
+    resume: &OwnershipResume,
+    elapsed: impl Fn() -> std::time::Duration,
+) {
     let mut progress = resume
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match reconcile_from(store, registry, now_ms, &mut progress) {
+    let result = reconcile_with_budget(store, registry, now_ms, &mut progress, elapsed);
+    progress.out_of_time_at_ms = result
+        .as_ref()
+        .ok()
+        .and_then(|report| report.stopped.as_ref())
+        .filter(|stopped| stopped.reason == StopReason::OutOfTime)
+        .map(|_| now_ms);
+    match result {
         Ok(report) => {
             if report.stopped.is_none() {
                 store.note_contested_repositories(report.contested);
@@ -891,7 +921,7 @@ pub fn run_and_report(
                 ),
                 Some(StopReason::OutOfTime) => tracing::info!(
                     target: "scheduler",
-                    "repository ownership used up its time; remainder deferred to next hour"
+                    "repository ownership used up its time; the rest follows in a minute"
                 ),
                 None => {}
             }

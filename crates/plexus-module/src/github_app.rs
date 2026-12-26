@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use plexus_core::credentials::{vault_start, CredentialError, PermanentCredentialError};
 use plexus_core::github_app_list::{self, AppListError};
-use plexus_core::repository_ownership::{run_app_and_report, OwnershipResume};
+use plexus_core::repository_ownership::{run_app_and_report, OwnershipResume, StopReason};
 use plexus_core::storage::github_app::AppSignIn;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch, Notify};
@@ -408,22 +408,32 @@ impl Schedule {
     }
 
     fn match_projects(&mut self, state: &ModuleState, now: i64) {
-        let finished = state
-            .runtime
-            .repository_registry
-            .as_ref()
-            .is_none_or(|registry| {
-                run_app_and_report(state.store(), registry.as_ref(), now, &self.resume)
-            });
-        let delay = if finished {
-            self.match_delay = None;
-            HOUR_MS + self.spread_ms
-        } else {
+        let registry = state.runtime.repository_registry.as_ref();
+        let stopped = registry.and_then(|registry| {
+            run_app_and_report(state.store(), registry.as_ref(), now, &self.resume)
+        });
+        self.matched(stopped, now);
+    }
+
+    fn matched(&mut self, stopped: Option<StopReason>, now: i64) {
+        let delay = match stopped {
+            None => {
+                self.match_delay = None;
+                HOUR_MS + self.spread_ms
+            }
+            // Every answer came. There is only more to ask, so the waits don't
+            // grow.
+            Some(StopReason::OutOfTime) => {
+                self.match_delay = None;
+                retry_delay_ms(None)
+            }
             // Right after a start the registry may not answer yet. Until it
             // does, nobody hears of a repository that was just connected.
-            let delay = retry_delay_ms(self.match_delay);
-            self.match_delay = Some(delay);
-            delay
+            Some(StopReason::NoAnswer) => {
+                let delay = retry_delay_ms(self.match_delay);
+                self.match_delay = Some(delay);
+                delay
+            }
         };
         self.next_match = now.saturating_add(delay);
     }
