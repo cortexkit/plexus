@@ -192,6 +192,20 @@ where
         }
     }
 
+    /// Whether the card was filed in another session, which an older Approvals needs to show it.
+    /// When that session is over, nobody can read the card any more, so a call that can't has to
+    /// ask with a card of its own instead of failing until the old one runs out.
+    pub(super) fn is_out_of_reach(
+        &self,
+        cards: &ConsentCards,
+        held: &ActionRequestRecord,
+        scope: &CallScope,
+    ) -> bool {
+        self.card_of(held)
+            .is_some_and(|(place, _)| !place.scope.same_session(scope))
+            && !cards.approvals_now().reaches_own_cards()
+    }
+
     /// Whether this request has a yes that is written down and can still be used.
     pub(super) fn has_recorded_yes(&self, request: &ActionRequestRecord) -> bool {
         RequestStatus::of(&request.status) == RequestStatus::Approved

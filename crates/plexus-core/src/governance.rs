@@ -3577,6 +3577,9 @@ where
                             // takes this back.
                             self.leave_question(&held);
                         }
+                        Err(_) if self.is_out_of_reach(cards, &held, scope) => {
+                            self.leave_question(&held);
+                        }
                         Err(error) => {
                             return Err(self.audited_refusal(
                                 &request,

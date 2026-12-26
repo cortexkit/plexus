@@ -5,11 +5,15 @@
 //! for each of them, with the same subject and the same digest.
 //!
 //! The first notice, for the project on the label, is the one that an event of a
-//! single project has. A reader takes the event's key from its message id (or,
-//! in version 2, checks the id against the header `event_key`), so nothing about
-//! it may differ. Each other project has its name behind that message id, because
-//! the bus delivers an id only once, and the key in the header `event_key` in
-//! both versions.
+//! single project has. A reader takes the event's key from its message id in
+//! version 1, and checks the id against the header `event_key` in version 2, so
+//! nothing about it may differ.
+//!
+//! The other projects are announced in version 2 only, with the project behind
+//! the message id, because the bus delivers an id only once. An Automations
+//! that doesn't know this form ignores such a notice there. In version 1 it
+//! would take the longer id for the key of another event, start a second run
+//! and see it fail, because there is no such event.
 
 use std::collections::BTreeMap;
 
@@ -40,11 +44,10 @@ pub(super) fn notices_of(
     };
     let others: Vec<Notice> = other_projects
         .iter()
-        .filter(|_| labels.contains_key("project"))
+        .filter(|_| version == 2 && labels.contains_key("project"))
         .map(|project| {
             let mut headers = labels.clone();
             headers.insert("project".into(), project.clone());
-            headers.insert(EVENT_KEY.into(), event_key.into());
             Notice {
                 id: format!("{id}.{project}"),
                 headers,
@@ -92,24 +95,24 @@ mod tests {
             let others = ["birch".to_owned(), "elm".to_owned()];
             let all = notices_of("key", version, labels.clone(), &others);
             assert_eq!(all[0], alone[0]);
-            for (notice, project) in all[1..].iter().zip(&others) {
-                assert_eq!(notice.id, format!("{id}.{project}"));
-                assert_eq!(
-                    notice.headers,
-                    map(&[
-                        ("event_key", "key"),
-                        ("kind", "github_issue_changed"),
-                        ("project", project),
-                    ])
-                );
+            let named: Vec<_> = all[1..]
+                .iter()
+                .map(|notice| (notice.id.as_str(), notice.headers["project"].as_str()))
+                .collect();
+            match version {
+                1 => assert!(named.is_empty(), "{named:?}"),
+                _ => assert_eq!(named, [("key.v2.birch", "birch"), ("key.v2.elm", "elm")]),
             }
-            assert_eq!(all.len(), 3);
+            for mut notice in all.into_iter().skip(1) {
+                notice.headers.insert("project".into(), "cedar".into());
+                assert_eq!(notice.headers, alone[0].headers, "only the project differs");
+            }
         }
     }
 
     #[test]
     fn an_event_without_a_project_has_one_notice() {
         let labels = map(&[("kind", "github_issue_changed")]);
-        assert_eq!(notices_of("key", 1, labels, &["birch".into()]).len(), 1);
+        assert_eq!(notices_of("key", 2, labels, &["birch".into()]).len(), 1);
     }
 }

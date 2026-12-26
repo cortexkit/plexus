@@ -104,40 +104,29 @@ async fn an_event_of_two_projects_is_announced_to_each() {
     let key = key();
     assert_eq!(
         ids,
-        [
-            key.clone(),
-            format!("{key}.p2"),
-            format!("{key}.v2"),
-            format!("{key}.v2.p2")
-        ]
+        [key.clone(), format!("{key}.v2"), format!("{key}.v2.p2")]
     );
-    assert_eq!(as_before.len(), 2);
-    for (version, before) in as_before.iter().enumerate() {
-        let (label, other) = (&now[version * 2], &now[version * 2 + 1]);
-        assert_eq!(label, before, "the first project hears what it heard");
-        assert_eq!((&other.0, &other.2), (&label.0, &label.2));
-        let mut headers = label.3.clone();
-        assert_eq!(headers["project"], "p1");
-        headers.insert("project".into(), "p2".into());
-        headers.insert("event_key".into(), key.clone());
-        assert_eq!(other.3, headers);
-    }
+    assert_eq!(now[..2], as_before, "the first project hears what it heard");
+    let (label, other) = (&now[1], &now[2]);
+    assert_eq!((&other.0, &other.2), (&label.0, &label.2));
+    let mut headers = label.3.clone();
+    assert_eq!(headers.insert("project".into(), "p2".into()).unwrap(), "p1");
+    assert_eq!(headers["event_key"], key);
+    assert_eq!(other.3, headers);
     assert!(!as_before[0].3.contains_key("event_key"));
     assert_eq!(drain_pass(&both, &account(), &second, 10).await, Ok(0));
 }
 
-/// The connection ends, or the program does, between the two notices of a
-/// version. Both go out again under the same ids, and only then the event
+/// The connection ends, or the program does, between the two notices of
+/// version 2. Both go out again under the same ids, and only then the event
 /// counts as announced in that version.
 #[tokio::test]
 async fn a_stop_between_two_notices_sends_both_again() {
     let (_scratch, store) = one_event("notices-stopped", Some(r#"["p2"]"#));
     let key = key();
-    for (sent, stamped) in [
-        (1, (false, false)),
-        // The first version is complete, the second one isn't.
-        (3, (true, false)),
-    ] {
+    // The first pass sends version 1 and one notice of version 2, the next one
+    // begins with version 2.
+    for (sent, stamped) in [(0, (false, false)), (2, (true, false)), (1, (true, false))] {
         let publisher = Fails {
             inner: MockPublisher::default(),
             error: "nats_publish_failed",
@@ -198,7 +187,7 @@ async fn a_refused_notice_of_one_project_keeps_only_its_event_waiting() {
             event.published_v2_at_ms.is_some(),
         )
     };
-    assert_eq!(announced(&key()), (false, false));
+    assert_eq!(announced(&key()), (true, false));
     assert_eq!(announced(&next), (true, true));
     drop(scratch);
 }
@@ -228,7 +217,7 @@ async fn an_event_from_the_hub_is_announced_to_the_projects_it_names() {
         .remove("other_projects");
     assert_eq!(member, Some(json!(["p2"])));
     for (name, sent, expected) in [
-        ("notices-consumer", sent, vec!["p1", "p2", "p1", "p2"]),
+        ("notices-consumer", sent, vec!["p1", "p1", "p2"]),
         ("notices-of-older", from_older, vec!["p1", "p1"]),
     ] {
         let (_scratch, store) = test_store(name);

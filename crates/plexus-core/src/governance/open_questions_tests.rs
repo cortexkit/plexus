@@ -381,6 +381,36 @@ fn a_program_waits_only_minutes_while_approvals_cant_reach_its_card_later() {
     assert!(chat > APPROVAL_TTL_MS, "{chat}");
 }
 
+/// An older Approvals shows a card only to the session that filed it. Catches a
+/// Fonso whose same call is refused for a day, because the chat that asked first
+/// is over.
+#[test]
+fn a_new_session_asks_anew_when_the_old_ones_card_is_out_of_reach() {
+    for (first, second) in [("chat", "chat-two"), ("program", "program-two")] {
+        let rig = rig(&[]);
+        let ask = |name: &str, key: &str| match name.starts_with("program") {
+            true => rig.program(name, key, "Milk"),
+            false => rig.chat(name, "Milk"),
+        };
+        let old = pending(ask(first, "k1"));
+        rig.desk.over.lock().unwrap().insert(first.into());
+
+        let new = pending(ask(second, "k3"));
+        assert_ne!(new, old);
+        assert_eq!(
+            pending(ask(second, "k4")),
+            new,
+            "one more card, not one a call"
+        );
+        assert_eq!(rig.desk.count(), 2);
+
+        rig.desk
+            .answer(&new, crate::consent_card::OPTION_ALLOW_ONCE);
+        assert!(was_sent(&ask(second, "k5")));
+        assert_eq!(rig.sent(), 1);
+    }
+}
+
 #[test]
 fn a_no_and_an_expiry_end_the_kept_call_unsent() {
     let rig = rig(&[OWN_CARDS]);
