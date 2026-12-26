@@ -142,6 +142,9 @@ pub(super) fn spawn_background_tasks(
         );
         (task, Some(legs))
     });
+    tasks.start("spending reports", TASK_SHUTDOWN_GRACE, |stop| {
+        spawn_spending_reports(&state, stop)
+    });
     tasks.start_with_legs("health probes", PROBE_SHUTDOWN_GRACE, |stop| {
         let (task, legs) = health_probes::spawn(Arc::clone(&state), stop);
         (task, Some(legs))
@@ -240,6 +243,37 @@ fn spawn_role_refresh(
                         // catalog, so skip a separate lookup on that pass.
                         bots_maintenance.catalog.notify_one();
                     }
+                }
+            }
+        }
+    })
+}
+
+/// Send the durable usage reports to the Spending Tracker.
+///
+/// A task of its own, because a poll pass can take longer than the scheduler's
+/// tick for as long as services are slow. The next pass is then due as soon as
+/// one ends, and the oldest waiting reports are dropped when the outbox is full.
+fn spawn_spending_reports(
+    state: &ModuleState,
+    mut stop: mpsc::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    let drain = state
+        .runtime
+        .usage_drain
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    tokio::spawn(async move {
+        let Some(mut drain) = drain else {
+            return;
+        };
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop.recv() => break,
+                () = drain.ready() => {
+                    blocking_section(|| drain.drain(plexus_core::storage::now_ms));
                 }
             }
         }
@@ -449,9 +483,6 @@ pub(super) fn spawn_watched_trigger_scheduler(
         let mut last_sweep: Option<std::time::Instant> = None;
         let mut last_store_health: Option<std::time::Instant> = None;
         let mut poll_diagnostics = PollPassDiagnostics::default();
-        let mut usage = state.runtime.usage_peer.as_ref().map(|peer| {
-            plexus_core::usage::UsageDrain::new(Arc::clone(&state.runtime.store), Arc::clone(peer))
-        });
         loop {
             tokio::select! {
                 biased;
@@ -558,16 +589,6 @@ pub(super) fn spawn_watched_trigger_scheduler(
                             state.runtime.rest_transport.sweep_idle();
                         }
                     });
-                }
-                _ = async {
-                    match &usage {
-                        Some(drain) => drain.ready().await,
-                        None => std::future::pending().await,
-                    }
-                } => {
-                    if let Some(drain) = &mut usage {
-                        blocking_section(|| drain.drain(plexus_core::storage::now_ms));
-                    }
                 }
             }
         }
@@ -966,6 +987,94 @@ mod tests {
                 ("stuck probe", 1),
             ]
         );
+    }
+
+    /// Holds a poll at the service until the test lets it go.
+    struct HeldPoll {
+        polled: mpsc::UnboundedSender<()>,
+        released: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl plexus_core::Transport for HeldPoll {
+        fn dispatch(
+            &self,
+            _: plexus_core::TransportRequest,
+            _: &plexus_core::ResolvedCredential,
+        ) -> plexus_core::TransportResponse {
+            let _ = self.polled.send(());
+            let _ = self
+                .released
+                .lock()
+                .unwrap()
+                .recv_timeout(crate::bounded::HANG_GUARD);
+            plexus_core::TransportResponse::success(json!({"tag_name": "v1"}))
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_poll_does_not_hold_back_the_spending_reports() {
+        let scratch = Scratch::database("spending-reports-slow-poll");
+        let store = Arc::new(
+            plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(
+                scratch.to_string_lossy(),
+            ))
+            .unwrap(),
+        );
+        crate::rest_pool_tests::seed_poll_store(&store);
+        rusqlite::Connection::open(scratch.path())
+            .unwrap()
+            .execute(
+                "INSERT INTO usage_outbox (producer_ref, params_json)
+                 VALUES ('waiting', '{\"producer_ref\":\"waiting\"}')",
+                [],
+            )
+            .unwrap();
+
+        // Only the polled service has a credential, so no other background task
+        // gets one for a real service.
+        let credentials = StubCredentialSource::default();
+        credentials.set_success(
+            crate::rest_pool_tests::POLL_CREDENTIAL_HANDLE,
+            b"poll-key".to_vec(),
+            None,
+            1,
+        );
+        let (polled, mut polls) = mpsc::unbounded_channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let (recorded, mut reports) = mpsc::unbounded_channel();
+        let mut runtime = runtime_for_test(Arc::clone(&store));
+        runtime.engine = plexus_core::GovernanceEngine::new(
+            Arc::clone(&store),
+            Arc::new(credentials) as Arc<dyn plexus_core::CredentialSource>,
+            Arc::new(HeldPoll {
+                polled,
+                released: std::sync::Mutex::new(released),
+            }) as Arc<dyn plexus_core::Transport>,
+        );
+        *runtime.usage_drain.get_mut().unwrap() = Some(
+            plexus_core::usage::UsageDrain::recording_for_test(Arc::clone(&store), move |report| {
+                let _ = recorded.send(report);
+            }),
+        );
+        let tasks = spawn_background_tasks(
+            Arc::new(ModuleState {
+                health: Arc::new(health::HealthState::new()),
+                runtime,
+            }),
+            Path::new("unused-background-fixture-connection"),
+            settings::AuditRetention::new(30 * AUDIT_MILLIS_PER_DAY),
+        );
+
+        recv_within(polls.recv(), crate::bounded::HANG_GUARD, "the held poll").await;
+        let report = recv_within(
+            reports.recv(),
+            crate::bounded::HANG_GUARD,
+            "a report while the poll is held",
+        )
+        .await;
+        assert_eq!(report["producer_ref"], "waiting");
+        release.send(()).unwrap();
+        tasks.stop().await;
     }
 
     #[test]

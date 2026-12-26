@@ -12,6 +12,7 @@ use plexus_core::credentials::CLAUSTRUM_MODULE_ID;
 use plexus_core::github::credential::{HandleCredentialPreparer, HandleCredentialProvider};
 use plexus_core::storage::catalog_plugins::LocalServer;
 use plexus_core::storage::github_store::GithubGovernanceSeams;
+use plexus_core::usage::UsageDrain;
 use plexus_core::web_search::WebSearchService;
 use plexus_core::{
     AgentRegistry, CatalogReconciler, CatalogRefreshPolicy, CkcredCredentialSource, ConsentCards,
@@ -293,7 +294,8 @@ pub struct ModuleRuntime {
     pub(crate) search_declarations: Option<Arc<crate::search_declarations::SearchDeclarations>>,
     pub(crate) display_peer: Option<Arc<dyn crate::tool_display::DisplayPeer>>,
     pub(crate) display_discovery: Arc<crate::tool_display::DisplayDiscovery>,
-    pub(crate) usage_peer: Option<Arc<plexus_core::SubcPrefrontalRoutePeer>>,
+    /// The one consumer of the usage reports, until its background task takes it.
+    pub(crate) usage_drain: std::sync::Mutex<Option<UsageDrain>>,
 }
 
 impl ModuleRuntime {
@@ -444,7 +446,9 @@ impl ModuleRuntime {
                 .as_ref()
                 .map(|peer| Arc::clone(peer) as Arc<dyn crate::tool_display::DisplayPeer>),
             display_discovery: Default::default(),
-            usage_peer,
+            usage_drain: std::sync::Mutex::new(
+                usage_peer.map(|peer| UsageDrain::new(Arc::clone(&store), peer)),
+            ),
             route_facts,
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,
@@ -539,7 +543,7 @@ impl ModuleRuntime {
             search_declarations: None,
             display_peer: None,
             display_discovery: Default::default(),
-            usage_peer: None,
+            usage_drain: Default::default(),
         }
     }
 
@@ -633,7 +637,7 @@ impl ModuleRuntime {
             search_declarations: None,
             display_peer: None,
             display_discovery: Default::default(),
-            usage_peer: None,
+            usage_drain: Default::default(),
         }
     }
 

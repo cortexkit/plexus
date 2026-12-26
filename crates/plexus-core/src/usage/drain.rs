@@ -43,7 +43,7 @@ impl Peer for SubcPrefrontalRoutePeer {
     }
 }
 
-/// Single scheduler consumer of the durable usage reports.
+/// The one consumer of the durable usage reports.
 pub struct UsageDrain {
     store: Arc<PlexusStore>,
     peer: Arc<dyn Peer>,
@@ -59,6 +59,26 @@ impl UsageDrain {
         Self::with_peer(store, peer)
     }
 
+    /// A consumer whose Tracker records every report and passes it to
+    /// `recorded`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn recording_for_test(
+        store: Arc<PlexusStore>,
+        recorded: impl Fn(Value) + Send + Sync + 'static,
+    ) -> Self {
+        struct Recording<F>(F);
+        impl<F: Fn(Value) + Send + Sync> Peer for Recording<F> {
+            fn owner(&self) -> Result<String, MissingOwner> {
+                Ok("tracker-for-test".into())
+            }
+            fn ingest(&self, _: &str, params: Value) -> Result<Value, ModuleCallError> {
+                (self.0)(params);
+                Ok(serde_json::json!({"result": {"disposition": "recorded"}}))
+            }
+        }
+        Self::with_peer(store, Arc::new(Recording(recorded)))
+    }
+
     fn with_peer(store: Arc<PlexusStore>, peer: Arc<dyn Peer>) -> Self {
         Self {
             store,
@@ -70,7 +90,7 @@ impl UsageDrain {
     }
 
     /// Once the initial scan has found no work, only a committed insert wakes
-    /// this branch. Scheduler ticks do not read the outbox or the catalog.
+    /// it, so an empty outbox costs no reads.
     pub async fn ready(&self) {
         tokio::select! {
             _ = self.store.usage_outbox.ready.notified(), if self.unreachable_failures == 0 => {},
@@ -83,7 +103,8 @@ impl UsageDrain {
         }
     }
 
-    /// Run one bounded pass in the scheduler's blocking section.
+    /// Run one bounded pass. It reads the store and waits for the Tracker, so
+    /// call it where blocking is allowed.
     pub fn drain(&mut self, now_ms: impl Fn() -> i64) {
         self.next = match self.pass(&now_ms) {
             Ok(delay) => delay.map(|delay| Instant::now() + delay),
@@ -159,9 +180,9 @@ impl UsageDrain {
             // the Tracker would quarantine it instead of acknowledging it.
             let reply = self.peer.ingest(&owner, params);
             if matches!(reply, Err(ModuleCallError::NoAnswer)) {
-                // The scheduler waits for each call. Don't let every queued
-                // report wait out its own timeout. Moving this one back lets
-                // the next pass begin with another report.
+                // Don't let every queued report wait out its own timeout.
+                // Moving this one back lets the next pass begin with another
+                // report.
                 self.note_outage();
                 let retry_at = now_ms().saturating_add(retry_ms(row.failures) as i64);
                 self.store.reschedule_usage(&row, retry_at)?;
