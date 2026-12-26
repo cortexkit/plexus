@@ -553,6 +553,23 @@ impl PlexusStore {
                 }
             }
         }
+        if poll.cursor_kind == CursorKind::CiRuns {
+            // This poll makes its own requests out of the repository alone. A
+            // filter such as `status` would be stored and shown, but the watch
+            // would go on reporting every run.
+            let declared = catalog_action.schema.get("properties");
+            for key in fixed_args
+                .as_object()
+                .into_iter()
+                .flat_map(|args| args.keys())
+            {
+                if !matches!(key.as_str(), "owner" | "repo")
+                    && declared.is_some_and(|declared| declared.get(key).is_some())
+                {
+                    return Ok(Err(SubscriptionRefusal::FixedArgCursorOwned(key.clone())));
+                }
+            }
+        }
         if let Err(refusal) =
             validate_fixed_args(fixed_args, &catalog_action.schema, &supplied_elsewhere)
         {

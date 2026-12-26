@@ -123,6 +123,12 @@ fn a_change_that_asks_for_nothing_new_is_taken() {
     widened["additionalProperties"] = json!(false);
     assert!(taken("list_issues", &widened));
 
+    // Every request for pull requests names its page, the first one too.
+    let mut paged = github_schema("list_pull_requests");
+    paged["required"] = json!(["owner", "repo", "page"]);
+    paged["properties"]["page"]["maximum"] = json!(10);
+    assert!(taken("list_pull_requests", &paged));
+
     // An argument that Plexus never sends may go.
     let mut narrowed = github_schema("list_issues");
     narrowed["properties"]
@@ -178,6 +184,25 @@ fn a_change_that_a_request_would_miss_is_not() {
         let mut schema = github_schema("list_issues");
         apply(&mut schema);
         assert!(!taken("list_issues", &schema), "{change}");
+    }
+
+    let pages: [(&str, Change); 3] = [
+        ("the argument for the page is gone", |schema| {
+            schema["properties"].as_object_mut().unwrap().remove("page");
+        }),
+        // A busy repository is read up to its tenth page.
+        ("fewer pages", |schema| {
+            schema["properties"]["page"]["maximum"] = json!(9);
+        }),
+        // A watch that has seen nothing yet reads all of them at once.
+        ("smaller pages than the first poll reads", |schema| {
+            schema["properties"]["perPage"]["maximum"] = json!(50);
+        }),
+    ];
+    for (change, apply) in pages {
+        let mut schema = github_schema("list_pull_requests");
+        apply(&mut schema);
+        assert!(!taken("list_pull_requests", &schema), "{change}");
     }
 
     let mut comments = github_schema("issue_read");

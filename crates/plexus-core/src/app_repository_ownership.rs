@@ -12,8 +12,9 @@ use crate::storage::github_app::AppWatch;
 pub(super) struct AppOwnershipReport {
     pub changed: usize,
     pub created: usize,
-    pub stopped_at: Option<(String, String)>,
-    pub unanswered: bool,
+    /// Set when the pass didn't get through.
+    pub stopped: Option<Stopped>,
+    /// Only known after a pass that got through.
     pub contested: Vec<String>,
 }
 
@@ -26,7 +27,7 @@ pub(super) fn reconcile_app(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,
     now_ms: i64,
-    resume_after: Option<&(String, String)>,
+    progress: &mut Progress,
     elapsed: impl Fn() -> std::time::Duration,
 ) -> Result<AppOwnershipReport, StoreError> {
     let mut report = AppOwnershipReport::default();
@@ -35,36 +36,83 @@ pub(super) fn reconcile_app(
         .iter()
         .filter_map(|repository| key(&repository.full_name))
         .collect();
+    if listed.is_empty() && store.github_app_watches()?.is_empty() {
+        return Ok(report);
+    }
+    let mut projects = Projects::new(registry);
+    report.stopped = progress.run(|phase, after| match phase {
+        Phase::Watched => {
+            update_watches(store, &mut projects, now_ms, after, &elapsed, &mut report)
+        }
+        Phase::Claimed => {
+            let Some(claimed) = without_watch(store, &mut projects, &listed)? else {
+                return Ok(Some(Stopped::unanswered(None)));
+            };
+            let mut claimed: Vec<_> = claimed.into_iter().collect();
+            resume_order(&mut claimed, after);
+            for ((owner, repo), claimants) in claimed {
+                let repository = format!("{owner}/{repo}");
+                match sole_owner(&mut projects, &owner, &repo, &claimants) {
+                    Ownership::Sole { project, elsewhere } => {
+                        store.note_repository_place(&repository, &project, elsewhere)?;
+                        report.created +=
+                            store.create_github_app_watch(&repository, &project, now_ms)?;
+                    }
+                    Ownership::Unanswered => {
+                        return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
+                    }
+                    Ownership::Contested | Ownership::Unconfirmed => {}
+                }
+                let stopped = Stopped::when_out_of_time(elapsed(), (owner, repo));
+                if stopped.is_some() {
+                    return Ok(stopped);
+                }
+            }
+            Ok(None)
+        }
+    })?;
+    if report.stopped.is_none() {
+        // Asked at the end, because a second claim can have ended a watch only
+        // after the claims were gone through.
+        report.contested = without_watch(store, &mut projects, &listed)?
+            .into_iter()
+            .flatten()
+            .filter(|(_, claimants)| claimants.len() > 1)
+            .map(|((owner, repo), _)| format!("{owner}/{repo}"))
+            .collect();
+    }
+    Ok(report)
+}
+
+/// Move each watch to the project that owns its repository now, or end it when
+/// nothing is left that it rests on.
+fn update_watches(
+    store: &PlexusStore,
+    projects: &mut Projects,
+    now_ms: i64,
+    after: Option<&(String, String)>,
+    elapsed: &impl Fn() -> std::time::Duration,
+    report: &mut AppOwnershipReport,
+) -> Result<Option<Stopped>, StoreError> {
     let mut watches: Vec<((String, String), AppWatch)> = store
         .github_app_watches()?
         .into_iter()
         .filter_map(|watch| Some((key(&watch.repository)?, watch)))
         .collect();
-    if listed.is_empty() && watches.is_empty() {
-        return Ok(report);
-    }
     watches.sort_by(|one, other| one.0.cmp(&other.0));
-    resume_order(&mut watches, resume_after);
-    let mut resolved = BTreeMap::new();
-    let mut projects = Projects::new(registry);
+    resume_order(&mut watches, after);
     for ((owner, repo), watch) in watches {
         let repository = format!("{owner}/{repo}");
         let (resolution, elsewhere) = projects.resolve(&owner, &repo);
-        resolved.insert(
-            (owner.clone(), repo.clone()),
-            (resolution.clone(), elsewhere),
-        );
         if resolution == RemoteResolution::Unavailable {
-            report.unanswered = true;
-            report.stopped_at = Some((owner, repo));
-            return Ok(report);
+            return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
         }
         if let RemoteResolution::Found(project) = &resolution {
             store.note_repository_place(&repository, project, elsewhere)?;
         }
         let standing = standing(
             store,
-            &mut projects,
+            projects,
             &repository,
             Some(&watch.project_id),
             &resolution,
@@ -81,49 +129,31 @@ pub(super) fn reconcile_app(
             }
             (Some(_), _) => {}
         }
-        if elapsed() >= std::time::Duration::from_secs(2) {
-            report.unanswered = true;
-            report.stopped_at = Some((owner, repo));
-            return Ok(report);
+        let stopped = Stopped::when_out_of_time(elapsed(), (owner, repo));
+        if stopped.is_some() {
+            return Ok(stopped);
         }
     }
+    Ok(None)
+}
+
+/// The repositories in `listed` that projects claim and that have no watch of
+/// the app, with the claiming projects. `None` when the registry didn't answer.
+fn without_watch(
+    store: &PlexusStore,
+    projects: &mut Projects,
+    listed: &BTreeSet<(String, String)>,
+) -> Result<Option<BTreeMap<(String, String), BTreeSet<String>>>, StoreError> {
     let watched: BTreeSet<(String, String)> = store
         .github_app_watches()?
         .iter()
         .filter_map(|watch| key(&watch.repository))
         .collect();
-    let Some(claimed) = projects.listed().map(claimed_repositories) else {
-        report.unanswered = true;
-        return Ok(report);
-    };
-    let mut claimed: Vec<_> = claimed
-        .into_iter()
-        .filter(|(name, _)| listed.contains(name) && !watched.contains(name))
-        .collect();
-    resume_order(&mut claimed, resume_after);
-    for ((owner, repo), claimants) in claimed {
-        let repository = format!("{owner}/{repo}");
-        let known = resolved.get(&(owner.clone(), repo.clone())).cloned();
-        match sole_owner(&mut projects, &owner, &repo, &claimants, known) {
-            Ownership::Contested => report.contested.push(repository),
-            Ownership::Sole { project, elsewhere } => {
-                store.note_repository_place(&repository, &project, elsewhere)?;
-                report.created += store.create_github_app_watch(&repository, &project, now_ms)?;
-            }
-            Ownership::Unanswered => {
-                report.unanswered = true;
-                report.stopped_at = Some((owner, repo));
-                break;
-            }
-            Ownership::Unconfirmed => {}
-        }
-        if elapsed() >= std::time::Duration::from_secs(2) {
-            report.unanswered = true;
-            report.stopped_at = Some((owner, repo));
-            break;
-        }
-    }
-    Ok(report)
+    Ok(projects.listed().map(|reply| {
+        let mut claimed = claimed_repositories(reply);
+        claimed.retain(|name, _| listed.contains(name) && !watched.contains(name));
+        claimed
+    }))
 }
 
 /// Make, move and end the watches of CortexKit's GitHub app. `resume` is this
@@ -134,17 +164,15 @@ pub fn run_app_and_report(
     now_ms: i64,
     resume: &OwnershipResume,
 ) -> bool {
-    let mut resume_after = resume
+    let mut progress = resume
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let started = std::time::Instant::now();
-    match reconcile_app(store, registry, now_ms, resume_after.as_ref(), || {
-        started.elapsed()
-    }) {
+    match reconcile_app(store, registry, now_ms, &mut progress, || started.elapsed()) {
         Ok(report) => {
-            *resume_after = report.stopped_at;
-            if !report.unanswered {
+            let got_through = report.stopped.is_none();
+            if got_through {
                 store.note_contested_app_repositories(report.contested);
             }
             if report.changed + report.created > 0 {
@@ -155,7 +183,7 @@ pub fn run_app_and_report(
                     "the GitHub app's repositories were matched with the projects"
                 );
             }
-            !report.unanswered
+            got_through
         }
         Err(error) => {
             tracing::warn!(

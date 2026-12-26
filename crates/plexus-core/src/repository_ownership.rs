@@ -120,14 +120,12 @@ pub(crate) struct RepositoryWatch {
 pub struct OwnershipReport {
     pub changed: usize,
     pub created: usize,
-    pub unanswered: bool,
-    /// The repository whose ownership request went unanswered, if the pass
-    /// stopped at one. The next pass starts just after it.
-    pub stopped_at: Option<(String, String)>,
+    /// Set when the pass didn't get through.
+    pub stopped: Option<Stopped>,
     pub unconfirmed_hand: Vec<String>,
     /// Watches whose project label was set by hand (`project_source = 'hand'`)
     /// that the reconciliation pass this report describes did not ask about,
-    /// because it stopped early at an unanswered repository.
+    /// because it stopped before them.
     pub deferred_hand: Vec<String>,
     pub unbound_owned_remotes: Vec<String>,
     pub ci_connection_absent: bool,
@@ -136,14 +134,51 @@ pub struct OwnershipReport {
     pub contested: Vec<String>,
 }
 
+/// Why a pass ended before it had asked about every repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// The registry didn't answer a request.
+    NoAnswer,
+    /// Every answer came, but together they took too long.
+    OutOfTime,
+}
+
+/// Where a pass stopped, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped {
+    pub reason: StopReason,
+    /// The last repository it asked about, as lowercase `(owner, name)`.
+    /// `None` when the registry didn't give its project list.
+    pub at: Option<(String, String)>,
+}
+
+impl Stopped {
+    fn unanswered(at: Option<(String, String)>) -> Self {
+        Self {
+            reason: StopReason::NoAnswer,
+            at,
+        }
+    }
+
+    /// The stop after the repository `at`, if `elapsed` is the whole budget.
+    fn when_out_of_time(elapsed: std::time::Duration, at: (String, String)) -> Option<Self> {
+        (elapsed >= PASS_BUDGET).then_some(Self {
+            reason: StopReason::OutOfTime,
+            at: Some(at),
+        })
+    }
+}
+
+/// How long a pass goes on asking. The scheduler waits for it.
+const PASS_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Records when the last reconciliation started, so the once-a-second scheduler
 /// tick runs it once per `RECONCILE_INTERVAL_MS` (one hour), and right after
 /// another repository took over a watched name. That change suspends the name's
 /// watches, and only this pass creates the ones for the new repository; until
-/// then, everything that happens in it goes unnoticed. A pass that stops because
-/// the project registry did not answer is not retried on the next tick; the
-/// remainder waits for the next interval, which starts after the repository
-/// that went unanswered (see [`OwnershipResume`]).
+/// then, everything that happens in it goes unnoticed. A pass that stops early
+/// is not retried on the next tick; the remainder waits for the next interval,
+/// which goes on as [`OwnershipResume`] says.
 #[derive(Default)]
 pub struct OwnershipThrottle(Mutex<Option<(i64, i64)>>);
 impl OwnershipThrottle {
@@ -164,17 +199,70 @@ impl OwnershipThrottle {
     }
 }
 
-/// Where the next reconciliation starts, after one stopped at an unanswered
-/// request.
+/// Where the next reconciliation goes on, after one that stopped early.
 ///
 /// A pass stops at the first unanswered request because each one has already
 /// waited out the call timeout, and asking every remaining repository would
 /// hold the scheduler for that long per repository. Stopping alone, though,
 /// let a repository whose request always goes unanswered block every one
-/// after it in the fixed order, forever. Resuming just after it puts it last
-/// in the next pass, so every other repository is asked first.
+/// after it in the fixed order, forever. So the next pass goes on just after it.
 #[derive(Default)]
-pub struct OwnershipResume(Mutex<Option<(String, String)>>);
+pub struct OwnershipResume(Mutex<Progress>);
+
+/// The two lists of repositories that a pass goes through.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// The repositories that have a watch: whose it is now.
+    #[default]
+    Watched,
+    /// The repositories that the projects claim: which of them need a watch.
+    Claimed,
+}
+
+/// How far the passes got. Each list has a place of its own, because a place in
+/// one says nothing about the other.
+#[derive(Debug, Default)]
+struct Progress {
+    first: Phase,
+    watched_after: Option<(String, String)>,
+    claimed_after: Option<(String, String)>,
+}
+
+impl Progress {
+    /// Go through both lists, each from its place on. `run` goes through one of
+    /// them and says where it stopped.
+    ///
+    /// After a stop the next pass begins with the other list. Otherwise a list
+    /// that never gets through, because one repository in it is never answered
+    /// or because it takes the whole budget each time, would keep the other one
+    /// waiting forever. This way each list gets on in at least every second pass.
+    fn run(
+        &mut self,
+        mut run: impl FnMut(Phase, Option<&(String, String)>) -> Result<Option<Stopped>, StoreError>,
+    ) -> Result<Option<Stopped>, StoreError> {
+        let order = match self.first {
+            Phase::Watched => [Phase::Watched, Phase::Claimed],
+            Phase::Claimed => [Phase::Claimed, Phase::Watched],
+        };
+        for (phase, other) in [(order[0], order[1]), (order[1], order[0])] {
+            let after = match phase {
+                Phase::Watched => &mut self.watched_after,
+                Phase::Claimed => &mut self.claimed_after,
+            };
+            let Some(stopped) = run(phase, after.as_ref())? else {
+                *after = None;
+                continue;
+            };
+            if stopped.at.is_some() {
+                after.clone_from(&stopped.at);
+            }
+            self.first = other;
+            return Ok(Some(stopped));
+        }
+        self.first = Phase::default();
+        Ok(None)
+    }
+}
 
 /// Order `items` (sorted by key) to start just after `after`, wrapping round,
 /// so the item at `after` itself comes last.
@@ -190,188 +278,59 @@ pub fn reconcile(
     registry: &dyn RepositoryRegistry,
     now_ms: i64,
 ) -> Result<OwnershipReport, StoreError> {
-    reconcile_from(store, registry, now_ms, None)
+    reconcile_from(store, registry, now_ms, &mut Progress::default())
 }
 
-/// [`reconcile`], asking about repositories in order starting just after
-/// `resume_after` (the repository a previous pass stopped at).
+/// [`reconcile`], going on where the passes before it stopped.
 fn reconcile_from(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,
     now_ms: i64,
-    resume_after: Option<&(String, String)>,
+    progress: &mut Progress,
 ) -> Result<OwnershipReport, StoreError> {
     let started = std::time::Instant::now();
-    reconcile_with_budget(store, registry, now_ms, resume_after, || started.elapsed())
+    reconcile_with_budget(store, registry, now_ms, progress, || started.elapsed())
 }
 
 fn reconcile_with_budget(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,
     now_ms: i64,
-    resume_after: Option<&(String, String)>,
+    progress: &mut Progress,
     elapsed: impl Fn() -> std::time::Duration,
 ) -> Result<OwnershipReport, StoreError> {
     let mut watches = store.repository_watches()?;
     watches.extend(store.key_made_ci_watches()?);
-    let mut report = OwnershipReport::default();
-    let mut hand: BTreeSet<String> = watches
-        .iter()
-        .filter(|w| w.source.as_deref() == Some("hand"))
-        .map(|w| w.id.clone())
-        .collect();
-    let mut repos: BTreeMap<(String, String), Vec<&RepositoryWatch>> = BTreeMap::new();
-    for watch in &watches {
-        repos
-            .entry((
-                watch.owner.to_ascii_lowercase(),
-                watch.repo.to_ascii_lowercase(),
-            ))
-            .or_default()
-            .push(watch);
-    }
-    let mut repos: Vec<_> = repos.into_iter().collect();
-    resume_order(&mut repos, resume_after);
-    let mut resolved = BTreeMap::new();
-    let mut projects = Projects::new(registry);
-    for ((owner, repo), watches) in repos {
-        let repository = format!("{owner}/{repo}");
-        let (resolution, elsewhere) = projects.resolve(&owner, &repo);
-        resolved.insert(
-            (owner.clone(), repo.clone()),
-            (resolution.clone(), elsewhere),
-        );
-        if let RemoteResolution::Found(project) = &resolution {
-            store.note_repository_place(&repository, project, elsewhere)?;
-        }
-        if resolution == RemoteResolution::Unavailable {
-            report.unanswered = true;
-            report.stopped_at = Some((owner, repo));
-            break;
-        }
-        for watch in watches {
-            if hand.remove(&watch.id)
-                && matches!(
-                    resolution,
-                    RemoteResolution::None | RemoteResolution::Ambiguous
-                )
-            {
-                report.unconfirmed_hand.push(watch.id.clone());
-            }
-            let Some(Standing { folder, gone }) = standing(
-                store,
-                &mut projects,
-                &repository,
-                watch
-                    .project_id
-                    .as_deref()
-                    .filter(|_| watch.source.as_deref() == Some("entorhinal")),
-                &resolution,
-                now_ms,
-            )?
-            else {
-                continue;
-            };
-            if gone && store.end_key_made_watch(watch)? {
-                report.changed += 1;
-                continue;
-            }
-            let target = match &resolution {
-                RemoteResolution::Found(project) => Some(Some(project.as_str())),
-                _ if gone && folder == Some(ProjectFolder::Here) => Some(None),
-                _ => None,
-            };
-            if let Some(target) = target {
-                report.changed +=
-                    store.reconcile_watch_project(watch, target, target.map(|_| "entorhinal"))?
-                        as usize;
-            }
-        }
-        if elapsed() >= std::time::Duration::from_secs(2) {
-            report.unanswered = true;
-            report.stopped_at = Some((owner, repo));
-            break;
-        }
-    }
+    let mut pass = Pass {
+        store,
+        projects: Projects::new(registry),
+        now_ms,
+        elapsed,
+        hand: watches
+            .iter()
+            .filter(|w| w.source.as_deref() == Some("hand"))
+            .map(|w| w.id.clone())
+            .collect(),
+        report: OwnershipReport::default(),
+    };
+    let stopped = progress.run(|phase, after| match phase {
+        Phase::Watched => pass.update_watches(&watches, after),
+        Phase::Claimed => pass.watch_claimed(after),
+    })?;
+    let mut report = pass.report;
+    report.stopped = stopped;
     report.unconfirmed_hand.sort();
-    report.deferred_hand = hand.into_iter().collect();
-    if !report.unanswered {
-        match projects.listed().map(claimed_repositories) {
-            Some(remotes) => {
-                let mut remotes: Vec<_> = remotes.into_iter().collect();
-                resume_order(&mut remotes, resume_after);
-                for ((owner, repo), claimants) in remotes {
-                    // A registered clone can own its origin without belonging
-                    // to an agent. An operator's local bot binding opts a
-                    // repository into automatic watches, and so does the
-                    // person's own GitHub key while its connections serve.
-                    let Some(consent) =
-                        store.automatic_watch_consent(&owner, &repo, &WATCHING_CONNECTIONS)?
-                    else {
-                        report.unbound_owned_remotes.push(format!("{owner}/{repo}"));
-                        continue;
-                    };
-                    let known = resolved.get(&(owner.clone(), repo.clone())).cloned();
-                    match sole_owner(&mut projects, &owner, &repo, &claimants, known) {
-                        Ownership::Contested => {
-                            report.contested.push(format!("{owner}/{repo}"));
-                            continue;
-                        }
-                        Ownership::Sole { project, elsewhere } => {
-                            store.note_repository_place(
-                                &format!("{owner}/{repo}"),
-                                &project,
-                                elsewhere,
-                            )?;
-                            report.created += store.create_repository_watches(
-                                &owner, &repo, &project, consent, now_ms,
-                            )?;
-                            report.created +=
-                                store.create_release_watch(&owner, &repo, &project, now_ms)?;
-                            if consent == WatchConsent::Key {
-                                report.created +=
-                                    store.create_key_ci_watch(&owner, &repo, &project, now_ms)?;
-                            }
-                        }
-                        Ownership::Unanswered => {
-                            report.unanswered = true;
-                            report.stopped_at = Some((owner, repo));
-                            break;
-                        }
-                        Ownership::Unconfirmed => {}
-                    }
-                    if elapsed() >= std::time::Duration::from_secs(2) {
-                        report.unanswered = true;
-                        report.stopped_at = Some((owner, repo));
-                        break;
-                    }
-                }
-            }
-            None => report.unanswered = true,
-        }
-    }
+    report.deferred_hand = pass.hand.into_iter().collect();
     // Reload after the registry pass so newly created pairs and changed stamps
     // are visible. Hand-made pairs do not need a bot binding to acquire CI.
     let watches = store.repository_watches()?;
     let ci_watches = store.ci_repository_watches()?;
-    let mut pairs = BTreeMap::<_, Vec<&RepositoryWatch>>::new();
-    for watch in &watches {
-        pairs
-            .entry((
-                watch.owner.to_ascii_lowercase(),
-                watch.repo.to_ascii_lowercase(),
-            ))
-            .or_default()
-            .push(watch);
-    }
-    for ((owner, repo), watches) in pairs {
+    let mut ci_watches = by_repository(&ci_watches);
+    for (repository, watches) in by_repository(&watches) {
         let Some(issue) = watches.iter().find(|w| w.action == "list_issues") else {
             continue;
         };
-        let existing: Vec<_> = ci_watches
-            .iter()
-            .filter(|w| w.owner.eq_ignore_ascii_case(&owner) && w.repo.eq_ignore_ascii_case(&repo))
-            .collect();
+        let existing = ci_watches.remove(&repository).unwrap_or_default();
         if existing.is_empty() {
             if !watches.iter().any(|w| w.action == "list_pull_requests") {
                 continue;
@@ -393,6 +352,155 @@ fn reconcile_with_budget(
     report.changed += store.reconcile_ci_cadence()?;
     report.changed += store.retire_replaced_repository_watches()?;
     Ok(report)
+}
+
+/// The watches of each repository, by its lowercase `(owner, name)`.
+fn by_repository(watches: &[RepositoryWatch]) -> BTreeMap<(String, String), Vec<&RepositoryWatch>> {
+    let mut repositories = BTreeMap::<_, Vec<_>>::new();
+    for watch in watches {
+        repositories
+            .entry((
+                watch.owner.to_ascii_lowercase(),
+                watch.repo.to_ascii_lowercase(),
+            ))
+            .or_default()
+            .push(watch);
+    }
+    repositories
+}
+
+/// One pass over the polled watches.
+struct Pass<'a, E> {
+    store: &'a PlexusStore,
+    projects: Projects<'a>,
+    now_ms: i64,
+    elapsed: E,
+    /// Watches labelled by hand that this pass hasn't asked about yet.
+    hand: BTreeSet<String>,
+    report: OwnershipReport,
+}
+
+impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
+    /// Give each of `watches` the label of the project that owns its repository
+    /// now, or end it when nothing is left that it rests on.
+    fn update_watches(
+        &mut self,
+        watches: &[RepositoryWatch],
+        after: Option<&(String, String)>,
+    ) -> Result<Option<Stopped>, StoreError> {
+        let mut repos: Vec<_> = by_repository(watches).into_iter().collect();
+        resume_order(&mut repos, after);
+        for ((owner, repo), watches) in repos {
+            let repository = format!("{owner}/{repo}");
+            let (resolution, elsewhere) = self.projects.resolve(&owner, &repo);
+            if let RemoteResolution::Found(project) = &resolution {
+                self.store
+                    .note_repository_place(&repository, project, elsewhere)?;
+            }
+            if resolution == RemoteResolution::Unavailable {
+                return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
+            }
+            for watch in watches {
+                if self.hand.remove(&watch.id)
+                    && matches!(
+                        resolution,
+                        RemoteResolution::None | RemoteResolution::Ambiguous
+                    )
+                {
+                    self.report.unconfirmed_hand.push(watch.id.clone());
+                }
+                let Some(Standing { folder, gone }) = standing(
+                    self.store,
+                    &mut self.projects,
+                    &repository,
+                    watch
+                        .project_id
+                        .as_deref()
+                        .filter(|_| watch.source.as_deref() == Some("entorhinal")),
+                    &resolution,
+                    self.now_ms,
+                )?
+                else {
+                    continue;
+                };
+                if gone && self.store.end_key_made_watch(watch)? {
+                    self.report.changed += 1;
+                    continue;
+                }
+                let target = match &resolution {
+                    RemoteResolution::Found(project) => Some(Some(project.as_str())),
+                    _ if gone && folder == Some(ProjectFolder::Here) => Some(None),
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    self.report.changed += self.store.reconcile_watch_project(
+                        watch,
+                        target,
+                        target.map(|_| "entorhinal"),
+                    )? as usize;
+                }
+            }
+            let stopped = Stopped::when_out_of_time((self.elapsed)(), (owner, repo));
+            if stopped.is_some() {
+                return Ok(stopped);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Make the missing watches of the repositories that the projects claim.
+    fn watch_claimed(
+        &mut self,
+        after: Option<&(String, String)>,
+    ) -> Result<Option<Stopped>, StoreError> {
+        let Some(remotes) = self.projects.listed().map(claimed_repositories) else {
+            return Ok(Some(Stopped::unanswered(None)));
+        };
+        let mut remotes: Vec<_> = remotes.into_iter().collect();
+        resume_order(&mut remotes, after);
+        for ((owner, repo), claimants) in remotes {
+            // A registered clone can own its origin without belonging
+            // to an agent. An operator's local bot binding opts a
+            // repository into automatic watches, and so does the
+            // person's own GitHub key while its connections serve.
+            let Some(consent) =
+                self.store
+                    .automatic_watch_consent(&owner, &repo, &WATCHING_CONNECTIONS)?
+            else {
+                self.report
+                    .unbound_owned_remotes
+                    .push(format!("{owner}/{repo}"));
+                continue;
+            };
+            match sole_owner(&mut self.projects, &owner, &repo, &claimants) {
+                Ownership::Contested => {
+                    self.report.contested.push(format!("{owner}/{repo}"));
+                    continue;
+                }
+                Ownership::Sole { project, elsewhere } => {
+                    let (store, now_ms) = (self.store, self.now_ms);
+                    store.note_repository_place(&format!("{owner}/{repo}"), &project, elsewhere)?;
+                    self.report.created += store
+                        .create_repository_watches(&owner, &repo, &project, consent, now_ms)?;
+                    self.report.created +=
+                        store.create_release_watch(&owner, &repo, &project, now_ms)?;
+                    if consent == WatchConsent::Key {
+                        self.report.created +=
+                            store.create_key_ci_watch(&owner, &repo, &project, now_ms)?;
+                    }
+                }
+                Ownership::Unanswered => {
+                    return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
+                }
+                Ownership::Unconfirmed => {}
+            }
+            let stopped = Stopped::when_out_of_time((self.elapsed)(), (owner, repo));
+            if stopped.is_some() {
+                return Ok(stopped);
+            }
+        }
+        Ok(None)
+    }
 }
 
 /// What the registry says about the project of an existing watch.
@@ -473,19 +581,17 @@ enum Ownership {
 
 /// Two projects claiming the same remote must not get competing watches, so
 /// there has to be exactly one. Its ownership is confirmed with
-/// `resolve_remote` before anything is made from the project list. `known` is
-/// that answer when this pass asked before.
+/// `resolve_remote` before anything is made from the project list.
 fn sole_owner(
     projects: &mut Projects,
     owner: &str,
     repo: &str,
     claimants: &BTreeSet<String>,
-    known: Option<(RemoteResolution, bool)>,
 ) -> Ownership {
     if claimants.len() != 1 {
         return Ownership::Contested;
     }
-    match known.unwrap_or_else(|| projects.resolve(owner, repo)) {
+    match projects.resolve(owner, repo) {
         (RemoteResolution::Found(project), elsewhere) if claimants.contains(&project) => {
             Ownership::Sole { project, elsewhere }
         }
@@ -494,11 +600,13 @@ fn sole_owner(
     }
 }
 
-/// The registry's answers during one pass. Its project list is read at most
-/// once, and only when something depends on it.
+/// The registry's answers during one pass. It is asked about each repository at
+/// most once. Its project list is read at most once, too, and only when
+/// something depends on it.
 struct Projects<'a> {
     registry: &'a dyn RepositoryRegistry,
     listed: Option<Option<EnumerateReply>>,
+    resolved: BTreeMap<(String, String), (RemoteResolution, bool)>,
 }
 
 impl<'a> Projects<'a> {
@@ -506,6 +614,7 @@ impl<'a> Projects<'a> {
         Self {
             registry,
             listed: None,
+            resolved: BTreeMap::new(),
         }
     }
 
@@ -520,6 +629,16 @@ impl<'a> Projects<'a> {
     /// this computer, so for one without a folder here the project list says
     /// whose checkout another computer has.
     fn resolve(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
+        let name = (owner.to_owned(), repo.to_owned());
+        if let Some(known) = self.resolved.get(&name) {
+            return known.clone();
+        }
+        let answer = self.ask(owner, repo);
+        self.resolved.insert(name, answer.clone());
+        answer
+    }
+
+    fn ask(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
         let here = self.registry.resolve_remote(owner, repo);
         if here != RemoteResolution::None {
             return (here, false);
@@ -747,14 +866,13 @@ pub fn run_and_report(
     now_ms: i64,
     resume: &OwnershipResume,
 ) {
-    let mut resume_after = resume
+    let mut progress = resume
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match reconcile_from(store, registry, now_ms, resume_after.as_ref()) {
+    match reconcile_from(store, registry, now_ms, &mut progress) {
         Ok(report) => {
-            *resume_after = report.stopped_at.clone();
-            if !report.unanswered {
+            if report.stopped.is_none() {
                 store.note_contested_repositories(report.contested);
             }
             tracing::info!(
@@ -766,11 +884,16 @@ pub fn run_and_report(
                 owned_remotes_without_bot = ?report.unbound_owned_remotes,
                 "repository ownership reconciled"
             );
-            if report.unanswered {
-                tracing::warn!(
+            match report.stopped.map(|stopped| stopped.reason) {
+                Some(StopReason::NoAnswer) => tracing::warn!(
                     target: "scheduler",
                     "repository ownership stopped at unanswered entorhinal call; remainder deferred to next hour"
-                );
+                ),
+                Some(StopReason::OutOfTime) => tracing::info!(
+                    target: "scheduler",
+                    "repository ownership used up its time; remainder deferred to next hour"
+                ),
+                None => {}
             }
             if report.ci_connection_absent {
                 tracing::warn!(
@@ -938,7 +1061,7 @@ mod resume_tests {
 
         run_and_report(&store, &registry, 1_000, &resume);
         assert_eq!(*registry.calls.lock().unwrap(), [key("a")]);
-        assert_eq!(*resume.0.lock().unwrap(), Some(key("a")));
+        assert_eq!(resume.0.lock().unwrap().watched_after, Some(key("a")));
 
         run_and_report(&store, &registry, 2_000, &resume);
         assert_eq!(
@@ -955,7 +1078,7 @@ mod resume_tests {
         // starts from the beginning again.
         let answered = Registry::default();
         run_and_report(&store, &answered, 3_000, &resume);
-        assert_eq!(*resume.0.lock().unwrap(), None);
+        assert_eq!(resume.0.lock().unwrap().watched_after, None);
         assert_eq!(
             *answered.calls.lock().unwrap(),
             [key("b"), key("c"), key("a")]

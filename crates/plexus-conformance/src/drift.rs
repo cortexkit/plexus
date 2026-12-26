@@ -332,9 +332,27 @@ fn compare_poll_parameters(
         if let Some(field) = &poll.request_page_size_field {
             declared.push(field.clone());
         }
-        if let Some(constants) = &poll.request_constants {
-            declared.extend(constants.keys().cloned());
+        // The values the poller sends under a name, as far as the manifest fixes
+        // them.
+        let mut sent: Vec<(&str, Value)> = Vec::new();
+        for (field, value) in poll.request_constants.iter().flatten() {
+            sent.push((field, value.clone()));
         }
+        if let Some(pagination) = &poll.sorted_head_pagination {
+            sent.push((&pagination.request_page_field, 1.into()));
+            let size = poll.request_page_size_field.as_ref().and_then(|field| {
+                let size = poll.request_constants.as_ref()?.get(field)?.as_u64()?;
+                Some((field, usize::try_from(size).ok().filter(|size| *size > 0)?))
+            });
+            if let Some((field, size)) = size {
+                // A scan reads its whole depth, page by page or, before the
+                // watch has seen anything, at once.
+                let last = pagination.depth.div_ceil(size);
+                sent.push((&pagination.request_page_field, last.into()));
+                sent.push((field, pagination.depth.into()));
+            }
+        }
+        declared.extend(sent.iter().map(|(field, _)| field.to_string()));
         declared.sort();
         declared.dedup();
         let unserved = declared
@@ -343,10 +361,9 @@ fn compare_poll_parameters(
                 let Some(schema) = properties.get(field) else {
                     return true;
                 };
-                poll.request_constants
-                    .as_ref()
-                    .and_then(|constants| constants.get(field))
-                    .is_some_and(|value| !constant_allowed(&served.input_schema, schema, value, 0))
+                sent.iter().any(|(name, value)| {
+                    name == field && !constant_allowed(&served.input_schema, schema, value, 0)
+                })
             })
             .collect::<Vec<_>>();
         if !unserved.is_empty() {
@@ -431,6 +448,21 @@ fn constant_allowed(root: &Value, schema: &Value, value: &Value, depth: usize) -
         return false;
     }
     if schema
+        .get("type")
+        .is_some_and(|declared| !has_type(value, declared))
+    {
+        return false;
+    }
+    // Limits apply to numbers only. One that is no number itself allows nothing.
+    if let Some(number) = value.as_f64() {
+        let limit = |rule: &str| schema.get(rule).map(|limit| limit.as_f64());
+        if limit("minimum").is_some_and(|limit| limit.is_none_or(|limit| number < limit))
+            || limit("maximum").is_some_and(|limit| limit.is_none_or(|limit| number > limit))
+        {
+            return false;
+        }
+    }
+    if schema
         .get("allOf")
         .and_then(Value::as_array)
         .is_some_and(|all| {
@@ -452,6 +484,24 @@ fn constant_allowed(root: &Value, schema: &Value, value: &Value, depth: usize) -
         }
     }
     true
+}
+
+/// Whether `value` has the type a schema declares, or one of them.
+fn has_type(value: &Value, declared: &Value) -> bool {
+    if let Some(any) = declared.as_array() {
+        return any.iter().any(|declared| has_type(value, declared));
+    }
+    match declared.as_str() {
+        Some("null") => value.is_null(),
+        Some("boolean") => value.is_boolean(),
+        Some("string") => value.is_string(),
+        Some("array") => value.is_array(),
+        Some("object") => value.is_object(),
+        Some("number") => value.is_number(),
+        // JSON Schema counts 5.0 as an integer, too.
+        Some("integer") => value.as_f64().is_some_and(|number| number.fract() == 0.0),
+        _ => false,
+    }
 }
 
 fn compare_reviewed_schemas(
@@ -920,6 +970,58 @@ mod tests {
             compare_poll_parameters(&manifest, &served),
             unserved_poll(&[("list_issues", &["sync_token"])])
         );
+    }
+
+    /// The shipped watch on pull requests against the tool as GitHub lists it:
+    /// it reads up to ten pages of ten, and a new watch a hundred at once.
+    #[test]
+    fn numbered_pages_and_the_limits_of_constants_are_checked() {
+        let mut manifest = parse_manifest(include_str!("../../../catalog/github.jsonc")).unwrap();
+        manifest
+            .actions_baseline
+            .retain(|action| action.name == "list_pull_requests");
+        let compared = |change: fn(&mut Value)| {
+            let mut tool = served_action("list_pull_requests", &["owner", "repo"]);
+            let properties = &mut tool.input_schema["properties"];
+            properties["page"] = serde_json::json!({"type":"number","minimum":1});
+            properties["perPage"] = serde_json::json!({"type":"number","minimum":1,"maximum":100});
+            properties["sort"] = serde_json::json!({"type":"string","enum":["created","updated"]});
+            properties["direction"] = serde_json::json!({"type":"string","enum":["asc","desc"]});
+            properties["state"] = serde_json::json!({"type":["string","null"]});
+            change(properties);
+            compare_discovery(&manifest, &[tool], false)
+        };
+        assert_eq!(compared(|_| {}), DriftVerdict::Clean { actions: 1 });
+        type Change = fn(&mut Value);
+        let changes: [(&str, Change); 7] = [
+            ("page", |properties| {
+                properties.as_object_mut().unwrap().remove("page");
+            }),
+            ("page", |properties| {
+                properties["page"]["maximum"] = 9.into()
+            }),
+            ("page", |properties| {
+                properties["page"]["minimum"] = 2.into()
+            }),
+            ("perPage", |properties| {
+                properties["perPage"]["maximum"] = 5.into()
+            }),
+            ("perPage", |properties| {
+                properties["perPage"]["maximum"] = 50.into()
+            }),
+            ("perPage", |properties| {
+                properties["perPage"]["type"] = "string".into()
+            }),
+            ("state", |properties| {
+                properties["state"]["type"] = serde_json::json!(["boolean", "null"])
+            }),
+        ];
+        for (field, change) in changes {
+            assert_eq!(
+                Some(compared(change)),
+                unserved_poll(&[("list_pull_requests", &[field])])
+            );
+        }
     }
 
     #[test]

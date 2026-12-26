@@ -59,28 +59,11 @@ fn item_reads(kind: WatchKind, number_key: &str, comments: &[&str]) -> Vec<Value
         .collect()
 }
 
-/// The first request of a watch, a later one, and one for a further page.
+/// Every request of a watch of one repository.
 fn polls(shape: &PollShape) -> Vec<Value> {
-    let Some(strategy) = crate::poller::strategy_for(shape.cursor_kind.as_str(), Some(shape))
-    else {
-        return Vec::new();
-    };
     let (owner, repo) = repository();
-    let mut first = Map::from_iter([("owner".into(), json!(owner)), ("repo".into(), json!(repo))]);
-    first.extend(shape.request_constants.clone().unwrap_or_default());
-    let mut later = first.clone();
-    let cursor = crate::poller::ordered_timestamp_initial_cursor(1_700_000_000_000);
-    if let Ok(Value::Object(resume)) = strategy.build_args(&cursor) {
-        later.extend(resume);
-    }
-    let mut next_page = later.clone();
-    if let Some(pagination) = &shape.pagination {
-        next_page.insert(pagination.request_cursor_field.clone(), "cursor".into());
-    }
-    if let Some(pagination) = &shape.sorted_head_pagination {
-        next_page.insert(pagination.request_page_field.clone(), json!(2));
-    }
-    [first, later, next_page].map(Value::Object).into()
+    let repository = Map::from_iter([("owner".into(), json!(owner)), ("repo".into(), json!(repo))]);
+    crate::poller::every_request(shape, &repository)
 }
 
 /// Whether a tool with this input schema takes `request`. A rule that isn't

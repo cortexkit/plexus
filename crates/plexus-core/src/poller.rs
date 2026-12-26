@@ -12,6 +12,7 @@ mod accounting;
 mod budget;
 mod ci_runs;
 mod inconclusive;
+mod requests;
 mod sorted_head;
 pub(crate) use accounting::forget_subscription;
 pub use accounting::{poll_accounting_metrics, DropReason};
@@ -19,6 +20,7 @@ pub(crate) use budget::enter_watched_call;
 use budget::expired as pass_budget_expired;
 pub use budget::{watch_vendor_calls, LegInFlight, LegMarker, VendorLegWatch};
 use inconclusive::REPOSITORY_NUMBER_UNKNOWN;
+pub(crate) use requests::every_request;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -1951,36 +1953,15 @@ where
             Ok(args) => args,
             Err(_) => return self.suspend(principal, subscription_id, "cursor_state_unusable"),
         };
-        let mut args = match subscription.fixed_args.as_object() {
-            Some(fixed_args) => fixed_args.clone(),
-            None => return self.suspend(principal, subscription_id, "fixed_args_unusable"),
+        let Some(fixed_args) = subscription.fixed_args.as_object() else {
+            return self.suspend(principal, subscription_id, "fixed_args_unusable");
         };
-        // Manifest request constants are part of the action definition, so they
-        // override per-subscription fixed arguments for the same key. This also
-        // makes malformed legacy rows deterministic; new subscriptions refuse
-        // the collision.
-        if let Some(request_constants) = poll_shape
-            .as_ref()
-            .and_then(|poll| poll.request_constants.as_ref())
-        {
-            args.extend(request_constants.clone());
-        }
         let Some(cursor_args) = cursor_args.as_object() else {
             return self.suspend(principal, subscription_id, "cursor_args_unusable");
         };
-        // Cursor arguments are extended last so a malformed legacy row cannot
-        // pin the watermark even if it bypassed subscribe-time validation.
-        args.extend(cursor_args.clone());
-        // Only the cursor state may supply a continuation, never fixed legacy args.
-        let pagination = poll_shape
-            .as_ref()
-            .filter(|_| subscription.cursor_kind == "ordered_timestamp")
-            .and_then(|shape| shape.pagination.as_ref());
-        if let Some(pagination) = pagination {
-            if !cursor_args.contains_key(&pagination.request_cursor_field) {
-                args.remove(&pagination.request_cursor_field);
-            }
-        }
+        let pagination =
+            requests::cursor_pagination(&subscription.cursor_kind, poll_shape.as_ref());
+        let args = requests::first_page(poll_shape.as_ref(), pagination, fixed_args, cursor_args);
         let page_size = if pagination.is_some() {
             match poll_shape.as_ref().and_then(declared_page_size) {
                 Some(size) => size,
@@ -2164,9 +2145,7 @@ where
                     if let Some(reason) = reason {
                         coverage_gap = Some(reason);
                     } else {
-                        // Keep the original filter and ordering: a cursor must
-                        // traverse the same result set, not a newly widened one.
-                        args[&pagination.request_cursor_field] = json!(next_cursor);
+                        requests::follow_cursor(&mut args, pagination, next_cursor);
                         if pages >= ORDERED_TIMESTAMP_MAX_PAGES_PER_POLL || pass_budget_expired() {
                             let mut saved = serde_json::Map::new();
                             saved.insert(

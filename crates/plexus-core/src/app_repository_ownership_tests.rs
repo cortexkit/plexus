@@ -36,7 +36,22 @@ fn pass(
     registry: &Registry,
     now: i64,
 ) -> super::super::app::AppOwnershipReport {
-    reconcile_app(store, registry, now, None, || std::time::Duration::ZERO).unwrap()
+    pass_from(store, registry, now, &mut Progress::default(), 0)
+}
+
+/// A pass that goes on from `progress` and has used `seconds` of its budget
+/// whenever it looks.
+fn pass_from(
+    store: &PlexusStore,
+    registry: &Registry,
+    now: i64,
+    progress: &mut Progress,
+    seconds: u64,
+) -> super::super::app::AppOwnershipReport {
+    reconcile_app(store, registry, now, progress, || {
+        std::time::Duration::from_secs(seconds)
+    })
+    .unwrap()
 }
 
 fn watched(store: &PlexusStore) -> Vec<(String, String)> {
@@ -152,7 +167,10 @@ fn a_disk_that_is_off_and_a_silent_registry_change_nothing() {
 
     registry.answer("org", "repo", RemoteResolution::Unavailable);
     let report = pass(&store, &registry, 3);
-    assert!(report.unanswered);
+    assert_eq!(
+        report.stopped,
+        Some(Stopped::unanswered(Some(("org".into(), "repo".into()))))
+    );
     assert_eq!(watched(&store), [pair("org/repo", "one")]);
 
     // The disk is back, and its folder has another origin now.
@@ -199,5 +217,70 @@ fn a_pass_without_a_list_asks_nobody() {
     set(&registry, vec![project("one", &["org/repo"])]);
     pass(&store, &registry, 1);
     assert!(registry.calls.lock().unwrap().is_empty());
+    assert_eq!(watched(&store), []);
+}
+
+/// A watched repository that the registry never answers for, or one whose
+/// answer takes the whole budget, comes before the new one in every pass.
+#[test]
+fn a_watched_repository_does_not_keep_a_new_one_waiting() {
+    for (answer, seconds, reason) in [
+        (RemoteResolution::Unavailable, 0, StopReason::NoAnswer),
+        (found("one"), 2, StopReason::OutOfTime),
+    ] {
+        let (store, _, _) = fixture();
+        store
+            .replace_github_app_repositories(&[listed(1, "org/a")], 1)
+            .unwrap();
+        let registry = Registry::empty();
+        set(&registry, vec![project("one", &["org/a", "org/new"])]);
+        registry.answer("org", "a", found("one"));
+        registry.answer("org", "new", found("one"));
+        pass(&store, &registry, 1);
+        assert_eq!(watched(&store), [pair("org/a", "one")]);
+
+        store
+            .replace_github_app_repositories(&[listed(1, "org/a"), listed(2, "org/new")], 2)
+            .unwrap();
+        registry.answer("org", "a", answer);
+        let mut progress = Progress::default();
+        for now in 2..=3 {
+            let report = pass_from(&store, &registry, now, &mut progress, seconds);
+            assert_eq!(report.stopped.map(|stopped| stopped.reason), Some(reason));
+        }
+        assert_eq!(
+            watched(&store),
+            [pair("org/a", "one"), pair("org/new", "one")],
+            "{reason:?}"
+        );
+    }
+}
+
+/// After a stop the claims are gone through before the watches, so the watch of
+/// a repository with two claims ends only after them.
+#[test]
+fn a_second_claim_is_named_also_when_the_claims_come_first() {
+    let (store, _, _) = fixture();
+    store
+        .replace_github_app_repositories(&[listed(1, "org/repo")], 1)
+        .unwrap();
+    let registry = Registry::empty();
+    set(&registry, vec![project("one", &["org/repo"])]);
+    registry.answer("org", "repo", found("one"));
+    pass(&store, &registry, 1);
+
+    let mut progress = Progress::default();
+    registry.answer("org", "repo", RemoteResolution::Unavailable);
+    assert!(pass_from(&store, &registry, 2, &mut progress, 0)
+        .stopped
+        .is_some());
+    set(
+        &registry,
+        vec![project("one", &["org/repo"]), project("two", &["org/repo"])],
+    );
+    registry.answer("org", "repo", RemoteResolution::Ambiguous);
+    let report = pass_from(&store, &registry, 3, &mut progress, 0);
+    assert_eq!(report.stopped, None);
+    assert_eq!(report.contested, ["org/repo"]);
     assert_eq!(watched(&store), []);
 }

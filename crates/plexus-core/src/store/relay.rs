@@ -866,6 +866,8 @@ struct Watch {
 fn watch(conn: &rusqlite::Connection, repo: &str, action: &str) -> rusqlite::Result<Option<Watch>> {
     // A paused poller can still receive webhooks on its existing CI or release
     // watch. Reuse ownership's rule so stale or retired watches stay excluded.
+    // A release watch that a flow asked for has no project, so it mustn't take
+    // the event from the project's own watch.
     let exists = if matches!(action, "list_workflow_runs" | "get_latest_release") {
         super::repository_ownership_store::WATCH_EXISTS_SQL
     } else {
@@ -873,7 +875,8 @@ fn watch(conn: &rusqlite::Connection, repo: &str, action: &str) -> rusqlite::Res
     };
     conn.query_row(&format!("SELECT s.principal,s.connection_id,s.subscription_id,s.project_id
         FROM trigger_subscriptions s JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
-        WHERE {exists} AND c.status='active' AND c.app_key IN ('github','github_actions') AND s.action=?2
+        WHERE {exists} AND s.outside_github_watch=0 AND c.status='active'
+        AND c.app_key IN ('github','github_actions') AND s.action=?2
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
         ORDER BY s.subscription_id LIMIT 1"), (repo, action), |r| Ok(Watch {
             principal:r.get(0)?, connection:r.get(1)?, subscription:r.get(2)?, project:r.get(3)? })).optional()
@@ -1087,7 +1090,7 @@ fn relay_project(
     // but another principal's annotation must not replace their own routing.
     let issue_project = conn.query_row("SELECT s.project_id FROM trigger_subscriptions s
         JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
-        WHERE s.principal=?2 AND s.status='active' AND s.action='list_issues'
+        WHERE s.principal=?2 AND s.status='active' AND s.action='list_issues' AND s.outside_github_watch=0
         AND c.status='active' AND c.app_key='github'
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
         ORDER BY s.subscription_id LIMIT 1", (repo, &target.principal), |row| row.get::<_,Option<String>>(0)).optional()?;
@@ -1651,12 +1654,18 @@ mod tests {
             for (id,principal,action,project) in [
                 ("0-other","other","list_issues",Some("other-project")),
                 ("9-own","direct","list_issues",Some("own-project")),
+                ("0-item","direct","list_issues",None),
+                ("0-flow","direct","get_latest_release",Some("flow-project")),
                 ("release","direct","get_latest_release",None),
             ] {
                 conn.execute("INSERT INTO trigger_subscriptions(subscription_id,principal,connection_id,action,cadence_s,cursor_kind,schema_hash,status,created_at_ms,fixed_args,project_id,project_source)
                     VALUES (?1,?2,'issues',?3,300,'scalar_diff','hash','active',0,'{\"owner\":\"cortexkit\",\"repo\":\"aft\"}',?4,?5)",
                     rusqlite::params![id,principal,action,project,project.map(|_| "hand")])?;
             }
+            // These two were asked for by flows. They sort first by their id, but
+            // must not be taken for the project's own watches.
+            conn.execute("UPDATE trigger_subscriptions SET outside_github_watch=1
+                WHERE subscription_id IN ('0-item','0-flow')", [])?;
             Ok(())
         }).unwrap();
         let run = ci_webhook(

@@ -268,20 +268,93 @@ fn ownership_pass_budget_resumes_after_the_last_processed_remote() {
     let registry = Registry::empty();
     registry.answer("owner", "a", RemoteResolution::None);
     registry.answer("owner", "z", RemoteResolution::None);
-    let first = reconcile_with_budget(&store, &registry, 1, None, || {
-        std::time::Duration::from_secs(2)
-    })
-    .unwrap();
-    assert_eq!(first.stopped_at, Some(("owner".into(), "a".into())));
+    let mut progress = Progress::default();
+    let mut pass = |now| {
+        reconcile_with_budget(&store, &registry, now, &mut progress, || {
+            std::time::Duration::from_secs(2)
+        })
+        .unwrap()
+    };
+    assert_eq!(
+        pass(1).stopped,
+        Some(Stopped {
+            reason: StopReason::OutOfTime,
+            at: Some(("owner".into(), "a".into())),
+        })
+    );
     assert_eq!(registry.calls.lock().unwrap().len(), 1);
-    reconcile_with_budget(&store, &registry, 2, first.stopped_at.as_ref(), || {
-        std::time::Duration::from_secs(2)
-    })
-    .unwrap();
+    pass(2);
     assert_eq!(
         registry.calls.lock().unwrap()[1],
         ("owner".into(), "z".into())
     );
+}
+
+/// A bot bound to `owner/new` makes that repository eligible for watches. The
+/// registry lists it beside `owner/a`, which has a watch already.
+fn new_repository_beside_a_watched_one() -> (Arc<PlexusStore>, Registry) {
+    let (store, _, _) = fixture();
+    bind(&store, "owner/new");
+    store.bind_github_repo("owner/a", "handle").unwrap();
+    watch(&store, "owner", "a");
+    let registry = Registry::empty();
+    registry.own("owner", "new");
+    registry.projects.lock().unwrap()["projects"][0]["rootRecords"][0]["remotes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name":"other","owner":"owner","repo":"a","owned":true}));
+    (store, registry)
+}
+
+fn watched_actions(store: &PlexusStore, repo: &str) -> Vec<String> {
+    store
+        .repository_watches()
+        .unwrap()
+        .into_iter()
+        .filter(|watch| watch.repo == repo)
+        .map(|watch| watch.action)
+        .collect()
+}
+
+/// The registry never answers for `owner/a`. It comes first both among the
+/// watches and among the repositories of the project, so each list stops there
+/// once before the new repository gets its turn.
+#[test]
+fn an_unanswered_watch_does_not_keep_a_new_repository_waiting() {
+    let (store, registry) = new_repository_beside_a_watched_one();
+    let mut progress = Progress::default();
+    for now in 1..=4 {
+        let report =
+            reconcile_with_budget(&store, &registry, now, &mut progress, Default::default).unwrap();
+        assert_eq!(
+            report.stopped,
+            Some(Stopped::unanswered(Some(("owner".into(), "a".into())))),
+            "pass {now}"
+        );
+    }
+    assert_eq!(watched_actions(&store, "new").len(), 2);
+    assert_eq!(watched_actions(&store, "a"), ["list_issues"]);
+}
+
+/// Every request is answered, but each answer takes the whole budget.
+#[test]
+fn slow_answers_do_not_keep_a_new_repository_waiting() {
+    let (store, registry) = new_repository_beside_a_watched_one();
+    registry.answer("owner", "a", RemoteResolution::Found("project".into()));
+    let mut progress = Progress::default();
+    for now in 1..=4 {
+        let report = reconcile_with_budget(&store, &registry, now, &mut progress, || {
+            std::time::Duration::from_secs(2)
+        })
+        .unwrap();
+        assert_eq!(
+            report.stopped.map(|stopped| stopped.reason),
+            Some(StopReason::OutOfTime),
+            "pass {now}"
+        );
+    }
+    assert_eq!(watched_actions(&store, "new").len(), 2);
+    assert_eq!(watched_actions(&store, "a").len(), 2);
 }
 
 #[test]
@@ -383,11 +456,10 @@ fn ambiguous_and_no_answer_leave_every_stamp_unchanged() {
     reconcile(&store, &registry, crate::now_ms()).unwrap();
     assert_eq!(stamps(&store), before);
     registry.answer("owner", "repo", RemoteResolution::Unavailable);
-    assert!(
-        reconcile(&store, &registry, crate::now_ms())
-            .unwrap()
-            .unanswered
-    );
+    assert!(reconcile(&store, &registry, crate::now_ms())
+        .unwrap()
+        .stopped
+        .is_some());
     assert_eq!(stamps(&store), before);
     assert_eq!(audit_count(&store), 0);
 }
@@ -491,11 +563,10 @@ fn stop_at_first_unanswered_defers_remaining_and_enumeration() {
     let registry = Registry::empty();
     registry.own("owner", "new");
     registry.answer("owner", "b", RemoteResolution::Found("project".into()));
-    assert!(
-        reconcile(&store, &registry, crate::now_ms())
-            .unwrap()
-            .unanswered
-    );
+    assert!(reconcile(&store, &registry, crate::now_ms())
+        .unwrap()
+        .stopped
+        .is_some());
     assert_eq!(
         *registry.calls.lock().unwrap(),
         vec![("owner".into(), "a".into())]
@@ -715,7 +786,7 @@ fn assert_wire_resolution(reply: WireReply, expected: RemoteResolution, message:
         "{message}"
     );
     assert_eq!(
-        report.unanswered,
+        report.stopped.is_some(),
         expected == RemoteResolution::Unavailable,
         "{message}"
     );
@@ -735,7 +806,7 @@ fn assert_wire_resolution(reply: WireReply, expected: RemoteResolution, message:
         "{message}"
     );
     assert_eq!(
-        report.unanswered,
+        report.stopped.is_some(),
         expected == RemoteResolution::Unavailable,
         "{message}"
     );
@@ -856,7 +927,7 @@ fn assert_enumeration_unanswered(reply: WireReply) {
     bind(&store, "owner/repo");
     let report = reconcile(&store, &adapter, crate::now_ms()).unwrap();
     assert!(
-        report.unanswered,
+        report.stopped.is_some(),
         "unsafe enumeration must remain unanswered"
     );
     assert_eq!(report.created, 0);
@@ -877,7 +948,7 @@ fn entorhinal_enumeration_ignores_unknown_extra_members() {
     let (store, _, _) = fixture();
     bind(&store, "owner/repo");
     let report = reconcile(&store, &adapter, crate::now_ms()).unwrap();
-    assert!(!report.unanswered);
+    assert!(report.stopped.is_none());
     assert_eq!(report.created, 2);
     assert_eq!(stamps(&store).len(), 2);
 }
@@ -992,7 +1063,7 @@ fn entorhinal_enumeration_ignores_unknown_vocabulary() {
         bind(&store, "owner/repo");
         let report = reconcile(&store, &adapter, crate::now_ms()).unwrap();
         assert!(
-            !report.unanswered,
+            report.stopped.is_none(),
             "ignored metadata must remain answered: {changed:?}"
         );
         assert_eq!(report.created, 2);
@@ -1135,7 +1206,7 @@ fn entorhinal_vendored_samples_replay_through_the_registry() {
     let (store, _, _) = fixture();
     bind(&store, "owner/repo");
     let report = reconcile(&store, &adapter, crate::now_ms()).unwrap();
-    assert!(!report.unanswered);
+    assert!(report.stopped.is_none());
     assert_eq!(report.created, 0);
     assert!(stamps(&store).is_empty());
 }
@@ -1272,8 +1343,10 @@ fn unconfirmed_hand_watches_exclude_unanswered_and_unqueried_watches() {
         "only answered non-Found watches are unconfirmed"
     );
     assert_eq!(report.deferred_hand, deferred);
-    assert!(report.unanswered);
-    assert_eq!(report.stopped_at, Some(("owner".into(), "c".into())));
+    assert_eq!(
+        report.stopped,
+        Some(Stopped::unanswered(Some(("owner".into(), "c".into()))))
+    );
     assert_eq!(registry.calls.lock().unwrap().len(), 3);
     assert_eq!(stamps(&store), before);
 }
