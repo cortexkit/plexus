@@ -508,10 +508,8 @@ fn consent_request_context_matches_on_conn(
         return Ok(false);
     };
     if offer.holder != call.local_rule_holder()
-        || matches!(
-            held.scope_outcome.as_deref(),
-            Some("not_run:target_declaration_changed" | TOOL_CHANGED_OUTCOME)
-        )
+        || held.was_ended_here()
+        || held.scope_outcome.as_deref() == Some("not_run:target_declaration_changed")
     {
         return Ok(false);
     }

@@ -77,6 +77,9 @@ pub(super) fn with_saved_email_rule(mut reply: Value, address: &str) -> Value {
     reply
 }
 
+/// The person hasn't decided. Their card was closed because its "Always allow" was out of date.
+const CONSENT_OUTDATED_TEXT: &str = "The approval card was closed before the person answered, because a permission that it offered had been removed. Nothing was sent. Make the same call again to ask with a new card.";
+
 pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
     if let plexus_core::Denial::AfterSavedEmailRule { address, denial } = denial {
         return with_saved_email_rule(denial_response(denial), address);
@@ -120,7 +123,12 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
         elicitation_id,
     } = denial
     {
-        return json!({"error": {"code": code, "message": code, "elicitation_id": elicitation_id}});
+        let message = if *code == plexus_core::governance::CONSENT_OUTDATED {
+            CONSENT_OUTDATED_TEXT
+        } else {
+            *code
+        };
+        return json!({"error": {"code": code, "message": message, "elicitation_id": elicitation_id}});
     }
     if *denial == plexus_core::Denial::RequestDeadlineExceeded {
         return plexus_core::governance::request_deadline_refusal();

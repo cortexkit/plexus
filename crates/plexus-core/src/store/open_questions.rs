@@ -38,6 +38,17 @@ pub(super) fn not_over_sql(now: &str) -> String {
 }
 
 impl ActionRequestRecord {
+    /// Whether a change here ended this question. The person's answer isn't in it, so it says
+    /// nothing about the next same call.
+    pub(super) fn was_ended_here(&self) -> bool {
+        self.status == REQUEST_CANCELLED && self.scope_outcome.is_some()
+    }
+
+    /// Whether it ended because its card offered a permission that can't count any more.
+    pub(crate) fn is_outdated(&self) -> bool {
+        self.scope_outcome.as_deref() == Some(OFFER_OUTDATED)
+    }
+
     /// Whether the time of this question, or of its yes, is over at `now`.
     pub(crate) fn is_over(&self, now: i64) -> bool {
         let lives = if self.status == "approved" {
@@ -48,6 +59,12 @@ impl ActionRequestRecord {
         is_over(self.expires_at, lives, now)
     }
 }
+
+/// Why a question ended whose card offers a permission that a removal has overtaken. The person
+/// hasn't decided anything, so the same call may ask again.
+const OFFER_OUTDATED: &str = "not_run:offer_outdated";
+/// What the caller of such a question hears.
+pub(crate) const OUTDATED: &str = "outdated";
 
 /// A card at Approvals, and the session on whose route it was filed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,12 +134,18 @@ pub(super) fn close_card_later_on_conn(
                                     ends_at_ms)
          SELECT elicitation_id, COALESCE(card_scope_owner, scope_owner),
                 COALESCE(card_scope_ref, scope_ref), COALESCE(card_scope_epoch, scope_epoch),
-                ?3, expires_at
+                ?3, MIN(expires_at, ?4)
          FROM action_requests
          WHERE principal=?1 AND request_id=?2 AND elicitation_id IS NOT NULL
            AND COALESCE(card_scope_owner, scope_owner) IS NOT NULL
          ON CONFLICT(elicitation_id) DO NOTHING",
-        (principal, request_id, approved),
+        // No card is open for longer than this, whatever a wrong clock wrote.
+        (
+            principal,
+            request_id,
+            approved,
+            now_ms().saturating_add(QUESTION_MS),
+        ),
     )?;
     Ok(())
 }
@@ -145,13 +168,23 @@ pub(super) fn end_question_on_conn(
             |row| row.get(0),
         )
         .optional()?;
-    match ended {
-        Some(approved) => close_card_later_on_conn(conn, principal, request_id, approved),
-        None => Ok(()),
+    let Some(approved) = ended else {
+        return Ok(());
+    };
+    if why == OFFER_OUTDATED {
+        // The trigger has just written that these calls were withdrawn.
+        conn.execute(
+            "UPDATE late_results SET outcome=?3 WHERE kind='not_started' AND event_id IN (
+                 SELECT 'held:' || carrier || ':' || call_key FROM held_program_calls
+                 WHERE principal=?1 AND request_id=?2 AND state='ended' AND reason='withdrawn')",
+            (principal, request_id, OUTDATED),
+        )?;
     }
+    close_card_later_on_conn(conn, principal, request_id, approved)
 }
 
-/// End the requests whose time is over, and close the card of a yes that nobody used.
+/// End the requests whose time is over, and close the card of a yes that nobody used. The card
+/// of a question runs out by itself, unless a wrong clock wrote its end and it lies ahead.
 ///
 /// An approval that waits for a retry is ended by that retry, which also tells the person's card
 /// that nothing was sent.
@@ -160,21 +193,24 @@ pub(super) fn expire_requests_on_conn(
     now: i64,
     limit: i64,
 ) -> rusqlite::Result<()> {
-    let ended: Vec<(String, String, bool)> = conn
+    let ended: Vec<(String, String, bool, bool)> = conn
         .prepare_cached(&format!(
             "UPDATE action_requests SET status='expired'
              WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests
                  WHERE status IN ('pending','approved') AND NOT {}
                    AND scope_outcome IS NOT 'approved_waiting' ORDER BY expires_at LIMIT ?2)
-             RETURNING principal, request_id, COALESCE(decider = ?3 || elicitation_id, 0)",
+             RETURNING principal, request_id, COALESCE(decider = ?3 || elicitation_id, 0),
+                       expires_at>?1",
             not_over_sql("?1")
         ))?
         .query_map((now, limit, CONSENT_CARD_DECIDER_PREFIX), |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    for (principal, request_id, _) in ended.iter().filter(|(_, _, approved)| *approved) {
-        close_card_later_on_conn(conn, principal, request_id, true)?;
+    for (principal, request_id, approved, is_still_open) in ended {
+        if approved || is_still_open {
+            close_card_later_on_conn(conn, &principal, &request_id, approved)?;
+        }
     }
     Ok(())
 }
@@ -310,11 +346,25 @@ fn lost_reason_on_conn(
     if blocked {
         return Ok(Some("not_run:blocked"));
     }
-    Ok(match live_rules_for_request_on_conn(conn, request)? {
-        None => Some("not_run:tool_changed"),
-        Some((_, matches)) if matches.first_deny().is_some() => Some("not_run:target_denied"),
-        Some(_) => None,
-    })
+    match live_rules_for_request_on_conn(conn, request)? {
+        None => return Ok(Some("not_run:tool_changed")),
+        Some((_, matches)) if matches.first_deny().is_some() => {
+            return Ok(Some("not_run:target_denied"))
+        }
+        Some(_) => {}
+    }
+    // After a yes only the one call is left to do, and no removal is about that.
+    let signable = request
+        .rule_offer
+        .as_ref()
+        .filter(|_| request.status == "pending")
+        .and_then(|offer| offer.reach.as_ref()?.signed.as_ref());
+    if let Some(signable) = signable {
+        if fleet_guard::is_overtaken_on_conn(conn, signable)? {
+            return Ok(Some(OFFER_OUTDATED));
+        }
+    }
+    Ok(None)
 }
 
 /// End every open question whose reason this transaction took away. Call it after the change.

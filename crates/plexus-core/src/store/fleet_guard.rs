@@ -38,6 +38,7 @@ mod from_page;
 pub use from_page::{PageAllow, PageAllowRefused, PageAllowTaken};
 #[path = "fleet_guard/signed.rs"]
 mod signed;
+pub(super) use signed::is_overtaken_on_conn;
 pub(crate) use signed::SignedChoice;
 pub use signed::{GrantRefused, InstallAnswer, SignedAnswer};
 #[path = "fleet_guard/keeping.rs"]

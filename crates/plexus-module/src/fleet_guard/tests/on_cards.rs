@@ -538,6 +538,68 @@ async fn removals_dated_ahead_keep_lasting_card_choices_here_until_their_time() 
     assert!(option(&email, ALWAYS_EXACT)["grant"].is_object());
 }
 
+/// The removal of Cedar's "Always allow" for one tool, as another computer sends it.
+fn removal_for_the_tool(number: u64, at: u64) -> Vec<u8> {
+    let tool = cancel_row(
+        &format!("package:{MAIL}"),
+        row_key(CEDAR, MAIL),
+        Some("tool.unasked:save_note"),
+    );
+    removal_with(number, vec![tool], at)
+}
+
+/// Catches an "Always allow" that the person signs on an open card and that is removed already,
+/// because somebody removed the older one after the card was filed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removal_closes_an_open_card_only_when_it_is_later_than_its_offer() {
+    let rig = CardRig::new("card-removed-meanwhile");
+    let now = now();
+    set_time(&rig.rig.state, now);
+    let card = rig.card_of(rig.save("Milk"));
+    assert!(option(&card, ALWAYS_ACTION)["grant"].is_object());
+    let outdated = || rig.count("action_requests WHERE scope_outcome='not_run:offer_outdated'");
+    let pending = || rig.count("action_requests WHERE status='pending'");
+
+    rig.rig.deliver(&removal_for_the_tool(90, now - 1_000));
+    assert_eq!((pending(), outdated()), (1, 0));
+    rig.rig.deliver(&removal_for_the_tool(91, now + 1));
+    assert_eq!((pending(), outdated()), (0, 1));
+    assert_eq!(rig.count("cards_to_close WHERE elicitation_id='card-1'"), 1);
+
+    // The same call in the same chat asks with a permission that counts.
+    set_time(&rig.rig.state, now + 2);
+    let again = rig.card_of(rig.save("Milk"));
+    assert_eq!(rig.desk.filed.lock().unwrap().len(), 2);
+    assert!(option(&again, ALWAYS_ACTION)["grant"].is_object());
+    assert_eq!((pending(), outdated()), (1, 1));
+}
+
+/// Catches a call that takes the closed card for a "no" of the person.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_call_that_waits_on_a_card_that_is_out_of_date_hears_to_ask_again() {
+    let rig = CardRig::new("card-removed-while-waiting");
+    let now = now();
+    set_time(&rig.rig.state, now);
+    let state = Arc::clone(&rig.rig.state);
+    let mut removal = Some(removal_for_the_tool(90, now + 1));
+    rig.desk.answers(move |_| {
+        if let Some(removal) = removal.take() {
+            let delivered = call(&state, RECORD_DELIVER, container(&removal));
+            assert_eq!(delivered, done());
+        }
+        Answer::Nothing
+    });
+    let denial = rig.save("Milk").unwrap_err();
+    assert_eq!(denial.reason_code(), "consent_outdated");
+    let reply = crate::denial_response(&denial);
+    let text = reply["error"]["message"].as_str().unwrap();
+    assert!(
+        text.ends_with("Make the same call again to ask with a new card."),
+        "{text}"
+    );
+    assert_eq!(rig.sent(), 0);
+}
+
 /// Catches an offer that a person signs and that then counts nowhere.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_choice_that_stays_on_this_computer_says_so() {

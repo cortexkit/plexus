@@ -11,7 +11,7 @@ mod lasting_choice;
 pub use lasting_choice::{OtherComputers, PersonsComputers};
 mod open_questions;
 use open_questions::Caller;
-pub use open_questions::SettledCall;
+pub use open_questions::{SettledCall, CONSENT_OUTDATED};
 #[cfg(test)]
 mod plugin_tests;
 mod reservation;

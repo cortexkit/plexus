@@ -8,7 +8,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use super::*;
-use crate::fleet_guard::{PluginDescription, SignedGrant};
+use crate::fleet_guard::{draft_of, PluginDescription, SignedGrant};
 use crate::storage::catalog_plugins::is_local_plugin;
 use crate::storage::target_rules::SignableChoice;
 
@@ -87,6 +87,33 @@ fn is_offered(containers: &[Vec<u8>], offered: Option<&SignableChoice>) -> bool 
         content(&decoded(container["payload"].as_str()?)?)
     });
     signed.is_some() && signed == decoded(&offered.payload_b64url).and_then(|own| content(&own))
+}
+
+/// Whether a removal that counts here is dated after this permission was drawn up, and would take
+/// it away again as soon as the person signs it. A removal from before that leaves it alone.
+///
+/// Without a document that can be read there's no removal to find, and the answer to the card is
+/// checked again anyway.
+pub(in crate::storage) fn is_overtaken_on_conn(
+    conn: &Connection,
+    offered: &SignableChoice,
+) -> rusqlite::Result<bool> {
+    let decoded = |text: &str| URL_SAFE_NO_PAD.decode(text).ok();
+    let draft = decoded(&offered.record_b64url)
+        .zip(decoded(&offered.payload_b64url))
+        .and_then(|(record, payload)| draft_of(&record, &payload));
+    let Some((draft, drawn_up_ms)) = draft else {
+        return Ok(false);
+    };
+    let document = match Document::read(conn) {
+        Ok(document) => document,
+        Err(error) if is_unreadable(&error) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    // Asked as of the moment in which it was drawn up, the guard names only later removals.
+    let env = document.env(FleetMoment::at(drawn_up_ms));
+    let counts_from = Guard::new(AnyRow).counts_from(&document.state, &draft, &env);
+    Ok(counts_from.iter().any(Option::is_some))
 }
 
 impl Document {
