@@ -617,16 +617,21 @@ async fn missing_bucket_keeps_task_alive_and_retries_with_bounded_backoff() {
             attempts: attempts.clone(),
         },
     ));
+    // Only an open watch says that an install would be heard of.
+    let watches = &state.runtime.catalog_plugin_wakes.install_watches;
     until(|| attempts.load(Ordering::SeqCst) == 1).await;
     assert!(!task.is_finished());
+    assert!(!watches.any());
     tokio::time::advance(Duration::from_secs(2)).await;
     until(|| attempts.load(Ordering::SeqCst) == 2).await;
     assert!(!task.is_finished());
+    until(|| watches.any()).await;
     for failures in 0..100 {
         assert!(retry_delay(failures) <= Duration::from_secs(300));
     }
     task.abort();
     let _ = task.await;
+    assert!(!watches.any());
 }
 
 struct ResettingChanges {
