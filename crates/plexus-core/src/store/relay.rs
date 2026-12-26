@@ -1252,21 +1252,36 @@ fn admit<I>(
     if on_pull_request {
         // A PR conversation comment contains an issue timestamp, not the PR's
         // canonical timestamp. Let the PR poll publish and enrich the change
-        // instead of emitting a second event under an issue key.
-        let queued = conn.execute("UPDATE trigger_subscriptions SET last_polled_at_ms=NULL, relay_poll_retry_s=0
-            WHERE status='active' AND action='list_pull_requests'
-            AND lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1)
-            AND EXISTS (SELECT 1 FROM connections c WHERE c.principal=trigger_subscriptions.principal
-                AND c.connection_id=trigger_subscriptions.connection_id AND c.status='active'
-                AND c.app_key IN ('github','github_actions'))", [&repo])?;
-        *due_watches += queued;
-        if queued > 0 {
+        // instead of emitting a second event under an issue key. A watch of
+        // single pull requests outside the projects is polled soon as well
+        // when it follows this one, but it speaks only to the flow that made
+        // it, so the project still needs its own notice.
+        let queued = conn
+            .prepare(
+                "UPDATE trigger_subscriptions SET last_polled_at_ms=NULL, relay_poll_retry_s=0
+                 WHERE status='active' AND action='list_pull_requests'
+                 AND lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1)
+                 AND (outside_github_watch=0 OR EXISTS (SELECT 1 FROM github_outside_watches w
+                     WHERE w.subscription_id=trigger_subscriptions.subscription_id
+                       AND w.number=?2 AND w.expires_at_ms>?3))
+                 AND EXISTS (SELECT 1 FROM connections c WHERE c.principal=trigger_subscriptions.principal
+                     AND c.connection_id=trigger_subscriptions.connection_id AND c.status='active'
+                     AND c.app_key IN ('github','github_actions'))
+                 RETURNING outside_github_watch=0",
+            )?
+            .query_map((&repo, event.body["issue"]["number"].as_i64(), now_ms()), |row| {
+                row.get(0)
+            })?
+            .collect::<rusqlite::Result<Vec<bool>>>()?;
+        *due_watches += queued.len();
+        if queued.contains(&true) || (app_watch.is_none() && !queued.is_empty()) {
             return Ok(Err(DropReason::PrCommentReread));
         }
         if app_watch.is_none() {
             return Ok(Err(DropReason::UnwatchedRepository));
         }
-        // Nobody polls the pull request, so the event itself has to do.
+        // Nobody polls the pull request for the project, so the event itself
+        // has to do.
     }
     let commented = on_pull_request.then(|| commented_pull_request(&event.body["issue"]));
     let shape = match &commented {

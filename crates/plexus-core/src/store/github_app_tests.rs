@@ -153,6 +153,29 @@ fn poll(store: &PlexusStore) {
     }
 }
 
+/// A flow's watch of one pull request of `org/repo`, which wasn't one of the
+/// person's repositories when the flow made it.
+fn outside_watch(store: &PlexusStore, number: i64) {
+    store
+        .insert_connection("direct", "conn-outside", "github", "active", &json!({}))
+        .unwrap();
+    sql(
+        store,
+        &format!(
+            "INSERT INTO trigger_subscriptions(subscription_id,principal,connection_id,action,
+                cadence_s,cursor_kind,schema_hash,status,created_at_ms,fixed_args,
+                last_polled_at_ms,outside_github_watch)
+             VALUES ('outside','direct','conn-outside','list_pull_requests',900,'sorted_head',
+                'hash','active',0,'{{\"owner\":\"org\",\"repo\":\"repo\"}}',5,1);
+             INSERT INTO github_outside_watches(flow_id,agent_id,repository,kind,number,
+                expires_at_ms,subscription_id,created_at_ms,last_public_check_at_ms,
+                last_public_attempt_at_ms,repo_id)
+             VALUES ('flow','agent','org/repo','pull_request',{number},9999999999999,'outside',
+                1,1,1,{REPO});"
+        ),
+    );
+}
+
 /// The connection and the project of every stored event, in order.
 fn stored(store: &PlexusStore) -> Vec<(String, String, String)> {
     store
@@ -515,6 +538,55 @@ fn a_comment_on_a_pull_request_describes_it_from_the_event() {
     assert_valid("github_pr_changed", 1, "a comment's event", &v1);
     assert_eq!(v1["labels"], json!([{"name": "bug"}]));
     assert_eq!(v1["merged_at"], json!(null));
+}
+
+/// A watch of single pull requests reads only those, and it tells a flow and
+/// not the project. So the project gets the app's own notice of the comment.
+#[test]
+fn a_watch_of_single_pull_requests_does_not_take_a_comment_from_the_project() {
+    let polled_soon = |store: &PlexusStore| {
+        number(
+            store,
+            "SELECT last_polled_at_ms IS NULL FROM trigger_subscriptions
+             WHERE subscription_id='outside'",
+        ) == 1
+    };
+    for (followed, reread) in [(7, false), (12, true)] {
+        let store = watching();
+        outside_watch(&store, followed);
+        assert_eq!(commit(&store, &comment_on_pull(1)), CommitOutcome::Stored);
+        assert_eq!(
+            stored(&store),
+            [(
+                "github_pr_changed".into(),
+                CONNECTION.into(),
+                "project".into()
+            )]
+        );
+        assert_eq!(polled_soon(&store), reread, "follows {followed}");
+    }
+
+    // A poll of the whole repository still brings the comment by itself.
+    let whole = watching();
+    poll(&whole);
+    outside_watch(&whole, 12);
+    assert_eq!(
+        commit(&whole, &comment_on_pull(1)),
+        CommitOutcome::Dropped(DropReason::PrCommentReread)
+    );
+
+    // Without the app there is no project to tell.
+    for (followed, reason) in [
+        (7, DropReason::UnwatchedRepository),
+        (12, DropReason::PrCommentReread),
+    ] {
+        let store = store();
+        outside_watch(&store, followed);
+        assert_eq!(
+            commit(&store, &comment_on_pull(1)),
+            CommitOutcome::Dropped(reason)
+        );
+    }
 }
 
 #[test]
