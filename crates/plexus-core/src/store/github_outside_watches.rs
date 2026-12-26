@@ -44,6 +44,14 @@ macro_rules! polled_by_ordinary_watch {
 }
 pub(super) use polled_by_ordinary_watch;
 
+/// How long a watch is kept after its end. If the clock was ahead, that end
+/// hasn't come yet, and the flow won't ask for its watch again.
+const KEEP_ENDED_MS: i64 = 48 * HOUR_MS;
+
+/// Why the poll that a flow's watches share is retired while they're kept: the
+/// time of each of them is over.
+const ENDED: &str = "flow_watch_ended";
+
 pub(crate) struct OutsidePoll {
     pub(crate) repo_id: Option<i64>,
     pub(crate) missing_grant: bool,
@@ -325,9 +333,27 @@ impl PlexusStore {
         now: i64,
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            let removed = retire_after_removing(conn, "flow_id=?1 AND agent_id=?2 AND repository=?3 AND kind=?4 AND number=?5 AND expires_at_ms>?6",
-                params![scope.flow_id, scope.agent_id, key.repository, key.kind.as_str(), key.number_key(), now])? > 0;
-            let audit = audit_record("end", BASAL, Some(scope), if removed { "ended" } else { "not_found" }, true);
+            let removed = existing(conn, scope, key, now)?.is_some();
+            // One whose time is over goes as well, or it would come back when the
+            // clock is set back.
+            retire_after_removing(
+                conn,
+                "flow_id=?1 AND agent_id=?2 AND repository=?3 AND kind=?4 AND number=?5",
+                params![
+                    scope.flow_id,
+                    scope.agent_id,
+                    key.repository,
+                    key.kind.as_str(),
+                    key.number_key()
+                ],
+            )?;
+            let audit = audit_record(
+                "end",
+                BASAL,
+                Some(scope),
+                if removed { "ended" } else { "not_found" },
+                true,
+            );
             append_audit_on_conn(conn, &audit, None, None, Some(scope), None)?;
             Ok(removed)
         })
@@ -344,9 +370,37 @@ impl PlexusStore {
     /// about lately stays: the computer was off, or GitHub didn't answer. It is
     /// neither polled nor read meanwhile, and it goes on where it stopped with the
     /// next answer that says public.
+    ///
+    /// The end itself only stops the poll. The watch is deleted later, because a
+    /// deletion reaches the person's other computers and can't be taken back.
     pub(crate) fn expire_outside_watches(&self, now: i64) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            retire_after_removing(conn, "expires_at_ms<=?1", [now])?;
+            retire_after_removing(
+                conn,
+                "expires_at_ms<=?1",
+                [now.saturating_sub(KEEP_ENDED_MS)],
+            )?;
+            // A poll that a person or a removed connection stopped keeps its reason.
+            conn.execute(
+                "UPDATE trigger_subscriptions AS s SET status='retired',suspended_reason=?2,
+                     generation=generation+1
+                 WHERE s.outside_github_watch=1
+                   AND (s.status='active' OR s.status='suspended' AND s.suspended_reason=?3)
+                   AND EXISTS (SELECT 1 FROM github_outside_watches w
+                       WHERE w.subscription_id=s.subscription_id)
+                   AND NOT EXISTS (SELECT 1 FROM github_outside_watches w
+                       WHERE w.subscription_id=s.subscription_id AND w.expires_at_ms>?1)",
+                (now, ENDED, CIRCUIT_BREAKER_SUSPENSION_REASON),
+            )?;
+            // The clock was set back, so the time isn't over after all.
+            conn.execute(
+                "UPDATE trigger_subscriptions AS s SET status='active',suspended_reason=NULL,
+                     generation=generation+1
+                 WHERE s.outside_github_watch=1 AND s.status='retired' AND s.suspended_reason=?2
+                   AND EXISTS (SELECT 1 FROM github_outside_watches w
+                       WHERE w.subscription_id=s.subscription_id AND w.expires_at_ms>?1)",
+                (now, ENDED),
+            )?;
             // Older programs gave such a watch the repository's project. It
             // reports single items to a flow and stands for no project. The
             // label can also come with a shared record from another computer.
