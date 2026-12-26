@@ -807,8 +807,8 @@ pub(super) const CATALOG_ACTION_COLUMNS: &str = concat!(
     tool_off_predicate!()
 );
 
-/// Whether an action can be chosen for a call: neither held nor off, and its
-/// app is still in the catalog.
+/// Whether an action can be chosen for a call: its status is active, the person
+/// didn't switch it off, and its app is still in the catalog.
 fn active_action_predicate() -> String {
     let tool_off = tool_off_predicate!();
     format!("status = 'active' AND NOT {APP_RETIRED_PREDICATE} AND NOT {tool_off}")
