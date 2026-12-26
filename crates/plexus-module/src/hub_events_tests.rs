@@ -502,20 +502,8 @@ async fn a_restored_store_sends_an_event_again_that_the_hub_already_gave_back() 
     poll(&watcher, &sub, &key, json!({"number":7}));
     let frozen = watcher.canonical_event_by_key(&key).unwrap().unwrap();
 
-    // Without a message id, because a week later the hub has forgotten it.
-    let event = watcher.pending_hub_events(1).unwrap().remove(0);
-    let taken = bus
-        .admin
-        .publish(
-            "ck.fleet.plexus.events.github.github_issue_changed",
-            serde_json::to_vec(&event).unwrap().into(),
-        )
-        .await
-        .unwrap();
-    taken.await.unwrap();
-    watcher
-        .mark_hub_published(std::slice::from_ref(&key))
-        .unwrap();
+    assert_eq!(publish_pending(&bus.admin, &watcher).await, Ok(1));
+    assert_eq!(drain_pass(&watcher, &account, &sink, 10).await.unwrap(), 0);
     let backup = data.join("restored.db");
     rusqlite::Connection::open(path.path())
         .unwrap()
@@ -551,19 +539,14 @@ async fn a_restored_store_sends_an_event_again_that_the_hub_already_gave_back() 
         .await
         .unwrap();
     assert_eq!(publish_pending(&bus.admin, &restored).await, Ok(1));
-    assert_eq!(hub.info().await.unwrap().state.messages, 3);
+    assert_eq!(hub.info().await.unwrap().state.messages, 2);
     assert_eq!(
         drain_pass(&restored, &account, &sink, 10).await.unwrap(),
-        0,
-        "the hub's copy comes first"
+        2,
+        "the duplicate acknowledgement releases the local notice without a new delivery"
     );
 
-    let mut messages = subscribe(&bus.admin, &box_id, wait).await.unwrap();
-    let copy = next(&mut messages).await;
-    assert_eq!(copy.info().unwrap().stream_sequence, 3);
-    commit(&restored, &copy).await.unwrap();
-    copy.double_ack().await.unwrap();
-    assert_eq!(drain_pass(&restored, &account, &sink, 10).await.unwrap(), 2);
+    assert_eq!(drain_pass(&restored, &account, &sink, 10).await.unwrap(), 0);
     assert_eq!(restored.event_outbox_health().unwrap().depth, 0);
     let told = restored.canonical_event_by_key(&key).unwrap().unwrap();
     assert_eq!(told.body, frozen.body);

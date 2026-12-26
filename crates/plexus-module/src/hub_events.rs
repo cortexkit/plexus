@@ -151,6 +151,7 @@ where
         .map_err(|_| "read_outbox")?
         .into_iter();
     let mut acknowledged = Vec::new();
+    let mut duplicates = Vec::new();
     let mut result = Ok(());
     let mut waiting = FuturesUnordered::new();
     loop {
@@ -160,29 +161,32 @@ where
             };
             let key = event.event_key.clone();
             match send(event).await {
-                Ok(ack) => waiting.push(async move { ack.await.map(|_| key) }),
+                Ok(ack) => waiting.push(async move { ack.await.map(|duplicate| (key, duplicate)) }),
                 Err(code) => result = Err(code),
             }
         }
         match waiting.next().await {
-            Some(Ok(key)) => acknowledged.push(key),
+            Some(Ok((key, true))) => duplicates.push(key),
+            Some(Ok((key, false))) => acknowledged.push(key),
             Some(Err(code)) => result = result.and(Err(code)),
             None => break,
         }
     }
-    let count = acknowledged.len();
+    let count = acknowledged.len() + duplicates.len();
     if count > 0 {
         let store = db.clone();
-        tokio::task::spawn_blocking(move || store.mark_hub_published(&acknowledged))
-            .await
-            .map_err(|_| "stamp_outbox_join")?
-            .map_err(|_| "stamp_outbox")?;
+        tokio::task::spawn_blocking(move || {
+            store.mark_hub_publish_acks(&acknowledged, &duplicates)
+        })
+        .await
+        .map_err(|_| "stamp_outbox_join")?
+        .map_err(|_| "stamp_outbox")?;
     }
     result.map(|()| count)
 }
 
 /// Send what the hub took ten minutes ago or earlier once more if it hasn't come
-/// back. Only the hub's copy makes an event's notice go out here.
+/// back. A returned copy or a duplicate acknowledgement makes the notice due.
 pub(super) async fn requeue_unreturned(
     db: &Arc<PlexusStore>,
     now_ms: i64,

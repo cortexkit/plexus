@@ -15,6 +15,11 @@ const STORED_BODY_V1: &str = "CASE WHEN o.digest_v1='' THEN NULL
     WHEN typeof(COALESCE(o.body_v1,e.payload))='text'
       THEN COALESCE(o.body_v1,e.payload) END";
 
+const EVENT_COLUMNS: &str = "o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,
+    o.other_projects,o.pr,o.branch,o.conclusion,o.agent,o.digest_v1,o.envelope_v2,o.digest_v2,
+    e.principal,e.connection_id,e.subscription_id,e.vendor_event_id,e.payload_hash,
+    e.observed_at_ms,e.activity_at_ms,e.item_kind,e.actor_logins,e.actor_unknown_reason";
+
 /// How long the hub's copy of an event may take to come back before the event is
 /// sent again. A restored store can wait for a copy that this computer took
 /// long ago: the hub remembers that, and doesn't deliver it twice.
@@ -179,6 +184,45 @@ fn address_locally(
     })
 }
 
+fn finish_hub_return(
+    conn: &Connection,
+    identity: &KeyedEventIdentity<'_>,
+    unpublished: bool,
+) -> rusqlite::Result<()> {
+    // The binding can have changed since insertion, but a notice already sent
+    // keeps the bytes it was sent with.
+    let local = if unpublished {
+        let (body_v1, body_v2) = conn.query_row(
+            &format!(
+                "SELECT {STORED_BODY_V1},o.envelope_v2 FROM event_outbox o
+                      LEFT JOIN trigger_events e ON e.event_id=o.event_id WHERE o.event_key=?1"
+            ),
+            [identity.event_key],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )?;
+        address_locally(conn, identity, body_v1.as_deref(), body_v2.as_deref())?
+    } else {
+        LocalAddress::default()
+    };
+    conn.execute(
+        "UPDATE event_outbox SET hub_phase=2, agent=COALESCE(?2,agent),
+            envelope_v2=COALESCE(?3,envelope_v2), digest_v2=COALESCE(?4,digest_v2)
+         WHERE event_key=?1",
+        params![
+            identity.event_key,
+            local.agent,
+            local.body_v2,
+            local.digest_v2
+        ],
+    )?;
+    Ok(())
+}
+
 impl PlexusStore {
     pub async fn hub_events_committed(&self) {
         self.hub_events_ready.notified().await;
@@ -187,22 +231,28 @@ impl PlexusStore {
     /// Read the original frozen snapshot, not the current repository binding.
     pub fn pending_hub_events(&self, limit: u32) -> Result<Vec<HubEvent>, StoreError> {
         self.inner.with_read(|conn| {
-            let mut query = conn.prepare(
-                &format!("SELECT o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,o.other_projects,o.pr,
-                        o.branch,o.conclusion,o.agent,o.digest_v1,o.envelope_v2,o.digest_v2,
-                        {STORED_BODY_V1} AS body_v1,
-                        e.principal,e.connection_id,e.subscription_id,e.vendor_event_id,e.payload_hash,
-                        e.observed_at_ms,e.activity_at_ms,e.item_kind,e.actor_logins,e.actor_unknown_reason
+            let mut query = conn.prepare(&format!(
+                "SELECT {EVENT_COLUMNS}, {STORED_BODY_V1} AS body_v1
                  FROM event_outbox o JOIN trigger_events e ON e.event_id=o.event_id
-                 WHERE o.hub_phase=0 ORDER BY o.created_at_ms,o.event_key LIMIT ?1"),
-            )?;
+                 WHERE o.hub_phase=0 ORDER BY o.created_at_ms,o.event_key LIMIT ?1"
+            ))?;
             let rows = query.query_map([limit], pending_event)?;
             rows.collect()
         })
     }
 
     pub fn mark_hub_published(&self, keys: &[String]) -> Result<(), StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        self.mark_hub_publish_acks(keys, &[])
+    }
+
+    /// A duplicate acknowledgement does not add a delivery to the stream. The
+    /// frozen local copy can finish the outbox entry without waiting for one.
+    pub fn mark_hub_publish_acks(
+        &self,
+        keys: &[String],
+        duplicates: &[String],
+    ) -> Result<(), StoreError> {
+        let changed = self.inner.with_conn_fenced(|conn| {
             let now = crate::now_ms();
             let mut stamp = conn.prepare(
                 "UPDATE event_outbox SET hub_phase=1,hub_sent_at_ms=?2
@@ -211,8 +261,27 @@ impl PlexusStore {
             for key in keys {
                 stamp.execute((key, now))?;
             }
-            Ok(())
-        })
+            let mut changed = false;
+            for key in duplicates {
+                let event = conn.query_row(
+                    &format!("SELECT {EVENT_COLUMNS}, {STORED_BODY_V1} AS body_v1,
+                                    o.published_at_ms IS NULL AND o.published_v2_at_ms IS NULL AS unpublished
+                              FROM event_outbox o JOIN trigger_events e ON e.event_id=o.event_id
+                              WHERE o.event_key=?1 AND o.hub_phase=0"),
+                    [key],
+                    |row| Ok((pending_event(row)?, row.get::<_, bool>("unpublished")?)),
+                ).optional()?;
+                if let Some((event, unpublished)) = event {
+                    finish_hub_return(conn, &event.identity(), unpublished)?;
+                    changed = true;
+                }
+            }
+            Ok(changed)
+        })?;
+        if changed {
+            self.outbox_ready.notify_one();
+        }
+        Ok(())
     }
 
     /// Queue the events again that the hub took and that didn't come back.
@@ -290,25 +359,7 @@ impl PlexusStore {
                 if phase == 2 {
                     return Ok(false);
                 }
-                // The binding can have changed since the row was inserted. A
-                // notice that already went out keeps the bytes it was sent with.
-                let local = if unpublished {
-                    let (body_v1, body_v2) = conn.query_row(
-                        &format!("SELECT {STORED_BODY_V1},o.envelope_v2 FROM event_outbox o
-                            LEFT JOIN trigger_events e ON e.event_id=o.event_id WHERE o.event_key=?1"),
-                        [&event.event_key],
-                        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
-                    )?;
-                    address_locally(conn, &event.identity(), body_v1.as_deref(), body_v2.as_deref())?
-                } else {
-                    LocalAddress::default()
-                };
-                conn.execute(
-                    "UPDATE event_outbox SET hub_phase=2, agent=COALESCE(?2,agent),
-                        envelope_v2=COALESCE(?3,envelope_v2), digest_v2=COALESCE(?4,digest_v2)
-                     WHERE event_key=?1",
-                    params![event.event_key,local.agent,local.body_v2,local.digest_v2],
-                )?;
+                finish_hub_return(conn, &event.identity(), unpublished)?;
                 return Ok(true);
             }
             let id = new_id("event");
