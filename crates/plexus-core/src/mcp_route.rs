@@ -125,6 +125,100 @@ pub struct LocalServerEntry {
     pub server_digest: String,
 }
 
+/// The entry's members in the order in which an app names them. Members that
+/// the adapter adds later follow in alphabetical order.
+const ENTRY_MEMBERS: [&str; 4] = ["command", "args", "cwd", "env"];
+
+/// One whole read of the adapter's entry for a local server, its environment
+/// included. The environment can hold plain values, so this type doesn't print
+/// it, and only what is made from the variables' names may be stored.
+#[derive(Clone)]
+pub struct LocalServerSettings {
+    entry: LocalServerEntry,
+    /// Every member of the entry except `env`.
+    members: serde_json::Map<String, Value>,
+    env: Option<Value>,
+}
+
+impl std::fmt::Debug for LocalServerSettings {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalServerSettings")
+            .field("entry", &self.entry)
+            .finish_non_exhaustive()
+    }
+}
+
+impl LocalServerSettings {
+    /// An entry that has only a program and its arguments, at any digest.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_program_only(entry: LocalServerEntry) -> Self {
+        let members = json!({"command": entry.command, "args": entry.args});
+        Self {
+            members: members.as_object().cloned().unwrap_or_default(),
+            env: None,
+            entry,
+        }
+    }
+
+    pub fn entry(&self) -> &LocalServerEntry {
+        &self.entry
+    }
+
+    /// Every member of the entry except `env`.
+    pub(crate) fn members(&self) -> &serde_json::Map<String, Value> {
+        &self.members
+    }
+
+    /// The names of the entry's variables, never their values.
+    pub(crate) fn env_names(&self) -> std::collections::BTreeSet<&str> {
+        self.env
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(|env| env.keys().map(String::as_str).collect())
+            .unwrap_or_default()
+    }
+
+    /// The names of the members that aren't the ones of the reviewed entry,
+    /// which is given without its `env`. Whether `env` differs is known
+    /// without its earlier values: the reviewed entry with the present `env`
+    /// has the reviewed digest exactly when `env` is the same.
+    pub(crate) fn differs_from(
+        &self,
+        reviewed: &serde_json::Map<String, Value>,
+        reviewed_digest: &str,
+    ) -> Vec<String> {
+        let canonical = |value: Option<&Value>| value.map(crate::jcs::canonicalize).transpose();
+        let same = |name: &str| {
+            if name == "env" {
+                let mut entry = reviewed.clone();
+                if let Some(env) = &self.env {
+                    entry.insert("env".into(), env.clone());
+                }
+                return crate::jcs::canonicalize(&Value::Object(entry))
+                    .is_ok_and(|bytes| crate::jcs::sha256_hex(&bytes) == reviewed_digest);
+            }
+            matches!(
+                (canonical(self.members.get(name)), canonical(reviewed.get(name))),
+                (Ok(present), Ok(reviewed)) if present == reviewed
+            )
+        };
+        let others: std::collections::BTreeSet<&str> = self
+            .members
+            .keys()
+            .chain(reviewed.keys())
+            .map(String::as_str)
+            .filter(|name| !ENTRY_MEMBERS.contains(name))
+            .collect();
+        ENTRY_MEMBERS
+            .into_iter()
+            .chain(others)
+            .filter(|name| !same(name))
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
 /// Why the adapter's entry for a server could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerEntryError {
@@ -378,6 +472,12 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
     /// The adapter neither starts the program nor resolves its credentials to
     /// answer. The reply's digest is checked against its own entry.
     pub fn server_entry(&self, server: &str) -> Result<LocalServerEntry, ServerEntryError> {
+        Ok(self.server_settings(server)?.entry)
+    }
+
+    /// The same read with every member of the entry, for a caller that records
+    /// or compares it.
+    pub fn server_settings(&self, server: &str) -> Result<LocalServerSettings, ServerEntryError> {
         let request = json!({"op": "mcp.server_entry", "server": server});
         match self.peer.management(request) {
             Ok(McpManagementReply::Response(body)) => parse_server_entry(server, &body),
@@ -562,7 +662,10 @@ fn adapter_request(server: String, op: &str, params: Value) -> Value {
 /// Read an `mcp.server_entry` reply. The digest must be the lowercase SHA-256
 /// hex of the RFC 8785 bytes of `entry` itself, so a reply whose digest does
 /// not describe its own entry is refused rather than trusted.
-fn parse_server_entry(server: &str, body: &Value) -> Result<LocalServerEntry, ServerEntryError> {
+pub(crate) fn parse_server_entry(
+    server: &str,
+    body: &Value,
+) -> Result<LocalServerSettings, ServerEntryError> {
     let protocol = |reason: &str| ServerEntryError::Protocol(reason.to_string());
     if body.get("server").and_then(Value::as_str) != Some(server) {
         return Err(protocol("mcp.server_entry reply names another server"));
@@ -599,11 +702,17 @@ fn parse_server_entry(server: &str, body: &Value) -> Result<LocalServerEntry, Se
         .map(|arg| arg.as_str().map(str::to_owned))
         .collect::<Option<Vec<_>>>()
         .ok_or_else(|| protocol("mcp.server_entry args must be strings"))?;
-    Ok(LocalServerEntry {
-        server: server.to_string(),
-        command: command.to_string(),
-        args,
-        server_digest: digest.to_string(),
+    let mut members = entry.as_object().cloned().unwrap_or_default();
+    let env = members.remove("env");
+    Ok(LocalServerSettings {
+        entry: LocalServerEntry {
+            server: server.to_string(),
+            command: command.to_string(),
+            args,
+            server_digest: digest.to_string(),
+        },
+        members,
+        env,
     })
 }
 

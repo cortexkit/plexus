@@ -1329,6 +1329,7 @@ fn production_v23_round_trip_dispositions_and_routing() {
             | "connection_labels"
             | "connection_tool_choices"
             | "connection_tool_changes"
+            | "local_server_reviews"
             | "label_grants"
             | "label_grant_revocations"
             | "event_outbox_failures"

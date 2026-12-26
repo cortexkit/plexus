@@ -124,8 +124,8 @@ pub(super) async fn handle_frame(
                 .and_then(Value::as_str);
             let app_method = method.filter(|method| connections_app::is_method(method));
             let operator_op = method.and_then(app_ops::Method::parse);
-            if operator_op.is_some_and(|op| !op.admitted(&binding)) {
-                connections_app::reply(writer, &frame, Err(app_ops::unadmitted())).await?;
+            if let Some(op) = operator_op.filter(|op| !op.admitted(&binding)) {
+                connections_app::reply(writer, &frame, Err(app_ops::unadmitted(op))).await?;
                 return Ok(true);
             }
             if app_method.is_some_and(|method| !connections_app::admitted(method, &binding)) {
@@ -621,8 +621,8 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         writer,
         bindings: route_bindings,
     };
-    if method.and_then(app_ops::Method::parse).is_some() {
-        return connections_app::reply(writer, &frame, Err(app_ops::unadmitted())).await;
+    if let Some(op) = method.and_then(app_ops::Method::parse) {
+        return connections_app::reply(writer, &frame, Err(app_ops::unadmitted(op))).await;
     }
     if method.is_some_and(connections_app::is_method) {
         return connections_app::reply(writer, &frame, Err(connections_app::unadmitted())).await;

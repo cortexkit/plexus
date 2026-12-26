@@ -764,7 +764,14 @@ async fn frame_gate_walks_every_advertised_tool_and_management_operation_by_name
         {
             // App methods refuse with protocol errors, not legacy response envelopes.
             assert_eq!(frame.header.ty, FrameType::Error, "{body}");
-            assert_eq!(reply(frame)["code"], "caller_not_allowed", "{body}");
+            // Everybody who can't accept a changed local program gets the same
+            // answer about it, also a caller that no app method is open to.
+            let code = if body["method"] == crate::app_ops::ACCEPT_MCP_CHANGE {
+                "local_server_needs_this_computer"
+            } else {
+                "caller_not_allowed"
+            };
+            assert_eq!(reply(frame)["code"], code, "{body}");
         } else {
             assert_frame_denied(&body, frame);
         }

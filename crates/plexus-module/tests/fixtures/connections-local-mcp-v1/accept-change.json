@@ -1,0 +1,774 @@
+{
+  "accepted_program_does_not_start": {
+    "row": {
+      "app_key": "added__acme_files",
+      "args": [
+        "-y",
+        "@acme/mcp-files",
+        "/home/example/notes"
+      ],
+      "command": "npxx",
+      "connection_id": "plugin-added__acme_files",
+      "credential": null,
+      "enabled_for": 0,
+      "kind": "local",
+      "name": "Files",
+      "origin": "added",
+      "owner": "direct",
+      "plugin": "@local/plugin-acme-files",
+      "server": "acme-files",
+      "server_digest": "cc5e9ccab243b2eb501f1cedb7153400851fb5cf0a1db6efa5902ac15e6f68a4",
+      "start_error": "start_failed",
+      "state": "degraded"
+    },
+    "tools": {
+      "listing": "failed",
+      "tools": [
+        {
+          "description": null,
+          "label": "read",
+          "label_source": "server",
+          "name": "read_note",
+          "revision": "sha256:697ecd2ca7671035f497dc05195cc8972c148a0ca6f09c525150ba715a3f3b01",
+          "status": "active",
+          "tags": [],
+          "title": "Read note"
+        },
+        {
+          "description": null,
+          "label": "unclassified",
+          "label_source": "server",
+          "name": "write_note",
+          "revision": "sha256:6dd2a651a8c1baea90ddeff9bc3b3b25d43b1298c0f540d1b3bdd9c650b6c921",
+          "status": "active",
+          "tags": [],
+          "title": "Write note"
+        }
+      ]
+    }
+  },
+  "corrected_after_tools_were_listed": {
+    "after": {
+      "row": {
+        "app_key": "added__acme_files",
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "command": "/usr/bin/npx",
+        "connection_id": "plugin-added__acme_files",
+        "credential": null,
+        "enabled_for": 1,
+        "kind": "local",
+        "name": "Files",
+        "origin": "added",
+        "owner": "direct",
+        "plugin": "@local/plugin-acme-files",
+        "server": "acme-files",
+        "server_digest": "9691326a95d988c7ffcd9827b74922facf3f266949111615c6574886df7c4b6b",
+        "state": "active",
+        "tools": {
+          "held": 0,
+          "usable": 2
+        }
+      },
+      "tools": {
+        "listing": "listed",
+        "tools": [
+          {
+            "description": null,
+            "label": "read",
+            "label_source": "server",
+            "name": "read_note",
+            "revision": "sha256:bf36b0f7241b8c27c24ff0c0fc5be036dd16533486847703502569e275e456ae",
+            "status": "active",
+            "tags": [],
+            "title": "Read note"
+          },
+          {
+            "description": null,
+            "label": "unclassified",
+            "label_source": "server",
+            "name": "write_note",
+            "revision": "sha256:787f1f76412d0b5f0ddbb8491188e2871d09ea28e67a033f525b365b14442e1a",
+            "status": "active",
+            "tags": [],
+            "title": "Write note"
+          }
+        ]
+      }
+    },
+    "before": {
+      "row": {
+        "app_key": "added__acme_files",
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "change": {
+          "differs": [
+            "command"
+          ],
+          "reviewed": {
+            "args": [
+              "-y",
+              "@acme/mcp-files",
+              "/home/example/notes"
+            ],
+            "command": "npx",
+            "env_names": [
+              "FILES_MODE",
+              "FILES_TOKEN"
+            ]
+          }
+        },
+        "command": "/usr/bin/npx",
+        "connection_id": "plugin-added__acme_files",
+        "credential": null,
+        "enabled_for": 1,
+        "kind": "local",
+        "name": "Files",
+        "origin": "added",
+        "owner": "direct",
+        "plugin": "@local/plugin-acme-files",
+        "server": "acme-files",
+        "server_digest": "9691326a95d988c7ffcd9827b74922facf3f266949111615c6574886df7c4b6b",
+        "start_error": "server_changed",
+        "state": "degraded"
+      },
+      "tools": {
+        "listing": "failed",
+        "tools": [
+          {
+            "description": null,
+            "held_reason": "tool_changed_requires_approval",
+            "label": "read",
+            "label_source": "server",
+            "name": "read_note",
+            "revision": "sha256:bf36b0f7241b8c27c24ff0c0fc5be036dd16533486847703502569e275e456ae",
+            "status": "held",
+            "tags": [],
+            "title": "Read note"
+          },
+          {
+            "description": null,
+            "held_reason": "tool_changed_requires_approval",
+            "label": "unclassified",
+            "label_source": "server",
+            "name": "write_note",
+            "revision": "sha256:787f1f76412d0b5f0ddbb8491188e2871d09ea28e67a033f525b365b14442e1a",
+            "status": "held",
+            "tags": [],
+            "title": "Write note"
+          }
+        ]
+      }
+    },
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "connections.accept_mcp_change",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Accept the changed local program “Files” (/usr/bin/npx -y @acme/mcp-files /home/example/notes) for Ada"
+    },
+    "reply": {
+      "body": {
+        "outcome": "accepted"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.accept_mcp_change",
+      "params": {
+        "connection_id": "plugin-added__acme_files",
+        "server_digest": "9691326a95d988c7ffcd9827b74922facf3f266949111615c6574886df7c4b6b"
+      }
+    },
+    "while_reading": {
+      "row": {
+        "app_key": "added__acme_files",
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "command": "/usr/bin/npx",
+        "connection_id": "plugin-added__acme_files",
+        "credential": null,
+        "enabled_for": 1,
+        "kind": "local",
+        "name": "Files",
+        "origin": "added",
+        "owner": "direct",
+        "plugin": "@local/plugin-acme-files",
+        "server": "acme-files",
+        "server_digest": "9691326a95d988c7ffcd9827b74922facf3f266949111615c6574886df7c4b6b",
+        "state": "active"
+      },
+      "tools": {
+        "listing": "pending",
+        "tools": [
+          {
+            "description": null,
+            "label": "read",
+            "label_source": "server",
+            "name": "read_note",
+            "revision": "sha256:bf36b0f7241b8c27c24ff0c0fc5be036dd16533486847703502569e275e456ae",
+            "status": "active",
+            "tags": [],
+            "title": "Read note"
+          },
+          {
+            "description": null,
+            "label": "unclassified",
+            "label_source": "server",
+            "name": "write_note",
+            "revision": "sha256:787f1f76412d0b5f0ddbb8491188e2871d09ea28e67a033f525b365b14442e1a",
+            "status": "active",
+            "tags": [],
+            "title": "Write note"
+          }
+        ]
+      }
+    }
+  },
+  "corrected_before_the_first_list": {
+    "after": {
+      "row": {
+        "app_key": "added__acme_files",
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "command": "npx",
+        "connection_id": "plugin-added__acme_files",
+        "credential": null,
+        "enabled_for": 0,
+        "kind": "local",
+        "name": "Files",
+        "origin": "added",
+        "owner": "direct",
+        "plugin": "@local/plugin-acme-files",
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+        "state": "active",
+        "tools": {
+          "held": 0,
+          "usable": 2
+        }
+      },
+      "tools": {
+        "listing": "listed",
+        "tools": [
+          {
+            "description": null,
+            "label": "read",
+            "label_source": "server",
+            "name": "read_note",
+            "revision": "sha256:c021ba237ecbd519c9a8d50fc206acd3eb2799bc053f6b7f65d7875321852834",
+            "status": "active",
+            "tags": [],
+            "title": "Read note"
+          },
+          {
+            "description": null,
+            "label": "unclassified",
+            "label_source": "server",
+            "name": "write_note",
+            "revision": "sha256:6855d25716b7cea74b64a85cfd75f76f496081bb2d580a4a3cabdb5dc4d3fe7b",
+            "status": "active",
+            "tags": [],
+            "title": "Write note"
+          }
+        ]
+      }
+    },
+    "before": {
+      "row": {
+        "app_key": "added__acme_files",
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "change": {
+          "differs": [
+            "command"
+          ],
+          "reviewed": {
+            "args": [
+              "-y",
+              "@acme/mcp-files",
+              "/home/example/notes"
+            ],
+            "command": "npxx",
+            "env_names": [
+              "FILES_MODE",
+              "FILES_TOKEN"
+            ]
+          }
+        },
+        "command": "npx",
+        "connection_id": "plugin-added__acme_files",
+        "credential": null,
+        "enabled_for": 0,
+        "kind": "local",
+        "name": "Files",
+        "origin": "added",
+        "owner": "direct",
+        "plugin": "@local/plugin-acme-files",
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+        "start_error": "server_changed",
+        "state": "degraded"
+      },
+      "tools": {
+        "listing": "failed",
+        "tools": []
+      }
+    },
+    "before_the_correction": {
+      "row": {
+        "app_key": "added__acme_files",
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "command": "npxx",
+        "connection_id": "plugin-added__acme_files",
+        "credential": null,
+        "enabled_for": 0,
+        "kind": "local",
+        "name": "Files",
+        "origin": "added",
+        "owner": "direct",
+        "plugin": "@local/plugin-acme-files",
+        "server": "acme-files",
+        "server_digest": "cc5e9ccab243b2eb501f1cedb7153400851fb5cf0a1db6efa5902ac15e6f68a4",
+        "start_error": "start_failed",
+        "state": "degraded"
+      },
+      "tools": {
+        "listing": "failed",
+        "tools": []
+      }
+    },
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "connections.accept_mcp_change",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Accept the changed local program “Files” (npx -y @acme/mcp-files /home/example/notes)"
+    },
+    "reply": {
+      "body": {
+        "outcome": "accepted"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.accept_mcp_change",
+      "params": {
+        "connection_id": "plugin-added__acme_files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+      }
+    },
+    "while_reading": {
+      "row": {
+        "app_key": "added__acme_files",
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "command": "npx",
+        "connection_id": "plugin-added__acme_files",
+        "credential": null,
+        "enabled_for": 0,
+        "kind": "local",
+        "name": "Files",
+        "origin": "added",
+        "owner": "direct",
+        "plugin": "@local/plugin-acme-files",
+        "server": "acme-files",
+        "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575",
+        "state": "active"
+      },
+      "tools": {
+        "listing": "pending",
+        "tools": []
+      }
+    }
+  },
+  "declined": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "connections.accept_mcp_change",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Accept the changed local program “Files” (npxx -y @acme/mcp-files /home/example/notes)"
+    },
+    "reply": {
+      "body": {
+        "outcome": "declined"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.accept_mcp_change",
+      "params": {
+        "connection_id": "plugin-added__acme_files",
+        "server_digest": "cc5e9ccab243b2eb501f1cedb7153400851fb5cf0a1db6efa5902ac15e6f68a4"
+      }
+    }
+  },
+  "refusals": {
+    "adapter_protocol_error": {
+      "reply": {
+        "body": {
+          "code": "adapter_protocol_error",
+          "detail": {
+            "retryable": false
+          },
+          "message": "the program that runs local servers on this computer sent an invalid reply"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__acme_files",
+          "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+        }
+      }
+    },
+    "adapter_unavailable": {
+      "reply": {
+        "body": {
+          "code": "adapter_unavailable",
+          "detail": {
+            "retryable": true
+          },
+          "message": "the program that runs local servers on this computer could not be reached"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__acme_files",
+          "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+        }
+      }
+    },
+    "invalid_digest": {
+      "reply": {
+        "body": {
+          "code": "invalid_request",
+          "message": "server_digest must be a lowercase SHA-256 hex digest"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__acme_files",
+          "server_digest": "7B62416D792BD53E468C7C678B51C238D54A092DC9C1C047CA3944D725396B6B"
+        }
+      }
+    },
+    "local_server_needs_this_computer": {
+      "bind": {
+        "epoch": 3,
+        "identity": {
+          "harness": "fed-app:f05fcd1fe8d7be51f79bf91c6b7cf285",
+          "project_root": "/",
+          "session": "fed-peer-sample-app"
+        },
+        "op": "route.bind",
+        "principal": {
+          "kind": "reserved",
+          "module_id": "callosum"
+        },
+        "route_channel": 17,
+        "scope": {
+          "attributes": {
+            "federated": {
+              "pairing_id": "00000000-0000-4000-8000-000000000001:0",
+              "peer_class": "app",
+              "peer_fingerprint": "f05fcd1fe8d7be51f79bf91c6b7cf285",
+              "peer_name": "sample-app"
+            }
+          },
+          "kind": "federated",
+          "owner": {
+            "kind": "reserved",
+            "module_id": "callosum"
+          },
+          "owner_authorized": false,
+          "ref": "fed-base:f05fcd1fe8d7be51f79bf91c6b7cf285:00000000-0000-4000-8000-000000000001:0",
+          "scope_epoch": 2
+        },
+        "target": {
+          "kind": "management_surface",
+          "module_id": "plexus"
+        }
+      },
+      "reply": {
+        "body": {
+          "code": "local_server_needs_this_computer",
+          "message": "a changed local program can be accepted only from the desktop app on this computer"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__acme_files",
+          "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+        }
+      }
+    },
+    "not_added_server": {
+      "reply": {
+        "body": {
+          "code": "not_added_server",
+          "message": "this connection is not an added local MCP server"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__teamdocs",
+          "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+        }
+      }
+    },
+    "server_changed": {
+      "reply": {
+        "body": {
+          "code": "server_changed",
+          "message": "this local server's settings changed after they were reviewed"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__acme_files",
+          "server_digest": "4f4d4357a1edb11b3c3bb4bafff0dea02a4c279ba70978e337a1703d6859a575"
+        }
+      }
+    },
+    "server_changed_while_asking": {
+      "check": {
+        "kind": "operation",
+        "op": "operator.confirm",
+        "operation": "connections.accept_mcp_change",
+        "route_channel": 17,
+        "route_epoch": 3,
+        "summary": "Accept the changed local program “Files” (npx -y @acme/mcp-files /home/example/notes --allow-delete)"
+      },
+      "reply": {
+        "body": {
+          "code": "server_changed",
+          "message": "this local server's settings changed after they were reviewed"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__acme_files",
+          "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+        }
+      },
+      "row_after": {
+        "app_key": "added__acme_files",
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "change": {
+          "differs": [
+            "command"
+          ],
+          "reviewed": {
+            "args": [
+              "-y",
+              "@acme/mcp-files",
+              "/home/example/notes"
+            ],
+            "command": "npx",
+            "env_names": [
+              "FILES_MODE",
+              "FILES_TOKEN"
+            ]
+          }
+        },
+        "command": "/opt/npx",
+        "connection_id": "plugin-added__acme_files",
+        "credential": null,
+        "enabled_for": 0,
+        "kind": "local",
+        "name": "Files",
+        "origin": "added",
+        "owner": "direct",
+        "plugin": "@local/plugin-acme-files",
+        "server": "acme-files",
+        "server_digest": "2ce1570816d99353baa02be118e51504e1481527804907d494f84562eb6e2b97",
+        "start_error": "server_changed",
+        "state": "degraded"
+      }
+    },
+    "server_not_configured": {
+      "reply": {
+        "body": {
+          "code": "server_not_configured",
+          "message": "this local server is not in this computer's settings"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__acme_files",
+          "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+        }
+      }
+    },
+    "unknown_connection": {
+      "reply": {
+        "body": {
+          "code": "unknown_connection",
+          "message": "there is no connection with that id on this route"
+        },
+        "type": "Error"
+      },
+      "request": {
+        "method": "connections.accept_mcp_change",
+        "params": {
+          "connection_id": "plugin-added__other",
+          "server_digest": "7b62416d792bd53e468c7c678b51c238d54a092dc9c1c047ca3944d725396b6b"
+        }
+      }
+    }
+  },
+  "rows": {
+    "added_by_an_older_version": {
+      "app_key": "added__acme_files",
+      "args": [
+        "-y",
+        "@acme/mcp-files",
+        "/home/example/notes"
+      ],
+      "change": {
+        "reviewed": {
+          "args": [
+            "-y",
+            "@acme/mcp-files",
+            "/home/example/notes"
+          ],
+          "command": "npx"
+        }
+      },
+      "command": "/usr/bin/npx",
+      "connection_id": "plugin-added__acme_files",
+      "credential": null,
+      "enabled_for": 0,
+      "kind": "local",
+      "name": "Files",
+      "origin": "added",
+      "owner": "direct",
+      "plugin": "@local/plugin-acme-files",
+      "server": "acme-files",
+      "server_digest": "9691326a95d988c7ffcd9827b74922facf3f266949111615c6574886df7c4b6b",
+      "start_error": "server_changed",
+      "state": "degraded"
+    },
+    "changed_under_an_older_version": {
+      "app_key": "added__acme_files",
+      "args": [
+        "-y",
+        "@acme/mcp-files",
+        "/home/example/notes"
+      ],
+      "change": {},
+      "command": "/usr/bin/npx",
+      "connection_id": "plugin-added__acme_files",
+      "credential": null,
+      "enabled_for": 0,
+      "kind": "local",
+      "name": "Files",
+      "origin": "added",
+      "owner": "direct",
+      "plugin": "@local/plugin-acme-files",
+      "server": "acme-files",
+      "server_digest": "9691326a95d988c7ffcd9827b74922facf3f266949111615c6574886df7c4b6b",
+      "start_error": "server_changed",
+      "state": "degraded"
+    },
+    "only_a_variable_changed": {
+      "app_key": "added__acme_files",
+      "args": [
+        "-y",
+        "@acme/mcp-files",
+        "/home/example/notes"
+      ],
+      "change": {
+        "differs": [
+          "env"
+        ],
+        "reviewed": {
+          "args": [
+            "-y",
+            "@acme/mcp-files",
+            "/home/example/notes"
+          ],
+          "command": "npx",
+          "env_names": [
+            "FILES_MODE",
+            "FILES_TOKEN"
+          ]
+        }
+      },
+      "command": "npx",
+      "connection_id": "plugin-added__acme_files",
+      "credential": null,
+      "enabled_for": 0,
+      "kind": "local",
+      "name": "Files",
+      "origin": "added",
+      "owner": "direct",
+      "plugin": "@local/plugin-acme-files",
+      "server": "acme-files",
+      "server_digest": "bdbc3ad58ee178423de091e651fed38b28800b6c514bc3b3547f5b9ee43fa5c0",
+      "start_error": "server_changed",
+      "state": "degraded"
+    }
+  },
+  "unchanged": {
+    "reply": {
+      "body": {
+        "outcome": "unchanged"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "connections.accept_mcp_change",
+      "params": {
+        "connection_id": "plugin-added__acme_files",
+        "server_digest": "9691326a95d988c7ffcd9827b74922facf3f266949111615c6574886df7c4b6b"
+      }
+    }
+  }
+}

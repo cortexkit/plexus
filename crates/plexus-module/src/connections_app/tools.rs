@@ -62,7 +62,7 @@ fn refuse(refusal: ToolRefusal) -> ErrorBody {
     }
 }
 
-fn local_change_elsewhere() -> ErrorBody {
+pub(super) fn local_change_elsewhere() -> ErrorBody {
     ErrorBody::new(
         "local_server_needs_this_computer",
         "a changed local program can be accepted only from the desktop app on this computer",

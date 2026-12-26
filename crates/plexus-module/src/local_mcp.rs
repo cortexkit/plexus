@@ -8,7 +8,9 @@
 
 use plexus_core::catalog::{check_local_server_entry, CatalogError, LocalEntryCheck};
 use plexus_core::storage::catalog_plugins::LocalServerRecord;
-use plexus_core::{LocalServerEntry, LocalServerListing, ServerEntryError, ServerListError};
+use plexus_core::{
+    LocalServerEntry, LocalServerListing, LocalServerSettings, ServerEntryError, ServerListError,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
@@ -79,11 +81,24 @@ pub(crate) fn reviewed_entry(
     state: &ModuleState,
     server: &str,
     reviewed_digest: &str,
-) -> Result<LocalServerEntry, LocalRefusal> {
-    let entry = state
+) -> Result<LocalServerSettings, LocalRefusal> {
+    let settings = present_entry(state, server)?;
+    if settings.entry().server_digest != reviewed_digest {
+        return Err(SERVER_CHANGED);
+    }
+    Ok(settings)
+}
+
+/// Read the adapter's entry for `server`, whatever its digest. Blocks on the
+/// adapter's route.
+pub(crate) fn present_entry(
+    state: &ModuleState,
+    server: &str,
+) -> Result<LocalServerSettings, LocalRefusal> {
+    state
         .runtime
         .local_mcp
-        .server_entry(server)
+        .server_settings(server)
         .map_err(|error| match error {
             ServerEntryError::NotConfigured => SERVER_NOT_CONFIGURED,
             ServerEntryError::Unavailable => ADAPTER_UNAVAILABLE,
@@ -96,11 +111,7 @@ pub(crate) fn reviewed_entry(
                 );
                 ADAPTER_PROTOCOL_ERROR
             }
-        })?;
-    if entry.server_digest != reviewed_digest {
-        return Err(SERVER_CHANGED);
-    }
-    Ok(entry)
+        })
 }
 
 /// Check that an added local server is still the program the person saw:

@@ -26,18 +26,9 @@ fn digest(entry: &Value) -> String {
     crate::jcs::sha256_hex(&crate::jcs::canonicalize(entry).unwrap())
 }
 
-fn entry(adapter: &Value) -> LocalServerEntry {
-    LocalServerEntry {
-        server: SERVER.into(),
-        command: "npx".into(),
-        args: adapter["args"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|arg| arg.as_str().unwrap().to_owned())
-            .collect(),
-        server_digest: digest(adapter),
-    }
+fn entry(adapter: &Value) -> LocalServerSettings {
+    let reply = json!({"server": SERVER, "entry": adapter, "server_digest": digest(adapter)});
+    crate::mcp_route::parse_server_entry(SERVER, &reply).unwrap()
 }
 
 fn open(label: &str) -> (Scratch, Arc<PlexusStore>) {
@@ -55,7 +46,11 @@ fn tag(package: &str) -> Option<String> {
     ))
 }
 
-fn add_local(store: &PlexusStore, entry: &LocalServerEntry, reviewed: &str) -> AddLocalMcpOutcome {
+fn add_local(
+    store: &PlexusStore,
+    entry: &LocalServerSettings,
+    reviewed: &str,
+) -> AddLocalMcpOutcome {
     store
         .add_local_mcp(
             AddedLocalMcpManifest::new("Files", SERVER).unwrap(),
@@ -98,7 +93,7 @@ fn adding_refuses_an_entry_that_is_not_the_reviewed_one() {
 fn a_local_grant_needs_a_readable_record_and_the_seen_digest() {
     let (_scratch, store) = open("local-grant-record");
     let read = entry(&adapter_entry(&[]));
-    add_local(&store, &read, &read.server_digest);
+    add_local(&store, &read, &read.entry().server_digest);
     let sha = store
         .catalog_plugin_installs()
         .unwrap()
@@ -133,7 +128,7 @@ fn a_local_grant_needs_a_readable_record_and_the_seen_digest() {
                     "ada",
                     PACKAGE,
                     &sha,
-                    Some(&read.server_digest),
+                    Some(&read.entry().server_digest),
                     "r"
                 )
                 .unwrap(),
@@ -264,7 +259,8 @@ fn a_forged_record_never_loads_a_catalog_connection_as_mcp_stdio() {
         )
         .unwrap();
     let first = adapter_entry(&[]);
-    let record = serde_json::to_string(&record_for(&entry(&first), &digest(&first))).unwrap();
+    let record =
+        serde_json::to_string(&record_for(entry(&first).entry(), &digest(&first))).unwrap();
     store.sql_for_test(|conn| {
         conn.execute(
             "UPDATE app_manifests SET manifest_json=json_set(manifest_json,

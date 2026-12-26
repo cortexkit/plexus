@@ -169,9 +169,9 @@ pub use mcp_remote::{
 };
 pub use mcp_route::{
     CapabilityCache, ExpectDigestSupport, LocalRouteObserver, LocalServerEntry, LocalServerListing,
-    McpManagementReply, McpRouteConnection, McpRouteError, McpRouteFrame, McpRoutePeer,
-    McpRouteServedFrom, McpRouteTransport, RouteDiscoveryError, ServerEntryError, ServerListError,
-    SubcMcpRoutePeer, EXPECT_DIGEST_CAPABILITY,
+    LocalServerSettings, McpManagementReply, McpRouteConnection, McpRouteError, McpRouteFrame,
+    McpRoutePeer, McpRouteServedFrom, McpRouteTransport, RouteDiscoveryError, ServerEntryError,
+    ServerListError, SubcMcpRoutePeer, EXPECT_DIGEST_CAPABILITY,
 };
 pub use poller::{
     CursorAdvance, CursorError, CursorStrategy, DerivedEvent, OrderedTimestampStrategy, PollCycle,

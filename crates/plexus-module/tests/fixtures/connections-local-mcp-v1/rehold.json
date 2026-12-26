@@ -34,6 +34,23 @@
       "/home/example/notes",
       "--allow-delete"
     ],
+    "change": {
+      "differs": [
+        "args"
+      ],
+      "reviewed": {
+        "args": [
+          "-y",
+          "@acme/mcp-files",
+          "/home/example/notes"
+        ],
+        "command": "npx",
+        "env_names": [
+          "FILES_MODE",
+          "FILES_TOKEN"
+        ]
+      }
+    },
     "command": "npx",
     "connection_id": "plugin-added__acme_files",
     "credential": null,

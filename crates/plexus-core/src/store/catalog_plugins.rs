@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod access;
 #[path = "catalog_plugins/added.rs"]
 mod added;
+#[path = "catalog_plugins/local_reviews.rs"]
+mod local_reviews;
 #[path = "catalog_plugins/skills.rs"]
 mod skills;
 use access::records::{accept_reach_on_conn, forget_reach_on_conn};
@@ -36,6 +38,8 @@ pub use added::{
     is_local_plugin, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
     AddedMcpTarget, LocalEntryObservation, LocalServer, LocalServerRecord, McpAuth,
 };
+pub use local_reviews::AcceptLocalChange;
+pub(super) use local_reviews::{accept_recorded_entry, change_on_conn, LocalServerChange};
 pub use skills::{
     GrantedSkillPackage, PluginSkill, PluginSkillFile, PluginSkillIndex, PluginSkillProblem,
 };

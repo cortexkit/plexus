@@ -39,6 +39,7 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   row: `origin: "added"`, `kind: "local"`, `server`, the program as `command`
   and `args` from the adapter's entry, and `server_digest`. The row never
   carries the entry's environment: neither plain values nor vault references.
+  Only the names of its variables can stand in `change` (see below).
   Like every plugin install row it has `enabled_for`, how many Fonsos may use
   the server; the `not_added` row below has none, since nothing is installed.
   Next to it is a server in the adapter's settings that no connection uses
@@ -82,28 +83,146 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   checks the digest, local calls are refused as not sent with
   `adapter_unavailable`; once the adapter has advertised the check, it is
   always sent.
-- Accepting a changed program: approving a held tool of a local server
-  whose entry is not the reviewed one records the new digest as reviewed.
-  Only this computer's own desktop app may do that; any other route,
-  including a paired desktop or a phone, is refused with
-  `local_server_needs_this_computer` before Verify it's you. That check
-  names the program being accepted. An approval that activates no held tool,
-  or a declined check, leaves the reviewed digest unchanged.
-- Recovering when the first list is refused with `server_changed`: the
-  adapter checked the reviewed digest and refused before listing anything,
-  so the connection has no tool rows to approve. Either restore the
-  reviewed settings entry in the adapter's settings, after which the next
-  list succeeds, or remove the server with `connections.remove_mcp` and add
-  it again with the adopt form at the new digest.
+- `accept-change.json`: the person accepts the changed program with
+  `connections.accept_mcp_change`. See "Accepting a changed program" below.
 - `remove.json`: `connections.remove_mcp` after Verify it's you removes the
   connection, its grants and its rules. The adapter's settings are untouched;
-  the Desktop removes the entry with its own settings change.
+  the Desktop removes the entry with its own settings change. See "Removing a
+  server" below.
 - `grant.json`: `plugin_access.grant {agent_id, package, server_digest}` for a
   local server. `server_digest` is the digest the person saw on the overview
   row and is required (`missing_digest`). A digest that is not the recorded
   one, or a recorded one the adapter's entry no longer matches
   (`entry_changed`), is refused with `server_changed`; reading the changed
   entry also holds the tools.
+
+## Accepting a changed program
+
+While the adapter's entry is not the one that the person reviewed, every tool
+of the server is held and no call reaches the program. The person can accept
+the changed program, or put the reviewed entry back in the adapter's settings.
+
+### `change` in the overview row
+
+`change` says that the program waits to be accepted; every member in it can be
+missing. A member of `change` is missing when Plexus does not know it. The
+row's `command` and `args` are the present ones.
+
+- `reviewed`: the program that the person accepted last, with its `command`,
+  its `args` and in `env_names` the names of its variables. Values are never
+  shown.
+- `differs`: the names of the entry's members that are not the reviewed ones:
+  `command`, `args`, `cwd`, `env`, and what the adapter adds to its entries
+  later. `env` also stands there when only a variable's value changed.
+
+A version of Plexus without `change` kept less about a server. If the server
+was added by such a version, `env_names` and `differs` are missing until the
+person has accepted a program once more. If the entry also changed under that
+version, `reviewed` is missing, too, and `change` is `{}`. The server can be
+accepted all the same.
+
+The overview's digest moves when `change` or the row's `server_digest` does.
+
+### `connections.accept_mcp_change {connection_id, server_digest}`
+
+`server_digest` is the one from the row that the person saw. Plexus reads the
+entry again, before it asks and once more after the answer. One Verify it's you
+step names the program and the Fonsos that can use it; when there are too many
+names, or one is unknown, it says how many they are. The replies:
+
+- `{"outcome": "accepted"}`: the entry is the reviewed one now. A tool that was
+  held only because the program changed is active again, if its input schema and
+  the annotations that the server gives it (such as `readOnlyHint`) are the
+  approved ones. A tool that the person switched off
+  stays off, and one that is held for another reason stays held. The
+  connection, its name, its Fonsos and every "Don't allow" stay. An "Always
+  allow" that names a tool of this server and the open requests for one are
+  withdrawn, because the person gave them for the earlier program.
+- `{"outcome": "declined"}`: nothing changed.
+- `{"outcome": "unchanged"}`: the entry is already the reviewed one. Nothing
+  was asked.
+
+After `accepted` Plexus reads the tool list at once. A tool that is new or
+defined differently waits for approval. If the server never had a complete
+list, this is its first one, and its tools are active as after an installation.
+
+Each refusal leaves the reviewed program and the tools as they were. They all
+come before the question. Those about the entry and the adapter can also come
+after the person's answer, because Plexus reads the entry again then:
+
+- `local_server_needs_this_computer`: the request did not come from the desktop
+  app on the computer that runs the server. A paired desktop (recorded with its
+  bind), a phone, a Fonso and a flow all get it.
+- `server_changed`: the entry has another digest than `server_digest`. The
+  overview has the present entry.
+- `server_not_configured`, `adapter_unavailable` and `adapter_protocol_error`,
+  as when a server is added.
+- `not_added_server`: the connection is not a local server that the person
+  added. `unknown_connection`: there is no such connection.
+- `invalid_request` for a malformed digest.
+
+### When the list has been read
+
+An app that shows "Reading its tools" after `accepted` looks at `listing` in
+the reply of `connections.tools`:
+
+- `pending`: the list is not read yet. The row's `state` is `active`, or
+  `degraded` when the adapter already could not be reached. It has no `change`,
+  and no `tools` with the numbers of tools.
+- `listed`: the list was read. `state` is `active`, also when the list is the
+  same as before.
+- `failed`: the list could not be read, and `state` is `degraded`. `start_error`
+  says why when the program did not start, and is missing when the adapter could
+  not be reached. The tools known from before are still listed, and Plexus tries
+  again by itself.
+
+Whichever way the reading ends, `listing` changes, so the overview's digest
+moves and `connections.watch` sends the new one.
+
+If the entry changes again before the list is read, the row has `change` again.
+Then the app shows that instead of waiting for the list.
+
+### What `accept-change.json` has
+
+- `corrected_after_tools_were_listed`: the program was corrected after its tools
+  had been listed. `before`, `while_reading` and `after` have the overview row
+  and the reply of `connections.tools` at each step.
+- `corrected_before_the_first_list`: the same for a server that never listed a
+  tool, because its program was mistyped (`npxx`). `before_the_correction` is
+  what the person saw first.
+- `accepted_program_does_not_start`: the row and the tools after the accepted
+  program failed to start.
+- `declined`, `unchanged` and `refusals`: the other replies.
+- `rows`: a row in which only a variable's value differs, one of a server that
+  an older version added, and one whose entry changed under that version.
+
+### Other ways
+
+Approving a held tool with `connections.tools.approve` accepts the program,
+too, for apps that do not know this operation. Only this computer's own desktop
+app may do that; any other route is refused with
+`local_server_needs_this_computer` before Verify it's you, and that check names
+the program. The tools that were not approved stay held at every later list, and
+an "Always allow" for a tool of the server is withdrawn as above. An approval
+that activates no held tool, or a declined check, accepts nothing.
+
+When the reviewed entry is back in the adapter's settings, Plexus makes the
+tools active again in the step in which it reads that entry, by the same
+comparison as at an acceptance. Every rule, setting and open request is as it
+was before the change.
+
+## Removing a server
+
+`connections.remove_mcp {connection_id}` asks for Verify it's you and removes
+the connection, the access of all Fonsos, their rules and their open requests.
+It does not ask the adapter, so it also works when the entry is already gone
+from the settings.
+
+An app that removes both the server and its entry first calls
+`connections.remove_mcp` and then removes the entry from the settings. If the
+person declines, nothing has changed. If the second step fails, the overview
+shows the server as `not_added`, and the person can add it again or remove it
+from the settings.
 
 ## Regenerating samples
 

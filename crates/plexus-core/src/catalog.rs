@@ -13,7 +13,8 @@ use crate::mcp_remote::{
     DiscoveredAction, McpConnection, McpRemoteConfig, McpRemoteError, McpRemoteTransport,
 };
 use crate::mcp_route::{
-    McpRouteConnection, McpRoutePeer, McpRouteTransport, RouteDiscoveryError, ServerEntryError,
+    LocalServerSettings, McpRouteConnection, McpRoutePeer, McpRouteTransport, RouteDiscoveryError,
+    ServerEntryError,
 };
 use crate::rest_api::{RestConnection, RestTransport};
 use crate::storage::catalog_plugins::{LocalServer, LocalServerRecord};
@@ -228,8 +229,8 @@ fn check_local_server_entry_inner(
             None,
         );
     };
-    let entry = match route.server_entry(&recorded.server) {
-        Ok(entry) => entry,
+    let settings = match route.server_settings(&recorded.server) {
+        Ok(settings) => settings,
         Err(ServerEntryError::NotConfigured) => {
             fail(Some(("server_not_configured", None)));
             return Err(CatalogError::LocalServer("server_not_configured".into()));
@@ -249,7 +250,18 @@ fn check_local_server_entry_inner(
             return Err(CatalogError::LocalServer("adapter_protocol_error".into()));
         }
     };
-    match store.observe_local_server_entry(principal, connection_id, &entry)? {
+    record_local_server_entry(store, principal, connection_id, &settings)
+}
+
+/// Record an entry that was just read for a local connection. A changed digest
+/// holds every tool again.
+pub fn record_local_server_entry(
+    store: &PlexusStore,
+    principal: &str,
+    connection_id: &str,
+    settings: &LocalServerSettings,
+) -> Result<LocalEntryCheck, CatalogError> {
+    match store.observe_local_server_entry(principal, connection_id, settings)? {
         crate::storage::catalog_plugins::LocalEntryObservation::Missing => {
             Err(CatalogError::Manifest)
         }
@@ -261,6 +273,14 @@ fn check_local_server_entry_inner(
                 target: "catalog",
                 %connection_id,
                 "local MCP server settings changed; its tools are held for review"
+            );
+            Ok(LocalEntryCheck::Changed)
+        }
+        crate::storage::catalog_plugins::LocalEntryObservation::Restored => {
+            tracing::info!(
+                target: "catalog",
+                %connection_id,
+                "local MCP server settings are the reviewed ones again; the tools held for the change are active"
             );
             Ok(LocalEntryCheck::Changed)
         }

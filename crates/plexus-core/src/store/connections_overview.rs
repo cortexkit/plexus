@@ -115,7 +115,8 @@ struct ToolCounts {
 
 /// What an added local server's row adds: the adapter server and the program
 /// it runs, from the settings entry recorded at the last read. The entry's
-/// environment is never copied here.
+/// environment is never copied here, except the names of its variables in
+/// `change`.
 #[derive(Serialize)]
 struct LocalServerFacts {
     kind: &'static str,
@@ -123,6 +124,9 @@ struct LocalServerFacts {
     command: String,
     args: Vec<String>,
     server_digest: String,
+    /// Only while the entry isn't the one the person reviewed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    change: Option<super::catalog_plugins::LocalServerChange>,
     /// Why the program did not start at the last discovery, while the
     /// connection is degraded.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -152,6 +156,7 @@ fn local_server_facts(
         command: entry.command,
         args: entry.args,
         server_digest: entry.server_digest,
+        change: None,
         start_error: text("start_error"),
         env_var: text("env_var"),
     })
@@ -537,16 +542,16 @@ fn read_connections(
                 text: problem.text(),
             });
         let kind: Option<String> = row.get(8)?;
-        let local = if origin.is_some() && kind.as_deref() == Some("mcp_stdio") {
-            local_server_facts(
-                &row.get::<_, String>(9)?,
-                &row.get::<_, String>(10)?,
-                &state,
-            )
-        } else {
-            None
-        };
-        let key = (row.get(2)?, row.get(0)?);
+        let key: (String, String) = (row.get(2)?, row.get(0)?);
+        let mut local = None;
+        if origin.is_some() && kind.as_deref() == Some("mcp_stdio") {
+            let config: String = row.get(9)?;
+            local = local_server_facts(&config, &row.get::<_, String>(10)?, &state);
+            if let Some(local) = &mut local {
+                local.change =
+                    super::catalog_plugins::change_on_conn(conn, (&key.0, &key.1), &config)?;
+            }
+        }
         let tools = tool_counts.remove(&key);
         let access = plugin
             .as_ref()

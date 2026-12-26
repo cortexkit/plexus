@@ -1509,6 +1509,64 @@ mod seeded_rehearsal_tests {
         );
     }
 
+    /// A local MCP server that an older version added keeps its record byte for
+    /// byte, and the table about reviewed programs starts empty.
+    #[test]
+    fn seeded_schema_110_backup_adds_an_empty_table_of_reviewed_programs() {
+        const NAME: &str =
+            "seeded_rehearsal_tests::seeded_schema_110_backup_adds_an_empty_table_of_reviewed_programs";
+        const ENV: &str = "PLEXUS_SEEDED_110_BACKUP";
+        if let Ok(path) = std::env::var(ENV) {
+            let copy = private_source_copy(&path);
+            let path = copy.path().to_str().unwrap();
+            let before = row_snapshot(path, "connections", None);
+            run(path);
+            assert_eq!(row_snapshot(path, "connections", None), before);
+            return;
+        }
+        let source = plexus_core::test_scratch::Scratch::database("seeded-schema-110");
+        let path = source.path().to_str().unwrap();
+        let inner = cortexkit_store::open_sqlite(&plexus_store_descriptor(path)).unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        let boundary = migrations.iter().take_while(|m| m.version <= 110).count();
+        inner.migrate("plexus", &migrations[..boundary]).unwrap();
+        inner
+            .with_conn_fenced(|conn| {
+                conn.execute(
+                    "INSERT INTO connections (principal,connection_id,app_key,status,
+                         created_at_ms,updated_at_ms,generation,transport_config)
+                     VALUES ('direct','plugin-added__files','added__files','active',1,2,3,?1)",
+                    [r#"{"server":"files","command":"npx","args":[],"server_digest":"a","reviewed_digest":"a"}"#],
+                )
+            })
+            .unwrap();
+        drop(inner);
+        let output = bounded_output(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, path),
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for line in [
+            "schema version: 110 ->",
+            "tables with row drift: 0",
+            "second migration run: unchanged",
+        ] {
+            assert!(stdout.contains(line), "{line}: {stdout}");
+        }
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.contains("local_server_reviews") && line.ends_with("created")),
+            "{stdout}"
+        );
+    }
+
     #[test]
     fn seeded_schema_89_backup_preserves_watches_without_arming_retries() {
         const NAME: &str =
