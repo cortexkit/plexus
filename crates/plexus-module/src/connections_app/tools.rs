@@ -175,8 +175,7 @@ impl Request {
                     .map_err(refuse)
             })
             .await?;
-        let plugins =
-            blocking_section(|| state.runtime.plugin_tools.current_for_apps(state.store()));
+        let plugins = blocking_section(|| state.runtime.plugin_tools.refresh(state.store()));
         if let Some(left_out) = plugins.left_out().get(&connection) {
             for row in &mut listing.tools {
                 row.not_offered = left_out.get(&row.name).map(|tool| tool.reason.code());

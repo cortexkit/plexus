@@ -269,8 +269,17 @@ pub(crate) type RevokedPlugins = BTreeSet<(String, String)>;
 
 pub(super) struct PluginTools {
     state: RwLock<PluginToolState>,
+    /// Held while a snapshot is built, so that calls that need the same one
+    /// wait for it instead of building their own.
+    building: Mutex<()>,
     status_changed: tokio::sync::Notify,
+    /// Called after each build, before it's published.
+    #[cfg(test)]
+    after_build: Mutex<Option<AfterBuild>>,
 }
+
+#[cfg(test)]
+type AfterBuild = Box<dyn FnMut() + Send>;
 
 struct PluginToolState {
     revoked: RevokedPlugins,
@@ -287,7 +296,10 @@ impl PluginTools {
                 revoked,
                 snapshot: Arc::new(snapshot),
             }),
+            building: Mutex::new(()),
             status_changed: tokio::sync::Notify::new(),
+            #[cfg(test)]
+            after_build: Mutex::new(None),
         }
     }
 
@@ -296,13 +308,16 @@ impl PluginTools {
         self.status_changed.notify_one();
     }
 
+    /// Build the snapshot again, also when the store reported no change: a
+    /// guide that is added to an older install isn't reported.
     pub(super) fn replace(&self, store: &PlexusStore) {
-        let mut state = self.state.write().expect("plugin snapshot lock");
-        let snapshot = PluginSnapshot::load_or_disable(store, &state.revoked);
-        state.replace(snapshot);
+        self.build(store, true);
     }
 
     pub(super) fn set_revoked(&self, store: &PlexusStore, revoked: &RevokedPlugins) {
+        // Nobody may get the earlier snapshot once a plugin is revoked, so
+        // this one build does make the readers wait. A build that runs beside
+        // it notices the new set and starts again.
         let mut state = self.state.write().expect("plugin snapshot lock");
         state.replace(PluginSnapshot::load_or_disable(store, revoked));
         let changed = state.revoked != *revoked;
@@ -310,6 +325,47 @@ impl PluginTools {
         if changed {
             self.status_changed.notify_one();
         }
+    }
+
+    /// The snapshot of the store's present state, built only if nobody else
+    /// built it yet.
+    pub(super) fn refresh(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
+        self.build(store, false)
+    }
+
+    /// Reading all definitions takes a while, so it happens without the lock on
+    /// the state, and calls that can use the present snapshot go on. What was
+    /// read may be a mix of two states if something changed meanwhile. Then it
+    /// is thrown away and read again.
+    fn build(&self, store: &PlexusStore, always: bool) -> Arc<PluginSnapshot> {
+        let _building = self.building.lock().expect("plugin snapshot build lock");
+        let structure = || store.subscribe_connections_overview().borrow().structure;
+        loop {
+            let before = structure();
+            let revoked = {
+                let state = self.state.read().expect("plugin snapshot lock");
+                let current = &state.snapshot;
+                if !always && current.structure == before && !current.unavailable {
+                    return Arc::clone(current);
+                }
+                state.revoked.clone()
+            };
+            let snapshot = PluginSnapshot::load_or_disable(store, &revoked);
+            #[cfg(test)]
+            if let Some(after_build) = &mut *self.after_build.lock().unwrap() {
+                after_build();
+            }
+            let mut state = self.state.write().expect("plugin snapshot lock");
+            if state.revoked == revoked && structure() == before {
+                state.replace(snapshot);
+                return Arc::clone(&state.snapshot);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn on_build(&self, after_build: impl FnMut() + Send + 'static) {
+        *self.after_build.lock().unwrap() = Some(Box::new(after_build));
     }
 
     pub(super) fn current(&self) -> Arc<PluginSnapshot> {
@@ -320,26 +376,10 @@ impl PluginTools {
         let current = self.current();
         let structure = store.subscribe_connections_overview().borrow().structure;
         if !current.server_offers.is_empty() && current.structure != structure {
-            self.current_for_offer_watch(store)
+            self.refresh(store)
         } else {
             current
         }
-    }
-
-    /// The snapshot that the apps' pages are compared with. Unlike a call, a
-    /// page must not show the state before the change that it is read for.
-    pub(super) fn current_for_apps(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
-        self.current_for_offer_watch(store)
-    }
-
-    fn current_for_offer_watch(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
-        let mut state = self.state.write().expect("plugin snapshot lock");
-        let structure = store.subscribe_connections_overview().borrow().structure;
-        if state.snapshot.structure != structure || state.snapshot.unavailable {
-            let snapshot = PluginSnapshot::load_or_disable(store, &state.revoked);
-            state.replace(snapshot);
-        }
-        Arc::clone(&state.snapshot)
     }
 
     pub(super) fn connection_is_revoked(

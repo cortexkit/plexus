@@ -55,6 +55,98 @@ fn rig() -> Rig {
     rig
 }
 
+#[tokio::test]
+async fn many_calls_after_one_change_share_one_build() {
+    let rig = Rig::new();
+    let id = install(&rig, "docs", 10, &[MANY]);
+    let tools = &rig.state.runtime.plugin_tools;
+    let store = rig.state.store();
+    tools.refresh(store);
+    let builds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&builds);
+    tools.on_build(move || {
+        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    });
+    for expected in [1, 2] {
+        let name = if expected == 1 { "one" } else { "two" };
+        let choice = plexus_core::storage::ToolChoice {
+            name,
+            off: Some(true),
+            label: None,
+            revision: None,
+        };
+        store
+            .set_server_tool("direct", &id, choice, "person")
+            .unwrap()
+            .unwrap();
+        let start = std::sync::Barrier::new(8);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    let snapshot = tools.current_for_store(store);
+                    assert!(!snapshot.tool(&format!("docs_{name}")).unwrap().active());
+                });
+            }
+        });
+        assert_eq!(builds.load(std::sync::atomic::Ordering::SeqCst), expected);
+    }
+}
+
+/// A plugin can change or be revoked while the definitions are read. Calls go
+/// on meanwhile, and what was read then never becomes the current list.
+#[tokio::test]
+async fn a_build_is_published_only_if_nothing_changed_meanwhile() {
+    let rig = Rig::new();
+    let docs = install(&rig, "docs", 10, &[MANY]);
+    install(&rig, "mail", 10, &[MANY]);
+    let state = Arc::clone(&rig.state);
+    let tools = Arc::clone(&state.runtime.plugin_tools);
+    let store = state.store().clone();
+    let before = tools.refresh(&store);
+    let mail = store
+        .catalog_plugin_installs()
+        .unwrap()
+        .into_iter()
+        .find(|install| install.package.ends_with("plugin-mail"))
+        .unwrap();
+    let revoked = std::collections::BTreeSet::from([(mail.package, mail.version)]);
+    let mut builds = 0;
+    let (sent, seen) = std::sync::mpsc::channel();
+    tools.on_build({
+        let (tools, store) = (Arc::clone(&tools), store.clone());
+        move || {
+            builds += 1;
+            sent.send(tools.current().tool("docs_one").unwrap().active())
+                .unwrap();
+            match builds {
+                1 => {
+                    let choice = plexus_core::storage::ToolChoice {
+                        name: "one",
+                        off: Some(true),
+                        label: None,
+                        revision: None,
+                    };
+                    store
+                        .set_server_tool("direct", &docs, choice, "person")
+                        .unwrap()
+                        .unwrap();
+                }
+                2 => tools.set_revoked(&store, &revoked),
+                _ => {}
+            }
+        }
+    });
+    tools.replace(&store);
+    let after = tools.current();
+    assert!(!after.tool("docs_one").unwrap().active());
+    assert!(after.tool("mail_one").is_none() && after.revoked_tool("mail_one"));
+    assert!(before.tool("mail_one").is_some());
+    // The first two builds still saw the earlier list, and the third one was
+    // the first after both changes.
+    assert_eq!(seen.try_iter().collect::<Vec<_>>(), [true, true, false]);
+}
+
 fn program(fonso: &str) -> Arc<RouteBindings> {
     routes(CallMode::Codemode, "ephemeral", Some(fonso), false, false)
 }
