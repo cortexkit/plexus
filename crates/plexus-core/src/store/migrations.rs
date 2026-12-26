@@ -2201,12 +2201,15 @@ CREATE TABLE local_server_reviews (
     },
     // The history page of one Fonso. Without this index the page of a Fonso with few decisions, or
     // none, reads every decision of the owner. Calls from paired computers are on no Fonso's page.
+    // The two indexes on events served pages of events for consumers, which are gone.
     Migration {
         version: 112,
         statements: "
 CREATE INDEX idx_audit_agent_decisions ON audit_journal(principal, agent_id, journal_id)
     WHERE outcome IS NULL AND gate IS NOT NULL AND agent_id IS NOT NULL
       AND peer_fingerprint IS NULL AND pairing_id IS NULL;
+DROP INDEX idx_trigger_events_delivery;
+DROP INDEX idx_trigger_events_unacked;
 ",
     },
 ];
