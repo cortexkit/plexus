@@ -23,6 +23,13 @@ use crate::{blocking_section, health_probe_principals, ModuleState};
 /// Sixty seconds bounds how long a recovered server stays marked as degraded;
 /// no caller depends on a shorter time.
 pub(crate) const HEALTH_PROBE_INTERVAL: Duration = Duration::from_secs(60);
+/// How often the tool list of a remote server is read again while nothing says
+/// that it changed.
+///
+/// Some services answer with hundreds of kilobytes, so reading each list in
+/// every pass takes gigabytes a day. A failed call, a new sign-in, an install
+/// and an app that opens the server's page have the list read sooner.
+const REMOTE_LIST_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// The longest wait between two probes of a connection that keeps failing.
 const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
 /// A pass begins a little earlier or later than the one before it.
@@ -31,8 +38,8 @@ const PASS_JITTER: Duration = Duration::from_secs(5);
 /// Owner and connection id.
 type Key = (String, String);
 
-/// Which connections wait longer than one pass because their probes failed,
-/// and which are to be probed at once.
+/// Which connections wait longer than one pass, because their probes failed or
+/// their lists were read, and which are to be probed at once.
 #[derive(Default)]
 pub(crate) struct ProbeWaits {
     state: Mutex<Waits>,
@@ -43,12 +50,28 @@ pub(crate) struct ProbeWaits {
 #[derive(Default)]
 struct Waits {
     failing: BTreeMap<Key, Failing>,
+    /// When the last complete list of a remote server was read.
+    listed: BTreeMap<Key, Instant>,
     asked: BTreeSet<Key>,
 }
 
 struct Failing {
     failures: u32,
     probed_at: Instant,
+}
+
+/// What a probe found out about a server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Probed {
+    /// A remote server sent its tool list.
+    RemoteList,
+    /// The connection works, and looking again costs no traffic: a local
+    /// server, or a service whose actions come with Plexus.
+    WithoutTraffic,
+    /// The server was never asked, because the credential, the manifest or the
+    /// store couldn't be read. That says nothing about the server.
+    NotAsked,
+    Failed,
 }
 
 /// The wait from one failed probe to the next: every pass at first, then
@@ -83,24 +106,49 @@ impl ProbeWaits {
     }
 
     /// Something about this connection changed, such as its sign-in, so its
-    /// earlier failures say nothing about the next probe.
+    /// earlier probes say nothing about the next one.
     pub(crate) fn forget(&self, principal: &str, connection_id: &str) {
-        self.lock()
-            .failing
-            .remove(&(principal.into(), connection_id.into()));
+        let key = (principal.into(), connection_id.into());
+        let mut waits = self.lock();
+        waits.failing.remove(&key);
+        waits.listed.remove(&key);
     }
 
-    /// What an ordinary call says about a connection whose probes fail.
+    /// An app shows this server's tools, so read them again unless that
+    /// happened within the last minute.
+    pub(crate) fn shown(&self, principal: &str, connection_id: &str) {
+        self.read_again_at(principal, connection_id, Instant::now());
+    }
+
+    fn read_again_at(&self, principal: &str, connection_id: &str, now: Instant) {
+        let key = (principal.to_owned(), connection_id.to_owned());
+        let mut waits = self.lock();
+        let long_ago = waits.listed.get(&key).is_some_and(|read_at| {
+            now.saturating_duration_since(*read_at) >= HEALTH_PROBE_INTERVAL
+        });
+        if long_ago && waits.asked.insert(key) {
+            drop(waits);
+            self.asked.notify_one();
+        }
+    }
+
+    /// What an ordinary call says about its connection.
     ///
-    /// An answer means that the server is back, so it is probed at once. A call
-    /// that couldn't be sent goes back to a probe in every pass, because a
-    /// probe is also what registers a connection's address again. Both count at
-    /// most once a minute: a server may answer calls and still fail its probes.
+    /// Where the probes fail, an answer means that the server is back, so it is
+    /// probed at once. A call that couldn't be sent goes back to a probe in
+    /// every pass, because a probe is also what registers a connection's
+    /// address again. Where they succeed, a call without an answer has the
+    /// server probed at once, so that a broken one is shown as broken. All of
+    /// this counts at most once a minute: a server may answer calls and still
+    /// fail its probes, or the other way round.
     pub(crate) fn call_ended(&self, principal: &str, connection_id: &str, end: CallEnd) {
         self.call_ended_at(principal, connection_id, end, Instant::now());
     }
 
     fn call_ended_at(&self, principal: &str, connection_id: &str, end: CallEnd, now: Instant) {
+        if end != CallEnd::Answered {
+            self.read_again_at(principal, connection_id, now);
+        }
         if end == CallEnd::Other {
             return;
         }
@@ -125,17 +173,27 @@ impl ProbeWaits {
     fn due(&self, key: &Key, asked: Option<&BTreeSet<Key>>, now: Instant) -> bool {
         match asked {
             Some(asked) => asked.contains(key),
-            None => self.lock().failing.get(key).is_none_or(|failing| {
-                now.saturating_duration_since(failing.probed_at) + PASS_JITTER
-                    >= wait_after(failing.failures)
-            }),
+            None => {
+                let waits = self.lock();
+                let over = |since: Instant, wait: Duration| {
+                    now.saturating_duration_since(since) + PASS_JITTER >= wait
+                };
+                match (waits.failing.get(key), waits.listed.get(key)) {
+                    (Some(failing), _) => over(failing.probed_at, wait_after(failing.failures)),
+                    (None, Some(read_at)) => over(*read_at, REMOTE_LIST_INTERVAL),
+                    (None, None) => true,
+                }
+            }
         }
     }
 
-    /// Let one pass interval go by for the connections that wait.
+    /// Let one pass interval go by for the connections that failed, and the
+    /// time until the next reading for the others.
     #[cfg(test)]
     pub(crate) fn pass_interval_for_test(&self) {
-        for failing in self.lock().failing.values_mut() {
+        let mut waits = self.lock();
+        waits.listed.clear();
+        for failing in waits.failing.values_mut() {
             if let Some(earlier) = failing.probed_at.checked_sub(HEALTH_PROBE_INTERVAL) {
                 failing.probed_at = earlier;
             }
@@ -155,19 +213,25 @@ impl ProbeWaits {
         std::mem::take(&mut self.lock().asked)
     }
 
-    fn finished(&self, key: &Key, started: Instant, failed: bool) {
+    fn finished(&self, key: &Key, started: Instant, probed: Probed) {
         let mut waits = self.lock();
-        if failed {
-            let failures = waits.failing.get(key).map_or(0, |failing| failing.failures);
-            waits.failing.insert(
-                key.clone(),
-                Failing {
-                    failures: failures.saturating_add(1),
-                    probed_at: started,
-                },
-            );
-        } else {
-            waits.failing.remove(key);
+        waits.listed.remove(key);
+        let earlier = waits.failing.remove(key);
+        match probed {
+            Probed::Failed => {
+                let failures = earlier.map_or(0, |failing| failing.failures);
+                waits.failing.insert(
+                    key.clone(),
+                    Failing {
+                        failures: failures.saturating_add(1),
+                        probed_at: started,
+                    },
+                );
+            }
+            Probed::RemoteList => {
+                waits.listed.insert(key.clone(), started);
+            }
+            Probed::WithoutTraffic | Probed::NotAsked => {}
         }
     }
 }
@@ -232,8 +296,17 @@ pub(crate) fn run_health_probes_for(
     // A whole pass covers what was asked for as well.
     let asked = waits.take_asked();
     for principal in principals {
+        let remote = state
+            .store()
+            .remote_mcp_connections(principal)
+            .unwrap_or_default();
         for summary in probed_connections(state, principal) {
             let key = (principal.clone(), summary.connection_id);
+            if summary.status != "active" {
+                // Something else than a probe found it broken, for example the
+                // check before a write. Only a probe can clear that.
+                waits.lock().listed.remove(&key);
+            }
             let due = asked.contains(&key)
                 || waits.due(&key, asked_only.then_some(&asked), Instant::now());
             if !due {
@@ -248,16 +321,15 @@ pub(crate) fn run_health_probes_for(
                 &key.1,
                 state.runtime.credential_source().as_ref(),
             );
-            // Without a credential, a manifest or a readable store the server
-            // was never asked, so there is no reason to leave it alone.
-            let failed = !matches!(
-                &result,
-                Ok(_)
-                    | Err(CatalogError::Credential
-                        | CatalogError::Manifest
-                        | CatalogError::Store(_))
-            );
-            waits.finished(&key, started, failed);
+            let probed = match &result {
+                Ok(_) if remote.contains(&key.1) => Probed::RemoteList,
+                Ok(_) => Probed::WithoutTraffic,
+                Err(CatalogError::Credential | CatalogError::Manifest | CatalogError::Store(_)) => {
+                    Probed::NotAsked
+                }
+                Err(_) => Probed::Failed,
+            };
+            waits.finished(&key, started, probed);
             state
                 .health
                 .log_connection_probe(principal, &key.1, result.map(|_| ()));
@@ -265,7 +337,8 @@ pub(crate) fn run_health_probes_for(
     }
 }
 
-/// Probe the connections every minute, and single ones when asked. Also returns
+/// Go through the connections every minute and probe those whose time has come,
+/// and single ones when asked. Also returns
 /// the vendor call the task is waiting on, for shutdown to report.
 pub(crate) fn spawn(
     state: Arc<ModuleState>,

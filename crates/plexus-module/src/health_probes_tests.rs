@@ -10,7 +10,7 @@ fn key() -> Key {
 fn waits_after(failures: u32, probed_at: Instant) -> ProbeWaits {
     let waits = ProbeWaits::default();
     for _ in 0..failures {
-        waits.finished(&key(), probed_at, true);
+        waits.finished(&key(), probed_at, Probed::Failed);
     }
     waits
 }
@@ -36,8 +36,56 @@ fn repeated_failures_wait_longer_up_to_fifteen_minutes() {
     // Another connection isn't concerned, and a good probe ends the wait.
     let waits = waits_after(5, at);
     assert!(waits.due(&("direct".into(), "other".into()), None, at));
-    waits.finished(&key(), at, false);
+    waits.finished(&key(), at, Probed::WithoutTraffic);
     assert!(waits.due(&key(), None, at));
+}
+
+/// A remote list is hundreds of kilobytes for some services.
+#[test]
+fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so() {
+    let at = Instant::now();
+    let listed = || {
+        let waits = waits_after(3, at);
+        waits.finished(&key(), at, Probed::RemoteList);
+        waits
+    };
+    let waits = listed();
+    assert!(!waits.due(&key(), None, at + MINUTE));
+    assert!(!waits.due(&key(), None, at + 14 * MINUTE));
+    assert!(waits.due(&key(), None, at + 15 * MINUTE));
+
+    // The first failure after it brings back the minutely probe.
+    waits.finished(&key(), at + 15 * MINUTE, Probed::Failed);
+    assert!(waits.due(&key(), None, at + 16 * MINUTE));
+
+    // Nothing was read, so nothing says that the list can wait.
+    let waits = listed();
+    waits.finished(&key(), at + 15 * MINUTE, Probed::NotAsked);
+    assert!(waits.due(&key(), None, at + 15 * MINUTE));
+
+    let waits = listed();
+    waits.forget("direct", "conn");
+    assert!(
+        waits.due(&key(), None, at),
+        "a new sign-in reads it at once"
+    );
+
+    // A call without an answer, and an app that shows the tools.
+    for end in [Some(CallEnd::NotSent), Some(CallEnd::Other), None] {
+        let waits = listed();
+        let again = |now| match end {
+            Some(end) => waits.call_ended_at("direct", "conn", end, now),
+            None => waits.read_again_at("direct", "conn", now),
+        };
+        again(at + Duration::from_secs(30));
+        assert!(waits.take_asked().is_empty(), "{end:?}: just read");
+        again(at + 2 * MINUTE);
+        let asked = waits.take_asked();
+        assert!(waits.due(&key(), Some(&asked), at + 2 * MINUTE), "{end:?}");
+    }
+    let waits = listed();
+    waits.call_ended_at("direct", "conn", CallEnd::Answered, at + 2 * MINUTE);
+    assert!(waits.take_asked().is_empty(), "an answer changes nothing");
 }
 
 #[test]
@@ -56,7 +104,7 @@ fn an_answered_call_asks_for_a_probe_at_once_but_only_once_a_minute() {
     assert!(waits.due(&key(), Some(&asked), at + 2 * MINUTE));
 
     // The server answers calls, but its list still fails.
-    waits.finished(&key(), at + 2 * MINUTE, true);
+    waits.finished(&key(), at + 2 * MINUTE, Probed::Failed);
     waits.call_ended_at(
         "direct",
         "conn",
@@ -86,21 +134,8 @@ fn a_call_that_could_not_be_sent_brings_back_the_minutely_probe() {
     assert!(waits.due(&key(), None, at), "a new sign-in starts over");
 }
 
-/// The engine tells the probes how a real call ended.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_governed_call_reaches_the_probe_waits() {
-    let store = Arc::new(crate::test_support::open_memory_store("probe-observer"));
-    let state = Arc::new(ModuleState {
-        health: Arc::new(crate::health::HealthState::new()),
-        runtime: crate::runtime_for_test(store),
-    });
-    let waits = &state.runtime.probe_waits;
-    let long_ago = Instant::now()
-        .checked_sub(2 * MINUTE)
-        .expect("the test host has run for two minutes");
-    for _ in 0..5 {
-        waits.finished(&("direct".into(), "conn-probed".into()), long_ago, true);
-    }
+/// A connection to a stub server with one read tool, which its owner may call.
+fn connect_stub(state: &ModuleState) -> plexus_conformance::stub_server::StubMcpServer {
     let vendor = plexus_conformance::stub_server::StubMcpServer::start(vec![
         plexus_conformance::stub_server::StubTool::simple("read_tool"),
     ])
@@ -149,6 +184,29 @@ async fn a_governed_call_reaches_the_probe_waits() {
             expires_at: None,
         })
         .unwrap();
+    vendor
+}
+
+/// The engine tells the probes how a real call ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_governed_call_reaches_the_probe_waits() {
+    let store = Arc::new(crate::test_support::open_memory_store("probe-observer"));
+    let state = Arc::new(ModuleState {
+        health: Arc::new(crate::health::HealthState::new()),
+        runtime: crate::runtime_for_test(store),
+    });
+    let waits = &state.runtime.probe_waits;
+    let long_ago = Instant::now()
+        .checked_sub(2 * MINUTE)
+        .expect("the test host has run for two minutes");
+    for _ in 0..5 {
+        waits.finished(
+            &("direct".into(), "conn-probed".into()),
+            long_ago,
+            Probed::Failed,
+        );
+    }
+    let _vendor = connect_stub(&state);
     let engine = &state.runtime.engine;
     let dispatched = blocking_section(|| {
         state
@@ -178,4 +236,28 @@ async fn a_governed_call_reaches_the_probe_waits() {
         waits.take_asked(),
         BTreeSet::from([("direct".to_string(), "conn-probed".to_string())])
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pass_reads_a_remote_list_only_when_its_time_has_come() {
+    let store = Arc::new(crate::test_support::open_memory_store("probe-lists"));
+    let state = Arc::new(ModuleState {
+        health: Arc::new(crate::health::HealthState::new()),
+        runtime: crate::runtime_for_test(store),
+    });
+    let vendor = connect_stub(&state);
+    let principals = ["direct".to_string()];
+    let pass = || blocking_section(|| run_health_probes_for(&state, &principals, false, || false));
+    pass();
+    assert_eq!(vendor.list_reads(), 1);
+    pass();
+    assert_eq!(vendor.list_reads(), 1, "nothing says that it changed");
+
+    // The check before a write found the server broken in between.
+    state
+        .store()
+        .set_connection_health("direct", "conn-probed", "degraded", &json!({}))
+        .unwrap();
+    pass();
+    assert_eq!(vendor.list_reads(), 2);
 }

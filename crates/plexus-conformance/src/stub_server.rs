@@ -6,6 +6,7 @@
 
 use crate::rest_stub_server::{credential_header, ExpectedCredential};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::http_wire::{http_empty, http_json};
@@ -57,6 +58,7 @@ impl StubTool {
 pub struct StubMcpServer {
     server: crate::http_wire::StubHttpServer,
     calls: Arc<Mutex<Vec<(String, Value)>>>,
+    list_reads: Arc<AtomicUsize>,
 }
 
 impl StubMcpServer {
@@ -70,6 +72,8 @@ impl StubMcpServer {
     ) -> Result<Self, String> {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let recorded = Arc::clone(&calls);
+        let list_reads = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&list_reads);
         let server = crate::http_wire::StubHttpServer::start("/mcp", move |request| {
             if let Some(expected) = &credential {
                 if credential_header(request, &expected.header).as_deref()
@@ -85,12 +89,23 @@ impl StubMcpServer {
                             message["params"]["name"].as_str().unwrap_or("").into(),
                             message["params"]["arguments"].clone(),
                         ));
+                    } else if message["method"] == "tools/list" {
+                        counted.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             }
             response_for_request(request, &tools)
         })?;
-        Ok(Self { server, calls })
+        Ok(Self {
+            server,
+            calls,
+            list_reads,
+        })
+    }
+
+    /// How often the tool list was asked for.
+    pub fn list_reads(&self) -> usize {
+        self.list_reads.load(Ordering::Relaxed)
     }
 
     pub fn verify_last_call(&self, name: &str, arguments: &Value) -> Result<(), String> {

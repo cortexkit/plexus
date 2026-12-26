@@ -296,6 +296,20 @@ impl PlexusStore {
         })
     }
 
+    /// The owner's connections whose tool lists come from a server on the network.
+    pub fn remote_mcp_connections(&self, principal: &str) -> Result<BTreeSet<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(
+                "SELECT c.connection_id FROM connections c
+                 JOIN app_manifests m ON m.principal=?2 AND m.key=c.app_key
+                 WHERE c.principal=?1 AND json_valid(m.manifest_json)
+                   AND json_extract(m.manifest_json,'$.transport.kind')='mcp_remote'",
+            )?
+            .query_map([principal, CATALOG_PRINCIPAL], |row| row.get(0))?
+            .collect()
+        })
+    }
+
     /// Existence only: flow diagnostics may name an invisible requested connection,
     /// but must not load its configuration or grant dispatch authority.
     pub fn connection_id_exists(&self, connection_id: &str) -> Result<bool, StoreError> {

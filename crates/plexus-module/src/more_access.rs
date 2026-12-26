@@ -528,6 +528,10 @@ fn read_lists_after_sign_ins(
         // within a minute, and less often while the server keeps failing.
         if !read || !activation::discover_after_sign_in(state, &plugin.connection_id, &sign_in) {
             state
+                .runtime
+                .probe_waits
+                .forget(OWNER, &plugin.connection_id);
+            state
                 .store()
                 .sign_in_without_list(&plugin.connection_id, &sign_in)?;
         }
