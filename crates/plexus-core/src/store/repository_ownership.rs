@@ -726,9 +726,10 @@ fn unchanged(conn: &rusqlite::Connection, watch: &RepositoryWatch) -> rusqlite::
 }
 
 /// The projects for a new watch of a repository that `projects` have. If it has
-/// other watches already, the new one gets the same label, because the relay
+/// other active watches already, the new one gets the same label, because the relay
 /// brings an issue or a pull request only to a pair with one label. It also gets
 /// the projects that these keep for some days although nobody reports them now.
+/// A suspended watch doesn't count, because its projects aren't kept up to date.
 fn projects_beside(
     conn: &rusqlite::Connection,
     (owner, repo): (&str, &str),
@@ -736,14 +737,12 @@ fn projects_beside(
 ) -> rusqlite::Result<WatchProjects> {
     let beside: Option<(String, Option<String>)> = conn
         .query_row(
-            &format!(
-                "SELECT s.project_id, s.other_projects FROM trigger_subscriptions s JOIN connections c
-                 ON c.principal=s.principal AND c.connection_id=s.connection_id
-                 WHERE {WATCH_EXISTS_SQL} AND c.app_key IN ('github','github_actions')
-                  AND s.outside_github_watch=0 AND s.project_source='entorhinal'
-                  AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1 || '/' || ?2)
-                 ORDER BY s.action<>'list_issues', s.subscription_id LIMIT 1"
-            ),
+            "SELECT s.project_id, s.other_projects FROM trigger_subscriptions s JOIN connections c
+             ON c.principal=s.principal AND c.connection_id=s.connection_id
+             WHERE s.status='active' AND c.app_key IN ('github','github_actions')
+               AND s.outside_github_watch=0 AND s.project_source='entorhinal'
+               AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1 || '/' || ?2)
+             ORDER BY s.action<>'list_issues', s.subscription_id LIMIT 1",
             [owner, repo],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
