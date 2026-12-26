@@ -56,7 +56,11 @@ fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
         ),
         (
             json!({"result":{"error":{"code":"store_error","class":"transient"}}}),
-            ReadFailure::Unreadable,
+            ReadFailure::Unreadable("store_error".into()),
+        ),
+        (
+            json!({"code":"Not a code: <text>"}),
+            ReadFailure::Unreadable("invalid_response".into()),
         ),
     ] {
         assert_eq!(
@@ -91,7 +95,7 @@ fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
     ] {
         assert_eq!(
             decode_active(bad.clone()).unwrap_err(),
-            ReadFailure::Unreadable,
+            ReadFailure::Unreadable("invalid_response".into()),
             "{bad}"
         );
     }
@@ -105,7 +109,7 @@ fn producer_snapshots_and_notices_use_the_exact_wire_shapes() {
         bad["result"]["bindings"][0]["resources"] = resources;
         assert_eq!(
             decode_active(bad.clone()).unwrap_err(),
-            ReadFailure::Unreadable,
+            ReadFailure::Unreadable("invalid_response".into()),
             "{bad}"
         );
     }

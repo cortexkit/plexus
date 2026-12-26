@@ -211,16 +211,19 @@ fn a_failed_read_says_nothing_and_leaves_the_last_view_in_force() {
         json!([]),
         "the vault can still be starting"
     );
+    assert_eq!(health(&state)["vault_refusal"], "store_error");
 
     vault.answer(view_of(3, bindings));
     refresh(&state, &vault);
-    let current = health(&state);
+    let mut current = health(&state);
+    assert!(current.get("vault_refusal").is_none());
     assert_eq!(
         (&current["state"], &current["generation"]),
         (&json!("current"), &json!(3))
     );
     vault.fail();
     refresh(&state, &vault);
+    current["vault_refusal"] = json!("outcome_unknown");
     assert_eq!(health(&state), current);
 }
 

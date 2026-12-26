@@ -59,7 +59,8 @@ pub(crate) struct Snapshot {
     generation: Option<u64>,
     checked: Option<Checked>,
     catalog_unreadable: bool,
-    vault_unreadable: bool,
+    /// Why the vault's last answer couldn't be read, as a code.
+    vault_unreadable: Option<String>,
     /// What is still to do for the bots here, as health shows it.
     plan: Option<Value>,
     apply_failed: bool,
@@ -107,6 +108,9 @@ impl Snapshot {
         });
         if self.apply_failed {
             status["error"] = json!("store_failure");
+        }
+        if let Some(code) = &self.vault_unreadable {
+            status["vault_refusal"] = json!(code);
         }
         status
     }
@@ -276,18 +280,25 @@ fn refresh(state: &ModuleState, peer: &dyn CkcredRoutePeer) -> bool {
     let supported = !matches!(reply, Err(ReadFailure::Unsupported));
     let catalog = read_catalog(state);
     snapshot(state).observe_catalog(catalog.as_ref());
-    let unreadable = matches!(reply, Err(ReadFailure::Unreadable));
+    let unreadable = match &reply {
+        Err(ReadFailure::Unreadable(code)) => Some(code.clone()),
+        _ => None,
+    };
     match reply {
         Ok(active) => apply_view(state, &active),
         Err(ReadFailure::Unsupported | ReadFailure::NotInGrantsMode) => lose_view(state),
         // The last view goes on until the vault answers again.
-        Err(ReadFailure::Unreadable) => {}
+        Err(ReadFailure::Unreadable(_)) => {}
     }
     {
         let mut snapshot = snapshot(state);
-        if unreadable && !snapshot.vault_unreadable {
+        if let Some(code) = unreadable
+            .as_ref()
+            .filter(|_| unreadable != snapshot.vault_unreadable)
+        {
             tracing::warn!(
                 target: "governance",
+                refusal_code = %code,
                 "vault bot grants read failed; keeping the last view, if any"
             );
         }
