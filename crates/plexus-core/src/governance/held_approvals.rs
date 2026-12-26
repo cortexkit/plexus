@@ -857,10 +857,21 @@ where
         }
     }
 
+    /// How often a card that Approvals lost in a restart is filed again. Each
+    /// filing rings the person's phone. A program waits for up to a day, in
+    /// which a computer can restart more than once.
+    fn allowed_refilings(&self) -> i64 {
+        if self.caller.program().is_some() {
+            5
+        } else {
+            1
+        }
+    }
+
     /// Approvals withdraws a pending card whose temporary preview it lost in a
     /// restart. File the same call once more while its approval window is
     /// open, and wait for the new card. Answers None when the call already had
-    /// its one refiling, the window has closed or the session that made the call
+    /// its refilings, the window has closed or the session that made the call
     /// has ended, so the withdrawal ends it.
     fn refile_lost_preview(
         &self,
@@ -873,7 +884,12 @@ where
         }
         let claimed = self
             .store
-            .claim_transient_preview_refile(&request.principal, &request.request_id, self.now_ms())
+            .claim_transient_preview_refile(
+                &request.principal,
+                &request.request_id,
+                self.allowed_refilings(),
+                self.now_ms(),
+            )
             .ok()?;
         if !claimed {
             return None;
@@ -1148,7 +1164,7 @@ where
                     // Nobody waits for this call any more. Keep the request, so
                     // that repeating the call while it lives files it again.
                     let nobody_asks = matches!(self.caller, Caller::Nobody);
-                    if request.transient_preview_refiles == Some(0)
+                    if request.transient_preview_refiles < Some(self.allowed_refilings())
                         && !request.is_over(self.now_ms())
                         && !nobody_asks
                         && !self.caller_still_waits(deadline)

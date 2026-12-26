@@ -37,6 +37,16 @@ impl Desk {
         }
     }
 
+    /// Approvals keeps a card's text in memory only, so a restart withdraws the card.
+    fn restart(&self) {
+        for (_, record) in self.cards.lock().unwrap().iter_mut() {
+            if record["state"] == "pending" {
+                record["state"] = json!("withdrawn");
+                record["withdrawn_reason"] = json!("preview_unavailable");
+            }
+        }
+    }
+
     fn state(&self, id: &str) -> Value {
         let index = id.strip_prefix("card-").unwrap().parse::<usize>().unwrap();
         self.cards.lock().unwrap()[index - 1].1["state"].clone()
@@ -512,4 +522,20 @@ async fn forty_calls_at_once_are_each_sent_once() {
     let late = rig.late();
     assert_eq!((rig.sent(), late.len()), (40, 40));
     assert!(late.iter().all(|row| row.outcome == "ok"), "{late:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_goes_on_waiting_when_approvals_restarts_more_than_once() {
+    let rig = rig();
+    rig.hold("program-1", "run-1/save", "Garden plan").await;
+    for card in ["card-2", "card-3"] {
+        rig.desk.restart();
+        pass_for_test(&rig.state).await;
+        assert_eq!(rig.desk.state(card), "pending");
+        assert!(rig.late().is_empty(), "{card}: nobody has decided anything");
+    }
+    rig.desk.answer("card-3", "answered", Some(OPTION_APPROVE));
+    pass_for_test(&rig.state).await;
+    assert_eq!(rig.late().len(), 1);
+    assert_eq!(rig.sent(), 1);
 }

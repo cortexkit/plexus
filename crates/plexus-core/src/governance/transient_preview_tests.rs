@@ -789,7 +789,7 @@ fn a_repeated_call_keeps_the_refiling_that_was_used() {
     assert!(plugin
         .engine
         .store()
-        .claim_transient_preview_refile("direct", &id, crate::storage::now_ms())
+        .claim_transient_preview_refile("direct", &id, 1, crate::storage::now_ms())
         .unwrap());
     assert_eq!(held(&plugin.engine, send("hello")), id);
     assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(1));

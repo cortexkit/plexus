@@ -1719,24 +1719,26 @@ impl PlexusStore {
         })
     }
 
-    /// Claim the one refiling a request gets after Approvals restarted and
-    /// withdrew its card. Answers false when the request was refiled before,
-    /// is no longer pending, or its approval window has closed at `now`.
+    /// Claim one of the `allowed` refilings that a request gets after Approvals
+    /// restarted and withdrew its card. Answers false when they are used up, the
+    /// request is no longer pending, or its approval window has closed at `now`.
     pub(crate) fn claim_transient_preview_refile(
         &self,
         principal: &str,
         request_id: &str,
+        allowed: i64,
         now: i64,
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             Ok(conn.execute(
                 &format!(
-                    "UPDATE action_requests SET transient_preview_refiles = 1
-                     WHERE principal = ?1 AND request_id = ?2 AND transient_preview_refiles = 0
+                    "UPDATE action_requests
+                     SET transient_preview_refiles = transient_preview_refiles + 1
+                     WHERE principal = ?1 AND request_id = ?2 AND transient_preview_refiles < ?4
                        AND status = 'pending' AND {}",
                     not_over_sql("?3")
                 ),
-                (principal, request_id, now),
+                (principal, request_id, now, allowed),
             )? == 1)
         })
     }
