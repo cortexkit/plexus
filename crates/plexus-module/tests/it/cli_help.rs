@@ -1,6 +1,7 @@
 use super::bounded;
 use cortexkit_test_support::ckdev_binary;
 use plexus_core::test_scratch::Scratch;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -73,13 +74,30 @@ fn write_connection(path: &Path, port: u16) {
     connection_file::write_atomic(path, &info).expect("write connection file");
 }
 
+fn assert_command_help(command: &str, child: Option<&str>, help: &str) -> String {
+    let mut args = vec![command];
+    args.extend(child);
+    let name = args.join(" ");
+    args.extend(["--invalid", help]);
+    let output = admin(&args);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{name} {help}: {stderr}");
+    assert!(
+        stdout.contains(&format!("usage: ck plexus-admin {name}")),
+        "{stdout}"
+    );
+    assert!(stdout.contains("options:"), "{stdout}");
+    assert!(!stdout.contains("--ck-domain"), "{stdout}");
+    assert!(stderr.is_empty(), "{name} {help}: {stderr}");
+    stdout
+}
+
 #[test]
-fn every_command_and_subcommand_answers_both_help_flags_offline() {
+fn every_command_and_subcommand_answers_help_offline() {
     let top = admin(&["--help"]);
     assert!(top.status.success());
-    for help in ["--help", "-h"] {
-        assert!(admin(&["--bogus", help]).status.success());
-    }
+    assert!(admin(&["--bogus", "--help"]).status.success());
     let text = String::from_utf8(top.stdout).unwrap();
     let listing = text
         .split_once("commands:\n")
@@ -88,7 +106,7 @@ fn every_command_and_subcommand_answers_both_help_flags_offline() {
         .split("\n\n")
         .next()
         .unwrap();
-    let commands: Vec<_> = listing
+    let commands: BTreeSet<_> = listing
         .lines()
         .filter_map(|line| line.strip_prefix("  "))
         .filter(|line| !line.starts_with(' '))
@@ -96,39 +114,27 @@ fn every_command_and_subcommand_answers_both_help_flags_offline() {
         .collect();
     assert!(!commands.is_empty());
     for command in commands {
-        for help in ["--help", "-h"] {
-            let output = admin(&[command, "--invalid", help]);
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{command} {help}: {stderr}");
-            assert!(
-                stdout.contains(&format!("usage: ck plexus-admin {command}")),
-                "{stdout}"
-            );
-            assert!(stdout.contains("options:"), "{stdout}");
-            assert!(!stdout.contains("--ck-domain"), "{stdout}");
-            assert!(stderr.is_empty(), "{command} {help}: {stderr}");
-            if let Some((_, subcommands)) = stdout.split_once("subcommands:\n") {
-                for line in subcommands.lines().take_while(|line| !line.is_empty()) {
-                    let child = line.split_whitespace().next().unwrap();
-                    let output = admin(&[command, child, "--invalid", help]);
-                    let stdout = String::from_utf8_lossy(&output.stdout);
-                    let stderr = String::from_utf8_lossy(&output.stderr);
-                    assert!(
-                        output.status.success(),
-                        "{command} {child} {help}: {stderr}"
-                    );
-                    assert!(
-                        stdout.contains(&format!("usage: ck plexus-admin {command} {child}")),
-                        "{stdout}"
-                    );
-                    assert!(stdout.contains("options:"), "{stdout}");
-                    assert!(!stdout.contains("--ck-domain"), "{stdout}");
-                    assert!(stderr.is_empty(), "{stderr}");
-                }
+        let stdout = assert_command_help(command, None, "--help");
+        if let Some((_, subcommands)) = stdout.split_once("subcommands:\n") {
+            for line in subcommands.lines().take_while(|line| !line.is_empty()) {
+                let child = line.split_whitespace().next().unwrap();
+                assert_command_help(command, Some(child), "--help");
             }
         }
     }
+}
+
+/// Each place that reads the flag, once: alone, after an unknown command, after
+/// a command and after a subcommand.
+#[test]
+fn the_short_help_flag_answers_like_the_long_one() {
+    for unnamed in [&["-h"][..], &["--bogus", "-h"][..]] {
+        let output = admin(unnamed);
+        assert!(output.status.success());
+        assert_eq!(output.stdout, admin(&["--help"]).stdout);
+    }
+    assert_command_help("grant", None, "-h");
+    assert_command_help("github-watch", Some("export"), "-h");
 }
 
 #[test]
