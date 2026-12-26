@@ -333,11 +333,9 @@ fn run_with(path: &str, seed: bool) {
     let after = counts(path);
     let version_after = version(path);
     for (table, (columns, rows)) in &snapshots {
-        assert_eq!(
-            row_snapshot(path, table, Some(columns)).1,
-            *rows,
-            "migration changed existing values in {table}"
-        );
+        if let Some(difference) = difference(rows, &row_snapshot(path, table, Some(columns)).1) {
+            panic!("migration changed existing values in {table}: {difference}");
+        }
     }
 
     let conn = open_existing(path).expect("reopen the copy");
@@ -677,6 +675,23 @@ fn rehearse_default_grants(descriptor: &cortexkit_store::StorageDescriptor, path
     }
 }
 
+/// How two snapshots of one table differ, without a value from either: the rows
+/// of a real store hold people's messages, and this text ends up in a terminal.
+fn difference(
+    before: &[Vec<rusqlite::types::Value>],
+    after: &[Vec<rusqlite::types::Value>],
+) -> Option<String> {
+    let same = before.iter().zip(after).take_while(|(b, a)| b == a).count();
+    (same != before.len() || same != after.len()).then(|| {
+        format!(
+            "{} rows before and {} after, and they differ from row {} on, sorted by all columns",
+            before.len(),
+            after.len(),
+            same + 1
+        )
+    })
+}
+
 fn row_snapshot(
     path: &str,
     table: &str,
@@ -826,6 +841,64 @@ mod tests {
             before,
             "snapshot ordering must use every selected column"
         );
+    }
+
+    #[test]
+    fn a_difference_names_the_place_and_never_a_value() {
+        let row = |text: &str| vec![rusqlite::types::Value::Text(text.into())];
+        let before = [row("a"), row("private one")];
+        assert_eq!(difference(&before, &before), None);
+        assert_eq!(
+            difference(&before, &[row("a"), row("private two")]).unwrap(),
+            "2 rows before and 2 after, and they differ from row 2 on, sorted by all columns"
+        );
+        assert_eq!(
+            difference(&before, &before[..1]).unwrap(),
+            "2 rows before and 1 after, and they differ from row 2 on, sorted by all columns"
+        );
+    }
+
+    /// Runs a whole rehearsal over a store whose events a trigger changes when
+    /// it is opened, and reads everything that the failed run printed.
+    #[test]
+    fn a_failed_rehearsal_prints_no_row() {
+        const NAME: &str = "tests::a_failed_rehearsal_prints_no_row";
+        const ENV: &str = "PLEXUS_REHEARSE_CHANGED_ROW";
+        if let Ok(path) = std::env::var(ENV) {
+            run(&path);
+            return;
+        }
+        let scratch = Scratch::database("rehearsal-changed-row");
+        let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
+        let inner = cortexkit_store::open_sqlite(&descriptor).unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        inner
+            .migrate("plexus", &migrations[..migrations.len() - 1])
+            .unwrap();
+        inner
+            .with_conn_fenced(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO trigger_events(event_id,principal,connection_id,subscription_id,vendor_event_id,payload_hash,payload,kind,observed_at_ms,created_at_ms)
+                     VALUES ('event','direct','c','s','1','hash','{\"body\":\"private words\"}','event',1,1);
+                     CREATE TRIGGER change_row AFTER INSERT ON cortexkit_schema_version
+                     BEGIN UPDATE trigger_events SET payload='{\"body\":\"other private words\"}'; END;",
+                )
+            })
+            .unwrap();
+        drop(inner);
+        let output = bounded_output(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, scratch.path()),
+        );
+        assert!(!output.status.success());
+        let printed = [output.stdout, output.stderr].concat();
+        let printed = String::from_utf8_lossy(&printed);
+        assert!(
+            printed.contains("migration changed existing values in trigger_events: 1 rows before"),
+            "{printed}"
+        );
+        assert!(!printed.contains("private words"), "{printed}");
     }
 
     #[test]
