@@ -194,6 +194,7 @@ pub(super) fn validate_invoke_grant_on_conn(
     let caller = RuleCaller {
         holder: &rule_holder,
         fonso: grant.fonso,
+        watch: false,
     };
     let matches = if declaration.is_email_send() {
         super::target_rules::match_generic_denies_on(

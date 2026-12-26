@@ -27,7 +27,8 @@ pub(crate) use offer::{
 };
 
 /// A standing rule's holder. `AnyLocal` covers calls from agents on this
-/// computer, not module-only calls or calls from a paired computer.
+/// computer, not calls from a paired computer. A denial for it also stops
+/// module-only calls; see [`rule_applies`].
 /// For an invocation, use the identity stamped by the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleHolder {
@@ -68,6 +69,8 @@ pub(crate) struct RuleCaller<'a> {
     pub holder: &'a RuleHolder,
     /// For a paired caller, the Fonso that its claim names; see `federated::acting_fonso`.
     pub fonso: Option<&'a str>,
+    /// Plexus reads for a watch by itself. No program makes this call.
+    pub watch: bool,
 }
 
 /// A local call. A paired one has to say its Fonso, because the holder of a worker doesn't.
@@ -77,7 +80,11 @@ impl<'a> From<&'a RuleHolder> for RuleCaller<'a> {
             RuleHolder::Agent(id) => Some(id.as_str()),
             _ => None,
         };
-        Self { holder, fonso }
+        Self {
+            holder,
+            fonso,
+            watch: false,
+        }
     }
 }
 
@@ -258,8 +265,9 @@ impl TargetRuleMatches {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TargetRuleCheck {
     pub holder: RuleHolder,
-    /// See [`RuleCaller`].
+    /// See [`RuleCaller`], for this and for `watch`.
     pub fonso: Option<String>,
+    pub watch: bool,
     pub targets: Vec<Target>,
     pub email_sender: Option<crate::email::Account>,
     pub requires_rule_allow: bool,
@@ -284,17 +292,22 @@ impl PlexusStore {
         connection: &str,
         action: &str,
         holder: &LocalRuleHolder,
+        watch: bool,
         targets: &[Target],
         approved_id: Option<&str>,
         include_card_allows: bool,
     ) -> Result<TargetRuleMatches, Denial> {
         let holder = holder.as_rule_holder();
+        let caller = RuleCaller {
+            watch,
+            ..RuleCaller::from(&holder)
+        };
         let Some(id) = approved_id else {
             return self.match_target_rules_for_call(
                 owner,
                 connection,
                 action,
-                &holder,
+                caller,
                 targets,
                 include_card_allows,
             );
@@ -306,7 +319,7 @@ impl PlexusStore {
                     owner,
                     connection,
                     action,
-                    &holder,
+                    caller,
                     targets,
                     include_card_allows,
                 )?;
@@ -581,6 +594,7 @@ impl TargetRuleCheck {
         RuleCaller {
             holder: &self.holder,
             fonso: self.fonso.as_deref(),
+            watch: self.watch,
         }
     }
 
@@ -1250,7 +1264,7 @@ fn match_rules_filtered_on(
                     || row.rule.effect != RuleEffect::Allow
                     || !matches!(row.rule.made_by, RuleOrigin::Card(_))
             })
-            .filter(|row| rule_applies(&row.rule, caller.holder, target))
+            .filter(|row| rule_applies(&row.rule, caller, target))
             .map(|row| {
                 (
                     row.rule.effect,
@@ -1294,16 +1308,22 @@ pub(super) fn rule_specificity(rule: &NewTargetRule) -> (u8, bool, bool) {
     )
 }
 
+/// A denial for any Fonso also stops a call that names none. A script that a Fonso starts makes
+/// such calls, and nothing tells the two apart. An allow for any Fonso stays with Fonsos, and the
+/// watches go on: Plexus reads for them by itself.
 pub(super) fn rule_applies(
     rule: &NewTargetRule,
-    holder: &RuleHolder,
+    caller: RuleCaller<'_>,
     target: Option<&Target>,
 ) -> bool {
-    let holder_matches = match (&rule.holder, holder) {
+    let holder_matches = match (&rule.holder, caller.holder) {
         (RuleHolder::AnyLocal, RuleHolder::Agent(_)) => true,
+        (RuleHolder::AnyLocal, RuleHolder::Module) => {
+            rule.effect == RuleEffect::Deny && !caller.watch
+        }
         (RuleHolder::AnyLocal, _) => false,
         (RuleHolder::Paired { .. }, _) if rule.target == RuleTarget::Action => false,
-        _ => &rule.holder == holder,
+        _ => &rule.holder == caller.holder,
     };
     holder_matches
         && match (&rule.target, target) {

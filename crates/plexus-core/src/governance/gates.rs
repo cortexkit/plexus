@@ -997,6 +997,7 @@ where
                     &request.connection_id,
                     &request.action,
                     &holder,
+                    request.authority_kind == AUTHORITY_POLL,
                     &targets,
                     approved_id,
                     include_card_allows,
@@ -1496,6 +1497,7 @@ where
             approval_scope,
             target_rule_check: Some(TargetRuleCheck {
                 fonso: holder.agent_id().map(str::to_owned),
+                watch: request.authority_kind == AUTHORITY_POLL,
                 holder: holder.as_rule_holder(),
                 targets,
                 email_sender: email.map(|(sender, _)| sender),

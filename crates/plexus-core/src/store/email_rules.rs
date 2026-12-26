@@ -408,7 +408,7 @@ pub(super) fn match_rules_and_denies_on<'a>(
             }
             let generic = denies
                 .iter()
-                .filter(|row| target_rules::rule_applies(&row.rule, holder, Some(recipient)))
+                .filter(|row| target_rules::rule_applies(&row.rule, caller, Some(recipient)))
                 .map(|row| {
                     (
                         RuleEffect::Deny,

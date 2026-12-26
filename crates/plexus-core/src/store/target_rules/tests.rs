@@ -133,6 +133,7 @@ fn email_claim_rechecks_generic_denies_even_against_specific_allows() {
     let check = TargetRuleCheck {
         holder,
         fonso: None,
+        watch: false,
         targets: vec![bob()],
         email_sender: Some(crate::email::Account {
             credential_id: "credential".into(),
@@ -567,6 +568,32 @@ fn paired() -> RuleHolder {
 }
 
 #[test]
+fn a_denial_for_any_fonso_covers_an_allow_for_calls_without_one() {
+    let (_scratch, store) = open();
+    let allow = NewTargetRule {
+        holder: RuleHolder::Module,
+        action: ACTION.into(),
+        target: RuleTarget::Action,
+        effect: RuleEffect::Allow,
+        made_by: RuleOrigin::App,
+    };
+    let covering = || {
+        store
+            .covering_target_deny(OWNER, CONNECTION, &allow)
+            .unwrap()
+            .map(|row| row.rule_id)
+    };
+    assert_eq!(covering(), None);
+    let deny = NewTargetRule {
+        holder: RuleHolder::AnyLocal,
+        effect: RuleEffect::Deny,
+        ..allow.clone()
+    };
+    let id = apply(&store, OWNER, &deny);
+    assert_eq!(covering(), Some(id));
+}
+
+#[test]
 fn holders_match_only_their_own_calls_and_paired_identity_uses_all_six_fields() {
     let (_scratch, store) = open();
     store.sql_for_test(|conn| {
@@ -588,11 +615,11 @@ fn holders_match_only_their_own_calls_and_paired_identity_uses_all_six_fields() 
             .match_target_rules(OWNER, CONNECTION, ACTION, holder, &[bob()])
             .unwrap()
     };
-    // The local action deny wins even over an exact allow, but cannot apply
-    // to the module or paired caller.
+    // The local action deny wins even over an exact allow, also for a call
+    // that names no Fonso. It cannot apply to the paired caller.
     for (holder, id, effect) in [
         (agent("alf"), "plxr_4", RuleEffect::Deny),
-        (RuleHolder::Module, "plxr_2", RuleEffect::Allow),
+        (RuleHolder::Module, "plxr_4", RuleEffect::Deny),
         (agent("bob"), "plxr_4", RuleEffect::Deny),
         (paired(), "plxr_5", RuleEffect::Allow),
     ] {
