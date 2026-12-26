@@ -781,11 +781,11 @@ fi
 run_phase "cargo test --workspace --features plexus-module/test-support --locked --quiet" \
   cargo test --workspace --features plexus-module/test-support --locked --quiet
 
-# Module example diagnostics carry their own credential-redaction contract.
-# The run above already executes core's test=true migration example. It runs
-# once more here, in about four seconds.
-run_phase "cargo test --workspace --examples --features plexus-module/test-support --locked --quiet" \
-  cargo test --workspace --examples --features plexus-module/test-support --locked --quiet
+# The run above builds plexus-module's examples but doesn't start their tests,
+# which check that a diagnostic program never prints a credential. It did run
+# plexus-core's migration example, which has test = true.
+run_phase "cargo test --workspace --example facade_call --example vault_call --features plexus-module/test-support --locked --quiet" \
+  cargo test --workspace --example facade_call --example vault_call --features plexus-module/test-support --locked --quiet
 
 # Ignored measurement tests, run once so they cannot rot.
 #
