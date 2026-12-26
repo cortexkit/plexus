@@ -1132,8 +1132,11 @@ async fn an_open_card_of_the_first_release_is_followed_and_then_replaced() {
     rig.needs("search", &["dns:read"]);
     rig.refused(CEDAR, EXECUTE).await;
     rig.pass(false, 0).await;
-    let scope = &mut rig.approvals.0.lock().unwrap().cards[0]["scope"];
-    scope.as_object_mut().unwrap().remove("request_id").unwrap();
+    {
+        let mut desk = rig.approvals.0.lock().unwrap();
+        let scope = desk.cards[0]["scope"].as_object_mut().unwrap();
+        scope.remove("request_id").unwrap();
+    }
 
     rig.restart();
     rig.pass(true, 0).await;
