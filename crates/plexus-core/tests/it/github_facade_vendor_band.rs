@@ -18,6 +18,7 @@ mod merge_queue;
 mod pr_ready;
 mod pulls_open;
 mod read_back;
+mod recording;
 mod regressions;
 mod review_threads;
 mod v22;

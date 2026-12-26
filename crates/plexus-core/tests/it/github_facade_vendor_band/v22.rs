@@ -1356,7 +1356,7 @@ fn check_reply_contract_file(
 }
 
 #[test]
-fn v22_reply_contract_files_match_the_facade() {
+pub(super) fn v22_reply_contract_files_match_the_facade() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/gh_shim_wire/replies-contract");
     let regenerate = std::env::var(REGENERATE_REPLIES).as_deref() == Ok("1");
