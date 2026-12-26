@@ -4065,7 +4065,12 @@ fn undecidable_reason(request: &ActionRequestRecord) -> PolicyDenial {
 /// GitHub owner and repository names are case-insensitive, and the GitHub
 /// connections store them lowercase, so `Org/Repo` must match `org/repo`
 /// there; every other filter value must match exactly.
-fn filter_value_matches(app_key: &str, key: &str, allowed: &Value, actual: &Value) -> bool {
+pub(crate) fn filter_value_matches(
+    app_key: &str,
+    key: &str,
+    allowed: &Value,
+    actual: &Value,
+) -> bool {
     let github_name = app_key.starts_with("github") && matches!(key, "owner" | "repo");
     match (allowed, actual) {
         (Value::String(allowed), Value::String(actual)) if github_name => {

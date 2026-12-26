@@ -136,7 +136,7 @@ fn check_allowance(provider: &str, allowance: Option<u32>) -> Result<(), StoreEr
 
 /// Write or remove one provider's limit in the caller's transaction, with an
 /// audit row when a principal is named, and return the replaced value.
-fn write_allowance_on_conn(
+pub(super) fn write_allowance_on_conn(
     conn: &rusqlite::Connection,
     provider: &str,
     allowance: Option<u32>,
@@ -223,7 +223,8 @@ impl PlexusStore {
             if let Some(refusal) = LooseningWrite::refusal(stored, confirmed.as_ref(), loosens) {
                 return Ok(refusal);
             }
-            write_allowance_on_conn(conn, provider, allowance, None).map(LooseningWrite::Written)
+            self.write_and_journal_allowance(conn, provider, allowance, None)
+                .map(LooseningWrite::Written)
         })
     }
 
@@ -235,8 +236,23 @@ impl PlexusStore {
     ) -> Result<Option<u32>, StoreError> {
         check_allowance(provider, allowance)?;
         self.inner.with_search_limit_write(|conn| {
-            write_allowance_on_conn(conn, provider, allowance, audit_principal)
+            self.write_and_journal_allowance(conn, provider, allowance, audit_principal)
         })
+    }
+
+    fn write_and_journal_allowance(
+        &self,
+        conn: &rusqlite::Connection,
+        provider: &str,
+        allowance: Option<u32>,
+        audit_principal: Option<&str>,
+    ) -> rusqlite::Result<Option<u32>> {
+        let prior = write_allowance_on_conn(conn, provider, allowance, audit_principal)?;
+        self.record_limit(super::limits_journal::Entry::SearchAllowance {
+            provider: provider.into(),
+            allowance,
+        })?;
+        Ok(prior)
     }
 
     /// Count for the calendar month UTC containing `at_ms` (Unix milliseconds).

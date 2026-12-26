@@ -65,6 +65,14 @@ const CATALOG_BYTES: &[u8] = br#"{
       "capture": "after_databases"
     },
     {
+      "entry_id": "plexus/limits",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "limits.jsonl",
+      "writer_interaction": "none",
+      "capture": "after_databases"
+    },
+    {
       "entry_id": "plexus/shared-denies",
       "class": "portable",
       "mechanism": "filetree",
@@ -244,6 +252,7 @@ mod tests {
                 "plexus/federated-deletions",
                 "plexus/rule-revocations",
                 "plexus/restrictions",
+                "plexus/limits",
                 "plexus/shared-denies",
                 "plexus/paired-denies",
                 "plexus/logs",
@@ -289,6 +298,18 @@ mod tests {
             &serde_json::json!({
                 "entry_id": "plexus/label-narrowings", "class": "portable", "mechanism": "filetree",
                 "path": "label-narrowings.jsonl", "writer_interaction": "none", "capture": "after_databases"
+            })
+        );
+
+        let limits = entries
+            .iter()
+            .find(|entry| entry["entry_id"] == "plexus/limits")
+            .unwrap();
+        assert_eq!(
+            limits,
+            &serde_json::json!({
+                "entry_id": "plexus/limits", "class": "portable", "mechanism": "filetree",
+                "path": "limits.jsonl", "writer_interaction": "none", "capture": "after_databases"
             })
         );
 

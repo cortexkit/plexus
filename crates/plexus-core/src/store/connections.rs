@@ -149,7 +149,7 @@ pub(super) fn connection_admin_grant_on_conn(
     Ok(false)
 }
 
-fn set_connection_filters_on_conn(
+pub(super) fn set_connection_filters_on_conn(
     conn: &Connection,
     principal: &str,
     connection_id: &str,
@@ -720,6 +720,19 @@ impl PlexusStore {
                 return Ok(refusal);
             }
             let written = set_connection_filters_on_conn(conn, owner, connection_id, &stored, now)?;
+            if written {
+                let created_at_ms = conn.query_row(
+                    "SELECT created_at_ms FROM connections WHERE principal=?1 AND connection_id=?2",
+                    (owner, connection_id),
+                    |row| row.get(0),
+                )?;
+                self.record_limit(super::limits_journal::Entry::ConnectionFilters {
+                    principal: owner.into(),
+                    connection_id: connection_id.into(),
+                    created_at_ms,
+                    filters: filters.clone(),
+                })?;
+            }
             Ok(LooseningWrite::Written(if written {
                 ConfigureOutcome::Configured(filters)
             } else {
@@ -944,7 +957,7 @@ impl PlexusStore {
         let now = now_ms();
         self.inner.with_overview_write(|conn| {
             let revoked = revoke_connection_on_conn(conn, principal, connection_id, now)?;
-            super::web_search_auto::note_person_removal(conn, principal, connection_id, now)?;
+            self.note_search_key_removal(conn, principal, connection_id, now)?;
             self.note_github_key_removal(conn, principal, connection_id, now)?;
             self.note_built_in_removal(conn, principal, connection_id)?;
             if revoked {
@@ -1022,7 +1035,7 @@ impl PlexusStore {
                 return Ok(refusal);
             }
             let revoked = revoke_connection_on_conn(conn, owner, connection_id, now)?;
-            super::web_search_auto::note_person_removal(conn, owner, connection_id, now)?;
+            self.note_search_key_removal(conn, owner, connection_id, now)?;
             self.note_github_key_removal(conn, owner, connection_id, now)?;
             self.note_built_in_removal(conn, owner, connection_id)?;
             if revoked {
@@ -1152,7 +1165,7 @@ impl PlexusStore {
         if apply {
             self.note_github_key_removal(conn, principal, connection_id, now)?;
             self.note_built_in_removal(conn, principal, connection_id)?;
-            super::web_search_auto::note_person_removal(conn, principal, connection_id, now)?;
+            self.note_search_key_removal(conn, principal, connection_id, now)?;
             self.note_connection_end(conn, principal, connection_id, true, now)?;
             self.delete_federated_connection_on_conn(conn, principal, connection_id, now)?;
             restrictions::record(

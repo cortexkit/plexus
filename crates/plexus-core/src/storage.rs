@@ -93,6 +93,7 @@ pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
             restriction_journal::NAME,
             restriction_journal::parse,
         ),
+        check(directory, limits_journal::NAME, limits_journal::parse),
         check(
             directory,
             shared_deny_journal::NAME,
@@ -346,6 +347,8 @@ pub mod web_search_store;
 #[path = "store/web_search_card_wait.rs"]
 pub(crate) mod web_search_card_wait;
 
+#[path = "store/limits_journal.rs"]
+mod limits_journal;
 #[path = "store/web_search_auto.rs"]
 pub mod web_search_auto;
 
@@ -531,6 +534,15 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
+        let limits_journal = grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(limits_journal::NAME));
+        let limits = limits_journal
+            .as_deref()
+            .map(limits_journal::LastWords::read)
+            .transpose()
+            .map_err(StoreError::Backend)?
+            .unwrap_or_default();
         let shared_deny_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::shared_deny_journal::NAME));
@@ -567,6 +579,9 @@ impl PlexusStore {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         if let Some(path) = &restriction_journal {
+            crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
+        }
+        if let Some(path) = &limits_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         if let Some(path) = &shared_deny_journal {
@@ -688,6 +703,7 @@ impl PlexusStore {
                 Ok(())
             })?;
             connections_store::revoke_restored_connections(&store)?;
+            web_search_auto::restore_removed_search_keys(&store)?;
         }
         if rule_revocations != 0 {
             store.with_conn_fenced(|tx| {
@@ -714,6 +730,7 @@ impl PlexusStore {
         if let Some(path) = &restriction_journal {
             restrictions::restore(&store, path, &restrictions)?;
         }
+        limits.restore(&store)?;
         if let Some(path) = &shared_deny_journal {
             fleet_denies::restore(&store, path, &shared_denies)?;
         }
