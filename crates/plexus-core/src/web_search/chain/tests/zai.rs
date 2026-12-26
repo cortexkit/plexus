@@ -172,7 +172,7 @@ fn recorded_with_setup_delay(
     let engine = GovernanceEngine::new(
         fixture.store().clone(),
         vault.clone(),
-        Arc::new(McpRemoteTransport::new(config)),
+        Arc::new(McpRemoteTransport::for_test(CONNECTION, config)),
     );
     let service = service(&["zai"]);
     let result = run(

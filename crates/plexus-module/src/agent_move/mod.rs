@@ -137,22 +137,11 @@ async fn reconcile_transport(
                     );
                     unavailable()
                 })?;
-            if !runtime.rest_transport.has_connection(&connection) {
+            if !runtime.routes.is_rest(&connection) {
                 return Err(unavailable());
             }
         } else {
-            runtime
-                .reconciler
-                .unregister_connection_transport(&connection)
-                .map_err(|error| {
-                    tracing::error!(
-                        target: "catalog",
-                        connection_id = %connection,
-                        %error,
-                        "Moved bot transport unregistration failed"
-                    );
-                    unavailable()
-                })?;
+            runtime.routes.remove(&connection);
         }
         Ok(())
     })

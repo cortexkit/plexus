@@ -357,13 +357,21 @@ impl RestTransport {
         self
     }
 
-    pub fn register_connection(&self, connection: RestConnection) {
+    pub(crate) fn register_connection(&self, connection: RestConnection) {
         if let Ok(mut configs) = self.configs.lock() {
             configs.insert(connection.connection_id, Arc::new(connection.config));
         }
     }
 
-    pub fn unregister_connection(&self, connection_id: &str) {
+    pub(crate) fn matches_connection(&self, connection: &RestConnection) -> bool {
+        self.configs.lock().is_ok_and(|configs| {
+            configs
+                .get(&connection.connection_id)
+                .is_some_and(|config| **config == connection.config)
+        })
+    }
+
+    pub(crate) fn unregister_connection(&self, connection_id: &str) {
         if let Ok(mut configs) = self.configs.lock() {
             configs.remove(connection_id);
         }
@@ -379,8 +387,7 @@ impl RestTransport {
         }
     }
 
-    /// Whether a connection is registered as REST. The module's transport router
-    /// uses this to decide which transport owns a dispatch.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn has_connection(&self, connection_id: &str) -> bool {
         self.configs
             .lock()

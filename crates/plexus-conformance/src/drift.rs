@@ -161,7 +161,7 @@ fn check_manifest_inner(
         connection_id: format!("drift-{}", manifest.key),
         config,
     };
-    let transport = McpRemoteTransport::new(connection.config.clone());
+    let transport = McpRemoteTransport::default();
 
     let discovered = match transport.discover(&connection, &credential) {
         Ok(discovered) => discovered,

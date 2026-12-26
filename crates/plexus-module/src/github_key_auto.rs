@@ -140,8 +140,7 @@ impl Reconciler {
                 // then it couldn't end the shared watches any more.
                 let watched_github = state.runtime.watch_github.held();
                 for id in store.remove_github_key()? {
-                    state.runtime.mcp_transport.unregister_connection(&id);
-                    state.runtime.rest_transport.unregister_connection(&id);
+                    state.runtime.routes.remove(&id);
                     plexus_core::poller::forget_credential_repair(OWNER, &id);
                 }
                 self.discovered.clear();
@@ -172,9 +171,6 @@ impl Reconciler {
                         connection_count = applied.usable.len(),
                         "the person's GitHub key serves GitHub watching"
                     );
-                }
-                for id in &applied.usable {
-                    self.register(state, id);
                 }
             }
         }
@@ -207,22 +203,6 @@ impl Reconciler {
             state.runtime.scheduler_wakes.reconcile_ownership();
         }
         Ok(finished)
-    }
-
-    fn register(&self, state: &Arc<ModuleState>, id: &str) {
-        if let Err(error) = state.runtime.reconciler.register_connection_transport(
-            OWNER,
-            id,
-            state.runtime.endpoint_override.as_deref(),
-        ) {
-            // Discovery and every health probe register it again.
-            tracing::warn!(
-                target: "transport",
-                connection_id = %id,
-                %error,
-                "a GitHub watching connection was made but its transport could not be registered"
-            );
-        }
     }
 
     pub(crate) fn follow_up(&mut self, state: &Arc<ModuleState>, now: i64) {

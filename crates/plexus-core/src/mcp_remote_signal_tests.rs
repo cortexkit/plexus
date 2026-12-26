@@ -51,7 +51,7 @@ fn dispatch_action(
     );
     let mut config = McpRemoteConfig::from_manifest(&manifest);
     config.endpoint = endpoint;
-    let result = McpRemoteTransport::new(config).dispatch(
+    let result = McpRemoteTransport::for_test("fixture", config).dispatch(
         TransportRequest {
             request_id: "signals".into(),
             connection_id: "fixture".into(),

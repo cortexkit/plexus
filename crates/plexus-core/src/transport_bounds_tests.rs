@@ -284,7 +284,7 @@ fn mcp_total_deadline_bounds_pings_and_releases_connection() {
     let (url, worker) = trickle(true);
     let mut cfg = McpRemoteConfig::new(url);
     cfg.request_timeout = Duration::from_millis(150);
-    let transport = McpRemoteTransport::new(cfg);
+    let transport = McpRemoteTransport::for_test("bounds", cfg);
     let started = Instant::now();
     let reply = transport.dispatch(request("read", json!({})), &ResolvedCredential::anonymous());
     let elapsed = started.elapsed();

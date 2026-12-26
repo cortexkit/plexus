@@ -88,7 +88,7 @@ impl Vendor {
     }
 
     fn mcp(&self) -> McpRemoteTransport {
-        McpRemoteTransport::new(McpRemoteConfig::new(self.url()))
+        McpRemoteTransport::for_test("connection", McpRemoteConfig::new(self.url()))
     }
 }
 

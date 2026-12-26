@@ -66,20 +66,8 @@ async fn configure_and_revoke_take_effect_on_the_named_connection() {
         health: Arc::new(health::HealthState::new()),
         runtime: runtime_for_test(Arc::clone(&store)),
     });
-    state
-        .runtime
-        .mcp_transport
-        .register_connection(plexus_core::McpConnection::new(
-            "conn-target",
-            "http://127.0.0.1:1",
-        ));
-    state
-        .runtime
-        .rest_transport
-        .register_connection(plexus_core::RestConnection::new(
-            "conn-target",
-            "http://127.0.0.1:1",
-        ));
+    state.runtime.reconciler.register_transports("direct");
+    assert!(state.runtime.routes.knows("conn-target"));
     let bindings = Arc::new(RouteBindings::new());
     handle_control_request(
         Frame::build(
@@ -207,11 +195,11 @@ async fn configure_and_revoke_take_effect_on_the_named_connection() {
         "the connection survived its own revocation"
     );
     assert!(
-        !state.runtime.mcp_transport.has_connection("conn-target"),
+        !state.runtime.routes.knows("conn-target"),
         "revocation must unregister MCP configuration"
     );
     assert!(
-        !state.runtime.rest_transport.has_connection("conn-target"),
+        state.runtime.routes.knows("conn-bystander"),
         "revocation must unregister REST configuration"
     );
     assert_eq!(

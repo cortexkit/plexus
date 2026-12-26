@@ -44,7 +44,7 @@ fn rejected_initialized_notification_discards_the_provisional_session() {
             _ => reply(200, "", json!({"id":message["id"],"result":{"ok":true}})),
         }
     });
-    let transport = McpRemoteTransport::new(McpRemoteConfig::new(endpoint));
+    let transport = McpRemoteTransport::for_test("safety", McpRemoteConfig::new(endpoint));
     assert_eq!(
         transport
             .dispatch(request(), &ResolvedCredential::anonymous())
@@ -72,7 +72,7 @@ fn accepted_but_invalid_tool_replies_remain_outcome_unknown() {
                 _ => reply(200, "", json!({"id":message["id"],"result":result})),
             }
         });
-        let transport = McpRemoteTransport::new(McpRemoteConfig::new(endpoint));
+        let transport = McpRemoteTransport::for_test("safety", McpRemoteConfig::new(endpoint));
         let answer = transport.dispatch(request(), &ResolvedCredential::anonymous());
         server.join().unwrap();
         assert_eq!(
@@ -99,7 +99,7 @@ fn mcp_throttles_and_gateway_statuses_keep_their_safe_posture() {
                 _ => reply(status, headers, Value::Null),
             }
         });
-        let transport = McpRemoteTransport::new(McpRemoteConfig::new(endpoint));
+        let transport = McpRemoteTransport::for_test("safety", McpRemoteConfig::new(endpoint));
         let answer = transport.dispatch(request(), &ResolvedCredential::anonymous());
         server.join().unwrap();
         if throttled {
@@ -127,7 +127,7 @@ fn mcp_tool_503_retains_backoff_without_making_the_write_retryable() {
             _ => reply(503, "Retry-After: 60\r\n", Value::Null),
         }
     });
-    let transport = McpRemoteTransport::new(McpRemoteConfig::new(endpoint));
+    let transport = McpRemoteTransport::for_test("safety", McpRemoteConfig::new(endpoint));
     let answer = transport.dispatch(request(), &ResolvedCredential::anonymous());
     assert_eq!(answer.transmission, TransmissionState::OutcomeUnknown);
     assert_eq!(answer.retryability, Retryability::Terminal);
@@ -202,7 +202,7 @@ fn discovery_panic_is_contained_without_poisoning_the_connection() {
         reply(200, "", json!({"id":rpc(wire)["id"],"result":{"tools":[]}}))
     });
     let config = McpRemoteConfig::new(endpoint);
-    let transport = McpRemoteTransport::new(config.clone());
+    let transport = McpRemoteTransport::default();
     let lease = transport.entry_for("panic", &config).unwrap();
     {
         let mut state = lease.lock().unwrap();
@@ -227,9 +227,9 @@ fn discovery_panic_is_contained_without_poisoning_the_connection() {
 
 #[test]
 fn dropping_a_finished_lease_never_waits_for_another_rpc() {
-    let transport = McpRemoteTransport::new(McpRemoteConfig::new("http://127.0.0.1:1"));
+    let transport = McpRemoteTransport::default();
     let lease = transport
-        .entry_for("lease", &transport.default_config)
+        .entry_for("lease", &McpRemoteConfig::new("http://127.0.0.1:1"))
         .unwrap();
     let pooled = Arc::clone(&lease.entry);
     let guard = pooled.lock().unwrap();
@@ -254,7 +254,7 @@ fn unrenderable_credentials_on_a_live_session_are_not_sent() {
         prefix: "Bearer ".into(),
         required: true,
     }];
-    let transport = McpRemoteTransport::new(config.clone());
+    let transport = McpRemoteTransport::for_test("safety", config.clone());
     transport
         .entry_for("safety", &config)
         .unwrap()
@@ -364,8 +364,8 @@ fn cr_only_sse_requests_receive_an_error_before_the_tool_result() {
     });
     let mut config = McpRemoteConfig::new(endpoint);
     config.request_timeout = Duration::from_secs(1);
-    let answer =
-        McpRemoteTransport::new(config).dispatch(request(), &ResolvedCredential::anonymous());
+    let answer = McpRemoteTransport::for_test("safety", config)
+        .dispatch(request(), &ResolvedCredential::anonymous());
     worker.join().unwrap();
     assert_eq!(
         answer.response.unwrap()["ok"],
@@ -388,7 +388,7 @@ fn sse_body_failures_have_an_operator_cause_and_path() {
                 _ => "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\nConnection: close\r\n\r\n: ping\n\n".into(),
             }
         });
-        let answer = McpRemoteTransport::new(McpRemoteConfig::new(endpoint))
+        let answer = McpRemoteTransport::for_test("safety", McpRemoteConfig::new(endpoint))
             .dispatch(request(), &ResolvedCredential::anonymous());
         server.join().unwrap();
         assert_eq!(answer.transmission, TransmissionState::OutcomeUnknown);

@@ -205,7 +205,7 @@ impl Google {
                 allow_once: "ALLOW_ONCE".into(),
             });
         registered.config.endpoint = url;
-        transport.register_connection(registered);
+        transport.register_config(registered.connection_id, registered.config);
         assert!(matches!(
             store
                 .grant_catalog_plugin_access(

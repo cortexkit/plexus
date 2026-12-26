@@ -1245,7 +1245,7 @@ async fn insufficient_lease_refuses_at_real_rest_and_mcp_send_boundaries() {
     let vendor = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", vendor.local_addr().unwrap());
     let rest = rest_reader(&rig.role, &endpoint);
-    let mcp = McpRemoteTransport::new(plexus_core::McpRemoteConfig::new(&endpoint))
+    let mcp = McpRemoteTransport::for_test("fixture", plexus_core::McpRemoteConfig::new(&endpoint))
         .with_vendor_leg_gate(rig.role.vendor_gate());
 
     let endpoint_task = tokio::spawn(async move {

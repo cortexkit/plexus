@@ -394,18 +394,25 @@ impl<P: ?Sized> McpRouteTransport<P> {
         }
     }
 
-    pub fn register_connection(&self, connection: McpRouteConnection) {
+    pub(crate) fn register_connection(&self, connection: McpRouteConnection) {
         if let Ok(mut connections) = self.connections.lock() {
             connections.insert(connection.connection_id, connection.server);
         }
     }
 
-    pub fn unregister_connection(&self, connection_id: &str) {
+    pub(crate) fn matches_connection(&self, connection: &McpRouteConnection) -> bool {
+        self.connections.lock().is_ok_and(|connections| {
+            connections.get(&connection.connection_id) == Some(&connection.server)
+        })
+    }
+
+    pub(crate) fn unregister_connection(&self, connection_id: &str) {
         if let Ok(mut connections) = self.connections.lock() {
             connections.remove(connection_id);
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn has_connection(&self, connection_id: &str) -> bool {
         self.connections
             .lock()
@@ -548,7 +555,12 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
             .ok_or(McpRouteError::Transport)
     }
 
-    fn dispatch_for_server(&self, request: TransportRequest, server: String) -> TransportResponse {
+    fn dispatch_for_server(
+        &self,
+        request: TransportRequest,
+        server: String,
+        before_send: &mut crate::transport::BeforeSend<'_>,
+    ) -> TransportResponse {
         let connection_id = request.connection_id.clone();
         let expect = match self.expect_digest(&connection_id) {
             Ok(expect) => expect,
@@ -576,6 +588,9 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
         );
         if let Some(digest) = expect {
             frame["expect_digest"] = json!(digest);
+        }
+        if !before_send() {
+            return TransportResponse::refused_before_send();
         }
         match self.peer.call(frame) {
             Ok(response) => {
@@ -636,13 +651,23 @@ impl<P: McpRoutePeer + ?Sized> Transport for McpRouteTransport<P> {
     fn dispatch(
         &self,
         request: TransportRequest,
+        credential: &ResolvedCredential,
+    ) -> TransportResponse {
+        self.dispatch_after_check(request, credential, false, &mut || true)
+    }
+
+    fn dispatch_after_check(
+        &self,
+        request: TransportRequest,
         _credential: &ResolvedCredential,
+        _github_facade: bool,
+        before_send: &mut crate::transport::BeforeSend<'_>,
     ) -> TransportResponse {
         let Ok(server) = self.server_for(&request.connection_id) else {
             tracing::warn!(target: "transport", "local MCP adapter connection is not configured");
             return TransportResponse::vendor_error("mcp_route_transport_error").not_sent();
         };
-        self.dispatch_for_server(request, server)
+        self.dispatch_for_server(request, server, before_send)
     }
 }
 

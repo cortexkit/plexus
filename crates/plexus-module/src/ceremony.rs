@@ -1342,14 +1342,7 @@ fn delete_outcome_response(
             status,
             rows,
         } => {
-            state
-                .runtime
-                .mcp_transport
-                .unregister_connection(connection_id);
-            state
-                .runtime
-                .rest_transport
-                .unregister_connection(connection_id);
+            state.runtime.routes.remove(connection_id);
             json!({"result": {
             "connection_id": connection_id,
             "app_key": app_key,

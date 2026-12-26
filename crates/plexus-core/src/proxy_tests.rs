@@ -94,7 +94,10 @@ fn rest_mcp_and_the_app_list_go_through_the_proxy() {
     let asked_for = format!("{SERVICE}:443");
     // The same clients go on when the setting changes, without a restart.
     let rest = rest(format!("https://{SERVICE}"));
-    let mcp = McpRemoteTransport::new(McpRemoteConfig::new(format!("https://{SERVICE}/mcp")));
+    let mcp = McpRemoteTransport::for_test(
+        "connection",
+        McpRemoteConfig::new(format!("https://{SERVICE}/mcp")),
+    );
     for (kind, sign_in) in [
         (Kind::Connect, format!("Basic {SIGN_IN_BASE64}")),
         (Kind::Socks5, format!("{}:{}", SIGN_IN.0, SIGN_IN.1)),
@@ -206,7 +209,7 @@ fn a_failing_proxy_or_certificate_is_not_sent_and_says_why() {
             assert_not_sent(label, &not_sent, problem);
 
             let config = McpRemoteConfig::new(format!("https://{SERVICE}/mcp"));
-            let mcp = McpRemoteTransport::new(config.clone());
+            let mcp = McpRemoteTransport::for_test("connection", config.clone());
             let not_sent = mcp.dispatch(request("write_tool"), &credential());
             assert_not_sent(label, &not_sent, problem);
 
@@ -259,7 +262,8 @@ fn a_proxy_that_never_answers_is_named_and_nothing_was_sent() {
 
     let mut config = McpRemoteConfig::new(format!("https://{SERVICE}/mcp"));
     config.connect_timeout = limit;
-    let not_sent = McpRemoteTransport::new(config).dispatch(request("write_tool"), &credential());
+    let not_sent = McpRemoteTransport::for_test("connection", config)
+        .dispatch(request("write_tool"), &credential());
     assert_not_sent("MCP", &not_sent, problem);
 
     let list =
