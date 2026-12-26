@@ -125,6 +125,63 @@ fn a_job_that_got_lost_before_the_first_poll_is_read_by_it() {
     assert_eq!(poll_at(&f, 10), (2, 0));
 }
 
+/// While the connection that polls GitHub Actions doesn't work, webhooks go to
+/// the watch of CortexKit's GitHub app. Nobody polls that one. The poll of the
+/// same repository has to look for its runs as well.
+#[test]
+fn a_run_or_a_job_that_came_through_the_app_counts_as_well() {
+    let through_the_app = || {
+        let f = watched();
+        f.store
+            .replace_github_app_repositories(
+                &[crate::storage::github_app::AppRepository {
+                    id: 101,
+                    full_name: "OWNER/Repo".into(),
+                    installation_id: 42,
+                }],
+                f.now,
+            )
+            .unwrap();
+        f.store
+            .create_github_app_watch("owner/repo", "project", f.now)
+            .unwrap();
+        f
+    };
+    let works = |f: &Fixture, works: bool| {
+        let status = if works { "active" } else { "degraded" };
+        f.sql(&format!("UPDATE connections SET status='{status}'"));
+    };
+    let watches = |f: &Fixture| -> Vec<String> {
+        f.conn()
+            .prepare("SELECT connection_id FROM trigger_events ORDER BY rowid")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+
+    let f = through_the_app();
+    works(&f, false);
+    ended(&f, 1, "failure", vec![failed_job(&f, 11, 1)]);
+    works(&f, true);
+    assert_eq!(watches(&f), ["github-app"]);
+    // The poll keeps the run beside its job. Only the job is news.
+    assert_eq!(poll_at(&f, 5), (4, 2));
+    let notices: Vec<_> = f.markers().into_iter().map(|row| row.event_name).collect();
+    assert_eq!(notices, ["github_ci_run_completed", "github_ci_job_failed"]);
+    assert_eq!(poll_at(&f, 10), (2, 0));
+
+    let f = through_the_app();
+    let job = failed_job(&f, 11, 1);
+    ended(&f, 1, "failure", vec![job.clone()]);
+    works(&f, false);
+    assert_eq!(deliver(&f, "workflow_job", job), CommitOutcome::Stored);
+    works(&f, true);
+    assert_eq!(watches(&f), [CONNECTION, "github-app"]);
+    assert_eq!(poll_at(&f, 5), (2, 0));
+}
+
 /// An invalid workflow file, or a run that nobody approved.
 #[test]
 fn a_failed_run_that_never_had_a_job_is_read_once_and_says_nothing() {

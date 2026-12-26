@@ -22,27 +22,38 @@ const RECORDED_CI_ATTEMPTS_SQL: &str = "SELECT o.repo_id, json_extract(e.payload
 // another computer gets. An attempt is due ?4 ms after it ended, or when it was
 // stored if that was later.
 //
+// A webhook goes to the polled watch while its connection works, and otherwise
+// to the watch of CortexKit's GitHub app. So a run and its job can lie in
+// different ones, and both are read for both.
+//
 // Two bounds only keep the search short: ?2 for the runs, and the run's start
 // for its jobs, less an hour in case this computer's clock is wrong.
-const UNEXPLAINED_CI_FAILURES_SQL: &str =
-    "SELECT o.repo_id, json_extract(e.payload,'$.id'), json_extract(e.payload,'$.run_attempt'),
+const UNEXPLAINED_CI_FAILURES_SQL: &str = "WITH watch AS (
+        SELECT s.principal, s.subscription_id FROM trigger_subscriptions s
+         WHERE lower(json_extract(s.fixed_args,'$.owner') || '/' ||
+                     json_extract(s.fixed_args,'$.repo')) = ?1
+           AND s.action = 'list_workflow_runs'
+        UNION ALL
+        SELECT 'direct', a.subscription_id FROM github_app_watches a
+         WHERE lower(a.repository) = ?1)
+ SELECT o.repo_id, json_extract(e.payload,'$.id'), json_extract(e.payload,'$.run_attempt'),
         e.activity_at_ms
- FROM trigger_subscriptions s
- CROSS JOIN trigger_events e ON e.principal = s.principal
-      AND e.subscription_id = s.subscription_id AND e.created_at_ms >= ?2
+ FROM watch w
+ CROSS JOIN trigger_events e ON e.principal = w.principal
+      AND e.subscription_id = w.subscription_id AND e.created_at_ms >= ?2
  CROSS JOIN event_outbox o ON o.event_key = e.event_key
- WHERE lower(json_extract(s.fixed_args,'$.owner') || '/' ||
-             json_extract(s.fixed_args,'$.repo')) = ?1
-   AND s.action = 'list_workflow_runs' AND e.item_kind = 'ci_run'
+ WHERE e.item_kind = 'ci_run'
    AND e.vendor_event_id NOT LIKE 'run:%'
    AND json_extract(e.payload,'$.conclusion') IN ('failure','timed_out')
    AND max(e.created_at_ms, e.activity_at_ms + ?4) > ?3
    AND max(e.created_at_ms, e.activity_at_ms + ?4) <= ?5
-   AND NOT EXISTS (SELECT 1 FROM trigger_events j
-       WHERE j.principal = s.principal AND j.subscription_id = s.subscription_id
+   AND NOT EXISTS (SELECT 1 FROM watch v
+       CROSS JOIN trigger_events j ON j.principal = v.principal
+         AND j.subscription_id = v.subscription_id
          AND j.created_at_ms >= coalesce(strftime('%s',
              json_extract(e.payload,'$.run_started_at')) * 1000 - 3600000, 0)
-         AND j.item_kind = 'ci_job'
+       CROSS JOIN event_outbox p ON p.event_key = j.event_key
+       WHERE j.item_kind = 'ci_job' AND p.repo_id = o.repo_id
          AND json_extract(j.payload,'$.conclusion') IN ('failure','timed_out')
          AND coalesce(json_extract(j.payload,'$.run_id'),
              json_extract(j.payload,'$.run.run_id')) = json_extract(e.payload,'$.id')
