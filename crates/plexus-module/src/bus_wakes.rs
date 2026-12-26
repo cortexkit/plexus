@@ -1,6 +1,7 @@
 //! Bus messages only wake authoritative reads. No body or key-value marker grants authority.
 
 use std::{
+    collections::BTreeSet,
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc, Mutex,
@@ -212,13 +213,18 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
     };
     let store = state.store().clone();
     let _sequence = pointer.seq;
-    let (pending, access, keep) = tokio::task::spawn_blocking(move || {
+    let (bots, access, keep) = tokio::task::spawn_blocking(move || {
         let card_id = pointer.elicitation_id.as_str();
-        let pending = store.github_manifest_bindings()?.into_iter().any(|row| {
-            row.present && row.state == "pending" && row.card_id.as_deref() == Some(card_id)
-        });
+        let bots: BTreeSet<_> = store
+            .github_manifest_bindings()?
+            .into_iter()
+            .filter(|row| {
+                row.present && row.state == "pending" && row.card_id.as_deref() == Some(card_id)
+            })
+            .map(|row| row.app_handle_id)
+            .collect();
         Ok::<_, cortexkit_store::StoreError>((
-            pending,
+            bots,
             store.is_access_card(card_id)?,
             store.is_keep_card(card_id)?,
         ))
@@ -226,8 +232,8 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
     .await
     .map_err(|_| "manifest_card_lookup_join_failed")?
     .map_err(|_| "manifest_card_lookup_failed")?;
-    if pending {
-        state.runtime.manifest_binding_wake.notify_one();
+    if !bots.is_empty() {
+        state.runtime.manifest_binding_wake.card_settled(bots);
     } else if access {
         state.runtime.access_card_settled.notify_one();
     } else if keep {

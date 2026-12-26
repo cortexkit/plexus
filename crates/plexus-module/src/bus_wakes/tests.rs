@@ -781,3 +781,51 @@ async fn missing_durable_retries_without_stopping_or_acking() {
     stop.send(()).await.unwrap();
     task.await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answered_card_names_the_bot_that_is_looked_at_first() {
+    let (_scratch, state) = fixture();
+    let store = state.store();
+    for (app, card) in [("other", "el_1"), ("answered", "el_2")] {
+        store
+            .put_github_handle(&plexus_core::storage::github_store::GithubHandle {
+                app_handle_id: app.into(),
+                agent_id: format!("agent-{app}"),
+                app_id: 7,
+                installation_id: None,
+                credential_reference: format!("github_app:{app}"),
+                credential_generation: 1,
+                status: "enabled".into(),
+                proven_at: None,
+                connection_principal: "direct".into(),
+                connection_id: format!("conn-{app}"),
+            })
+            .unwrap();
+        let card = plexus_core::storage::github_manifest_binding::BindingRecord {
+            app_handle_id: app.into(),
+            repository: format!("org/{app}"),
+            agent_id: format!("agent-{app}"),
+            proposal_id: Some("proposal".into()),
+            state: "pending".into(),
+            card_id: Some(card.into()),
+            present: true,
+            revision: -1,
+            refusal_code: None,
+        };
+        assert!(store.save_github_manifest_binding(&card, None).unwrap());
+    }
+    let wake = &state.runtime.manifest_binding_wake;
+    let settled = async |card: &str| {
+        let body = json!({"elicitation_id":card,"feed":"answers","seq":1}).to_string();
+        schedule_card_settled(&state, body.as_bytes())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::ZERO, wake.notified())
+            .await
+            .is_ok()
+    };
+    assert!(!settled("somebody-elses").await);
+    assert!(wake.take_first().is_empty());
+    assert!(settled("el_2").await);
+    assert_eq!(wake.take_first(), BTreeSet::from(["answered".to_owned()]));
+}

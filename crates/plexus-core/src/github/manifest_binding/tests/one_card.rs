@@ -995,3 +995,47 @@ fn the_records_of_an_older_version_have_a_state_too() {
         assert_eq!(bot_state(&f), (BotStage::SettingUp, None, vec![], vec![]));
     }
 }
+
+/// Each bot takes a read and a question, so the one whose card was just
+/// answered goes first. The others still follow in the same round.
+#[test]
+fn a_round_begins_with_the_answered_bot_and_reads_the_projects_once() {
+    let mut f = grants_mode();
+    let earlier = f.add_earlier_handle();
+    let agent = |id: &str| {
+        json!({"agentId":id,"displayName":id,"labels":[],"role":"head","tag":"",
+            "project":{"id":"pj","name":"pj"}})
+    };
+    *f.registry.fleet.lock().unwrap() = Some(json!({"result":{
+        "agents":[agent(AGENT), agent(&earlier.agent_id)],"generation":1,
+        "incarnation":"one","logPosition":0,"token":"one:1","unchanged":false}}));
+    f.registry.projects(&[("pj", &[REPO])]);
+    let mut everything = listing(&[REPO]);
+    everything.repository_selection = "all".into();
+    f.listed(everything);
+
+    for (answered, order) in [
+        (None, ["aaa", SLUG]),
+        (Some(SLUG), [SLUG, "aaa"]),
+        (None, ["aaa", SLUG]),
+    ] {
+        f.progress
+            .look_first(answered.into_iter().map(str::to_owned).collect());
+        f.vault.calls.lock().unwrap().clear();
+        f.registry.calls.lock().unwrap().clear();
+        f.discover();
+        let calls = f.vault.calls.lock().unwrap();
+        let asked: Vec<_> = calls
+            .iter()
+            .filter(|(method, _)| method == "manifest.propose_bindings")
+            .map(|(_, params)| {
+                assert_eq!(params["repos"], json!([REPO]));
+                params["app_slug"].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(asked, order);
+        let questions = f.registry.calls.lock().unwrap();
+        let listed = questions.iter().filter(|name| *name == "enumerate");
+        assert_eq!(listed.count(), 1);
+    }
+}

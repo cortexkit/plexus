@@ -404,7 +404,7 @@ pub struct ModuleRuntime {
     pub ownership_resume: Arc<plexus_core::repository_ownership::OwnershipResume>,
     /// Lets a changed GitHub key start scheduler work before its timer.
     pub(crate) scheduler_wakes: Arc<plexus_core::scheduler::SchedulerWakes>,
-    pub(crate) manifest_binding_wake: Arc<tokio::sync::Notify>,
+    pub(crate) manifest_binding_wake: Arc<crate::manifest_binding::Wake>,
     /// A probe was registered or resumed, so the probe sandbox is needed.
     pub(crate) probe_activated: Arc<tokio::sync::Notify>,
     /// The person answered a card that asks for more access at a service.

@@ -1236,7 +1236,7 @@ fn a_checkout_on_another_computer_counts_as_the_projects_own() {
             "cortexkit/plexus",
         ];
         repositories_of(
-            &registry,
+            &registry.enumerate().unwrap(),
             &["pj-atlas".to_owned()].into(),
             &among.map(str::to_owned).into(),
         )

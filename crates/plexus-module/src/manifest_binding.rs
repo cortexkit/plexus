@@ -5,13 +5,47 @@
 use crate::{blocking_section, ModuleState};
 use plexus_core::github::manifest_binding::{DiscoveryPass, Progress, DISCOVERY_INTERVAL};
 use plexus_core::storage::github_bot_grants::VaultView;
-use std::{sync::Arc, time::Duration};
-use tokio::sync::mpsc;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
+use tokio::sync::{futures::Notified, mpsc, Notify};
 
 /// How soon to discover again after Agents and Projects didn't answer, or the
 /// vault refused a proposal for now. The vault's wait doubles with each such
 /// pass until it reaches the regular interval.
 const FIRST_RETRY: Duration = Duration::from_secs(60);
+
+/// Wakes the discovery, and says which bots it begins with.
+#[derive(Default)]
+pub(crate) struct Wake {
+    notify: Notify,
+    first: Mutex<BTreeSet<String>>,
+}
+
+impl Wake {
+    pub(crate) fn notify_one(&self) {
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn notified(&self) -> Notified<'_> {
+        self.notify.notified()
+    }
+
+    /// A person answered the card of these bots.
+    pub(crate) fn card_settled(&self, app_handle_ids: BTreeSet<String>) {
+        self.first
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(app_handle_ids);
+        self.notify.notify_one();
+    }
+
+    pub(crate) fn take_first(&self) -> BTreeSet<String> {
+        std::mem::take(&mut *self.first.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
 
 pub(crate) fn spawn(
     state: Arc<ModuleState>,
@@ -68,6 +102,7 @@ fn spawn_every(
                     return;
                 };
                 let placements = crate::bot_setup::Placements::new(&state, "repository binding");
+                progress.look_first(state.runtime.manifest_binding_wake.take_first());
                 let result = DiscoveryPass {
                     store: state.store(),
                     vault: peer.as_ref(),
