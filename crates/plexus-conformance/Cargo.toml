@@ -23,10 +23,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 cortexkit-store-types = { workspace = true }
 subc-jsonc = { workspace = true }
-# Live-run support: bearer-handle zeroization, wire-trace redaction fingerprints,
-# and the subc bind identity used to connect the real vault credential route peer.
+# Live-run support: bearer-handle zeroization and the subc bind identity used to
+# connect the real vault credential route peer.
 zeroize = { workspace = true }
-sha2 = { workspace = true }
 hex = { workspace = true }
 subc-protocol = { workspace = true }
 
