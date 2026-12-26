@@ -159,6 +159,9 @@ fn next_call_loads_the_route_after_boot_registration_failed() {
     }
 }
 
+const NOT_LOADED: &str =
+    "Service Connections couldn't load this connection. Nothing was sent. Try again in a minute.";
+
 fn assert_miss(result: TransportResponse, retryability: Retryability) {
     assert_eq!(
         result.error_code.as_deref(),
@@ -168,7 +171,7 @@ fn assert_miss(result: TransportResponse, retryability: Retryability) {
     assert_eq!(result.transmission, TransmissionState::NotSent);
     assert_eq!(result.retryability, retryability);
     if retryability == Retryability::AutoRetryable {
-        assert_eq!(result.error_message.as_deref(), Some("Service Connections couldn't load this connection. Nothing was sent. Try again in a minute."));
+        assert_eq!(result.error_message.as_deref(), Some(NOT_LOADED));
     }
 }
 
@@ -191,13 +194,19 @@ fn replacement_changes_the_way_and_stops_a_call_that_had_the_old_route() {
         .register_connection_transport(OWNER, ID, None)
         .unwrap();
     assert!(routes.is_rest(ID));
-    assert_miss(routes.dispatch_after_check(request(ID), &ResolvedCredential::anonymous(), false, &mut || {
+    let overtaken = routes.dispatch_after_check(request(ID), &ResolvedCredential::anonymous(), false, &mut || {
         store.sql_for_test(|conn| conn.execute(
             "UPDATE connections SET app_key='new', generation=generation+1 WHERE connection_id=?1", [ID],
         ));
         reconciler.register_connection_transport(OWNER, ID, None).unwrap();
         true
-    }), Retryability::Terminal);
+    });
+    assert_eq!(overtaken.transmission, TransmissionState::NotSent);
+    assert_eq!(overtaken.retryability, Retryability::AutoRetryable);
+    assert_eq!(
+        overtaken.error_message.as_deref(),
+        Some("This connection changed while the call waited. Nothing was sent. Try again.")
+    );
     assert!(!routes.rest.has_connection(ID));
     assert!(!routes.is_rest(ID));
     assert_miss(

@@ -402,11 +402,11 @@ impl Transport for ConnectionRoutes {
         let route = match self.lookup_or_load(&request.connection_id) {
             Ok(route) => route,
             Err(Miss::Final) => return not_registered(),
-            Err(Miss::Retry) => return TransportResponse {
-                retryability: Retryability::AutoRetryable,
-                error_message: Some("Service Connections couldn't load this connection. Nothing was sent. Try again in a minute.".into()),
-                ..not_registered()
-            },
+            Err(Miss::Retry) => {
+                return not_now(
+                    "Service Connections couldn't load this connection. Nothing was sent. Try again in a minute.",
+                )
+            }
         };
         if github_facade && !route.is_rest() {
             return not_registered();
@@ -422,6 +422,7 @@ impl Transport for ConnectionRoutes {
         // The owning transport calls this after its waits. A removed route
         // doesn't need another table lookup, and the authority check never
         // holds the table lock.
+        let id = request.connection_id.clone();
         let mut replaced = false;
         let response =
             transport.dispatch_after_check(request, credential, github_facade, &mut || {
@@ -431,16 +432,29 @@ impl Transport for ConnectionRoutes {
                 replaced = !route.current.load(Ordering::Acquire);
                 !replaced
             });
-        if replaced {
-            not_registered()
-        } else {
+        if !replaced {
             response
+        } else if self.knows(&id) {
+            not_now("This connection changed while the call waited. Nothing was sent. Try again.")
+        } else {
+            not_registered()
         }
     }
 }
 
 fn not_registered() -> TransportResponse {
-    TransportResponse::vendor_error("connection_not_registered").not_sent()
+    TransportResponse {
+        error_message: Some("This connection can't take calls. Nothing was sent.".into()),
+        ..TransportResponse::vendor_error("connection_not_registered").not_sent()
+    }
+}
+
+fn not_now(message: &str) -> TransportResponse {
+    TransportResponse {
+        retryability: Retryability::AutoRetryable,
+        error_message: Some(message.into()),
+        ..not_registered()
+    }
 }
 
 #[cfg(test)]

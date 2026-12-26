@@ -273,6 +273,8 @@ impl LocalRouteObserver for LocalServers {
     }
 
     fn server_changed(&self, connection_id: &str) {
+        // First the hold, then the route: a call between the two could load the
+        // route again, and must find the server held.
         if let Err(error) =
             self.store
                 .hold_local_server(LOCAL_SERVER_OWNER, connection_id, "server_changed")
