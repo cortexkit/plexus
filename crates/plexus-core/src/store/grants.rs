@@ -476,6 +476,28 @@ pub(super) fn remove_allow_policies_for_changed_tool(
     Ok(())
 }
 
+/// Every row counts, also one that is held or switched off now: a policy for it
+/// applies as soon as it can run again.
+fn unknown_policy_target_on_conn(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection_id: &str,
+    action_selector: &str,
+) -> rusqlite::Result<Option<UnknownPolicyTarget>> {
+    let (connection, action): (bool, bool) = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2),
+                ?3='*' OR EXISTS(SELECT 1 FROM catalog_actions
+                                 WHERE principal=?1 AND connection_id=?2 AND name=?3)",
+        (principal, connection_id, action_selector),
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(if !connection {
+        Some(UnknownPolicyTarget::Connection)
+    } else {
+        (!action).then_some(UnknownPolicyTarget::Action)
+    })
+}
+
 /// Insert a policy in the caller's transaction alongside related grant writes.
 pub(crate) fn insert_policy_on_conn(
     conn: &rusqlite::Connection,
@@ -581,19 +603,38 @@ impl PlexusStore {
         effect: &str,
         expires_at: Option<i64>,
     ) -> Result<PolicyRecord, StoreError> {
-        self.set_policy_with(
-            principal,
-            connection_id,
-            action_selector,
-            effect,
-            expires_at,
-            None,
-        )
+        let journal = self.restriction_journal();
+        self.inner.with_conn_fenced(|conn| {
+            Self::set_policy_on_conn(
+                conn,
+                journal.as_deref(),
+                principal,
+                connection_id,
+                action_selector,
+                effect,
+                expires_at,
+                None,
+            )
+        })
+    }
+
+    /// Whether a policy for this selector would apply to nothing, because the
+    /// connection or its action doesn't exist.
+    pub fn unknown_policy_target(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        action_selector: &str,
+    ) -> Result<Option<UnknownPolicyTarget>, StoreError> {
+        self.inner.with_read(|conn| {
+            unknown_policy_target_on_conn(conn, principal, connection_id, action_selector)
+        })
     }
 
     /// [`Self::set_policy`] with its audit row, built from the stored policy,
     /// appended in the same fenced transaction: the policy and its record
-    /// commit together, or neither does.
+    /// commit together, or neither does. A connection or an action that
+    /// doesn't exist is refused in it.
     pub fn set_policy_audited(
         &self,
         principal: &str,
@@ -602,21 +643,33 @@ impl PlexusStore {
         effect: &str,
         expires_at: Option<i64>,
         audit: &dyn Fn(&PolicyRecord) -> AuditRecord,
-    ) -> Result<PolicyRecord, StoreError> {
-        self.set_policy_with(
-            principal,
-            connection_id,
-            action_selector,
-            effect,
-            expires_at,
-            Some(audit),
-        )
+    ) -> Result<Result<PolicyRecord, UnknownPolicyTarget>, StoreError> {
+        let journal = self.restriction_journal();
+        self.inner.with_conn_fenced(|conn| {
+            if let Some(unknown) =
+                unknown_policy_target_on_conn(conn, principal, connection_id, action_selector)?
+            {
+                return Ok(Err(unknown));
+            }
+            Self::set_policy_on_conn(
+                conn,
+                journal.as_deref(),
+                principal,
+                connection_id,
+                action_selector,
+                effect,
+                expires_at,
+                Some(audit),
+            )
+            .map(Ok)
+        })
     }
 
     /// Set an `ask_first` or `block` policy, unless it holds back less than what
     /// is stored for this action or for every action: that loosens, so it needs
     /// the restrictions the person `confirmed` lifting. An `allow` always
-    /// loosens and is refused here.
+    /// loosens and is refused here. So is a connection or an action that
+    /// doesn't exist: the person would believe in a block that holds nothing.
     #[allow(clippy::too_many_arguments)]
     pub fn set_restriction_audited(
         &self,
@@ -627,7 +680,10 @@ impl PlexusStore {
         expires_at: Option<i64>,
         confirmed: Option<&Vec<LiftedRestriction>>,
         audit: &dyn Fn(&PolicyRecord) -> AuditRecord,
-    ) -> Result<LooseningWrite<PolicyRecord, Vec<LiftedRestriction>>, StoreError> {
+    ) -> Result<
+        Result<LooseningWrite<PolicyRecord, Vec<LiftedRestriction>>, UnknownPolicyTarget>,
+        StoreError,
+    > {
         if !matches!(effect, "ask_first" | "block") {
             return Err(StoreError::Backend(format!(
                 "'{effect}' is not a restriction"
@@ -635,6 +691,11 @@ impl PlexusStore {
         }
         let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|conn| {
+            if let Some(unknown) =
+                unknown_policy_target_on_conn(conn, principal, connection_id, action_selector)?
+            {
+                return Ok(Err(unknown));
+            }
             let row = |selector: &str| {
                 policy_for_selector_on_conn(conn, principal, connection_id, selector)
             };
@@ -648,7 +709,7 @@ impl PlexusStore {
                 lifted_restrictions(exact.as_ref(), all.as_ref(), effect, expires_at, now_ms());
             let loosens = !lifted.is_empty();
             if let Some(refusal) = LooseningWrite::refusal(Some(lifted), confirmed, loosens) {
-                return Ok(refusal);
+                return Ok(Ok(refusal));
             }
             Self::set_policy_on_conn(
                 conn,
@@ -660,7 +721,7 @@ impl PlexusStore {
                 expires_at,
                 Some(audit),
             )
-            .map(LooseningWrite::Written)
+            .map(|policy| Ok(LooseningWrite::Written(policy)))
         })
     }
 
@@ -676,23 +737,18 @@ impl PlexusStore {
     ) -> Result<OwnedPolicyOutcome, StoreError> {
         let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|conn| {
-            let exists = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM connections WHERE principal=?1 AND connection_id=?2)",
-                (principal, connection_id), |row| row.get::<_, bool>(0),
-            )?;
-            if !exists {
-                return Ok(OwnedPolicyOutcome::ConnectionNotFound);
-            }
-            if action_selector != "*" && !conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND name=?3)",
-                (principal, connection_id, action_selector), |row| row.get::<_, bool>(0),
-            )? {
-                return Ok(OwnedPolicyOutcome::ActionNotFound);
+            match unknown_policy_target_on_conn(conn, principal, connection_id, action_selector)? {
+                Some(UnknownPolicyTarget::Connection) => {
+                    return Ok(OwnedPolicyOutcome::ConnectionNotFound)
+                }
+                Some(UnknownPolicyTarget::Action) => return Ok(OwnedPolicyOutcome::ActionNotFound),
+                None => {}
             }
             let unchanged = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM policies WHERE principal=?1 AND connection_id=?2
                     AND action_selector=?3 AND effect=?4 AND expires_at IS NULL)",
-                (principal, connection_id, action_selector, effect), |row| row.get::<_, bool>(0),
+                (principal, connection_id, action_selector, effect),
+                |row| row.get::<_, bool>(0),
             )?;
             if unchanged {
                 // A restored store can still hold a restriction the person
@@ -700,28 +756,17 @@ impl PlexusStore {
                 if effect != "allow" {
                     restrictions::record(
                         journal.as_deref(),
-                        &[restrictions::policy_entry(conn, principal, connection_id,
-                            action_selector, Some((effect, None)))?],
+                        &[restrictions::policy_entry(
+                            conn,
+                            principal,
+                            connection_id,
+                            action_selector,
+                            Some((effect, None)),
+                        )?],
                     )?;
                 }
                 return Ok(OwnedPolicyOutcome::Unchanged);
             }
-            Self::set_policy_on_conn(conn, journal.as_deref(), principal, connection_id, action_selector, effect, None, Some(audit))?;
-            Ok(OwnedPolicyOutcome::Set)
-        })
-    }
-
-    fn set_policy_with(
-        &self,
-        principal: &str,
-        connection_id: &str,
-        action_selector: &str,
-        effect: &str,
-        expires_at: Option<i64>,
-        audit: AuditFor<'_, PolicyRecord>,
-    ) -> Result<PolicyRecord, StoreError> {
-        let journal = self.restriction_journal();
-        self.inner.with_conn_fenced(|conn| {
             Self::set_policy_on_conn(
                 conn,
                 journal.as_deref(),
@@ -729,9 +774,10 @@ impl PlexusStore {
                 connection_id,
                 action_selector,
                 effect,
-                expires_at,
-                audit,
-            )
+                None,
+                Some(audit),
+            )?;
+            Ok(OwnedPolicyOutcome::Set)
         })
     }
 

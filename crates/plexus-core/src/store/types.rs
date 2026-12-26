@@ -1132,6 +1132,13 @@ pub enum OwnedPolicyOutcome {
     ActionNotFound,
 }
 
+/// Why a policy wasn't stored: nothing exists that it could apply to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnknownPolicyTarget {
+    Connection,
+    Action,
+}
+
 /// A stored `ask_first` or `block` that a new restriction would weaken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiftedRestriction {
