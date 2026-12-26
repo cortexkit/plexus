@@ -32,6 +32,11 @@ Service Connections comes with CortexKit, and search works without any setup onc
 - **Add your own server:** some services and programs offer their tools to AI agents through a standard called MCP. Press "Install MCP server…" in the Catalog and enter its web address or, for one that runs on your computer, the command that starts it. The service's or program's own documentation names one of the two. You verify it's you before it is added.
   - This works only in the Alfonso app on the computer where the Fonso lives. On a server without a screen you can't add one yet.
   - The app has no button yet to remove a server that you added by its web address. To stop it, turn it off on the page of each Fonso that has it. If it has a key or a sign-in, remove that under "Sign-ins & keys", too.
+- **Answer a card when it suits you:** a card for something a Fonso wants to do at a service waits for up to a day. Answer while the Fonso still waits, and it goes on at once.
+  - If you answer later, your Fonso is told and can do exactly what the card said within the next ten minutes, once, without asking again.
+  - If you don't answer, nothing is done.
+  - "Always allow" also answers the Fonso's other open cards that it covers.
+  - A card closes by itself when it has no purpose any more, for example because you removed the plugin or turned it off for that Fonso. If Approvals restarts, it can close a card, too, because it doesn't store the text of every card. The Fonso then asks again if it still needs to.
 - **See and remove permissions:** the Permissions page in the Alfonso app lists what each Fonso and each part of CortexKit may do. What you remove there stays removed, also after a restart or a restored backup.
 
 ### Notices from GitHub
