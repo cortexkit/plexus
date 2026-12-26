@@ -1167,9 +1167,14 @@ impl WebSearchService {
             match attempt {
                 Ok((response, instance)) => {
                     audit.chain.as_mut().unwrap().served_by = Some(name.clone());
+                    // A search from a paired computer looks into the cache
+                    // only after its checks above, so its cache hits end here
+                    // too. Storing one again would restart its age, and
+                    // repeated hits could keep an old answer alive for ever.
+                    //
                     // An instance address that cannot be told apart from
                     // another instance's is served but never cached.
-                    if let Ok(instance_digest) = instance {
+                    if let (false, Ok(instance_digest)) = (response.cached, instance) {
                         self.cache.put_served(
                             cache_key,
                             response.results.clone(),

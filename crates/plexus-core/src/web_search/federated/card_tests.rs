@@ -274,6 +274,32 @@ fn a_cached_allow_charges_the_federated_rate_bucket_once_and_rate_limited_keeps_
 }
 
 #[test]
+fn a_paired_hit_leaves_the_age_of_the_cached_answer_unchanged() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    const MINUTE: i64 = 60_000;
+    let mut f = Fixture::new(Tool::Web);
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let service_clock = clock.clone();
+    f.web = WebSearchService::with_clock(
+        Arc::new(ExaRestBackend),
+        Arc::new(move || service_clock.load(Ordering::SeqCst)),
+    )
+    .with_stored_order_router_for_test();
+    f.allow();
+
+    assert_eq!(f.search(&caller()), Ok(false));
+    clock.store(NOW + 9 * MINUTE, Ordering::SeqCst);
+    assert_eq!(f.search(&caller()), Ok(true));
+    clock.store(NOW + 11 * MINUTE, Ordering::SeqCst);
+    assert_eq!(
+        f.search(&caller()),
+        Ok(false),
+        "an answer older than ten minutes is fetched again"
+    );
+    assert_eq!(f.engine.transport().requests().len(), 2);
+}
+
+#[test]
 fn cannot_wait_files_no_search_card_for_either_tool() {
     for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
         for (declared, claim) in [
