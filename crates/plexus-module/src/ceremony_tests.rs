@@ -612,7 +612,7 @@ fn regression_malformed_preview_flags_are_named_refusals() {
                 "per_caller_per_minute":10,"per_backend_per_minute":100,"dry_run":flag});
         for reply in [
             delete_connection(&state, "direct", &params),
-            set_web_search_limit(&state, "direct", &params),
+            write_web_search_limit(&state, "direct", &params, None).unwrap(),
         ] {
             assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
             assert_eq!(

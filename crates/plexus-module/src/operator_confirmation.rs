@@ -142,6 +142,7 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | manifest::ADMIN_GRANT_LABEL_OP
         | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
         | manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP
+        | manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP
         | manifest::ADMIN_GITHUB_WATCH_PROVISION_OP => params["dry_run"] == false,
         _ => false,
     }
@@ -233,6 +234,7 @@ fn is_composite(method: &str) -> bool {
             | manifest::ADMIN_DELETE_CONNECTION_OP
             | manifest::GITHUB_UNBIND_OP
             | manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP
+            | manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP
             | crate::plugin_access::REVOKE
             | plexus_core::permissions::REVOKE_METHOD
             | crate::app_ops::ADD_MCP

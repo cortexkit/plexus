@@ -262,16 +262,7 @@ pub(super) fn allowance_summary(
     stored: u32,
     proposed: Option<u32>,
 ) -> String {
-    let name = plexus_core::web_search::providers::provider_named(provider).map_or_else(
-        || provider.to_owned(),
-        |provider| {
-            let manifest = store.cached_manifest(provider.app_key).ok();
-            plexus_core::storage::connection_display_name(
-                provider.app_key,
-                manifest.as_ref().map(|manifest| manifest.name.as_str()),
-            )
-        },
-    );
+    let name = search_provider_name(store, provider);
     match proposed {
         Some(count) => fit(
             "Let ",
@@ -286,8 +277,42 @@ pub(super) fn allowance_summary(
     }
 }
 
+/// Raising the searches a minute, of all callers and of each one, while no
+/// monthly limit is set.
+pub(super) fn search_limit_summary(
+    store: &PlexusStore,
+    provider: &str,
+    stored: &plexus_core::storage::web_search_store::WebSearchLimits,
+    (all, each): (u64, u64),
+) -> String {
+    fit(
+        "Let ",
+        &search_provider_name(store, provider),
+        &format!(
+            " answer {} searches a minute, {} for one caller, instead of {} and {}. No monthly limit is set",
+            grouped(all),
+            grouped(each),
+            grouped(stored.per_backend_per_minute),
+            grouped(stored.per_caller_per_minute)
+        ),
+    )
+}
+
+fn search_provider_name(store: &PlexusStore, provider: &str) -> String {
+    plexus_core::web_search::providers::provider_named(provider).map_or_else(
+        || provider.to_owned(),
+        |provider| {
+            let manifest = store.cached_manifest(provider.app_key).ok();
+            plexus_core::storage::connection_display_name(
+                provider.app_key,
+                manifest.as_ref().map(|manifest| manifest.name.as_str()),
+            )
+        },
+    )
+}
+
 /// `1234567` as `1,234,567`.
-fn grouped(number: u32) -> String {
+fn grouped(number: impl std::fmt::Display) -> String {
     let digits = number.to_string();
     let mut text = String::with_capacity(digits.len() + digits.len() / 3);
     for (index, digit) in digits.chars().enumerate() {

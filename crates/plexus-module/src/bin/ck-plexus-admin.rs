@@ -310,6 +310,8 @@ set-web-search-limit --backend <name> --per-caller <n> --per-backend <n> [--appl
     through a backend from the provider name table. --backend grep_app sets
     the same limits for github_code_search calls. Without a stored row the limits
     are 30 per caller and 120 per backend. Takes effect on the next search.
+    Raising one asks you to verify it's you while the provider has no monthly
+    limit (set-web-search-allowance).
     Without --apply this is a dry run that prints the current and proposed
     limits and writes nothing.
 
@@ -2186,9 +2188,11 @@ fn asks_only_to_remove(request: &Value) -> bool {
 /// Whether the module asks the person only when the stored state makes this
 /// change a loosening one, which this command cannot know.
 fn asks_only_to_loosen(request: &Value) -> bool {
-    use plexus_module::manifest::{ADMIN_SET_POLICY_OP, ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP};
+    use plexus_module::manifest::{
+        ADMIN_SET_POLICY_OP, ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP, ADMIN_SET_WEB_SEARCH_LIMIT_OP,
+    };
     match request["method"].as_str() {
-        Some(ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP) => true,
+        Some(ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP | ADMIN_SET_WEB_SEARCH_LIMIT_OP) => true,
         Some(ADMIN_SET_POLICY_OP) => request["params"]["effect"] != "allow",
         _ => false,
     }

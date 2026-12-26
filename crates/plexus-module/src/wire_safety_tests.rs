@@ -639,14 +639,16 @@ async fn journal_failure_preserves_management_and_binding_refusals() {
 #[test]
 fn quota_configuration_records_a_write_not_a_read() {
     let (scratch, state) = file_state("quota-record-risk");
-    let reply = ceremony::set_web_search_limit(
+    let reply = ceremony::write_web_search_limit(
         &state,
         "direct",
         &json!({
             "backend":"exa", "per_caller_per_minute":30,
             "per_backend_per_minute":60, "dry_run":false,
         }),
-    );
+        None,
+    )
+    .unwrap();
     assert_eq!(reply["result"]["outcome"], "set");
     let db = rusqlite::Connection::open(scratch.path()).unwrap();
     let risk: String = db

@@ -153,6 +153,7 @@ Service Connections commands run through `ck plexus-admin`. Run `ck plexus-admin
 - `ck plexus-admin set-policy`: set an action to `allow`, `ask_first` or `block`. `allow` asks you to verify it's you, and so does a setting that holds back less than the one in force: `ask_first` where calls are blocked, or one that ends sooner.
 - `ck plexus-admin remove-policy`: remove such a setting after you verify it's you. No check is needed if it is already gone or was an `allow` that has ended.
 - `ck plexus-admin set-web-search-allowance`: set or clear a provider's monthly search limit. Raising or clearing it asks you to verify it's you. It previews by default.
+- `ck plexus-admin set-web-search-limit`: set how many searches a minute a provider answers. Raising them asks you to verify it's you while the provider has no monthly limit. It previews by default.
 
 ## For developers
 

@@ -81,6 +81,49 @@ pub struct WebSearchLimits {
     pub per_backend_per_minute: u32,
 }
 
+fn limits_on_conn(
+    conn: &rusqlite::Connection,
+    backend: &str,
+) -> rusqlite::Result<Option<WebSearchLimits>> {
+    conn.query_row(
+        "SELECT per_caller_per_minute, per_backend_per_minute
+         FROM web_search_limits WHERE backend = ?1",
+        [backend],
+        |row| {
+            Ok(WebSearchLimits {
+                per_caller_per_minute: row.get(0)?,
+                per_backend_per_minute: row.get(1)?,
+            })
+        },
+    )
+    .optional()
+}
+
+/// Replace the limits in the caller's transaction and return the row they replaced.
+fn write_limits_on_conn(
+    conn: &rusqlite::Connection,
+    backend: &str,
+    limits: WebSearchLimits,
+) -> rusqlite::Result<Option<WebSearchLimits>> {
+    let previous = limits_on_conn(conn, backend)?;
+    conn.execute(
+        "INSERT INTO web_search_limits
+            (backend, per_caller_per_minute, per_backend_per_minute, updated_at_ms)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (backend) DO UPDATE SET
+            per_caller_per_minute = excluded.per_caller_per_minute,
+            per_backend_per_minute = excluded.per_backend_per_minute,
+            updated_at_ms = excluded.updated_at_ms",
+        rusqlite::params![
+            backend,
+            limits.per_caller_per_minute,
+            limits.per_backend_per_minute,
+            now_ms()
+        ],
+    )?;
+    Ok(previous)
+}
+
 fn check_allowance(provider: &str, allowance: Option<u32>) -> Result<(), StoreError> {
     validate_provider(provider)?;
     if allowance.is_some_and(|count| !(1..=MAX_WEB_SEARCH_ALLOWANCE).contains(&count)) {
@@ -278,20 +321,7 @@ impl PlexusStore {
     /// The stored limits for `backend`, or `None` when the operator never set
     /// any and the compiled defaults apply.
     pub fn web_search_limits(&self, backend: &str) -> Result<Option<WebSearchLimits>, StoreError> {
-        self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT per_caller_per_minute, per_backend_per_minute
-                 FROM web_search_limits WHERE backend = ?1",
-                [backend],
-                |row| {
-                    Ok(WebSearchLimits {
-                        per_caller_per_minute: row.get(0)?,
-                        per_backend_per_minute: row.get(1)?,
-                    })
-                },
-            )
-            .optional()
-        })
+        self.inner.with_read(|conn| limits_on_conn(conn, backend))
     }
 
     /// Replace the limits for `backend` and return the row it replaced. The
@@ -303,36 +333,32 @@ impl PlexusStore {
         backend: &str,
         limits: WebSearchLimits,
     ) -> Result<Option<WebSearchLimits>, StoreError> {
+        self.inner
+            .with_conn_fenced(|conn| write_limits_on_conn(conn, backend, limits))
+    }
+
+    /// [`Self::set_web_search_limits`], except that a higher limit needs the
+    /// limits in force that the person `confirmed`, unless something else caps
+    /// what the provider may be used for: its monthly limit. GitHub code search
+    /// uses no key and has none, so it never asks.
+    pub fn change_web_search_limits(
+        &self,
+        backend: &str,
+        limits: WebSearchLimits,
+        confirmed: Option<&WebSearchLimits>,
+    ) -> Result<LooseningWrite<Option<WebSearchLimits>, WebSearchLimits>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            let previous = conn
-                .query_row(
-                    "SELECT per_caller_per_minute, per_backend_per_minute
-                     FROM web_search_limits WHERE backend = ?1",
-                    [backend],
-                    |row| {
-                        Ok(WebSearchLimits {
-                            per_caller_per_minute: row.get(0)?,
-                            per_backend_per_minute: row.get(1)?,
-                        })
-                    },
-                )
-                .optional()?;
-            conn.execute(
-                "INSERT INTO web_search_limits
-                    (backend, per_caller_per_minute, per_backend_per_minute, updated_at_ms)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT (backend) DO UPDATE SET
-                    per_caller_per_minute = excluded.per_caller_per_minute,
-                    per_backend_per_minute = excluded.per_backend_per_minute,
-                    updated_at_ms = excluded.updated_at_ms",
-                rusqlite::params![
-                    backend,
-                    limits.per_caller_per_minute,
-                    limits.per_backend_per_minute,
-                    now_ms()
-                ],
-            )?;
-            Ok(previous)
+            let stored =
+                limits_on_conn(conn, backend)?.unwrap_or_else(crate::web_search::default_limits);
+            let raised = limits.per_caller_per_minute > stored.per_caller_per_minute
+                || limits.per_backend_per_minute > stored.per_backend_per_minute;
+            let asks = raised
+                && backend != crate::code_search::BACKEND
+                && allowance_on_conn(conn, backend)?.is_none();
+            if let Some(refusal) = LooseningWrite::refusal(Some(stored), confirmed, asks) {
+                return Ok(refusal);
+            }
+            write_limits_on_conn(conn, backend, limits).map(LooseningWrite::Written)
         })
     }
 
