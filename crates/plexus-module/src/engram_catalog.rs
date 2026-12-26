@@ -194,7 +194,6 @@ mod tests {
     use std::fs::File;
     #[cfg(unix)]
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use std::path::Path;
 
     #[test]
     fn engram_catalog_bytes_are_stable_and_unchanged_writes_are_skipped() {
