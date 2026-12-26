@@ -176,6 +176,16 @@ fn outside_watch(store: &PlexusStore, number: i64) {
     );
 }
 
+/// A delivery that the relay passed on without its content.
+fn stub(seq: u64, stub: &str, name: &str, action: &str) -> Event {
+    serde_json::from_value(json!({
+        "seq": seq, "delivery_id": format!("delivery-{seq}"), "event": name, "action": action,
+        "installation_id": 42, "received_at": RECEIVED, "stub": stub,
+        "body": {"repository": {"id": REPO, "full_name": "org/repo"}, "item": null}
+    }))
+    .unwrap()
+}
+
 /// The connection and the project of every stored event, in order.
 fn stored(store: &PlexusStore) -> Vec<(String, String, String)> {
     store
@@ -587,6 +597,97 @@ fn a_watch_of_single_pull_requests_does_not_take_a_comment_from_the_project() {
             CommitOutcome::Dropped(reason)
         );
     }
+}
+
+#[test]
+fn a_delivery_without_its_content_is_a_gap_where_nobody_polls() {
+    for kind in ["oversized", "rate_limited"] {
+        let store = watching();
+        assert_eq!(
+            commit(&store, &stub(1, kind, "issues", "edited")),
+            CommitOutcome::CursorOnly
+        );
+        commit(&store, &stub(2, kind, "workflow_run", "completed"));
+        assert_eq!(stored(&store), [], "what it said is unknown");
+        assert_eq!(
+            number(
+                &store,
+                "SELECT count(*) FROM trigger_events WHERE kind='gap' AND connection_id='github-app'"
+            ),
+            1
+        );
+        commit(&store, &issue_event(3, 1));
+        assert_eq!(
+            body(&store, "github_issue_changed")["earlier_changes_may_be_missing"],
+            true,
+            "{kind}"
+        );
+        commit(&store, &issue_event(4, 2));
+        assert!(body(&store, "github_issue_changed")
+            .get("earlier_changes_may_be_missing")
+            .is_none());
+    }
+
+    // These would have been no notice with their content either.
+    let store = watching();
+    for (seq, name, action) in [
+        (1, "workflow_job", "queued"),
+        (2, "release", "created"),
+        (3, "check_run", "completed"),
+        (4, "installation_repositories", "added"),
+    ] {
+        commit(&store, &stub(seq, "rate_limited", name, action));
+    }
+    assert_eq!(store.github_app_watches().unwrap()[0].gap_since_ms, None);
+
+    let polled = watching();
+    poll(&polled);
+    commit(&polled, &stub(1, "oversized", "issues", "edited"));
+    assert_eq!(polled.github_app_watches().unwrap()[0].gap_since_ms, None);
+}
+
+/// Only a repository whose issues and pull requests are both polled catches up
+/// by itself after the relay lost something.
+#[test]
+fn a_repository_that_is_polled_in_part_keeps_its_gap() {
+    let lost = |store: &PlexusStore| {
+        commit(store, &issue_event(1, 1));
+        hello(store, 5, 6, 4);
+        store.github_app_watches().unwrap()[0]
+            .gap_since_ms
+            .is_some()
+    };
+    let store = watching();
+    poll(&store);
+    assert!(!lost(&store));
+
+    for paused in ["list_issues", "list_pull_requests"] {
+        let store = watching();
+        poll(&store);
+        sql(
+            &store,
+            &format!(
+                "UPDATE trigger_subscriptions SET status='suspended',
+                    suspended_reason='circuit_breaker_vendor_failures' WHERE action='{paused}'"
+            ),
+        );
+        assert!(lost(&store), "{paused}");
+        commit(&store, &issue_event(5, 2));
+        assert_eq!(
+            body(&store, "github_issue_changed")["earlier_changes_may_be_missing"],
+            true,
+            "{paused}"
+        );
+    }
+
+    let single = watching();
+    poll(&single);
+    sql(
+        &single,
+        "DELETE FROM trigger_subscriptions WHERE action='list_pull_requests'",
+    );
+    outside_watch(&single, 7);
+    assert!(lost(&single), "it reads one pull request only");
 }
 
 #[test]

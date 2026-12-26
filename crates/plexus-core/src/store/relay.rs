@@ -750,13 +750,16 @@ impl PlexusStore {
                         );
                     }
                 }
-                Some(Stub::Oversized) => {
-                    marker_reason = "oversized";
+                Some(stub @ (Stub::Oversized | Stub::RateLimited)) => {
+                    marker_reason = match stub {
+                        Stub::Oversized => "oversized",
+                        _ => "rate_limited",
+                    };
                     due_watches += reread(conn, event)?;
-                }
-                Some(Stub::RateLimited) => {
-                    marker_reason = "rate_limited";
-                    due_watches += reread(conn, event)?;
+                    if source == GITHUB_SOURCE && could_be_announced(event) {
+                        let named = repository(&event.body).map(|(_, id)| id);
+                        github_app::mark_gap(conn, named, received)?;
+                    }
                 }
                 Some(Stub::Overflow) if app.is_some() => {
                     marker_reason = "overflow";
@@ -959,6 +962,28 @@ pub(super) fn covers_poll_watch(
     Ok(watch(conn, repo, action)?.is_some_and(|target| {
         target.principal == principal && target.subscription == subscription_id
     }))
+}
+
+/// Whether a delivery that came without its content can have been one that
+/// would have become a notice. The relay keeps the event's name, and its action
+/// unless that was too long.
+fn could_be_announced<I>(event: &Event<I>) -> bool {
+    let action = |wanted: &str| {
+        event
+            .action
+            .as_deref()
+            .is_none_or(|action| action == wanted)
+    };
+    match event.event.as_str() {
+        "issues"
+        | "issue_comment"
+        | "pull_request"
+        | "pull_request_review"
+        | "pull_request_review_comment" => true,
+        "release" => action("published"),
+        "workflow_run" | "workflow_job" => action("completed"),
+        _ => false,
+    }
 }
 
 type EventShape = (
