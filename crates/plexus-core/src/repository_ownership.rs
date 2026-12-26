@@ -421,7 +421,7 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
                 {
                     self.report.unconfirmed_hand.push(watch.id.clone());
                 }
-                let Some(Standing { folder, gone }) = standing(
+                let Some(Standing { unlabelled, gone }) = standing(
                     self.store,
                     &mut self.projects,
                     &repository,
@@ -441,7 +441,7 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
                 }
                 let target = match &resolution {
                     RemoteResolution::Found(project) => Some(Some(project.as_str())),
-                    _ if gone && folder == Some(ProjectFolder::Here) => Some(None),
+                    _ if unlabelled => Some(None),
                     _ => None,
                 };
                 if let Some(target) = target {
@@ -517,9 +517,8 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
 
 /// What the registry says about the project of an existing watch.
 struct Standing {
-    /// Where the project's folder is. Only asked when the repository isn't its
-    /// any more.
-    folder: Option<ProjectFolder>,
+    /// The watch's label doesn't hold any more.
+    unlabelled: bool,
     /// The project lost the repository for good, so nothing is left that a
     /// watch made without anyone asking for it rests on.
     gone: bool,
@@ -541,13 +540,10 @@ fn standing(
         |project| !matches!(resolution, RemoteResolution::Found(found) if found == project),
     ) else {
         return Ok(Some(Standing {
-            folder: None,
+            unlabelled: false,
             gone: false,
         }));
     };
-    // Watches are shared between computers. A label naming a project without a
-    // folder here was set on another computer, which may know a repository of
-    // it that this one doesn't, so it stays.
     let folder = projects
         .listed()
         .map(|reply| project_folder(reply, project));
@@ -560,11 +556,18 @@ fn standing(
         resolution,
         RemoteResolution::None | RemoteResolution::Ambiguous
     );
+    // The project still has the repository, but so does another one.
+    let contested = *resolution == RemoteResolution::Ambiguous
+        && repository
+            .split_once('/')
+            .is_some_and(|(owner, repo)| projects.claimants(owner, repo).contains(project));
     // Without a project, nothing is left that a watch made for the person's key
-    // or for CortexKit's GitHub app rests on. A folder that was here decides
-    // that at once. What another computer had, or a project that this one never
-    // saw, is only gone when nobody has reported it for days.
+    // or for CortexKit's GitHub app rests on. A second claim, or a folder that
+    // was here, decides that at once. What another computer had, or a project
+    // that this one never saw, is only gone when nobody has reported it for
+    // days.
     let gone = match (unowned, folder) {
+        _ if contested => true,
         (true, Some(folder))
             if folder
                 != (ProjectFolder::Elsewhere {
@@ -575,7 +578,11 @@ fn standing(
         }
         _ => false,
     };
-    Ok(Some(Standing { folder, gone }))
+    // Watches are shared between computers. A label naming a project without a
+    // folder here was set on another computer, which may know a repository of
+    // it that this one doesn't, so it stays.
+    let unlabelled = contested || (gone && folder == Some(ProjectFolder::Here));
+    Ok(Some(Standing { unlabelled, gone }))
 }
 
 /// Who a repository without a watch belongs to.
@@ -618,6 +625,7 @@ fn sole_owner(
 struct Projects<'a> {
     registry: &'a dyn RepositoryRegistry,
     listed: Option<Option<EnumerateReply>>,
+    claimed: Option<BTreeMap<(String, String), BTreeSet<String>>>,
     resolved: BTreeMap<(String, String), (RemoteResolution, bool)>,
 }
 
@@ -626,6 +634,7 @@ impl<'a> Projects<'a> {
         Self {
             registry,
             listed: None,
+            claimed: None,
             resolved: BTreeMap::new(),
         }
     }
@@ -636,10 +645,25 @@ impl<'a> Projects<'a> {
             .as_ref()
     }
 
+    /// The projects that have a checkout of a repository, on this computer or
+    /// another one. Empty when the project list didn't come.
+    fn claimants(&mut self, owner: &str, repo: &str) -> BTreeSet<String> {
+        if self.claimed.is_none() {
+            let claimed = self.listed().map(claimed_repositories);
+            self.claimed = claimed;
+        }
+        self.claimed
+            .as_ref()
+            .and_then(|claimed| claimed.get(&(owner.to_owned(), repo.to_owned())))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The project a repository belongs to, and whether only another computer
     /// has a checkout of it. `resolve_remote` answers only for the folders on
-    /// this computer, so for one without a folder here the project list says
-    /// whose checkout another computer has.
+    /// this computer, so the project list has to say whose checkout another
+    /// computer has. With one project here and another one there, the
+    /// repository belongs to neither, as with two folders here.
     fn resolve(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
         let name = (owner.to_owned(), repo.to_owned());
         if let Some(known) = self.resolved.get(&name) {
@@ -651,9 +675,12 @@ impl<'a> Projects<'a> {
     }
 
     fn ask(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
-        let here = self.registry.resolve_remote(owner, repo);
-        if here != RemoteResolution::None {
-            return (here, false);
+        match self.registry.resolve_remote(owner, repo) {
+            RemoteResolution::None => {}
+            RemoteResolution::Found(_) if self.claimants(owner, repo).len() > 1 => {
+                return (RemoteResolution::Ambiguous, false);
+            }
+            here => return (here, false),
         }
         let Some(listed) = self.listed() else {
             return (RemoteResolution::None, false);

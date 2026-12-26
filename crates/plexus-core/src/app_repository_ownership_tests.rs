@@ -147,6 +147,55 @@ fn another_project_takes_the_watch_over_and_a_second_claim_ends_it() {
     assert_eq!(watched(&store), []);
 }
 
+/// A project without a folder on this computer, whose folders on another one
+/// have these repositories.
+fn project_elsewhere(id: &str, repositories: &[&str]) -> Value {
+    let mut entry = project_without_remotes(id);
+    entry["roots"] = json!([]);
+    entry["rootRecords"] = json!([]);
+    entry["sharedRepositories"] = json!(repositories);
+    entry
+}
+
+/// `resolve_remote` knows only the folder on this computer, so it goes on
+/// naming that project.
+#[test]
+fn a_second_claim_from_another_computer_ends_the_watch() {
+    for owner_is_here in [true, false] {
+        let (store, _, _) = fixture();
+        store
+            .replace_github_app_repositories(&[listed(1, "org/repo")], 1)
+            .unwrap();
+        let registry = Registry::empty();
+        let here = project("here", &["org/repo"]);
+        let there = project_elsewhere("there", &["org/repo"]);
+        let (first, answer) = if owner_is_here {
+            (&here, found("here"))
+        } else {
+            (&there, RemoteResolution::None)
+        };
+        set(&registry, vec![first.clone()]);
+        registry.answer("org", "repo", answer);
+        pass(&store, &registry, 1);
+        assert_eq!(store.github_app_watches().unwrap().len(), 1);
+
+        // The folder of the first project is on a disk that is off.
+        registry.answer("org", "repo", found("here"));
+        if owner_is_here {
+            let mut off = project("here", &["org/repo"]);
+            off["rootRecords"][0]["identity"] = json!("unverifiable");
+            set(&registry, vec![off, there.clone()]);
+            assert_eq!(pass(&store, &registry, 2).changed, 0);
+        }
+
+        set(&registry, vec![here, there]);
+        let report = pass(&store, &registry, 3);
+        assert_eq!(report.changed, 1, "owner is here: {owner_is_here}");
+        assert_eq!(report.contested, ["org/repo"]);
+        assert_eq!(watched(&store), []);
+    }
+}
+
 #[test]
 fn a_disk_that_is_off_and_a_silent_registry_change_nothing() {
     let (store, _, _) = fixture();

@@ -1315,6 +1315,36 @@ fn a_checkout_on_another_computer_counts_as_the_projects_own() {
     }
 }
 
+/// `resolve_remote` goes on naming the project with the folder here. A new
+/// watch wouldn't be made then, so an old one must not keep its label.
+#[test]
+fn a_second_project_on_another_computer_takes_the_label_away() {
+    let (store, _, _) = fixture();
+    bind(&store, "owner/repo");
+    let registry = Registry::empty();
+    registry.own("owner", "repo");
+    assert_eq!(
+        reconcile(&store, &registry, crate::now_ms())
+            .unwrap()
+            .created,
+        2
+    );
+    let mut other = project_without_remotes("other");
+    other["roots"] = json!([]);
+    other["rootRecords"] = json!([]);
+    other["sharedRepositories"] = json!(["owner/repo"]);
+    registry.projects.lock().unwrap()["projects"]
+        .as_array_mut()
+        .unwrap()
+        .push(other);
+    let report = reconcile(&store, &registry, crate::now_ms()).unwrap();
+    assert_eq!(report.changed, 2);
+    assert_eq!(report.contested, ["owner/repo"]);
+    let labels = stamps(&store);
+    assert_eq!(labels.len(), 2, "the bot still watches it");
+    assert!(labels.iter().all(|(_, project, _)| project.is_none()));
+}
+
 #[test]
 fn owned_but_unbound_remote_creates_nothing_and_is_summarized_once() {
     let (store, _, _) = fixture();
