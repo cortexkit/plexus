@@ -96,6 +96,54 @@ losses, such as a removed key, a required sign-in or a missing poll grant, close
 the lease route and stop new watching legs. Calls already sent finish within the
 lease time they started with.
 
+## Following one item for an automation
+
+An automation can ask to be told about one issue, one pull request or a
+repository's releases, for example when a pull request is merged. Automations
+calls `github_watch ensure` for it once and then only waits, so the reply has to
+be a promise that holds. Every computer answers it, also one that doesn't watch
+GitHub. The checks run in this order:
+
+1. The automation follows the item already. It gets the expiry of that watch
+   back. The watch is a shared record, so this needs neither a key nor a
+   permission on the computer that is asked.
+2. The Fonso hears of the repository anyway: `existing`, and nothing is created.
+   This is the verdict of `github.repository.coverage`, but for the asked kind
+   alone, because CortexKit's GitHub app brings no releases, and a polled watch
+   reads one kind. It is a yes exactly when `events_get` shows this Fonso those
+   events.
+3. Everything else gets an outside watch, which is a watch of single items for
+   one flow. That includes a repository of another project of the same person,
+   whose events only that project's Fonsos see. An outside watch needs a GitHub
+   key on the computer that is asked, a public repository and an item that
+   exists, and there can be 5 of them per Fonso and 25 overall. It lasts at most
+   30 days. A private repository is refused at once.
+
+Sometimes Agents and Projects can't say what belongs to the Fonso, for days if a
+project has a folder that can't be looked into. Then the third step is tried,
+too, because a public repository can be followed whoever has it, and a watch
+that turns out not to be needed does no harm. Only where it ends in a refusal
+that would be wrong for a repository of the Fonso's own, the answer is
+`agent_projects_unavailable`, which is retryable. These are
+`repository_not_public`, `grant_missing` and the limit of 30 days: such a
+repository may be private, needs no key on this computer and can be followed for
+longer.
+
+So the same issue can have an outside watch and an ordinary one of the whole
+repository. While the ordinary one is active on a connection that is still
+polled, the outside one isn't polled. It only gives the flow the right to read
+the events, whoever found them. The ordinary poll reads every item anyway, and it
+also finds out who acted. When the ordinary watch stops, the outside one is due
+at once and goes on from its own position. It reads changes again that the
+ordinary one found meanwhile, but a change has one key and therefore one notice.
+CortexKit's GitHub app doesn't replace the poll. Its watch has no poll that could
+make up for events the relay lost.
+
+The hourly question whether the repository is still public goes on in any case,
+because the flow may read only while the answer is fresh. The relay delivers to
+the ordinary watch and never to an outside one. An outside watch never tells of
+what happened before it was made.
+
 ## Taking the role
 
 The operator moves the role with `ck roles take watch.github` on the computer

@@ -14,7 +14,7 @@ use std::sync::Mutex;
 const ALPHA: &str = "example-org/alpha";
 
 /// Agents and Projects, listing which project has a folder of which repository.
-struct Folders(Mutex<FolderState>);
+pub(crate) struct Folders(Mutex<FolderState>);
 
 #[derive(Default)]
 struct FolderState {
@@ -23,6 +23,30 @@ struct FolderState {
     unreadable: Option<String>,
     down: bool,
     asked: usize,
+}
+
+impl Folders {
+    /// Each folder is `(project, owner, name)`.
+    pub(crate) fn of(remotes: &[(&str, &str, &str)]) -> Arc<Self> {
+        let remotes = remotes
+            .iter()
+            .map(|(project, owner, repo)| {
+                (
+                    (*project).to_owned(),
+                    (*owner).to_owned(),
+                    (*repo).to_owned(),
+                )
+            })
+            .collect();
+        Arc::new(Self(Mutex::new(FolderState {
+            remotes,
+            ..Default::default()
+        })))
+    }
+
+    pub(crate) fn set_down(&self, down: bool) {
+        self.0.lock().unwrap().down = down;
+    }
 }
 
 impl PrefrontalRoutePeer for Folders {

@@ -33,8 +33,9 @@ pub(crate) fn connection_purpose(owner: &str, connection_id: &str) -> Option<&'s
     })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WatchKind {
+/// What a flow can follow, and which polls bring it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchKind {
     Issue,
     PullRequest,
     Release,
@@ -80,6 +81,15 @@ impl WatchKind {
         args[number_key] = json!(number);
         args
     }
+}
+
+/// Whether `events_get` shows a Fonso all events of a kind in a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hears {
+    Yes,
+    No,
+    /// Agents and Projects didn't say what belongs to the Fonso.
+    Unknown,
 }
 
 pub(crate) struct WatchKey {
@@ -146,13 +156,19 @@ impl WatchKey {
 pub enum WatchError {
     InvalidRequest,
     AgentIdentityRequired,
+    /// The flow can't get a watch of its own, and Agents and Projects didn't say
+    /// whether the Fonso needs one.
+    AgentProjectsUnavailable,
     RepositoryNotPublic,
     ItemNotFound,
     Limit,
     GrantMissing,
     ReadUnavailable,
     StoreFailure,
-    ReadFailed { retryable: bool, item: bool },
+    ReadFailed {
+        retryable: bool,
+        item: bool,
+    },
     Denied(Denial),
 }
 
@@ -161,6 +177,7 @@ impl WatchError {
         match self {
             Self::InvalidRequest => "invalid_request",
             Self::AgentIdentityRequired => "agent_identity_required",
+            Self::AgentProjectsUnavailable => "agent_projects_unavailable",
             Self::RepositoryNotPublic => "repository_not_public",
             Self::ItemNotFound => "item_not_found",
             Self::Limit => "outside_watch_limit",
@@ -173,7 +190,7 @@ impl WatchError {
 
     pub fn retryable(&self) -> bool {
         match self {
-            Self::StoreFailure => true,
+            Self::StoreFailure | Self::AgentProjectsUnavailable => true,
             Self::ReadFailed { retryable, .. } => *retryable,
             Self::Denied(denial) => denial.clears_by_waiting(),
             _ => false,
@@ -184,14 +201,22 @@ impl WatchError {
         match self {
             Self::InvalidRequest => "Expected ensure or end, an owner/name repository and kind, a positive number only for issues and pull requests, and a future expiry for ensure (at most 30 days for an outside watch).",
             Self::AgentIdentityRequired => "GitHub watches require reserved:basal on a Fonso-stamped flow route.",
+            // The same sentence as in the refusal of `events_get`.
+            Self::AgentProjectsUnavailable => "could not check which projects this Fonso belongs to; try again later",
             Self::RepositoryNotPublic => "The GitHub repository is private, missing, or not confirmed public.",
             Self::ItemNotFound => "The GitHub item was not found.",
             Self::Limit => "Outside GitHub watches are limited to 5 per Fonso and 25 overall.",
-            Self::GrantMissing => "Basal needs the read-only poll grants for this GitHub watch.",
+            Self::GrantMissing => "This Fonso doesn't hear of this through its own projects. To watch it anyway, this computer needs a GitHub key that Automations may use; the person can add one in Alfonso under 'Sign-ins & keys'.",
             Self::StoreFailure => "The GitHub watch store could not be accessed.",
             Self::ReadFailed { item: true, .. } => "GitHub refused the item read; the item may not exist, or GitHub failed. Check the repository and number, then retry.",
             Self::ReadUnavailable | Self::ReadFailed { .. } | Self::Denied(_) => "The GitHub watch read did not complete.",
         }
+    }
+}
+
+impl From<cortexkit_store::StoreError> for WatchError {
+    fn from(error: cortexkit_store::StoreError) -> Self {
+        store_failure(error)
     }
 }
 
@@ -241,16 +266,23 @@ pub fn audit_refusal(
         .map_err(store_failure)
 }
 
+/// Serve one `ensure` or `end` and write its one audit row.
+///
+/// `hears` answers for this Fonso, a repository and a kind. After a yes the flow
+/// needs no watch of its own. Only another module knows the Fonso's projects, so
+/// `hears` is asked at most once, only for an `ensure` of something the flow
+/// doesn't follow yet, and never while the store is held.
 pub fn call<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     args: &Map<String, Value>,
     carrier: &str,
     scope: Option<&CallScope>,
+    hears: impl FnOnce(&str, WatchKind) -> Result<Hears, WatchError>,
 ) -> Result<Value, WatchError> {
     let result = match scope
         .filter(|_| basal_flow_read_agent(carrier, scope).is_some_and(|agent| !agent.is_empty()))
     {
-        Some(scope) => call_for_flow(engine, args, scope),
+        Some(scope) => call_for_flow(engine, args, scope, hears),
         None => Err(WatchError::AgentIdentityRequired),
     };
     if let Err(error) = &result {
@@ -263,6 +295,7 @@ fn call_for_flow<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     args: &Map<String, Value>,
     scope: &CallScope,
+    hears: impl FnOnce(&str, WatchKind) -> Result<Hears, WatchError>,
 ) -> Result<Value, WatchError> {
     if !args.keys().all(|key| {
         matches!(
@@ -292,7 +325,7 @@ fn call_for_flow<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 .and_then(Value::as_i64)
                 .filter(|expiry| *expiry > now)
                 .ok_or(WatchError::InvalidRequest)?;
-            ensure(engine, scope, &key, now, expiry)
+            ensure(engine, scope, &key, now, expiry, hears)
         }
         _ => Err(WatchError::InvalidRequest),
     }
@@ -304,6 +337,7 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     key: &WatchKey,
     now: i64,
     expiry: i64,
+    hears: impl FnOnce(&str, WatchKind) -> Result<Hears, WatchError>,
 ) -> Result<Value, WatchError> {
     let store = engine.store();
     let audited = |result: &str| {
@@ -314,10 +348,41 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             )
             .map_err(store_failure)
     };
-    if store.fleet_has_github_watch(key).map_err(store_failure)? {
+    // The watch is a record that the person's computers share. It stands also
+    // where this computer has no key, and whatever became of a permission since.
+    if let Some(expiry) = store
+        .outside_watch_existing(scope, key, now)
+        .map_err(store_failure)?
+    {
+        audited("outside")?;
+        return Ok(key.ensure_reply(Some(expiry)));
+    }
+    let heard = hears(&key.repository, key.kind)?;
+    if heard == Hears::Yes {
         audited("existing")?;
         return Ok(key.ensure_reply(None));
     }
+    create_outside(engine, scope, key, now, expiry).map_err(|error| match error {
+        // A repository of the Fonso's own may be private, needs no key here and
+        // may be followed for longer than 30 days. A flow takes these refusals
+        // as final, so they mustn't come from a missing answer.
+        WatchError::RepositoryNotPublic | WatchError::GrantMissing | WatchError::InvalidRequest
+            if heard == Hears::Unknown =>
+        {
+            WatchError::AgentProjectsUnavailable
+        }
+        error => error,
+    })
+}
+
+fn create_outside<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
+    engine: &GovernanceEngine<C, T>,
+    scope: &CallScope,
+    key: &WatchKey,
+    now: i64,
+    expiry: i64,
+) -> Result<Value, WatchError> {
+    let store = engine.store();
     if expiry > now.saturating_add(MAX_AGE_MS) {
         return Err(WatchError::InvalidRequest);
     }
@@ -326,13 +391,6 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         .map_err(store_failure)?
     {
         return Err(WatchError::GrantMissing);
-    }
-    if let Some(expiry) = store
-        .outside_watch_existing(scope, key, now)
-        .map_err(store_failure)?
-    {
-        audited("outside")?;
-        return Ok(key.ensure_reply(Some(expiry)));
     }
 
     let (owner, repo) = key

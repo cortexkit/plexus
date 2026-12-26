@@ -191,7 +191,7 @@
     "reply": {
       "error": {
         "code": "grant_missing",
-        "message": "Basal needs the read-only poll grants for this GitHub watch.",
+        "message": "This Fonso doesn't hear of this through its own projects. To watch it anyway, this computer needs a GitHub key that Automations may use; the person can add one in Alfonso under 'Sign-ins & keys'.",
         "retryable": false,
         "transmission": "not_sent"
       }

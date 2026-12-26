@@ -2,8 +2,13 @@
 //! are shared between the person's computers, so this also answers on a computer
 //! that doesn't watch GitHub itself. Which Fonso may see the events is decided
 //! by the caller, with [`shown_to`].
+//!
+//! A caller can ask about one [`WatchKind`], because a repository's events don't
+//! all come the same way: every polled watch reads one kind, and CortexKit's
+//! GitHub app brings no releases. Without a kind every watch counts.
 
 use super::*;
+use crate::github_watch::WatchKind;
 use github_key_auto::WATCHED_REPOSITORY;
 use std::collections::BTreeMap;
 
@@ -39,6 +44,14 @@ impl Unwatched {
     }
 }
 
+/// An active polled watch of a whole repository.
+#[derive(Debug)]
+struct PolledWatch {
+    /// The action it polls with, which decides what it finds.
+    action: String,
+    project: Option<String>,
+}
+
 /// One look at everything that is watched, so that a caller with several
 /// repositories reads the store once.
 #[derive(Debug, Default)]
@@ -50,10 +63,10 @@ pub struct GithubWatching {
     signed_in_elsewhere: bool,
     /// What GitHub refuses to this computer's sign-in.
     refused: BTreeSet<String>,
-    /// The projects of each repository's active polled watches, one entry per
-    /// watch, also for those of the person's other computers. An event is stored
-    /// under the project of the watch that found it.
-    polled: BTreeMap<String, Vec<Option<String>>>,
+    /// Each repository's active polled watches, also those of the person's other
+    /// computers. An event is stored under the project of the watch that found
+    /// it.
+    polled: BTreeMap<String, Vec<PolledWatch>>,
     /// What comes through CortexKit's GitHub app, while it is connected. Every
     /// computer knows that by itself.
     app: Option<github_app::AppReach>,
@@ -62,12 +75,24 @@ pub struct GithubWatching {
 impl GithubWatching {
     /// The projects of all active watches of `repository`, a lowercase
     /// `owner/name`, also of those that find nothing at the moment.
-    pub fn projects(&self, repository: &str) -> Vec<Option<String>> {
-        let polled = self.polled.get(repository).into_iter().flatten().cloned();
-        polled.chain(self.app_project(repository)).collect()
+    pub fn projects(&self, repository: &str, kind: Option<WatchKind>) -> Vec<Option<String>> {
+        let mut projects = self.polled_projects(repository, kind);
+        projects.extend(self.app_project(repository, kind));
+        projects
     }
 
-    fn app_project(&self, repository: &str) -> Option<Option<String>> {
+    fn polled_projects(&self, repository: &str, kind: Option<WatchKind>) -> Vec<Option<String>> {
+        let watches = self.polled.get(repository).into_iter().flatten();
+        watches
+            .filter(|watch| kind.is_none_or(|kind| kind.poll().1 == watch.action))
+            .map(|watch| watch.project.clone())
+            .collect()
+    }
+
+    fn app_project(&self, repository: &str, kind: Option<WatchKind>) -> Option<Option<String>> {
+        if kind == Some(WatchKind::Release) {
+            return None;
+        }
         let project = self.app.as_ref()?.project(repository)?;
         Some(Some(project.to_owned()))
     }
@@ -79,26 +104,28 @@ impl GithubWatching {
     pub fn check(
         &self,
         repository: &str,
+        kind: Option<WatchKind>,
         several_projects: bool,
         watched_elsewhere: bool,
     ) -> Result<Vec<Option<String>>, Unwatched> {
         if several_projects {
             return Err(Unwatched::SeveralProjects);
         }
-        let app = self.app_project(repository);
-        match self.polled_projects(repository, watched_elsewhere) {
-            Ok(polled) => Ok(polled.iter().cloned().chain(app).collect()),
+        let app = self.app_project(repository, kind);
+        match self.working_polls(repository, kind, watched_elsewhere) {
+            Ok(polled) => Ok(polled.into_iter().chain(app).collect()),
             Err(reason) => app.map(|project| vec![project]).ok_or(reason),
         }
     }
 
     /// The projects of the polled watches that work. The reason counts for a
     /// repository without a watch of the app.
-    fn polled_projects(
+    fn working_polls(
         &self,
         repository: &str,
+        kind: Option<WatchKind>,
         watched_elsewhere: bool,
-    ) -> Result<&[Option<String>], Unwatched> {
+    ) -> Result<Vec<Option<String>>, Unwatched> {
         // Only the computer that watches GitHub knows whether its sign-in works
         // and what GitHub refuses to it. When that is another one, what this
         // store has about either is missing or left over from before. Where
@@ -122,7 +149,10 @@ impl GithubWatching {
                 });
             }
         }
-        let projects = self.polled.get(repository).ok_or(Unwatched::NotYet)?;
+        let projects = self.polled_projects(repository, kind);
+        if projects.is_empty() {
+            return Err(Unwatched::NotYet);
+        }
         Ok(projects)
     }
 }
@@ -154,9 +184,9 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             // A computer without the watch's connection still has the watch.
             // Where the connection is known, only these apps give notices.
-            let mut polled = BTreeMap::<String, Vec<Option<String>>>::new();
+            let mut polled = BTreeMap::<String, Vec<PolledWatch>>::new();
             let mut watches = conn.prepare(&format!(
-                "SELECT {WATCHED_REPOSITORY}, s.project_id FROM trigger_subscriptions s
+                "SELECT {WATCHED_REPOSITORY}, s.action, s.project_id FROM trigger_subscriptions s
                  WHERE s.status='active' AND s.outside_github_watch=0
                    AND s.action IN ('list_issues','list_pull_requests','get_latest_release',
                        'list_workflow_runs')
@@ -165,9 +195,12 @@ impl PlexusStore {
                        AND c.connection_id=s.connection_id
                        AND c.app_key NOT IN ('github','github_actions'))"
             ))?;
-            for watch in watches.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))? {
-                let (repository, project) = watch?;
-                polled.entry(repository).or_default().push(project);
+            let mut rows = watches.query([])?;
+            while let Some(row) = rows.next()? {
+                polled.entry(row.get(0)?).or_default().push(PolledWatch {
+                    action: row.get(1)?,
+                    project: row.get(2)?,
+                });
             }
             let watching = conn
                 .prepare(

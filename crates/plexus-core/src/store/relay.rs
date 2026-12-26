@@ -1953,6 +1953,47 @@ mod tests {
         store
     }
 
+    /// A flow can follow an issue of a repository that a project watches. The
+    /// webhook still goes to the project's watch and not to the flow's.
+    #[test]
+    fn a_flows_own_watch_takes_no_issue_from_the_projects_watch() {
+        let store = paired_item_relay_store();
+        let now = now_ms();
+        store
+            .inner
+            .with_conn_fenced(|conn| {
+                conn.execute(
+                    "INSERT INTO trigger_subscriptions (subscription_id, principal, connection_id,
+                        action, cadence_s, cursor_kind, schema_hash, status, created_at_ms,
+                        fixed_args, outside_github_watch)
+                     VALUES ('a-flow', 'direct', 'github', 'list_issues', 900,
+                        'ordered_timestamp', 'hash', 'active', 0,
+                        '{\"owner\":\"org\",\"repo\":\"repo\"}', 1)",
+                    [],
+                )?;
+                conn.execute(
+                    "INSERT INTO github_outside_watches VALUES
+                     ('flow','agent','org/repo','issue',7,?1,'a-flow',0,?2,?2,101)",
+                    [now + 3_600_000, now],
+                )
+            })
+            .unwrap();
+        let event: Event = serde_json::from_value(json!({
+            "seq":1,"delivery_id":"issue-followed","event":"issues","action":"edited",
+            "installation_id":42,"received_at":"2030-10-08T09:00:00.000Z","stub":null,
+            "body":{"repository":{"id":101,"full_name":"org/repo"},"sender":{"login":"octocat"},
+                "issue":{"number":7,"created_at":"2030-10-07T09:00:00Z","updated_at":"2030-10-08T09:00:00Z"}}
+        }))
+        .unwrap();
+        store
+            .commit_relay_event("github", "stream", &event)
+            .unwrap();
+        let notices = store.drain_event_outbox(10).unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].subscription_id, "list_issues");
+        assert_eq!(stored_count(&store, "trigger_events"), 1);
+    }
+
     #[test]
     fn relay_queues_opened_envelope_when_status_changed_commits_first() {
         let store = paired_item_relay_store();

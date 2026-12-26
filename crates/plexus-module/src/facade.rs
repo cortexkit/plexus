@@ -2475,14 +2475,17 @@ fn github_watch_reply(
         json!({"error":{"code":error.code(),
         "message":error.message(),"transmission":"not_sent","retryable":error.retryable()}})
     };
-    if *mode != CallMode::Flow
-        || plexus_core::scope::basal_flow_read_agent(principal, scope).is_none()
-    {
+    let agent = plexus_core::scope::basal_flow_read_agent(principal, scope)
+        .filter(|_| *mode == CallMode::Flow);
+    let Some(agent) = agent else {
         let error = WatchError::AgentIdentityRequired;
         return github_watch::audit_refusal(state.store(), args, principal, scope, error.code())
             .map_or_else(refusal, |()| refusal(error));
-    }
-    match github_watch::call(&state.runtime.engine, args, principal, scope) {
+    };
+    let hears = |repository: &str, kind| {
+        github_repository_coverage::hears(&state.runtime, agent, repository, kind)
+    };
+    match github_watch::call(&state.runtime.engine, args, principal, scope, hears) {
         Ok(result) => json!({"result":result}),
         Err(error) => refusal(error),
     }

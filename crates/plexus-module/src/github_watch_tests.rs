@@ -1,5 +1,13 @@
 use super::*;
-use plexus_core::{CatalogActionInput, GrantInput};
+use crate::events_get_projects_tests::Fleet;
+use crate::github_repository_coverage::tests::Folders;
+use plexus_core::{
+    agent_projects::AgentProjects, repository_ownership::EntorhinalRepositoryRegistry,
+    CatalogActionInput, GrantInput,
+};
+
+#[path = "github_watch_promise_tests.rs"]
+mod promise_tests;
 
 const TOOL: &str = "github_watch";
 const DAY: i64 = 86_400_000;
@@ -53,6 +61,63 @@ impl Fixture {
             mock,
             scratch,
         }
+    }
+
+    /// Agents and Projects place Ada and `agent-x` in `project-1`, Lin and Kim
+    /// in `project-2`, and list these folders as `(project, owner, name)`.
+    /// Before this, no Fonso is in a project.
+    fn place(&mut self, folders: &[(&str, &str, &str)]) -> (Arc<Fleet>, Arc<Folders>) {
+        let fleet = Fleet::of(&[
+            ("ada", "head", "project-1", "workspace-1"),
+            ("agent-x", "hiree", "project-1", "workspace-1"),
+            ("lin", "head", "project-2", "workspace-1"),
+            ("kim", "hiree", "project-2", "workspace-1"),
+        ]);
+        let folders = Folders::of(folders);
+        let runtime = &mut Arc::get_mut(&mut self.runtime).unwrap().runtime;
+        runtime.agent_projects = AgentProjects::new(Some(fleet.clone()));
+        runtime.repository_registry =
+            Some(Arc::new(EntorhinalRepositoryRegistry::new(folders.clone())));
+        (fleet, folders)
+    }
+
+    /// The ordinary watch of a whole repository, which belongs to `project-1`.
+    /// It knows what happened up to `since_ms`.
+    fn watch_whole(
+        &self,
+        connection: &str,
+        action: &str,
+        since_ms: i64,
+        owner: &str,
+        repo: &str,
+    ) -> String {
+        let id = self
+            .store
+            .subscribe_with_cursor_state(
+                OWNER,
+                connection,
+                action,
+                300,
+                &json!({"watermark_ms":since_ms}),
+                &json!({"owner":owner,"repo":repo}),
+            )
+            .unwrap()
+            .unwrap()
+            .subscription_id;
+        assert!(self
+            .store
+            .set_subscription_project(OWNER, &id, Some("project-1"))
+            .unwrap());
+        // The poll needs GitHub's number of the repository.
+        rusqlite::Connection::open(self.scratch.as_ref() as &Path)
+            .unwrap()
+            .execute(
+                "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms)
+                 VALUES (?1,101,1,1)",
+                [format!("{owner}/{repo}")],
+            )
+            .unwrap();
+        id
     }
 
     async fn call(&self, name: &str, args: Value, flow: &str, agent: Option<&str>) -> Value {
@@ -189,18 +254,9 @@ async fn private_repo_is_refused_before_item_read() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expiry_cap_applies_only_without_active_watch_of_same_kind() {
-    let f = Fixture::new();
-    f.store
-        .subscribe_with_cursor_state(
-            OWNER,
-            ISSUES,
-            "list_issues",
-            300,
-            &json!({}),
-            &json!({"owner":"outside","repo":"repo"}),
-        )
-        .unwrap()
-        .unwrap();
+    let mut f = Fixture::new();
+    f.place(&[("project-1", "outside", "repo")]);
+    f.watch_whole(ISSUES, "list_issues", 0, "outside", "repo");
     let expiry = plexus_core::now_ms() + 90 * DAY;
     let reply = f
         .watch(ensure("Outside/Repo", 7, expiry), "flow-a", Some("agent-x"))
@@ -1208,7 +1264,8 @@ async fn missing_basal_selector_refuses_before_any_vendor_read() {
 async fn wire_vectors_match_the_flow_handler() {
     use std::fmt::Write as _;
 
-    let f = Fixture::new();
+    let mut f = Fixture::new();
+    f.place(&[("project-1", "fleet", "repo")]);
     let expiry = plexus_core::now_ms() + DAY;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let directory = fixtures.join("github-watch-v1.1");
@@ -1286,17 +1343,7 @@ async fn wire_vectors_match_the_flow_handler() {
     )
     .await;
 
-    f.store
-        .subscribe_with_cursor_state(
-            OWNER,
-            ISSUES,
-            "list_issues",
-            300,
-            &json!({}),
-            &json!({"owner":"fleet","repo":"repo"}),
-        )
-        .unwrap()
-        .unwrap();
+    f.watch_whole(ISSUES, "list_issues", 0, "fleet", "repo");
     capture(
         &mut vectors,
         &f,
