@@ -14,7 +14,7 @@ use cortexkit_fleet_guard::cingulate_grant::{
     Action, Effect, GrantPayload, Holder, RecordFacts, Row, RowInput, Subject, SubjectKind,
 };
 use cortexkit_fleet_guard::cortexkit_fleet_records::{Computers, Record};
-use cortexkit_fleet_guard::{Grant, Review, Rules};
+use cortexkit_fleet_guard::{Draft, Grant, Review, Rules};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -553,6 +553,43 @@ pub fn new_record_id() -> String {
     // Someone who can guess an id could make a record under it first.
     getrandom::fill(&mut bytes).expect("the system random source can't be read");
     hex::encode(bytes)
+}
+
+/// The draft behind a permission that is offered for signing, and when it was drawn up. `None`
+/// when these aren't the bytes of a permission.
+pub(crate) fn draft_of(record: &[u8], payload: &[u8]) -> Option<(Draft, i64)> {
+    let Ok(Record::Grant(record)) = Record::decode(record) else {
+        return None;
+    };
+    let Computers::Listed(computers) = record.computers else {
+        return None;
+    };
+    let issued_at_ms = i64::try_from(record.issued_at_ms).ok()?;
+    let payload = GrantPayload::decode(
+        payload,
+        RecordFacts {
+            id: &record.id,
+            computers: &computers,
+            payload_digest: &record.payload_digest,
+            issued_at_ms,
+        },
+    )
+    .ok()?;
+    let rows = payload
+        .rows()
+        .iter()
+        .map(|row| RowInput {
+            holder: row.holder().clone(),
+            subject: row.subject().clone(),
+            resource: row.resource().cloned(),
+            actions: row.actions().to_vec(),
+            groups: row.groups().to_vec(),
+            methods: row.methods().map(<[String]>::to_vec),
+        })
+        .collect();
+    let mut draft = Draft::new(rows, computers, payload.replaces().to_vec());
+    draft.decision = payload.decision();
+    Some((draft, issued_at_ms))
 }
 
 /// A signed permission, read without checking its signature. Only the guard says whether it

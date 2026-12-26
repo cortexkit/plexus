@@ -660,11 +660,11 @@ where
     /// The refusal of a call whose request was withdrawn while the call waited
     /// for its card. None when no card was filed.
     pub(super) fn refuse_withdrawn_request(&self, request: &ActionRequestRecord) -> Option<Denial> {
-        const CODE: &str = "consent_withdrawn";
+        let code = self.withdrawal_code(request);
         let elicitation_id = request.elicitation_id.clone()?;
-        self.audit_approval_resolution(request, &request.requester, CODE);
+        self.audit_approval_resolution(request, &request.requester, code);
         Some(Denial::ConsentRefused {
-            code: CODE,
+            code,
             elicitation_id,
         })
     }
@@ -1118,7 +1118,7 @@ where
                 let code = match state {
                     "answered" => "consent_denied",
                     "expired" => "consent_expired",
-                    _ => "consent_withdrawn",
+                    _ => self.withdrawal_code(&request),
                 };
                 if state == "answered" {
                     let Some(crate::consent_card::OPTION_DENY) = choice else {

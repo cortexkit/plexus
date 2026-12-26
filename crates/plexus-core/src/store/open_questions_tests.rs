@@ -94,6 +94,42 @@ fn a_card_that_cant_be_closed_is_tried_again_until_it_ran_out() {
     assert_eq!(store.next_card_to_close(i64::MAX).unwrap(), None);
 }
 
+/// The card of a question that ran out has run out as well. One whose end a wrong clock wrote is
+/// still open at Approvals.
+#[test]
+fn only_a_question_that_ends_before_its_card_has_it_closed() {
+    let store = store();
+    let now = now_ms();
+    for (card, ends_at) in [("card-1", now - 1), ("card-2", now + 2 * QUESTION_MS)] {
+        let id = ask(&store, card);
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE action_requests SET expires_at=?2 WHERE request_id=?1",
+                (&id, ends_at),
+            )
+        });
+    }
+    store.sql_for_test(|conn| expire_requests_on_conn(conn, now, 100));
+    let rows = store.list_action_requests("direct").unwrap();
+    assert!(rows.iter().all(|row| row.status == "expired"), "{rows:?}");
+    let card = store.next_card_to_close(now).unwrap().unwrap();
+    assert_eq!((card.place.id.as_str(), card.approved), ("card-2", false));
+    store.card_closed("card-2").unwrap();
+    assert_eq!(store.next_card_to_close(now).unwrap(), None);
+}
+
+/// A program hears that its call may ask again, and not only that the card is gone.
+#[test]
+fn a_held_call_hears_that_its_card_was_out_of_date() {
+    let store = store();
+    let id = ask(&store, "card-1");
+    waits(&store, &id);
+    store.sql_for_test(|conn| end_question_on_conn(conn, "direct", &id, OFFER_OUTDATED));
+    let late = store.late_results("reserved:basal", 0, 10, 1_000).unwrap();
+    assert_eq!(late.rows[0].reason.as_deref(), Some("withdrawn"));
+    assert_eq!(late.rows[0].outcome, OUTDATED);
+}
+
 /// A damaged row must not keep the person from taking a permission away.
 #[test]
 fn a_request_that_cant_be_read_doesnt_stop_a_change() {

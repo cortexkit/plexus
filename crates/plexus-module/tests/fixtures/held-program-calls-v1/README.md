@@ -25,6 +25,8 @@ What a reader can rely on:
 - Each held call that wasn't withdrawn gets exactly one entry. `event_id` is
   `held:<carrier>:<call_key>` and never changes, also not over a restart.
 - `not_started` names why in `reason`: `denied`, `expired`, `withdrawn` or `scope_ended`.
+  `detail.consent` repeats it, except for `outdated` beside `withdrawn`: the card's "Always allow"
+  was out of date, the person hasn't decided, and the same call with a new key asks again.
 - `result` with `reduced: true` and an `outcome` means that Plexus sent the call, or can't rule it
   out, and lost the reply. It is never sent again.
 - After `withdrawn` the card stays open for the Fonso. A later yes sends nothing by itself.

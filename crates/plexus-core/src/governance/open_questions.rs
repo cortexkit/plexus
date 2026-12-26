@@ -17,6 +17,9 @@ pub(super) use crate::storage::open_questions::{is_over, QUESTION_MS};
 use crate::storage::open_questions::{CardCaller, CardPlace, OpenQuestion};
 use crate::storage::RequestScope;
 
+/// The refusal of a call whose card was closed because its lasting choice was out of date. It says
+/// that the person hasn't decided and that the same call asks again.
+pub const CONSENT_OUTDATED: &str = "consent_outdated";
 /// How often a call looks at a card on which another session of the same Fonso waits, too.
 const LOOK_AT_SHARED_CARD: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -120,6 +123,12 @@ pub(super) fn card_key(
 /// The refusal of a call whose request was ended here, with the change that ended it when the
 /// next call would be refused for the same reason.
 pub(super) fn ended_here(request: &ActionRequestRecord) -> Denial {
+    if request.is_outdated() {
+        return Denial::ConsentRefused {
+            code: CONSENT_OUTDATED,
+            elicitation_id: request.elicitation_id.clone().unwrap_or_default(),
+        };
+    }
     Denial::Policy(match request.scope_outcome.as_deref() {
         Some("not_run:target_denied") => PolicyDenial::TargetDenied,
         Some("not_run:blocked") => PolicyDenial::Blocked,
@@ -395,6 +404,14 @@ where
         };
         self.park_for_consent(look)
             .map_err(|error| self.consent_route_denial(&held.action, &error))
+    }
+
+    /// The code for a call whose card was closed without an answer.
+    pub(super) fn withdrawal_code(&self, request: &ActionRequestRecord) -> &'static str {
+        match self.reload(request) {
+            Ok(current) if current.is_outdated() => CONSENT_OUTDATED,
+            _ => "consent_withdrawn",
+        }
     }
 
     pub(super) fn leave_question(&self, request: &ActionRequestRecord) {

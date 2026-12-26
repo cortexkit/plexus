@@ -202,7 +202,8 @@ fn entry(row: LateRow) -> LateEntry {
         (kinds::RESULT, None, _) => entry.with_reduced(true).with_outcome(row.outcome),
         (kinds::NOT_STARTED, _, Some(reason)) => {
             let detail = (reason != reasons::SCOPE_ENDED).then(|| {
-                serde_json::Map::from_iter([("detail".to_owned(), json!({"consent": reason}))])
+                // The outcome says more than the reason when the person may be asked again.
+                serde_json::Map::from_iter([("detail".to_owned(), json!({"consent": row.outcome}))])
             });
             let entry = entry.with_reason(reason);
             match detail {

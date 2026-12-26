@@ -494,7 +494,9 @@ fn reason(code: &str) -> String {
         "consent_denied" => "Permission was denied",
         "consent_unavailable" => "Approval could not be collected",
         "approval_expired" | "consent_expired" => "The approval expired",
-        "approval_withdrawn" | "consent_withdrawn" => "The approval was withdrawn",
+        "approval_withdrawn" | "consent_withdrawn" | "consent_outdated" => {
+            "The approval was withdrawn"
+        }
         "connection_not_found" => "The connection could not be found",
         "connection_disabled" | "connection_revoked" => "The connection is turned off",
         "sign_in_needed" => "It needs a sign-in",
