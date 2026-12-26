@@ -7,6 +7,9 @@
 
 use super::*;
 
+#[path = "event_outbox_publish_retry.rs"]
+mod publish_retry;
+
 const EVENT_BODY_FLOOR_MS: i64 = 7 * AUDIT_MILLIS_PER_DAY;
 const QUOTA_WINDOW_MS: i64 = 3_600_000;
 // Ordered timestamp polling can widen its lookback to one hour. Retention
@@ -1472,6 +1475,44 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn recent_publish_refusals_can_be_retried_but_invalid_and_older_notices_cannot() {
+        for (reason, age, retries) in [
+            ("publish_refused", EVENT_BODY_FLOOR_MS, true),
+            ("publish_refused", EVENT_BODY_FLOOR_MS + 1, false),
+            ("notice_invalid", 0, false),
+        ] {
+            let store = store();
+            old_row(&store, "ci_runs", 0, None);
+            let event = store.pending_hub_events(1).unwrap().pop().unwrap();
+            store.consume_hub_event(&event).unwrap();
+            let now = now_ms();
+            store.sql_for_test(|conn| {
+                conn.execute("UPDATE event_outbox SET created_at_ms=?1", [now - age])
+            });
+            store
+                .mark_outbox_unpublishable(KEY, OutboxVersion::V1, reason, now)
+                .unwrap();
+            assert!(store
+                .drain_event_outbox_version_after(10, 1, None)
+                .unwrap()
+                .is_empty());
+            store.retry_recent_refused_notices(now).unwrap();
+            assert_eq!(
+                store.unpublishable_outbox_count().unwrap(),
+                u64::from(!retries),
+                "{reason} at {age}"
+            );
+            assert_eq!(
+                !store
+                    .drain_event_outbox_version_after(10, 1, None)
+                    .unwrap()
+                    .is_empty(),
+                retries
+            );
+        }
     }
 
     #[test]

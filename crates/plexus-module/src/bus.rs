@@ -953,6 +953,9 @@ pub(crate) fn spawn_outbox_drain(
         // Marks the drain dead in health however the task ends, a panic
         // included, so a stopped drain cannot keep reporting ok.
         let _liveness = crate::health::OutboxDrainLiveness::new(Arc::clone(&state.health));
+        // A missing subject or a subject-specific permission can be repaired
+        // by the time the module next starts. Malformed notices stay held.
+        let mut retry_refusals = true;
         let unpublishable = UnpublishableRows::default();
         let mut session: Option<BusSession> = None;
         let mut connection_watch = None;
@@ -974,6 +977,14 @@ pub(crate) fn spawn_outbox_drain(
                 state.health.record_publish_error(error);
             }
             let work = async {
+                if retry_refusals {
+                    let db = state.store().clone();
+                    tokio::task::spawn_blocking(move || db.retry_recent_refused_notices(now_ms()))
+                        .await
+                        .map_err(|_| "outbox_retry_refused_join_failed".to_owned())?
+                        .map_err(|_| "outbox_retry_refused_failed".to_owned())?;
+                    retry_refusals = false;
+                }
                 let pending = outbox_has_pending(state.store()).await?;
                 if !pending && !factory.needs_idle_session() {
                     return Ok(0);
