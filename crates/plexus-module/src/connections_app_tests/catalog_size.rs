@@ -110,6 +110,15 @@ async fn a_store_that_never_rests_gets_the_fifth_build_unless_a_plugin_was_revok
             .unwrap();
         let revoked = std::collections::BTreeSet::from([(mail.package, mail.version)]);
         tools.refresh(&store);
+        // The person can turn a tool on again only at the revision that they saw.
+        let revision = store
+            .server_tools("direct", &docs)
+            .unwrap()
+            .unwrap()
+            .into_iter()
+            .find(|tool| tool.name == "one")
+            .unwrap()
+            .revision;
         let switch = {
             let store = store.clone();
             move |off| {
@@ -117,7 +126,7 @@ async fn a_store_that_never_rests_gets_the_fifth_build_unless_a_plugin_was_revok
                     name: "one",
                     off: Some(off),
                     label: None,
-                    revision: None,
+                    revision: Some(&revision),
                 };
                 store
                     .set_server_tool("direct", &docs, choice, "person")
@@ -131,12 +140,14 @@ async fn a_store_that_never_rests_gets_the_fifth_build_unless_a_plugin_was_revok
             let (tools, store, builds) = (Arc::clone(&tools), store.clone(), Arc::clone(&builds));
             move || {
                 let build = 1 + builds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                // This publishes a list of its own, so the store has to change
+                // after it. Otherwise that list is current and ends the loop.
+                if Some(build) == revoked_during {
+                    tools.set_revoked(&store, &revoked);
+                }
                 // From the seventh build on the store rests.
                 if build <= 6 {
                     switch(build % 2 == 0);
-                }
-                if Some(build) == revoked_during {
-                    tools.set_revoked(&store, &revoked);
                 }
             }
         });
@@ -147,6 +158,7 @@ async fn a_store_that_never_rests_gets_the_fifth_build_unless_a_plugin_was_revok
             snapshot.tool("mail_one").is_none(),
             revoked_during.is_some()
         );
+        assert_eq!(snapshot.revoked_tool("mail_one"), revoked_during.is_some());
 
         // What was published is older than the store, so the next call builds.
         let snapshot = tools.refresh(&store);
