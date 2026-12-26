@@ -25,9 +25,9 @@ pub const DISCOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_se
 /// The most repositories on one card.
 const ON_ONE_CARD: usize = 64;
 
-/// The most names that a vault with long lists takes. It asks for those that
-/// don't fit on the card with the next one.
-const ON_A_LONG_LIST: usize = 1_000;
+/// The most repositories of one installation. A vault with long lists takes as
+/// many names, and asks for those that don't fit on the card with the next one.
+const IN_ONE_INSTALLATION: u64 = 1_000;
 
 #[derive(Default)]
 pub struct Progress {
@@ -106,7 +106,9 @@ impl From<&str> for InstallationFailure {
 fn listed_repositories(
     listing: InstallationRepositories,
 ) -> Result<BTreeMap<String, bool>, InstallationFailure> {
-    if listing.total_count > 1000 || listing.total_count != listing.repositories.len() as u64 {
+    if listing.total_count > IN_ONE_INSTALLATION
+        || listing.total_count != listing.repositories.len() as u64
+    {
         return Err("installation_count_invalid".into());
     }
     let mut repositories = BTreeMap::new();
@@ -386,12 +388,8 @@ impl DiscoveryPass<'_> {
                 own.iter().cloned().chain(others).collect()
             }
         };
-        if requested.len() > ON_ONE_CARD {
-            requested.truncate(if self.vault.takes_long_binding_lists() {
-                ON_A_LONG_LIST
-            } else {
-                ON_ONE_CARD
-            });
+        if requested.len() > ON_ONE_CARD && !self.vault.takes_long_binding_lists() {
+            requested.truncate(ON_ONE_CARD);
         }
         Ok(Some(requested))
     }
