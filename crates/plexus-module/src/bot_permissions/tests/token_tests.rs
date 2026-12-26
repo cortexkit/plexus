@@ -1539,7 +1539,11 @@ async fn policy_token_scope_unavailable_is_a_non_retryable_bot_read() {
         "Your GitHub bot's app can't do this at GitHub yet (github.issue.get on org/repo). \
          Mostly the app can't use the repository: the person adds it at \
          https://github.com/apps/app-fixture/installations/new, under \"Repository access\". \
-         If it's there already, the app lacks a permission, or a new one waits there to be accepted."
+         If it's there already, the app lacks a permission, or a new one waits there to be accepted. \
+         If the repository was moved to another account or an organization, that page doesn't offer it \
+         until the app belongs to that account, too: the person transfers the app to it, in the app's \
+         settings at GitHub under \"Advanced\", and then installs it there. In an organization, an \
+         owner may have to install it."
     );
     assert_eq!(reply["error"]["retryable"], false, "{reply}");
     assert_eq!(reply["error"]["outcome"]["retryable"], false, "{reply}");

@@ -116,7 +116,11 @@ For `policy_token_scope_unavailable` the sentence has three forms:
 
 - `reason: "repository_not_accessible"`: the App can't use the repository yet.
   The person adds it at `https://github.com/apps/<slug>/installations/new`
-  under "Repository access".
+  under "Repository access". If the repository was moved to another account or an
+  organization, that page doesn't offer it: GitHub installs a private App only on
+  the account that owns it. The App has to be transferred there (in its settings,
+  under "Advanced") and then installed there; in an organization an owner may have
+  to install it.
 - `reason: "permission_not_granted"` with `missing` naming 1 to 8 permissions:
   lists them (for example `actions (write) and issues (read)`). Each entry must
   have the form `<lowercase letters and underscores>:(read|write|admin)`. The
@@ -125,7 +129,8 @@ For `policy_token_scope_unavailable` the sentence has three forms:
 - No `reason`, a `reason` this version doesn't know, or a `missing` list outside
   that shape: says the App can't do this at GitHub yet, names the install link
   under "Repository access" as the likely fix, and says it may otherwise lack a
-  permission or have a new one waiting to be accepted.
+  permission or have a new one waiting to be accepted. It ends with the same case
+  of a moved repository.
 
 `<slug>` comes from Plexus's own `github_app:<slug>` reference, never from the
 vault reply. From the reply only `reason` and a checked `missing` list are used.
