@@ -404,8 +404,7 @@ fn a_new_session_asks_anew_when_the_old_ones_card_is_out_of_reach() {
         );
         assert_eq!(rig.desk.count(), 2);
 
-        rig.desk
-            .answer(&new, crate::consent_card::OPTION_ALLOW_ONCE);
+        rig.desk.answer(&new, OPTION_APPROVE);
         assert!(was_sent(&ask(second, "k5")));
         assert_eq!(rig.sent(), 1);
     }
