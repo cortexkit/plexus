@@ -834,9 +834,9 @@ async fn automation_issue_search_mints_one_key_per_repository_and_merges_their_p
         return;
     }
     let f = issue_search_fixture();
-    let item = |repository, id, created_at| {
+    let item = |repository: &str, id, created_at| {
         json!({"id":id,"created_at":created_at,
-        "repository":{"full_name":repository}})
+        "repository_url":format!("https://api.github.com/repos/{repository}")})
     };
     let date = |day| format!("2026-10-{day:02}T00:00:00Z");
     f.transport.set_response_sequence_for_method(

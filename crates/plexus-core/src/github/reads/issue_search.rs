@@ -36,7 +36,7 @@ pub(super) fn read(
         let leg = single_repository(resolved, repository);
         let mut response = invoke(repository, query(&leg, terms)?)?;
         let items = response_items(&mut response)?;
-        resolver::filter_search_results(&leg, items);
+        resolver::filter_search_results(&leg, items).map_err(|_| ReadError::InvalidResponse)?;
         response["total_count"] = json!(items.len());
         response["incomplete_results"] = json!(true);
         response["incomplete"] = json!(true);
@@ -69,7 +69,7 @@ pub(super) fn read(
         let items = response_items(&mut response)?;
         incomplete |= count > items.len() as u64;
         let len = items.len();
-        resolver::filter_search_results(&leg, items);
+        resolver::filter_search_results(&leg, items).map_err(|_| ReadError::InvalidResponse)?;
         incomplete |= items.len() < len;
         for item in std::mem::take(items) {
             let id = item["id"].as_u64().ok_or(ReadError::InvalidResponse)?;
@@ -210,6 +210,99 @@ mod tests {
         }
     }
 
+    /// One hit with the members of GitHub's documented reply to
+    /// `GET /search/issues`. `repository` is optional there and left out.
+    fn hit(repo: &str, id: u64) -> Value {
+        let address = format!("https://api.github.com/repos/{repo}");
+        json!({
+            "url": format!("{address}/issues/{id}"),
+            "repository_url": address,
+            "labels_url": format!("{address}/issues/{id}/labels{{/name}}"),
+            "comments_url": format!("{address}/issues/{id}/comments"),
+            "events_url": format!("{address}/issues/{id}/events"),
+            "html_url": format!("https://github.com/{repo}/issues/{id}"),
+            "id": id,
+            "node_id": format!("I_{id}"),
+            "number": id,
+            "title": "Line Number Indexes Beyond 20 Not Displayed",
+            "user": {"login": "Nick3C", "id": 90254, "type": "User", "site_admin": false},
+            "labels": [{"id": 4, "name": "bug", "color": "ff0000"}],
+            "state": "open",
+            "assignee": null,
+            "milestone": null,
+            "comments": (id + 20) % 40,
+            "created_at": format!("2026-10-12T00:00:{id:02}Z"),
+            "updated_at": format!("2026-10-13T00:00:{:02}Z", 41 - id),
+            "closed_at": null,
+            "body": "...",
+            "score": 1.0,
+            "locked": false,
+            "author_association": "COLLABORATOR",
+        })
+    }
+
+    fn page(items: Vec<Value>) -> Value {
+        json!({"total_count":items.len(),"incomplete_results":false,"items":items})
+    }
+
+    fn one_repository() -> ResolvedRepositories {
+        single_repository(&selection(), "o/a")
+    }
+
+    #[test]
+    fn keeps_hits_that_name_their_repository_only_by_its_address() {
+        let single = read(&one_repository(), "bug", |_, _| {
+            Ok(page(vec![hit("O/A", 1), hit("o/unselected", 2)]))
+        })
+        .unwrap();
+        assert_eq!(single["total_count"], 1);
+        assert_eq!(single["items"], json!([hit("O/A", 1)]));
+
+        let merged = read(&selection(), "bug", |repo, _| {
+            Ok(page(vec![hit(repo, if repo == "o/a" { 1 } else { 2 })]))
+        })
+        .unwrap();
+        assert_eq!(merged["items"], json!([hit("o/b", 2), hit("o/a", 1)]));
+    }
+
+    #[test]
+    fn a_hit_without_a_clear_repository_makes_the_reply_invalid() {
+        let changed = |change: &dyn Fn(&mut Value)| {
+            let mut hit = hit("o/a", 1);
+            change(&mut hit);
+            hit
+        };
+        for unreadable in [
+            changed(&|hit| {
+                hit.as_object_mut().unwrap().remove("repository_url");
+            }),
+            changed(&|hit| hit["repository_url"] = Value::Null),
+            changed(&|hit| hit["repository_url"] = json!("o/a")),
+            changed(&|hit| hit["repository_url"] = json!("https://github.com/o/a")),
+            changed(&|hit| hit["repository_url"] = json!("https://api.github.com/repos/o")),
+            changed(&|hit| hit["repository_url"] = json!("https://api.github.com/repos/o/a/x")),
+            changed(&|hit| hit["repository_url"] = json!("https://api.github.com/repos/o/a?x=1")),
+            changed(&|hit| hit["repository"] = json!({"full_name":"o/b"})),
+        ] {
+            for resolved in [one_repository(), selection()] {
+                assert_eq!(
+                    read(&resolved, "bug", |_, _| Ok(page(vec![
+                        hit("o/a", 2),
+                        unreadable.clone()
+                    ]))),
+                    Err(ReadError::InvalidResponse),
+                    "{unreadable}"
+                );
+            }
+        }
+        let agreeing = changed(&|hit| hit["repository"] = json!({"full_name":"O/A"}));
+        let reply = read(&one_repository(), "bug", |_, _| {
+            Ok(page(vec![agreeing.clone()]))
+        })
+        .unwrap();
+        assert_eq!(reply["items"], json!([agreeing]));
+    }
+
     #[test]
     fn permits_mergeable_sorts_and_caps_the_combined_first_page() {
         for (qualifier, expected_first, expected_last) in [
@@ -221,14 +314,7 @@ mod tests {
             let merged = read(&selection(), &terms, |repo, query| {
                 assert_eq!(query, format!("{terms} repo:{repo}"));
                 let ids = if repo == "o/a" { 1..=20 } else { 21..=40 };
-                let items: Vec<_> = ids
-                    .map(|id| {
-                        json!({"id":id,"comments":(id + 20) % 40,
-                    "created_at":format!("2026-10-12T00:00:{id:02}Z"),
-                    "updated_at":format!("2026-10-13T00:00:{:02}Z", 41 - id),
-                    "repository":{"full_name":repo}})
-                    })
-                    .collect();
+                let items: Vec<_> = ids.map(|id| hit(repo, id)).collect();
                 Ok(json!({"total_count":20,"incomplete_results":false,"items":items}))
             })
             .unwrap();

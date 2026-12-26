@@ -317,7 +317,20 @@ fn validate_search_terms(terms: &str) -> Result<(), ResolverDenial> {
     Ok(())
 }
 
-pub fn filter_search_results(resolved: &ResolvedRepositories, items: &mut Vec<Value>) {
+/// What GitHub puts before `<owner>/<name>` in a search hit's `repository_url`.
+const REPOSITORY_ADDRESS: &str = "https://api.github.com/repos/";
+
+/// A search hit that doesn't say clearly which repository it belongs to.
+#[derive(Debug, PartialEq, Eq)]
+pub struct UnreadableSearchHit;
+
+/// Keep only the hits of the selected repositories. A hit whose repository
+/// can't be read fails the whole reply: dropping it would look like a search
+/// that found nothing.
+pub fn filter_search_results(
+    resolved: &ResolvedRepositories,
+    items: &mut Vec<Value>,
+) -> Result<(), UnreadableSearchHit> {
     // GitHub reports a repository's name in the case its owner chose, which
     // need not be the canonical lowercase form the selection is held in.
     let allowed: BTreeSet<String> = resolved
@@ -325,11 +338,39 @@ pub fn filter_search_results(resolved: &ResolvedRepositories, items: &mut Vec<Va
         .iter()
         .map(|name| crate::github::canonical_repository(name))
         .collect();
-    items.retain(|item| {
-        item.pointer("/repository/full_name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| allowed.contains(&crate::github::canonical_repository(name)))
+    let mut readable = true;
+    items.retain(|item| match search_hit_repository(item) {
+        Some(name) => allowed.contains(&name),
+        None => {
+            readable = false;
+            false
+        }
     });
+    readable.then_some(()).ok_or(UnreadableSearchHit)
+}
+
+/// The canonical name of the repository a search hit belongs to. GitHub sends
+/// `repository_url` with every hit and the nested `repository` only sometimes,
+/// so the address decides and a nested name may only agree with it.
+fn search_hit_repository(item: &Value) -> Option<String> {
+    let name = item
+        .get("repository_url")?
+        .as_str()?
+        .strip_prefix(REPOSITORY_ADDRESS)?;
+    split_repository(name).ok()?;
+    if !name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"-_./".contains(&byte))
+    {
+        return None;
+    }
+    let name = crate::github::canonical_repository(name);
+    match item.pointer("/repository/full_name") {
+        None => Some(name),
+        Some(nested) => {
+            (crate::github::canonical_repository(nested.as_str()?) == name).then_some(name)
+        }
+    }
 }
 
 pub(crate) fn split_repository(name: &str) -> Result<(&str, &str), ResolverDenial> {

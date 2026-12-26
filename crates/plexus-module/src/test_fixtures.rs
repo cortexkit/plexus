@@ -177,8 +177,8 @@ pub(super) fn imported_runtime_with_provider(
     store.assume_github_vault_view();
     let transport = Arc::new(MockTransport::default());
     transport.set_response(MockResponse::Success(json!({"items":[
-        {"repository":{"full_name":"o/x"}},
-        {"repository":{"full_name":"o/unbound"}}
+        {"repository_url":"https://api.github.com/repos/o/x"},
+        {"repository_url":"https://api.github.com/repos/o/unbound"}
     ]})));
     let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
         store.clone(),

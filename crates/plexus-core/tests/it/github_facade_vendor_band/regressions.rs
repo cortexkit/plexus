@@ -670,7 +670,7 @@ fn search_boolean_scope_escape_is_refused_and_counts_are_filtered() {
         );
     }
     transport.set_response(MockResponse::Success(json!({"total_count":900,"incomplete_results":false,
-        "items":[{"repository":{"full_name":"org/repo"}},{"repository":{"full_name":"other/private"}}]})));
+        "items":[{"repository_url":"https://api.github.com/repos/org/repo"},{"repository_url":"https://api.github.com/repos/other/private"}]})));
     let result = plexus_core::github::reads::read_scoped(
         &engine,
         plexus_core::github::AFT_PRINCIPAL,

@@ -88,12 +88,15 @@ fn search_rejects_multiple_handles_and_qualifiers_and_filters_hits() {
     let resolved = bound(json!({"repositories":["org/x"],"terms":"bug"})).unwrap();
     assert_eq!(search_query(&resolved, "bug").unwrap(), "bug repo:org/x");
     let mut hits = vec![
-        json!({"repository":{"full_name":"org/x"}}),
-        json!({"repository":{"full_name":"org/y"}}),
-        json!({}),
+        json!({"repository_url":"https://api.github.com/repos/org/x"}),
+        json!({"repository_url":"https://api.github.com/repos/org/y"}),
     ];
-    filter_search_results(&resolved, &mut hits);
-    assert_eq!(hits, vec![json!({"repository":{"full_name":"org/x"}})]);
+    filter_search_results(&resolved, &mut hits).unwrap();
+    assert_eq!(
+        hits,
+        vec![json!({"repository_url":"https://api.github.com/repos/org/x"})]
+    );
+    assert!(filter_search_results(&resolved, &mut vec![json!({})]).is_err());
 }
 
 /// GitHub names compare without regard to case: an owner or repo argument in
@@ -105,11 +108,14 @@ fn repository_names_match_in_any_case() {
     assert_eq!(resolved.repositories, ["org/x"]);
     let search = bound(json!({"repositories":["org/x"],"terms":"bug"})).unwrap();
     let mut hits = vec![
-        json!({"repository":{"full_name":"Org/X"}}),
-        json!({"repository":{"full_name":"Org/Y"}}),
+        json!({"repository_url":"https://api.github.com/repos/Org/X"}),
+        json!({"repository_url":"https://api.github.com/repos/Org/Y"}),
     ];
-    filter_search_results(&search, &mut hits);
-    assert_eq!(hits, vec![json!({"repository":{"full_name":"Org/X"}})]);
+    filter_search_results(&search, &mut hits).unwrap();
+    assert_eq!(
+        hits,
+        vec![json!({"repository_url":"https://api.github.com/repos/Org/X"})]
+    );
 }
 
 #[test]
