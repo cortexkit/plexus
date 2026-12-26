@@ -254,6 +254,10 @@ impl RestConnectionEntry {
                 .timeout(config.request_timeout)
                 .pool_idle_timeout(config.pooled_connection_idle_limit)
                 .redirect(credentialed_redirect_policy(follow_method_changing))
+                // Lists that are polled all day, such as a repository's test
+                // runs, are a tenth as long when they are compressed. The limit
+                // for an answer counts what comes out of it.
+                .gzip(true)
                 .build()
                 .map_err(|_| RestError::Configuration)
         };
@@ -2384,6 +2388,45 @@ mod tests {
             "the mock refuses the request when the header is absent"
         );
         task.join().expect("server exits");
+    }
+
+    /// `{"ok":true}`, compressed with gzip.
+    const COMPRESSED_OK: &[u8] = &[
+        31, 139, 8, 0, 0, 0, 0, 0, 2, 255, 171, 86, 202, 207, 86, 178, 42, 41, 42, 77, 173, 5, 0,
+        144, 95, 212, 167, 11, 0, 0, 0,
+    ];
+
+    #[test]
+    fn a_compressed_answer_is_asked_for_and_read() {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let task = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request: Vec<String> = std::io::BufReader::new(stream.try_clone().unwrap())
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n",
+                COMPRESSED_OK.len()
+            )
+            .unwrap();
+            stream.write_all(COMPRESSED_OK).unwrap();
+            request.join("\n").to_ascii_lowercase()
+        });
+        let transport = RestTransport::new(config(
+            endpoint,
+            vec![("ping", http_op(HttpMethod::Get, "/v1/ping"))],
+        ));
+        let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
+        let result = transport.dispatch(request("rest", "ping", json!({})), &credential);
+        assert_eq!(result.response.expect("successful REST call")["ok"], true);
+        let request = task.join().expect("server exits");
+        assert!(request.contains("accept-encoding: gzip"), "{request}");
     }
 
     #[test]

@@ -44,6 +44,11 @@ fn builder_through_proxy(tls: rustls::ClientConfig) -> reqwest::blocking::Client
     reqwest::blocking::Client::builder()
         .use_preconfigured_tls(tls)
         .proxy(reqwest::Proxy::custom(proxy_for))
+        // Not for everybody. An MCP server may answer with an event stream and
+        // keep it open: a compressed one can hold back the answer until the
+        // stream ends. And a part of a stored file, asked for by its bytes, is
+        // a part of the file as it is stored.
+        .no_gzip()
 }
 
 /// The proxy that a connection to this address has to take, with its sign-in, so
@@ -1232,6 +1237,36 @@ mod tests {
         });
         crate::tls::assert_hybrid_client_hello(listener).await;
         request.await.unwrap();
+    }
+
+    /// Only a caller that asks for it gets compressed answers.
+    #[test]
+    fn answers_are_not_compressed_by_default() {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+        let task = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let request: Vec<String> = std::io::BufReader::new(stream.try_clone().unwrap())
+                .lines()
+                .map(Result::unwrap)
+                .take_while(|line| !line.is_empty())
+                .collect();
+            write!(
+                stream,
+                "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            request.join("\n").to_ascii_lowercase()
+        });
+        client_builder()
+            .build()
+            .unwrap()
+            .get(endpoint)
+            .send()
+            .unwrap();
+        let request = task.join().unwrap();
+        assert!(!request.contains("accept-encoding"), "{request}");
     }
 
     #[test]
