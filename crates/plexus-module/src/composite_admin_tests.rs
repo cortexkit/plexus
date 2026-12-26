@@ -924,10 +924,10 @@ async fn full_onboarding_summary_fits_and_preview_lists_every_action() {
         repositories: REPOS,
     }));
     let mut params = onboard_params(true);
-    params["inventory"]["handles"][0]["app_handle_id"] = json!("motor-alfonso");
-    params["inventory"]["handles"][0]["credential_id"] = json!("github_app:motor-alfonso");
-    params["inventory"]["handles"][0]["agent_id"] = json!("agent_ef98bc82ef005a63");
-    params["inventory"]["handles"][0]["app_id"] = json!(5453881);
+    params["inventory"]["handles"][0]["app_handle_id"] = json!("garden-alfonso");
+    params["inventory"]["handles"][0]["credential_id"] = json!("github_app:garden-alfonso");
+    params["inventory"]["handles"][0]["agent_id"] = json!("agent_0123456789abcdef");
+    params["inventory"]["handles"][0]["app_id"] = json!(1234567);
     params["inventory"]["handles"][0]["grants"][0]["repository"] = json!(REPOS[0]);
     params["repositories"] = json!(REPOS);
     params["actions"] = json!(WRITES);
@@ -941,7 +941,7 @@ async fn full_onboarding_summary_fits_and_preview_lists_every_action() {
         operator_confirmation::valid_summary(summary),
         "full onboarding summary must satisfy daemon rules: {summary}"
     );
-    assert_eq!(summary, "onboard bot motor-alfonso for Fonso agent_ef98bc82ef005a63: import app 5453881; bind 3 repositories; grant 11 writes via reserved:aft (allow), 6 reads, 1 poll read; you state AFT's manifest maps it");
+    assert_eq!(summary, "onboard bot garden-alfonso for Fonso agent_0123456789abcdef: import app 1234567; bind 3 repositories; grant 11 writes via reserved:aft (allow), 6 reads, 1 poll read; you state AFT's manifest maps it");
     let steps = result["steps"].as_array().unwrap();
     for (step, expected) in [
         ("grant_writes", json!(WRITES)),

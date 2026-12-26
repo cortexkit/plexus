@@ -89,8 +89,8 @@ pub fn run(args: &[OsString]) -> ExitCode {
         work,
     ) {
         Ok(answer) => answer,
-        Err(()) => {
-            std::eprintln!("The files couldn't be brought back.");
+        Err(reason) => {
+            std::eprintln!("The files couldn't be brought back: {reason}.");
             return ExitCode::from(3);
         }
     };
@@ -123,6 +123,10 @@ fn progress(json: bool, write: impl Fn(ProgressLine) + Send + Sync + 'static) ->
     })
 }
 
+fn unknown_entry() -> Error {
+    Error::Failed("the backup catalog has an entry that the restore doesn't know".into())
+}
+
 fn catalog(portable: &[PortableEntry]) -> Result<Files, Error> {
     let mut db = None;
     let mut journals = Vec::new();
@@ -130,10 +134,10 @@ fn catalog(portable: &[PortableEntry]) -> Result<Files, Error> {
         match entry.mechanism.as_str() {
             "page-db" if db.is_none() => db = Some(entry.path.as_str()),
             "filetree" if entry.path.ends_with(".jsonl") => journals.push(entry.path.as_str()),
-            _ => return Err(Error::Failed),
+            _ => return Err(unknown_entry()),
         }
     }
-    Files::from_catalog(db.ok_or(Error::Failed)?, &journals)
+    Files::from_catalog(db.ok_or_else(unknown_entry)?, &journals)
 }
 
 enum Refusal {
@@ -162,7 +166,7 @@ fn execute(
     command: &Invocation,
     runs: &impl run::Runs,
     work: Work,
-) -> Result<Answer, ()> {
+) -> Result<Answer, String> {
     let work = if command.check {
         work.one_step("Checking the backup")
     } else if command.here {
@@ -340,7 +344,10 @@ fn execute(
             "run_unknown",
             "This restore run isn't available.",
         ),
-        Err(Refusal::Store(Error::Failed | Error::UndoMissing)) => return Err(()),
+        Err(Refusal::Store(Error::Failed(reason))) => return Err(reason),
+        Err(Refusal::Store(Error::UndoMissing)) => {
+            return Err("the undo folder isn't whole, or it isn't one of ours".into())
+        }
         Err(Refusal::Store(error)) => refused(error),
     })
 }

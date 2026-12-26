@@ -8,7 +8,7 @@ use plexus_core::transport::{MockResponse, Transport};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-const PEER_BOX: &str = "628c5a7a92589861e4f9f74836c34819";
+const PEER_BOX: &str = "fedcba9876543210fedcba9876543210";
 const OTHER_BOX: &str = "0123456789abcdef0123456789abcdef";
 
 struct Entorhinal {

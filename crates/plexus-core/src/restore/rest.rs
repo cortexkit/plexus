@@ -180,7 +180,8 @@ fn counts(conn: &Connection, changing_group: bool, another_computer: bool) -> Co
                (SELECT count(*) FROM email_rules WHERE revoked_at_ms IS NULL) +
                (SELECT count(*) FROM policies p WHERE (p.expires_at IS NULL OR p.expires_at > ?3)
                  AND NOT (p.effect='allow' AND EXISTS (SELECT 1 FROM github_app_handle b
-                     WHERE b.connection_id=p.connection_id AND b.connection_principal=p.principal))) +
+                     WHERE b.connection_id=p.connection_id
+                       AND p.principal IN (b.connection_principal, b.agent_id)))) +
                (SELECT count(DISTINCT deny_id) FROM fleet_denies) +
                (SELECT count(*) FROM (SELECT DISTINCT package, agent_id, action, account, resource_kind, resource_key
                   FROM fleet_allows WHERE NOT ?1)) +

@@ -20,7 +20,7 @@ mod tests;
 
 const READY: &str = "restore-ready";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     WrongFolder,
     NoDestination,
@@ -29,7 +29,8 @@ pub enum Error {
     DamagedBackup,
     InUse,
     UndoMissing,
-    Failed,
+    /// With the reason, for whoever has to find out why.
+    Failed(String),
     #[cfg(test)]
     Cut,
 }
@@ -39,7 +40,7 @@ impl From<io::Error> for Error {
         if error.kind() == io::ErrorKind::StorageFull {
             Self::NoRoom
         } else {
-            Self::Failed
+            Self::Failed(error.to_string())
         }
     }
 }
@@ -50,7 +51,7 @@ impl From<StoreError> for Error {
             StoreError::Lease(LeaseError::Held { .. }) => Self::InUse,
             StoreError::Damaged(_) | StoreError::OwnershipMismatch { .. } => Self::DamagedBackup,
             StoreError::StorageFull(_) => Self::NoRoom,
-            _ => Self::Failed,
+            error => Self::Failed(error.to_string()),
         }
     }
 }
@@ -112,7 +113,9 @@ impl Files {
             || journal_set.len() != journals.len()
             || journal_set != restore_data::JOURNALS.into_iter().collect()
         {
-            return Err(Error::Failed);
+            return Err(Error::Failed(
+                "the backup catalog names other files than the journals".into(),
+            ));
         }
         let mut backup = vec![database.to_owned()];
         backup.extend(journals.iter().map(|name| (*name).to_owned()));

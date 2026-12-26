@@ -67,7 +67,7 @@ pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Resu
 
 pub(super) fn rename(from: &Path, to: &Path, work: &Work) -> Result<(), Error> {
     if file_exists(to)? {
-        return Err(Error::Failed);
+        return Err(Error::Failed(format!("{} is in the way", to.display())));
     }
     fs::rename(from, to)?;
     let source = from.parent().expect("a moved file has a parent");

@@ -95,9 +95,9 @@ subc-control = { workspace = true }
 subc-os = { workspace = true }
 zeroize = { workspace = true }
 cortexkit-bus-trait = "=0.3.2"
-cortexkit-bus-naming = "=0.5.34"
+cortexkit-bus-naming = "=0.5.36"
 cortexkit-bus-nats = "=0.5.11"
-cortexkit-bus-client = "=0.7.4"
+cortexkit-bus-client = "=0.7.5"
 # Keep the bus adapter's ring feature for local NATS; internet TLS uses the
 # explicitly installed aws-lc-rs provider even when both providers are linked.
 async-nats = { version = "0.50", default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
@@ -131,7 +131,7 @@ ed25519-dalek = "2.2"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 cortexkit-bus-inmemory = "=0.4.2"
-cortexkit-bus-testkit = "=0.16.6"
+cortexkit-bus-testkit = "=0.16.7"
 nkeys = "=0.4.5"
 tokio = { workspace = true, features = ["test-util"] }
 cortexkit-test-support = "=0.1.20"

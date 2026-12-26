@@ -371,6 +371,10 @@ fn restore_counts_bot_restrictions_but_not_automatic_allow_policies() {
         store
             .set_policy("direct", "bot", "delete", "block", None)
             .unwrap();
+        // Each of a bot's own rules stands there for its Fonso, too.
+        store
+            .set_policy("agent", "bot", "read", "allow", None)
+            .unwrap();
         store.sql_for_test(|conn| conn.execute_batch(
             "INSERT INTO github_app_handle(app_handle_id,agent_id,app_id,credential_reference,status,connection_principal,connection_id)
              VALUES ('bot-handle','agent',1,'github_app:agent','enabled','direct','bot');"

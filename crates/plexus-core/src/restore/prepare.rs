@@ -145,10 +145,14 @@ pub(super) fn prepare(
         restore_data::prepare_database(&database, lease, backup, here, work)?;
     for suffix in ["-wal", "-shm", "-journal"] {
         if file_exists(&ready.join(format!("{}{suffix}", files.database)))? {
-            return Err(Error::Failed);
+            return Err(Error::Failed(format!("{suffix} is still there")));
         }
     }
-    fs::File::open(database)?.sync_all()?;
+    // Windows flushes a file only through a handle that may write.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(database)?
+        .sync_all()?;
     Ok(Summary {
         comes_back,
         here_now: here.counts,
