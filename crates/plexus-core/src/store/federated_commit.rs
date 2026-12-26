@@ -194,6 +194,7 @@ pub(super) fn validate_invoke_grant_on_conn(
     let caller = RuleCaller {
         holder: &rule_holder,
         fonso: grant.fonso,
+        watch: false,
     };
     let matches = if declaration.is_email_send() {
         super::target_rules::match_generic_denies_on(
@@ -472,6 +473,17 @@ impl PlexusStore {
                     id
                 };
                 mark_committed(tx, &record, card_ref)?;
+                // Last, because the journal is outside the database: nothing after it may fail
+                // and leave it ahead of the store.
+                if effect == Effect::Deny {
+                    super::super::paired_denies::record_on_conn(
+                        tx,
+                        self.paired_deny_journal().as_deref(),
+                        &row_id,
+                        true,
+                        input.now_ms,
+                    )?;
+                }
                 Ok(Ok(CommitOutcome::Committed { row_id, effect }))
             })
             .map_err(|_| CommitFailure::from(Denial::StoreFailure))?

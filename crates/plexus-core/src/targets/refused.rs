@@ -7,7 +7,7 @@
 //! computer asks the same library.
 
 use cortexkit_fleet_guard::cingulate_grant::{
-    resource_covers, resource_label, Covers, ResourceKind,
+    may_be_one_mailbox, resource_covers, resource_label, Covers, ResourceKind,
 };
 
 use super::TargetScope;
@@ -42,9 +42,12 @@ impl TargetKind {
         };
         // The library has no form for some destinations, such as an address with letters
         // outside ASCII before the `@`. About a refusal of one it can never tell, and "can't
-        // tell" is a no: that one rule would then stop every email.
+        // tell" is a no: that one rule would then stop every email. Whether two addresses may
+        // reach one mailbox it can say for these, too.
         if resource_label(kind, &refused).is_none() {
-            return self.matches_rule_value(scope, stored, normalized);
+            return self.matches_rule_value(scope, stored, normalized)
+                || (matches!((self, scope), (Self::Email, TargetScope::Exact))
+                    && may_be_one_mailbox(stored, normalized));
         }
         resource_covers(kind, &refused, &self.requested_key(normalized)) != Covers::No
     }
@@ -123,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refusal_that_the_library_has_no_form_for_is_compared_as_it_stands() {
+    fn a_refusal_that_the_library_has_no_form_for_reaches_its_mailbox_only() {
         for (scope, stored, requested, refused) in [
             // Outside ASCII before the `@`, on either side.
             (Exact, "press@example.com", "jörg@example.org", false),
@@ -131,6 +134,12 @@ mod tests {
             (Domain, "example.org", "jörg@example.org", true),
             (Exact, "jörg@example.org", "anna@example.org", false),
             (Exact, "jörg@example.org", "jörg@example.org", true),
+            (Exact, "jörg@example.org", "jörg+news@example.org", true),
+            (Exact, "jörg+news@example.org", "jörg@example.org", true),
+            (Exact, "jörg@example.org", "jörgen@example.org", false),
+            (Exact, "jörg@example.org", "jörg+news@example.com", false),
+            (Exact, "jörg@example.org", "jorg+news@example.org", false),
+            (Exact, "jö.rg@gmail.com", "jörg+news@googlemail.com", true),
             // The library reads it widely where it can.
             (Domain, "example.org", "jörg@mail.example.org", true),
             // At an IP number. Nobody can tell which domain that mailbox belongs to.
@@ -144,6 +153,8 @@ mod tests {
                 "{stored} against {requested}"
             );
         }
+        // A permission covers the one address, whatever its letters.
+        assert!(!Email.matches_rule_value(Exact, "jörg@example.org", "jörg+news@example.org"));
         assert!(WebHost.refuses(Exact, "192.0.2.1", "192.0.2.1"));
         assert!(!WebHost.refuses(Exact, "192.0.2.1", "example.com"));
         assert!(!WebHost.refuses(Domain, "example.com", "192.0.2.1"));

@@ -445,29 +445,31 @@ fn the_catalog_says_whether_the_adapter_takes_expect_digest() {
         {"module_id": "other", "roles": [], "control_ops": [], "state": "running",
          "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}
     ]));
-    assert!(catalog_advertises(
-        &modules,
-        "mcp-stdio-adapter",
-        EXPECT_DIGEST_CAPABILITY
-    ));
-    let older = catalog(
-        json!([{"module_id": "mcp-stdio-adapter", "roles": [], "control_ops": [], "state": "running",
-        "capabilities": {"provides": []}}]),
-    );
-    assert!(!catalog_advertises(
-        &older,
-        "mcp-stdio-adapter",
-        EXPECT_DIGEST_CAPABILITY
-    ));
+    let answer = |modules: &[CatalogEntry]| {
+        catalog_answer(modules, "mcp-stdio-adapter", EXPECT_DIGEST_CAPABILITY)
+    };
+    assert_eq!(answer(&modules), CapabilityAnswer::Advertised);
+    let without = |state: &str| {
+        catalog(
+            json!([{"module_id": "mcp-stdio-adapter", "roles": [], "control_ops": [],
+            "state": state, "capabilities": {"provides": []}}]),
+        )
+    };
+    assert_eq!(answer(&without("running")), CapabilityAnswer::NotAdvertised);
+    // One that is only starting can be a newer one than the catalog knows yet.
+    for state in ["starting", "restarting"] {
+        assert_eq!(
+            answer(&without(state)),
+            CapabilityAnswer::NotThere,
+            "{state}"
+        );
+    }
     let stopped = catalog(
         json!([{"module_id": "mcp-stdio-adapter", "roles": [], "control_ops": [], "state": "stopped",
         "capabilities": {"provides": [EXPECT_DIGEST_CAPABILITY]}}]),
     );
-    assert!(!catalog_advertises(
-        &stopped,
-        "mcp-stdio-adapter",
-        EXPECT_DIGEST_CAPABILITY
-    ));
+    assert_eq!(answer(&stopped), CapabilityAnswer::NotThere);
+    assert_eq!(answer(&modules[1..]), CapabilityAnswer::NotThere);
 }
 
 #[test]
@@ -498,7 +500,8 @@ fn the_capability_cache_fails_closed_and_keeps_an_advertised_check() {
     let start = std::time::Instant::now();
     let later = |secs: u64| start + std::time::Duration::from_secs(secs);
     let reads = std::cell::Cell::new(0);
-    let read = |answer: Option<bool>| {
+    use CapabilityAnswer::{Advertised, NotAdvertised, NotThere};
+    let read = |answer: Option<CapabilityAnswer>| {
         let reads = &reads;
         move || {
             reads.set(reads.get() + 1);
@@ -512,13 +515,13 @@ fn the_capability_cache_fails_closed_and_keeps_an_advertised_check() {
         ExpectDigestSupport::Unknown
     );
     assert_eq!(
-        cache.support(later(30), read(Some(true))),
+        cache.support(later(30), read(Some(Advertised))),
         ExpectDigestSupport::Unknown
     );
     assert_eq!(reads.get(), 1);
     // Advertised once: kept through failed and older answers.
     assert_eq!(
-        cache.support(later(61), read(Some(true))),
+        cache.support(later(61), read(Some(Advertised))),
         ExpectDigestSupport::Supported
     );
     assert_eq!(
@@ -526,19 +529,41 @@ fn the_capability_cache_fails_closed_and_keeps_an_advertised_check() {
         ExpectDigestSupport::Supported
     );
     assert_eq!(
-        cache.support(later(183), read(Some(false))),
+        cache.support(later(183), read(Some(NotAdvertised))),
         ExpectDigestSupport::Supported
     );
     assert_eq!(reads.get(), 4);
     // An adapter that never advertised it stays without it after a failed read.
     let older = CapabilityCache::default();
     assert_eq!(
-        older.support(start, read(Some(false))),
+        older.support(start, read(Some(NotAdvertised))),
         ExpectDigestSupport::Unsupported
     );
     assert_eq!(
         older.support(later(61), read(None)),
         ExpectDigestSupport::Unsupported
+    );
+    // Not there is not an older one, and is asked again with the next call.
+    let starting = CapabilityCache::default();
+    for _ in 0..2 {
+        assert_eq!(
+            starting.support(start, read(Some(NotThere))),
+            ExpectDigestSupport::Unknown
+        );
+    }
+    assert_eq!(
+        starting.support(later(1), read(Some(Advertised))),
+        ExpectDigestSupport::Supported
+    );
+    // While the adapter restarts, the check that it had is still asked for.
+    assert_eq!(
+        starting.support(later(62), read(Some(NotThere))),
+        ExpectDigestSupport::Supported
+    );
+    // An older one that is gone may come back as a newer one.
+    assert_eq!(
+        older.support(later(122), read(Some(NotThere))),
+        ExpectDigestSupport::Unknown
     );
 }
 

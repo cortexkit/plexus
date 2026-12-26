@@ -349,11 +349,13 @@ where
                 let rule_caller = RuleCaller {
                     holder: &rule_holder,
                     fonso: acting_fonso(caller.attributes.remote_claim.as_ref()),
+                    watch: false,
                 };
                 let check = |email_sender, requires_rule_allow, include_card_allows| {
                     Some(TargetRuleCheck {
                         holder: rule_holder.clone(),
                         fonso: rule_caller.fonso.map(str::to_owned),
+                        watch: false,
                         targets: targets.to_vec(),
                         email_sender,
                         requires_rule_allow,

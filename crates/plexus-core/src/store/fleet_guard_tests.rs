@@ -509,8 +509,8 @@ fn a_new_store_beside_the_journals_starts_and_gives_nothing_back_that_was_taken(
 #[test]
 fn a_damaged_journal_can_go_while_the_store_stays() {
     use crate::{
-        federated_journal, grant_journal, label_journal, restriction_journal, rule_journal,
-        shared_deny_journal,
+        federated_journal, grant_journal, label_journal, paired_deny_journal, restriction_journal,
+        rule_journal, shared_deny_journal,
     };
     let mut rig = Rig::new();
     rig.install(plugin("1", &["notes.read"]), &[A, B]);
@@ -529,6 +529,7 @@ fn a_damaged_journal_can_go_while_the_store_stays() {
         label_journal::NAME,
         restriction_journal::NAME,
         shared_deny_journal::NAME,
+        paired_deny_journal::NAME,
     ] {
         let journal = rig.path.with_file_name(name);
         let mut lines = std::fs::read(&journal).unwrap();

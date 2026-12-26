@@ -379,7 +379,7 @@ pub(super) async fn handle_management_request(
             ceremony::delete_connection(state, &principal_key, params, &confirm).await?
         }
         manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP => {
-            ceremony::set_web_search_limit(state, &principal_key, params)
+            ceremony::set_web_search_limit(state, &principal_key, params, &confirm).await?
         }
         manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP => {
             ceremony::set_web_search_allowance(state, &principal_key, params, &confirm).await?

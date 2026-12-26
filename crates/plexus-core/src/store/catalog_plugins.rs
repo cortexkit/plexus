@@ -37,8 +37,9 @@ pub use access::{
     PluginPairChangeCause,
 };
 pub use added::{
-    is_local_plugin, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
-    AddedMcpTarget, LocalEntryObservation, LocalServer, LocalServerRecord, McpAuth,
+    is_local_plugin, mcp_remote_key_label, AddLocalMcpOutcome, AddMcpOutcome,
+    AddedLocalMcpManifest, AddedMcpManifest, AddedMcpTarget, LocalEntryObservation, LocalServer,
+    LocalServerRecord, McpAuth,
 };
 pub use local_reviews::AcceptLocalChange;
 pub(super) use local_reviews::{accept_recorded_entry, change_on_conn, LocalServerChange};
@@ -224,6 +225,38 @@ pub(crate) fn installed_manifest(
     parse_json_column(&json)
 }
 
+/// The tools for which a new version of a plugin has fewer limits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoosenedFilters {
+    /// Only the tools that change something.
+    Writes,
+    AllTools,
+}
+
+/// Whether the filters of `next` let a call through that those of `prior`
+/// refuse, or lack one that the person may have limited to certain values.
+///
+/// It compares filter by filter: a version that drops one counts as looser even
+/// if another one that it adds would refuse the same calls.
+pub fn loosened_filters(prior: &AppManifest, next: &AppManifest) -> Option<LoosenedFilters> {
+    let (old, new) = (&prior.resource_filters, &next.resource_filters);
+    if old.required.iter().any(|key| !new.required.contains(key))
+        || old.optional.iter().any(|key| !new.declares(key))
+    {
+        return Some(LoosenedFilters::AllTools);
+    }
+    let writes = if old.write_enabling.is_empty() {
+        // Without such a filter, the writes that a manifest lists itself are
+        // refused. The ones that a server lists run without it.
+        next.tools.is_none() && !new.write_enabling.is_empty()
+    } else {
+        old.write_enabling
+            .iter()
+            .any(|key| !new.write_enabling.contains(key) && !new.required.contains(key))
+    };
+    writes.then_some(LoosenedFilters::Writes)
+}
+
 pub fn preserves_plugin_authority(
     prior: &AppManifest,
     next: &AppManifest,
@@ -240,6 +273,7 @@ pub fn preserves_plugin_authority(
         && next_scopes.is_subset(prior_scopes)
         && prior.defaults == next.defaults
         && prior.tools == next.tools
+        && loosened_filters(prior, next).is_none()
         && next
             .actions_baseline
             .iter()
@@ -1078,6 +1112,8 @@ fn install_on_conn(
         if next.tools == Some(Tools::FromServer) {
             hold_tools_for_updated_policy(conn, &connection_id, next)?;
         }
+        let resource_filters =
+            updated_filters(conn, &connection_id, previous_manifest.as_ref(), next)?.to_string();
         let updated = conn.execute(
             "UPDATE connections SET generation=generation+1, resource_filters=?1, updated_at_ms=?2
              WHERE principal=?3 AND connection_id=?4",
@@ -1108,6 +1144,54 @@ fn install_on_conn(
         params![plugin.package, plugin.version, plugin.manifest_sha256, plugin.archive_sha256, key, connection_id, generation, plugin.key_provider, scopes],
     )?;
     Ok(Some(connection_id))
+}
+
+/// The filters of a plugin's connection after an update: those of the new
+/// version, with what the person had limited further. The values allowed for a
+/// filter that the new version doesn't have are gone, and [`loosened_filters`]
+/// makes such an update ask.
+fn updated_filters(
+    conn: &Connection,
+    connection_id: &str,
+    previous_manifest: Option<&Value>,
+    next: &AppManifest,
+) -> rusqlite::Result<Value> {
+    let stored: Value = conn
+        .query_row(
+            "SELECT resource_filters FROM connections WHERE principal=?1 AND connection_id=?2",
+            (OWNER, connection_id),
+            |row| parse_json_column(&row.get::<_, String>(0)?),
+        )
+        .optional()?
+        .unwrap_or_default();
+    let filters = &next.resource_filters;
+    // An empty list where the old version had filters is how a person switches
+    // off the writes that a manifest lists itself. A connection from before
+    // filters were stored has no list at all.
+    let writes_off = next.tools.is_none()
+        && stored["write_enabling"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+        && previous_manifest
+            .and_then(|manifest| manifest["resource_filters"]["write_enabling"].as_array())
+            .is_some_and(|keys| !keys.is_empty());
+    let write_enabling: &[String] = if writes_off {
+        &[]
+    } else {
+        &filters.write_enabling
+    };
+    let values: serde_json::Map<String, Value> = stored["values"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| filters.declares(key))
+        .map(|(key, allowed)| (key.clone(), allowed.clone()))
+        .collect();
+    Ok(super::connections_store::resource_filter_document(
+        &filters.required,
+        write_enabling.iter().map(String::as_str),
+        (!values.is_empty()).then_some(&values),
+    ))
 }
 
 fn hold_tools_for_updated_policy(

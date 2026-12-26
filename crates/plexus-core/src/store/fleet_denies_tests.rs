@@ -198,6 +198,7 @@ fn a_shared_no_about_a_tool_stops_it_for_whom_it_names() {
         let caller = RuleCaller {
             holder: &paired,
             fonso,
+            watch: false,
         };
         named(
             store

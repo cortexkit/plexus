@@ -163,7 +163,7 @@ impl No<'_> {
                     && allow.all_tools(|tool| deny.action == "*" || deny.action == tool)
                     && (deny.holder == *allow.holder
                         || (deny.holder == RuleHolder::AnyLocal
-                            && matches!(*allow.holder, RuleHolder::Agent(_))))
+                            && matches!(*allow.holder, RuleHolder::Agent(_) | RuleHolder::Module)))
                     && match (&deny.target, &allow.destination) {
                         (RuleTarget::Action, _) => true,
                         (RuleTarget::Target { kind, scope, value }, Some(target)) => {

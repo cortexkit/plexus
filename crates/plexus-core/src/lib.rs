@@ -62,6 +62,7 @@ pub mod github_watch;
 pub mod governance;
 mod grant_journal;
 mod label_journal;
+mod paired_deny_journal;
 mod restriction_journal;
 mod rule_journal;
 pub mod safety_settings;
@@ -171,10 +172,10 @@ pub use mcp_remote::{
     DiscoveredAction, McpConnection, McpRemoteConfig, McpRemoteError, McpRemoteTransport,
 };
 pub use mcp_route::{
-    CapabilityCache, ExpectDigestSupport, LocalRouteObserver, LocalServerEntry, LocalServerListing,
-    LocalServerSettings, McpManagementReply, McpRouteConnection, McpRouteError, McpRouteFrame,
-    McpRoutePeer, McpRouteServedFrom, McpRouteTransport, RouteDiscoveryError, ServerEntryError,
-    ServerListError, SubcMcpRoutePeer, EXPECT_DIGEST_CAPABILITY,
+    CapabilityAnswer, CapabilityCache, ExpectDigestSupport, LocalRouteObserver, LocalServerEntry,
+    LocalServerListing, LocalServerSettings, McpManagementReply, McpRouteConnection, McpRouteError,
+    McpRouteFrame, McpRoutePeer, McpRouteServedFrom, McpRouteTransport, RouteDiscoveryError,
+    ServerEntryError, ServerListError, SubcMcpRoutePeer, EXPECT_DIGEST_CAPABILITY,
 };
 pub use poller::{
     CursorAdvance, CursorError, CursorStrategy, DerivedEvent, OrderedTimestampStrategy, PollCycle,

@@ -44,7 +44,11 @@ Plexus matches live rules for the connection owner, action and caller. The
 daemon supplies the caller identity; tool arguments cannot choose it. Rules
 can cover a named local Fonso, any local Fonso, a call without a Fonso,
 or a specific paired caller. A rule for any local Fonso does not cover paired
-callers or calls that use only the carrying module's authority.
+callers. For a call without a Fonso its effect decides: a deny for any local
+Fonso stops it, because a script that a Fonso starts makes such calls and
+nothing tells the two apart. An allow for any local Fonso does not cover it. The
+reads that Plexus makes by itself for a watch go on under such a deny; ending
+the watch is what stops them.
 
 1. A `block` policy refuses the call even if it already has an approval.
 2. Any applicable deny refuses the call, even if a more specific allow

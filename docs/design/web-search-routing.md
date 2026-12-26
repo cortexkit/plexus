@@ -170,4 +170,6 @@ There is no provider order and no Exa compatibility path: every search takes
 the routed walk above. The table `web_search_order` of earlier versions is
 still in the database, but nothing reads or writes it. A person can still set
 a provider's monthly allowance (`set-web-search-allowance`) and the calls per
-minute (`set-web-search-limit`).
+minute (`set-web-search-limit`). Raising the calls per minute asks the person
+while the provider has no monthly allowance, because then nothing else of Plexus
+itself holds back what a program spends.

@@ -1,4 +1,5 @@
 use super::*;
+use crate::federated::{fonso_behind_worker, matcher::Call};
 use crate::federated_journal::{self, Deletion};
 
 #[path = "federated_cards.rs"]
@@ -62,7 +63,7 @@ impl FederatedRowKey {
 impl PlexusStore {
     pub(crate) fn matching_federated_row(
         &self,
-        call: &crate::federated::matcher::Call<'_>,
+        call: &Call<'_>,
         now: i64,
     ) -> Result<Option<FederatedStandingRow>, StoreError> {
         self.inner
@@ -71,7 +72,7 @@ impl PlexusStore {
 
     pub(crate) fn allows_federated_read_setting(
         &self,
-        call: &crate::federated::matcher::Call<'_>,
+        call: &Call<'_>,
         now: i64,
     ) -> Result<bool, StoreError> {
         self.inner
@@ -81,7 +82,7 @@ impl PlexusStore {
     pub(super) fn federated_read_setting_on_conn(
         &self,
         conn: &Connection,
-        call: &crate::federated::matcher::Call<'_>,
+        call: &Call<'_>,
         now: i64,
     ) -> rusqlite::Result<bool> {
         let claim = crate::federated::canonicalize_claim(call.claim)
@@ -92,50 +93,21 @@ impl PlexusStore {
         {
             return Ok(false);
         }
-        // A processed standing card without a matching row is evidence of a
-        // withdrawal, not an invitation to fall back to the setting.
-        let withdrawn: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM federated_card_records c
-             JOIN federated_processed_cards p USING(card_ref)
-             WHERE c.peer_fingerprint=?1 AND c.pairing_id=?2 AND c.peer_class=?3
-               AND c.owner_principal=?4 AND c.subject=?5 AND c.scope='read'
-               AND c.state IN ('committed','consumed') AND c.standing_choices_offered=1
-               AND (c.selector='all_claims' OR
-                    (c.claim_kind=?6 AND c.canonical_claim_identity=?7)))",
-            (
-                call.peer_fingerprint,
-                call.pairing_id,
-                call.peer_class,
-                call.owner_principal,
-                call.subject,
-                claim.claim_kind,
-                &claim.canonical_claim_identity,
-            ),
-            |row| row.get(0),
-        )?;
-        if withdrawn {
+        if read_was_withdrawn_on_conn(conn, call)? {
             return Ok(false);
         }
-
-        let unattributed_row: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM federated_rows r
-             WHERE r.peer_fingerprint=?1 AND r.pairing_id=?2 AND r.peer_class=?3
-               AND (r.selector='all_claims' OR
-                    (r.claim_kind=?4 AND r.canonical_claim_identity=?5))
-               AND NOT EXISTS (SELECT 1 FROM federated_card_records c
-                 JOIN federated_processed_cards p USING(card_ref)
-                 WHERE c.card_ref=r.card_ref AND c.state IN ('committed','consumed'))) ",
-            (
-                call.peer_fingerprint,
-                call.pairing_id,
-                call.peer_class,
-                claim.claim_kind,
-                &claim.canonical_claim_identity,
-            ),
-            |row| row.get(0),
-        )?;
-        if unattributed_row {
-            return Ok(false);
+        // What the person took away from a Fonso holds for its workers, too. A Fonso that has a
+        // permission again counts as asked anew.
+        if let Some(fonso) = fonso_behind_worker(call.claim) {
+            let fonso = Call {
+                claim: Some(&fonso),
+                ..*call
+            };
+            if matching_row_on_conn(conn, &fonso, now)?.is_none()
+                && read_was_withdrawn_on_conn(conn, &fonso)?
+            {
+                return Ok(false);
+            }
         }
 
         // Old deletion entries have no peer or claim key, so a deletion with
@@ -173,7 +145,7 @@ impl PlexusStore {
 
     pub(crate) fn reserve_federated_read_setting(
         &self,
-        call: &crate::federated::matcher::Call<'_>,
+        call: &Call<'_>,
         input: &FederatedReservationInput<'_>,
         settings: &crate::safety_settings::SafetySettings,
     ) -> Result<Option<String>, StoreError> {
@@ -211,7 +183,7 @@ impl PlexusStore {
     /// liveness check. A revoke that committed during describe must win.
     pub(crate) fn reserve_federated_invoke(
         &self,
-        call: &crate::federated::matcher::Call<'_>,
+        call: &Call<'_>,
         input: &FederatedReservationInput<'_>,
     ) -> Result<FederatedInvokeReservation, StoreError> {
         let snapshot = serde_json::to_string(input.snapshot)
@@ -401,6 +373,15 @@ impl PlexusStore {
                 federated_journal::append(&path.with_file_name(federated_journal::NAME), &entry)?;
             }
         }
+        if let Some(row_id) = &entry.row_id {
+            super::paired_denies::record_on_conn(
+                conn,
+                self.paired_deny_journal().as_deref(),
+                row_id,
+                false,
+                deleted_at_ms,
+            )?;
+        }
         for (id, _) in cards {
             conn.execute(
                 "UPDATE federated_card_records SET state='retired' WHERE id=?1",
@@ -434,9 +415,81 @@ pub(crate) struct FederatedStandingRow {
 type FederatedInvokeReservation =
     Result<(Option<FederatedStandingRow>, Option<String>), super::target_rules::TargetRuleMatches>;
 
+/// Whether this very caller once had an answer for its reads that isn't there any more.
+fn read_was_withdrawn_on_conn(conn: &Connection, call: &Call<'_>) -> rusqlite::Result<bool> {
+    let claim = crate::federated::canonicalize_claim(call.claim)
+        .map_err(|_| rusqlite::Error::InvalidQuery)?;
+    // A processed standing card without a matching row is evidence of a
+    // withdrawal, not an invitation to fall back to the setting.
+    let withdrawn: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM federated_card_records c
+         JOIN federated_processed_cards p USING(card_ref)
+         WHERE c.peer_fingerprint=?1 AND c.pairing_id=?2 AND c.peer_class=?3
+           AND c.owner_principal=?4 AND c.subject=?5 AND c.scope='read'
+           AND c.state IN ('committed','consumed') AND c.standing_choices_offered=1
+           AND (c.selector='all_claims' OR
+                (c.claim_kind=?6 AND c.canonical_claim_identity=?7)))",
+        (
+            call.peer_fingerprint,
+            call.pairing_id,
+            call.peer_class,
+            call.owner_principal,
+            call.subject,
+            claim.claim_kind,
+            &claim.canonical_claim_identity,
+        ),
+        |row| row.get(0),
+    )?;
+    if withdrawn {
+        return Ok(true);
+    }
+
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM federated_rows r
+         WHERE r.peer_fingerprint=?1 AND r.pairing_id=?2 AND r.peer_class=?3
+           AND (r.selector='all_claims' OR
+                (r.claim_kind=?4 AND r.canonical_claim_identity=?5))
+           AND NOT EXISTS (SELECT 1 FROM federated_card_records c
+             JOIN federated_processed_cards p USING(card_ref)
+             WHERE c.card_ref=r.card_ref AND c.state IN ('committed','consumed'))) ",
+        (
+            call.peer_fingerprint,
+            call.pairing_id,
+            call.peer_class,
+            claim.claim_kind,
+            &claim.canonical_claim_identity,
+        ),
+        |row| row.get(0),
+    )
+}
+
+/// The row that decides about this call. A worker is a caller of its own, and what is stored for it
+/// counts for it alone. But a refusal of the Fonso that it works for comes first: otherwise that
+/// Fonso could read through a worker what the person refused it.
 pub(crate) fn matching_row_on_conn(
     conn: &rusqlite::Connection,
-    call: &crate::federated::matcher::Call<'_>,
+    call: &Call<'_>,
+    now: i64,
+) -> rusqlite::Result<Option<FederatedStandingRow>> {
+    if let Some(fonso) = fonso_behind_worker(call.claim) {
+        let fonso = Call {
+            claim: Some(&fonso),
+            ..*call
+        };
+        let row = matching_own_row_on_conn(conn, &fonso, now)?;
+        if row
+            .as_ref()
+            .is_some_and(|row| row.effect == crate::federated::matcher::Effect::Deny)
+        {
+            return Ok(row);
+        }
+    }
+    matching_own_row_on_conn(conn, call, now)
+}
+
+fn matching_own_row_on_conn(
+    conn: &rusqlite::Connection,
+    call: &Call<'_>,
     now: i64,
 ) -> rusqlite::Result<Option<FederatedStandingRow>> {
     use crate::federated::matcher::{match_rows, Effect, Row};

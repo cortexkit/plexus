@@ -1221,6 +1221,67 @@ async fn a_monthly_search_limit_asks_only_when_it_is_raised_or_removed() {
     assert_eq!(stored(), Some(5));
 }
 
+fn per_minute(each: u32, all: u32) -> Value {
+    json!({"method":manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP,"params":{
+        "backend":"tavily","per_caller_per_minute":each,"per_backend_per_minute":all,"dry_run":false}})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn raising_the_searches_a_minute_asks_while_no_monthly_limit_is_set() {
+    let f = Fixture::new("loosening-per-minute");
+    let stored = || {
+        let limits = f.store.web_search_limits("tavily").unwrap();
+        limits.map(|limits| (limits.per_caller_per_minute, limits.per_backend_per_minute))
+    };
+    // Lower limits, and the same ones again. The first are compared with the
+    // default of 30 and 120.
+    for (each, all) in [(30, 120), (10, 40), (10, 40)] {
+        let outcome = f.direct(per_minute(each, all), DECLINED).await;
+        assert!(!outcome.asked(), "{each} {all}");
+        assert_eq!(stored(), Some((each, all)), "{}", outcome.reply);
+    }
+    for (each, all) in [(11, 40), (10, 41), (5, 1_000)] {
+        let refused = f.direct(per_minute(each, all), DECLINED).await;
+        assert_eq!(refused.code(), "operator_confirmation_declined");
+        assert_eq!(stored(), Some((10, 40)), "{each} {all}");
+    }
+    let confirmed = f.direct(per_minute(60, 2_000), Ok(())).await;
+    let (operation, summary) = &confirmed.checks[0];
+    assert_eq!(operation, manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP);
+    assert!(
+        summary.to_lowercase().contains("tavily")
+            && summary.ends_with(
+                " answer 2,000 searches a minute, 60 for one caller, instead of 40 and 10. No monthly limit is set"
+            ),
+        "{summary}"
+    );
+    assert_eq!(stored(), Some((60, 2_000)), "{}", confirmed.reply);
+
+    let late = f
+        .send(
+            Principal::Direct,
+            None,
+            per_minute(70, 2_000),
+            Ok(()),
+            || {
+                let limits = plexus_core::storage::web_search_store::WebSearchLimits {
+                    per_caller_per_minute: 1,
+                    per_backend_per_minute: 1,
+                };
+                f.store.set_web_search_limits("tavily", limits).unwrap();
+            },
+        )
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    assert_eq!(stored(), Some((1, 1)));
+
+    // The monthly limit caps the spending, so nobody is asked any more.
+    f.store.set_web_search_allowance("tavily", 100).unwrap();
+    let outcome = f.direct(per_minute(60, 2_000), DECLINED).await;
+    assert!(!outcome.asked());
+    assert_eq!(stored(), Some((60, 2_000)), "{}", outcome.reply);
+}
+
 /// A watch of `owner` on a repository, or on nothing in particular.
 fn watch(f: &Fixture, id: &str, owner: &str, fixed_args: Value) {
     sql(

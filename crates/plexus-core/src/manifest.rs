@@ -297,6 +297,16 @@ pub struct ResourceFilters {
     pub write_enabling: Vec<String>,
 }
 
+impl ResourceFilters {
+    /// Whether a person can limit `key` on a connection of this app.
+    pub(crate) fn declares(&self, key: &str) -> bool {
+        [&self.required, &self.optional, &self.write_enabling]
+            .into_iter()
+            .flatten()
+            .any(|declared| declared == key)
+    }
+}
+
 // `PartialEq` only, like `AppManifest`: the optional `http.args_schema` is a
 // `serde_json::Value`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

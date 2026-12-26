@@ -133,6 +133,18 @@ pub(crate) fn acting_fonso(claim: Option<&RemoteClaim>) -> Option<&str> {
     }
 }
 
+/// The claim of the Fonso that a worker acts for. A worker has an identity of its own, so what a
+/// person refused or took away from its Fonso has to be looked up under this one, too.
+pub(crate) fn fonso_behind_worker(claim: Option<&RemoteClaim>) -> Option<RemoteClaim> {
+    match claim? {
+        RemoteClaim::Worker {
+            on_behalf_of: Some(agent_id),
+            ..
+        } => Some(RemoteClaim::agent(agent_id.as_str())),
+        _ => None,
+    }
+}
+
 impl CanonicalClaim {
     /// Contract holder label, or no label for a non-grantable/invalid selector.
     /// Names are rechecked through the same normalization used before storage.

@@ -4,7 +4,10 @@ use plexus_core::{
     manifest::{ActionBaseline, AppManifest, AuthMode, Risk},
     permissions::action_short_title,
     scope_labels::scope_label,
-    storage::catalog_plugins::{is_from_another_publisher, preserves_plugin_authority, Install},
+    storage::catalog_plugins::{
+        is_from_another_publisher, loosened_filters, preserves_plugin_authority, Install,
+        LoosenedFilters,
+    },
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -475,8 +478,28 @@ fn action_rows(old: Option<&AppManifest>, next: Option<&AppManifest>, rows: &mut
             .collect()
     }
 
+    fn may_write(action: &ActionBaseline) -> bool {
+        action.risk != Risk::Read || action.use_server_risk
+    }
+
     let before = by_name(old);
     let after = by_name(next);
+    let loosened = old
+        .zip(next)
+        .and_then(|(old, next)| loosened_filters(old, next));
+    // A looser filter for writes also counts for tools that have no row, such as
+    // those that only the server lists. An update that ends access must name a
+    // change, so then every tool that stays gets one.
+    let a_write_stays = next.is_some_and(|next| {
+        next.actions_baseline
+            .iter()
+            .any(|action| may_write(action) && before.contains_key(action.name.as_str()))
+    });
+    let less_limited = |action: &ActionBaseline| match loosened {
+        Some(LoosenedFilters::AllTools) => true,
+        Some(LoosenedFilters::Writes) => may_write(action) || !a_write_stays,
+        None => false,
+    };
     let names = before
         .keys()
         .chain(after.keys())
@@ -503,7 +526,10 @@ fn action_rows(old: Option<&AppManifest>, next: Option<&AppManifest>, rows: &mut
             (Some((old, was_listed)), Some((next, is_listed))) => {
                 let before = action_projection(old, was_listed);
                 let after = action_projection(next, is_listed);
-                let reasons = also_changed(old, next, &before, &after);
+                let mut reasons = also_changed(old, next, &before, &after);
+                if less_limited(next) {
+                    reasons.insert("inputs");
+                }
                 if before != after || !reasons.is_empty() {
                     let mut changed = row("changed", name, Some(before), Some(after));
                     if !reasons.is_empty() {
@@ -733,6 +759,57 @@ mod tests {
                 assert_eq!(row["also_changed"], json!([disclosure]), "{field}: {row}");
             }
         }
+    }
+
+    #[test]
+    fn a_looser_filter_ends_access_and_names_the_tools() {
+        let scopes = BTreeSet::new();
+        let review = |old: &AppManifest, next: &AppManifest| {
+            let mut rows = Vec::new();
+            action_rows(Some(old), Some(next), &mut rows);
+            let keeps = preserves_plugin_authority(old, next, None, None, &scopes, &scopes);
+            (keeps, rows)
+        };
+        let mut old = gmail();
+        old.resource_filters.required = Vec::new();
+        old.resource_filters.optional = Vec::new();
+        old.resource_filters.write_enabling = vec!["to".into()];
+        let mut stricter = old.clone();
+        stricter.resource_filters.required = vec!["subject".into()];
+        assert_eq!(review(&old, &stricter), (true, Vec::new()));
+
+        let named = |rows: &[Value]| {
+            for row in rows {
+                assert_eq!(row["change"], "changed", "{row}");
+                assert_eq!(row["before"], row["after"], "{row}");
+                assert_eq!(row["also_changed"], json!(["inputs"]), "{row}");
+            }
+            let labels = rows.iter().map(|row| row["label"].as_str().unwrap());
+            labels.map(str::to_owned).collect::<Vec<_>>()
+        };
+        // Beside a tool that reads, only the one that sends is less limited.
+        let mut read = old.actions_baseline[0].clone();
+        read.name = "gmail.read".into();
+        read.risk = Risk::Read;
+        old.actions_baseline.push(read.clone());
+        let mut looser = old.clone();
+        looser.resource_filters.write_enabling.clear();
+        let (keeps, rows) = review(&old, &looser);
+        assert!(!keeps);
+        assert_eq!(named(&rows), ["gmail.send"]);
+
+        stricter.actions_baseline.push(read.clone());
+        let (keeps, rows) = review(&stricter, &old);
+        assert!(!keeps);
+        assert_eq!(named(&rows), ["gmail.read", "gmail.send"]);
+
+        // No tool that writes is listed, but the update still says what changed.
+        for manifest in [&mut old, &mut looser] {
+            manifest.actions_baseline = vec![read.clone()];
+        }
+        let (keeps, rows) = review(&old, &looser);
+        assert!(!keeps);
+        assert_eq!(named(&rows), ["gmail.read"]);
     }
 
     #[test]

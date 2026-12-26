@@ -1373,16 +1373,51 @@ const MAX_WEB_SEARCH_LIMIT: u64 = 100_000;
 /// ops: the dry run reports the current and proposed limits and writes
 /// nothing. An applied change writes the limits row and one audit row, and
 /// takes effect on the next search without a restart.
-pub(crate) fn set_web_search_limit(
+///
+/// Raising one asks the person while the provider has no monthly limit. Then it
+/// is all that holds back what a program can spend with the stored key.
+pub(crate) async fn set_web_search_limit(
     state: &Arc<ModuleState>,
     principal_key: &str,
     params: &Value,
-) -> Value {
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    let count = |field: &str| params[field].as_u64().unwrap_or_default();
+    crate::loosening::ask_if_loosening(
+        state,
+        route,
+        manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP,
+        |stored: &WebSearchLimits| {
+            crate::loosening::search_limit_summary(
+                state.store(),
+                params["backend"].as_str().unwrap_or_default(),
+                stored,
+                (
+                    count("per_backend_per_minute"),
+                    count("per_caller_per_minute"),
+                ),
+            )
+        },
+        |confirmed| write_web_search_limit(state, principal_key, params, confirmed),
+    )
+    .await
+}
+
+/// Write the limits, or answer with the ones in force that the person must
+/// confirm raising first.
+pub(crate) fn write_web_search_limit(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+    confirmed: Option<&WebSearchLimits>,
+) -> Result<Value, Box<WebSearchLimits>> {
     let Some(backend) = params.get("backend").and_then(Value::as_str) else {
-        return json!({"error": {"code": "invalid_request", "message": "set_web_search_limit requires backend"}});
+        return Ok(
+            json!({"error": {"code": "invalid_request", "message": "set_web_search_limit requires backend"}}),
+        );
     };
     if let Err(error) = known_search_limit_backend(backend) {
-        return error;
+        return Ok(error);
     }
     let limit = |field: &str| {
         params
@@ -1395,12 +1430,12 @@ pub(crate) fn set_web_search_limit(
         limit("per_caller_per_minute"),
         limit("per_backend_per_minute"),
     ) else {
-        return json!({"error": {
+        return Ok(json!({"error": {
             "code": "invalid_request",
             "message": format!(
                 "set_web_search_limit requires per_caller_per_minute and per_backend_per_minute, each 1..={MAX_WEB_SEARCH_LIMIT}"
             ),
-        }});
+        }}));
     };
     let proposed = WebSearchLimits {
         per_caller_per_minute: per_caller,
@@ -1408,7 +1443,7 @@ pub(crate) fn set_web_search_limit(
     };
     let dry_run = match boolean_flag(params, "dry_run", true) {
         Ok(value) => value,
-        Err(error) => return error,
+        Err(error) => return Ok(error),
     };
     let limits_json = |limits: WebSearchLimits| {
         json!({
@@ -1424,34 +1459,39 @@ pub(crate) fn set_web_search_limit(
         let current = match state.store().web_search_limits(backend) {
             Ok(current) => current,
             Err(error) => {
-                return crate::wire::store_failure(
+                return Ok(crate::wire::store_failure(
                     "web search limits read",
                     "web search limits could not be read",
                     &error,
-                )
+                ))
             }
         };
         let (current, current_source) = with_source(current);
-        return json!({"result": {
+        return Ok(json!({"result": {
             "backend": backend,
             "outcome": "would_set",
             "current": limits_json(current),
             "current_source": current_source,
             "proposed": limits_json(proposed),
             "dry_run": true,
-        }});
+        }}));
     }
     // The store returns the row this write replaced, read in the same
     // transaction. A separate earlier read could report a value that a
     // concurrent change had already replaced.
-    let previous = match state.store().set_web_search_limits(backend, proposed) {
-        Ok(previous) => previous,
+    let written = state
+        .store()
+        .change_web_search_limits(backend, proposed, confirmed);
+    let previous = match written {
+        Ok(LooseningWrite::Written(previous)) => previous,
+        Ok(LooseningWrite::NeedsCheck(stored)) => return Err(Box::new(stored)),
+        Ok(LooseningWrite::Changed) => return Ok(crate::loosening::changed_while_asking()),
         Err(error) => {
-            return crate::wire::store_failure(
+            return Ok(crate::wire::store_failure(
                 "web search limits set",
                 "web search limits could not be set",
                 &error,
-            );
+            ));
         }
     };
     let (previous, previous_source) = with_source(previous);
@@ -1476,14 +1516,14 @@ pub(crate) fn set_web_search_limit(
             "audit append failed: ceremony set_web_search_limit"
         );
     }
-    json!({"result": {
+    Ok(json!({"result": {
         "backend": backend,
         "outcome": "set",
         "previous": limits_json(previous),
         "previous_source": previous_source,
         "current": limits_json(proposed),
         "dry_run": false,
-    }})
+    }}))
 }
 
 /// A backend whose rate limits an operator may set: a web search provider, or
@@ -1557,8 +1597,8 @@ fn web_search_change_result(
 
 /// Set or clear a provider's monthly search count. Raising or clearing it
 /// lifts the person's own limit on what a paid key may spend, so they confirm
-/// it. The per-minute limits of [`set_web_search_limit`] need no confirmation:
-/// they protect the provider from bursts and limit no spending.
+/// it. While one is set, the per-minute limits of [`set_web_search_limit`] need
+/// no confirmation: they only protect the provider from bursts.
 pub(crate) async fn set_web_search_allowance(
     state: &Arc<ModuleState>,
     principal_key: &str,

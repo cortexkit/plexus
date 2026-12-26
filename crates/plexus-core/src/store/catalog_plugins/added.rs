@@ -98,6 +98,30 @@ impl AddedMcpManifest {
     }
 }
 
+/// The end of the vault's name for the key of the server at `url`, as the
+/// desktop app makes it: the first 55 characters of the host, with `-` for
+/// everything but ASCII letters, digits, dots, underscores and hyphens, then `-`
+/// and the first 8 lowercase hex digits of the SHA-256 of the address as written.
+/// The digits alone don't tie a key to its server: another address with the same
+/// ones can be found within minutes.
+pub fn mcp_remote_key_label(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host: String = parsed
+        .host_str()?
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(55)
+        .collect();
+    let digest = crate::jcs::sha256_hex(url.as_bytes());
+    Some(format!("{host}-{}", digest.get(..8)?))
+}
+
 pub enum AddMcpOutcome {
     Duplicate(String),
     Added(CatalogPluginApply),

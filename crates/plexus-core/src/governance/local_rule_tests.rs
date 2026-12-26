@@ -668,6 +668,80 @@ fn agents_use_daemon_stamps_but_rules_do_not_supply_grants() {
 }
 
 #[test]
+fn a_denial_for_any_fonso_also_stops_a_call_without_one() {
+    let engine = fixture(false, "allow");
+    let direct = || call(&["bob@example.org"]);
+    let earlier = engine.authorize(direct()).unwrap();
+    add(
+        &engine,
+        RuleHolder::AnyLocal,
+        RuleEffect::Deny,
+        RuleTarget::Action,
+    );
+    for request in [
+        direct(),
+        direct().with_scope_attribution_only(agent_scope("cedar", true)),
+    ] {
+        assert_eq!(
+            engine.authorize(request),
+            Err(Denial::Policy(PolicyDenial::TargetDenied))
+        );
+    }
+    // It also reaches a call that was let through before it.
+    assert_eq!(
+        engine.revalidate_and_dispatch(&earlier).transmission,
+        TransmissionState::NotSent
+    );
+    assert!(engine.transport().requests().is_empty());
+}
+
+#[test]
+fn an_allow_for_any_fonso_doesnt_reach_a_call_without_one() {
+    let engine = fixture(false, "ask_first");
+    add(
+        &engine,
+        RuleHolder::AnyLocal,
+        RuleEffect::Allow,
+        RuleTarget::Action,
+    );
+    let fonso = call(&["bob@example.org"]).with_scope_attribution_only(agent_scope("cedar", true));
+    assert!(engine.authorize(fonso).is_ok());
+    held(&engine, call(&["bob@example.org"]));
+}
+
+/// Plexus reads for a watch by itself, so no program gets around the denial this way.
+#[test]
+fn a_denial_for_any_fonso_leaves_the_watches_alone() {
+    let engine = fixture(false, "allow");
+    engine
+        .store()
+        .insert_grant(&GrantInput {
+            grant_id: "poll".into(),
+            principal: "direct".into(),
+            connection_id: "connection".into(),
+            grantee_principal: "direct".into(),
+            risk_ceiling: "write".into(),
+            action_selectors: vec!["*".into()],
+            authority_kind: AUTHORITY_POLL.into(),
+            expires_at: None,
+        })
+        .unwrap();
+    add(
+        &engine,
+        RuleHolder::AnyLocal,
+        RuleEffect::Deny,
+        RuleTarget::Action,
+    );
+    let reservation = engine
+        .authorize(call(&["bob@example.org"]).for_poll("subscription"))
+        .unwrap();
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::Sent
+    );
+}
+
+#[test]
 fn delegating_and_facade_calls_keep_their_distinct_agent_grants() {
     let engine = fixture(true, "allow");
     let request = call(&["bob@example.org"])

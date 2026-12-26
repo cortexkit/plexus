@@ -5,8 +5,8 @@ use crate::catalog_consumer::activation::{
 use cortexkit_role_tool_provider::{plugin_capability_tag, plugin_package_for_tag};
 use plexus_core::credentials::valid_credential_id;
 use plexus_core::storage::catalog_plugins::{
-    AcceptLocalChange, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
-    InstallPicks, LocalServer, McpAuth,
+    mcp_remote_key_label, AcceptLocalChange, AddLocalMcpOutcome, AddMcpOutcome,
+    AddedLocalMcpManifest, AddedMcpManifest, InstallPicks, LocalServer, McpAuth,
 };
 use plexus_core::{LocalServerEntry, LocalServerSettings};
 
@@ -168,22 +168,15 @@ fn not_local() -> ErrorBody {
     )
 }
 
-// The desktop creates one header key per remote server as
-// `apikey:mcp-remote:<sanitized host>-<address hash>`, where the hash is the
-// first 8 lowercase hex digits of the SHA-256 of the exact `url` string. The
-// vault only lists that service in the connector group Service Connections
-// can read, so an `add_mcp` key must name the server it will be sent to.
+// The desktop creates one header key per remote server as this prefix and the
+// address's `mcp_remote_key_label`. The vault only lists that service in the
+// connector group Service Connections can read, so an `add_mcp` key must name
+// the server it will be sent to: its host and its exact address.
 const MCP_REMOTE_KEY_PREFIX: &str = "apikey:mcp-remote:";
 
 fn mcp_remote_key_matches_url(id: &str, url: &str) -> bool {
-    let Some(label) = id.strip_prefix(MCP_REMOTE_KEY_PREFIX) else {
-        return false;
-    };
-    let digest = plexus_core::jcs::sha256_hex(url.as_bytes());
-    let Some(expected) = digest.get(..8) else {
-        return false;
-    };
-    label.ends_with(&format!("-{expected}"))
+    let label = id.strip_prefix(MCP_REMOTE_KEY_PREFIX);
+    label.is_some() && label == mcp_remote_key_label(url).as_deref()
 }
 
 fn invalid_mcp_key() -> ErrorBody {
@@ -681,6 +674,28 @@ mod tests {
             &good.replace("477e0add", "477E0ADD"),
             url
         ));
+        // The hash of the address with another server's host in front.
+        for host in ["docs.example.test", "192.168.10.80", "a-192.168.10.8", ""] {
+            assert!(
+                !mcp_remote_key_matches_url(&good.replace("192.168.10.8", host), url),
+                "{host}"
+            );
+        }
+        // The names that the desktop app makes, worked out apart from this code.
+        for (url, label) in [
+            (
+                "https://Docs.Example.test:443/MCP?team=dev",
+                "docs.example.test-7c95f1ba",
+            ),
+            ("http://[::1]:8080/mcp", "---1--3d1c1798"),
+            (
+                "https://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccccccccc.test/MCP",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccc-45708bfe",
+            ),
+        ] {
+            let id = format!("apikey:mcp-remote:{label}");
+            assert!(mcp_remote_key_matches_url(&id, url), "{url}");
+        }
         // The vault pins the bad-label refusals; the address check refuses
         // the ones that change the prefix or the suffix.
         let refusals = sample["apikey.create"]["refusals"].as_object().unwrap();
