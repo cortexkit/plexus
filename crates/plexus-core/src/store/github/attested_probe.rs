@@ -33,8 +33,11 @@ impl PlexusStore {
                  FROM github_attested_probe p JOIN github_app_handle h USING (app_handle_id)
                  JOIN connections c ON c.principal=h.connection_principal AND c.connection_id=h.connection_id
                  WHERE p.app_handle_id=?1 AND h.credential_reference=?2 AND h.app_id=?3 AND h.agent_id=?4
-                       AND h.status='disabled' AND c.status='active' AND p.next_probe_at_ms<=?5",
-                params![handle.app_handle_id, handle.credential_reference, handle.app_id, handle.agent_id, now],
+                       AND h.status='disabled' AND c.status='active'
+                       -- One later than the next can be was planned with a wrong clock.
+                       AND (p.next_probe_at_ms<=?5 OR p.next_probe_at_ms>?6)",
+                params![handle.app_handle_id, handle.credential_reference, handle.app_id, handle.agent_id, now,
+                    next_probe_at_ms],
                 |row| Ok(ProbeClaim {
                     credential_generation: row.get(0)?, handle_generation: row.get(1)?, next_probe_at_ms,
                 }),

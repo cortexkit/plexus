@@ -781,6 +781,31 @@ fn a_waiting_removal_reaches_a_paused_permission() {
     assert!(!rig.has_access(A));
 }
 
+/// Catches a removal that is ignored because the phone's clock was ahead when the person signed
+/// the permission.
+#[test]
+fn a_waiting_removal_reaches_a_paused_permission_from_the_future() {
+    let mut rig = Rig::with_plugin();
+    let mut spec = grant_for(1, A);
+    spec.issued_at_ms = now() + 120_000;
+    rig.deliver(&spec.sign());
+    let row = rig.row(A).unwrap();
+    std::fs::remove_file(rig.mark_path()).unwrap();
+    rig.restart();
+    let outcome = crate::permissions::apply_durable_revoke(
+        rig.store(),
+        row["id"].as_str().unwrap(),
+        now_ms() - 1_000,
+        now_ms(),
+        false,
+        |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(outcome, DurableRevokeOutcome::Revoked);
+    rig.caught_up();
+    assert!(!rig.has_access(A));
+}
+
 #[test]
 fn a_removal_asked_for_during_a_pause_is_not_older_than_the_permission() {
     let mut rig = Rig::with_plugin();
@@ -972,7 +997,7 @@ fn turning_a_plugin_off_names_the_permission_that_waits_here() {
 /// reaches a permission that waits for the check, unless that one was given after they asked.
 #[test]
 fn a_removal_that_waited_reaches_a_permission_that_waits_for_the_check() {
-    use crate::permissions::{apply_durable_revoke, list_with, NeedsCheck};
+    use crate::permissions::{apply_durable_revoke, list_with, NeedsCheck, WaitingRemoval};
     let rig = rig_with_taps(Tap::NeedsCheck);
     let spec = grant_for(1, A);
     rig.deliver(&spec.sign_with(&phone_after_a_tap()));
@@ -981,7 +1006,10 @@ fn a_removal_that_waited_reaches_a_permission_that_waits_for_the_check() {
     assert_eq!(row["waiting"], json!({"reason": "needs_check"}));
     let given = spec.issued_at_ms as i64;
     for (asked, outcome) in [
-        (given - 1, DurableRevokeOutcome::KeptRegranted),
+        (
+            given - WaitingRemoval::UNSURE_MS - 1,
+            DurableRevokeOutcome::KeptRegranted,
+        ),
         (given, DurableRevokeOutcome::Revoked),
         (given, DurableRevokeOutcome::NotFound),
     ] {

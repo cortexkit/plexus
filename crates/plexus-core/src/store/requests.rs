@@ -551,8 +551,8 @@ pub(super) fn decide_action_request_on_conn(
 /// written: the 60-second reservation plus the longest transport timeout, with
 /// room to spare.
 const ATTEMPT_WINDOW_MS: i64 = 10 * 60 * 1000;
-/// Allows for a small backward step of the wall clock.
-const ATTEMPT_CLOCK_SKEW_MS: i64 = 1000;
+/// Allows for a clock that was set back a little between the two.
+const ATTEMPT_CLOCK_SKEW_MS: i64 = 60 * 1000;
 
 /// The outcome of one attempt. This runs inside a write, and `request_id` has
 /// no index, so the owner's rows are read only for the time in which the
@@ -1526,6 +1526,7 @@ impl PlexusStore {
 
     /// The request that this call belongs to: an open one first, else the
     /// newest that ended in the same session, whose answer still stands there.
+    /// The newest is the row added last, because its time can be wrong.
     ///
     /// An open request with an agent belongs to that agent, not to the session
     /// or the run that raised it. So the same agent's same call finds it from
@@ -1538,7 +1539,7 @@ impl PlexusStore {
     ) -> Result<Option<ActionRequestRecord>, StoreError> {
         self.inner.with_read(|conn| {
             let mut query = conn.prepare(&format!("SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests
-                WHERE requester = ?1 AND connection_id = ?2 AND action = ?3 AND elicitation_id IS NOT NULL ORDER BY created_at_ms DESC, rowid DESC"))?;
+                WHERE requester = ?1 AND connection_id = ?2 AND action = ?3 AND elicitation_id IS NOT NULL ORDER BY rowid DESC"))?;
             let rows = query.query_map((&call.principal, &call.connection_id, &call.action), map_action_request_row)?;
             let mut ended = None;
             for row in rows {
@@ -2298,6 +2299,43 @@ impl PlexusStore {
 #[cfg(test)]
 mod attempt_outcome_tests {
     use super::*;
+
+    /// Catches a withdrawn call that hears "unknown", because the clock was set
+    /// back between asking and sending.
+    #[test]
+    fn the_outcome_of_an_attempt_from_before_its_request_is_found() {
+        for (back_ms, expected) in [(30_000, "completed"), (90_000, WITHDRAW_OUTCOME_UNKNOWN)] {
+            let store = crate::test_scratch::open_store(&plexus_store_descriptor(
+                crate::test_scratch::store_path(),
+            ))
+            .unwrap();
+            let asked = 1_000_000;
+            store.sql_for_test(|conn| {
+                conn.execute(
+                    "INSERT INTO action_requests (principal,request_id,connection_id,action,
+                        args_snapshot,schema_hash,requester,status,expires_at,created_at_ms,
+                        claimed_request_id,call_key)
+                     VALUES ('p','held','c','send','{}','hash','carrier','consumed',?1,?1,
+                        'attempt','key')",
+                    [asked],
+                )?;
+                conn.execute(
+                    "INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,
+                        action,decision,reason_code,gate,request_id,outcome)
+                     VALUES (?1,'p','p','p','c','send','allow','sent','dispatch','attempt',
+                        'completed')",
+                    [asked - back_ms],
+                )
+            });
+            assert_eq!(
+                store.withdraw_keyed_request("carrier", "key").unwrap(),
+                WithdrawAnswer::AlreadyStarted {
+                    outcome: expected.into()
+                },
+                "{back_ms} ms"
+            );
+        }
+    }
 
     /// Withdrawing a call looks its outcome up while it holds the only write
     /// lock, so the lookup reads the request's own time span and nothing else.

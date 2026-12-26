@@ -821,3 +821,7 @@ pub mod email_rules;
 #[cfg(test)]
 #[path = "store/storage_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "store/wrong_clock_tests.rs"]
+mod wrong_clock_tests;

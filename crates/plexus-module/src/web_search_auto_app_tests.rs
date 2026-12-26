@@ -636,6 +636,19 @@ async fn a_failed_attested_probe_recovers_at_fifteen_minutes_even_after_watcher_
     .expect("recovery wakes the look at the bot's repositories");
 }
 
+/// Catches a new bot that stays off for a day, because the first look at it was
+/// made while the clock was a day ahead.
+#[test]
+fn a_probe_that_was_planned_in_the_future_is_made_at_once() {
+    let mut f = Fixture::new(AgentLookup::Known, false);
+    f.attest_at(FIRST_PROBE + 86_400_000);
+    assert_eq!(f.handle().unwrap().0.status, "disabled");
+    f.reader.0.store(true, Ordering::SeqCst);
+    assert!(f.watcher.due(FIRST_PROBE));
+    f.attest_at(FIRST_PROBE);
+    assert_eq!(f.handle().unwrap().0.status, "enabled");
+}
+
 #[test]
 fn every_failed_reprobe_reserves_another_fifteen_minutes() {
     let mut f = Fixture::new(AgentLookup::Known, false);

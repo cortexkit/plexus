@@ -590,6 +590,26 @@ fn a_removal_is_journaled_with_the_removal() {
     assert!(!journal.contains("conn-github-comments"));
 }
 
+/// Catches a connection that a new key brings back and that the hourly cleanup
+/// (`end_github_key_watches`) revokes again, because it takes the old key, stored
+/// while the clock was a day ahead, for the newest one.
+#[test]
+fn the_newest_key_counts_after_an_older_one_from_the_future() {
+    let db = Scratch::database("github-key-clock");
+    let store = set_up(&db);
+    store.revoke_connection(OWNER, PRS).unwrap();
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE github_key_setups SET handled_at_ms=handled_at_ms+86400000",
+            [],
+        )
+    });
+    apply(&store, &key("second", 1));
+    assert_eq!(status(&store, PRS).as_deref(), Some("active"));
+    store.end_github_key_watches(true).unwrap();
+    assert_eq!(status(&store, PRS).as_deref(), Some("active"));
+}
+
 /// An outage, or a key without the permission for pull requests, stops a watch
 /// although the repository itself can be read. That gets another look too.
 #[test]
@@ -653,6 +673,37 @@ fn a_watch_that_failed_too_often_is_named_and_looked_at_every_hour() {
         )
     });
     assert!(named().is_empty());
+}
+
+/// Catches watches that stay stopped a day longer, because they failed while the
+/// clock was a day ahead.
+#[test]
+fn a_watch_that_failed_in_the_future_gets_another_look_at_once() {
+    let ahead = now_ms() + 86_400_000;
+    for refused in [false, true] {
+        let db = Scratch::database("github-key-failed-ahead");
+        let store = set_up(&db);
+        pass(&store, &owned("owner", "repo"));
+        let issues = store
+            .list_subscriptions(OWNER, Some(ISSUES), None)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .subscription_id;
+        store.record_poll_attempt(OWNER, &issues, ahead).unwrap();
+        store
+            .suspend(OWNER, &issues, CIRCUIT_BREAKER_SUSPENSION_REASON)
+            .unwrap();
+        if refused {
+            store
+                .record_repo_id_resolution("owner/repo", None, ahead)
+                .unwrap();
+            store.record_repo_refused("owner/repo", ahead).unwrap();
+        }
+        store.retry_stopped_watches(now_ms()).unwrap();
+        let watch = store.subscription(OWNER, &issues).unwrap().unwrap();
+        assert_eq!(watch.status, "active", "refused: {refused}");
+    }
 }
 
 /// One more look is for the key's own watches that GitHub's refusals stopped,

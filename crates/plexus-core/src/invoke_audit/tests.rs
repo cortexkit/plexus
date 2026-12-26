@@ -151,6 +151,36 @@ fn selects_invoke_decisions_and_names_only_their_stamped_holders() {
     .is_empty());
 }
 
+/// Catches a call whose result is never shown, because the clock was set back
+/// between the decision and the sending.
+#[test]
+fn a_result_from_before_the_decision_is_found() {
+    for (back_ms, expected) in [(30_000, "succeeded"), (90_000, "no outcome recorded")] {
+        let (_scratch, store, db) = fixture();
+        let decided = 1_000_000;
+        db.execute_batch(&format!(
+            "INSERT INTO action_requests (principal,request_id,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms,claimed_request_id)
+                VALUES ('owner','held','mail','send','{{}}','hash','owner','consumed',10,1,'claim');
+             INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,action,decision,reason_code,gate,request_id,held_request_id,outcome)
+                VALUES ({decided},'owner','owner','owner','mail','send','allow','credential_resolved','credential','direct',NULL,NULL),
+                       ({decided},'owner','owner','owner','mail','send','deny','action_request_created','policy','attempt','held',NULL),
+                       ({sent},'owner','owner','owner','mail','send','allow','sent','dispatch','direct',NULL,'succeeded'),
+                       ({sent},'owner','owner','owner','mail','send','allow','sent','dispatch','claim',NULL,'succeeded');",
+            sent = decided - back_ms,
+        ))
+        .unwrap();
+        let entries = page(&store, InvokeAuditFilter::default()).entries;
+        assert_eq!(entries.len(), 2);
+        for entry in entries {
+            assert_eq!(
+                entry.outcome, expected,
+                "{back_ms} ms: {}",
+                entry.reason_code
+            );
+        }
+    }
+}
+
 #[test]
 fn joins_held_and_direct_outcomes_by_their_distinct_attempt_ids() {
     let (_scratch, store, db) = fixture();

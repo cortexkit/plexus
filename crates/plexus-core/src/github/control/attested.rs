@@ -8,7 +8,8 @@ use crate::storage::{
     PlexusStore,
 };
 
-const REPROBE_INTERVAL_MS: i64 = 15 * 60 * 1000;
+/// How long after a try at a new bot the next one follows.
+pub const REPROBE_INTERVAL_MS: i64 = 15 * 60 * 1000;
 
 pub(crate) struct Carrier {
     pub suffix: &'static str,

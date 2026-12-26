@@ -16,6 +16,7 @@
 use super::*;
 use crate::card_retries::Retries;
 use crate::fleet_guard::writing::{self, Standing};
+use plexus_core::clock::wait_is_over;
 use plexus_core::consent_card::keep::{dedup_key, KeepCardState};
 use plexus_core::consent_card::{ConsentCards, ElicitationCallError};
 use plexus_core::fleet_guard::PlaceForRecords;
@@ -71,7 +72,7 @@ impl Follow {
         let read = read
             || self
                 .read_at
-                .is_none_or(|at| now.saturating_sub(at) >= CARD_CHECK_MS);
+                .is_none_or(|at| wait_is_over(at, CARD_CHECK_MS, now));
         if read {
             self.read_at = Some(now);
         }
@@ -266,7 +267,9 @@ impl Follow {
             return Ok(look_ms);
         }
         let since = match &self.planned {
-            Some((planned, since)) if *planned == content => *since,
+            // A time later than now was noted while the clock was wrong. The wait
+            // begins again.
+            Some((planned, since)) if *planned == content => (*since).min(now),
             _ => now,
         };
         self.planned = Some((content, since));

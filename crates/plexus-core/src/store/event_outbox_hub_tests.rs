@@ -724,6 +724,34 @@ fn nothing_is_sent_again_while_nothing_comes_back() {
     assert_eq!(again(), 1);
 }
 
+/// Catches an event whose notice comes a day late, because it was sent while the
+/// clock was a day ahead.
+#[test]
+fn an_event_that_was_sent_in_the_future_is_sent_again() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let key = format!("{:064x}", 1);
+    commit(
+        &store,
+        "a",
+        &[input(&json!({"number": 1}), &key, &headers("p"))],
+    );
+    store.mark_hub_published(&[key]).unwrap();
+    let now = crate::now_ms();
+    store.note_hub_delivery(now);
+    assert_eq!(store.requeue_unreturned_hub_events(now).unwrap(), 0);
+    store
+        .inner
+        .with_conn_fenced(|conn| {
+            conn.execute(
+                "UPDATE event_outbox SET hub_sent_at_ms=?1",
+                [now + 86_400_000],
+            )
+        })
+        .unwrap();
+    assert_eq!(store.requeue_unreturned_hub_events(now).unwrap(), 1);
+}
+
 /// Taken as it is, a time that lies ahead would make every event sent before it
 /// look lost, also one that is still on its way.
 #[test]

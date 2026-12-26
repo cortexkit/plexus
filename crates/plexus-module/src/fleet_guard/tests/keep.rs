@@ -794,6 +794,23 @@ async fn without_an_answer_it_asks_again_for_two_weeks() {
     assert_eq!(rig.allows(), (0, 1, 1));
 }
 
+/// Catches cards that come a day late after the clock was a day ahead: the first one, and the
+/// one after a card that nobody answered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_clock_that_was_ahead_holds_no_card_back() {
+    let mut rig = Rig::with_three("keep-clock").await;
+    rig.later(DAY);
+    rig.now -= DAY;
+    rig.quiet();
+    assert_eq!(rig.filed(), 1);
+
+    rig.answer(|card| card.state = "expired");
+    rig.later(DAY);
+    rig.now -= DAY;
+    rig.quiet();
+    assert_eq!(rig.filed(), 2);
+}
+
 /// Catches an answer late in the two weeks after which nobody has time for the next card.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_answer_starts_the_two_weeks_anew() {

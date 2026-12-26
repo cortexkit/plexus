@@ -19,7 +19,7 @@ pub const AGENT_NOT_LOCAL: &str = "agent_not_local";
 
 mod attested;
 pub(crate) use attested::VAULT_APP_IMPORT_ADDITIONAL_CARRIERS;
-pub use attested::{AttestedApp, AttestedImport, ExistingAttestedApp};
+pub use attested::{AttestedApp, AttestedImport, ExistingAttestedApp, REPROBE_INTERVAL_MS};
 
 const WRITES: &[&str] = &[
     "add_issue_comment",

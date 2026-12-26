@@ -28,6 +28,7 @@ use super::*;
 use crate::card_retries::Retries;
 use crate::catalog_consumer::activation;
 use crate::plugin_unlisted_tools::{unlisted_tools, UnlistedTool};
+use plexus_core::clock::wait_is_over;
 use plexus_core::consent_card::sign_in::{
     card_accepts, hosted_card_accepts, listed_scopes, listed_words, SignInCardState,
 };
@@ -508,9 +509,33 @@ fn log_store_failure(error: &cortexkit_store::StoreError) {
 /// new sign-in. A vault that doesn't say when a person signed in leaves the
 /// request open, except at Google and Slack, where a new grant says it. What an
 /// earlier sign-in was refused is forgotten.
-pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
+///
+/// `ask_again` asks the vault for one more complete listing. That happens when
+/// this one has an earlier time than what is known here: either it is older, or
+/// the person signed in again after the clock was set back. Only a listing that
+/// was asked for now can say which.
+pub(crate) fn sign_ins_listed(
+    state: &ModuleState,
+    listing: &Value,
+    ask_again: impl FnOnce() -> Option<Value>,
+) {
     let store = state.store();
-    let forgotten = store.forget_refusals_of_earlier_sign_ins(|id| {
+    let mut known = match store.known_sign_ins() {
+        Ok(known) => known,
+        Err(error) => return log_store_failure(&error),
+    };
+    let time_of = |id: &str| sign_in_row(listing, id)?.signed_in_at_ms;
+    let mut again = None;
+    if known.any_later_than(time_of) {
+        again = ask_again();
+        if again.is_none() {
+            // An earlier time says nothing for now. The next pass asks again.
+            known = Default::default();
+            state.runtime.catalog_plugin_wakes.vault.notify_one();
+        }
+    }
+    let listing = again.as_ref().unwrap_or(listing);
+    let forgotten = store.forget_refusals_of_earlier_sign_ins(&known, |id| {
         let row = sign_in_row(listing, id).filter(|row| !row.retired)?;
         Some(row.refused(id))
     });
@@ -531,7 +556,7 @@ pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
                         .is_some_and(|kind| kind.host().is_some());
                     match (row.signed_in_at_ms, &row.scopes) {
                         (Some(at), scopes) => {
-                            store.access_signed_in(id, at, scopes.as_ref(), now)?;
+                            store.access_signed_in(id, at, scopes.as_ref(), &known, now)?;
                         }
                         (None, Some(scopes)) if hosted => store.access_granted(id, scopes, now)?,
                         (None, _) => {}
@@ -632,7 +657,7 @@ impl Follow {
         let read = read
             || self
                 .read_at
-                .is_none_or(|at| now.saturating_sub(at) >= CARD_CHECK.as_millis() as i64);
+                .is_none_or(|at| wait_is_over(at, CARD_CHECK.as_millis() as i64, now));
         if read {
             self.read_at = Some(now);
         }

@@ -2635,6 +2635,7 @@ mod tests {
             let read = f.poll_checked(1);
             assert_eq!(read, if goes_back { 2 } else { 0 }, "{ahead} ms ahead");
             assert_eq!(f.watch().created_at_ms, expected);
+            assert_eq!(f.gaps().len(), usize::from(goes_back));
         }
     }
 
@@ -2659,6 +2660,7 @@ mod tests {
         assert_eq!(f.cursor()["scanned_through_ms"], f.now);
         assert_eq!(f.poll_checked(1), 0);
         assert_eq!(f.watch().created_at_ms, read_until);
+        assert!(f.gaps().is_empty(), "nothing was passed over");
     }
 
     #[test]

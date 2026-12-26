@@ -3,6 +3,7 @@
 //! vault skip a bot whose Fonso lives elsewhere or can't be placed.
 
 use crate::{blocking_section, ModuleState};
+use plexus_core::clock::wait_is_over;
 use plexus_core::github::manifest_binding::{DiscoveryPass, Progress, DISCOVERY_INTERVAL};
 use plexus_core::storage::github_bot_grants::VaultView;
 use std::{
@@ -142,7 +143,7 @@ fn discovered_at(now: i64, wait: Duration) -> i64 {
 }
 
 fn due(last: Option<i64>, now: i64, interval: Duration) -> bool {
-    last.is_none_or(|last| now.saturating_sub(last) >= interval.as_millis() as i64)
+    last.is_none_or(|last| wait_is_over(last, interval.as_millis() as i64, now))
 }
 
 #[cfg(test)]
@@ -162,6 +163,8 @@ mod tests {
         assert!(due(None, 0, DISCOVERY_INTERVAL));
         assert!(!due(Some(1), 900_000, DISCOVERY_INTERVAL));
         assert!(due(Some(1), 900_001, DISCOVERY_INTERVAL));
+        // The last one was while the clock was ahead.
+        assert!(due(Some(86_400_000), 1, DISCOVERY_INTERVAL));
         for wait in [900_000, 60_000] {
             let last = Some(discovered_at(1_000_000, Duration::from_millis(wait)));
             let wait = wait as i64;

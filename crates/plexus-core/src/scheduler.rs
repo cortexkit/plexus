@@ -54,6 +54,7 @@ use std::{
 
 use crate::agent_registry::AgentRegistry;
 use crate::agent_retirement::AGENT_RETIREMENT_SWEEP_INTERVAL_MS;
+use crate::clock::{is_due, wait_is_over};
 use crate::credentials::CredentialSource;
 use crate::governance::GovernanceEngine;
 use crate::poller::{PollCycle, Poller};
@@ -515,7 +516,10 @@ where
     /// not know this module yet.
     fn next_vault_check(&self, now_ms: i64) -> Option<i64> {
         let since = now_ms.saturating_sub(self.vault_start_ms?);
-        let since = std::time::Duration::from_millis(u64::try_from(since).unwrap_or(0));
+        // After a clock that was ahead, the start lies in the future. Seconds, as the
+        // clock is often corrected by right after the computer's start, still count
+        // as shortly after it; a day doesn't.
+        let since = std::time::Duration::from_millis(since.unsigned_abs());
         let check = crate::credentials::vault_start::next_check(since)?;
         Some(now_ms.saturating_add((check - since).as_millis() as i64))
     }
@@ -1167,7 +1171,7 @@ where
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .get(subscription_id)
-            .is_some_and(|until| now_ms < *until)
+            .is_some_and(|until| !is_due(*until, CREDENTIAL_REPAIR_RETRY_MS, now_ms))
     }
 
     /// Start an hour's wait after a credential-repair failure. Any other
@@ -1187,7 +1191,7 @@ where
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if crate::poller::needs_credential_repair(cycle) {
-            waits.retain(|_, until| *until > now_ms);
+            waits.retain(|_, until| !is_due(*until, CREDENTIAL_REPAIR_RETRY_MS, now_ms));
             if !waits.contains_key(subscription_id) && waits.len() >= 4096 {
                 if let Some(oldest) = waits
                     .iter()
@@ -1219,9 +1223,9 @@ where
                 .last_agent_sweep_ms
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            if last.is_some_and(|last| {
-                now_ms.saturating_sub(last) < AGENT_RETIREMENT_SWEEP_INTERVAL_MS
-            }) {
+            if last
+                .is_some_and(|last| !wait_is_over(last, AGENT_RETIREMENT_SWEEP_INTERVAL_MS, now_ms))
+            {
                 return;
             }
             *last = Some(now_ms);
@@ -2173,6 +2177,38 @@ mod tests {
                 agent_id,
             )
             .expect("agent grant");
+    }
+
+    /// Catches what waits a day after the clock was a day ahead: watches whose
+    /// sign-in was refused, the look for deleted Fonsos, and the report that the
+    /// vault refuses a sign-in.
+    #[test]
+    fn a_clock_that_was_ahead_holds_nothing_up() {
+        const DAY: i64 = 86_400_000;
+        let (store, _transport, engine) = scheduler_engine(json!({"items": []}));
+        agent_grant(&store, "grant-agent", "agent-1");
+        let registry = Arc::new(StubAgentRegistry::with_default_response(AgentLookup::Known));
+        let now = now_ms();
+        let scheduler = Scheduler::new(engine, 86_400_000)
+            .with_agent_registry(Arc::clone(&registry) as Arc<dyn AgentRegistry>)
+            .with_vault_start(now + DAY);
+        assert_eq!(scheduler.next_vault_check(now), None);
+        // A correction by seconds, right after the start.
+        assert_eq!(
+            scheduler.next_vault_check(now + DAY - 2_000),
+            Some(now + DAY - 1_000)
+        );
+
+        let until = now + DAY + CREDENTIAL_REPAIR_RETRY_MS;
+        let mut waits = scheduler.credential_repair_waits.lock().unwrap();
+        waits.insert("watch".into(), until);
+        drop(waits);
+        assert!(scheduler.waiting_for_credential_repair("watch", now + DAY));
+        assert!(!scheduler.waiting_for_credential_repair("watch", now));
+
+        scheduler.sweep_retired_agents_if_due(now + DAY);
+        scheduler.sweep_retired_agents_if_due(now);
+        assert_eq!(registry.requests().len(), 2);
     }
 
     /// The retired-agent sweep rides the pass but runs at most once an hour of

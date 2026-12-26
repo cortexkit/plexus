@@ -2,6 +2,7 @@
 //! another repository, whose events must not be taken for the old one's.
 
 use super::*;
+use crate::clock::wait_is_over;
 
 const REPO_RETRY_MS: i64 = 3_600_000;
 const REPO_REFRESH_MS: i64 = 24 * REPO_RETRY_MS;
@@ -27,8 +28,8 @@ impl RepoIdCacheEntry {
             REPO_RETRY_MS
         };
         self.resolved_at_ms
-            .is_none_or(|at| now.saturating_sub(at) >= REPO_REFRESH_MS)
-            && now.saturating_sub(self.last_attempt_at_ms) >= retry
+            .is_none_or(|at| wait_is_over(at, REPO_REFRESH_MS, now))
+            && wait_is_over(self.last_attempt_at_ms, retry, now)
     }
 }
 

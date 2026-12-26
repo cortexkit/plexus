@@ -427,6 +427,33 @@ fn connection_status_policy_cooldown_then_rate_is_the_failure_order() {
     assert!(transport.requests().is_empty());
 }
 
+/// Catches a provider that stays paused, and a search that is refused, for a day
+/// after the clock was a day ahead.
+#[test]
+fn pauses_from_a_clock_that_was_ahead_are_over() {
+    const DAY: i64 = 86_400_000;
+    let now = Arc::new(std::sync::atomic::AtomicI64::new(NOW + DAY));
+    let mut service = service(&["exa"]);
+    service.clock = {
+        let now = now.clone();
+        Arc::new(move || now.load(Ordering::SeqCst))
+    };
+    service.pause("exa", SkipReason::Quota, 3_600_000);
+    assert_eq!(service.cooldown_remaining_ms("exa"), 3_600_000);
+    let unreachable = (NOW + DAY + DESCRIBE_RETRY_MS, "unreachable".to_owned());
+    service.routing_describe.state.lock().unwrap().failed = Some(unreachable);
+    let router = FakeRouter::preferring(&["exa"]);
+    let asks = || service.routing_facts(&*router, Duration::from_secs(5));
+    assert!(asks().is_err());
+
+    now.store(NOW, Ordering::SeqCst);
+    assert_eq!(service.cooldown_remaining_ms("exa"), 0);
+    assert!(asks().is_ok());
+    // A pause that begins now isn't taken for the shorter one.
+    service.pause("exa", SkipReason::Unavailable, 60_000);
+    assert_eq!(service.cooldown_remaining_ms("exa"), 60_000);
+}
+
 #[test]
 fn all_rate_limited_returns_smallest_retry() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-rate-terminal");

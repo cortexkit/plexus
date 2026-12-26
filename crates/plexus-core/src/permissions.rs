@@ -1346,6 +1346,37 @@ impl Drop for GrantRevokeDrain {
     }
 }
 
+/// When a person asked for a removal that Plexus applies later, for example
+/// because it wasn't running.
+#[derive(Clone, Copy)]
+pub(crate) struct WaitingRemoval {
+    pub requested_at: i64,
+    /// The time while it's applied.
+    pub now: i64,
+}
+
+impl WaitingRemoval {
+    /// How far apart the times of a permission and a removal must be before
+    /// they say which came first. A computer's own clock drifts by a few
+    /// seconds a day, so this covers what the time service corrects at once,
+    /// also after a day or two without a network. Too long a bound costs little:
+    /// it only matters to a person who takes a permission away and gives it
+    /// again within it while the removal still waits, and Plexus then asks once
+    /// more. Too short a one leaves a permission that was taken away.
+    pub(crate) const UNSURE_MS: i64 = 10_000;
+
+    /// Whether the permission was given again after the person asked for the
+    /// removal, so that it stays. If the times leave a doubt, it doesn't.
+    ///
+    /// A time later than now was written while the clock was fast, and says
+    /// nothing about the order. `now` was read before the store was free to
+    /// write, so a permission given meanwhile can be a little later.
+    pub(crate) fn given_again_since(self, granted_at: i64) -> bool {
+        granted_at > self.requested_at.saturating_add(Self::UNSURE_MS)
+            && granted_at <= self.now.saturating_add(Self::UNSURE_MS)
+    }
+}
+
 /// Apply a revoke accepted by Cingulate. The page's direct call answers at
 /// once and retains its per-grant commits on partial failure. A queued revoke
 /// must compare the live row's time and remove it under one writer fence, so
@@ -1366,6 +1397,7 @@ pub fn apply_durable_revoke(
 ) -> Result<DurableRevokeOutcome, StoreError> {
     use DurableRevokeOutcome as Outcome;
     const CALLER: &str = "reserved:cingulate";
+    let asked = WaitingRemoval { requested_at, now };
     if store.needs_lift(id)? {
         return Ok(Outcome::LiftRequired);
     }
@@ -1376,19 +1408,19 @@ pub fn apply_durable_revoke(
                 rule,
                 id,
                 rule_revoke_actor(CALLER),
-                requested_at,
+                asked,
                 device_checked,
             );
         }
         RowKind::Paired => {
-            return store.apply_federated_revoke(id, CALLER, requested_at, now, device_checked);
+            return store.apply_federated_revoke(id, CALLER, asked, device_checked);
         }
         RowKind::SharedAllow => {
             return remove_shared_allow(
                 store,
                 CALLER,
                 id,
-                Some(requested_at),
+                Some(asked),
                 now,
                 &mut on_plugin_changes,
             );
@@ -1416,7 +1448,7 @@ pub fn apply_durable_revoke(
             let Some(pair) = store.pair_without_grant_on_conn(conn, now, is_row)? else {
                 return Ok((Outcome::NotFound, Vec::new(), Vec::new()));
             };
-            if pair.granted_at_ms > requested_at {
+            if asked.given_again_since(pair.granted_at_ms) {
                 return Ok((Outcome::KeptRegranted, Vec::new(), Vec::new()));
             }
             let changes = store
@@ -1431,7 +1463,7 @@ pub fn apply_durable_revoke(
                 .map_or_else(Vec::new, |result| result.pair_changes);
             return Ok((Outcome::Revoked, Vec::new(), changes));
         };
-        if row.granted_at_ms() > requested_at {
+        if asked.given_again_since(row.granted_at_ms()) {
             return Ok((Outcome::KeptRegranted, Vec::new(), Vec::new()));
         }
         if let ListedRow::Label(_, grant) = &row {
@@ -1731,7 +1763,7 @@ fn remove_shared_allow(
     store: &PlexusStore,
     caller: &str,
     id: &str,
-    requested_at: Option<i64>,
+    asked: Option<WaitingRemoval>,
     now: i64,
     on_plugin_changes: &mut impl FnMut(Vec<PluginPairChange>, bool),
 ) -> Result<DurableRevokeOutcome, StoreError> {
@@ -1740,7 +1772,7 @@ fn remove_shared_allow(
     if let Some(recovered) = store.recover_pending_catalog_plugin_grants()? {
         on_plugin_changes(recovered, true);
     }
-    let removed = match store.remove_allow_here(id, rule_revoke_actor(caller), requested_at, now) {
+    let removed = match store.remove_allow_here(id, rule_revoke_actor(caller), asked, now) {
         Ok(removed) => removed,
         Err(error) => {
             recover_plugin_revoke(store, on_plugin_changes);
@@ -1843,6 +1875,27 @@ mod tests {
     use super::*;
     use crate::storage::GrantInput;
     use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
+
+    #[test]
+    fn only_a_time_between_the_removal_and_now_says_that_it_was_given_again() {
+        const UNSURE: i64 = WaitingRemoval::UNSURE_MS;
+        let asked = WaitingRemoval {
+            requested_at: 1_000_000,
+            now: 2_000_000,
+        };
+        for (granted_at, again) in [
+            (999_999, false),
+            (1_000_000 + UNSURE, false),
+            (1_000_001 + UNSURE, true),
+            (2_000_000, true),
+            // Given while the removal waited for its turn to write.
+            (2_000_000 + UNSURE, true),
+            (2_000_001 + UNSURE, false),
+            (2_000_000 + 86_400_000, false),
+        ] {
+            assert_eq!(asked.given_again_since(granted_at), again, "{granted_at}");
+        }
+    }
 
     #[test]
     fn a_permission_names_the_dont_allow_that_stops_it() {

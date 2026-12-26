@@ -346,8 +346,11 @@ impl PlexusStore {
             .unwrap_or_default();
         let mut leaving = BTreeMap::<String, BTreeSet<String>>::new();
         for pair in allowed_pairs(in_effect, guard.rules()) {
+            // One dated later than now is from a wrong clock, and nothing says that the person
+            // gave it after the question.
+            let granted_at_ms = pair.granted_at_ms(guard.rules());
             if !pair.paused
-                && pair.granted_at_ms(guard.rules()) <= answer.asked_at_ms
+                && (granted_at_ms <= answer.asked_at_ms || granted_at_ms > moment.now_ms)
                 && unticked
                     .get(&pair.package)
                     .is_some_and(|agents| agents.contains(&pair.agent_id))

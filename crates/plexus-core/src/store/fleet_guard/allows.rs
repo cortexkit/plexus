@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::fleet_guard::SeenGrant;
+use crate::permissions::WaitingRemoval;
 use crate::storage::fleet_allows::{allows_in, fold_twins_on_conn, record_removal_on_conn};
 
 /// What a removal on this computer did.
@@ -42,13 +43,13 @@ impl PlexusStore {
     /// one that doesn't fit the tool as it is now, because it would come back with the tool, and
     /// one that waits for the person's check.
     ///
-    /// `requested_at` is when the person asked, if that was earlier. What they allowed after that
+    /// `asked` says when the person asked, if that was earlier. What they allowed after that
     /// stays.
     pub(crate) fn remove_allow_here(
         &self,
         row_id: &str,
         actor: AuditActor<'_>,
-        requested_at: Option<i64>,
+        asked: Option<WaitingRemoval>,
         now: i64,
     ) -> Result<AllowRemoved, StoreError> {
         let moment = FleetMoment::at(now);
@@ -93,7 +94,7 @@ impl PlexusStore {
             }
             let too_new = |grant_id: &str| {
                 let issued = anywhere.rules().issued_at_ms(grant_id);
-                requested_at.is_some_and(|asked| issued.is_none_or(|at| at > asked))
+                asked.is_some_and(|asked| issued.is_none_or(|at| asked.given_again_since(at)))
             };
             let mut cancels = BTreeSet::from([(named.grant_id.clone(), named.row_key.clone())]);
             let others = allows_in(&all, |_, _| true)

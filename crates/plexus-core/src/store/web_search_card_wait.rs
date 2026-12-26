@@ -138,7 +138,9 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(
                 "SELECT resume_id, budget_owner, request_id FROM web_search_card_wait
-                 WHERE state = 'withdraw' AND next_check_at_ms <= ?2
+                 WHERE state = 'withdraw' AND (next_check_at_ms <= ?2
+                     -- No try is put off for longer, so this was set with a wrong clock.
+                     OR next_check_at_ms > ?2 + 30000)
                  ORDER BY next_check_at_ms, resume_id LIMIT ?1",
             )?;
             let rows = statement.query_map((limit, at_ms), |row| {
@@ -191,6 +193,34 @@ impl PlexusStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Catches a card that stays open for a day after the clock was a day ahead.
+    #[test]
+    fn a_withdrawal_that_was_planned_in_the_future_is_due() {
+        const DAY: i64 = 86_400_000;
+        let path = crate::test_scratch::Scratch::database("search-card-clock");
+        let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
+            path.to_string_lossy(),
+        ))
+        .unwrap();
+        let row = WaitingSearchRow {
+            resume_id: "wsr-clock".into(),
+            caller: "caller".into(),
+            payload: "reviewed search".into(),
+            budget_owner: "tracker".into(),
+            request_id: "request".into(),
+            first_pending_at_ms: 10,
+            expires_at_ms: 20,
+            next_check_at_ms: 19,
+        };
+        store.insert_search_card(&row).unwrap();
+        store
+            .abandon_search_card(&row.resume_id, DAY + 30_000)
+            .unwrap();
+        let due = |now| store.pending_search_card_withdrawals(8, now).unwrap().len();
+        assert_eq!(due(DAY), 0, "it waits half a minute");
+        assert_eq!(due(20), 1);
+    }
 
     #[test]
     fn expiry_preserves_a_live_claim_until_restart_recovery() {

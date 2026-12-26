@@ -122,6 +122,24 @@ fn a_silent_tracker_is_asked_once_per_pass_and_no_report_blocks_the_others() {
     assert!(!drain.outage_warned);
 }
 
+/// Catches a report that is held back for a day after the clock was a day ahead.
+#[test]
+fn a_retry_that_was_planned_in_the_future_is_made_at_once() {
+    const DAY: i64 = 86_400_000;
+    let path = Scratch::database("usage-clock");
+    let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy());
+    let store = Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
+    let peer = Arc::new(StandIn::default());
+    peer.running.store(true, Ordering::Relaxed);
+    peer.silent.store(true, Ordering::Relaxed);
+    enqueue(&store, "a");
+    let mut drain = UsageDrain::with_peer(store.clone(), peer.clone());
+    drain.pass(&|| DAY).unwrap();
+    peer.silent.store(false, Ordering::Relaxed);
+    assert_eq!(drain.pass(&|| 123).unwrap(), None);
+    assert!(store.pending_usage(1).unwrap().is_empty());
+}
+
 #[test]
 fn refused_row_retries_independently_and_quarantine_is_terminal() {
     let path = Scratch::database("usage-refusals");

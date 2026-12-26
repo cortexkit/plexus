@@ -899,9 +899,9 @@ fn a_removal_that_waited_reaches_a_paused_permission_and_spares_a_later_one() {
         let row = rig.email(ME, "exact:anna@example.com");
         GrantSpec::new(number, vec![row], issued).sign()
     };
-    rig.deliver(&mail(1, now() - 5_000));
+    rig.deliver(&mail(1, now() - 60_000));
     let row = rig.sends(ME, &[ANNA]).unwrap();
-    let asked = now_ms() - 2_000;
+    let asked = now_ms() - 30_000;
     rig.deliver(&mail(2, now() - 1_000));
     let rig = rig.restored();
     assert_eq!(rig.sends(ME, &[ANNA]), None);
@@ -915,6 +915,24 @@ fn a_removal_that_waited_reaches_a_paused_permission_and_spares_a_later_one() {
     rig.caught_up();
     let left = rig.sends(ME, &[ANNA]).unwrap();
     assert!(left.contains(&id(2)), "{left}");
+}
+
+/// Catches a second record that stays because its date lies ahead, though the person had it when
+/// they took the permission away.
+#[test]
+fn a_removal_that_waited_also_takes_a_record_from_the_future() {
+    let rig = Rig::new();
+    let mail = |number, issued| {
+        let row = rig.email(ME, "exact:anna@example.com");
+        GrantSpec::new(number, vec![row], issued).sign()
+    };
+    rig.deliver(&mail(1, now() - 60_000));
+    let row = rig.sends(ME, &[ANNA]).unwrap();
+    rig.deliver(&mail(2, now() + 120_000));
+    let (asked, now) = (now_ms() - 1_000, now_ms());
+    let outcome = apply_durable_revoke(&rig.store, &row, asked, now, false, |_, _| {});
+    assert_eq!(outcome.unwrap(), DurableRevokeOutcome::Revoked);
+    assert_eq!(rig.sends(ME, &[ANNA]), None);
 }
 
 #[test]

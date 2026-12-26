@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use plexus_core::clock::is_due;
 use plexus_core::credentials::{vault_start, CkcredRoutePeer};
 use plexus_core::storage::web_search_auto::SearchKey;
 use plexus_core::web_search::providers::provider_for_vault_service;
@@ -29,6 +30,11 @@ const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(60);
 /// to one hour. Every connection Plexus makes by itself uses these waits.
 pub(crate) fn retry_delay_ms(previous: Option<i64>) -> i64 {
     previous.map_or(MIN_RETRY_MS, |delay| (delay * 2).min(MAX_RETRY_MS))
+}
+
+/// Whether such a wait, which ends at `next`, is over.
+pub(crate) fn retry_due(next: i64, now: i64) -> bool {
+    is_due(next, MAX_RETRY_MS, now)
 }
 
 fn unknown_method(reply: &Value) -> bool {
@@ -174,7 +180,7 @@ impl Reconciler {
     /// otherwise ask again every second. The same goes for single search keys
     /// while the store fails them.
     fn due(&self, now: i64) -> bool {
-        let over = |(next, _): &(i64, i64)| *next <= now;
+        let over = |(next, _): &(i64, i64)| retry_due(*next, now);
         if let Some(relist) = &self.relist {
             return over(relist);
         }
@@ -313,7 +319,12 @@ impl Reconciler {
                 self.retries.remove(key);
                 continue;
             }
-            if !notice && self.retries.get(key).is_some_and(|(next, _)| *next > now) {
+            if !notice
+                && self
+                    .retries
+                    .get(key)
+                    .is_some_and(|(next, _)| !retry_due(*next, now))
+            {
                 continue;
             }
             let provider = plexus_core::web_search::providers::provider_named(&key.provider)

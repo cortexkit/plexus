@@ -15,6 +15,7 @@ use rusqlite::params;
 
 use super::signed::content;
 use super::*;
+use crate::clock::due_or_now;
 use crate::email::Recipients;
 use crate::fleet_guard::unasked::{account_key, account_subject, Unasked, What};
 use crate::fleet_guard::{
@@ -797,7 +798,7 @@ impl PlexusStore {
                 }
                 None => None,
             };
-            let (asked_since_ms, not_before_ms) = conn.query_row(
+            let (asked_since_ms, not_before_ms): (Option<i64>, Option<i64>) = conn.query_row(
                 "SELECT asked_since_ms, not_before_ms FROM fleet_keep_groups WHERE fleet_id=?1",
                 [fleet_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -806,7 +807,7 @@ impl PlexusStore {
                 items,
                 later,
                 card,
-                not_before_ms,
+                not_before_ms: not_before_ms.map(|at| due_or_now(at, ASK_AGAIN_AFTER_MS, now)),
                 asked_since_ms,
             }))
         })

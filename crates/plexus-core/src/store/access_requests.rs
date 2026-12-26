@@ -681,7 +681,54 @@ fn stop_asking_on_conn(
     Ok(true)
 }
 
+/// Which sign-ins, by credential and time, were known here before the vault was
+/// asked for its list.
+///
+/// The person's next sign-in can have an earlier time: the clock was ahead when
+/// they signed in before, perhaps on another computer. But an earlier time can
+/// also mean that the list is an older one, because a refused call asks the vault
+/// by itself and can get a newer answer meanwhile. So an earlier time counts only
+/// against a sign-in that was known before the vault was asked.
+#[derive(Debug, Default)]
+pub struct KnownSignIns(BTreeSet<(String, i64)>);
+
+impl KnownSignIns {
+    /// Whether the vault's `listed` time is a new sign-in after the `known` one.
+    pub(super) fn is_new(&self, credential_id: &str, known: i64, listed: i64) -> bool {
+        listed > known || self.is_replaced(credential_id, known, listed)
+    }
+
+    /// Whether `known` is later than the time of the person's sign-in now.
+    fn is_replaced(&self, credential_id: &str, known: i64, listed: i64) -> bool {
+        listed < known && self.0.contains(&(credential_id.to_owned(), known))
+    }
+
+    /// Whether one of them is later than what `listed` says about its credential.
+    pub fn any_later_than(&self, listed: impl Fn(&str) -> Option<i64>) -> bool {
+        self.0
+            .iter()
+            .any(|(id, known)| listed(id).is_some_and(|listed| listed < *known))
+    }
+}
+
 impl PlexusStore {
+    /// The sign-ins that open requests and refused tools are compared with.
+    pub fn known_sign_ins(&self) -> Result<KnownSignIns, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(
+                "SELECT credential_id, signed_in_at_ms FROM access_requests
+                     WHERE principal=?1 AND signed_in_at_ms IS NOT NULL
+                 UNION SELECT credential_id, wanted_signed_in_at_ms FROM access_requests
+                     WHERE principal=?1 AND wanted_signed_in_at_ms IS NOT NULL
+                 UNION SELECT credential_id, signed_in_at_ms FROM access_refused_tools
+                     WHERE principal=?1 AND signed_in_at_ms IS NOT NULL",
+            )?
+            .query_map([OWNER], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()
+            .map(KnownSignIns)
+        })
+    }
+
     /// What an installed plugin's connection signs in with. `None` when the
     /// connection belongs to no plugin or was revoked.
     pub fn plugin_sign_in(&self, connection_id: &str) -> Result<Option<PluginSignIn>, StoreError> {
@@ -912,7 +959,8 @@ impl PlexusStore {
         })
     }
 
-    /// The person signed in again and the service granted `scopes`. The request
+    /// The person signed in again and the service granted `scopes`. `known` says
+    /// what was known before the vault was asked for `signed_in_at_ms`. The request
     /// ends when nothing it asked for is missing any more. A sign-in whose
     /// permissions nobody knows counts as if it had them: the next refusal says
     /// better what is missing. Whether a wanted tool is there now is said by
@@ -922,15 +970,27 @@ impl PlexusStore {
         request_id: &str,
         signed_in_at_ms: i64,
         scopes: Option<&Names>,
+        known: &KnownSignIns,
         now: i64,
     ) -> Result<(), StoreError> {
         self.inner.with_overview_write(|conn| {
             let Some(request) = request_on_conn(conn, request_id)? else {
                 return Ok(());
             };
+            let id = request.credential_id.as_str();
+            if request
+                .wanted_signed_in_at_ms
+                .is_some_and(|before| known.is_replaced(id, before, signed_in_at_ms))
+            {
+                // Any list that is read from now on belongs to a newer sign-in.
+                conn.execute(
+                    "UPDATE access_requests SET wanted_signed_in_at_ms=NULL WHERE request_id=?1",
+                    [request_id],
+                )?;
+            }
             if request
                 .signed_in_at_ms
-                .is_some_and(|known| signed_in_at_ms <= known)
+                .is_some_and(|before| !known.is_new(id, before, signed_in_at_ms))
             {
                 return Ok(());
             }
@@ -1098,6 +1158,12 @@ fn declined_on_conn(conn: &Connection, ask: &AccessAsk<'_>, now: i64) -> rusqlit
     conn.execute(
         "DELETE FROM access_declines WHERE declined_at_ms<=?1",
         [now - DECLINED_FOR_MS],
+    )?;
+    // A time later than now was written with a wrong clock. The person did say
+    // no, so it counts for a day from now.
+    conn.execute(
+        "UPDATE access_declines SET declined_at_ms=?1 WHERE declined_at_ms>?1",
+        [now],
     )?;
     let declined = |kind: &str| -> rusqlite::Result<Names> {
         conn.prepare(

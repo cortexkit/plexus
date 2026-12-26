@@ -3,6 +3,7 @@ use crate::bot_permissions::{ImportIssue, ImportStatus};
 use crate::bot_setup::{Placement, Placements};
 use crate::ModuleState;
 use plexus_core::agent_registry::AgentLookup;
+use plexus_core::clock::is_due;
 use plexus_core::credentials::valid_credential_id;
 use plexus_core::github::control::{self, AttestedApp, AttestedImport, ExistingAttestedApp};
 use plexus_core::storage::github_store::GithubHandle;
@@ -15,6 +16,15 @@ const HEALTH_LIMIT_PER_KIND: usize = 10;
 /// that ends here and a change of agents wake the import sooner.
 const ELSEWHERE_RETRY_MS: i64 = 15 * 60 * 1000;
 
+/// Whether the time of the next look, at an App or at the vault's list, has come.
+fn look_due(next: i64, now: i64) -> bool {
+    is_due(
+        next,
+        ELSEWHERE_RETRY_MS.max(control::REPROBE_INTERVAL_MS),
+        now,
+    )
+}
+
 #[derive(Default)]
 pub(super) struct Reconciler {
     logged: BTreeSet<(String, &'static str)>,
@@ -23,7 +33,7 @@ pub(super) struct Reconciler {
 
 impl Reconciler {
     pub(super) fn due(&self, now: i64) -> bool {
-        self.next_retry.is_some_and(|next| now >= next)
+        self.next_retry.is_some_and(|next| look_due(next, now))
     }
 
     pub(super) fn reconcile(
@@ -305,7 +315,7 @@ fn reconcile_app(
         Ok(Some(ExistingAttestedApp::Conflict)) if replaced.is_some() => false,
         Ok(Some(ExistingAttestedApp::Disabled {
             next_probe_at_ms: Some(next),
-        })) if clock() >= next => true,
+        })) if look_due(next, clock()) => true,
         Ok(Some(existing)) => return existing_outcome(existing),
         Ok(None) => false,
         Err(_) => return retry("import_store_failed"),

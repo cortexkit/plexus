@@ -215,6 +215,23 @@ fn not_now_holds_for_a_day_and_only_for_what_the_card_named() {
     assert_eq!(ask(&store, "ada", &["a"], 100 + DAY), AccessAnswer::Asked);
 }
 
+/// Catches a "Not now" from a clock that was a day ahead that holds for two days.
+#[test]
+fn not_now_from_the_future_holds_for_a_day_from_now() {
+    let (_scratch, store) = store("access-not-now-ahead");
+    ask(&store, "ada", &["a"], 1);
+    let request = file(&store, "el_1");
+    store
+        .access_declined(&request.request_id, false, 100 + DAY)
+        .unwrap();
+    assert_eq!(ask(&store, "ada", &["a"], 100), AccessAnswer::Declined);
+    assert_eq!(
+        ask(&store, "ada", &["a"], 100 + DAY - 1),
+        AccessAnswer::Declined
+    );
+    assert_eq!(ask(&store, "ada", &["a"], 100 + DAY), AccessAnswer::Asked);
+}
+
 #[test]
 fn dont_ask_again_holds_until_the_switch_is_on() {
     let (_scratch, store) = store("access-off");
@@ -253,7 +270,7 @@ fn a_new_sign_in_ends_the_request_only_with_everything_in_it() {
     let request = file(&store, "el_1");
     let seen = |at, scopes: Option<&Names>| {
         store
-            .access_signed_in(&request.request_id, at, scopes, 50)
+            .access_signed_in(&request.request_id, at, scopes, &Default::default(), 50)
             .unwrap();
         open(&store)
     };
@@ -298,7 +315,13 @@ fn a_wanted_tool_is_there_when_the_list_has_it() {
     // A grant says nothing about the tools, whatever it holds.
     let granted = set(&["p", "a:use", "b:use"]);
     store
-        .access_signed_in(&request.request_id, 11, Some(&granted), 2)
+        .access_signed_in(
+            &request.request_id,
+            11,
+            Some(&granted),
+            &Default::default(),
+            2,
+        )
         .unwrap();
     let request = open(&store).unwrap();
     assert_eq!(request.lacking(), set(&["Choice a", "Choice b"]));
@@ -360,7 +383,13 @@ fn a_fonso_whose_part_is_there_leaves_the_open_request() {
     assert_eq!(askers(&request), ["ada", "bob", "eve"]);
 
     store
-        .access_signed_in(&request.request_id, 11, Some(&set(&["p"])), 2)
+        .access_signed_in(
+            &request.request_id,
+            11,
+            Some(&set(&["p"])),
+            &Default::default(),
+            2,
+        )
         .unwrap();
     assert_eq!(askers(&open(&store).unwrap()), ["bob", "eve"]);
     assert_eq!(notices(&store), [("ada".into(), true, set(&["p"]))]);
@@ -491,7 +520,13 @@ fn what_is_still_to_be_said_names_the_present_grants() {
     ask(&store, "bob", &["p", "q"], 1);
     let request = file(&store, "el_1");
     store
-        .access_signed_in(&request.request_id, 11, Some(&set(&["p"])), 2)
+        .access_signed_in(
+            &request.request_id,
+            11,
+            Some(&set(&["p"])),
+            &Default::default(),
+            2,
+        )
         .unwrap();
     assert_eq!(store.access_notices(1).unwrap().len(), 1, "to Ada");
 
@@ -537,6 +572,37 @@ fn a_restored_request_loses_the_fonsos_whose_grants_were_revoked_since() {
     assert_eq!(closings(&store), [("el_1".into(), None)]);
 }
 
+/// Catches a sign-in that nobody notices, because the one before was dated by a
+/// clock that was ahead, and an older list of the vault that undoes a new one.
+#[test]
+fn an_earlier_time_counts_against_a_sign_in_that_was_known_before() {
+    let (_scratch, store) = store("access-clock");
+    let too_early = store.known_sign_ins().unwrap();
+    ask(&store, "ada", &["p"], 1);
+    want(&store, "ada", "a", 1);
+    let request = file(&store, "el_1");
+    let granted = set(&["p"]);
+    let seen = |known: &KnownSignIns| {
+        store
+            .access_signed_in(&request.request_id, 9, Some(&granted), known, 2)
+            .unwrap();
+        open(&store).unwrap()
+    };
+    // The refused call asked the vault later, so this list is an older one.
+    assert_eq!(seen(&too_early), request);
+
+    let known = store.known_sign_ins().unwrap();
+    assert!(known.any_later_than(|_| Some(9)));
+    assert!(!known.any_later_than(|_| Some(10)));
+    let after = seen(&known);
+    assert_eq!(after.signed_in_at_ms, Some(9));
+    assert_eq!(after.lacking(), set(&["Choice a"]));
+    assert!(listed(&store, 9, &["other"]).unwrap().listed_without);
+    // The vault isn't asked twice each time from now on.
+    let known = store.known_sign_ins().unwrap();
+    assert!(!known.any_later_than(|_| Some(9)));
+}
+
 /// Another account's list says nothing about the request.
 #[test]
 fn only_a_list_of_the_same_account_decides() {
@@ -560,7 +626,7 @@ fn an_answer_that_came_before_the_closing_counts() {
     ask(&store, "ada", &["a"], 1);
     let request = file(&store, "el_1");
     store
-        .access_signed_in(&request.request_id, 11, None, 2)
+        .access_signed_in(&request.request_id, 11, None, &Default::default(), 2)
         .unwrap();
     let closing = store.access_card_closings().unwrap().remove(0);
     store.access_card_closed(&closing, true, 3).unwrap();

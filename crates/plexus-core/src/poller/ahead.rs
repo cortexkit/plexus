@@ -4,6 +4,11 @@
 //! older and passes over what is. Made while the clock was a day fast, it would
 //! stay silent for a day. So such a time goes back to now before the poll.
 //! Reading a time span twice does no harm, because each event has a key.
+//!
+//! What happened between the wrong time's writing and that poll isn't told any
+//! more, and a gap says so. If this computer stays off until the wrong time has
+//! passed, that time looks like any other: nothing here tells that it was
+//! written too early, so then neither happens.
 
 use std::borrow::Cow;
 
@@ -65,20 +70,21 @@ where
         };
         let latest = now.saturating_add(CLOCK_TOLERANCE_MS);
         let cursor = position_back_at(watch, latest, now);
-        if cursor.is_none()
-            && watch.created_at_ms <= latest
-            && !store
-                .outside_watch_starts_after(&watch.subscription_id, latest)
-                .map_err(failed)?
-        {
+        let items_ahead = store
+            .outside_watch_starts_after(&watch.subscription_id, latest)
+            .map_err(failed)?;
+        if cursor.is_none() && watch.created_at_ms <= latest && !items_ahead {
             return Ok(Cow::Borrowed(watch));
         }
-        let start = match position(watch) {
-            Some((_, at)) if at <= latest => at.min(now),
-            _ => now,
-        };
+        let read_until = position(watch).map(|(_, at)| at).filter(|at| *at <= latest);
+        // A look at builds goes through the last week again, whatever the
+        // position. Only what comes before the start is passed over there.
+        let skips = (watch.created_at_ms > latest && read_until.is_none())
+            || (cursor.is_some() && watch.cursor_kind != "ci_runs")
+            || items_ahead;
+        let start = read_until.map_or(now, |at| at.min(now));
         store
-            .move_watch_back(watch, cursor.as_ref(), latest, start, now)
+            .move_watch_back(watch, cursor.as_ref(), latest, start, now, skips)
             .map_err(failed)?;
         let mut watch = watch.clone();
         if watch.created_at_ms > latest {

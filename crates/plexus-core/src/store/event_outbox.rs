@@ -494,6 +494,8 @@ const OUTSIDE_FLOW_EVENT_VISIBILITY_SQL: &str = "SELECT EXISTS(
     SELECT 1 FROM github_outside_watches w JOIN trigger_subscriptions s ON s.subscription_id=w.subscription_id
     JOIN event_outbox o ON o.event_key=?1 JOIN trigger_events e ON e.event_id=o.event_id
     WHERE w.flow_id=?2 AND w.agent_id=?3 AND w.expires_at_ms>?4 AND w.last_public_check_at_ms>?5
+      -- A check that far ahead was dated by a wrong clock and says nothing.
+      AND w.last_public_check_at_ms<=?4+300000
       AND s.status='active' AND w.repository=lower(o.repo) AND w.repo_id=o.repo_id
       AND e.activity_at_ms>w.created_at_ms
       AND CASE o.event_name
@@ -1145,6 +1147,12 @@ fn quota_admit(
     conn.execute(
         "DELETE FROM github_actions_quota WHERE reserved_at_ms < ?1",
         [now.saturating_sub(QUOTA_WINDOW_MS)],
+    )?;
+    // A time later than now was written while the clock was fast. Such a request
+    // counts for an hour from now, not until an hour after that time.
+    conn.execute(
+        "UPDATE github_actions_quota SET reserved_at_ms = ?1 WHERE reserved_at_ms > ?1",
+        [now],
     )?;
     let used: i64 = conn.query_row(
         "SELECT COALESCE(SUM(requests), 0) FROM github_actions_quota",

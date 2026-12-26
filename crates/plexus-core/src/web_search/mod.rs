@@ -449,7 +449,8 @@ pub struct VaultChargeMetadata {
 pub struct WebSearchService {
     limiter: RateLimiter,
     cache: ResultCache,
-    /// Epoch milliseconds for rate limiting, cache age and recency windows.
+    /// Epoch milliseconds for cache age and recency windows. The rate limiter
+    /// has a clock of its own.
     /// `fetched_at` always reads the real clock, since it reports an event.
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     chain_backends: std::collections::BTreeMap<&'static str, Arc<dyn WebSearchBackend>>,
@@ -491,11 +492,13 @@ struct CallAudit {
 
 impl WebSearchService {
     pub fn new(backend: Arc<dyn WebSearchBackend>) -> Self {
-        Self::with_clock(backend, Arc::new(crate::storage::now_ms))
+        let mut service = Self::with_clock(backend, Arc::new(crate::storage::now_ms));
+        service.limiter = RateLimiter::default();
+        service
     }
 
-    /// A service reading time from `clock`, so a test can hold a minute still
-    /// while it spends a rate limit.
+    /// A service reading time from `clock`, also for its rate limits, so a test
+    /// can hold a minute still while it spends one.
     pub fn with_clock(
         backend: Arc<dyn WebSearchBackend>,
         clock: Arc<dyn Fn() -> i64 + Send + Sync>,
@@ -513,7 +516,7 @@ impl WebSearchService {
             routing_describe: Default::default(),
             route_fact_publisher: None,
             routes_added_at_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
-            limiter: RateLimiter::default(),
+            limiter: RateLimiter::with_clock(clock.clone()),
             cache: ResultCache::default(),
             clock,
         }
@@ -657,9 +660,12 @@ impl WebSearchService {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(connection_id)
             .copied();
-        until.map_or(0, |until| {
-            u64::try_from(until.saturating_sub((self.clock)())).unwrap_or(0)
-        })
+        let now = (self.clock)();
+        until
+            .filter(|until| !chain::cooldown_over(*until, now))
+            .map_or(0, |until| {
+                u64::try_from(until.saturating_sub(now)).unwrap_or(0)
+            })
     }
 
     /// Run one search for `caller` with the tool's closed argument schema.

@@ -26,10 +26,14 @@ const RETURN_BOUND_MS: i64 = 10 * 60_000;
 const WITHOUT_NOTICE: &str = "event_outbox INDEXED BY idx_event_outbox_pending_v1";
 
 /// Rows that the hub took before `?1` and never gave back. Their notice hasn't
-/// gone out, because it waits for that.
+/// gone out, because it waits for that. `?2` is now: a time that is later by more
+/// than the bound was written with a wrong clock.
 const UNRETURNED: &str = "published_at_ms IS NULL
-    AND hub_phase=1 AND COALESCE(hub_sent_at_ms,created_at_ms)<?1
+    AND hub_phase=1 AND (COALESCE(hub_sent_at_ms,created_at_ms)<?1
+        OR COALESCE(hub_sent_at_ms,created_at_ms)>?2+600000)
     AND EXISTS (SELECT 1 FROM trigger_events e WHERE e.event_id=event_outbox.event_id)";
+
+const _: () = assert!(RETURN_BOUND_MS == 600_000);
 
 /// Computers can run different versions during a rollout. Mark each new field
 /// `#[serde(default)]` so newer consumers can read records from older publishers.
@@ -231,7 +235,7 @@ impl PlexusStore {
         let any: bool = self.inner.with_read(|conn| {
             conn.query_row(
                 &format!("SELECT EXISTS(SELECT 1 FROM {WITHOUT_NOTICE} WHERE {UNRETURNED})"),
-                [before],
+                (before, now),
                 |row| row.get(0),
             )
         })?;
@@ -253,7 +257,7 @@ impl PlexusStore {
             )?;
             conn.execute(
                 &format!("UPDATE {WITHOUT_NOTICE} SET hub_phase=0 WHERE {UNRETURNED}"),
-                [before],
+                (before, now),
             )
         })
     }

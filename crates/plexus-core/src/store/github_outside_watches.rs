@@ -44,6 +44,19 @@ macro_rules! polled_by_ordinary_watch {
 }
 pub(super) use polled_by_ordinary_watch;
 
+/// How long a watch is kept after its end. If the clock was ahead, that end
+/// hasn't come yet, and the flow won't ask for its watch again.
+const KEEP_ENDED_MS: i64 = 48 * HOUR_MS;
+
+/// How far ahead of this computer's clock the time of a public check may be. The
+/// times are shared, and the computer that asks GitHub can have a slightly
+/// different clock. A later time was written with a wrong one and says nothing.
+const CHECK_AHEAD_MS: i64 = 300_000;
+
+/// Why the poll that a flow's watches share is retired while they're kept: the
+/// time of each of them is over.
+const ENDED: &str = "flow_watch_ended";
+
 pub(crate) struct OutsidePoll {
     pub(crate) repo_id: Option<i64>,
     pub(crate) missing_grant: bool,
@@ -90,7 +103,9 @@ pub(super) fn outside_watch_poll_on_conn(
         });
         let expiry: i64 = row.get(1)?;
         let checked: i64 = row.get(2)?;
-        if expiry > now && checked > now.saturating_sub(HOUR_MS) {
+        let checked_lately =
+            now.saturating_sub(HOUR_MS) < checked && checked <= now.saturating_add(CHECK_AHEAD_MS);
+        if expiry > now && checked_lately {
             let repo_id = row.get(3)?;
             if poll.repo_id.is_some_and(|prior| prior != repo_id) {
                 // Two computers can check opposite sides of a name transfer.
@@ -325,9 +340,27 @@ impl PlexusStore {
         now: i64,
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            let removed = retire_after_removing(conn, "flow_id=?1 AND agent_id=?2 AND repository=?3 AND kind=?4 AND number=?5 AND expires_at_ms>?6",
-                params![scope.flow_id, scope.agent_id, key.repository, key.kind.as_str(), key.number_key(), now])? > 0;
-            let audit = audit_record("end", BASAL, Some(scope), if removed { "ended" } else { "not_found" }, true);
+            let removed = existing(conn, scope, key, now)?.is_some();
+            // One whose time is over goes as well, or it would come back when the
+            // clock is set back.
+            retire_after_removing(
+                conn,
+                "flow_id=?1 AND agent_id=?2 AND repository=?3 AND kind=?4 AND number=?5",
+                params![
+                    scope.flow_id,
+                    scope.agent_id,
+                    key.repository,
+                    key.kind.as_str(),
+                    key.number_key()
+                ],
+            )?;
+            let audit = audit_record(
+                "end",
+                BASAL,
+                Some(scope),
+                if removed { "ended" } else { "not_found" },
+                true,
+            );
             append_audit_on_conn(conn, &audit, None, None, Some(scope), None)?;
             Ok(removed)
         })
@@ -344,9 +377,37 @@ impl PlexusStore {
     /// about lately stays: the computer was off, or GitHub didn't answer. It is
     /// neither polled nor read meanwhile, and it goes on where it stopped with the
     /// next answer that says public.
+    ///
+    /// The end itself only stops the poll. The watch is deleted later, because a
+    /// deletion reaches the person's other computers and can't be taken back.
     pub(crate) fn expire_outside_watches(&self, now: i64) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            retire_after_removing(conn, "expires_at_ms<=?1", [now])?;
+            retire_after_removing(
+                conn,
+                "expires_at_ms<=?1",
+                [now.saturating_sub(KEEP_ENDED_MS)],
+            )?;
+            // A poll that a person or a removed connection stopped keeps its reason.
+            conn.execute(
+                "UPDATE trigger_subscriptions AS s SET status='retired',suspended_reason=?2,
+                     generation=generation+1
+                 WHERE s.outside_github_watch=1
+                   AND (s.status='active' OR s.status='suspended' AND s.suspended_reason=?3)
+                   AND EXISTS (SELECT 1 FROM github_outside_watches w
+                       WHERE w.subscription_id=s.subscription_id)
+                   AND NOT EXISTS (SELECT 1 FROM github_outside_watches w
+                       WHERE w.subscription_id=s.subscription_id AND w.expires_at_ms>?1)",
+                (now, ENDED, CIRCUIT_BREAKER_SUSPENSION_REASON),
+            )?;
+            // The clock was set back, so the time isn't over after all.
+            conn.execute(
+                "UPDATE trigger_subscriptions AS s SET status='active',suspended_reason=NULL,
+                     generation=generation+1
+                 WHERE s.outside_github_watch=1 AND s.status='retired' AND s.suspended_reason=?2
+                   AND EXISTS (SELECT 1 FROM github_outside_watches w
+                       WHERE w.subscription_id=s.subscription_id AND w.expires_at_ms>?1)",
+                (now, ENDED),
+            )?;
             // Older programs gave such a watch the repository's project. It
             // reports single items to a flow and stands for no project. The
             // label can also come with a shared record from another computer.
@@ -365,9 +426,18 @@ impl PlexusStore {
             let mut query = conn.prepare(
                 "SELECT repository FROM github_outside_watches
                 WHERE expires_at_ms>?1 GROUP BY repository HAVING MAX(last_public_attempt_at_ms)<=?2
+                    -- A time that far ahead was written with a wrong clock.
+                    OR MAX(last_public_attempt_at_ms)>?3
                 ORDER BY MAX(last_public_attempt_at_ms), repository",
             )?;
-            let rows = query.query_map((now, now.saturating_sub(HOUR_MS)), |r| r.get(0))?;
+            let rows = query.query_map(
+                (
+                    now,
+                    now.saturating_sub(HOUR_MS),
+                    now.saturating_add(CHECK_AHEAD_MS),
+                ),
+                |r| r.get(0),
+            )?;
             rows.collect()
         })
     }
@@ -381,7 +451,10 @@ impl PlexusStore {
             let (attempt, check): (Option<i64>, Option<i64>) = conn.query_row(
                 "SELECT MAX(last_public_attempt_at_ms),MAX(last_public_check_at_ms) FROM github_outside_watches WHERE repository=?1 AND expires_at_ms>?2",
                 (repository, now), |r| Ok((r.get(0)?, r.get(1)?)))?;
-            let Some(attempt) = attempt.filter(|at| *at <= now.saturating_sub(HOUR_MS)) else {
+            let due = |at: &i64| {
+                *at <= now.saturating_sub(HOUR_MS) || *at > now.saturating_add(CHECK_AHEAD_MS)
+            };
+            let Some(attempt) = attempt.filter(due) else {
                 return Ok(None);
             };
             conn.execute("UPDATE github_outside_watches SET last_public_attempt_at_ms=?2 WHERE repository=?1", (repository, now))?;
