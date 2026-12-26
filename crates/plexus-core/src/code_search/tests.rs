@@ -271,7 +271,7 @@ fn grant_refusal_without_dispatch_and_candidate_requires_a_module_grant() {
     assert!(f.transport.requests().is_empty());
     // Check candidate selection itself: engine authorization independently checks grants too.
     assert!(
-        backing_connection(&f.store, "direct", 1_790_000_000_000).is_err(),
+        backing_connection(&f.store, "direct", 1_790_000_000_000, false, false).is_err(),
         "candidate selection must require a module grant"
     );
     f.grant("direct");
