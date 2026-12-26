@@ -467,6 +467,9 @@ where
     // The callers are gone. Stopping the background tasks below can take a
     // while, and a person could still approve a waiting search in that time.
     route_bindings.search_waits.close_route(None, None);
+    if let Some(state) = state {
+        state.runtime.routes.stop();
+    }
     // Stop minting before awaiting background shutdown. Work that is already
     // unwinding can still use its existing consumer connections.
     if let Some(registration) = settings.and_then(|settings| settings.registration) {

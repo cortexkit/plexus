@@ -484,6 +484,23 @@ impl PlexusStore {
         })
     }
 
+    /// Find a candidate for lazy registration. The table rechecks its status
+    /// and whether another owner also has this id before it publishes a route.
+    pub(crate) fn live_transport_owner(
+        &self,
+        connection_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT principal FROM connections WHERE connection_id = ?1
+                 AND status IN ('active', 'degraded') LIMIT 1",
+                [connection_id],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
     pub(crate) fn connection_for_dispatch(
         &self,
         principal: &str,

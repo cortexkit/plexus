@@ -72,6 +72,8 @@ pub enum CatalogError {
     /// tables, columns and SQL failures, and binding decryption reports fixed
     /// strings, so no credential byte can reach this text.
     Store(String),
+    /// The connection is absent, inactive or stopping and cannot take calls.
+    ConnectionNotRoutable,
     StaleWrite,
     /// A vendor answered discovery successfully while serving NO tools, and the
     /// connection already knows of some. Treated as a failed observation rather
@@ -122,6 +124,7 @@ impl std::fmt::Display for CatalogError {
             // was discarding a cause it was holding.
             Self::Transport(error) => write!(formatter, "MCP catalog refresh failed: {error}"),
             Self::Store(cause) => write!(formatter, "catalog store operation failed: {cause}"),
+            Self::ConnectionNotRoutable => formatter.write_str("connection is not routable"),
             Self::StaleWrite => formatter.write_str("catalog is stale and writes are blocked"),
             Self::EmptyDiscovery => formatter.write_str(
                 "vendor served no tools while the connection has active actions; \
@@ -221,7 +224,7 @@ pub fn check_local_server_entry(
     principal: &str,
     connection_id: &str,
 ) -> Result<LocalEntryCheck, CatalogError> {
-    check_local_server_entry_inner(store, route, principal, connection_id, false)
+    check_local_server_entry_inner(store, route, principal, connection_id, None, false)
 }
 
 fn check_local_server_entry_inner(
@@ -229,6 +232,7 @@ fn check_local_server_entry_inner(
     route: &LocalMcpTransport,
     principal: &str,
     connection_id: &str,
+    expected_server: Option<&str>,
     discovery: bool,
 ) -> Result<LocalEntryCheck, CatalogError> {
     let recorded = match store.local_server(principal, connection_id)? {
@@ -239,6 +243,9 @@ fn check_local_server_entry_inner(
             return Err(CatalogError::LocalServer("record_unreadable".into()));
         }
     };
+    if expected_server.is_some_and(|server| server != recorded.server) {
+        return Err(CatalogError::Manifest);
+    }
     let address = discovery.then(|| recorded.tool_listing_address());
     let fail = |start_error| {
         mark_refresh_failed(
@@ -379,6 +386,13 @@ impl Default for CatalogRefreshPolicy {
 type ConnectionRefreshGates =
     std::sync::Mutex<HashMap<(String, String), std::sync::Weak<std::sync::Mutex<()>>>>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoadFor {
+    Registration,
+    Discovery,
+    Dispatch,
+}
+
 /// Store-backed reconciler for the MCP action catalog. It is intentionally
 /// separate from governance: governance still owns every authorization gate,
 /// while this type owns only observation freshness and catalog rows.
@@ -417,6 +431,36 @@ impl CatalogReconciler {
             #[cfg(any(test, feature = "test-support"))]
             endpoint_overrides: Default::default(),
         }
+    }
+
+    /// Use the same catalog loader for boot registration and for a dispatch
+    /// that finds no route. The engine can keep the routes without keeping the
+    /// reconciler alive through this callback.
+    pub fn enable_loading_on_miss(self: &Arc<Self>) {
+        let reconciler = Arc::downgrade(self);
+        self.routes.set_loader(move |connection_id| {
+            let reconciler = reconciler
+                .upgrade()
+                .ok_or(CatalogError::ConnectionNotRoutable)?;
+            let owner = reconciler
+                .store
+                .live_transport_owner(connection_id)?
+                .ok_or(CatalogError::ConnectionNotRoutable)?;
+            let loaded = reconciler
+                .load_connection_inner(&owner, connection_id, None, LoadFor::Dispatch)
+                .map(|_| ());
+            // A revocation during an adapter read can make that read fail
+            // before registration reaches its final status check.
+            if loaded.is_err()
+                && !reconciler
+                    .store
+                    .connection(&owner, connection_id)?
+                    .is_some_and(|row| matches!(row.status.as_str(), "active" | "degraded"))
+            {
+                return Err(CatalogError::ConnectionNotRoutable);
+            }
+            loaded
+        });
     }
 
     /// Share the REST transport that also serves dispatch, so a connection
@@ -782,8 +826,12 @@ impl CatalogReconciler {
         ),
         CatalogError,
     > {
-        let (manifest, prepared) =
-            self.load_connection_inner(principal, connection_id, endpoint_override, true)?;
+        let (manifest, prepared) = self.load_connection_inner(
+            principal,
+            connection_id,
+            endpoint_override,
+            LoadFor::Discovery,
+        )?;
         // Whether a credential is required is decided by the REVIEWED MANIFEST,
         // never inferred just from a missing binding. Only auth.mode = none or
         // optional_api_key permits an anonymous request. A bound optional key
@@ -849,7 +897,12 @@ impl CatalogReconciler {
         connection_id: &str,
         endpoint_override: Option<&str>,
     ) -> Result<(Arc<AppManifest>, PreparedConnection), CatalogError> {
-        self.load_connection_inner(principal, connection_id, endpoint_override, false)
+        self.load_connection_inner(
+            principal,
+            connection_id,
+            endpoint_override,
+            LoadFor::Registration,
+        )
     }
 
     fn load_connection_inner(
@@ -857,7 +910,7 @@ impl CatalogReconciler {
         principal: &str,
         connection_id: &str,
         endpoint_override: Option<&str>,
-        discovery: bool,
+        load_for: LoadFor,
     ) -> Result<(Arc<AppManifest>, PreparedConnection), CatalogError> {
         #[cfg(not(any(test, feature = "test-support")))]
         if endpoint_override.is_some() {
@@ -881,7 +934,11 @@ impl CatalogReconciler {
             .store
             .connection(principal, connection_id)
             .map_err(CatalogError::from)?
-            .ok_or_else(|| CatalogError::Store("connection row not found".to_string()))?;
+            .ok_or(CatalogError::ConnectionNotRoutable)?;
+        let require_live = load_for == LoadFor::Dispatch;
+        if require_live && !matches!(connection.status.as_str(), "active" | "degraded") {
+            return Err(CatalogError::ConnectionNotRoutable);
+        }
         // Only a connection that records a local server's adapter entry may
         // carry the `mcp_stdio` transport; every other stored manifest is
         // held to the catalog rule that refuses it.
@@ -928,6 +985,7 @@ impl CatalogReconciler {
                     principal,
                     &connection,
                     Way::McpRemote(mcp_connection.clone()),
+                    require_live,
                 )?;
                 PreparedConnection::Mcp(mcp_connection)
             }
@@ -952,6 +1010,7 @@ impl CatalogReconciler {
                     principal,
                     &connection,
                     Way::Rest(rest_connection.clone()),
+                    require_live,
                 )?;
                 PreparedConnection::Rest(rest_connection)
             }
@@ -972,7 +1031,8 @@ impl CatalogReconciler {
                     route,
                     principal,
                     connection_id,
-                    discovery,
+                    Some(&route_connection.server),
+                    load_for == LoadFor::Discovery,
                 ) {
                     self.routes.remove(connection_id);
                     return Err(error);
@@ -982,6 +1042,7 @@ impl CatalogReconciler {
                     principal,
                     &connection,
                     Way::Local(route_connection.clone()),
+                    require_live,
                 )?;
                 PreparedConnection::Route(route_connection)
             }

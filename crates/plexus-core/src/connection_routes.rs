@@ -2,14 +2,16 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use crate::catalog::{CatalogError, LocalMcpTransport};
+use crate::http_support::TransportClock;
 use crate::mcp_remote::{McpConnection, McpRemoteTransport};
 use crate::mcp_route::McpRouteConnection;
 use crate::rest_api::{RestConnection, RestTransport};
 use crate::storage::{ConnectionRecord, PlexusStore};
-use crate::transport::{BeforeSend, Transport, TransportRequest, TransportResponse};
+use crate::transport::{BeforeSend, Retryability, Transport, TransportRequest, TransportResponse};
 use crate::ResolvedCredential;
 
 pub(crate) enum Way {
@@ -53,12 +55,40 @@ struct Registered {
     generation: i64,
 }
 
+const MAX_LOADS: usize = 8;
+const LOAD_WAIT: Duration = Duration::from_secs(5);
+const FAILED_LOAD_PAUSE: Duration = Duration::from_secs(30);
+
+type Loader = dyn Fn(&str) -> Result<(), CatalogError> + Send + Sync;
+type Load = OnceLock<Result<(), Miss>>;
+
+#[derive(Clone, Copy)]
+enum Miss {
+    Final,
+    Retry,
+}
+
+#[derive(Default)]
+struct Table {
+    routes: HashMap<String, Registered>,
+    loading: HashMap<String, Arc<Load>>,
+    failed: HashMap<String, (Instant, Miss)>,
+    stopped: bool,
+}
+
+struct Shared {
+    table: Mutex<Table>,
+    changed: Condvar,
+    clock: TransportClock,
+}
+
 /// Owns the table and keeps it in step with the transports' configurations.
 pub struct ConnectionRoutes {
     pub(crate) mcp: Arc<McpRemoteTransport>,
     pub(crate) rest: Arc<RestTransport>,
     pub(crate) local: Option<Arc<LocalMcpTransport>>,
-    table: Mutex<HashMap<String, Registered>>,
+    shared: Arc<Shared>,
+    loader: OnceLock<Arc<Loader>>,
 }
 
 impl ConnectionRoutes {
@@ -71,7 +101,27 @@ impl ConnectionRoutes {
             mcp,
             rest,
             local,
-            table: Mutex::default(),
+            shared: Arc::new(Shared {
+                table: Mutex::default(),
+                changed: Condvar::new(),
+                clock: TransportClock::real(),
+            }),
+            loader: OnceLock::new(),
+        }
+    }
+
+    pub(crate) fn set_loader(
+        &self,
+        loader: impl Fn(&str) -> Result<(), CatalogError> + Send + Sync + 'static,
+    ) {
+        let _ = self.loader.set(Arc::new(loader));
+    }
+
+    /// End pending dispatch waits and prevent late loads from publishing routes.
+    pub fn stop(&self) {
+        if let Ok(mut table) = self.shared.table.lock() {
+            table.stopped = true;
+            self.shared.changed.notify_all();
         }
     }
 
@@ -85,13 +135,99 @@ impl ConnectionRoutes {
     }
 
     pub fn remove(&self, connection_id: &str) {
-        if let Ok(mut table) = self.table.lock() {
-            self.remove_locked(&mut table, connection_id);
+        if let Ok(mut table) = self.shared.table.lock() {
+            self.remove_locked(&mut table.routes, connection_id);
         }
     }
 
     fn lookup(&self, connection_id: &str) -> Option<Route> {
-        Some(self.table.lock().ok()?.get(connection_id)?.route.clone())
+        Some(
+            self.shared
+                .table
+                .lock()
+                .ok()?
+                .routes
+                .get(connection_id)?
+                .route
+                .clone(),
+        )
+    }
+
+    fn lookup_or_load(&self, id: &str) -> Result<Route, Miss> {
+        let mut table = self.shared.table.lock().map_err(|_| Miss::Retry)?;
+        if table.stopped {
+            return Err(Miss::Final);
+        }
+        if let Some(registered) = table.routes.get(id) {
+            return Ok(registered.route.clone());
+        }
+        let start = self.shared.clock.now();
+        let load = if let Some(load) = table.loading.get(id) {
+            load.clone()
+        } else {
+            let loader = self.loader.get().ok_or(Miss::Final)?;
+            table.failed.retain(|_, (until, _)| *until > start);
+            if let Some((_, miss)) = table.failed.get(id) {
+                return Err(*miss);
+            }
+            if table.loading.len() >= MAX_LOADS {
+                return Err(Miss::Retry);
+            }
+            let load = Arc::new(Load::new());
+            table.loading.insert(id.to_owned(), load.clone());
+            drop(table);
+            self.start_load(id, loader.clone(), load.clone());
+            table = self.shared.table.lock().map_err(|_| Miss::Retry)?;
+            load
+        };
+        let deadline = start + LOAD_WAIT;
+        loop {
+            if table.stopped {
+                return Err(Miss::Final);
+            }
+            let remaining = deadline.saturating_duration_since(self.shared.clock.now());
+            if remaining.is_zero() {
+                return Err(Miss::Retry);
+            }
+            if let Some(result) = load.get() {
+                (*result)?;
+                return table
+                    .routes
+                    .get(id)
+                    .map(|registered| registered.route.clone())
+                    .ok_or(Miss::Final);
+            }
+            (table, _) = self
+                .shared
+                .changed
+                .wait_timeout(table, remaining)
+                .map_err(|_| Miss::Retry)?;
+        }
+    }
+
+    fn start_load(&self, id: &str, loader: Arc<Loader>, load: Arc<Load>) {
+        let shared = self.shared.clone();
+        let connection_id = id.to_owned();
+        let worker_load = load.clone();
+        let worker = std::thread::Builder::new()
+            .name("plexus-connection-load".into())
+            .spawn(move || {
+                let result = if shared.table.lock().is_ok_and(|table| !table.stopped) {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        loader(&connection_id)
+                    }))
+                    .unwrap_or_else(|_| {
+                        Err(CatalogError::Store("connection loader panicked".into()))
+                    })
+                } else {
+                    Err(CatalogError::ConnectionNotRoutable)
+                };
+                shared.finish_load(&connection_id, &worker_load, result);
+            });
+        if let Err(error) = worker {
+            self.shared
+                .finish_load(id, &load, Err(CatalogError::Store(error.to_string())));
+        }
     }
 
     /// Only catalog loading publishes a route. The status and owner are read
@@ -102,21 +238,25 @@ impl ConnectionRoutes {
         principal: &str,
         loaded: &ConnectionRecord,
         way: Way,
+        require_live: bool,
     ) -> Result<(), CatalogError> {
         let connection_id = &loaded.connection_id;
-        let mut table = self.table.lock().map_err(|_| {
+        let mut table = self.shared.table.lock().map_err(|_| {
             CatalogError::Store("transport registration lock is unavailable".into())
         })?;
+        if table.stopped {
+            return Err(CatalogError::ConnectionNotRoutable);
+        }
         let current = store
             .connection(principal, connection_id)?
-            .ok_or_else(|| CatalogError::Store("connection row not found".into()))?;
-        if matches!(current.status.as_str(), "disabled" | "revoked") {
-            return Err(CatalogError::Store(
-                "connection transport is disabled or revoked".into(),
-            ));
+            .ok_or(CatalogError::ConnectionNotRoutable)?;
+        if matches!(current.status.as_str(), "disabled" | "revoked")
+            || (require_live && !matches!(current.status.as_str(), "active" | "degraded"))
+        {
+            return Err(CatalogError::ConnectionNotRoutable);
         }
         if let Some(other) = store.other_transport_owner(principal, connection_id)? {
-            self.remove_locked(&mut table, connection_id);
+            self.remove_locked(&mut table.routes, connection_id);
             tracing::error!(
                 target: "transport",
                 %connection_id,
@@ -136,7 +276,8 @@ impl ConnectionRoutes {
         {
             return Err(CatalogError::Superseded);
         }
-        self.set(&mut table, current, way);
+        table.failed.remove(connection_id);
+        self.set(&mut table.routes, current, way);
         Ok(())
     }
 
@@ -199,6 +340,36 @@ impl ConnectionRoutes {
     }
 }
 
+impl Shared {
+    fn finish_load(&self, id: &str, load: &Load, result: Result<(), CatalogError>) {
+        let result = match result {
+            Ok(()) => Ok(()),
+            Err(CatalogError::ConnectionNotRoutable) => Err(Miss::Final),
+            Err(error) => {
+                tracing::warn!(
+                    target: "catalog",
+                    connection_id = %id,
+                    %error,
+                    "connection could not be loaded for dispatch"
+                );
+                Err(Miss::Retry)
+            }
+        };
+        if let Ok(mut table) = self.table.lock() {
+            if let Err(miss) = result {
+                if !table.stopped && !table.routes.contains_key(id) {
+                    table
+                        .failed
+                        .insert(id.to_owned(), (self.clock.now() + FAILED_LOAD_PAUSE, miss));
+                }
+            }
+            let _ = load.set(result);
+            table.loading.remove(id);
+            self.changed.notify_all();
+        }
+    }
+}
+
 impl Transport for ConnectionRoutes {
     fn dispatch(
         &self,
@@ -223,13 +394,14 @@ impl Transport for ConnectionRoutes {
         github_facade: bool,
         before_send: &mut BeforeSend<'_>,
     ) -> TransportResponse {
-        let Some(route) = self.lookup(&request.connection_id) else {
-            return if github_facade {
-                not_registered()
-            } else {
-                self.mcp
-                    .dispatch_after_check(request, credential, false, before_send)
-            };
+        let route = match self.lookup_or_load(&request.connection_id) {
+            Ok(route) => route,
+            Err(Miss::Final) => return not_registered(),
+            Err(Miss::Retry) => return TransportResponse {
+                retryability: Retryability::AutoRetryable,
+                error_message: Some("Service Connections couldn't load this connection. Nothing was sent. Try again in a minute.".into()),
+                ..not_registered()
+            },
         };
         if github_facade && !route.is_rest() {
             return not_registered();
@@ -265,3 +437,6 @@ impl Transport for ConnectionRoutes {
 fn not_registered() -> TransportResponse {
     TransportResponse::vendor_error("connection_not_registered").not_sent()
 }
+
+#[cfg(test)]
+mod tests;

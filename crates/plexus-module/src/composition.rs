@@ -465,6 +465,7 @@ impl ModuleRuntime {
             routes.clone(),
             CatalogRefreshPolicy::default(),
         ));
+        reconciler.enable_loading_on_miss();
         let agent_registry = peers.agent_registry;
         let github_handle_credentials = peers.handle_credentials;
         let engine = GovernanceEngine::new(
@@ -580,6 +581,7 @@ impl ModuleRuntime {
             routes.clone(),
             CatalogRefreshPolicy::default(),
         ));
+        reconciler.enable_loading_on_miss();
         let agent_registry: Arc<dyn AgentRegistry> =
             Arc::new(StubAgentRegistry::default().with_local_bots());
         let engine = GovernanceEngine::new(
@@ -672,6 +674,7 @@ impl ModuleRuntime {
             routes.clone(),
             CatalogRefreshPolicy::default(),
         ));
+        reconciler.enable_loading_on_miss();
         let agent_registry: Arc<dyn AgentRegistry> =
             Arc::new(StubAgentRegistry::default().with_local_bots());
         let engine = GovernanceEngine::new(
