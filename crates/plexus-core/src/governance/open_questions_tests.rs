@@ -17,6 +17,7 @@ const OWN_CARDS: &str = "consent-own-cards/v1";
 const PLUGIN: &str = "@cortexkit/plugin-mock";
 const TAKE_OVER: &str = "consent-take-over/v1";
 const CEDAR: &str = "agent-a";
+const BIRCH: &str = "agent-b";
 
 #[derive(Clone)]
 struct Card {
@@ -237,28 +238,22 @@ fn rig(declares: &[&'static str]) -> Rig {
     let engine = fixture(false, "ask_first")
         .with_scope_reader(Arc::new(Daemon(desk.clone())))
         .with_consent_cards(Arc::new(ConsentCards::new(desk.clone())));
-    engine
-        .store()
-        .insert_grant(&GrantInput {
-            grant_id: "cedar".into(),
-            principal: "direct".into(),
-            connection_id: "connection".into(),
-            grantee_principal: "direct".into(),
-            risk_ceiling: "write".into(),
-            action_selectors: vec!["write_item".into()],
-            authority_kind: AUTHORITY_INVOKE.into(),
-            expires_at: None,
-        })
-        .unwrap();
-    // A program only calls plugins, so the connection is one that Cedar may use.
-    for grant_id in ["plugin", "cedars-plugin"] {
+    // A program only calls plugins, so the connection is one that both Fonsos may use.
+    let grants = [
+        ("plugin", PLUGIN_CARRIER, None),
+        ("cedar", "direct", Some(CEDAR)),
+        ("cedars-plugin", PLUGIN_CARRIER, Some(CEDAR)),
+        ("birch", "direct", Some(BIRCH)),
+        ("birchs-plugin", PLUGIN_CARRIER, Some(BIRCH)),
+    ];
+    for (grant_id, grantee, _) in grants {
         engine
             .store()
             .insert_grant(&GrantInput {
                 grant_id: grant_id.into(),
                 principal: "direct".into(),
                 connection_id: "connection".into(),
-                grantee_principal: PLUGIN_CARRIER.into(),
+                grantee_principal: grantee.into(),
                 risk_ceiling: "write".into(),
                 action_selectors: vec!["write_item".into()],
                 authority_kind: AUTHORITY_INVOKE.into(),
@@ -267,10 +262,12 @@ fn rig(declares: &[&'static str]) -> Rig {
             .unwrap();
     }
     engine.store().sql_for_test(|conn| {
-        conn.execute(
-            "UPDATE grants SET agent_id=?1 WHERE grant_id IN ('cedar','cedars-plugin')",
-            [CEDAR],
-        )?;
+        for (grant_id, _, agent) in grants {
+            conn.execute(
+                "UPDATE grants SET agent_id=?1 WHERE grant_id=?2",
+                (agent, grant_id),
+            )?;
+        }
         conn.execute(
             "UPDATE app_manifests SET plugin_package=?1 WHERE key='mock'",
             [PLUGIN],
@@ -675,10 +672,10 @@ fn the_same_call_of_another_fonso_gets_its_own_card() {
     let rig = rig(&[OWN_CARDS]);
     let cedar = pending(rig.chat("chat", "Milk"));
     let birch = CallScope {
-        agent_id: Some("agent-b".into()),
+        agent_id: Some(BIRCH.into()),
         ..session("chat-of-birch")
     };
-    let request = call(&["Milk"]).with_scope_attribution_only(birch);
+    let request = call(&["Milk"]).with_scope(birch);
     let birch = pending(rig.engine.invoke_held(request, soon()));
     assert_ne!(cedar, birch);
     assert_ne!(
