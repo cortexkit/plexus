@@ -109,13 +109,21 @@ fn polling_compares_an_item_with_the_version_that_a_webhook_brought() {
             CommitOutcome::Stored
         );
         // The people who wrote after this moment made the next change.
-        assert_eq!(
-            store
-                .previous_event_observed_at("direct", "github", action, "7")
-                .unwrap(),
-            parse_to_millis(&at(20)),
-            "{action}"
-        );
+        for (version, before) in [(5, None), (10, Some(10)), (15, Some(10)), (30, Some(20))] {
+            assert_eq!(
+                store
+                    .previous_event_observed_at(
+                        "direct",
+                        "github",
+                        action,
+                        "7",
+                        parse_to_millis(&at(version))
+                    )
+                    .unwrap(),
+                before.and_then(|second| parse_to_millis(&at(second))),
+                "{action} at {version}"
+            );
+        }
         assert_eq!(polled(&store, action, "CLOSED", 30), "updated", "{action}");
         assert_eq!(polled(&store, action, "OPEN", 40), "reopened", "{action}");
     }

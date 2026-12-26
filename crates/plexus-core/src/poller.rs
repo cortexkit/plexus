@@ -3245,6 +3245,7 @@ where
                             &subscription.connection_id,
                             &subscription.subscription_id,
                             &event.vendor_event_id,
+                            event.activity_at_ms,
                         )
                         .map_err(|error| {
                             EnrichmentFailure::new(
