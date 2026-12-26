@@ -152,6 +152,19 @@ pub(super) fn spawn(
                 crate::fleet_guard::opened(&state)
                     .map_err(|error| ModuleError::Message(format!("shared permissions: {error}")))?;
 
+                // For the same reason: a server that the person removed since goes
+                // again, before it's asked for its tools.
+                let removed = state.store().remove_restored_servers().map_err(|error| {
+                    ModuleError::Message(format!("removed servers: {error}"))
+                })?;
+                for connection_id in &removed {
+                    tracing::info!(
+                        target: "catalog",
+                        %connection_id,
+                        "added server of a restored backup removed again"
+                    );
+                }
+
                 // For the same reason: what a plugin mustn't have goes before its
                 // connection is registered below, and not only with the vault's
                 // first list, which can be late.
