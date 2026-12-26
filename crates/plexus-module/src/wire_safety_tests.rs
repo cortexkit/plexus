@@ -643,7 +643,7 @@ fn quota_configuration_records_a_write_not_a_read() {
         &state,
         "direct",
         &json!({
-            "backend":state.runtime.web_search.backend_name(), "per_caller_per_minute":30,
+            "backend":"exa", "per_caller_per_minute":30,
             "per_backend_per_minute":60, "dry_run":false,
         }),
     );

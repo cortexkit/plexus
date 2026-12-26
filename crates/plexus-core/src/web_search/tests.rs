@@ -399,14 +399,13 @@ fn ungranted_callers_cannot_drain_the_shared_backend_bucket() {
 /// grantee, the same target the pre-flight grant check reports.
 #[test]
 fn engine_grant_refusals_name_the_calling_module() {
-    let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 0));
     let cause = crate::grant_refusal::Cause::Missing;
     let denial = Denial::GrantRefusal(crate::grant_refusal::GrantRefusal::new(
         WebSearchService::grant_target("direct"),
         cause,
     ));
     assert_eq!(
-        service.refusal_for_denial("direct", &denial),
+        WebSearchService::refusal_for_denial("exa", "direct", &denial),
         WebSearchRefusal::Grant(crate::grant_refusal::GrantRefusal::new(
             WebSearchService::grant_target("direct"),
             cause,

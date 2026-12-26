@@ -426,10 +426,9 @@ pub struct VaultChargeMetadata {
     pub has_monthly_allowance: bool,
 }
 
-/// The long-lived web search state: compatibility backend, chain backends,
-/// rate limiter and result cache. One instance serves every caller of the module.
+/// The long-lived web search state: backends, rate limiter and result cache.
+/// One instance serves every caller of the module.
 pub struct WebSearchService {
-    backend: Arc<dyn WebSearchBackend>,
     limiter: RateLimiter,
     cache: ResultCache,
     /// Epoch milliseconds for rate limiting, cache age and recency windows.
@@ -481,7 +480,7 @@ impl WebSearchService {
         clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     ) -> Self {
         Self {
-            chain_backends: [(backend.name(), backend.clone())].into(),
+            chain_backends: [(backend.name(), backend)].into(),
             chain_cooldowns: Default::default(),
             chain_problems: Default::default(),
             router: None,
@@ -492,7 +491,6 @@ impl WebSearchService {
             routing_describe: Default::default(),
             route_fact_publisher: None,
             routes_added_at_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
-            backend,
             limiter: RateLimiter::default(),
             cache: ResultCache::default(),
             clock,
@@ -604,10 +602,6 @@ impl WebSearchService {
             .iter()
             .filter_map(registered_backend)
             .fold(Self::exa(), Self::with_chain_backend)
-    }
-
-    pub fn backend_name(&self) -> &'static str {
-        self.backend.name()
     }
 
     /// The names of the providers a search can dispatch to, in name order.
@@ -839,30 +833,6 @@ impl WebSearchService {
         self.run_chain(engine, &query, now_ms, audit)
     }
 
-    fn backing_connection_for(
-        &self,
-        store: &PlexusStore,
-        caller: &str,
-        now_ms: i64,
-        is_flow: bool,
-        backend: chain::BackendIdentity,
-        target: crate::grant_refusal::GrantTarget,
-    ) -> Result<(ConnectionRecord, CatalogAction), WebSearchRefusal> {
-        facade::resolve_connection(
-            store,
-            caller,
-            now_ms,
-            is_flow,
-            facade::SearchTarget {
-                tool: facade::SearchTool::Web,
-                app_key: backend.app_key,
-                action: backend.action,
-            },
-            target,
-        )
-        .map_err(|denial| self.refusal_from(denial))
-    }
-
     pub fn grant_target(caller: &str) -> crate::grant_refusal::GrantTarget {
         crate::grant_refusal::GrantTarget::new(
             crate::grant_refusal::Layer::Module,
@@ -891,7 +861,8 @@ impl WebSearchService {
             let effect = self
                 .resolve_provider(store, caller, now, true, false, provider)
                 .and_then(|(connection, action)| {
-                    self.policy_effect(store, &connection, &action, now)
+                    facade::policy_effect(store, facade::SearchTool::Web, &connection, &action, now)
+                        .map_err(|denial| Self::refusal_from(provider.name, denial))
                 });
             if effect == Ok("allow") {
                 return effect;
@@ -906,33 +877,20 @@ impl WebSearchService {
             .map_err(|refusal| Self::module_grant_refusal(refusal, caller))
     }
 
-    fn policy_effect(
-        &self,
-        store: &PlexusStore,
-        connection: &ConnectionRecord,
-        action: &CatalogAction,
-        now: i64,
-    ) -> Result<&'static str, WebSearchRefusal> {
-        facade::policy_effect(store, facade::SearchTool::Web, connection, action, now)
-            .map_err(|denial| self.refusal_from(denial))
-    }
-
-    fn unavailable(&self) -> WebSearchRefusal {
-        WebSearchRefusal::BackendUnavailable {
-            backend: self.backend.name().to_string(),
-        }
-    }
-
     /// Map a governance denial met in `authorize` onto the tool's closed
     /// refusal set. A grant refusal names `caller` as the grantee, the same
     /// target the pre-flight grant check reports, so the operator is told to
     /// grant the module that actually asked.
-    fn refusal_for_denial(&self, caller: &str, denial: &Denial) -> WebSearchRefusal {
-        self.refusal_from(facade::denial_for(denial, Self::grant_target(caller)))
+    fn refusal_for_denial(provider: &str, caller: &str, denial: &Denial) -> WebSearchRefusal {
+        Self::refusal_from(
+            provider,
+            facade::denial_for(denial, Self::grant_target(caller)),
+        )
     }
 
-    /// Name a shared search denial in web_search's refusal set.
-    fn refusal_from(&self, denial: facade::SearchDenial) -> WebSearchRefusal {
+    /// Name a shared search denial, met at `provider`, in web_search's refusal
+    /// set.
+    fn refusal_from(provider: &str, denial: facade::SearchDenial) -> WebSearchRefusal {
         use facade::SearchDenial;
         match denial {
             SearchDenial::NotGranted => WebSearchRefusal::NotGranted,
@@ -941,7 +899,7 @@ impl WebSearchService {
             SearchDenial::Ambiguous => WebSearchRefusal::BackendAmbiguous,
             SearchDenial::AskFirst => WebSearchRefusal::PerCallApprovalUnsupported,
             SearchDenial::Quarantined => WebSearchRefusal::BackendQuarantined {
-                backend: self.backend.name().to_string(),
+                backend: provider.to_string(),
             },
             SearchDenial::Throttled { retry_after_ms } => {
                 WebSearchRefusal::RateLimited { retry_after_ms }
@@ -951,7 +909,9 @@ impl WebSearchService {
             }
             SearchDenial::ConnectionUnusable
             | SearchDenial::NoConnection(_)
-            | SearchDenial::Unavailable => self.unavailable(),
+            | SearchDenial::Unavailable => WebSearchRefusal::BackendUnavailable {
+                backend: provider.to_string(),
+            },
         }
     }
 
@@ -978,16 +938,11 @@ impl WebSearchService {
             },
             Err(refusal) => audit.search.refused(refusal.code()),
         };
-        let (app_key, action) = match &audit.chain {
-            None => (
-                Some(self.backend.app_key().to_string()),
-                Some(self.backend.action().to_string()),
-            ),
-            Some(chain) => (
-                chain.attempted.map(|backend| backend.app_key.to_string()),
-                chain.attempted.map(|backend| backend.action.to_string()),
-            ),
-        };
+        // A search refused before a provider was chosen names no app: nobody was
+        // asked, and the person may not even have connected one.
+        let attempted = audit.chain.as_ref().and_then(|chain| chain.attempted);
+        let app_key = attempted.map(|provider| provider.app_key.to_string());
+        let action = attempted.map(|provider| provider.action.to_string());
         let summary = audit.search.summary(match &audit.chain {
             None => Map::new(),
             Some(chain) => Map::from_iter([

@@ -3017,6 +3017,57 @@ async fn typed_flow_web_search_ref_restores_without_an_exa_connection() {
     assert_eq!(requests[0].connection_id, "conn-tavily");
 }
 
+/// The history names the service that was asked. A search refused before one was
+/// chosen must not appear as a call to a service that isn't even connected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_search_refused_before_a_provider_is_chosen_names_no_service() {
+    let mut fixture = Fixture::new("refused-names-no-service");
+    fixture.web_search = Arc::new(
+        WebSearchService::production()
+            .with_router(plexus_core::web_search::routing::fake::FakeRouter::in_table_order()),
+    );
+    fixture.sql(&format!(
+        "UPDATE connections SET status='revoked' WHERE connection_id='{CONNECTION}'"
+    ));
+    fixture.add_provider_connection("conn-tavily", "tavily_rest");
+    fixture.grant("tavily-direct", "conn-tavily", &Principal::Direct);
+    fixture
+        .transport
+        .set_response(MockResponse::Success(json!({"results": [
+            {"url": "https://a.example/", "title": "A", "content": "text"}
+        ]})));
+
+    for (arguments, refusal) in [
+        (json!({"query": ""}), Some("invalid_query")),
+        (
+            json!({"query": "site:github.com/owner/repo/blob/main/lib.rs"}),
+            Some("web_search_code_lookup"),
+        ),
+        (
+            json!({"resume_id": "not a resume id"}),
+            Some("invalid_request"),
+        ),
+        (json!({"query": "rust async book"}), None),
+    ] {
+        let reply = fixture.search(Principal::Direct, arguments).await;
+        assert_eq!(code(&reply), refusal.unwrap_or(""), "{reply}");
+        let rows = fixture.store.list_audit("direct").unwrap();
+        let row = rows
+            .iter()
+            .filter(|row| row.gate.as_deref() == Some("web_search"))
+            .max_by_key(|row| row.journal_id)
+            .unwrap();
+        let served = refusal.is_none();
+        assert_eq!(row.app_key.as_deref(), served.then_some("tavily_rest"));
+        assert_eq!(row.action.as_deref(), served.then_some("search"));
+        assert_eq!(
+            row.outcome.as_deref(),
+            Some(if served { "completed" } else { "not_sent" })
+        );
+    }
+    assert_eq!(fixture.requests(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn typed_would_ask_policy_projection_matches_flow_without_reservations() {
     let fixture = Fixture::new("typed-policy");
