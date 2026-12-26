@@ -101,17 +101,22 @@ pub(super) const WAITS_BESIDE_THE_APP: &str = "(EXISTS (SELECT 1 FROM github_app
         AND c.connection_id=s.connection_id AND c.status='auth_required'
         AND c.app_key IN ('github','github_actions')))";
 
-/// SQL for an app watch `w` whose repository is polled in full: its issues and
-/// its pull requests are each read again by a working watch of the whole
-/// repository. A watch of one of them, of releases or of single items leaves
-/// changes that only the app brings.
-const POLLED_IN_FULL: &str = "NOT EXISTS (
-    SELECT 1 FROM (SELECT 'list_issues' AS action UNION ALL SELECT 'list_pull_requests') needed
+/// The polls that make up for a loss whose kind nobody knows. A repository
+/// whose issues and pull requests are both read again catches up with what
+/// people talk about there.
+pub(super) const POLLS_AFTER_AN_UNKNOWN_LOSS: &[&str] = &["list_issues", "list_pull_requests"];
+
+/// SQL for an app watch `w` of a repository that misses one of the polls in the
+/// JSON list `?2`, or for which no poll could help because the list is empty.
+/// Only a working watch of the whole repository counts: a watch of single items
+/// leaves changes that only the app brings.
+const NOT_POLLED: &str = "(?2='[]' OR EXISTS (
+    SELECT 1 FROM json_each(?2) needed
     WHERE NOT EXISTS (SELECT 1 FROM trigger_subscriptions s JOIN connections c
         ON c.principal=s.principal AND c.connection_id=s.connection_id
-        WHERE s.action=needed.action AND s.status='active' AND s.outside_github_watch=0
+        WHERE s.action=needed.value AND s.status='active' AND s.outside_github_watch=0
           AND c.status='active' AND c.app_key IN ('github','github_actions')
-          AND lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))=lower(w.repository)))";
+          AND lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))=lower(w.repository))))";
 
 fn read_repositories(conn: &Connection) -> rusqlite::Result<Vec<AppRepository>> {
     conn.prepare(
@@ -321,18 +326,19 @@ pub(super) fn forget_unused_place(
 }
 
 /// The relay lost events, or left out what one of them said. A repository that
-/// is polled in full catches up by itself. For the others, remember it until an
-/// event can say it, and record the time that isn't covered. `repository`
+/// all of `polls` read catches up by itself. For the others, remember it until
+/// an event can say it, and record the time that isn't covered. `repository`
 /// limits it to one of them.
 pub(super) fn mark_gap(
     conn: &Connection,
     repository: Option<i64>,
+    polls: &[&str],
     now: i64,
 ) -> rusqlite::Result<()> {
     let watches = read_watches(
         conn,
-        &format!("(?1 IS NULL OR w.repo_id=?1) AND NOT ({POLLED_IN_FULL})"),
-        [repository],
+        &format!("(?1 IS NULL OR w.repo_id=?1) AND {NOT_POLLED}"),
+        (repository, serde_json::json!(polls).to_string()),
     )?;
     for watch in watches {
         if watch.gap_since_ms.is_some() {

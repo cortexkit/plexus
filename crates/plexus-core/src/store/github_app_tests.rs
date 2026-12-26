@@ -646,8 +646,84 @@ fn a_delivery_without_its_content_is_a_gap_where_nobody_polls() {
     assert_eq!(polled.github_app_watches().unwrap()[0].gap_since_ms, None);
 }
 
-/// Only a repository whose issues and pull requests are both polled catches up
-/// by itself after the relay lost something.
+/// The relay names the kind of an event whose content it left out. Only a poll
+/// that reads this kind brings it back.
+#[test]
+fn a_lost_event_is_a_gap_unless_its_own_kind_is_polled() {
+    for (name, action, poll_of_it) in [
+        ("issues", "opened", "list_issues"),
+        ("issue_comment", "created", "list_issues"),
+        ("issue_comment", "created", "list_pull_requests"),
+        ("pull_request", "opened", "list_pull_requests"),
+        ("workflow_run", "completed", "list_workflow_runs"),
+        ("workflow_job", "completed", "list_workflow_runs"),
+        ("release", "published", "get_latest_release"),
+    ] {
+        let store = watching();
+        poll(&store);
+        sql(
+            &store,
+            &format!(
+                "UPDATE trigger_subscriptions SET status='suspended',
+                    suspended_reason='circuit_breaker_vendor_failures' WHERE action='{poll_of_it}'"
+            ),
+        );
+        commit(&store, &stub(1, "rate_limited", name, action));
+        assert_eq!(
+            number(
+                &store,
+                "SELECT count(*) FROM trigger_events WHERE kind='gap' AND connection_id='github-app'"
+            ),
+            1,
+            "{name} without {poll_of_it}"
+        );
+        for (seq, told) in [(2, true), (3, false)] {
+            commit(&store, &issue_event(seq, seq as i64));
+            let said = body(&store, "github_issue_changed")
+                .get("earlier_changes_may_be_missing")
+                .is_some();
+            assert_eq!(said, told, "{name} without {poll_of_it}, event {seq}");
+        }
+
+        // The other polls don't matter, as long as its own one works.
+        let store = watching();
+        poll(&store);
+        sql(
+            &store,
+            &format!(
+                "UPDATE trigger_subscriptions SET status='suspended',
+                    suspended_reason='circuit_breaker_vendor_failures'
+                 WHERE action<>'{poll_of_it}' AND '{name}'<>'issue_comment'"
+            ),
+        );
+        commit(&store, &stub(1, "rate_limited", name, action));
+        assert_eq!(
+            store.github_app_watches().unwrap()[0].gap_since_ms,
+            None,
+            "{name} with {poll_of_it}"
+        );
+    }
+
+    // No poll says that a pull request left the merge queue or was reviewed.
+    for (name, action) in [
+        ("pull_request", "dequeued"),
+        ("pull_request_review", "submitted"),
+        ("pull_request_review_comment", "created"),
+    ] {
+        let store = watching();
+        poll(&store);
+        commit(&store, &stub(1, "oversized", name, action));
+        assert!(
+            store.github_app_watches().unwrap()[0]
+                .gap_since_ms
+                .is_some(),
+            "{name}"
+        );
+    }
+}
+
+/// When the relay can't say what it lost, only a repository whose issues and
+/// pull requests are both polled catches up by itself.
 #[test]
 fn a_repository_that_is_polled_in_part_keeps_its_gap() {
     let lost = |store: &PlexusStore| {
