@@ -33,6 +33,7 @@ const COMPUTER: &str = "0123456789abcdef0123456789abcdef";
 
 struct Vault {
     list_reply: Mutex<Value>,
+    list_unavailable: AtomicBool,
     lose_verified_email_on_get: AtomicBool,
 }
 
@@ -49,6 +50,7 @@ impl Vault {
         assert_eq!(recording["reply"]["frame"], "Response");
         Self {
             list_reply: Mutex::new(recording["reply"]["body"].clone()),
+            list_unavailable: false.into(),
             lose_verified_email_on_get: false.into(),
         }
     }
@@ -76,6 +78,9 @@ impl CkcredRoutePeer for Vault {
         match method {
             "credential.list_scoped" => {
                 assert_eq!(params, json!({}));
+                if self.list_unavailable.load(Ordering::Relaxed) {
+                    return Err(CkcredRouteError::NotSent);
+                }
                 Ok(self.list_reply.lock().unwrap().clone())
             }
             "credential.get_scoped" => {
@@ -1243,6 +1248,31 @@ fn recorded_vault_rows_only_verify_the_google_workspace_sender_with_email() {
     assert!(f.transport.requests().is_empty());
     assert_eq!(f.count("action_requests"), 0);
     assert_eq!(f.count("reservations"), 0);
+}
+
+#[test]
+fn a_single_approved_send_is_held_while_the_vault_is_unreadable() {
+    let f = Fixture::new(true, "approve");
+    let vault = f.vault.clone();
+    *f.cards.on_await.lock().unwrap() = Some(Box::new(move || {
+        vault.list_unavailable.store(true, Ordering::Relaxed);
+    }));
+    let refusal = f
+        .engine()
+        .invoke_held(
+            request(ACTION, args()),
+            Instant::now() + Duration::from_secs(8),
+        )
+        .unwrap_err();
+    assert_eq!(refusal.reason_code(), "credential_vault_locked");
+    assert!(!refusal.terminal());
+    assert_eq!(f.count("action_requests WHERE status='approved'"), 1);
+    assert!(f.transport.requests().is_empty());
+
+    f.vault.list_unavailable.store(false, Ordering::Relaxed);
+    assert_eq!(f.engine().retry_waiting_approvals(10), 1);
+    assert_eq!(f.transport.requests().len(), 1);
+    assert_eq!(f.engine().retry_waiting_approvals(10), 0);
 }
 
 #[test]

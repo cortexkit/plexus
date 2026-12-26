@@ -6,6 +6,17 @@ use crate::storage::target_rules::TargetRuleMatches;
 use crate::storage::RuleAudit;
 use crate::targets::Target;
 
+pub(super) fn email_sign_ins_denial(error: CredentialError) -> Denial {
+    match error {
+        CredentialError::Transient(reason) => {
+            Denial::Credential(CredentialDenial::Transient(reason))
+        }
+        CredentialError::Permanent(_) | CredentialError::AuthRequired => {
+            Denial::EmailSenderUnverified
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct DecisionRuleAudit<'a> {
     pub agent_id: Option<&'a str>,
@@ -45,7 +56,7 @@ where
             .ok_or(Denial::EmailSenderUnverified)?;
         self.credential_source
             .email_sign_ins()
-            .map_err(|_| Denial::EmailSenderUnverified)?
+            .map_err(email_sign_ins_denial)?
             .into_iter()
             .find(|row| row.credential_id.as_deref() == Some(&id))
             .and_then(|row| row.account())
