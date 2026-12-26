@@ -16,10 +16,9 @@ use std::sync::Arc;
 use plexus_core::test_scratch::Scratch;
 use plexus_core::{
     fingerprint, ingest_value, jcs_sha256, ActorSource, CatalogActionInput, GovernanceEngine,
-    GrantInput, MockResponse, MockTransport, PollCycle, Poller, ProbeRegistration, Scheduler,
-    StubCredentialSource, SubscriptionRefusal, SubscriptionResumeRefusal, TriggerSubscription,
-    ACTOR_ENRICHMENT_MAX_CALLS_PER_CYCLE, ACTOR_TIMELINE_ACTION, AUTHORITY_POLL,
-    CIRCUIT_BREAKER_SUSPENSION_REASON,
+    GrantInput, MockResponse, MockTransport, PollCycle, Poller, Scheduler, StubCredentialSource,
+    SubscriptionRefusal, TriggerSubscription, ACTOR_ENRICHMENT_MAX_CALLS_PER_CYCLE,
+    ACTOR_TIMELINE_ACTION, AUTHORITY_POLL,
 };
 use serde_json::{json, Value};
 
@@ -569,94 +568,6 @@ fn subscription(
         .expect("subscription exists")
 }
 
-fn register_read_probe(
-    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
-    name: &str,
-) -> String {
-    register_read_probe_with_script(engine, name, "() => invoke('read_feed', {})")
-}
-
-fn register_read_probe_with_script(
-    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
-    name: &str,
-    script_source: &str,
-) -> String {
-    register_probe_for(engine, name, PRINCIPAL, &[FEED], script_source)
-}
-
-fn register_probe_for(
-    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
-    name: &str,
-    registrant: &str,
-    actions: &[&str],
-    script_source: &str,
-) -> String {
-    let actions: Vec<_> = actions.iter().map(|action| (*action).to_string()).collect();
-    engine
-        .store()
-        .register_probe(
-            registrant,
-            CONNECTION,
-            ProbeRegistration {
-                name,
-                actions: &actions,
-                script_source,
-                return_schema: &json!({"kind": "bool"}),
-                rearm: "always",
-                cadence_s: 30,
-                fixed_args: &json!({}),
-                cursor_state: &json!({}),
-            },
-        )
-        .expect("register probe store")
-        .expect("probe registration accepted")
-        .subscription_id
-}
-
-const PROBE_REGISTRANT: &str = "module:probe-registrant";
-const PROBE_REGISTRANT_GRANT: &str = "grant-probe-registrant";
-
-fn grant_probe_registrant(
-    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
-    grant_id: &str,
-    actions: &[&str],
-) {
-    engine
-        .store()
-        .insert_grant(&GrantInput {
-            grant_id: grant_id.to_string(),
-            principal: PRINCIPAL.to_string(),
-            connection_id: CONNECTION.to_string(),
-            grantee_principal: PROBE_REGISTRANT.to_string(),
-            risk_ceiling: "read".to_string(),
-            action_selectors: actions.iter().map(|action| (*action).to_string()).collect(),
-            authority_kind: AUTHORITY_POLL.to_string(),
-            expires_at: Some(i64::MAX / 2),
-        })
-        .expect("insert registrant's poll grant");
-}
-
-fn register_delegated_probe(
-    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
-    actions: &[&str],
-) -> String {
-    grant_probe_registrant(engine, PROBE_REGISTRANT_GRANT, actions);
-    register_probe_for(
-        engine,
-        "delegated read",
-        PROBE_REGISTRANT,
-        actions,
-        "() => invoke('read_feed', {})",
-    )
-}
-
-fn revoke_probe_registrant(engine: &GovernanceEngine<StubCredentialSource, MockTransport>) {
-    assert!(engine
-        .store()
-        .revoke_grant(PRINCIPAL, PROBE_REGISTRANT_GRANT)
-        .expect("revoke registrant's poll grant"));
-}
-
 fn prime_issue_actor_window(
     poller: &Poller<StubCredentialSource, MockTransport>,
     engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
@@ -848,57 +759,42 @@ impl plexus_core::Transport for DeactivateBeforePollCommit {
 
 #[test]
 fn deactivation_between_selection_and_commit_is_not_eligible() {
-    for probe in [false, true] {
-        let (_path, _poller, engine, feed_id) = fixture(if probe {
-            "probe-commit-race"
-        } else {
-            "poll-commit-race"
-        });
-        let id = if probe {
-            register_read_probe(&engine, "commit-race")
-        } else {
-            feed_id
-        };
-        let before = subscription(&engine, &id);
-        let transport = Arc::new(DeactivateBeforePollCommit {
-            store: Arc::clone(engine.store()),
-            subscription_id: id.clone(),
-            response: if probe {
-                json!(true)
-            } else {
-                json!({"items":[{"id":"must-not-commit"}],"next_cursor":"must-not-advance"})
-            },
-        });
-        let poller = Poller::new(GovernanceEngine::new(
-            Arc::clone(engine.store()),
-            Arc::clone(engine.credential_source()),
-            transport,
-        ));
-        assert_eq!(
-            poller.poll_once(PRINCIPAL, &id),
-            PollCycle::NotEligible {
-                reason: "subscription_not_active".into()
-            },
-            "inactive commit must not be a storage or vendor failure (probe={probe})"
-        );
-        let after = subscription(&engine, &id);
-        assert_eq!(after.status, "suspended");
-        assert_eq!(after.cursor_state, before.cursor_state);
-        assert_eq!(after.last_success_at_ms, before.last_success_at_ms);
-        assert_eq!(
-            after.consecutive_vendor_failures,
-            before.consecutive_vendor_failures
-        );
-        assert!(
-            engine
-                .store()
-                .list_events(PRINCIPAL, None, Some(&id))
-                .unwrap()
-                .iter()
-                .all(|event| event.vendor_event_id.is_none()),
-            "no vendor event may commit after deactivation"
-        );
-    }
+    let (_path, _poller, engine, id) = fixture("poll-commit-race");
+    let before = subscription(&engine, &id);
+    let transport = Arc::new(DeactivateBeforePollCommit {
+        store: Arc::clone(engine.store()),
+        subscription_id: id.clone(),
+        response: json!({"items":[{"id":"must-not-commit"}],"next_cursor":"must-not-advance"}),
+    });
+    let poller = Poller::new(GovernanceEngine::new(
+        Arc::clone(engine.store()),
+        Arc::clone(engine.credential_source()),
+        transport,
+    ));
+    assert_eq!(
+        poller.poll_once(PRINCIPAL, &id),
+        PollCycle::NotEligible {
+            reason: "subscription_not_active".into()
+        },
+        "inactive commit must not be a storage or vendor failure"
+    );
+    let after = subscription(&engine, &id);
+    assert_eq!(after.status, "suspended");
+    assert_eq!(after.cursor_state, before.cursor_state);
+    assert_eq!(after.last_success_at_ms, before.last_success_at_ms);
+    assert_eq!(
+        after.consecutive_vendor_failures,
+        before.consecutive_vendor_failures
+    );
+    assert!(
+        engine
+            .store()
+            .list_events(PRINCIPAL, None, Some(&id))
+            .unwrap()
+            .iter()
+            .all(|event| event.vendor_event_id.is_none()),
+        "no vendor event may commit after deactivation"
+    );
 }
 
 /// A subscription with no actor source stores unknown actors.
@@ -3594,494 +3490,6 @@ fn vendor_failure_increments_the_streak_and_leaves_the_cursor_unmoved() {
         "a vendor failure is not a suspension"
     );
     assert_eq!(stored.consecutive_vendor_failures, 1);
-}
-
-fn assert_probe_registrant_blocked(
-    poller: &Poller<StubCredentialSource, MockTransport>,
-    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
-    id: &str,
-    authority_state: &str,
-    expires_at: Option<i64>,
-) {
-    let cycle = poller.poll_once(PRINCIPAL, id);
-    assert!(
-        engine.transport().requests().is_empty(),
-        "no vendor dispatch without complete registrant authority: {cycle:?}"
-    );
-    assert_eq!(
-        cycle,
-        PollCycle::Suspended {
-            reason: "poll_grant_required".into(),
-        }
-    );
-    let stored = engine
-        .store()
-        .list_subscriptions(PRINCIPAL, Some(CONNECTION), Some(id))
-        .expect("list probe with authority state")
-        .pop()
-        .expect("probe still exists");
-    assert_eq!(stored.status, "suspended");
-    assert_eq!(
-        stored.suspended_reason.as_deref(),
-        Some("poll_grant_required")
-    );
-    assert_eq!(stored.authority_state, authority_state);
-    assert_eq!(stored.authority_expires_at_ms, expires_at);
-    let refusal = engine
-        .store()
-        .resume(PRINCIPAL, id)
-        .expect("check resume in store")
-        .expect_err("a probe cannot resume without complete registrant authority");
-    assert_eq!(refusal, SubscriptionResumeRefusal::PollGrantRequired);
-    assert_eq!(refusal.code(), "poll_grant_required");
-    assert_eq!(subscription(engine, id).status, "suspended");
-}
-
-#[test]
-fn probe_registrant_revocation_suspends_until_grant_is_restored_and_resumed() {
-    let (_path, poller, engine, _) = fixture("probe-registrant-revoked");
-    let id = register_delegated_probe(&engine, &[FEED]);
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!(true)));
-    revoke_probe_registrant(&engine);
-    assert_probe_registrant_blocked(&poller, &engine, &id, "absent", None);
-
-    grant_probe_registrant(&engine, "grant-probe-registrant-restored", &[FEED]);
-    assert_eq!(subscription(&engine, &id).status, "suspended");
-    let resumed = engine
-        .store()
-        .resume(PRINCIPAL, &id)
-        .expect("resume in store")
-        .expect("new grant authorizes resume");
-    assert_eq!(resumed.status, "active");
-    assert_eq!(resumed.suspended_reason, None);
-    assert_eq!(resumed.authority_state, "live");
-    assert!(matches!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Completed { .. }
-    ));
-    assert_eq!(engine.transport().requests().len(), 1);
-}
-
-#[test]
-fn probe_registrant_narrowed_grant_must_still_cover_an_unused_declared_action() {
-    let (_path, poller, engine, _) = fixture("probe-registrant-narrowed");
-    let id = register_delegated_probe(&engine, &[FEED, TIMESTAMPED]);
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!(true)));
-    revoke_probe_registrant(&engine);
-    grant_probe_registrant(&engine, "grant-probe-registrant-narrowed", &[FEED]);
-    assert_probe_registrant_blocked(&poller, &engine, &id, "absent", None);
-}
-
-#[test]
-fn probe_registrant_expired_grant_suspends_before_vendor_dispatch() {
-    let (path, poller, engine, _) = fixture("probe-registrant-expired");
-    let id = register_delegated_probe(&engine, &[FEED]);
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!(true)));
-    let conn = rusqlite::Connection::open(path.path()).expect("open expiry fixture");
-    assert_eq!(
-        conn.execute(
-            "UPDATE grants SET expires_at=1 WHERE principal=?1 AND grant_id=?2",
-            (PRINCIPAL, PROBE_REGISTRANT_GRANT),
-        )
-        .expect("lapse registrant's grant without waiting"),
-        1
-    );
-    assert_probe_registrant_blocked(&poller, &engine, &id, "expired", Some(1));
-}
-
-#[test]
-fn probe_registrant_owner_keeps_existing_dispatch_authority() {
-    let (_path, poller, engine, _) = fixture("probe-owner-registrant");
-    let id = register_read_probe(&engine, "owner read");
-    engine
-        .transport()
-        .set_response(MockResponse::Success(json!(true)));
-    assert!(matches!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Completed { .. }
-    ));
-    assert_eq!(engine.transport().requests().len(), 1);
-    assert_eq!(subscription(&engine, &id).status, "active");
-
-    assert!(engine
-        .store()
-        .revoke_grant(PRINCIPAL, &format!("grant-poll-{FEED}"))
-        .expect("revoke owner's grant"));
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Suspended {
-            reason: "grant_action_selector".into()
-        }
-    );
-    assert_eq!(engine.transport().requests().len(), 1);
-    assert_eq!(
-        engine.store().resume(PRINCIPAL, &id).expect("check resume"),
-        Err(SubscriptionResumeRefusal::SuspensionNotResumable(Some(
-            "grant_action_selector".into()
-        )))
-    );
-}
-
-#[test]
-fn probe_execution_suspension_stores_only_the_reason_code() {
-    let (_path, poller, engine, _) = fixture("probe-execution-suspension");
-    let id = register_read_probe_with_script(
-        &engine,
-        "throwing probe",
-        "() => { throw Error('private probe diagnostic') }",
-    );
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Suspended {
-            reason: "probe_execution".into()
-        }
-    );
-    let stored = subscription(&engine, &id);
-    assert_eq!(stored.status, "suspended");
-    assert_eq!(stored.suspended_reason.as_deref(), Some("probe_execution"));
-}
-
-#[test]
-#[ignore = "child-process diagnostic fixture"]
-fn probe_execution_diagnostic_fixture() {
-    let (_path, poller, engine, _) = fixture("probe-execution-diagnostic");
-    let id = register_read_probe_with_script(
-        &engine,
-        "throwing probe",
-        r"() => { throw Error('diagnostic\nnext\u202e ' + 'x'.repeat(600) + ' omitted') }",
-    );
-    assert!(matches!(
-        poller.poll_once(PRINCIPAL, &id),
-        PollCycle::Suspended { .. }
-    ));
-}
-
-#[test]
-fn probe_execution_logs_a_bounded_single_line() {
-    let stderr = actor_diagnostic_output("probe_execution_diagnostic_fixture");
-    let log: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.contains("probe execution failed"))
-        .filter_map(|line| line.split_once(" error=\"")?.1.strip_suffix('"'))
-        .collect();
-    assert_eq!(log, [format!("diagnostic next  {}…", "x".repeat(494))]);
-    assert!(
-        !stderr.contains("omitted"),
-        "guest text must not bypass the log limit"
-    );
-}
-
-/// A probe's definitive vendor failure reaches the same durable streak used by
-/// ordinary subscriptions.
-///
-/// Mutation control: removing the probe path's `record_vendor_failure` call
-/// leaves the stored streak at zero and fails this test.
-#[test]
-fn probe_vendor_failure_advances_the_streak() {
-    let (_path, poller, engine, _ordinary_id) = fixture("probe-vendor-failure");
-    let probe_id = register_read_probe(&engine, "vendor-failure-probe");
-    engine.transport().set_response(MockResponse::VendorError {
-        code: "http_503".to_string(),
-        message: "vendor unavailable".to_string(),
-    });
-
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &probe_id),
-        PollCycle::VendorFailed {
-            code: "http_503".to_string()
-        }
-    );
-    let stored = subscription(&engine, &probe_id);
-    assert_eq!(stored.status, "active");
-    assert_eq!(
-        stored.consecutive_vendor_failures, 1,
-        "the probe failure must feed scheduler backoff"
-    );
-}
-
-/// An unknown probe dispatch preserves the active watch without advancing its
-/// failure streak, because the vendor may have completed the request.
-///
-/// Mutation control: treating `OutcomeUnknown` as a vendor failure advances the
-/// streak and fails this test.
-#[test]
-fn probe_outcome_unknown_does_not_advance_the_streak() {
-    let (_path, poller, engine, _ordinary_id) = fixture("probe-outcome-unknown");
-    let probe_id = register_read_probe(&engine, "outcome-unknown-probe");
-    engine
-        .transport()
-        .set_response(MockResponse::OutcomeUnknown);
-
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &probe_id),
-        PollCycle::Inconclusive {
-            code: "outcome_unknown".to_string()
-        }
-    );
-    let stored = subscription(&engine, &probe_id);
-    assert_eq!(stored.status, "active");
-    assert_eq!(
-        stored.consecutive_vendor_failures, 0,
-        "an unknown outcome must remain safe to reconcile or retry"
-    );
-}
-
-/// A request that never reached the vendor must not consume circuit-breaker
-/// capacity. This is the probe-side fence for every `NotSent` transport code,
-/// including a local MCP adapter's `spawn_failed` refusal.
-///
-/// Mutation control: recording a vendor failure in the `NotSent` arm advances
-/// the streak and fails this test.
-#[test]
-fn probe_not_sent_does_not_advance_the_streak() {
-    let (_path, poller, engine, _ordinary_id) = fixture("probe-not-sent");
-    let probe_id = register_read_probe(&engine, "not-sent-probe");
-    engine
-        .transport()
-        .set_response(MockResponse::TransientNotSent {
-            message: "local adapter unavailable".to_string(),
-        });
-
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &probe_id),
-        PollCycle::Inconclusive {
-            code: "transport_transient".to_string()
-        }
-    );
-    let stored = subscription(&engine, &probe_id);
-    assert_eq!(stored.status, "active");
-    assert_eq!(
-        stored.consecutive_vendor_failures, 0,
-        "a request that was not sent must not drive vendor backoff"
-    );
-}
-
-/// A probe whose stored spec can never complete a run is suspended with a
-/// visible reason instead of being reported inconclusive.
-///
-/// An inconclusive result leaves a watch due. Both checks run before the poll
-/// attempt is recorded, so an inconclusive answer would make the scheduler
-/// re-run the probe on every one-second tick, forever. The two standing defects are
-/// a stored return schema that does not parse and a cursor whose observation
-/// ordinal is not an integer; neither may reach the vendor.
-#[test]
-fn an_unusable_probe_spec_or_cursor_suspends_without_dispatch() {
-    for (label, sql, reason) in [
-        (
-            "probe-bad-return-schema",
-            "UPDATE probe_subscriptions SET return_schema = '{\"kind\": \"no-such-kind\"}'",
-            "probe_return_schema_invalid",
-        ),
-        (
-            "probe-bad-ordinal",
-            "UPDATE trigger_subscriptions SET cursor_state = '{\"observation_ordinal\": \"seven\"}' WHERE cursor_kind = 'probe'",
-            "cursor_state_unusable",
-        ),
-    ] {
-        let (path, poller, engine, _ordinary_id) = fixture(label);
-        let probe_id = register_read_probe(&engine, label);
-        engine
-            .transport()
-            .set_response(MockResponse::Success(json!(true)));
-        rusqlite::Connection::open(&path)
-            .expect("open probe store")
-            .execute_batch(sql)
-            .expect("corrupt the stored probe");
-
-        assert_eq!(
-            poller.poll_once(PRINCIPAL, &probe_id),
-            PollCycle::Suspended {
-                reason: reason.to_string()
-            },
-            "{label}"
-        );
-        let stored = subscription(&engine, &probe_id);
-        assert_eq!(stored.status, "suspended", "{label}");
-        assert_eq!(stored.suspended_reason.as_deref(), Some(reason), "{label}");
-        assert!(
-            engine.transport().requests().is_empty(),
-            "{label}: an unusable probe must not reach the vendor"
-        );
-    }
-}
-
-/// Host-side probe failures are distinct from transport `NotSent`: this one is
-/// rejected before dispatch because the action argument is not an object. It is
-/// also inconclusive and must leave the vendor streak untouched.
-#[test]
-fn probe_host_inconclusive_does_not_advance_the_streak() {
-    let (_path, poller, engine, _ordinary_id) = fixture("probe-host-inconclusive");
-    let probe_id = register_read_probe_with_script(
-        &engine,
-        "host-inconclusive-probe",
-        "() => invoke('read_feed', null)",
-    );
-
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &probe_id),
-        PollCycle::Inconclusive {
-            code: "probe_action_failed".to_string()
-        }
-    );
-    let stored = subscription(&engine, &probe_id);
-    assert_eq!(stored.status, "active");
-    assert_eq!(stored.consecutive_vendor_failures, 0);
-    assert!(
-        engine.transport().requests().is_empty(),
-        "an invalid host argument must fail before transport dispatch"
-    );
-}
-
-/// A store failure while creating probe dispatch authority remains a store
-/// failure and never mutates the vendor streak.
-#[test]
-fn probe_action_store_failure_surfaces_without_advancing_the_streak() {
-    let (path, poller, engine, _ordinary_id) = fixture("probe-action-store-failure");
-    let probe_id = register_read_probe(&engine, "action-store-failure-probe");
-    let conn = rusqlite::Connection::open(&path).expect("open probe store fixture");
-    conn.execute_batch(
-        "CREATE TRIGGER fail_probe_reservation
-         BEFORE INSERT ON reservations
-         BEGIN
-             SELECT RAISE(ABORT, 'injected probe reservation failure');
-         END;",
-    )
-    .expect("install probe reservation failure");
-
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &probe_id),
-        PollCycle::StoreFailed {
-            reason: "store_failure".to_string()
-        }
-    );
-    let stored = subscription(&engine, &probe_id);
-    assert_eq!(stored.status, "active");
-    assert_eq!(stored.consecutive_vendor_failures, 0);
-    assert!(engine.transport().requests().is_empty());
-}
-
-/// Repeated probe vendor failures trip the scheduler's real circuit breaker,
-/// proving that the probe streak is wired into policy rather than merely
-/// returned from one poll call.
-#[test]
-fn repeated_probe_vendor_failures_trip_the_circuit_breaker() {
-    let (_path, poller, engine, _ordinary_id) = fixture("probe-circuit-breaker");
-    let probe_id = register_read_probe(&engine, "breaker-probe");
-    engine.transport().set_response(MockResponse::VendorError {
-        code: "http_503".to_string(),
-        message: "vendor unavailable".to_string(),
-    });
-
-    for expected_streak in 1..=5 {
-        assert!(matches!(
-            poller.poll_once(PRINCIPAL, &probe_id),
-            PollCycle::VendorFailed { ref code } if code == "http_503"
-        ));
-        assert_eq!(
-            subscription(&engine, &probe_id).consecutive_vendor_failures,
-            expected_streak
-        );
-    }
-
-    let scheduler = Scheduler::new(engine.clone(), 30 * 86_400_000);
-    let outcomes = scheduler.run_pass(
-        &[PRINCIPAL.to_string()],
-        plexus_core::now_ms().saturating_add(31_000),
-    );
-    assert!(outcomes.iter().any(|outcome| {
-        outcome.subscription_id == probe_id
-            && outcome.cycle
-                == (PollCycle::Suspended {
-                    reason: CIRCUIT_BREAKER_SUSPENSION_REASON.to_string(),
-                })
-    }));
-    let stored = subscription(&engine, &probe_id);
-    assert_eq!(stored.status, "suspended");
-    assert_eq!(
-        stored.suspended_reason.as_deref(),
-        Some(CIRCUIT_BREAKER_SUSPENSION_REASON)
-    );
-}
-
-/// Failure to persist the probe vendor streak is a store failure, never a
-/// successful-looking vendor-failure result.
-#[test]
-fn probe_vendor_failure_recording_error_surfaces_as_store_failed() {
-    let (path, poller, engine, _ordinary_id) = fixture("probe-store-failure");
-    let probe_id = register_read_probe(&engine, "store-failure-probe");
-    engine.transport().set_response(MockResponse::VendorError {
-        code: "http_503".to_string(),
-        message: "vendor unavailable".to_string(),
-    });
-    let conn = rusqlite::Connection::open(&path).expect("open probe store fixture");
-    conn.execute_batch(
-        "CREATE TRIGGER fail_probe_vendor_streak
-         BEFORE UPDATE OF consecutive_vendor_failures ON trigger_subscriptions
-         BEGIN
-             SELECT RAISE(ABORT, 'injected probe streak failure');
-         END;",
-    )
-    .expect("install probe streak failure");
-
-    let cycle = poller.poll_once(PRINCIPAL, &probe_id);
-    assert!(
-        matches!(cycle, PollCycle::StoreFailed { ref reason } if reason.contains("injected probe streak failure")),
-        "the persistence error must remain distinguishable: {cycle:?}"
-    );
-    assert_eq!(
-        subscription(&engine, &probe_id).consecutive_vendor_failures,
-        0
-    );
-}
-
-/// Probe authorization refusals follow ordinary poll semantics: a standing
-/// denial suspends and records a gap instead of consuming breaker capacity.
-#[test]
-fn probe_authorization_refusal_suspends_without_counting() {
-    let (_path, poller, engine, _ordinary_id) = fixture("probe-auth-refusal");
-    let probe_id = register_read_probe(&engine, "authorization-refusal-probe");
-    for action in [FEED, TIMESTAMPED, VENDOR_NAMED, SNAPSHOT] {
-        engine
-            .store()
-            .revoke_grant(PRINCIPAL, &format!("grant-poll-{action}"))
-            .expect("revoke poll grant");
-    }
-
-    assert_eq!(
-        poller.poll_once(PRINCIPAL, &probe_id),
-        PollCycle::Suspended {
-            reason: "grant_missing".to_string()
-        }
-    );
-    let stored = subscription(&engine, &probe_id);
-    assert_eq!(stored.status, "suspended");
-    assert_eq!(stored.consecutive_vendor_failures, 0);
-}
-
-/// A transient credential fault during probe authorization remains retryable:
-/// it leaves the watch active without counting an unsent call as a vendor failure.
-#[test]
-fn probe_transient_reference_failure_is_inconclusive_without_suspending() {
-    let (_path, poller, engine, _ordinary_id) = fixture("probe-auth-transient");
-    let probe_id = register_read_probe(&engine, "transient-credential-probe");
-    engine.credential_source().set_error(
-        BINDING_HANDLE,
-        plexus_core::CredentialError::Transient(plexus_core::TransientCredentialError::VaultLocked),
-    );
-
-    assert!(matches!(
-        poller.poll_once(PRINCIPAL, &probe_id),
-        PollCycle::Inconclusive { .. }
-    ));
-    let stored = subscription(&engine, &probe_id);
-    assert_eq!(stored.status, "active");
-    assert_eq!(stored.consecutive_vendor_failures, 0);
 }
 
 /// An authorization denial suspends the subscription with a machine-readable
@@ -6780,26 +6188,6 @@ fn every_shipped_cursor_strategy_polls_with_only_declared_arguments() {
             }
         }
     }
-
-    // A probe subscription runs a registered script that calls `invoke` on an
-    // action with arguments the script builds; that call is checked against
-    // the same closed schema.
-    let probe_id = register_read_probe_with_script(
-        &engine,
-        "closed-schema-probe",
-        "() => { invoke('read_feed', {}); return true; }",
-    );
-    let declared = pin_closed_poll_schema(&engine, &manifest, FEED);
-    let before = engine.transport().requests().len();
-    let cycle = poller.poll_once(PRINCIPAL, &probe_id);
-    assert!(
-        matches!(cycle, PollCycle::Completed { .. }),
-        "probe: {cycle:?}"
-    );
-    let sent = engine.transport().requests()[before..].to_vec();
-    assert_eq!(sent.len(), 1, "the probe's one read");
-    let keys: BTreeSet<String> = sent[0].args.as_object().unwrap().keys().cloned().collect();
-    assert!(keys.is_subset(&declared), "probe sent {keys:?}");
 }
 
 /// The undeclared-argument check runs on the poll path: a resumed sync-token

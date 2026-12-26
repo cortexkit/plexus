@@ -246,11 +246,8 @@ pub fn build_with_launch_nonce_source(
         .icon("plug")
         .expect("plug is a valid Lucide icon name")
         .registration_channel(true)
-        // Author-supplied probe scripts run only inside the reviewed sandbox:
-        // QuickJS on the Pulley-only Wasmtime with isolated WASI, where the
-        // only host calls reach declared read actions. The fleet rule counts
-        // that sandbox as the module's own code, so this module hosts no
-        // third-party code: plexus-probe-sandbox-review/v1@dd63d126.
+        // This module runs no code from others at all. Programs that a person adds
+        // run in the MCP adapter.
         .hosts_third_party_code(false)
         // Keep the legacy flow opt-in, flow-scopes/v1, alongside
         // call-modes/v1. Both promise flow behavior: flows never acquire owner
@@ -864,7 +861,7 @@ fn events_tool() -> Tool {
         schema: json!({
             "type": "object",
             "properties": {
-                "op": {"type": "string", "enum": ["subscribe", "resume", "list", "unsubscribe", "set_project", "set_deliver_to", "set_actor_source", "register_probe", "get"]},
+                "op": {"type": "string", "enum": ["subscribe", "resume", "list", "unsubscribe", "set_project", "set_deliver_to", "set_actor_source", "get"]},
                 "connection": {"type": "string"},
                 "action": {"type": "string"},
                 "cadence_s": {"type": "integer", "minimum": 1},
@@ -892,11 +889,6 @@ fn events_tool() -> Tool {
                         {"type": "null"}
                     ]
                 },
-                "name": {"type": "string"},
-                "actions": {"type": "array", "items": {"type": "string"}},
-                "script_source": {"type": "string"},
-                "return_schema": {"type": "object"},
-                "rearm": {"type": "string", "enum": ["once", "always"]}
             },
             "required": ["op"],
             "additionalProperties": false

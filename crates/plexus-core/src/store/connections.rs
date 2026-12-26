@@ -512,9 +512,8 @@ impl PlexusStore {
     /// return the precise refusal.
     ///
     /// When more than one owner shares the id with the caller, nothing says
-    /// which owner's connection the caller meant, so none is returned (as probe
-    /// registration refuses the same case as ambiguous) rather than whichever
-    /// owner sorts first.
+    /// which owner's connection the caller meant, so none is returned rather
+    /// than whichever owner sorts first.
     pub fn connection_for_invoke(
         &self,
         caller: &str,

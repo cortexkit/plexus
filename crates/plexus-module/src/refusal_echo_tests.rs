@@ -384,16 +384,6 @@ fn event_subscription_keys_and_schema_diagnostics_have_bounded_refusal_echoes() 
                 },
                 format!("fixed_args key '{name}' has type array, expected string"),
             ),
-            (
-                R::ActionNotCoveredByGrant {
-                    action: name.clone(),
-                },
-                format!("poll grant does not cover action '{name}'"),
-            ),
-            (
-                R::ProbeReturnSchemaInvalid(name.clone()),
-                format!("probe return_schema is invalid: {name}"),
-            ),
         ];
         for (refusal, ordinary_message) in cases {
             let message = refusal.to_string();

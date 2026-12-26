@@ -325,17 +325,6 @@ if not match or match[1] != sys.argv[2]:
   STAGED_DAEMON_PROGRAM="$APP_PROGRAM"
 fi
 
-# Flags permit execution under hardened runtime but don't prove guests run under it;
-# run one guest through the staged daemon with no supervisor environment to prove that.
-# The admin binary runs no guests, so it has no smoke run.
-if ! SMOKE="$(env -i "$STAGED_DAEMON_PROGRAM" --smoke-probe 2>&1)"; then
-  echo "refusing: the staged ck-plexus cannot run a probe guest" >&2
-  echo "  (no output usually means the kernel killed it)" >&2
-  printf '%s\n' "$SMOKE" >&2
-  exit 1
-fi
-printf '==> %s\n' "$SMOKE"
-
 # Marker verification must finish before the pointer is published or predecessors are
 # retired, so a refused marker cannot leave a bad pointer or delete the rollback pair.
 # Candidate markers for THIS pair, derived rather than remembered.

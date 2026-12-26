@@ -153,25 +153,6 @@ fn mint(store: &PlexusStore, grantee: &str) -> Result<GrantRecord, CeremonyRefus
         })
         .unwrap()
 }
-fn probe(store: &PlexusStore) -> Result<TriggerSubscription, SubscriptionRefusal> {
-    store
-        .register_probe(
-            "caller",
-            "connection",
-            ProbeRegistration {
-                name: "probe",
-                actions: &["read".into()],
-                script_source: "() => true",
-                return_schema: &json!({"kind":"bool"}),
-                rearm: "once",
-                cadence_s: 30,
-                fixed_args: &json!({}),
-                cursor_state: &json!({}),
-            },
-        )
-        .unwrap()
-}
-
 #[test]
 fn grant_mint_rechecks_revocation_at_insert() {
     let store = Arc::new(fixture());
@@ -284,67 +265,6 @@ fn wildcard_grantee_never_matches_or_mints() {
         Err(CeremonyRefusal::WildcardGrantee),
         "wildcard grantee must not mint"
     );
-}
-#[test]
-fn probe_registration_enforces_source_byte_limit_before_storage() {
-    let store = fixture();
-    grant(&store, "poll", "caller", "read");
-    let register = |source: &str| {
-        store
-            .register_probe(
-                "caller",
-                "connection",
-                ProbeRegistration {
-                    name: "bounded",
-                    actions: &["read".into()],
-                    script_source: source,
-                    return_schema: &json!({"kind":"bool"}),
-                    rearm: "once",
-                    cadence_s: 30,
-                    fixed_args: &json!({}),
-                    cursor_state: &json!({}),
-                },
-            )
-            .unwrap()
-    };
-    let at_limit = "é".repeat(plexus_probe::MAX_SOURCE_BYTES / 2);
-    assert_eq!(at_limit.len(), plexus_probe::MAX_SOURCE_BYTES);
-    assert_eq!(
-        register(&format!("{at_limit}é")),
-        Err(SubscriptionRefusal::ProbeSourceTooLarge)
-    );
-    assert!(store
-        .list_subscriptions("owner", None, None)
-        .unwrap()
-        .is_empty());
-    assert!(
-        register(&at_limit).is_ok(),
-        "the byte limit itself remains admissible"
-    );
-}
-
-#[test]
-fn probe_registration_rechecks_revocation_at_insert() {
-    let store = Arc::new(fixture());
-    grant(&store, "poll", "caller", "read");
-    let other = store.clone();
-    RACE_HOOK.with(|slot| {
-        *slot.borrow_mut() = Some((
-            "probe_insert",
-            Box::new(move || {
-                other.revoke_grant("owner", "poll").unwrap();
-            }),
-        ))
-    });
-    assert_eq!(
-        probe(&store),
-        Err(SubscriptionRefusal::PollGrantRequired),
-        "probe insert must recheck poll authority"
-    );
-    assert!(store
-        .list_subscriptions("owner", None, None)
-        .unwrap()
-        .is_empty());
 }
 #[test]
 fn ticket_issue_and_old_ticket_consumption_preserve_live_connection() {
@@ -863,58 +783,34 @@ fn inactive_poll_commit_has_a_typed_outcome_and_no_cursor_or_failure_write() {
         ),
         "inactive commit must not masquerade as store_failed"
     );
-    assert!(matches!(
-        store.commit_probe_success(
-            "owner",
-            "connection",
-            "sub",
-            &json!({}),
-            &[],
-            now_ms(),
-            false
-        ),
-        Err(PollCommitError::Inactive)
-    ));
     let after = store.subscription("owner", "sub").unwrap().unwrap();
     assert_eq!(after.cursor_state, selected.cursor_state);
     assert_eq!(after.consecutive_vendor_failures, 0);
 }
 #[test]
-fn retired_once_probe_cannot_be_suspended_again() {
+fn retired_subscription_cannot_be_suspended_again() {
     let store = fixture();
-    grant(&store, "poll", "caller", "read");
-    let probe = probe(&store).unwrap();
+    watch(&store, "sub");
     store
-        .commit_probe_success(
-            "owner",
-            "connection",
-            &probe.subscription_id,
-            &json!({}),
-            &[],
-            now_ms(),
-            true,
-        )
+        .inner
+        .with_conn_fenced(|conn| {
+            conn.execute(
+                "UPDATE trigger_subscriptions SET status='retired' WHERE subscription_id='sub'",
+                [],
+            )
+            .map(|_| ())
+        })
         .unwrap();
     assert!(
-        !store
-            .suspend("owner", &probe.subscription_id, "operator_pause")
-            .unwrap(),
-        "retired probe must stay terminal"
+        !store.suspend("owner", "sub", "operator_pause").unwrap(),
+        "retired subscription must stay terminal"
     );
     assert_eq!(
-        store
-            .subscription("owner", &probe.subscription_id)
-            .unwrap()
-            .unwrap()
-            .status,
+        store.subscription("owner", "sub").unwrap().unwrap().status,
         "retired"
     );
     assert_eq!(
-        store
-            .resume("owner", &probe.subscription_id)
-            .unwrap()
-            .unwrap_err()
-            .code(),
+        store.resume("owner", "sub").unwrap().unwrap_err().code(),
         "subscription_retired",
         "retired resume must name the terminal state"
     );
@@ -1504,39 +1400,6 @@ fn direct_reconciliation_finish_updates_intent_and_reenqueue_reuses_result() {
         store.list_write_reconciliations("owner").unwrap().0[0].status,
         "pending"
     );
-}
-
-#[test]
-fn probe_authority_deadline_covers_every_declared_action() {
-    let store = fixture();
-    store.upsert_catalog_action(&action("write")).unwrap();
-    grant(&store, "a-read", "caller", "read");
-    grant(&store, "b-write", "caller", "read");
-    let expiry = now_ms() + 60000;
-    store.inner.with_conn_fenced(|conn| { conn.execute("UPDATE grants SET action_selectors='[\"read\"]' WHERE grant_id='a-read'",[])?;conn.execute("UPDATE grants SET action_selectors='[\"write\"]',expires_at=?1 WHERE grant_id='b-write'",[expiry])?;Ok(()) }).unwrap();
-    let probe = store
-        .register_probe(
-            "caller",
-            "connection",
-            ProbeRegistration {
-                name: "union",
-                actions: &["read".into(), "write".into()],
-                script_source: "() => true",
-                return_schema: &json!({"kind":"bool"}),
-                rearm: "always",
-                cadence_s: 30,
-                fixed_args: &json!({}),
-                cursor_state: &json!({}),
-            },
-        )
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        probe.authority_expires_at_ms,
-        Some(expiry),
-        "probe deadline must include every action's authorizing grant"
-    );
-    assert_eq!(probe.authority_state, "live");
 }
 
 #[test]

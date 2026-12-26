@@ -132,8 +132,3 @@ fn drop_ledger_scalar_identity() {
         json!({"tag": "v2"}),
     );
 }
-
-#[test]
-fn drop_ledger_probe_identity() {
-    observations(&ProbeStrategy, json!(false), json!(true));
-}

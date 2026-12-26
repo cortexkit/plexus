@@ -11,7 +11,7 @@
 //! plexus starts asks first, before doing any work: std threads call
 //! [`protect_current_thread`], and Tokio runtimes register
 //! [`protect_runtime_thread`] as their `on_thread_start` hook. Threads that
-//! libraries (HTTP clients, the probe compiler pool) or Windows itself start
+//! libraries (HTTP clients) or Windows itself start
 //! inside the process never call it and stay unprotected; this module cannot
 //! reach them.
 //!

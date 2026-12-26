@@ -1241,7 +1241,6 @@ fn an_unchanged_listing_stops_each_watch_of_a_held_tool_once() {
     service.lists(&tools);
     assert_eq!(service.row("find").status, "held");
     assert_eq!(service.row("search").status, "active");
-    // A probe names the first of its actions, and reads the others as well.
     service.store().sql_for_test(|conn| {
         conn.execute_batch(
             r#"INSERT INTO trigger_subscriptions (subscription_id,principal,connection_id,action,
@@ -1252,13 +1251,7 @@ fn an_unchanged_listing_stops_each_watch_of_a_held_tool_once() {
                  SELECT 'held' id, 'find' tool, 'sync_token' kind, '' pin
                  UNION ALL SELECT 'moved', 'search', 'sync_token', 'sha256:earlier'
                  UNION ALL SELECT 'running', 'search', 'sync_token', ''
-                 UNION ALL SELECT 'probe-held', 'search', 'probe', 'sha256:probe'
-                 UNION ALL SELECT 'probe-running', 'search', 'probe', 'sha256:probe'
-               ) w ON w.tool=a.name;
-               INSERT INTO probe_subscriptions
-                 (subscription_id,name,actions,script_source,return_schema,rearm,registered_by)
-               VALUES ('probe-held','a','["search","find","open"]','return 1','{}','always','person'),
-                      ('probe-running','b','["search"]','return 1','{}','always','person');"#,
+               ) w ON w.tool=a.name;"#,
         )
     });
     for _ in 0..2 {
@@ -1280,19 +1273,17 @@ fn an_unchanged_listing_stops_each_watch_of_a_held_tool_once() {
             [
                 ("held", "suspended", Some("quarantined")),
                 ("moved", "suspended", Some("schema_changed")),
-                ("probe-held", "suspended", Some("quarantined")),
-                ("probe-running", "active", None),
                 ("running", "active", None),
             ]
         );
         // One gap for each stopped watch, from the last time it was covered.
         assert_eq!(
             service.count("SELECT count(*) FROM trigger_events WHERE kind='gap'"),
-            3
+            2
         );
         assert_eq!(
             service.count("SELECT count(*) FROM trigger_events WHERE kind='gap' AND gap_from_ms=7"),
-            3
+            2
         );
     }
 }

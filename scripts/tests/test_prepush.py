@@ -267,7 +267,6 @@ case "$1" in
   *install-nats-server.sh) echo "nats-dir=$NATS_SERVER_INSTALL_DIR" >> "$COMMAND_LOG"; [ "$NATS_SERVER_VERSION" = 2.15.0 ] ;;
   *rust-test-gate.sh) exit 7 ;;
   *run-conformance-fixtures.sh) exit 0 ;;
-  *build-probe-guest.sh) [ "$2" = --check ] ;;
   *) exit 99 ;;
 esac
 ''')
@@ -275,11 +274,10 @@ esac
                      env={'PATH': f'{tools}:{SYSTEM_PATH}', 'COMMAND_LOG': str(log)})
         return result, log.read_text(), checkout
 
-    def test_ci_mode_keeps_conformance_and_guest_answers_after_host_failure(self):
+    def test_ci_mode_keeps_conformance_answer_after_host_failure(self):
         result, commands, _checkout = self.ci_mode()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('scripts/run-conformance-fixtures.sh', commands)
-        self.assertIn('scripts/build-probe-guest.sh --check', commands)
         self.assertIn('FAIL rust-test-gate: Rust workspace gate', result.stderr)
 
     def test_ci_mode_keeps_tool_installs_in_writable_workspace_output(self):
@@ -290,7 +288,7 @@ esac
     def test_ci_mode_never_self_updates_the_shared_rustup_binary(self):
         _result, commands, _checkout = self.ci_mode()
         installs = [line for line in commands.splitlines() if line.startswith('rustup toolchain install ')]
-        self.assertEqual(len(installs), 2)
+        self.assertEqual(len(installs), 1)
         for install in installs:
             self.assertIn('--no-self-update', install)
 

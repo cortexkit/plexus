@@ -73,9 +73,6 @@ cortexkit-role-tool-provider = "=0.15.45"
 # DisplayWrite and the record validators share the provider crate's exact pin.
 cortexkit-role-tool-display = "=0.1.19"
 plexus-core = { path = "../plexus-core" }
-# `--smoke-probe` runs a guest through the probe sandbox directly. Already linked
-# through plexus-core, so this adds no new code to the binary.
-plexus-probe = { path = "../plexus-probe" }
 serde = { workspace = true }
 serde_jcs = "=0.2.0"
 serde_json = { workspace = true }

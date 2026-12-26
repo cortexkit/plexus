@@ -2,124 +2,6 @@
 
 use super::*;
 
-pub(super) const MAX_PROBE_SCRIPT_BYTES: usize = 64 * 1024;
-const MAX_PROBE_ACTIONS: usize = 100;
-
-pub(super) fn facade_events_register_probe(
-    call: &FacadeArguments<'_>,
-) -> Result<Value, ModuleError> {
-    let state = call.state;
-    let arguments = call.arguments;
-    let principal_key = call.principal_key;
-    Ok({
-        let mut missing =
-            missing_string_fields(arguments, &["connection", "name", "script_source"])
-                .unwrap_or_default();
-        let cadence = arguments.get("cadence_s").and_then(Value::as_i64);
-        if cadence.is_none_or(|value| value <= 0) {
-            missing.push("cadence_s".to_string());
-        }
-        let actions = arguments.get("actions").and_then(Value::as_array);
-        if actions.is_none() {
-            missing.push("actions".to_string());
-        }
-        if arguments.get("return_schema").is_none() {
-            missing.push("return_schema".to_string());
-        }
-        if arguments.get("rearm").and_then(Value::as_str).is_none() {
-            missing.push("rearm".to_string());
-        }
-        if !missing.is_empty() {
-            return Ok(json!({"error": {
-                "code": "invalid_request",
-                "message": format!("register_probe requires {}", missing.join(" and ")),
-                "missing": missing
-            }}));
-        }
-        let connection_id = arguments
-            .get("connection")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let name = arguments
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let script_source = arguments
-            .get("script_source")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if script_source.len() > MAX_PROBE_SCRIPT_BYTES
-            || actions.is_some_and(|items| items.len() > MAX_PROBE_ACTIONS)
-        {
-            return Ok(tool_error(
-                "invalid_request",
-                "probe script exceeds 64 KiB or actions exceed 100",
-            ));
-        }
-        let rearm = arguments
-            .get("rearm")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let action_names = actions
-            .map(|values| {
-                values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if action_names.len() != actions.map_or(0, Vec::len) {
-            return Ok(json!({"error": {
-                "code": "invalid_request",
-                "message": "actions must contain only strings"
-            }}));
-        }
-        let return_schema = arguments
-            .get("return_schema")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let fixed_args = arguments
-            .get("fixed_args")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let cursor_state = arguments
-            .get("cursor_state")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        match state.store().register_probe(
-            principal_key,
-            connection_id,
-            plexus_core::ProbeRegistration {
-                name,
-                actions: &action_names,
-                script_source,
-                return_schema: &return_schema,
-                rearm,
-                cadence_s: cadence.unwrap_or_default(),
-                fixed_args: &fixed_args,
-                cursor_state: &cursor_state,
-            },
-        ) {
-            Ok(Ok(subscription)) => {
-                state.runtime.probe_activated.notify_one();
-                json!({"result": {"subscription": subscription}})
-            }
-            Ok(Err(refusal)) => json!({
-                "error": {
-                    "code": refusal.code(),
-                    "message": refusal.to_string()
-                }
-            }),
-            Err(error) => crate::wire::store_failure(
-                "probe registered",
-                "probe could not be registered",
-                &error,
-            ),
-        }
-    })
-}
-
 pub(super) fn facade_events_subscribe(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {
     let state = call.state;
     let arguments = call.arguments;
@@ -206,12 +88,7 @@ pub(super) fn facade_events_resume(call: &FacadeArguments<'_>) -> Result<Value, 
             );
         };
         match state.store().resume(principal_key, subscription_id) {
-            Ok(Ok(subscription)) => {
-                if subscription.cursor_kind == "probe" {
-                    state.runtime.probe_activated.notify_one();
-                }
-                json!({"result": {"subscription": subscription}})
-            }
+            Ok(Ok(subscription)) => json!({"result": {"subscription": subscription}}),
             Ok(Err(refusal)) => json!({
                 "error": {
                     "code": refusal.code(),

@@ -222,10 +222,17 @@ def verify_target(args):
                 if revision != args.revision:
                     raise ValueError(f"{path}: --manifest reports {revision!r}, expected {args.revision}")
                 if args.target.startswith("darwin-"):
-                    smoke = probe(executable, "--smoke-probe")
-                    if smoke != "ck-plexus smoke-probe ok: sandbox guest returned 42":
-                        raise ValueError(f"{path}: unexpected --smoke-probe result: {smoke!r}")
-                    print(f"{path.name}: {smoke}")
+                    # Start the signed program against this commit's catalog,
+                    # with no supervisor, store or network access.
+                    catalog = str(ROOT / "catalog")
+                    checked = subprocess.run(
+                        [str(executable), "--check-catalog", catalog],
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    if checked.returncode != 0:
+                        detail = (checked.stdout + checked.stderr).strip()
+                        raise ValueError(f"{path}: --check-catalog exited {checked.returncode}: {detail}")
+                    print(f"{path.name}: {checked.stdout.strip()}")
             print(f"{path.name}: {version}")
         path.with_suffix(".zip.sha256").write_bytes(checksum(path))
 

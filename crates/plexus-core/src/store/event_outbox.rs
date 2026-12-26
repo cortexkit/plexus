@@ -2541,7 +2541,7 @@ mod tests {
     #[test]
     fn failed_keyed_commit_rolls_back_events_markers_gaps_and_cursor() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         let h = headers("p");
         let body = json!({"number": 7});
         let mut bad = input(&body, KEY, &h);
@@ -2734,8 +2734,8 @@ mod tests {
     #[test]
     fn delivery_id_is_unique_when_present() {
         let store = store();
-        subscription(&store, "a", "probe");
-        subscription(&store, "b", "probe");
+        subscription(&store, "a", "sync_token");
+        subscription(&store, "b", "sync_token");
         let h = headers("p");
         let body = json!({"x": 1});
         let body2 = json!({"x": 2});
@@ -2754,7 +2754,7 @@ mod tests {
     #[test]
     fn schema_indices_enforce_nullable_key_and_delivery_uniqueness() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         for id in ["one", "two", "three"] {
             store
                 .insert_event("direct", "a", "a", id, &json!({"id": id}), 1)
@@ -2787,7 +2787,7 @@ mod tests {
     #[test]
     fn consumer_lookup_requires_owner_connection_selector_and_live_grant() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         let h = headers("p");
         let body = json!({"number": 7});
         commit(&store, "a", &[input(&body, KEY, &h)]);
@@ -2863,7 +2863,7 @@ mod tests {
     #[test]
     fn agent_lookup_uses_case_insensitive_live_binding_not_repo_id_cache() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         let h = headers("p");
         let body = json!({"number": 7});
         commit(&store, "a", &[input(&body, KEY, &h)]);
@@ -3062,7 +3062,7 @@ mod tests {
     #[test]
     fn drain_restarts_with_same_key_and_retention_deletes_orphans_once() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         let h = headers("p");
         let body = json!({"number": 7});
         commit(&store, "a", &[input(&body, KEY, &h)]);
@@ -3110,7 +3110,7 @@ mod tests {
     #[test]
     fn idle_and_pending_drains_are_read_only() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         commit(
             &store,
             "a",
@@ -3154,7 +3154,7 @@ mod tests {
     #[test]
     fn pending_queries_search_partial_indexes_without_sorting() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         commit(
             &store,
             "a",
@@ -3263,7 +3263,7 @@ mod tests {
             commit_wait,
             tokio::task::spawn_blocking(|| {
                 let store = store();
-                subscription(&store, "a", "probe");
+                subscription(&store, "a", "sync_token");
                 let body = json!({"number": 7});
                 let h = headers("p");
                 let bad = KeyedPollEventInput {
@@ -4537,13 +4537,12 @@ mod tests {
     non_watermark_test!(sync_token_has_no_watermark_protection, "sync_token");
     non_watermark_test!(snapshot_diff_has_no_watermark_protection, "snapshot_diff");
     non_watermark_test!(scalar_diff_has_no_watermark_protection, "scalar_diff");
-    non_watermark_test!(probe_has_no_watermark_protection, "probe");
     non_watermark_test!(ci_runs_has_no_watermark_protection, "ci_runs");
 
     #[test]
     fn unsubscribe_and_delete_connection_remove_and_count_pending_markers() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         let h = headers("p");
         let body = json!({"number": 7});
         commit(&store, "a", &[input(&body, KEY, &h)]);
@@ -4799,7 +4798,7 @@ mod tests {
         // successful refresh, shared by all watches for the same name.
         let store = store();
         for id in ["a", "b", "c"] {
-            subscription(&store, id, "probe");
+            subscription(&store, id, "sync_token");
         }
         let now = 10000000;
         assert!(matches!(
@@ -4886,7 +4885,7 @@ mod tests {
     #[test]
     fn repo_resolution_for_an_inactive_watch_claims_nothing() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         store
             .inner
             .with_conn_fenced(|conn| {
@@ -4916,7 +4915,7 @@ mod tests {
     #[test]
     fn deferred_identity_read_does_not_claim_an_hour_or_change_cache() {
         let store = store();
-        subscription(&store, "a", "probe");
+        subscription(&store, "a", "sync_token");
         store
             .inner
             .with_conn_fenced(|conn| {

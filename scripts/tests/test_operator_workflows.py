@@ -34,7 +34,7 @@ class OperatorWorkflowTests(Scratch):
         sha = git('rev-parse', 'HEAD', cwd=checkout).stdout.strip()
         short = git('rev-parse', '--short=7', 'HEAD', cwd=checkout).stdout.strip()
         candidate = checkout / 'target/release/ck-plexus'
-        body = f'#!/bin/sh\ncase "$1" in --version) echo "ck-plexus 0.1.0 (commit {sha}, lock 123abc)";; --check-catalog) echo catalog-ok;; --smoke-probe) echo smoke-ok;; esac\n'
+        body = f'#!/bin/sh\ncase "$1" in --version) echo "ck-plexus 0.1.0 (commit {sha}, lock 123abc)";; --check-catalog) echo catalog-ok;; esac\n'
         write_executable(candidate, body)
         write_executable(checkout / 'target/release/ck-plexus-admin', '#!/bin/sh\nexit 0\n')
         tools = self.tmp / 'tools'
@@ -51,7 +51,7 @@ class OperatorWorkflowTests(Scratch):
         artifact = staging / f'SIGNED.ck-plexus.{short}'
         before = artifact.read_bytes()
         pointer = (staging / 'ck-plexus.current').read_bytes()
-        write_executable(candidate, body.replace('echo smoke-ok', 'exit 1'))
+        write_executable(candidate, body.replace('echo catalog-ok', 'exit 1'))
         second = run(command, cwd=checkout, env=env)
         self.assertNotEqual(second.returncode, 0)
         self.assertEqual(artifact.read_bytes(), before, 'refusal must not overwrite published bytes')
@@ -195,7 +195,7 @@ for found in re.findall(rb"[ -~]{{4,}}", data):
     def _stage_plain(self, fx, extra_args=(), env_extra=None):
         checkout = fx['checkout']
         sha, _ = self._head(checkout)
-        body = f'#!/bin/sh\ncase "$1" in --version) echo "ck-plexus 0.1.0 (commit {sha}, lock 123abc)";; --check-catalog) echo catalog-ok;; --smoke-probe) echo smoke-ok;; esac\n'
+        body = f'#!/bin/sh\ncase "$1" in --version) echo "ck-plexus 0.1.0 (commit {sha}, lock 123abc)";; --check-catalog) echo catalog-ok;; esac\n'
         write_executable(checkout / 'target/release/ck-plexus', body)
         write_executable(checkout / 'target/release/ck-plexus-admin', '#!/bin/sh\nexit 0\n')
         return self._run_stage(fx, list(extra_args), env_extra)
@@ -206,7 +206,7 @@ for found in re.findall(rb"[ -~]{{4,}}", data):
             merged.update(env_extra)
         return self._run_stage(fx, ['--package', str(package_dir), *extra_args], merged)
 
-    def _write_package(self, fx, folder, sha, literals=(), smoke_body='echo smoke-ok'):
+    def _write_package(self, fx, folder, sha, literals=()):
         folder.mkdir(parents=True, exist_ok=True)
         app_src = Path(tempfile.mkdtemp(prefix='app-src-', dir=str(fx['root'])))
         bundle = app_src / 'Service Connections.app'
@@ -223,7 +223,6 @@ for found in re.findall(rb"[ -~]{{4,}}", data):
             'case "${1:-}" in\n'
             f'  --version) echo "ck-plexus 0.1.0 (commit {sha}, lock 123abc)" ;;\n'
             '  --check-catalog) echo "catalog-ok" ;;\n'
-            f'  --smoke-probe) {smoke_body} ;;\n'
             '  *) exit 2 ;;\n'
             'esac\n'
         )
@@ -306,7 +305,7 @@ for found in re.findall(rb"[ -~]{{4,}}", data):
 
         starts = [line.split('\t') for line in fx['logs']['starts'].read_text().splitlines()]
         self.assertFalse([s for s in starts if s[0] == 'OUTSIDE'], starts)
-        self.assertEqual({s[2] for s in starts}, {'--version', '--check-catalog', '--smoke-probe'}, starts)
+        self.assertEqual({s[2] for s in starts}, {'--version', '--check-catalog'}, starts)
         self.assertTrue(all('/Service Connections.app/Contents/MacOS/ck-plexus' in s[1] and '/.candidate.' in s[1]
                             for s in starts), starts)
 

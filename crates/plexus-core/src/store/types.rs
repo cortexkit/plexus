@@ -507,31 +507,7 @@ pub struct TriggerSubscription {
     /// falls back to the watched connection because that connection may have a
     /// permanently narrower ceiling.
     pub actor_source: Option<ActorSource>,
-    /// Probe display name. Vendor watches have none: they are identified by
-    /// action. A listing that omitted this would force every consumer to join
-    /// the companion table to answer "which probe fired".
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    /// Who registered a probe. Provenance, never ownership -- the subscription
-    /// row belongs to the connection owner.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub registered_by: Option<String>,
-    /// `once` or `always` for a probe. Absent on vendor watches.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rearm: Option<String>,
-    /// The granted actions a probe may invoke. Absent on vendor watches.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub actions: Option<Vec<String>>,
 }
-
-/// Sentinel stored in `trigger_subscriptions.action` for a probe.
-///
-/// A probe watches a SET of actions, not one vendor endpoint, so the shared
-/// column cannot name the thing being polled. The real set lives on the
-/// companion row. This value keeps the NOT NULL column honest and lets the
-/// poller branch on `cursor_kind` rather than on an action name that could
-/// collide with a real vendor action.
-pub const PROBE_SUBSCRIPTION_ACTION: &str = "probe";
 
 /// The sole suspension reason an operator may resume.
 ///
@@ -539,30 +515,6 @@ pub const PROBE_SUBSCRIPTION_ACTION: &str = "probe";
 /// authority or reviewed safety. Every other suspension reason records a safety
 /// decision and must remain stopped until a separate review resolves it.
 pub const CIRCUIT_BREAKER_SUSPENSION_REASON: &str = "circuit_breaker_vendor_failures";
-
-/// Durable probe-only fields, keyed on the subscription they belong to.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ProbeSubscription {
-    pub subscription_id: String,
-    pub name: String,
-    pub actions: Vec<String>,
-    pub script_source: String,
-    pub return_schema: Value,
-    pub rearm: String,
-    pub registered_by: String,
-}
-
-/// Inputs for registering a probe against a connection the caller may poll.
-pub struct ProbeRegistration<'a> {
-    pub name: &'a str,
-    pub actions: &'a [String],
-    pub script_source: &'a str,
-    pub return_schema: &'a Value,
-    pub rearm: &'a str,
-    pub cadence_s: i64,
-    pub fixed_args: &'a Value,
-    pub cursor_state: &'a Value,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubscriptionRefusal {
@@ -598,26 +550,6 @@ pub enum SubscriptionRefusal {
         expected: String,
         actual: String,
     },
-    /// A probe named an action the authorizing poll grant does not cover.
-    ///
-    /// Registration mints nothing: every declared action must already be on
-    /// that grant. Refusing here is what keeps a plan that needs new authority
-    /// parked as an operator ask rather than silently widening the grant.
-    ActionNotCoveredByGrant {
-        action: String,
-    },
-    ProbeNameRequired,
-    ProbeScriptRequired,
-    ProbeSourceTooLarge,
-    ProbeActionsRequired,
-    ProbeReturnSchemaInvalid(String),
-    ProbeRearmInvalid,
-    /// `fixed_args` for a probe is a map of action name to that action's args,
-    /// not a single flat object. A flat object would be validated against one
-    /// schema and then applied to every action, which is the wrong check.
-    FixedArgsMustBePerActionMap,
-    /// Two connection owners granted this caller the same connection id.
-    AmbiguousConnectionOwner,
 }
 
 /// Why a stored subscription cannot be resumed.
@@ -693,7 +625,7 @@ impl std::fmt::Display for SubscriptionResumeRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::SubscriptionRetired => {
-                formatter.write_str("one-shot probe has finished and cannot be resumed")
+                formatter.write_str("retired subscription cannot be resumed")
             }
             Self::SubscriptionNotFound => formatter.write_str("subscription was not found"),
             Self::PollGrantRequired => {
@@ -730,15 +662,6 @@ impl SubscriptionRefusal {
             Self::FixedArgRequiredMissing(_) => "fixed_arg_required_missing",
             Self::FixedArgTypeMismatch { .. } => "fixed_arg_type_mismatch",
             Self::CursorStateKeyUnknown { .. } => "cursor_state_key_unknown",
-            Self::ActionNotCoveredByGrant { .. } => "action_not_covered_by_grant",
-            Self::ProbeNameRequired => "probe_name_required",
-            Self::ProbeScriptRequired => "probe_script_required",
-            Self::ProbeSourceTooLarge => "probe_source_too_large",
-            Self::ProbeActionsRequired => "probe_actions_required",
-            Self::ProbeReturnSchemaInvalid(_) => "probe_return_schema_invalid",
-            Self::ProbeRearmInvalid => "probe_rearm_invalid",
-            Self::FixedArgsMustBePerActionMap => "fixed_args_must_be_per_action_map",
-            Self::AmbiguousConnectionOwner => "ambiguous_connection_owner",
         }
     }
 }
@@ -807,41 +730,6 @@ impl std::fmt::Display for SubscriptionRefusal {
                 formatter,
                 "fixed_args key '{}' has type {actual}, expected {expected}",
                 crate::text::refusal_echo(key)
-            ),
-            Self::ActionNotCoveredByGrant { action } => {
-                write!(
-                    formatter,
-                    "poll grant does not cover action '{}'",
-                    crate::text::refusal_echo(action)
-                )
-            }
-            Self::ProbeNameRequired => formatter.write_str("probe name must be non-empty"),
-            Self::ProbeScriptRequired => {
-                formatter.write_str("probe script_source must be non-empty")
-            }
-            Self::ProbeSourceTooLarge => write!(
-                formatter,
-                "probe script_source exceeds {} bytes",
-                plexus_probe::MAX_SOURCE_BYTES
-            ),
-            Self::ProbeActionsRequired => {
-                formatter.write_str("probe must declare at least one action")
-            }
-            Self::ProbeReturnSchemaInvalid(reason) => {
-                write!(
-                    formatter,
-                    "probe return_schema is invalid: {}",
-                    crate::text::refusal_echo(reason)
-                )
-            }
-            Self::ProbeRearmInvalid => {
-                formatter.write_str("probe rearm must be 'once' or 'always'")
-            }
-            Self::FixedArgsMustBePerActionMap => {
-                formatter.write_str("probe fixed_args must be an object keyed by action name")
-            }
-            Self::AmbiguousConnectionOwner => formatter.write_str(
-                "more than one connection owner granted this caller the named connection",
             ),
         }
     }

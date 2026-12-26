@@ -16,9 +16,8 @@ including poller reads and reconciliation read-backs, goes through one
 governance pipeline: it checks the caller's grant, the action's policy and
 severity, and any required approval, writes an audit row, and only then
 resolves the credential from the [claustrum](https://github.com/cortexkit/claustrum)
-vault and dispatches. plexus also polls subscribed vendors for events, runs
-author-supplied probe scripts in a QuickJS/WASI sandbox, and serves the GitHub
-writes of Fonsos' GitHub App bots.
+vault and dispatches. plexus also polls subscribed vendors for events and
+serves the GitHub writes of Fonsos' GitHub App bots.
 
 Service Connections serves `web_search` for public web pages and
 `github_code_search` for code in public GitHub repositories.
@@ -32,11 +31,10 @@ computer and browser plane, for services with no structured interface.
 |---|---|
 | `crates/plexus-core` | Manifests, store and migrations, governance, transports, poller, scheduler and the GitHub bot facade. |
 | `crates/plexus-module` | The `ck-plexus` module binary and the `ck-plexus-admin` operator CLI. |
-| `crates/plexus-probe` | The probe sandbox: Wasmtime running an embedded QuickJS-NG guest (`guest/`). |
 | `crates/plexus-conformance` | Conformance checklist, stub vendors and live drift checker. |
 | `catalog/` | Reviewed vendor manifests (`*.jsonc`), ingested at startup. |
 | `schemas/` | JSON schema for the GitHub App handle import inventory. |
-| `scripts/` | The test gate, guest and release builds, and maintainer tooling. |
+| `scripts/` | The test gate, release builds, and maintainer tooling. |
 
 [STRUCTURE.md](STRUCTURE.md) says where new code goes, and
 [ARCHITECTURE.md](ARCHITECTURE.md) describes the pipeline and its invariants.
@@ -62,10 +60,9 @@ Windows on x64 and Arm.
 
 ## Prerequisites
 
-- Rust 1.95 or newer, with `rustfmt` and `clippy`. The repository has no
-  `rust-toolchain` file; CI uses the version named as `RUST_TOOLCHAIN` in
-  `.github/workflows/ci.yml`. 1.95 is the minimum the locked Wasmtime release
-  requires.
+- Rust with `rustfmt` and `clippy`. The repository has no `rust-toolchain`
+  file; CI uses the version named as `RUST_TOOLCHAIN` in
+  `.github/workflows/ci.yml`.
 - Python 3.11 or newer, for the operator-script tests the gate runs.
 - `nats-server` 2.15.0 on `PATH`, the version CI installs. One bus test starts
   a real JetStream server and fails without it. Release archives are at
@@ -74,11 +71,6 @@ Windows on x64 and Arm.
 
 Every external dependency comes from crates.io and is pinned by the committed
 `Cargo.lock`, so a fresh checkout builds with no sibling repositories.
-
-Rebuilding the embedded probe guest additionally needs the `wasm32-wasip1`
-Rust target; `scripts/build-probe-guest.sh` fetches and verifies the pinned
-WASI SDK. The checked-in guest module is used otherwise, so ordinary builds do
-not need either.
 
 ## Build and test from source
 
@@ -117,11 +109,9 @@ target/debug/plexus-conformance run --fixture <name>
    `scripts/prepush.sh --fast`, unless that has passed for this exact commit in
    the last 24 hours. The check takes about a minute and compiles nothing.
 3. The script pushes the commit to the branch `train/landing`, and CI runs
-   there. This is the complete check: Linux, Windows, macOS and the probe guest,
-   the WebAssembly program that Plexus carries to run probe scripts in. CI
-   builds it anew and compares it with the checked-in file. Every train uses
-   this one branch, so that CI finds the dependencies that the train before it
-   built. `<name>` only tells people which train it is.
+   there. This is the complete check: Linux, Windows and macOS. Every train
+   uses this one branch, so that CI finds the dependencies that the train
+   before it built. `<name>` only tells people which train it is.
 4. When every required CI check is green, the script moves `main` to exactly
    that commit. If `main` moved in the meantime, it rebases, runs the quick
    check for the new commit and lets CI run again.
@@ -138,7 +128,7 @@ quick check for everything else.
 
 To know before a train what CI on Linux will say, run `scripts/prepush.sh`
 without `--fast`. It runs the quick check and then, with `ck motor run` on a
-Linux build server, what CI's Ubuntu and probe guest jobs run. It needs the `ck`
+Linux build server, what CI's Ubuntu job runs. It needs the `ck`
 CLI and takes 20 minutes and more. No push needs it; its pass counts as a pass
 of the quick check. `scripts/prepush.sh --full` is the part that runs on the
 server. Maintainers compile and test there, never on a Mac.
@@ -149,7 +139,7 @@ filtered tests for what they changed (`.cortexkit/WORKER.md`).
 ## Release
 
 `scripts/release-build.sh` builds both release binaries in `target/release/`
-from the committed lockfile and the checked-in probe guest. It refuses a dirty
+from the committed lockfile. It refuses a dirty
 tree and checks that both binaries report the source commit. This is separate
 from the maintainer's local macOS staging and deployment scripts.
 
@@ -186,12 +176,11 @@ verifies files downloaded from a draft release before publishing it.
 
 ## Running against a local subconscious daemon
 
-Without a daemon, `ck-plexus` answers three checks and exits:
+Without a daemon, `ck-plexus` answers two checks and exits:
 
 ```sh
 target/debug/ck-plexus --version
 target/debug/ck-plexus --check-catalog catalog   # validate vendor manifests
-target/debug/ck-plexus --smoke-probe             # run one guest through the probe sandbox
 ```
 
 Otherwise `ck-plexus` runs only as a module launched by `ck-subc`; it is not a
@@ -285,7 +274,7 @@ target the maintainer's own installation and are not that recipe.
   (what it does, security, settings, commands, troubleshooting), published on
   the CortexKit documentation site.
 - [ARCHITECTURE.md](ARCHITECTURE.md): the governance pipeline, transports,
-  triggers, probes, GitHub bot writes and the rules that bite.
+  triggers, GitHub bot writes and the rules that bite.
 - [STRUCTURE.md](STRUCTURE.md): directory layout and where new code goes.
 - [docs/design/](docs/design/): design notes and the contracts plexus serves.
 - [CONTRIBUTING.md](CONTRIBUTING.md): the issue-first workflow and the checks to run.

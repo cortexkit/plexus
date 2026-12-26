@@ -43,7 +43,6 @@ fn session_reusable(error: &str) -> bool {
 const OWN_CRATE_NAMES: &[&str] = &[
     "plexus_core",
     "plexus_module",
-    "plexus_probe",
     "plexus_conformance",
     "ck_plexus",
     "ck_plexus_admin",

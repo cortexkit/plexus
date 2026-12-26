@@ -54,7 +54,6 @@ class CiTestShardTests(unittest.TestCase):
             for name, starts in [
                 ("plexus_core-0123456789abcdef", False),
                 ("plexus_module-0123456789abcdef", False),
-                ("plexus_probe-0123456789abcdef", True),
                 ("plexus_conformance-0123456789abcdef", True),
                 ("ck_plexus-0123456789abcdef", True),
                 ("ck_plexus_admin-0123456789abcdef", True),

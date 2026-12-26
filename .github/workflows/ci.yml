@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  # The compiler for everything but the probe guest. A new Rust release can
+  # The compiler for every CI job. A new Rust release can
   # bring lints and license entries that fail an unchanged commit, so it comes
   # in with a commit of its own. release.yml and vendor-plugins.yml name the same.
   RUST_TOOLCHAIN: '1.100.1'
@@ -301,22 +301,3 @@ jobs:
       - name: Leave only the dependencies in the cache
         continue-on-error: true
         run: bash scripts/ci-trim-build-cache.sh
-
-  guest:
-    name: Embedded probe guest
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable action, explicit guest compiler
-        with:
-          toolchain: '1.99.0'
-          targets: wasm32-wasip1
-      - name: Rebuild and compare embedded guest
-        run: bash scripts/build-probe-guest.sh --check
-      - name: Match guest notices to the WASI dependency graph
-        run: python3 scripts/check-guest-notices.py --resolved
-      - name: The checks left the checkout unchanged
-        run: bash scripts/check-clean-checkout.sh

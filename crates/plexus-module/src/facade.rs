@@ -1512,9 +1512,6 @@ fn facade_tool_reply_inner(
         (manifest::REQUESTS_TOOL, _) => {
             json!({"error": {"code": "invalid_operation", "message": "unsupported request operation"}})
         }
-        (manifest::EVENTS_TOOL, Some("register_probe")) => {
-            return facade_events_register_probe(&call)
-        }
         (manifest::EVENTS_TOOL, Some("subscribe")) => return facade_events_subscribe(&call),
         (manifest::EVENTS_TOOL, Some("get")) | (manifest::EVENTS_GET_TOOL, _) => event_get_reply(
             &state.runtime,
