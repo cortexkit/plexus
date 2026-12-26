@@ -269,6 +269,42 @@ pub(super) async fn mirror(
         .get_stream(STREAM)
         .await
         .map_err(|_| "open_watch_stream")?;
+    loop {
+        let mirror = watch_snapshot(&stream, box_id, store).await?;
+        let last = stream
+            .get_info()
+            .await
+            .map_err(|_| "watch_stream_info")?
+            .state
+            .last_sequence;
+        let db = store.clone();
+        let reset = tokio::task::spawn_blocking(move || {
+            db.reset_rewound_watch_bucket(last, plexus_core::now_ms())
+        })
+        .await
+        .map_err(|_| "watch_revision_check_join")?
+        .map_err(|_| "watch_revision_check")?;
+        if reset {
+            // The first pass may have ignored older revisions. Read them
+            // again before publishing any seeds, so the bucket wins.
+            continue;
+        }
+        if !mirror.was_empty {
+            let db = store.clone();
+            tokio::task::spawn_blocking(move || db.discard_unshared_legacy_watches())
+                .await
+                .map_err(|_| "watch_snapshot_finish_join")?
+                .map_err(|_| "watch_snapshot_finish")?;
+        }
+        return Ok(mirror);
+    }
+}
+
+async fn watch_snapshot(
+    stream: &jetstream::stream::Stream,
+    box_id: &BoxId,
+    store: &Arc<PlexusStore>,
+) -> Result<Mirror, &'static str> {
     let prefix = module_deliver_prefix(box_id, "plexus").map_err(|_| "watch_delivery_subject")?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -316,11 +352,6 @@ pub(super) async fn mirror(
     }
     if !was_empty {
         while mirror.apply_next(store).await? != 0 {}
-        let db = store.clone();
-        tokio::task::spawn_blocking(move || db.discard_unshared_legacy_watches())
-            .await
-            .map_err(|_| "watch_snapshot_finish_join")?
-            .map_err(|_| "watch_snapshot_finish")?;
     }
     Ok(mirror)
 }

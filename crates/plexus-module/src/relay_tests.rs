@@ -205,13 +205,37 @@ fn regression_task_death_is_not_hidden_by_relay_failure() {
 #[test]
 fn repeated_supersedes_keep_the_accumulated_backoff() {
     let mut failures = 7;
-    reset_failure_count(State::Connected, Failure::Superseded, &mut failures);
+    reset_failure_count(State::Connected, Failure::Superseded, false, &mut failures);
     assert_eq!(
         failures, 7,
         "superseded sessions must retain backoff history"
     );
     assert_eq!(backoff(failures), Duration::from_secs(128));
-    reset_failure_count(State::Connected, Failure::Reconnecting, &mut failures);
+    reset_failure_count(
+        State::Connected,
+        Failure::Reconnecting,
+        false,
+        &mut failures,
+    );
+    assert_eq!(failures, 0);
+}
+
+#[test]
+fn a_webhook_that_never_gets_acknowledged_backs_off_until_it_does() {
+    let status = Status::default();
+    let source = Source::Github;
+    let mut failures = 0;
+    for expected in [2, 4, 8] {
+        status.connected("stream".into(), None);
+        status.receiving_event(source);
+        status.reset_connection_backoff(source, Failure::Reconnecting, &mut failures);
+        failures += 1;
+        assert_eq!(backoff(failures), Duration::from_secs(expected));
+    }
+    status.connected("stream".into(), None);
+    status.receiving_event(source);
+    status.event(source, "2026-01-02T03:04:05.000Z".into());
+    status.reset_connection_backoff(source, Failure::Reconnecting, &mut failures);
     assert_eq!(failures, 0);
 }
 

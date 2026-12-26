@@ -337,10 +337,47 @@ impl PlexusStore {
             if known.is_none() {
                 return Ok((false, 0));
             }
-            // A change made here that the old hub didn't get yet goes out as it
-            // is, also when it ended a watch.
+            reset_hub_revisions(conn, now)
+        })
+    }
+
+    /// A bucket with the same hub id can itself have been restored. Revisions
+    /// are decimal strings so that SQLite can store the full sequence range.
+    pub fn reset_rewound_watch_bucket(&self, last: u64, now: i64) -> Result<bool, StoreError> {
+        let changed = self.with_local_only_change(|conn| {
+            let last = last.to_string();
+            let rewound = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM fleet_watch_seen
+                 WHERE length(revision)>length(?1) OR (length(revision)=length(?1) AND revision>?1))",
+                [last],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if !rewound {
+                return Ok((false, 0));
+            }
+            let result = reset_hub_revisions(conn, now)?;
+            // Write the last local relay positions only if the bucket has no
+            // position of its own. The cursor compare-and-set enforces that rule.
             conn.execute(
-                "INSERT OR IGNORE INTO fleet_watch_edits(key,seed,seed_body)
+                "INSERT INTO fleet_watch_cursors(key,revision,body)
+                 SELECT key,'0',body FROM fleet_watch_relay_records",
+                [],
+            )?;
+            Ok(result)
+        })?;
+        if changed {
+            self.inner.fleet_work.notify_one();
+            self.hub_events_ready.notify_one();
+        }
+        Ok(changed)
+    }
+}
+
+fn reset_hub_revisions(conn: &Connection, now: i64) -> rusqlite::Result<(bool, isize)> {
+    // A change made here that the old hub didn't get yet goes out as it
+    // is, also when it ended a watch.
+    conn.execute(
+        "INSERT OR IGNORE INTO fleet_watch_edits(key,seed,seed_body)
                  SELECT r.key,1,CASE WHEN s.body->>'kind'='subscription'
                      THEN json_set(s.body,'$.cursor_state',r.body->'$.cursor_state',
                          '$.last_success_at_ms',r.body->>'$.last_success_at_ms')
@@ -348,26 +385,26 @@ impl PlexusStore {
                  FROM fleet_watch_records r LEFT JOIN fleet_watch_seen s ON s.key=r.key
                  WHERE r.body->>'status' IS NOT 'retired' AND r.body->>'kind'<>'relay'
                  ORDER BY CASE substr(r.key,1,1) WHEN 's' THEN 0 ELSE 1 END,r.key",
-                [],
-            )?;
-            conn.execute("DELETE FROM fleet_watch_seen", [])?;
-            conn.execute("DELETE FROM fleet_watch_cursors", [])?;
-            // A relay connection that is open now goes on: its next position is
-            // the first that the new hub gets.
-            conn.execute("UPDATE fleet_relay_legs SET revision='0'", [])?;
-            let cleared = conn.execute("DELETE FROM fleet_watch_local_only", [])?;
-            conn.execute("UPDATE fleet_watch_sync SET seed_checked=1", [])?;
-            conn.execute(
+        [],
+    )?;
+    conn.execute("DELETE FROM fleet_watch_seen", [])?;
+    conn.execute("DELETE FROM fleet_watch_cursors", [])?;
+    // A relay connection that is open now goes on: its next position is
+    // the first that the new hub gets.
+    conn.execute("UPDATE fleet_relay_legs SET revision='0'", [])?;
+    let cleared = conn.execute("DELETE FROM fleet_watch_local_only", [])?;
+    conn.execute("UPDATE fleet_watch_sync SET seed_checked=1", [])?;
+    conn.execute(
                 "UPDATE event_outbox SET hub_phase=0
                  WHERE (hub_phase=1 OR (hub_phase=2 AND from_hub=0 AND hub_omitted_bodies=0
                          AND digest_v1 IS NOT '')) AND created_at_ms>=?1
                    AND EXISTS (SELECT 1 FROM trigger_events e WHERE e.event_id=event_outbox.event_id)",
                 [now.saturating_sub(SENT_AGAIN_FOR_MS)],
             )?;
-            Ok((true, -isize::try_from(cleared).unwrap_or(isize::MAX)))
-        })
-    }
+    Ok((true, -isize::try_from(cleared).unwrap_or(isize::MAX)))
+}
 
+impl PlexusStore {
     /// Only the first watch holder can import an existing installation, and
     /// only into a new bucket. These writes still use expected revision zero.
     pub fn seed_fleet_watches(&self, empty: bool) -> Result<(), StoreError> {
