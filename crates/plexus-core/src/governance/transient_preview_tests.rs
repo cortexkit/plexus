@@ -689,3 +689,67 @@ fn a_repeated_call_keeps_the_refiling_that_was_used() {
     assert_eq!(held(&plugin.engine, send("hello")), id);
     assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(1));
 }
+
+/// Approvals as the daemon's catalog shows it: one answer has everything that
+/// it declares.
+struct Declaring {
+    approvals: Arc<Approvals>,
+    readings: std::sync::atomic::AtomicUsize,
+}
+
+impl ElicitationRoute for Declaring {
+    fn declared_by(&self, module_id: &str) -> Option<Vec<String>> {
+        assert_eq!(module_id, "cingulate");
+        self.readings.fetch_add(1, Ordering::SeqCst);
+        let mut declared = vec!["card-check-setting/v1".to_owned()];
+        if self.approvals.advertised.load(Ordering::SeqCst) {
+            declared.push("transient-preview/v1".into());
+        }
+        Some(declared)
+    }
+
+    fn module_provides(&self, _: &str, capability: &str) -> bool {
+        panic!("asked the daemon again for {capability}");
+    }
+
+    fn call_scoped(
+        &self,
+        scope: &CallScope,
+        operation: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, ElicitationCallError> {
+        self.approvals
+            .call_scoped(scope, operation, params, timeout)
+    }
+}
+
+/// The person's card waits for each reading, so one filing needs only one. The
+/// next filing reads again, because Approvals can be another one by then.
+#[test]
+fn a_card_is_filed_after_one_reading_of_what_approvals_declares() {
+    let mut plugin = plugin();
+    let route = Arc::new(Declaring {
+        approvals: plugin.approvals.clone(),
+        readings: 0.into(),
+    });
+    plugin.engine = plugin
+        .engine
+        .clone()
+        .with_consent_cards(Arc::new(ConsentCards::new(route.clone())));
+    held(&plugin.engine, send("hello"));
+    let card = &plugin.approvals.filed()[0];
+    assert!(card.get("transient_preview").is_some(), "{card}");
+    assert_eq!(card["everyday"], true);
+    assert_eq!(route.readings.load(Ordering::SeqCst), 1);
+
+    plugin.approvals.advertised.store(false, Ordering::SeqCst);
+    assert_eq!(
+        plugin.engine.authorize(send("other text")),
+        Err(Denial::ConsentUnavailable {
+            action: "write_item".into()
+        })
+    );
+    assert_eq!(plugin.approvals.filed().len(), 1);
+    assert_eq!(route.readings.load(Ordering::SeqCst), 2);
+}

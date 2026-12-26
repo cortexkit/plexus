@@ -133,9 +133,10 @@ fn grants_on(record: &Value) -> Option<Vec<String>> {
 impl ConsentCards {
     /// Whether Approvals takes such a card at all.
     pub fn takes_keep_cards(&self) -> bool {
+        let approvals = self.approvals_now();
         CAPABILITIES
             .iter()
-            .all(|capability| self.route.module_provides("cingulate", capability))
+            .all(|capability| approvals.provides(capability))
     }
 
     /// Whether every app of the person that looked lately can show such a card. Without an app

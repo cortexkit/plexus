@@ -19,6 +19,7 @@ pub const CONTROL_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 
 pub const CONSENT_REQUEST: &str = "consent.request";
 const EVERYDAY_CARD_CAPABILITY: &str = "card-check-setting/v1";
+pub(crate) const CARD_PRESENCE_CAPABILITY: &str = "consent-card-picks/v1";
 /// What Approvals declares once `target.id` may name the service's plugin.
 const TARGET_ID_CAPABILITY: &str = "card-target-id/v1";
 /// What Approvals declares once an ordinary card may carry permissions that a person signs for
@@ -115,6 +116,13 @@ pub trait ElicitationRoute: Send + Sync {
     /// can require the person's check without the others requiring it.
     fn supports_option_presence(&self) -> bool {
         false
+    }
+
+    /// Everything the running, verified module declares now, in one reading.
+    /// Empty when the module can't be read. None for a route that can only
+    /// answer the single questions of this trait.
+    fn declared_by(&self, _module_id: &str) -> Option<Vec<String>> {
+        None
     }
 
     /// Whether the running, verified module declares `capability` now. A route
@@ -345,6 +353,76 @@ pub struct ConsentCards {
 
 type FleetLabels = dyn Fn(&[&str]) -> BTreeMap<String, String> + Send + Sync;
 
+/// What Approvals declares, for all questions of one step on the way to a card.
+/// It's read when the first question comes, and only once: every reading is a
+/// call to the daemon that the person's card waits for.
+///
+/// Make a new one for each step. Approvals can be restarted or replaced between
+/// the offer, its card and the answer, so an older reading decides nothing.
+pub(crate) struct ApprovalsNow<'a> {
+    route: &'a dyn ElicitationRoute,
+    declared: std::cell::OnceCell<Option<Vec<String>>>,
+}
+
+impl ApprovalsNow<'_> {
+    fn answer(&self, capability: &str, ask: impl FnOnce(&dyn ElicitationRoute) -> bool) -> bool {
+        match self
+            .declared
+            .get_or_init(|| self.route.declared_by("cingulate"))
+        {
+            Some(declared) => declared.iter().any(|known| known == capability),
+            None => ask(self.route),
+        }
+    }
+
+    fn provides(&self, capability: &str) -> bool {
+        self.answer(capability, |route| {
+            route.module_provides("cingulate", capability)
+        })
+    }
+
+    fn supports_card_presence(&self) -> bool {
+        self.answer(CARD_PRESENCE_CAPABILITY, |route| {
+            route.supports_card_presence()
+        })
+    }
+
+    fn supports_transient_preview(&self) -> bool {
+        self.answer(preview::CAPABILITY, |route| {
+            route.supports_transient_preview()
+        })
+    }
+
+    pub(crate) fn supports_transient_preview_once(&self) -> bool {
+        self.answer(email::CAPABILITY, |route| {
+            route.supports_transient_preview_once()
+        })
+    }
+
+    pub(crate) fn supports_option_presence(&self) -> bool {
+        self.answer(email::OPTION_PRESENCE_CAPABILITY, |route| {
+            route.supports_option_presence()
+        })
+    }
+
+    /// Whether an ordinary card may carry permissions for the person to sign.
+    pub(crate) fn takes_grants(&self) -> bool {
+        self.provides(OPTION_GRANT_CAPABILITY)
+    }
+
+    /// The capability Approvals lacks now to show a text without storing it, or
+    /// None when a card with a temporary preview can be filed. "Send" on a mail
+    /// card counts once, which takes a capability of its own.
+    pub(crate) fn missing_for_temporary_preview(&self, email: bool) -> Option<&'static str> {
+        let (supported, capability) = if email {
+            (self.supports_transient_preview_once(), email::CAPABILITY)
+        } else {
+            (self.supports_transient_preview(), preview::CAPABILITY)
+        };
+        (!supported).then_some(capability)
+    }
+}
+
 impl ConsentCards {
     pub fn new(route: Arc<dyn ElicitationRoute>) -> Self {
         Self {
@@ -386,8 +464,17 @@ impl ConsentCards {
         })
     }
 
+    pub(crate) fn approvals_now(&self) -> ApprovalsNow<'_> {
+        ApprovalsNow {
+            route: &*self.route,
+            declared: std::cell::OnceCell::new(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn file(
         &self,
+        approvals: &ApprovalsNow<'_>,
         store: &PlexusStore,
         principal: &str,
         connection_id: &str,
@@ -407,8 +494,8 @@ impl ConsentCards {
             });
         }
         local_options::add_record(&mut body, offer);
-        self.add_card_check(&mut body);
-        self.add_logo(&mut body, store, connection_id);
+        add_card_check(approvals, &mut body);
+        add_logo(approvals, &mut body, store, connection_id);
         let reply = self
             .route
             .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
@@ -424,32 +511,6 @@ impl ConsentCards {
         Ok(id)
     }
 
-    /// Whether cards may be filed with a `transient_preview` now; read fresh on
-    /// every filing, so a restarted or downgraded Approvals is noticed.
-    pub fn supports_transient_preview(&self) -> bool {
-        self.route.supports_transient_preview()
-    }
-
-    pub(crate) fn supports_transient_preview_once(&self) -> bool {
-        self.route.supports_transient_preview_once()
-    }
-
-    pub(crate) fn supports_option_presence(&self) -> bool {
-        self.route.supports_option_presence()
-    }
-
-    /// The capability Approvals lacks now to show a text without storing it, or
-    /// None when a card with a temporary preview can be filed. "Send" on a mail
-    /// card counts once, which takes a capability of its own.
-    pub(crate) fn missing_for_temporary_preview(&self, email: bool) -> Option<&'static str> {
-        let (supported, capability) = if email {
-            (self.supports_transient_preview_once(), email::CAPABILITY)
-        } else {
-            (self.supports_transient_preview(), preview::CAPABILITY)
-        };
-        (!supported).then_some(capability)
-    }
-
     pub fn get(&self, scope: &CallScope, id: &str) -> Result<Value, ElicitationCallError> {
         self.route.call_scoped(
             scope,
@@ -461,13 +522,14 @@ impl ConsentCards {
 
     pub(crate) fn file_federated(
         &self,
+        approvals: &ApprovalsNow<'_>,
         scope: &CallScope,
         mut body: Value,
     ) -> Result<String, ElicitationCallError> {
         if contains_secret_input(&body) {
             return Err(ElicitationCallError::Transport);
         }
-        self.add_card_check(&mut body);
+        add_card_check(approvals, &mut body);
         let reply = self
             .route
             .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
@@ -478,26 +540,9 @@ impl ConsentCards {
             .ok_or(ElicitationCallError::Transport)
     }
 
-    /// Name the plugin, so that an app can show its logo. It's the full name
-    /// from the Catalog: another publisher's plugin may be called the same, and
-    /// must not come with a known service's logo.
-    fn add_logo(&self, body: &mut Value, store: &PlexusStore, connection_id: &str) {
-        let package = store
-            .catalog_package_of(connection_id)
-            .filter(|package| package.len() <= TARGET_ID_BYTES)
-            .filter(|_| {
-                self.route
-                    .module_provides("cingulate", TARGET_ID_CAPABILITY)
-            });
-        if let Some(package) = package {
-            body["target"]["id"] = Value::String(package);
-        }
-    }
-
     /// Whether an ordinary card may carry permissions for the person to sign.
     pub fn takes_grants(&self) -> bool {
-        self.route
-            .module_provides("cingulate", OPTION_GRANT_CAPABILITY)
+        self.approvals_now().takes_grants()
     }
 
     /// Whether a tap of the person is enough on this computer for an everyday permission.
@@ -547,29 +592,6 @@ impl ConsentCards {
     pub fn names_resync(&self) -> bool {
         self.route
             .module_provides("callosum", NAMED_RESYNC_CAPABILITY)
-    }
-
-    fn add_card_check(&self, body: &mut Value) {
-        if body["kind"] != "consent" || body.get("sign_in").is_some() {
-            return;
-        }
-        if self
-            .route
-            .module_provides("cingulate", EVERYDAY_CARD_CAPABILITY)
-        {
-            body["everyday"] = Value::Bool(true);
-        } else if self.route.supports_card_presence() {
-            // Older Approvals can't read the person's choice, so require a check.
-            body["require_presence"] = Value::Bool(true);
-        } else {
-            static WARN_ONCE: std::sync::Once = std::sync::Once::new();
-            WARN_ONCE.call_once(|| {
-                tracing::warn!(
-                    target: "governance",
-                    "Cingulate did not advertise consent-card-picks/v1; filing approval cards without a presence check"
-                );
-            });
-        }
     }
 
     /// Reserve time to tell Cingulate the tool call is no longer waiting, so
@@ -664,6 +686,44 @@ impl ConsentCards {
                 CONTROL_RPC_TIMEOUT,
             )
             .map(|_| ())
+    }
+}
+
+/// Name the plugin, so that an app can show its logo. It's the full name
+/// from the Catalog: another publisher's plugin may be called the same, and
+/// must not come with a known service's logo.
+fn add_logo(
+    approvals: &ApprovalsNow<'_>,
+    body: &mut Value,
+    store: &PlexusStore,
+    connection_id: &str,
+) {
+    let package = store
+        .catalog_package_of(connection_id)
+        .filter(|package| package.len() <= TARGET_ID_BYTES)
+        .filter(|_| approvals.provides(TARGET_ID_CAPABILITY));
+    if let Some(package) = package {
+        body["target"]["id"] = Value::String(package);
+    }
+}
+
+fn add_card_check(approvals: &ApprovalsNow<'_>, body: &mut Value) {
+    if body["kind"] != "consent" || body.get("sign_in").is_some() {
+        return;
+    }
+    if approvals.provides(EVERYDAY_CARD_CAPABILITY) {
+        body["everyday"] = Value::Bool(true);
+    } else if approvals.supports_card_presence() {
+        // Older Approvals can't read the person's choice, so require a check.
+        body["require_presence"] = Value::Bool(true);
+    } else {
+        static WARN_ONCE: std::sync::Once = std::sync::Once::new();
+        WARN_ONCE.call_once(|| {
+            tracing::warn!(
+                target: "governance",
+                "Cingulate did not advertise consent-card-picks/v1; filing approval cards without a presence check"
+            );
+        });
     }
 }
 

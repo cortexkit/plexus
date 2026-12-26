@@ -5,7 +5,7 @@ use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use crate::consent_card::{
-    preview, preview_digest_matches, withdrawn_for_lost_preview, CardPreview,
+    preview, preview_digest_matches, withdrawn_for_lost_preview, ApprovalsNow, CardPreview,
 };
 use crate::email::Account;
 use crate::manifest::TargetKind;
@@ -334,6 +334,7 @@ where
             })
             .transpose()?;
         let is_email = email.is_some();
+        let approvals = cards.approvals_now();
         // Approvals must not store a mail, nor the arguments of a tool that
         // nobody reviewed.
         let temporary = is_email || self.server_listed(&connection.app_key)?;
@@ -355,7 +356,7 @@ where
                     .mark_transient_preview_request(&connection.principal, request_id)
                     .map_err(|_| Denial::StoreFailure)?;
             }
-            if let Some(missing) = cards.missing_for_temporary_preview(is_email) {
+            if let Some(missing) = approvals.missing_for_temporary_preview(is_email) {
                 tracing::warn!(
                     target: "consent",
                     %request_id,
@@ -371,7 +372,7 @@ where
         }
         // Approvals can change between the offer and this filing. An answer is
         // judged by the stored offer, so it must not allow more than the card.
-        if offer.email_rule().is_some() && !cards.supports_option_presence() {
+        if offer.email_rule().is_some() && !approvals.supports_option_presence() {
             offer.choices.remove(ALWAYS_EXACT);
             self.store
                 .narrow_rule_offer(&connection.principal, request_id, &offer)
@@ -380,7 +381,7 @@ where
         let signable = offer
             .reach
             .as_mut()
-            .and_then(|reach| reach.signed.take_if(|_| !cards.takes_grants()));
+            .and_then(|reach| reach.signed.take_if(|_| !approvals.takes_grants()));
         if signable.is_some() {
             self.store
                 .narrow_rule_offer(&connection.principal, request_id, &offer)
@@ -399,7 +400,7 @@ where
             args: &request.args_snapshot,
             preview: &preview,
             temporary_preview: temporary,
-            reads_complete: cards.supports_transient_preview_once(),
+            reads_complete: approvals.supports_transient_preview_once(),
             args_digest: &request.args_hash,
             expires_in_ms,
             email: is_email,
@@ -408,6 +409,7 @@ where
                 .flatten(),
         };
         if let Err(error) = cards.file(
+            &approvals,
             &self.store,
             &connection.principal,
             &connection.connection_id,
@@ -435,12 +437,13 @@ where
     /// last, so a call that fails an earlier one costs nothing extra.
     pub(super) fn offered_email_rule(
         &self,
+        approvals: Option<&ApprovalsNow<'_>>,
         connection: &ConnectionRecord,
         args: &Value,
         holder: &LocalRuleHolder,
         sender: &crate::email::Account,
     ) -> Option<String> {
-        let cards = self.consent_cards.as_ref()?;
+        let approvals = approvals?;
         // The Permissions page saves and lists email rules only for this owner,
         // and only once the computer is known. A rule nobody could see or
         // remove there must not come from a card.
@@ -452,7 +455,7 @@ where
         }
         let address = crate::consent_card::email::sole_recipient(args)?;
         crate::consent_card::email::always_option(&address, crate::consent_card::Place::Unsaid)?;
-        if !cards.supports_option_presence() {
+        if !approvals.supports_option_presence() {
             return None;
         }
         let sign_ins = self.credential_source.email_sign_ins().ok()?;

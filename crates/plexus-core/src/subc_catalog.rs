@@ -69,6 +69,30 @@ impl CatalogMarks {
             true
         });
     }
+
+    /// Project an answer that is only about `module_id`. It says nothing about
+    /// the other modules, so what is known of them stays.
+    fn apply_one(&mut self, module_id: &str, entries: &mut Vec<Value>) {
+        entries.retain(|entry| entry["module_id"] == module_id);
+        let mut others = std::mem::take(&mut self.0);
+        self.0.extend(others.remove_entry(module_id));
+        self.apply(entries);
+        self.0.extend(others);
+    }
+}
+
+/// Like [`project_for_discovery`], for a catalog that was asked about one module.
+pub(crate) fn project_one_for_discovery(
+    connection_file: &Path,
+    module_id: &str,
+    entries: &mut Vec<Value>,
+) {
+    DISCOVERY_MARKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .entry(connection_file.to_owned())
+        .or_default()
+        .apply_one(module_id, entries);
 }
 
 pub(crate) fn project_for_discovery(connection_file: &Path, entries: &mut Vec<Value>) {

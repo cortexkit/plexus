@@ -1116,13 +1116,21 @@ where
                 return Err(denial);
             }
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
+            let approvals = self
+                .consent_cards
+                .as_ref()
+                .map(|cards| cards.approvals_now());
             let mut offer = RuleOffer::once(holder.clone(), &declaration);
             offer.service_asked = request.service_asked;
             let mut offer = if let Some((sender, _)) = &email {
                 offer.email_sender = Some(sender.clone());
-                if let Some(address) =
-                    self.offered_email_rule(&connection, &request.args, &holder, sender)
-                {
+                if let Some(address) = self.offered_email_rule(
+                    approvals.as_ref(),
+                    &connection,
+                    &request.args,
+                    &holder,
+                    sender,
+                ) {
                     offer.offer_email_rule(
                         &connection.principal,
                         &request.connection_id,
@@ -1144,7 +1152,7 @@ where
             if email.is_none() {
                 offer.preview_label = Some(self.preview_label(&connection.app_key, &action)?);
             }
-            self.reach_other_computers(&connection, &mut offer);
+            self.reach_other_computers(approvals.as_ref(), &connection, &mut offer);
             // A call that names destinations is refused when its whole text
             // wouldn't fit a request, instead of being shown in part.
             if offer.declares_targets || email.is_some() {

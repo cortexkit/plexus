@@ -44,7 +44,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         }
         let scope = request.scope.as_ref().ok_or_else(unavailable)?;
         let cards = self.consent_cards.as_ref().ok_or_else(unavailable)?;
-        let reads_complete = cards.supports_transient_preview_once();
+        let reads_complete = cards.approvals_now().supports_transient_preview_once();
         // A mail send brings its own preview, which shows the mail.
         let (label, preview, temporary) = match email {
             Some((_, preview)) => (None, preview.clone(), true),
@@ -212,7 +212,8 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                 .rule_offer
                 .as_ref()
                 .is_some_and(|offer| offer.email_sender.is_some());
-            if let Some(missing) = client
+            let approvals = client.approvals_now();
+            if let Some(missing) = approvals
                 .missing_for_temporary_preview(email)
                 .filter(|_| temporary(record) == Some(true))
             {
@@ -259,7 +260,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             // Identical concurrent arrivals file the same requester correlation;
             // The consent service's pending-card dedup keeps filing idempotent.
             let id = client
-                .file_federated(scope, body)
+                .file_federated(&approvals, scope, body)
                 .map_err(|_| unavailable())?;
             self.store
                 .attach_federated_card(&record.id, &id)

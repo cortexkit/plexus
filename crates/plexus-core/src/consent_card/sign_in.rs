@@ -424,9 +424,10 @@ impl ConsentCards {
             .as_ref()
             .map(|lookup| lookup(&agents))
             .unwrap_or_default();
-        let names_asker = self.route.module_provides("cingulate", ASKED_BY_CAPABILITY);
+        let approvals = self.approvals_now();
+        let names_asker = approvals.provides(ASKED_BY_CAPABILITY);
         let mut body = request_body(request, &labels, names_asker);
-        self.add_logo(&mut body, store, &request.connection_id);
+        super::add_logo(&approvals, &mut body, store, &request.connection_id);
         let reply = self
             .route
             .call_unscoped(CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;

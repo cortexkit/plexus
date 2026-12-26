@@ -171,3 +171,41 @@ fn observations_are_shared_per_connection_file_and_module_id() {
     project_for_discovery(&other_daemon, &mut other_catalog);
     assert_eq!(other_catalog, vec![entry]);
 }
+
+#[test]
+fn an_answer_about_one_module_leaves_what_is_known_of_the_others() {
+    let approvals = |state: &str| {
+        let mut entry = running();
+        entry["module_id"] = json!("cingulate");
+        entry["state"] = json!(state);
+        entry
+    };
+    let mut marks = CatalogMarks::default();
+    observe(&mut marks, vec![running(), approvals("running")]);
+
+    // An entry nobody asked about counts for nothing.
+    let mut answer = vec![approvals("running"), draining("stopped")];
+    marks.apply_one("cingulate", &mut answer);
+    assert_eq!(answer, vec![approvals("running")]);
+    let mut none = vec![];
+    marks.apply_one("cingulate", &mut none);
+
+    // The answer said that Approvals is gone, so it has to be verified again.
+    let after = observe(
+        &mut marks,
+        vec![draining("restarting"), approvals("restarting")],
+    );
+    assert_eq!(routing_provider(&after), Ok("striatum".into()));
+    assert!(after[1].get("nonce_verified").is_none());
+}
+
+#[test]
+fn an_answer_about_a_restarting_module_keeps_its_own_marks() {
+    let mut marks = CatalogMarks::default();
+    observe(&mut marks, vec![running()]);
+    for _ in 0..2 {
+        let mut answer = vec![draining("restarting")];
+        marks.apply_one("striatum", &mut answer);
+        assert_eq!(answer[0]["nonce_verified"], true);
+    }
+}
