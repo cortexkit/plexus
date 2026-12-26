@@ -576,7 +576,37 @@ pub(crate) fn grant(state: &Arc<ModuleState>, principal_key: &str, params: &Valu
 /// Read-only. It reports the caller's own grants, so there is no way to ask
 /// about someone else's. A `connection_id` that is present but not a string is
 /// refused rather than ignored: ignoring it would answer with every grant.
-pub(crate) fn list_grants(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
+///
+/// A grant that a module holds for one Fonso names it: `agent_id`, and
+/// `agent_name` when Agents and Projects answers.
+pub(crate) async fn list_grants(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+) -> Value {
+    let mut reply = blocking_section(|| read_grants(state, principal_key, params));
+    let agents: std::collections::BTreeSet<String> = reply["result"]["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|grant| grant["agent_id"].as_str().map(str::to_owned))
+        .collect();
+    let agents: Vec<&str> = agents.iter().map(String::as_str).collect();
+    let names = operator_confirmation::fleet_labels(state, &agents).await;
+    let grants = reply
+        .pointer_mut("/result/grants")
+        .and_then(Value::as_array_mut);
+    if let Some(grants) = grants {
+        for grant in grants {
+            if let Some(name) = grant["agent_id"].as_str().and_then(|id| names.get(id)) {
+                grant["agent_name"] = json!(name);
+            }
+        }
+    }
+    reply
+}
+
+fn read_grants(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
     let connection_id = match params.get("connection_id") {
         None | Some(Value::Null) => None,
         Some(Value::String(connection_id)) => Some(connection_id.as_str()),

@@ -51,16 +51,23 @@ pub(crate) async fn agent_name(state: &crate::ModuleState, agent_id: &str) -> St
 
 /// The agent's name from the fleet, or `None` when the fleet doesn't name it.
 pub(crate) async fn fleet_label(state: &crate::ModuleState, agent_id: &str) -> Option<String> {
+    fleet_labels(state, &[agent_id]).await.remove(agent_id)
+}
+
+/// The names that the fleet has for these agents. One that it doesn't name is
+/// left out, and so are all when it doesn't answer soon.
+pub(crate) async fn fleet_labels(
+    state: &crate::ModuleState,
+    agent_ids: &[&str],
+) -> std::collections::BTreeMap<String, String> {
     use crate::catalog_consumer::{card_fleet_labels, EntorhinalFleet};
 
     #[cfg(test)]
     if let Some(fleet) = state.runtime.plugin_access_fleet.as_ref() {
-        return card_fleet_labels(fleet, &[agent_id]).await.remove(agent_id);
+        return card_fleet_labels(fleet, agent_ids).await;
     }
     let fleet = EntorhinalFleet(state.runtime.catalog_consumer_connection_file.as_deref());
-    card_fleet_labels(&fleet, &[agent_id])
-        .await
-        .remove(agent_id)
+    card_fleet_labels(&fleet, agent_ids).await
 }
 
 pub(crate) fn plugin_revoke_summary(agent: &str, plugin: &str) -> String {

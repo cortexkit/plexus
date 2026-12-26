@@ -116,7 +116,7 @@ pub(super) fn grant_summary_on_conn(
     now: i64,
 ) -> rusqlite::Result<Option<GrantSummary>> {
     conn.query_row(
-        "SELECT g.grant_id,g.connection_id,c.app_key,g.grantee_principal,g.risk_ceiling,g.action_selectors,g.authority_kind,g.expires_at,g.created_at_ms,NULL,NULL FROM grants g LEFT JOIN connections c ON c.principal=g.principal AND c.connection_id=g.connection_id WHERE g.principal=?1 AND g.grant_id=?2",
+        "SELECT g.grant_id,g.connection_id,c.app_key,g.grantee_principal,g.risk_ceiling,g.action_selectors,g.authority_kind,g.expires_at,g.created_at_ms,NULL,NULL,g.agent_id FROM grants g LEFT JOIN connections c ON c.principal=g.principal AND c.connection_id=g.connection_id WHERE g.principal=?1 AND g.grant_id=?2",
         (principal, grant_id),
         |row| map_grant_summary_row(row, now),
     )
@@ -247,6 +247,7 @@ fn map_grant_summary_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<
         revoked_at_ms: row.get(9)?,
         revoked_by: row.get(10)?,
         state: grant_state(expires_at, row.get(9)?, now).into(),
+        agent_id: row.get(11)?,
     })
 }
 fn map_policy_summary_row(row: &rusqlite::Row<'_>, now: i64) -> rusqlite::Result<PolicySummary> {
@@ -1056,15 +1057,17 @@ impl PlexusStore {
             let mut statement = conn.prepare(
                 "SELECT g.grant_id, g.connection_id, c.app_key, g.grantee_principal,
                         g.risk_ceiling, g.action_selectors, g.authority_kind,
-                         g.expires_at, g.created_at_ms, g.revoked_at_ms, g.revoked_by
+                         g.expires_at, g.created_at_ms, g.revoked_at_ms, g.revoked_by, g.agent_id
                  FROM (
                      SELECT grant_id, principal, connection_id, grantee_principal,
                             risk_ceiling, action_selectors, authority_kind, expires_at,
-                            created_at_ms, NULL AS revoked_at_ms, NULL AS revoked_by FROM grants
+                            created_at_ms, NULL AS revoked_at_ms, NULL AS revoked_by, agent_id
+                     FROM grants
                      UNION ALL
                      SELECT grant_id, principal, connection_id, grantee_principal,
                             risk_ceiling, action_selectors, authority_kind, expires_at,
-                            created_at_ms, revoked_at_ms, revoked_by FROM grant_revocations
+                            created_at_ms, revoked_at_ms, revoked_by, agent_id
+                     FROM grant_revocations
                  ) g
                  LEFT JOIN connections c
                    ON c.connection_id = g.connection_id AND c.principal = g.principal

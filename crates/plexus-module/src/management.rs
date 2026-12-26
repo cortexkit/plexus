@@ -355,7 +355,9 @@ pub(super) async fn handle_management_request(
         }
         manifest::ADMIN_GRANT_OP => ceremony::grant(state, &principal_key, params),
         manifest::ADMIN_WIDEN_CEILING_OP => ceremony::widen_ceiling(state, &principal_key, params),
-        manifest::ADMIN_LIST_GRANTS_OP => ceremony::list_grants(state, &principal_key, params),
+        manifest::ADMIN_LIST_GRANTS_OP => {
+            ceremony::list_grants(state, &principal_key, params).await
+        }
         manifest::ADMIN_SET_POLICY_OP if params["effect"] == "allow" => {
             ceremony::set_policy(state, &principal_key, params)
         }

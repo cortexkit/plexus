@@ -203,8 +203,13 @@ revoke-grant --grant <id>
     Removing a grant asks you to verify it's you once on this computer, then
     takes effect immediately. An unknown or already revoked grant needs no check.
 
+list-connections
+    Every connection with its app and its state. The id in front is the one that
+    the other commands take.
+
 list-grants [--connection <id>] [--all]
-    Every grant you hold, with the vendor named and its state derived
+    Every grant you hold, with the vendor and the connection named, who holds it
+    (a module, or a module for one Fonso) and its state derived
     (until_revoked | live | expired). Omit --connection for all of them.
     Poll authority need not expire, so revocation is how a watch ends --
     which only works if you can see what to revoke.
@@ -227,7 +232,7 @@ set-policy --connection <id> --action <selector> --effect allow|ask_first|block
     block applies at once.
 
 list-policies [--connection <id>] [--all]
-    Every policy you hold, with the vendor named and state derived
+    Every policy you hold, with the vendor and the connection named and state derived
     (until_revoked | live | expired). Omit --connection for all of them.
     Expired policies are hidden and counted by default; --all includes them.
 
@@ -511,6 +516,19 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             catalog_app_requirements(&connection_file, module_id, app)?;
         let (method, params) = issue_ticket_request(&flags, &auth_mode, takes_instance_url)?;
         return preview_then_apply(command, &connection_file, module_id, method, params, &flags);
+    }
+    if command == "list-connections" {
+        let connection_file = resolve_connection_file(&flags)?;
+        let module_id = flags.value("--module").unwrap_or(DEFAULT_MODULE_ID);
+        let response = call_module(
+            &connection_file,
+            subc_protocol::RouteTarget::ToolProvider {
+                module_id: module_id.to_string(),
+            },
+            json!({"name": "connections", "arguments": {"op": "list"}}),
+            "connections call",
+        )?;
+        return report(command, &response, &flags);
     }
 
     let (method, params) = match command.as_str() {
@@ -810,8 +828,13 @@ const COMMANDS: &[CommandSpec] = &[
         ["--grant"]
     ),
     command!(
+        "list-connections",
+        "show every connection with its id, app and state",
+        []
+    ),
+    command!(
         "list-grants",
-        "show every grant held, with its vendor and state",
+        "show every grant held, with its connection, holder and state",
         ["--connection", "--all"]
     ),
     command!(
@@ -821,7 +844,7 @@ const COMMANDS: &[CommandSpec] = &[
     ),
     command!(
         "list-policies",
-        "show policies with their vendor and derived state",
+        "show policies with their connection and derived state",
         ["--connection", "--all"]
     ),
     command!("remove-policy", "remove a policy (idempotent)", ["--policy"]),
@@ -2188,6 +2211,49 @@ fn grants_summary(shown: usize, hidden: usize) -> String {
     }
 }
 
+fn connection_row(connection: &Value) -> String {
+    format!(
+        "{}  {}  {}",
+        text(&connection["connection_id"]),
+        text(&connection["app_key"]),
+        text(&connection["status"]),
+    )
+}
+
+/// One grant of a connection. Eight grants of one plugin differ only in their
+/// Fonso, so the line has to name it.
+fn grant_row(grant: &Value) -> String {
+    let mut holder = text(&grant["grantee_principal"]);
+    if let Some(id) = grant["agent_id"].as_str() {
+        holder.push_str(&match grant["agent_name"].as_str() {
+            Some(name) => format!(" for {name} ({id})"),
+            None => format!(" for {id}"),
+        });
+    }
+    format!(
+        "{}  {}  {}  {holder}  {}  {}  {}",
+        text(&grant["grant_id"]),
+        text(&grant["app_key"]),
+        text(&grant["connection_id"]),
+        text(&grant["authority_kind"]),
+        text(&grant["state"]),
+        list(&grant["action_selectors"]),
+    )
+}
+
+fn policy_row(policy: &Value) -> String {
+    format!(
+        "{}  {}  {}  {}  {}  {}  {}",
+        text(&policy["policy_id"]),
+        text(&policy["app_key"]),
+        text(&policy["connection_id"]),
+        text(&policy["action_selector"]),
+        text(&policy["effect"]),
+        text(&policy["state"]),
+        text(&policy["expires_at"]),
+    )
+}
+
 /// Print a refusal from the module as its own code and message, unchanged, so
 /// an operator can tell a request the module refused on its merits (for
 /// example `risk_above_ceiling`, a grant asking for more risk than the
@@ -2273,6 +2339,16 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
                 println!("{line}");
             }
         }
+        "list-connections" => {
+            let connections = result["connections"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            for connection in &connections {
+                println!("{}", connection_row(connection));
+            }
+            println!("{} connection(s)", connections.len());
+        }
         "list-grants" => {
             let grants = result["grants"].as_array().cloned().unwrap_or_default();
             if grants.is_empty() {
@@ -2306,14 +2382,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
                     );
                     continue;
                 }
-                println!(
-                    "{}  {}  {}  {}  {}",
-                    text(&grant["grant_id"]),
-                    text(&grant["app_key"]),
-                    text(&grant["authority_kind"]),
-                    text(&grant["state"]),
-                    list(&grant["action_selectors"]),
-                );
+                println!("{}", grant_row(grant));
             }
             // A filter that says nothing is indistinguishable from an empty set, so
             // the hidden count is always reported -- the same reason a zero needs its
@@ -2337,15 +2406,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             }
             let (shown, hidden) = partition_grants(&policies, flags.has("--all"));
             for policy in &shown {
-                println!(
-                    "{}  {}  {}  {}  {}  {}",
-                    text(&policy["policy_id"]),
-                    text(&policy["app_key"]),
-                    text(&policy["action_selector"]),
-                    text(&policy["effect"]),
-                    text(&policy["state"]),
-                    text(&policy["expires_at"]),
-                );
+                println!("{}", policy_row(policy));
             }
             println!(
                 "{} policy(s), {hidden} expired hidden (use --all)",
@@ -3408,6 +3469,37 @@ mod tests {
         assert_eq!(
             failure.message,
             "handle_bindings_removed: use --credential-id"
+        );
+    }
+
+    /// A person ends one Fonso's permission by its line here, and takes the
+    /// connection id for `set-policy` from it.
+    #[test]
+    fn the_lists_name_the_connection_and_who_holds_a_grant() {
+        let grant = json!({"grant_id":"g1","app_key":"cortexkit__linear",
+            "connection_id":"plugin-cortexkit__linear","grantee_principal":"reserved:basal",
+            "agent_id":"agent_a","agent_name":"Ada","authority_kind":"invoke",
+            "state":"until_revoked","action_selectors":["*"]});
+        assert_eq!(
+            grant_row(&grant),
+            "g1  cortexkit__linear  plugin-cortexkit__linear  reserved:basal for Ada (agent_a)  invoke  until_revoked  *"
+        );
+        let mut unnamed = grant.clone();
+        unnamed.as_object_mut().unwrap().remove("agent_name");
+        assert!(grant_row(&unnamed).contains("  reserved:basal for agent_a  "));
+        let mut module = unnamed;
+        module.as_object_mut().unwrap().remove("agent_id");
+        assert!(grant_row(&module).contains("  reserved:basal  "));
+
+        let policy = json!({"policy_id":"p1","app_key":"cortexkit__linear",
+            "connection_id":"plugin-cortexkit__linear","action_selector":"delete_issue",
+            "effect":"block","state":"until_revoked","expires_at":null});
+        assert!(policy_row(&policy)
+            .starts_with("p1  cortexkit__linear  plugin-cortexkit__linear  delete_issue  block  "));
+        assert_eq!(
+            connection_row(&json!({"connection_id":"plugin-cortexkit__linear",
+                "app_key":"cortexkit__linear","status":"active","generation":3})),
+            "plugin-cortexkit__linear  cortexkit__linear  active"
         );
     }
 
