@@ -342,36 +342,38 @@ fn a_change_between_card_and_answer_saves_nothing_and_sends_nothing() {
         }
     }
     type Change = fn(Between);
-    let cases: [(&str, Change); 7] = [
-        ("target_denied", |b| {
+    // A "Don't allow" ends the question in its own transaction. The other changes,
+    // and an email rule of an older version, are found when the answer comes.
+    let cases: [(&str, &str, Change); 7] = [
+        ("target_denied", "consumed", |b| {
             let to = Recipients::Exact(TO.into());
             b.store
                 .put_email_rule(CONNECTION, &sender(), AGENT, &to, RuleEffect::Deny)
                 .unwrap();
         }),
-        ("target_denied", |b| b.deny(RuleTarget::Action)),
-        ("email_sender_unverified", |b| {
+        ("target_denied", "cancelled", |b| b.deny(RuleTarget::Action)),
+        ("email_sender_unverified", "consumed", |b| {
             b.vault.change_account("another-google-subject");
         }),
-        ("email_sender_unverified", |b| {
+        ("email_sender_unverified", "consumed", |b| {
             b.vault.edit_row(CREDENTIAL, |row| {
                 row.insert("email".into(), json!("renamed@example.test"));
             });
         }),
-        ("target_declaration_changed", |b| {
+        ("target_declaration_changed", "consumed", |b| {
             b.sql(
                 "UPDATE app_manifests SET manifest_json=
                  replace(manifest_json,'sends email','mails someone') WHERE key='gmail'",
             );
         }),
-        ("catalog_action_disabled", |b| {
+        ("catalog_action_disabled", "consumed", |b| {
             b.sql("UPDATE catalog_actions SET status='disabled' WHERE name='send_message'");
         }),
-        ("connection_not_found", |b| {
+        ("connection_not_found", "consumed", |b| {
             b.sql("UPDATE app_manifests SET status='retired' WHERE key='gmail'");
         }),
     ];
-    for (code, change) in cases {
+    for (code, status, change) in cases {
         let f = offering("always_exact");
         let between = Between {
             store: Arc::clone(f.rig.state.store()),
@@ -383,12 +385,6 @@ fn a_change_between_card_and_answer_saves_nothing_and_sends_nothing() {
         assert_eq!(refusal.reason_code(), code);
         assert_eq!(f.cards.filed.lock().unwrap().len(), 1, "{code}");
         assert_no_send_and_no_allow(&f, code);
-        // A "Don't allow" ends the question in its own transaction. The other
-        // changes are found when the answer comes.
-        let status = match code {
-            "target_denied" => "cancelled",
-            _ => "consumed",
-        };
         assert_eq!(
             request_state(&f),
             (status.into(), Some(format!("not_run:{code}")))
