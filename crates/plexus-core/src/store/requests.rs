@@ -424,12 +424,22 @@ const TOOL_CHANGED_OUTCOME: &str = "not_run:tool_changed";
 /// pins only the tool's input schema, so an approval given before a change to
 /// the tool's annotations or its server address would still match it. The
 /// person was asked about the tool as it was: the call has to ask again.
+///
+/// Their cards are queued in the same transaction, and the engine closes them
+/// once it has committed ([`PlexusStore::take_card_withdrawal`]).
 pub(super) fn withdraw_requests_for_changed_tool(
     conn: &Connection,
     principal: &str,
     connection: &str,
     action: &str,
 ) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO upgrade_card_withdrawals (request_id)
+         SELECT request_id FROM action_requests
+         WHERE principal=?1 AND connection_id=?2 AND action=?3
+           AND status IN ('pending','approved') AND elicitation_id IS NOT NULL",
+        (principal, connection, action),
+    )?;
     conn.execute(
         "UPDATE action_requests SET status='cancelled', scope_outcome=?4
          WHERE principal=?1 AND connection_id=?2 AND action=?3
@@ -1496,32 +1506,41 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn take_upgrade_card_withdrawals(
-        &self,
-    ) -> Result<Vec<ActionRequestRecord>, StoreError> {
-        if !self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM upgrade_card_withdrawals)",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-        })? {
-            return Ok(Vec::new());
+    /// Take the next request that was ended here and whose card is still to be
+    /// closed. The table is named after its first use, a store upgrade.
+    ///
+    /// The entry is gone before the card is closed. The request can't run any
+    /// more, so a stop in between leaves only a card that ends by itself.
+    pub(crate) fn take_card_withdrawal(&self) -> Result<Option<ActionRequestRecord>, StoreError> {
+        const NEXT: &str = "SELECT min(request_id) FROM upgrade_card_withdrawals";
+        let next =
+            |conn: &Connection| conn.query_row(NEXT, [], |row| row.get::<_, Option<String>>(0));
+        if self.inner.with_read(|conn| next(conn))?.is_none() {
+            return Ok(None);
         }
-        self.inner.with_conn_fenced(|tx| {
-            let requests = tx
-                .prepare(&format!(
-                    "SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests
-                 WHERE request_id IN (SELECT request_id FROM upgrade_card_withdrawals)
-                 AND status='expired' AND elicitation_id IS NOT NULL ORDER BY request_id",
-                ))?
-                .query_map([], map_action_request_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            // Claim the best-effort withdrawals before an external call. The
-            // requests are already expired, so even an interrupted attempt
-            // cannot authorize dispatch or require a repeat withdrawal.
-            tx.execute("DELETE FROM upgrade_card_withdrawals", [])?;
-            Ok(requests)
+        self.inner.with_conn_fenced(|conn| {
+            while let Some(request_id) = next(conn)? {
+                conn.execute(
+                    "DELETE FROM upgrade_card_withdrawals WHERE request_id = ?1",
+                    [&request_id],
+                )?;
+                let request = conn
+                    .query_row(
+                        &format!(
+                            "SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests
+                             WHERE request_id = ?1 AND status IN ('expired','cancelled')
+                               AND elicitation_id IS NOT NULL
+                             ORDER BY created_at_ms LIMIT 1"
+                        ),
+                        [&request_id],
+                        map_action_request_row,
+                    )
+                    .optional()?;
+                if request.is_some() {
+                    return Ok(request);
+                }
+            }
+            Ok(None)
         })
     }
 

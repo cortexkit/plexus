@@ -650,6 +650,18 @@ where
         crate::consent_card::service_label(&self.store, app_key)
     }
 
+    /// The refusal of a call whose request was withdrawn while the call waited
+    /// for its card. None when no card was filed.
+    pub(super) fn refuse_withdrawn_request(&self, request: &ActionRequestRecord) -> Option<Denial> {
+        const CODE: &str = "consent_withdrawn";
+        let elicitation_id = request.elicitation_id.clone()?;
+        self.audit_approval_resolution(request, &request.requester, CODE);
+        Some(Denial::ConsentRefused {
+            code: CODE,
+            elicitation_id,
+        })
+    }
+
     /// Close the card of a request that nothing will send. A card that the
     /// person has approved can't be withdrawn any more, so it says instead that
     /// the call wasn't run.
@@ -881,6 +893,18 @@ where
             record.get("answered_choice_id").and_then(Value::as_str),
         ) {
             (Some("pending"), _) => {
+                // Approvals can still show the card of a request that was ended
+                // here. Nobody can approve it any more, so nobody must wait.
+                if let Ok(Some(current)) = self
+                    .store
+                    .action_request(&request.principal, &request.request_id)
+                {
+                    if RequestStatus::of(&current.status) == RequestStatus::Cancelled {
+                        if let Some(denial) = self.refuse_withdrawn_request(&current) {
+                            return Err(denial);
+                        }
+                    }
+                }
                 let service = self
                     .store
                     .connection(&request.principal, &request.connection_id)

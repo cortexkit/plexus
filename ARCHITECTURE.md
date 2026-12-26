@@ -28,7 +28,7 @@ Plexus never takes a command to run. A local program must already be in the sett
 
 **A card is for one call.** While a card is open, or approved and not yet used, the same call from the same session joins it. Afterwards a write is refused `approval_consumed`, so it can't run twice by accident. A tool labelled `read` starts a new call instead, because running it twice does no harm; only a declined card, or a repeat under the same `call_key`, still refuses it.
 
-A card says how its approved call ended only once nothing can send it any more. An approval whose session can't be confirmed waits, and the scheduler tries again until the approval runs out (`retry_waiting_approvals`). The retry that ends it reports to the card.
+A card says how its approved call ended only once nothing can send it any more. An approval whose session can't be confirmed waits, and the scheduler tries again until the approval runs out (`retry_waiting_approvals`). The retry that ends it reports to the card. When a changed tool or an accepted program withdraws open requests, their cards are queued in the same transaction (`upgrade_card_withdrawals`). The scheduler's next pass closes them, and a call that still waits is refused `consent_withdrawn`.
 
 **Approvals owns the device-check setting.** Plexus reads the running Approvals
 module's capabilities when it files a local or paired consent card. It sends

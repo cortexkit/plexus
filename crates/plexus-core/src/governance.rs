@@ -2138,17 +2138,27 @@ where
     /// on is also filed as a card the user can answer from their phone.
     pub fn with_consent_cards(mut self, cards: Arc<ConsentCards>) -> Self {
         self.consent_cards = Some(cards);
-        match self.store.take_upgrade_card_withdrawals() {
-            Ok(requests) => {
-                for request in &requests {
-                    self.withdraw_consent_card(request);
+        self.close_cards_of_ended_requests(&|| false);
+        self
+    }
+
+    /// Close the cards of requests that the store ended by itself, for example
+    /// because the service changed the tool. Closing one also wakes the call
+    /// that waits for it.
+    fn close_cards_of_ended_requests(&self, budget_expired: &impl Fn() -> bool) {
+        if self.consent_cards.is_none() {
+            return;
+        }
+        while !budget_expired() {
+            match self.store.take_card_withdrawal() {
+                Ok(Some(request)) => self.withdraw_consent_card(&request),
+                Ok(None) => return,
+                Err(error) => {
+                    tracing::warn!(target: "consent", %error, "could not read the cards to close");
+                    return;
                 }
             }
-            Err(error) => {
-                tracing::warn!(target: "consent", %error, "could not read upgrade card withdrawals")
-            }
         }
-        self
     }
 
     pub fn consent_card_client(&self) -> Option<&ConsentCards> {
@@ -3141,11 +3151,15 @@ where
     /// batch of unanswered scopes must not use up the scheduler pass that follows.
     /// Approvals selected but not reached go back to the front of the
     /// rotation, so the next pass tries them first.
+    ///
+    /// Before that it closes the cards of requests that ended since the last
+    /// pass. Their callers wait for it.
     pub(crate) fn retry_waiting_approvals_until(
         &self,
         limit: usize,
         budget_expired: impl Fn() -> bool,
     ) -> usize {
+        self.close_cards_of_ended_requests(&budget_expired);
         let waiting = match self.store.waiting_scoped_approvals(limit) {
             Ok(waiting) => waiting,
             Err(error) => {
@@ -3533,6 +3547,14 @@ where
                     .action_request_by_id(&request_id)
                     .map_err(|_| Denial::StoreFailure)?
                     .ok_or(Denial::StoreFailure)?;
+                // The tool can have changed while the card was being filed,
+                // before the store knew which card to close.
+                if RequestStatus::of(&stored.status) == RequestStatus::Cancelled {
+                    if let Some(denial) = self.refuse_withdrawn_request(&stored) {
+                        self.withdraw_consent_card(&stored);
+                        return Err(denial);
+                    }
+                }
                 let Some(id) = stored.elicitation_id.as_deref() else {
                     self.audit_approval_resolution(
                         &stored,
