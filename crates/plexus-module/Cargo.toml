@@ -61,7 +61,7 @@ path = "tests/scope_describe_live_daemon.rs"
 required-features = ["test-support"]
 
 [dependencies]
-cortexkit-doctor = "=0.4.2"
+cortexkit-doctor = "=0.7.5"
 cortexkit-log = { workspace = true }
 # `tokio` opens the relay's connection, through the computer's proxy where one is set.
 cortexkit-tls = { workspace = true, features = ["tokio"] }
@@ -69,7 +69,7 @@ cortexkit-role-agent-data = "0.5.1"
 # The tool-provider role crate defines tool.catalog, capability tags, call
 # modes and the tool-result/v1 result shape. Its protocol range must include the
 # workspace's exact subc-protocol pin so the build shares one set of wire types.
-cortexkit-role-tool-provider = "=0.15.43"
+cortexkit-role-tool-provider = "=0.15.45"
 # DisplayWrite and the record validators share the provider crate's exact pin.
 cortexkit-role-tool-display = "=0.1.19"
 plexus-core = { path = "../plexus-core" }
@@ -97,10 +97,10 @@ subc-control = { workspace = true }
 # the crate here makes the workspace's exact pin bind the version.
 subc-os = { workspace = true }
 zeroize = { workspace = true }
-cortexkit-bus-trait = "=0.3.1"
-cortexkit-bus-naming = "=0.5.33"
-cortexkit-bus-nats = "=0.5.10"
-cortexkit-bus-client = "=0.7.3"
+cortexkit-bus-trait = "=0.3.2"
+cortexkit-bus-naming = "=0.5.34"
+cortexkit-bus-nats = "=0.5.11"
+cortexkit-bus-client = "=0.7.4"
 # Keep the bus adapter's ring feature for local NATS; internet TLS uses the
 # explicitly installed aws-lc-rs provider even when both providers are linked.
 async-nats = { version = "0.50", default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
@@ -119,13 +119,13 @@ rusqlite = { workspace = true }
 futures-util = { version = "0.3", features = ["sink"] }
 
 [build-dependencies]
-cortexkit-windows-program-info = "=0.1.0"
+cortexkit-windows-program-info = "=0.1.1"
 
 [target.'cfg(windows)'.dev-dependencies]
-cortexkit-windows-program-info = "=0.1.0"
+cortexkit-windows-program-info = "=0.1.1"
 
 [dev-dependencies]
-cortexkit-doctor-conformance = "=0.4.2"
+cortexkit-doctor-conformance = "=0.7.5"
 subc-config = "=0.2.18"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
@@ -133,11 +133,11 @@ chrono = { version = "0.4", default-features = false, features = ["std"] }
 ed25519-dalek = "2.2"
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-cortexkit-bus-inmemory = "=0.4.1"
+cortexkit-bus-inmemory = "=0.4.2"
 cortexkit-bus-testkit = "=0.16.6"
 nkeys = "=0.4.5"
 tokio = { workspace = true, features = ["test-util"] }
-cortexkit-test-support = "=0.1.19"
+cortexkit-test-support = "=0.1.20"
 # The daemon bootstrap the conformance harness spawns in-process; only the test
 # harness reaches for it here.
 subc-daemon = { workspace = true }

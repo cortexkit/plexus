@@ -19,9 +19,9 @@ members = [
 # From crates.io, matching the source subc-daemon uses. Two copies would each
 # carry their own "installed logger" static, so the in-process test daemon would
 # log through a copy no subscriber was ever installed on, and go silent.
-cortexkit-log = "=0.3.9"
+cortexkit-log = "=0.3.11"
 cortexkit-tls = "=0.1.4"
-cortexkit-role-budget = "=0.1.11"
+cortexkit-role-budget = "=0.1.13"
 tracing = "0.1"
 # Exact pins, moved together on purpose. A caret on subc-daemon alone resolved
 # 0.20.25, which requires protocol 0.25 and control 0.18, and the lock then held
@@ -31,18 +31,18 @@ tracing = "0.1"
 # share the same frame and control message types. The bus crates accept a range
 # of client versions, so after a move cargo can leave an older copy in the lock:
 # check `cargo tree -d`, and move that copy with `cargo update --precise`.
-subc-protocol = "=0.40.14"
+subc-protocol = "=0.40.15"
 subc-os = "=0.1.93"
 subc-transport = "=0.20.3"
-subc-control = "=0.52.23"
-subc-daemon = "=0.75.1"
+subc-control = "=0.52.25"
+subc-daemon = "=0.75.7"
 subc-jsonc = "=0.1.7"
 subc-client-rs = "=0.52.32"
 
 # Exact pins, moved together. cortexkit-log already depends on the registry
 # cortexkit-store-types; a second copy from anywhere else would be a distinct
 # type to the compiler.
-cortexkit-store = { version = "=0.5.8", features = ["sqlite"] }
+cortexkit-store = { version = "=0.5.9", features = ["sqlite"] }
 cortexkit-store-types = "=0.2.4"
 
 # Decides what signed permissions for several computers allow here. Its cingulate-grant, which

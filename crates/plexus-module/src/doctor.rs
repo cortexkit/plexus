@@ -29,22 +29,20 @@ macro_rules! data_folder {
 
 // `ck upgrade` leaves the catalog alone while the version is current.
 const CATALOG_UNREADABLE: &str = "Service Connections can't start because it can't read its catalog files. Run `ck setup plexus` to put them back.";
-const JOURNAL_AFTER: &str = "Move that file away only if you haven't put back an older store.db. Otherwise permissions that you removed since then count again.";
-// A running program and a crash both leave SQLite's extra files behind, and
-// nothing here can tell which it was. Say both, with the way out.
-const STORE_IN_USE: &str = "Service Connections is running, or a crash left its database open, so this check skipped it. To check it, run `ck doctor --full`. If it isn't running, run `ck module start plexus`.";
+const JOURNAL_AFTER: &str = "Move them away only if you haven't put back an older store.db. Otherwise permissions that you removed since then count again.";
+const STORE_IN_USE: &str = "Service Connections is running, so this check skipped its database. To check it, run `ck doctor --full`.";
 const STORE_NEWER_THAN_PROGRAM: &str = "Service Connections' store was upgraded by a newer build. This build still runs on it but may ignore what the newer build added. Run `ck upgrade` to install the newest release.";
-const STORE_AFTER: &str = "With a new database, plugins, keys and bots come back. Set again: Fonsos' access, \"Always allow\", limits, watches, added servers, blocks for services you reconnect. Keep the old file.";
+const STORE_AFTER: &str = "With a new database, your plugins, stored keys and GitHub bots come back by themselves. Set these again: which Fonsos may use a plugin, what you always allow, limits, watches, the servers that you added, and blocks for services that you connect again.\nKeep the old files. Parts of them may still be readable.";
 
 fn store_corrupt() -> String {
     format!("Service Connections' database is damaged. Run `ck module stop plexus`, move store.db and any store.db-* files out of {}, then run `ck module start plexus`.", data_folder!())
 }
 
-/// Several files can be damaged at once, and their names don't all fit.
+/// Several files can be damaged at once, and their names don't all fit into one line.
 fn journal_unreadable(files: &[&str]) -> String {
     let files = match files {
         [file] => *file,
-        _ => "what `ck doctor --json` names",
+        _ => "the damaged files",
     };
     format!("A list of removed permissions is damaged, so Service Connections can't start. Run `ck module stop plexus`, move {files} out of {}, then start it.", data_folder!())
 }
@@ -124,6 +122,15 @@ fn finding(
     .map_err(|_| CheckError)
 }
 
+/// Adds what a person should know before they follow the summary, and its commands.
+fn with_steps(finding: Finding, detail: &str) -> Result<Finding, CheckError> {
+    let commands = ["ck module stop plexus", "ck module start plexus"].map(str::to_owned);
+    finding
+        .with_detail(detail)
+        .and_then(|finding| finding.with_commands(commands.into()))
+        .map_err(|_| CheckError)
+}
+
 fn path_evidence(name: &str, category: PathCategory, path: &Path) -> Result<Evidence, CheckError> {
     Evidence::new(
         name,
@@ -168,18 +175,14 @@ fn check_journals(data_dir: &Path, findings: &mut Vec<Finding>) -> Result<(), Ch
             evidence.push(count_evidence(&format!("line_{index}"), line as u64)?);
         }
     }
-    findings.push(finding(
+    let damaged = finding(
         "journal.unreadable",
         Severity::Error,
         &journal_unreadable(&files),
         evidence,
-    )?);
-    findings.push(finding(
-        "journal.unreadable.after",
-        Severity::Error,
-        JOURNAL_AFTER,
-        Vec::new(),
-    )?);
+    )?;
+    let detail = format!("Damaged: {}.\n{JOURNAL_AFTER}", files.join(", "));
+    findings.push(with_steps(damaged, &detail)?);
     Ok(())
 }
 
@@ -251,11 +254,9 @@ mod tests {
             // The longest name of a journal.
             &journal_unreadable(&["federated-deletions.jsonl"]),
             &journal_unreadable(&["rule-revocations.jsonl", "restrictions.jsonl"]),
-            JOURNAL_AFTER,
             STORE_IN_USE,
             STORE_NEWER_THAN_PROGRAM,
             &store_corrupt(),
-            STORE_AFTER,
         ] {
             assert!((1..=200).contains(&summary.chars().count()), "{summary}");
             assert!(

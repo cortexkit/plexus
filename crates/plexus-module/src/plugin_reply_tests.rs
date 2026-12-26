@@ -108,7 +108,11 @@ fn refusals_keep_the_facade_code_and_members() {
     assert_eq!(body["isError"], true);
     assert_eq!(body["errorCode"], "consent_denied");
     assert_eq!(body["structuredContent"], denied["error"]);
-    assert_eq!(body["content"][0]["text"], "consent_denied: consent_denied");
+    let said = body["content"][0]["text"].as_str().unwrap();
+    assert!(
+        said.starts_with("consent_denied: The person said no"),
+        "{said}"
+    );
 
     let expired = denial_response(&plexus_core::Denial::RequestDeadlineExceeded);
     let body = tool_result(&expired);
@@ -125,6 +129,42 @@ fn refusals_keep_the_facade_code_and_members() {
     let body = tool_result(&odd);
     assert_eq!(body["errorCode"], "invalid_answer");
     assert_eq!(body["structuredContent"]["code"], "Not.Snake");
+}
+
+/// A runner stops a turn after several failures of a tool. A call that somebody stopped on
+/// purpose must not count as one.
+#[test]
+fn a_call_that_was_stopped_on_purpose_says_by_whom() {
+    use plexus_core::{ConnectionDenial, Denial, PolicyDenial};
+    let card = |code| Denial::ConsentRefused {
+        code,
+        elicitation_id: "card-1".into(),
+    };
+    for (denial, by) in [
+        (card("consent_denied"), json!({"by": "person"})),
+        (card("consent_expired"), json!({"by": "no_answer"})),
+        (
+            Denial::Policy(PolicyDenial::Blocked),
+            json!({"by": "policy"}),
+        ),
+        (
+            Denial::Policy(PolicyDenial::TargetDenied),
+            json!({"by": "policy"}),
+        ),
+        (card("consent_withdrawn"), Value::Null),
+        (Denial::StoreFailure, Value::Null),
+        (Denial::Connection(ConnectionDenial::Unhealthy), Value::Null),
+    ] {
+        let body = tool_result(&denial_response(&denial));
+        assert_eq!(body["refused"], by, "{body}");
+        assert!(valid(&body), "{body}");
+    }
+    let failed = tool_result(&dispatched(
+        "failed",
+        json!({"code": "mcp_tool_error"}),
+        None,
+    ));
+    assert_eq!(failed["refused"], Value::Null);
 }
 
 #[test]

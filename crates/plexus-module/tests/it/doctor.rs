@@ -106,6 +106,16 @@ fn expect_count(finding: &Finding, name: &str, count: u64) {
     );
 }
 
+/// What a person reads below the summary: what to know first, and the commands.
+fn expect_steps(finding: &Finding, words: &str) {
+    let detail = finding.detail().unwrap_or_default();
+    assert!(detail.contains(words), "{finding:?}");
+    assert_eq!(
+        finding.commands(),
+        ["ck module stop plexus", "ck module start plexus"]
+    );
+}
+
 #[test]
 fn doctor_reports_a_newer_plexus_migration_ledger_without_migrating() {
     let homes = Homes::new();
@@ -175,6 +185,44 @@ fn doctor_skips_a_live_wal_store_but_checks_the_catalog() {
     assert_eq!([fs::read(wal).unwrap(), fs::read(shm).unwrap()], before);
 }
 
+/// A program that ended leaves SQLite's `-wal` and `-shm` files behind. Its database gets
+/// checked all the same, with the changes that are only in the `-wal` file.
+#[test]
+fn doctor_checks_the_store_that_an_ended_program_left_behind() {
+    let homes = Homes::new();
+    let store = homes.store();
+    let running = Homes::new();
+    let elsewhere = running.store();
+    let sqlite = Connection::open(&elsewhere).unwrap();
+    let version = MIGRATIONS.last().unwrap().version + 1;
+    sqlite
+        .execute_batch(
+            "CREATE TABLE cortexkit_schema_version (namespace TEXT, version INTEGER);
+             PRAGMA journal_mode = WAL;",
+        )
+        .unwrap();
+    sqlite
+        .execute(
+            "INSERT INTO cortexkit_schema_version VALUES ('plexus', ?1)",
+            [version],
+        )
+        .unwrap();
+    let names = ["store.db", "store.db-wal", "store.db-shm"];
+    for name in names {
+        fs::copy(elsewhere.with_file_name(name), store.with_file_name(name)).unwrap();
+    }
+    fs::write(store.with_file_name("plexus.lease"), b"1").unwrap();
+    let left = names.map(|name| fs::read(store.with_file_name(name)).unwrap());
+    for mode in [Mode::Quick, Mode::Full] {
+        let output = homes.check(mode);
+        let finding = expect_finding(&output, "store.newer_than_program");
+        expect_count(finding, "store_version", u64::from(version));
+        assert_eq!(output.findings().len(), 1);
+    }
+    let after = names.map(|name| fs::read(store.with_file_name(name)).unwrap());
+    assert!(after == left, "the check changed the database's files");
+}
+
 #[test]
 fn doctor_reports_store_corruption_only_in_full_mode() {
     let homes = Homes::new();
@@ -205,8 +253,7 @@ fn doctor_reports_store_corruption_only_in_full_mode() {
     expect_path(finding, "store_file", &store);
     // A plain report prints only the summaries, so they must name the folder.
     assert!(finding.summary().contains(DATA_FOLDER), "{finding:?}");
-    let after = expect_finding(&output, "store.corrupt.after");
-    assert_eq!(after.severity(), finding.severity());
+    expect_steps(finding, "Set these again");
     assert!(finding.evidence().iter().any(|entry| {
         entry.name() == "first_problem"
             && matches!(entry.value(), EvidenceValue::Ref(detail) if !detail.is_empty())
@@ -304,8 +351,7 @@ fn doctor_reports_malformed_journal_lines_without_replaying() {
         expect_count(finding, &format!("line_{index}"), line);
     }
     assert_eq!(finding.evidence().len(), 12);
-    let after = expect_finding(&output, "journal.unreadable.after");
-    assert_eq!(after.severity(), finding.severity());
+    expect_steps(finding, "grant-revocations.jsonl, rule-revocations.jsonl");
     // With one damaged file, its name is in the text itself.
     for path in [
         &rule,

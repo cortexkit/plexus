@@ -5,8 +5,8 @@
 //! A plugin call's reply is built here from the facade reply. A success carries only
 //! the vendor's answer, without Plexus's dispatch record. A failure is
 //! `isError` with Plexus's refusal code, and its `structuredContent` keeps the
-//! refusal's members, including the retry facts. Non-plugin tools use their own
-//! reply formats.
+//! refusal's members, including the retry facts. A call that a person or a rule
+//! stopped also has `refused`. Non-plugin tools use their own reply formats.
 //!
 //! The MCP transport has already decoded the vendor's CallToolResult: it
 //! keeps the vendor's `structuredContent`, else the JSON held in a single text
@@ -164,6 +164,9 @@ fn failure(facade: &Value) -> Value {
         "isError": true,
         "errorCode": code,
     });
+    if let Some(by) = refused_by(code) {
+        body["refused"] = json!({"by": by});
+    }
     if error.is_object() {
         body["structuredContent"] = error;
     }
