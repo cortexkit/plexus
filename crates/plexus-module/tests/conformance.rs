@@ -789,8 +789,7 @@ async fn live_daemon_proves_hello_empty_connections_health_and_deny() {
     )
     .await;
     let events_body: Value = serde_json::from_slice(&events.body).expect("events response JSON");
-    assert_eq!(events_body["result"]["events"], json!([]));
-    assert_eq!(events_body["result"]["subscriptions"], json!([]));
+    assert_eq!(events_body["result"], json!({"subscriptions": []}));
 
     // Pre-connection vendor discovery: with zero connections (the correct
     // fresh-install state) the ingested manifests must still be visible, or an
