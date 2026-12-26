@@ -590,8 +590,9 @@ fn a_removal_is_journaled_with_the_removal() {
     assert!(!journal.contains("conn-github-comments"));
 }
 
-/// Catches a connection that a new key brings back and that is gone again after
-/// the next look, because the old key was stored while the clock was a day ahead.
+/// Catches a connection that a new key brings back and that the hourly cleanup
+/// (`end_github_key_watches`) revokes again, because it takes the old key, stored
+/// while the clock was a day ahead, for the newest one.
 #[test]
 fn the_newest_key_counts_after_an_older_one_from_the_future() {
     let db = Scratch::database("github-key-clock");

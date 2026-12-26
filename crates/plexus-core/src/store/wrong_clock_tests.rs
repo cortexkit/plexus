@@ -1,5 +1,5 @@
-//! What the clock wrote while it was a day ahead must not stand in the way after
-//! it was set right.
+//! Times that were stored while the clock was a day ahead must not hold anything
+//! up after the clock was set right.
 
 use super::event_outbox::QuotaAdmission;
 use super::github_bot_reads_store::BotReadAdmission;
@@ -48,8 +48,8 @@ fn requests_from_the_future_count_for_an_hour() {
     assert_eq!(bot(NOW + HOUR), BotReadAdmission::Reserved);
 }
 
-/// Catches a repository without notices for a day, because nobody asks for its
-/// number again.
+/// Catches a repository without notices for a day, because nobody asks GitHub
+/// again for the number that identifies it.
 #[test]
 fn a_look_at_a_repository_from_the_future_is_made_again() {
     let looked = |last_attempt_at_ms, resolved_at_ms: Option<i64>| event_outbox::RepoIdCacheEntry {

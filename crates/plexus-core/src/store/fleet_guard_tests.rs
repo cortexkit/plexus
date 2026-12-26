@@ -781,7 +781,8 @@ fn a_waiting_removal_reaches_a_paused_permission() {
     assert!(!rig.has_access(A));
 }
 
-/// Catches a removal that is ignored because the phone's clock was ahead when the person signed.
+/// Catches a removal that is ignored because the phone's clock was ahead when the person signed
+/// the permission.
 #[test]
 fn a_waiting_removal_reaches_a_paused_permission_from_the_future() {
     let mut rig = Rig::with_plugin();
