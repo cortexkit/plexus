@@ -330,3 +330,78 @@ fn extracted_guard_keeps_existing_fallback_bytes_for_both_bind_formats() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_comment_list_stops_at_the_page_that_no_longer_fits() {
+    let page = |count: usize, length: usize| {
+        MockResponse::Success(Value::Array(
+            (0..count)
+                .map(|id| json!({"id":id,"body":"x".repeat(length)}))
+                .collect(),
+        ))
+    };
+    let (runtime, _store, transport, _scratch) = imported_runtime();
+    transport.set_response_sequence_for_method(
+        "github.issue_comments.list",
+        "",
+        vec![page(100, 10), page(100, 1_000), page(100, 10), page(1, 10)],
+    );
+    let reply = send_facade_frame(
+        runtime,
+        manifest::GITHUB_READ_TOOL,
+        json!({"action":"github.issue_comments.list","repository":"o/x","args":{"issue_number":42}}),
+        "prefrontal",
+        None,
+    )
+    .await;
+    // The same refusal as for a complete list that is too large.
+    assert_eq!(
+        reply,
+        github_read_tool::guard(
+            "github.issue_comments.list",
+            json!({"result":"x".repeat(65_536)}),
+            false
+        )
+    );
+    assert_eq!(reply["error"]["transmission"], "sent");
+    let pages: Vec<_> = transport
+        .requests()
+        .iter()
+        .map(|request| request.args["page"].clone())
+        .collect();
+    assert_eq!(pages, [json!(1), json!(2)]);
+}
+
+#[test]
+fn a_list_is_counted_page_by_page_exactly_as_the_whole_reply() {
+    let mut size = github_read_tool::ListReplySize::new();
+    let mut items = Vec::new();
+    for page in [
+        json!([]),
+        json!([{"id":1,"body":"\u{0001}\"\\🦀"}, {"id":2.5,"body":null}]),
+        json!([]),
+        json!([{"z":1,"a":[1, 2]}]),
+        json!([{"body":"x".repeat(40_000)}]),
+    ] {
+        assert!(size.add(&page));
+        items.extend(page.as_array().unwrap().iter().cloned());
+        assert_eq!(
+            size.bytes(),
+            legacy_model_visible_bytes(&json!({"result":items}))
+        );
+    }
+    // What is left, without the comma, the braces, the quotes and the name.
+    let rest = DATA_REPLY_LIMIT_BYTES - size.bytes() - r#",{"body":""}"#.len();
+    for (length, fits) in [(rest, true), (rest + 1, false)] {
+        let mut size = github_read_tool::ListReplySize::new();
+        size.add(&json!(items));
+        let last = json!([{"body":"x".repeat(length)}]);
+        assert_eq!(size.add(&last), fits);
+        let mut whole = items.clone();
+        whole.extend(last.as_array().unwrap().iter().cloned());
+        assert_eq!(
+            legacy_model_visible_bytes(&json!({"result":whole})) <= DATA_REPLY_LIMIT_BYTES,
+            fits
+        );
+    }
+}

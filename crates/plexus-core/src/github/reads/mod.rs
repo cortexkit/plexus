@@ -51,10 +51,16 @@ pub enum ReadError {
     InvalidResponse,
     PageBound,
     LeaseExpired,
+    /// The caller can't return a list this long, so the rest wasn't read.
+    ListTooLarge,
     Refused(&'static str),
     Residence(Value),
-    QuotaExhausted { retry_after_ms: i64 },
-    BudgetExhausted { retry_after_ms: i64 },
+    QuotaExhausted {
+        retry_after_ms: i64,
+    },
+    BudgetExhausted {
+        retry_after_ms: i64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -268,6 +274,7 @@ pub fn read_scoped<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         scope,
         None,
         &|_| None,
+        &mut |_| true,
     )
 }
 
@@ -290,11 +297,15 @@ pub fn read_codemode<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         scope,
         scope.and_then(|scope| scope.agent_id.as_deref()),
         &|_| None,
+        &mut |_| true,
     )
 }
 
 /// A facade read through a repository-bound bot checks the residence of the
-/// actual handle owner, not the caller's audit attribution.
+/// actual handle owner, not the caller's audit attribution. A comment list
+/// hands each page to `page_fits` and ends with [`ReadError::ListTooLarge`]
+/// once that says the reply can't hold the pages so far: every further page
+/// would cost a GitHub request for a list that is refused anyway.
 #[allow(clippy::too_many_arguments)]
 pub fn read_with_bot_residence<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
@@ -305,6 +316,7 @@ pub fn read_with_bot_residence<C: CredentialSource + ?Sized, T: Transport + ?Siz
     scope: Option<&crate::scope::CallScope>,
     codemode: bool,
     check: &dyn Fn(&str) -> Option<Value>,
+    page_fits: &mut dyn FnMut(&Value) -> bool,
 ) -> Result<Value, ReadError> {
     read_with_attribution(
         engine,
@@ -317,6 +329,7 @@ pub fn read_with_bot_residence<C: CredentialSource + ?Sized, T: Transport + ?Siz
             .then(|| scope.and_then(|scope| scope.agent_id.as_deref()))
             .flatten(),
         check,
+        page_fits,
     )
 }
 
@@ -330,6 +343,7 @@ fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     scope: Option<&crate::scope::CallScope>,
     attributed_agent: Option<&str>,
     check: &dyn Fn(&str) -> Option<Value>,
+    page_fits: &mut dyn FnMut(&Value) -> bool,
 ) -> Result<Value, ReadError> {
     // Agent bot reads choose their bot from the stamp and are served only by
     // `bot::read`; this module-grant path never serves them.
@@ -499,10 +513,18 @@ fn read_with_attribution<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             started,
             crate::storage::now_ms,
             |page| {
-                invoke(Some(page.page), None).map_err(|error| {
-                    failure = Some(error);
-                    pagination::WalkError::ReadFailed
-                })
+                invoke(Some(page.page), None)
+                    .and_then(|items| {
+                        if page_fits(&items) {
+                            Ok(items)
+                        } else {
+                            Err(ReadError::ListTooLarge)
+                        }
+                    })
+                    .map_err(|error| {
+                        failure = Some(error);
+                        pagination::WalkError::ReadFailed
+                    })
             },
         )
         .map_err(|error| failure.unwrap_or_else(|| walk_error(error)))?;

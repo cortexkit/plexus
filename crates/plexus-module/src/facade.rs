@@ -1055,6 +1055,7 @@ fn facade_tool_reply_inner(
                 return Ok(vocabulary::refusal());
             }
             blocking_section(|| {
+                let mut list_size = github_read_tool::ListReplySize::new();
                 let result = plexus_core::github::reads::read_with_bot_residence(
                     &state.runtime.engine,
                     &principal_key,
@@ -1064,6 +1065,7 @@ fn facade_tool_reply_inner(
                     route_scope.as_ref(),
                     mode == CallMode::Codemode,
                     &|agent| bot_residence_refusal(state, agent),
+                    &mut |page| list_size.add(page),
                 );
                 match result {
                     Ok(mut result) => {
@@ -1087,6 +1089,9 @@ fn facade_tool_reply_inner(
                     }
                     Err(plexus_core::github::reads::ReadError::PageBound) => {
                         json!({"error":{"code":"pre_dispatch_read_incomplete","reason":"page_bound"}})
+                    }
+                    Err(plexus_core::github::reads::ReadError::ListTooLarge) => {
+                        github_read_tool::refuse_too_large(action, list_size.bytes(), "sent")
                     }
                     Err(plexus_core::github::reads::ReadError::LeaseExpired) => {
                         json!({"error":{"code":"pre_dispatch_read_incomplete","reason":"lease_expired"}})
