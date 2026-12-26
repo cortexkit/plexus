@@ -150,38 +150,55 @@ pub(in crate::storage) fn listing_address(
         Ok(url) => url,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let reviewed: Option<String> = conn.query_row(
-        "SELECT CASE WHEN json_valid(transport_config)
-                THEN json_extract(transport_config,'$.reviewed_digest') END
-         FROM connections WHERE principal=?1 AND connection_id=?2",
-        (principal, connection),
-        |row| row.get(0),
-    )?;
-    Ok(Ok(match reviewed {
+    Ok(Ok(match reviewed_digest(conn, principal, connection)? {
         Some(reviewed) => format!("{url}@{reviewed}"),
         None => url,
     }))
 }
 
-/// Make active again each tool that [`hold_tools_for_url_change`] held and
-/// whose schema and annotations are the approved ones. A tool that was never
-/// approved, or is defined differently now, stays held. One that the server
-/// doesn't offer stays absent, but is no longer held when it reappears.
-pub(in crate::storage) fn release_tools_held_for_change(
+/// The digest of the settings entry that the person reviewed, or `None` when
+/// the connection isn't a local server or its record can't be read.
+fn reviewed_digest(
     conn: &rusqlite::Connection,
     principal: &str,
     connection: &str,
+) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT CASE WHEN json_valid(transport_config)
+                THEN CASE json_type(transport_config,'$.reviewed_digest') WHEN 'text'
+                     THEN json_extract(transport_config,'$.reviewed_digest') END END
+         FROM connections WHERE principal=?1 AND connection_id=?2",
+        (principal, connection),
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
+/// The reviewed program is back in the settings: make active again each tool
+/// that was in use with it, if its schema and annotations are the approved
+/// ones. A tool that the person left held stays held. So does one that still
+/// waits for the program's first list, or was last seen in another form: the
+/// next list decides about them. A tool that the server doesn't offer stays
+/// absent, but is no longer held when it reappears.
+pub(in crate::storage) fn release_tools_of_returned_program(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+    reviewed_digest: &str,
 ) -> rusqlite::Result<()> {
     let tools: Vec<(String, bool)> = conn
         .prepare(
             "SELECT name, status='quarantined' FROM catalog_actions
              WHERE principal=?1 AND connection_id=?2 AND status IN ('quarantined','disabled')
                AND quarantine_reason=?3 AND tool_pinned_schema_hash=schema_hash
-               AND tool_pinned_annotations_hash=tool_annotations_hash",
+               AND tool_pinned_annotations_hash=tool_annotations_hash
+               AND tool_return_digest=?4 AND NOT tool_return_needs_list",
         )?
-        .query_map((principal, connection, CHANGED_TOOL), |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
+        .query_map(
+            (principal, connection, CHANGED_TOOL, reviewed_digest),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
         .collect::<rusqlite::Result<_>>()?;
     for (name, offered) in tools {
         if crate::manifest::credential_returning_tool(&name) {
@@ -191,12 +208,55 @@ pub(in crate::storage) fn release_tools_held_for_change(
             activate_held_tool(conn, principal, connection, &name)?;
         } else {
             conn.execute(
-                "UPDATE catalog_actions SET quarantine_reason=NULL, generation=generation+1
+                "UPDATE catalog_actions SET quarantine_reason=NULL, tool_return_digest=NULL,
+                    generation=generation+1
                  WHERE principal=?1 AND connection_id=?2 AND name=?3",
                 (principal, connection, &name),
             )?;
         }
     }
+    Ok(())
+}
+
+/// The person accepted the changed program of a local server. The tools that
+/// were in use with the program reviewed before may come back, but only once
+/// the accepted program's own list shows them as approved: until then nobody
+/// knows what a tool of the same name does there. Every other tool waits for
+/// an approval of its own.
+pub(in crate::storage) fn let_tools_return_with_accepted_program(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+    reviewed_before: &str,
+    accepted: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE catalog_actions SET
+            tool_return_digest=CASE WHEN tool_return_digest=?3 THEN ?4 END,
+            tool_return_needs_list=(tool_return_digest=?3)
+         WHERE principal=?1 AND connection_id=?2 AND tool_return_digest IS NOT NULL",
+        (principal, connection, reviewed_before, accepted),
+    )?;
+    Ok(())
+}
+
+/// The reviewed program's list was read, and it has decided about every tool
+/// that it offers. One that it doesn't offer is no longer held when it
+/// reappears; its form is compared with the approved one then.
+fn finish_returns(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+    reviewed_digest: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE catalog_actions SET
+            quarantine_reason=CASE WHEN status='disabled' AND quarantine_reason=?3
+                AND tool_return_digest=?4 THEN NULL ELSE quarantine_reason END,
+            tool_return_digest=NULL, tool_return_needs_list=0, generation=generation+1
+         WHERE principal=?1 AND connection_id=?2 AND tool_return_digest IS NOT NULL",
+        (principal, connection, CHANGED_TOOL, reviewed_digest),
+    )?;
     Ok(())
 }
 
@@ -211,24 +271,53 @@ fn activate_held_tool(
     conn.execute(
         "UPDATE catalog_actions SET status='active', quarantine_reason=NULL,
             tool_pinned_schema_hash=schema_hash, tool_pinned_annotations_hash=tool_annotations_hash,
+            tool_return_digest=NULL, tool_return_needs_list=0,
             generation=generation+1 WHERE principal=?1 AND connection_id=?2 AND name=?3",
         (principal, connection, name),
     )?;
     invalidate(conn, principal, connection, name)
 }
 
+/// The person approved a held tool of a local program whose own list wasn't
+/// read yet, so the form they saw comes from the program before. It becomes
+/// the approved form, and the tool is active once the program lists it so.
+fn activate_after_list(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+    name: &str,
+    program: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE catalog_actions SET quarantine_reason=?4,
+            tool_pinned_schema_hash=schema_hash, tool_pinned_annotations_hash=tool_annotations_hash,
+            tool_return_digest=?5, tool_return_needs_list=1,
+            generation=generation+1 WHERE principal=?1 AND connection_id=?2 AND name=?3",
+        (principal, connection, name, CHANGED_TOOL, program),
+    )?;
+    Ok(())
+}
+
+/// Hold every tool. On a local server, each one that wasn't held yet may come
+/// back with the program reviewed now; one that was held already keeps what it
+/// had, because the person may have left it held.
 pub(in crate::storage) fn hold_tools_for_url_change(
     conn: &rusqlite::Connection,
     principal: &str,
     connection: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
+    let reviewed = reviewed_digest(conn, principal, connection)?;
     // Keep absent tools absent, but require review if they reappear. A tool
     // that can return credentials must keep its non-approvable hold.
     let tools = {
         let mut query = conn.prepare(
             "UPDATE catalog_actions SET
                 status=CASE WHEN status='disabled' THEN status ELSE 'quarantined' END,
+                tool_return_digest=CASE WHEN quarantine_reason IS NULL THEN ?6
+                    ELSE tool_return_digest END,
+                tool_return_needs_list=CASE WHEN quarantine_reason IS NULL THEN 0
+                    ELSE tool_return_needs_list END,
                 quarantine_reason=?3, generation=generation+1
              WHERE principal=?1 AND connection_id=?2 AND tool_annotations_hash IS NOT NULL
                AND quarantine_reason IS NOT ?4 AND quarantine_reason IS NOT ?5
@@ -241,6 +330,7 @@ pub(in crate::storage) fn hold_tools_for_url_change(
                 CHANGED_TOOL,
                 CREDENTIAL_TOOL,
                 crate::targets::SCHEMA_REVIEW_REASON,
+                reviewed,
             ),
             |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
         )?;
@@ -330,11 +420,13 @@ impl StoredTools {
         conn: &rusqlite::Connection,
         principal: &str,
         connection: &str,
+        reviewed_program: Option<&str>,
     ) -> rusqlite::Result<Self> {
         let rows = conn
             .prepare_cached(
                 "SELECT name, tool_pinned_schema_hash, tool_pinned_annotations_hash,
-                    quarantine_reason, schema_hash, tool_annotations_hash, status='disabled'
+                    quarantine_reason, schema_hash, tool_annotations_hash, status='disabled',
+                    tool_return_digest
                  FROM catalog_actions WHERE principal=?1 AND connection_id=?2",
             )?
             .query_map((principal, connection), |row| {
@@ -347,6 +439,8 @@ impl StoredTools {
                         schema_hash: row.get(4)?,
                         annotations_hash: row.get(5)?,
                         disabled: row.get(6)?,
+                        may_return: reviewed_program.is_some()
+                            && row.get::<_, Option<String>>(7)?.as_deref() == reviewed_program,
                     },
                 ))
             })?
@@ -376,6 +470,9 @@ struct PreviousTool {
     schema_hash: String,
     annotations_hash: Option<String>,
     disabled: bool,
+    /// The tool is held only until the reviewed program of a local server
+    /// lists it in the approved form, and this list is that program's.
+    may_return: bool,
 }
 
 /// What one observation did to its tool.
@@ -429,7 +526,8 @@ fn observe(
     let mut replaced = false;
     // A held tool keeps its approved pins until the current revision is
     // approved or, for a catalog plugin, observed without a hold. Reverting
-    // the observation alone does not clear a hold.
+    // the observation alone does not clear a hold, except on a local server,
+    // for a tool that only waited for the reviewed program's list.
     let reason = if previous_reason == Some(CREDENTIAL_TOOL)
         || crate::manifest::credential_returning_tool(&action.name)
     {
@@ -457,6 +555,11 @@ fn observe(
         Some(CHANGED_TOOL.into())
     } else if first {
         pins = current_pins();
+        None
+    } else if pinned
+        && previous_reason == Some(CHANGED_TOOL)
+        && previous.is_some_and(|previous| previous.may_return)
+    {
         None
     } else if let Some(reason) = previous_reason {
         Some(reason.into())
@@ -633,7 +736,14 @@ impl PlexusStore {
             if listing_address(conn, principal, connection)?.as_deref() != Ok(address) {
                 return Ok(None);
             }
-            let stored = StoredTools::read(conn, principal, connection)?;
+            // A changed program's list says nothing about the reviewed one.
+            let reviewed_program = if local_changed {
+                None
+            } else {
+                reviewed_digest(conn, principal, connection)?
+            };
+            let stored =
+                StoredTools::read(conn, principal, connection, reviewed_program.as_deref())?;
             let first = stored.rows.is_empty();
             let listed_before: bool = conn.query_row(
                 "SELECT tool_listing='listed' OR EXISTS(SELECT 1 FROM catalog_actions a
@@ -676,6 +786,9 @@ impl PlexusStore {
                     disable_catalog_action_on_conn(conn, principal, connection, name, now)?;
                     names.removed.insert(name);
                 }
+            }
+            if let Some(reviewed) = &reviewed_program {
+                finish_returns(conn, principal, connection, reviewed)?;
             }
             conn.execute(
                 "UPDATE connections SET tool_listing='listed'
@@ -927,6 +1040,10 @@ impl PlexusStore {
     /// `accept_local_change` (the caller is this computer's own desktop app)
     /// and records the entry's digest as reviewed. An approval that activates
     /// nothing leaves the reviewed digest as it is.
+    ///
+    /// While a local server's present program hasn't listed its tools, what the
+    /// person sees of them comes from the program before. An approved tool then
+    /// stays held until the program's own list has it in the approved form.
     pub fn approve_server_tools_as(
         &self,
         principal: &str,
@@ -966,24 +1083,56 @@ impl PlexusStore {
                     activate.push(&tool.name);
                 }
             }
-            let local_changed: bool = conn
+            let local: Option<(String, bool, bool)> = conn
                 .query_row(
-                    "SELECT json_extract(transport_config,'$.server_digest')
-                            IS NOT json_extract(transport_config,'$.reviewed_digest')
+                    "SELECT json_extract(transport_config,'$.server_digest'),
+                            json_extract(transport_config,'$.server_digest')
+                                IS NOT json_extract(transport_config,'$.reviewed_digest'),
+                            tool_listing='listed'
                      FROM connections WHERE principal=?1 AND connection_id=?2
                        AND json_valid(transport_config)
                        AND json_type(transport_config,'$.reviewed_digest')='text'",
                     (principal, connection),
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
-                .optional()?
-                .unwrap_or(false);
-            if local_changed && !activate.is_empty() && !accept_local_change {
+                .optional()?;
+            if activate.is_empty() {
+                return Ok(Ok(()));
+            }
+            let accepts_change = matches!(local, Some((_, true, _)));
+            if accepts_change && !accept_local_change {
                 return Ok(Err(ToolRefusal::LocalChangeNeedsThisComputer));
             }
-            let accepts_change = local_changed && !activate.is_empty();
+            if let Some((program, _, _)) = &local {
+                // Choosing single tools leaves the others held, also after a
+                // later change of the program and back. A tool that already
+                // waits for this program's list was approved or accepted with
+                // this very program and goes on waiting.
+                conn.execute(
+                    "UPDATE catalog_actions SET tool_return_digest=NULL, tool_return_needs_list=0
+                     WHERE principal=?1 AND connection_id=?2 AND tool_return_digest IS NOT NULL
+                       AND NOT (tool_return_digest=?3 AND tool_return_needs_list)",
+                    (principal, connection, program),
+                )?;
+            }
+            let unlisted_program = match &local {
+                Some((program, _, false)) => Some(program.as_str()),
+                _ => None,
+            };
             for name in activate {
-                activate_held_tool(conn, principal, connection, name)?;
+                match unlisted_program {
+                    Some(program) => {
+                        activate_after_list(conn, principal, connection, name, program)?
+                    }
+                    None => activate_held_tool(conn, principal, connection, name)?,
+                }
+            }
+            if unlisted_program.is_some() {
+                conn.execute(
+                    "UPDATE connections SET tool_listing='pending'
+                     WHERE principal=?1 AND connection_id=?2",
+                    (principal, connection),
+                )?;
             }
             // Each revision covers a local server's current settings digest,
             // so activating a held revision is the person's review of that

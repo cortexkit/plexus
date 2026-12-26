@@ -790,7 +790,9 @@ mod server_tools;
 mod tool_changes;
 pub(super) use server_tools::hold_tools_for_url_change;
 pub(super) use server_tools::write_tool_choice;
-pub(super) use server_tools::{listing_address, release_tools_held_for_change};
+pub(super) use server_tools::{
+    let_tools_return_with_accepted_program, listing_address, release_tools_of_returned_program,
+};
 pub(crate) use server_tools::{ServerObservation, CHANGED_TOOL_HOLD};
 pub use server_tools::{
     ServerToolAnswerShape, ServerToolRow, ServerToolsListing, ToolChoice, ToolChoiceLabel,

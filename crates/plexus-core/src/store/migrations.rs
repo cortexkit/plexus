@@ -2212,6 +2212,20 @@ DROP INDEX idx_trigger_events_delivery;
 DROP INDEX idx_trigger_events_unacked;
 ",
     },
+    // Which held tools of a local MCP server may come back without being approved one by one
+    // (`catalog/server_tools.rs`). `tool_return_digest` is the digest of the reviewed settings entry
+    // for which the tool may come back; it counts only while the connection has that reviewed digest.
+    // `tool_return_needs_list` says that the tool list of that program must be read first. Tools that
+    // an older version held have no digest and wait for an approval, because nothing says whether the
+    // person had left them held.
+    Migration {
+        version: 114,
+        statements: "
+ALTER TABLE catalog_actions ADD COLUMN tool_return_digest TEXT;
+ALTER TABLE catalog_actions ADD COLUMN tool_return_needs_list INTEGER NOT NULL DEFAULT 0
+    CHECK(tool_return_needs_list IN (0, 1));
+",
+    },
 ];
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

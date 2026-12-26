@@ -26,21 +26,75 @@
       "tools": [
         {
           "description": null,
+          "held_reason": "tool_changed_requires_approval",
           "label": "read",
           "label_source": "server",
           "name": "read_note",
           "revision": "sha256:697ecd2ca7671035f497dc05195cc8972c148a0ca6f09c525150ba715a3f3b01",
-          "status": "active",
+          "status": "held",
           "tags": [],
           "title": "Read note"
         },
         {
           "description": null,
+          "held_reason": "tool_changed_requires_approval",
           "label": "unclassified",
           "label_source": "server",
           "name": "write_note",
           "revision": "sha256:6dd2a651a8c1baea90ddeff9bc3b3b25d43b1298c0f540d1b3bdd9c650b6c921",
-          "status": "active",
+          "status": "held",
+          "tags": [],
+          "title": "Write note"
+        }
+      ]
+    }
+  },
+  "approving_one_tool": {
+    "approval": {
+      "reply": {
+        "body": {
+          "outcome": "approved",
+          "tools": [
+            "write_note"
+          ]
+        },
+        "type": "Response"
+      },
+      "request": {
+        "method": "connections.tools.approve",
+        "params": {
+          "connection_id": "plugin-added__acme_files",
+          "tools": [
+            {
+              "name": "write_note",
+              "revision": "sha256:787f1f76412d0b5f0ddbb8491188e2871d09ea28e67a033f525b365b14442e1a"
+            }
+          ]
+        }
+      }
+    },
+    "tools_while_reading": {
+      "listing": "pending",
+      "tools": [
+        {
+          "description": null,
+          "held_reason": "tool_changed_requires_approval",
+          "label": "read",
+          "label_source": "server",
+          "name": "read_note",
+          "revision": "sha256:bf36b0f7241b8c27c24ff0c0fc5be036dd16533486847703502569e275e456ae",
+          "status": "held",
+          "tags": [],
+          "title": "Read note"
+        },
+        {
+          "description": null,
+          "held_reason": "tool_changed_requires_approval",
+          "label": "unclassified",
+          "label_source": "server",
+          "name": "write_note",
+          "revision": "sha256:787f1f76412d0b5f0ddbb8491188e2871d09ea28e67a033f525b365b14442e1a",
+          "status": "held",
           "tags": [],
           "title": "Write note"
         }
@@ -213,21 +267,23 @@
         "tools": [
           {
             "description": null,
+            "held_reason": "tool_changed_requires_approval",
             "label": "read",
             "label_source": "server",
             "name": "read_note",
             "revision": "sha256:bf36b0f7241b8c27c24ff0c0fc5be036dd16533486847703502569e275e456ae",
-            "status": "active",
+            "status": "held",
             "tags": [],
             "title": "Read note"
           },
           {
             "description": null,
+            "held_reason": "tool_changed_requires_approval",
             "label": "unclassified",
             "label_source": "server",
             "name": "write_note",
             "revision": "sha256:787f1f76412d0b5f0ddbb8491188e2871d09ea28e67a033f525b365b14442e1a",
-            "status": "active",
+            "status": "held",
             "tags": [],
             "title": "Write note"
           }

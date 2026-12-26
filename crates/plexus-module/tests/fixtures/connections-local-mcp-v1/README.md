@@ -130,10 +130,11 @@ entry again, before it asks and once more after the answer. One Verify it's you
 step names the program and the Fonsos that can use it; when there are too many
 names, or one is unknown, it says how many they are. The replies:
 
-- `{"outcome": "accepted"}`: the entry is the reviewed one now. A tool that was
-  held only because the program changed is active again, if its input schema and
-  the annotations that the server gives it (such as `readOnlyHint`) are the
-  approved ones. A tool that the person switched off
+- `{"outcome": "accepted"}`: the entry is the reviewed one now. Every tool stays
+  held until the program's own tool list has been read. A tool that was held
+  only because the program changed is active then, if that list gives it the
+  approved input schema and annotations (such as `readOnlyHint`). A tool that
+  the person switched off
   stays off, and one that is held for another reason stays held. The
   connection, its name, its Fonsos and every "Don't allow" stay. An "Always
   allow" that names a tool of this server and the open requests for one are
@@ -176,6 +177,10 @@ the reply of `connections.tools`:
   not be reached. The tools known from before are still listed, and Plexus tries
   again by itself.
 
+While `listing` is `pending` or `failed`, the tools known from before are `held`
+with the reason `tool_changed_requires_approval`. They wait for the list, so the
+person has nothing to approve yet.
+
 Whichever way the reading ends, `listing` changes, so the overview's digest
 moves and `connections.watch` sends the new one.
 
@@ -192,6 +197,9 @@ Then the app shows that instead of waiting for the list.
   what the person saw first.
 - `accepted_program_does_not_start`: the row and the tools after the accepted
   program failed to start.
+- `approving_one_tool`: one tool was approved with `connections.tools.approve`
+  when the changed program hadn't listed its tools. `tools_while_reading` is the
+  reply of `connections.tools` right after that.
 - `declined`, `unchanged` and `refusals`: the other replies.
 - `rows`: a row in which only a variable's value differs, one of a server that
   an older version added, and one whose entry changed under that version.
@@ -206,9 +214,16 @@ the program. The tools that were not approved stay held at every later list, and
 an "Always allow" for a tool of the server is withdrawn as above. An approval
 that activates no held tool, or a declined check, accepts nothing.
 
+If the changed program hasn't listed its tools yet (`listing` isn't `listed`),
+the page shows them as the program before defined them. The approval is then
+saved and the list is read at once, but the approved tool is still `held` until
+the list has it in the approved form. If the list has it in another form, it
+stays held, and the person can approve the new form.
+
 When the reviewed entry is back in the adapter's settings, Plexus makes the
-tools active again in the step in which it reads that entry, by the same
-comparison as at an acceptance. Every rule, setting and open request is as it
+tools that were in use with it active again in the step in which it reads that
+entry, if their schema and annotations are the approved ones. A tool that the
+person left held stays held. Every rule, setting and open request is as it
 was before the change.
 
 ## Removing a server
