@@ -1087,6 +1087,26 @@ impl Denial {
             _ => false,
         }
     }
+
+    /// What a Fonso reads when the sign-in couldn't be had for the moment. The
+    /// call wasn't refused, and it goes through when it is made again later.
+    pub fn sign_in_out_of_reach(&self) -> Option<&'static str> {
+        use crate::credentials::TransientCredentialError as Reason;
+        let Self::Credential(CredentialDenial::Transient(reason)) = self else {
+            return None;
+        };
+        Some(match reason {
+            Reason::VaultLocked => {
+                "Credential Vault is locked or isn't answering right now. Nothing was sent. The same call goes through once it answers."
+            }
+            Reason::HomeUnreachable => {
+                "The sign-in is kept on another of the person's computers, and that computer can't be reached right now. Nothing was sent. The same call goes through once it can."
+            }
+            Reason::RefreshFailed | Reason::ContextOverflow => {
+                "The sign-in couldn't be renewed right now. Nothing was sent. Make the same call again in a minute."
+            }
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

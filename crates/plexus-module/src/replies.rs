@@ -153,6 +153,11 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
         response["error"]["retryable"] = json!(false);
         response["error"]["transmission"] = json!("not_sent");
     }
+    if let Some(text) = denial.sign_in_out_of_reach() {
+        response["error"]["message"] = json!(text);
+        response["error"]["retryable"] = json!(true);
+        response["error"]["transmission"] = json!("not_sent");
+    }
     if matches!(denial, plexus_core::Denial::NeedsDecisionPlane(_)) {
         response["error"]["message"] =
             json!("S3/S4 execution is not active: no production decision plane is configured.");

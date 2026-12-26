@@ -137,3 +137,27 @@ fn an_answer_over_the_reply_bound_is_refused_by_name() {
         "completed"
     );
 }
+
+/// Catches a Fonso that gives up, or tells the person that it lacks a
+/// permission, because the vault was restarting.
+#[test]
+fn a_sign_in_that_is_out_of_reach_says_so_and_can_be_tried_again() {
+    use plexus_core::credentials::TransientCredentialError as Reason;
+    use plexus_core::{CredentialDenial, Denial};
+    for reason in [
+        Reason::VaultLocked,
+        Reason::HomeUnreachable,
+        Reason::RefreshFailed,
+    ] {
+        let denial = Denial::Credential(CredentialDenial::Transient(reason));
+        let error = &denial_response(&denial)["error"];
+        assert_eq!(error["code"], denial.reason_code());
+        assert_eq!(error["retryable"], true);
+        assert_eq!(error["transmission"], "not_sent");
+        assert_eq!(error["message"], denial.sign_in_out_of_reach().unwrap());
+    }
+    let missing = Denial::Credential(CredentialDenial::AuthRequired);
+    assert!(denial_response(&missing)["error"]
+        .get("retryable")
+        .is_none());
+}
