@@ -333,7 +333,6 @@ impl Fixture {
             runtime.engine = runtime.engine.with_governance_seams(Arc::new(
                 plexus_core::storage::github_store::GithubGovernanceSeams {
                     store: Arc::clone(&self.store),
-                    credential_provider: None,
                 },
             ));
         }

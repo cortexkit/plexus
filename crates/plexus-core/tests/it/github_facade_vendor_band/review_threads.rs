@@ -41,10 +41,7 @@ fn review_threads_wire_uses_only_fixed_query_and_bound_app_token_on_every_page()
         Arc::new(plexus_core::credentials::StubCredentialSource::default()),
         Arc::new(RestTransport::new(config)),
     )
-    .with_governance_seams(Arc::new(GithubGovernanceSeams {
-        store,
-        credential_provider: None,
-    }))
+    .with_governance_seams(Arc::new(GithubGovernanceSeams { store }))
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(review_token())));
     let reply = plexus_core::github::reads::read_scoped(

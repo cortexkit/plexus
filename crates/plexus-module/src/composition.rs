@@ -12,7 +12,6 @@ use crate::ModuleError;
 use plexus_core::agent_projects::AgentProjects;
 use plexus_core::catalog::{check_local_server_entry, LocalMcpTransport};
 use plexus_core::credentials::CLAUSTRUM_MODULE_ID;
-use plexus_core::github::credential::{HandleCredentialPreparer, HandleCredentialProvider};
 use plexus_core::repository_ownership::{
     EntorhinalRepositoryRegistry, RepositoryRegistry, OWNERSHIP_CALL_TIMEOUT,
 };
@@ -91,7 +90,6 @@ struct DaemonPeers {
     local_adapter: Option<Arc<dyn McpRoutePeer>>,
     credentials: Arc<dyn CredentialSource>,
     vault: Option<Arc<dyn plexus_core::credentials::CkcredRoutePeer>>,
-    handle_credentials: Option<Arc<dyn HandleCredentialProvider>>,
     agent_registry: Arc<dyn AgentRegistry>,
     consent_cards: Option<Arc<ConsentCards>>,
     flow_audience: Option<SubcPrefrontalRoutePeer>,
@@ -105,16 +103,6 @@ struct DaemonPeers {
 impl DaemonPeers {
     fn connect(connection_file: &Path, window: Duration) -> Result<Self, ModuleError> {
         let deadline = Instant::now() + window;
-        let vault = |role| {
-            connect_peer(deadline, role, CLAUSTRUM_MODULE_ID, || {
-                SubcCkcredRoutePeer::connect(
-                    connection_file,
-                    CLAUSTRUM_MODULE_ID,
-                    plexus_bind_identity(),
-                )
-            })
-            .map(Arc::new)
-        };
         let management = |role, module_id: &str| {
             connect_peer(deadline, role, module_id, || {
                 SubcPrefrontalRoutePeer::connect(connection_file, module_id, plexus_bind_identity())
@@ -132,7 +120,18 @@ impl DaemonPeers {
                 )
             },
         )?;
-        let credentials = vault("credential source")?;
+        let credentials = Arc::new(connect_peer(
+            deadline,
+            "credential source",
+            CLAUSTRUM_MODULE_ID,
+            || {
+                SubcCkcredRoutePeer::connect(
+                    connection_file,
+                    CLAUSTRUM_MODULE_ID,
+                    plexus_bind_identity(),
+                )
+            },
+        )?);
         let routing = connect_peer(deadline, "web search routing", "routing/v1", || {
             SubcPrefrontalRoutePeer::connect_unbound(connection_file, plexus_bind_identity())
         })?;
@@ -140,10 +139,6 @@ impl DaemonPeers {
             local_adapter: Some(Arc::new(local_adapter)),
             credentials: Arc::new(CkcredCredentialSource::new(credentials.clone())),
             vault: Some(credentials),
-            handle_credentials: Some(Arc::new(HandleCredentialPreparer::new(
-                CkcredCredentialSource::new(vault("handle credential")?),
-                Arc::new(plexus_core::storage::now_ms),
-            ))),
             // Background passes ask about one Fonso after another.
             agent_registry: Arc::new(EntorhinalAgentRegistry::new(Arc::new(
                 management("agent registry", "entorhinal")?
@@ -177,7 +172,6 @@ impl DaemonPeers {
             local_adapter: None,
             credentials: Arc::new(plexus_core::FailClosedCredentialSource),
             vault: None,
-            handle_credentials: None,
             agent_registry: Arc::new(plexus_core::FailClosedAgentRegistry),
             consent_cards: None,
             flow_audience: None,
@@ -414,7 +408,6 @@ pub struct ModuleRuntime {
     /// Look again at the vault's Apps: a move ended here, or agents changed.
     pub(crate) app_import_wake: Arc<tokio::sync::Notify>,
     pub(crate) route_facts: Arc<crate::bus::RouteFactBus>,
-    pub github_handle_credentials: Option<Arc<dyn HandleCredentialProvider>>,
     /// Optional read-only installation peer for management ceremonies.
     pub github_control_reader:
         Option<Arc<dyn plexus_core::github::control::InstallationReader + Send + Sync>>,
@@ -494,7 +487,6 @@ impl ModuleRuntime {
             local_adapter.set(peer);
         }
         let agent_registry = peers.agent_registry;
-        let github_handle_credentials = peers.handle_credentials;
         let engine = GovernanceEngine::new(
             Arc::clone(&store),
             peers.credentials,
@@ -508,7 +500,6 @@ impl ModuleRuntime {
         .with_grant_revoke_gate(Arc::default())
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: Arc::clone(&store),
-            credential_provider: github_handle_credentials.clone(),
         }))
         .with_github_agent_registry(agent_registry.clone());
         let engine =
@@ -580,7 +571,6 @@ impl ModuleRuntime {
             keep_card_settled: Default::default(),
             late_calls: Default::default(),
             app_import_wake: Default::default(),
-            github_handle_credentials,
             github_control_reader: None,
             endpoint_override: None,
             connect_built_ins: true,
@@ -675,7 +665,6 @@ impl ModuleRuntime {
             late_calls: Default::default(),
             app_import_wake: Default::default(),
             route_facts: Default::default(),
-            github_handle_credentials: None,
             github_control_reader: None,
             endpoint_override: None,
             connect_built_ins: false,
@@ -765,7 +754,6 @@ impl ModuleRuntime {
             scheduler_wakes: Default::default(),
             agent_sweep_resume: Default::default(),
             agent_sweep_throttle: Default::default(),
-            github_handle_credentials: None,
             github_control_reader: None,
             endpoint_override,
             connect_built_ins: false,

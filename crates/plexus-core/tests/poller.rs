@@ -5773,7 +5773,6 @@ fn an_imported_handle_reads_the_timeline_after_manifest_refresh_and_poll_grant()
         .clone()
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: None,
         }));
     seamed.set_github_policy_tokens(Arc::new(FixedHandleReadToken(
         plexus_core::ResolvedCredential::anonymous(),

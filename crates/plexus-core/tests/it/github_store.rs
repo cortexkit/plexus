@@ -278,10 +278,7 @@ fn governance_reads_handle_grants_policy_and_agent_bound_approval() {
     conn.execute("INSERT INTO action_requests (request_id, principal, connection_id, action, args_snapshot,
         schema_hash, requester, status, expires_at, created_at_ms, agent_id)
         VALUES ('approval','operator','conn-one','write','{}','hash','reserved:aft','approved',10000000000000,1,'agent-a')", []).unwrap();
-    let seams = GithubGovernanceSeams {
-        store: &store,
-        credential_provider: None,
-    };
+    let seams = GithubGovernanceSeams { store: &store };
     let connection = store.connection("operator", "conn-one").unwrap().unwrap();
     let authority = seams.handle_row(&connection).unwrap().unwrap();
     assert_eq!(authority.credential_reference, b"github_app:one");

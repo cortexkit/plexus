@@ -231,7 +231,6 @@ impl Fixture {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: None,
         }))
         .with_test_github_policy_tokens(ScriptedPolicyToken(mint(github.clone())))
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));

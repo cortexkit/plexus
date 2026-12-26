@@ -88,7 +88,6 @@ fn setup(label: &str, actions: &[(&str, &str)]) -> Setup {
     let transport = Arc::new(MockTransport::default());
     let seams = GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     };
     let engine = GovernanceEngine::new(
         store.clone(),
@@ -105,19 +104,6 @@ fn setup(label: &str, actions: &[(&str, &str)]) -> Setup {
     )
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
     (scratch, store, engine, transport, scope)
-}
-
-struct Token;
-impl plexus_core::github::credential::HandleCredentialProvider for Token {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        _: &str,
-    ) -> Result<plexus_core::credentials::ResolvedCredential, &'static str> {
-        Ok(plexus_core::credentials::ResolvedCredential::anonymous())
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
 }
 
 fn reaction_request() -> Value {

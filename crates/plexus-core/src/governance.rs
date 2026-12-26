@@ -1834,26 +1834,6 @@ pub trait GovernanceSeams: Send + Sync {
     /// (the handle credential could not be prepared), so the receipt does not
     /// claim a GitHub write may have occurred.
     fn abandon_transmit(&self, _reservation: &Reservation) {}
-
-    /// Called after the final authority check, before a handle's first vendor
-    /// request. A missing implementation refuses rather than using legacy get.
-    /// The error is the caller-facing refusal code, including its failure
-    /// class, so it reaches the facade reply unchanged.
-    fn prepare_handle_credential(
-        &self,
-        _connection: &ConnectionRecord,
-        _handle: &HandleAuthority,
-    ) -> Result<ResolvedCredential, &'static str> {
-        Err(crate::github::credential::UNRESOLVABLE_PERMANENT)
-    }
-
-    fn handle_auth_failure(
-        &self,
-        _connection: &ConnectionRecord,
-        _handle: &HandleAuthority,
-        _refused_version: u64,
-    ) {
-    }
 }
 
 pub struct GovernanceEngine<C, T>
@@ -2820,7 +2800,6 @@ where
             }
             None => None,
         };
-        let strict_handle_read = github_leg.is_none() && reservation.risk == Risk::Read;
         let credential = match (handle_authority.as_ref(), handle.as_ref(), github_leg) {
             (Some(authority), _, Some(leg)) => {
                 match self.prepare_github_bot_leg(reservation, authority, leg) {
@@ -2838,7 +2817,7 @@ where
                     }
                 }
             }
-            (Some(authority), _, None) if strict_handle_read => {
+            (Some(authority), _, None) if reservation.risk == Risk::Read => {
                 match self.prepare_non_bot_handle_read(reservation, &connection, authority) {
                     Ok(token) => token,
                     Err(failure) => {
@@ -2860,19 +2839,12 @@ where
                     }
                 }
             }
-            (Some(authority), _, None) => {
-                let seams = self.seams.as_ref().expect("handle came from seams");
-                match seams.prepare_handle_credential(&connection, authority) {
-                    Ok(token) => token,
-                    Err(code) => {
-                        self.abandon_marked_transmit(reservation);
-                        return self
-                            .deny_before_transmit(reservation, code.into())
-                            .with_read_retryable(
-                                code == crate::github::credential::UNRESOLVABLE_TRANSIENT,
-                            );
-                    }
-                }
+            (Some(_), _, None) => {
+                self.abandon_marked_transmit(reservation);
+                return self.deny_before_transmit(
+                    reservation,
+                    Denial::BotActionRequiresFacade.reason_code().into(),
+                );
             }
             // Losing an App authority row during preparation must not turn an
             // authenticated App call into an anonymous vendor request.
@@ -2899,7 +2871,7 @@ where
                 )
                 .with_read_retryable(true);
         }
-        // GitHub bot writes prepare their installation token after marking
+        // GitHub bot writes prepare their request key after marking
         // the write receipt, without consuming an approval. If the call may no
         // longer be sent, clear that mark and send nothing.
         if let Some(outcome) =
@@ -3038,16 +3010,9 @@ where
             }
         }
         if response.provider_auth_status() == Some(401) {
-            if let Some(authority) = handle_authority.as_ref() {
-                // A key for one request came without the version of the App's
-                // record, and the vault keeps such keys apart from the one that
-                // a report is about. We keep none, so there is nothing to drop.
-                if !strict_handle_read && github_leg.is_none() {
-                    self.seams
-                        .as_ref()
-                        .expect("handle came from seams")
-                        .handle_auth_failure(&connection, authority, credential.record_version);
-                }
+            if handle_authority.is_some() {
+                // A key for one request does not identify a version of the
+                // App record, so there is nothing to report to the vault.
                 self.audit_dispatch_result(
                     reservation,
                     &response,

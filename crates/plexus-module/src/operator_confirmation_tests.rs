@@ -56,7 +56,6 @@ impl Case {
             )
             .unwrap();
         let mut runtime = runtime_for_test(store.clone());
-        runtime.github_handle_credentials = Some(Arc::new(AnyHandleToken));
         runtime.github_control_reader = Some(Arc::new(Installation));
         let mut vendor = None;
         let params = match method {

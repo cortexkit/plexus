@@ -842,7 +842,6 @@ fn github_state(
     residence: BotResidence,
 ) -> Arc<ModuleState> {
     let mut runtime = runtime_for_test(Arc::clone(store));
-    runtime.github_handle_credentials = Some(Arc::new(AnyHandleToken));
     runtime.github_control_reader = Some(Arc::new(CountingInstallation {
         reads: Arc::clone(reads),
         repositories: &["org/one", "org/two"],

@@ -265,7 +265,6 @@ async fn a_read_at_the_transport_edge_blocks_the_cut_until_it_settles() {
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(crate::test_fixtures::anonymous_handle_credentials()),
     }))
     .with_test_github_policy_tokens(ScriptedPolicyToken(|| Ok(ResolvedCredential::anonymous())));
     let reservation = engine.authorize(generic_handle_read()).unwrap();
@@ -342,7 +341,6 @@ async fn a_bot_that_moves_away_while_its_call_waits_for_the_connection_sends_not
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(crate::test_fixtures::anonymous_handle_credentials()),
         }))
         .with_github_agent_registry(Arc::new(Residence(local.clone())))
         .with_test_github_policy_tokens(ScriptedPolicyToken(

@@ -122,6 +122,28 @@ fn probe_lists_repositories_without_preparing_an_app_credential() {
     );
 }
 
+#[test]
+fn bind_lists_repositories_without_preparing_an_app_credential() {
+    let store = store();
+    let vault = std::sync::Arc::new(ListingVault::default());
+    let reader = control::VaultInstallationReader::new(vault.clone());
+    control::import(&store, "direct", &inventory(), &reader, false).unwrap();
+    vault.methods.lock().unwrap().clear();
+    control::bind(
+        &store,
+        "direct",
+        "app-one",
+        &["org/last".into()],
+        &reader,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        vault.methods.lock().unwrap().as_slice(),
+        ["credential.installation_repositories"]
+    );
+}
+
 struct UnsupportedVault {
     code: &'static str,
     methods: std::sync::Mutex<Vec<String>>,
@@ -677,72 +699,6 @@ fn inventory_rejects_ask_first_reads_unreachable_repos_and_refused_installations
     assert_eq!(
         control::import(&store, "direct", &input, &reader, false).unwrap_err(),
         "installation_repositories_not_found"
-    );
-}
-
-/// A vault that resolves every scoped read to the credential it was asked for,
-/// with the credential id itself as the token, and counts the reads.
-#[derive(Default)]
-struct CountingVault(AtomicUsize);
-impl plexus_core::credentials::CkcredRoutePeer for CountingVault {
-    fn call(
-        &self,
-        _: &str,
-        params: Value,
-    ) -> Result<Value, plexus_core::credentials::CkcredRouteError> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        let id = params["credential_id"].as_str().unwrap_or_default();
-        Ok(json!({"result": {
-            "payload": id.as_bytes(),
-            "expires_at_ms": 3_600_000,
-            "record_version": 1,
-            "credential_id": id,
-        }}))
-    }
-}
-
-/// The probe and the bind do not disturb the dispatch token cached for the
-/// handle row's current credential generation.
-#[test]
-fn probe_and_bind_keep_the_dispatch_token_of_the_handles_generation() {
-    use plexus_core::credentials::CkcredCredentialSource;
-    use plexus_core::github::credential::HandleCredentialPreparer;
-    let store = store();
-    let reader = Reader(AtomicUsize::new(0));
-    control::import(&store, "direct", &inventory(), &reader, false).unwrap();
-    // The handle's credential has been rotated past the imported generation.
-    let (mut handle, _) = store
-        .github_handle_and_bindings("app-one")
-        .unwrap()
-        .unwrap();
-    handle.credential_generation = 3;
-    store.put_github_handle(&handle).unwrap();
-    let vault = std::sync::Arc::new(CountingVault::default());
-    let preparer = HandleCredentialPreparer::new(
-        CkcredCredentialSource::new(vault.clone()),
-        std::sync::Arc::new(|| 0),
-    );
-    // Dispatch prepares the handle's current generation.
-    preparer
-        .prepare("app-one", 3, "github_app:app-one")
-        .unwrap();
-    control::probe(&store, "direct", "app-one", &reader, 1).unwrap();
-    control::bind(
-        &store,
-        "direct",
-        "app-one",
-        &["org/repo1".to_owned()],
-        &reader,
-        false,
-    )
-    .unwrap();
-    preparer
-        .prepare("app-one", 3, "github_app:app-one")
-        .unwrap();
-    assert_eq!(
-        vault.0.load(Ordering::SeqCst),
-        1,
-        "the probe and bind used no installation token, and the second dispatch used the cache"
     );
 }
 
