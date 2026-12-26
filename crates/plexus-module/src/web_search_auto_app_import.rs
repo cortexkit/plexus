@@ -353,10 +353,6 @@ fn reconcile_app(
     if reprobe {
         return match app.reprobe(state.store(), reader.as_ref(), clock(), &lives_here) {
             Ok(true) => {
-                let connection_id = control::handle_connection_id(app.slug);
-                if !state.runtime.routes.is_rest(&connection_id) {
-                    crate::register_handle_connection_transports(state, OWNER, &[connection_id]);
-                }
                 wake_binders(state);
                 Outcome::Imported
             }

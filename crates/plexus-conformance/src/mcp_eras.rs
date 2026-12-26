@@ -196,6 +196,7 @@ fn modern_only_paginates_and_calls_with_exact_stateless_metadata() {
     let vendor = Vendor::start(|_, request| modern_reply(request));
     let connection = vendor.connection();
     let transport = McpRemoteTransport::default();
+    register_fixture(&transport, connection.clone());
     let tools = transport.discover(&connection, &credential()).unwrap();
     assert_eq!(
         tools
@@ -254,6 +255,7 @@ fn modern_mirrors_a_string_from_the_listed_schema_without_changing_arguments() {
         _ => modern_reply(request),
     });
     let transport = McpRemoteTransport::default();
+    register_fixture(&transport, vendor.connection());
     let tools = transport
         .discover(&vendor.connection(), &credential())
         .unwrap();
@@ -308,6 +310,7 @@ fn modern_mirrors_nested_and_encoded_arguments_at_the_exact_path() {
 fn modern_refuses_unmirrorable_arguments_without_sending_the_call() {
     let vendor = Vendor::start(|_, request| modern_reply(request));
     let transport = McpRemoteTransport::default();
+    register_fixture(&transport, vendor.connection());
     transport
         .discover(&vendor.connection(), &credential())
         .unwrap();
@@ -392,6 +395,7 @@ fn session_legacy_wire_is_unchanged_after_the_probe() {
         _ => legacy_reply(request, true),
     });
     let transport = McpRemoteTransport::default();
+    register_fixture(&transport, vendor.connection());
     let tools = transport
         .discover(&vendor.connection(), &credential())
         .unwrap();
@@ -517,6 +521,7 @@ fn version_error_without_overlap_is_sanitized_and_sends_no_tool_request() {
     });
     let connection = vendor.connection();
     let transport = McpRemoteTransport::default();
+    register_fixture(&transport, connection.clone());
     let error = transport.discover(&connection, &credential()).unwrap_err();
     assert_eq!(
         error.to_string(),

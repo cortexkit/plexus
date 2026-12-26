@@ -347,6 +347,12 @@ fn map_connection_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ConnectionRec
     })
 }
 
+pub(crate) struct RouteRegistration {
+    pub(crate) connection: ConnectionRecord,
+    pub(crate) manifest_hash: Option<String>,
+    pub(crate) other_owner: Option<String>,
+}
+
 // Versioned non-secret vault references are the only stored credential binding.
 const REFERENCE_BINDING_PREFIX: &[u8] = b"plexus:vault-reference:v1\0";
 
@@ -496,6 +502,31 @@ impl PlexusStore {
                  AND status IN ('active', 'degraded') LIMIT 1",
                 [connection_id],
                 |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
+    /// Keep the status, manifest revision and owner check on one store snapshot.
+    pub(crate) fn route_registration(
+        &self,
+        principal: &str,
+        connection_id: &str,
+    ) -> Result<Option<RouteRegistration>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT connection_id, principal, app_key, status, resource_filters,
+                        health_state, generation, credential_binding IS NOT NULL, instance_url,
+                        (SELECT content_hash FROM app_manifests WHERE principal = ?3 AND key = c.app_key),
+                        (SELECT principal FROM connections WHERE connection_id = ?2 AND principal <> ?1
+                         AND status IN ('pending', 'active', 'degraded') LIMIT 1)
+                 FROM connections c WHERE principal = ?1 AND connection_id = ?2",
+                (principal, connection_id, CATALOG_PRINCIPAL),
+                |row| Ok(RouteRegistration {
+                    connection: map_connection_row(row)?,
+                    manifest_hash: row.get(9)?,
+                    other_owner: row.get(10)?,
+                }),
             )
             .optional()
         })

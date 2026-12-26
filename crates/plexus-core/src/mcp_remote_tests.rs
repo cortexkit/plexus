@@ -239,7 +239,7 @@ pub(super) fn config(endpoint: String) -> McpRemoteConfig {
 
 fn poisoned_entry_response() -> TransportResponse {
     let config = config("http://127.0.0.1:0/mcp".to_string());
-    let transport = McpRemoteTransport::new(config.clone());
+    let transport = McpRemoteTransport::for_test("poisoned", config.clone());
     let entry = transport
         .entry_for("poisoned", &config)
         .expect("create pooled MCP entry");
@@ -266,7 +266,7 @@ fn connect_failure_response() -> TransportResponse {
     let address = listener.local_addr().expect("read refused TCP endpoint");
     drop(listener);
 
-    McpRemoteTransport::new(config(format!("http://{address}/mcp"))).dispatch(
+    McpRemoteTransport::for_test("refused", config(format!("http://{address}/mcp"))).dispatch(
         request("refused", "read_tool"),
         &ResolvedCredential::new(b"CANARY".to_vec(), None, 1),
     )
@@ -275,7 +275,7 @@ fn connect_failure_response() -> TransportResponse {
 #[test]
 fn invalid_request_diagnostic_is_not_sent_through_mcp() {
     let cfg = config("not a valid URL".to_string());
-    let transport = McpRemoteTransport::new(cfg.clone());
+    let transport = McpRemoteTransport::for_test("invalid", cfg.clone());
     // Exercise the tool-post path, not a failed initialize. Initialization
     // failures now explicitly report that the tool was never sent.
     transport
@@ -317,7 +317,7 @@ fn poisoned_lock_is_terminal_without_claiming_transmission() {
 }
 
 #[test]
-fn debug_projection_does_not_include_credential_binding_values() {
+fn config_debug_projection_does_not_include_credential_binding_values() {
     let mut config = McpRemoteConfig::new("https://vendor.invalid/mcp?token=CANARY");
     config.credential_bindings.push(CredentialBinding {
         ref_role: "credential".to_string(),
@@ -326,8 +326,7 @@ fn debug_projection_does_not_include_credential_binding_values() {
         prefix: "Bearer ".to_string(),
         required: true,
     });
-    let transport = McpRemoteTransport::new(config);
-    let rendered = format!("{transport:?}");
+    let rendered = format!("{config:?}");
     assert!(!rendered.contains("CANARY"));
 
     // An empty projection satisfies the absence assertion above perfectly,

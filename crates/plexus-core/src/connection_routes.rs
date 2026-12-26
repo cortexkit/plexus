@@ -237,6 +237,7 @@ impl ConnectionRoutes {
         store: &PlexusStore,
         principal: &str,
         loaded: &ConnectionRecord,
+        revision: &str,
         way: Way,
         require_live: bool,
     ) -> Result<(), CatalogError> {
@@ -247,15 +248,16 @@ impl ConnectionRoutes {
         if table.stopped {
             return Err(CatalogError::ConnectionNotRoutable);
         }
-        let current = store
-            .connection(principal, connection_id)?
+        let checked = store
+            .route_registration(principal, connection_id)?
             .ok_or(CatalogError::ConnectionNotRoutable)?;
+        let current = checked.connection;
         if matches!(current.status.as_str(), "disabled" | "revoked")
             || (require_live && !matches!(current.status.as_str(), "active" | "degraded"))
         {
             return Err(CatalogError::ConnectionNotRoutable);
         }
-        if let Some(other) = store.other_transport_owner(principal, connection_id)? {
+        if let Some(other) = checked.other_owner {
             self.remove_locked(&mut table.routes, connection_id);
             tracing::error!(
                 target: "transport",
@@ -270,7 +272,8 @@ impl ConnectionRoutes {
         }
         // Reading the adapter entry can update the local connection's
         // generation itself. The server name comes from the reviewed manifest.
-        if current.app_key != loaded.app_key
+        if checked.manifest_hash.as_deref() != Some(revision)
+            || current.app_key != loaded.app_key
             || current.instance_url != loaded.instance_url
             || (way.kind() != Kind::Local && current.generation != loaded.generation)
         {
@@ -342,9 +345,11 @@ impl ConnectionRoutes {
 
 impl Shared {
     fn finish_load(&self, id: &str, load: &Load, result: Result<(), CatalogError>) {
+        let pause = !matches!(&result, Err(CatalogError::Superseded));
         let result = match result {
             Ok(()) => Ok(()),
             Err(CatalogError::ConnectionNotRoutable) => Err(Miss::Final),
+            Err(CatalogError::Superseded) => Err(Miss::Retry),
             Err(error) => {
                 tracing::warn!(
                     target: "catalog",
@@ -357,7 +362,7 @@ impl Shared {
         };
         if let Ok(mut table) = self.table.lock() {
             if let Err(miss) = result {
-                if !table.stopped && !table.routes.contains_key(id) {
+                if pause && !table.stopped && !table.routes.contains_key(id) {
                     table
                         .failed
                         .insert(id.to_owned(), (self.clock.now() + FAILED_LOAD_PAUSE, miss));

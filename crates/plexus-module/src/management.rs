@@ -568,14 +568,9 @@ pub(super) fn github_control_reader(
     })
 }
 
-/// Register each newly imported handle connection's REST transport from its
-/// reviewed manifest, through the same connection-loading path boot uses to
-/// re-register every stored connection. A handle import commits its
-/// connection row without running discovery, so the in-memory transport map
-/// has no config for it until this runs: without it the dispatch router falls
-/// through to MCP and the first write reports `mcp_transport_error`.
-/// A registration failure is logged at error level with the connection id
-/// and the import is kept; a restart still recovers it.
+/// A new handle comes in without catalog discovery. Load its route here so
+/// its first call need not wait for a load. An import stays committed even if
+/// registration fails; the first call can load the route instead.
 pub(crate) fn register_handle_connection_transports(
     state: &ModuleState,
     principal_key: &str,

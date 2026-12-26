@@ -31,7 +31,7 @@ fn mcp_lookup_reserves_lease_before_releasing_the_pool_map() {
             _ => response(200, r#"{"id":2,"result":{"ok":true}}"#, ""),
         });
         let cfg = config(endpoint);
-        let transport = Arc::new(McpRemoteTransport::new(cfg.clone()));
+        let transport = Arc::new(McpRemoteTransport::for_test("lease-gap", cfg.clone()));
         // Seed the zero reservations of an idle connection directly, so
         // fixture setup does not acquire/release the lease being tested.
         transport.entries.lock().unwrap().insert(
@@ -153,7 +153,7 @@ fn vendor_error_diagnostics_are_bounded() {
                     response(200, &envelope.to_string(), "")
                 }
             });
-            let result = McpRemoteTransport::new(config(endpoint)).dispatch(
+            let result = McpRemoteTransport::for_test("logs", config(endpoint)).dispatch(
                 request("logs", "read_tool"),
                 &ResolvedCredential::anonymous(),
             );
@@ -233,7 +233,7 @@ fn negotiated_protocol_accepts_capture_defaults_omission_and_refuses_unsupported
                 response(200, r#"{"id":2,"result":{"ok":true}}"#, "")
             }
         });
-        let result = McpRemoteTransport::new(config(endpoint)).dispatch(
+        let result = McpRemoteTransport::for_test("protocol", config(endpoint)).dispatch(
             request("protocol", "read_tool"),
             &ResolvedCredential::anonymous(),
         );
@@ -288,7 +288,7 @@ fn sse_matching_answer_finishes_without_waiting_for_stream_eof() {
     );
     let mut cfg = config(format!("{base}/mcp"));
     cfg.request_timeout = Duration::from_millis(500);
-    let result = McpRemoteTransport::new(cfg).dispatch(
+    let result = McpRemoteTransport::for_test("stream", cfg).dispatch(
         request("stream", "read_tool"),
         &ResolvedCredential::anonymous(),
     );
@@ -336,7 +336,7 @@ fn a_missing_connection_for_an_answer_leaves_the_call_unknown() {
             socket.write_all(reply.as_bytes()).unwrap();
         }
     });
-    let result = McpRemoteTransport::new(config(endpoint)).dispatch(
+    let result = McpRemoteTransport::for_test("answer-leg", config(endpoint)).dispatch(
         request("answer-leg", "write_tool"),
         &ResolvedCredential::anonymous(),
     );
@@ -367,7 +367,7 @@ fn initialize_timeout_is_not_sent_with_zero_tool_calls() {
     });
     let mut cfg = config(endpoint);
     cfg.request_timeout = SLOW_HOST_REQUEST_TIMEOUT;
-    let result = McpRemoteTransport::new(cfg).dispatch(
+    let result = McpRemoteTransport::for_test("init-timeout", cfg).dispatch(
         request("init-timeout", "write_tool"),
         &ResolvedCredential::anonymous(),
     );
@@ -396,7 +396,7 @@ fn initialize_and_notification_refusals_are_not_tool_failures() {
                         )
                     }
                 });
-            let result = McpRemoteTransport::new(config(endpoint)).dispatch(
+            let result = McpRemoteTransport::for_test("init-refusal", config(endpoint)).dispatch(
                 request("init-refusal", "write_tool"),
                 &ResolvedCredential::anonymous(),
             );
@@ -436,7 +436,7 @@ fn json_response_id_must_match_the_posted_tool_call() {
             "",
         )
     });
-    let result = McpRemoteTransport::new(config(format!("{base}/mcp"))).dispatch(
+    let result = McpRemoteTransport::for_test("mismatch", config(format!("{base}/mcp"))).dispatch(
         request("mismatch", "write_tool"),
         &ResolvedCredential::anonymous(),
     );
@@ -468,7 +468,7 @@ fn remote_discovery_reads_all_tool_pages_and_rejects_repeated_cursors() {
                 response(200, &json!({"id":3,"result":result}).to_string(), "")
             }
         });
-        let transport = McpRemoteTransport::new(config(endpoint.clone()));
+        let transport = McpRemoteTransport::default();
         let result = transport.discover(
             &McpConnection::new("pages", endpoint),
             &ResolvedCredential::anonymous(),
@@ -538,7 +538,7 @@ fn debug_mcp_transport_does_not_wait_for_its_entries_lock() {
 fn rpc_request_timeout_is_outcome_unknown_without_resending_the_write() {
     let (endpoint, calls, _vendor) =
         rpc_error_vendor(json!({"code":-32001,"message":"Request timed out"}));
-    let result = McpRemoteTransport::new(config(endpoint)).dispatch(
+    let result = McpRemoteTransport::for_test("rpc-timeout", config(endpoint)).dispatch(
         request("rpc-timeout", "write_tool"),
         &ResolvedCredential::anonymous(),
     );
@@ -558,7 +558,7 @@ fn rpc_auth_or_session_words_are_vendor_errors_without_resending() {
         let (endpoint, calls, _vendor) = rpc_error_vendor(
             json!({"code":code,"message":"session auth failed after applying write"}),
         );
-        let result = McpRemoteTransport::new(config(endpoint)).dispatch(
+        let result = McpRemoteTransport::for_test("rpc-vendor", config(endpoint)).dispatch(
             request("rpc-vendor", "write_tool"),
             &ResolvedCredential::anonymous(),
         );
@@ -595,7 +595,7 @@ fn http_401_on_tool_call_reconnects_and_resends_once() {
             response(200, r#"{"jsonrpc":"2.0","id":0,"result":{"ok":true}}"#, "")
         }
     });
-    let result = McpRemoteTransport::new(config(endpoint)).dispatch(
+    let result = McpRemoteTransport::for_test("http-auth", config(endpoint)).dispatch(
         request("http-auth", "write_tool"),
         &ResolvedCredential::anonymous(),
     );
@@ -621,7 +621,7 @@ fn auth_rejection_reconnects_and_retries_exactly_once() {
         }
         response(200, r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true}}"#, "")
     });
-    let transport = McpRemoteTransport::new(config(seen));
+    let transport = McpRemoteTransport::for_test("auth", config(seen));
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
     let result = transport.dispatch(request("auth", "read_tool"), &credential);
     assert_eq!(result.retryability, Retryability::Terminal);
@@ -641,7 +641,7 @@ fn forbidden_response_is_a_terminal_vendor_failure_without_auth_reporting() {
         ),
         _ => unreachable!("a 403 must not reconnect the MCP session"),
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("forbidden", config(endpoint));
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
 
     let result = transport.dispatch(request("forbidden", "read_tool"), &credential);
@@ -688,7 +688,7 @@ fn an_mcp_tool_result_reaches_the_caller_verbatim() {
             "",
         )
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("verbatim", config(endpoint));
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
     let result = transport.dispatch(request("verbatim", "read_tool"), &credential);
     task.join().expect("server exits");
@@ -736,7 +736,7 @@ fn a_json_payload_in_an_mcp_text_block_is_decoded() {
         }
         response(200, wrapped, "")
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("decode", config(endpoint));
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
     let body = transport
         .dispatch(request("decode", "list_issues"), &credential)
@@ -802,7 +802,7 @@ fn request_timeout_is_outcome_unknown_and_is_not_retried() {
     });
     let mut remote_config = config(endpoint);
     remote_config.request_timeout = SLOW_HOST_REQUEST_TIMEOUT;
-    let transport = McpRemoteTransport::new(remote_config);
+    let transport = McpRemoteTransport::for_test("timeout", remote_config);
     let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
     let result = transport.dispatch(request("timeout", "read_tool"), &credential);
     let _ = release.send(());
@@ -833,7 +833,8 @@ fn retry_after_is_returned_as_throttle_and_honored_before_next_call() {
         response(200, r#"{"jsonrpc":"2.0","id":3,"result":{"ok":true}}"#, "")
     });
     let clock = TransportClock::manual();
-    let transport = McpRemoteTransport::new(config(endpoint)).with_clock(clock.clone());
+    let transport =
+        McpRemoteTransport::for_test("throttle", config(endpoint)).with_clock(clock.clone());
     let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
     let first = transport.dispatch(request("throttle", "read_tool"), &credential);
     assert_eq!(first.retryability, Retryability::Throttle);
@@ -884,7 +885,7 @@ fn tools_list_discovery_accepts_streamable_http_json() {
             "",
         )
     });
-    let transport = McpRemoteTransport::new(config(endpoint.clone()));
+    let transport = McpRemoteTransport::default();
     let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
     let connection = McpConnection {
         connection_id: "discover".to_string(),
@@ -1100,7 +1101,8 @@ fn full_http_catalog_governance_path_quarantines_schema_drift() {
         connection_id: "connection".to_string(),
         config: config(endpoint.clone()),
     };
-    let transport = std::sync::Arc::new(McpRemoteTransport::new(config(endpoint)));
+    let transport =
+        std::sync::Arc::new(McpRemoteTransport::for_test("connection", config(endpoint)));
     let reconciler = crate::CatalogReconciler::new(
         std::sync::Arc::clone(&store),
         std::sync::Arc::clone(&transport),
@@ -1310,7 +1312,8 @@ fn mcp_http_failure_writes_mcp_operator_diagnostic() {
             }
             response(503, r#"{"error":"ghs_SECRET123"}"#, "")
         });
-        let transport = McpRemoteTransport::new(config(format!("{endpoint}?token=abc")));
+        let transport =
+            McpRemoteTransport::for_test("canary", config(format!("{endpoint}?token=abc")));
         let result = transport.dispatch(
             request("canary", "read_tool"),
             &ResolvedCredential::new(b"credential".to_vec(), None, 1),
@@ -1352,7 +1355,7 @@ fn dispatch_against_hang_up(query: &str) -> String {
     let (base, task) =
         crate::test_http::FixedRequestServer::start(1, "hang-up", |_, _| String::new());
     let endpoint = format!("{base}/mcp{query}");
-    let result = McpRemoteTransport::new(config(endpoint.clone())).dispatch(
+    let result = McpRemoteTransport::for_test("hang-up", config(endpoint.clone())).dispatch(
         request("hang-up", "read_tool"),
         &ResolvedCredential::new(b"credential".to_vec(), None, 1),
     );
@@ -1471,7 +1474,7 @@ fn vendor_error_body_and_debug_output_never_carry_canary() {
             "",
         )
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("canary", config(endpoint));
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
     let result = transport.dispatch(request("canary", "read_tool"), &credential);
     let rendered = format!("{transport:?} {result:?}");
@@ -1530,7 +1533,7 @@ fn a_server_assigned_session_id_is_replayed_on_later_requests() {
             "",
         )
     });
-    let transport = McpRemoteTransport::new(config(seen.clone()));
+    let transport = McpRemoteTransport::default();
     let connection = McpConnection {
         connection_id: "sessioned".to_string(),
         config: config(seen),
@@ -1611,7 +1614,7 @@ fn a_reconnect_does_not_carry_the_stale_session() {
             }
         }
     });
-    let transport = McpRemoteTransport::new(config(seen.clone()));
+    let transport = McpRemoteTransport::default();
     let connection = McpConnection {
         connection_id: "reconnecting".to_string(),
         config: config(seen),
@@ -1648,7 +1651,8 @@ fn the_sweep_evicts_an_idle_entry_and_spares_a_leased_one() {
     let vendor = keep_alive_mcp_vendor(VENDOR_KEEP_ALIVE, |_| {});
     let config = config(format!("http://{}/mcp", vendor.address()));
     let idle_timeout = config.idle_timeout;
-    let transport = McpRemoteTransport::new(config);
+    let transport = McpRemoteTransport::for_test("pooled", config.clone());
+    transport.register_config("leased", config);
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
 
     assert!(transport
@@ -1737,7 +1741,7 @@ fn two_calls_across_an_idle_gap(
     let vendor = keep_alive_mcp_vendor(VENDOR_KEEP_ALIVE, |_| {});
     let mut config = config(format!("http://{}/mcp", vendor.address()));
     config.pooled_connection_idle_limit = pool_limit;
-    let transport = McpRemoteTransport::new(config);
+    let transport = McpRemoteTransport::for_test("keep-alive", config);
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
 
     let first = transport.dispatch(request("keep-alive", "read_tool"), &credential);
@@ -1797,8 +1801,11 @@ fn after_a_sleep_of_the_computer_a_call_gets_a_new_connection() {
         }
     });
     let clock = TransportClock::manual();
-    let transport = McpRemoteTransport::new(config(format!("http://{}/mcp", vendor.address())))
-        .with_clock(clock.clone());
+    let transport = McpRemoteTransport::for_test(
+        "keep-alive",
+        config(format!("http://{}/mcp", vendor.address())),
+    )
+    .with_clock(clock.clone());
     let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
     let call = |slept| {
         clock.computer_sleeps(Duration::from_secs(slept));
@@ -1882,7 +1889,7 @@ fn an_over_long_retry_after_refuses_locally_instead_of_sleeping() {
         1 => notification_response(),
         _ => response(429, "{}", "Retry-After: 18446744073709551615"),
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("throttle", config(endpoint));
     let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
     let first = transport.dispatch(request("throttle", "read_tool"), &credential);
     assert_eq!(first.retryability, Retryability::Throttle, "{first:?}");
@@ -1923,7 +1930,7 @@ fn a_refusal_with_a_non_json_body_is_classified_by_its_status() {
         5 => response(200, r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true}}"#, ""),
         _ => text_response("429 Too Many Requests", "", "Retry-After: 1\r\n"),
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("html", config(endpoint));
     let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
     let reconnected = transport.dispatch(request("html", "read_tool"), &credential);
     assert_eq!(
@@ -1972,7 +1979,7 @@ fn an_expired_session_is_reinitialized_once() {
             }
         }
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("expired", config(endpoint));
     let result = transport.dispatch(
         request("expired", "read_tool"),
         &ResolvedCredential::new(b"token".to_vec(), None, 1),
@@ -1993,7 +2000,7 @@ fn a_404_without_a_session_is_not_retried() {
         1 => notification_response(),
         _ => text_response("404 Not Found", "no such tool", ""),
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("plain", config(endpoint));
     let result = transport.dispatch(
         request("plain", "read_tool"),
         &ResolvedCredential::new(b"token".to_vec(), None, 1),
@@ -2018,7 +2025,7 @@ fn a_refused_initialized_notification_does_not_mark_the_session_ready() {
         3 => notification_response(),
         _ => response(200, r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true}}"#, ""),
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("notify", config(endpoint));
     let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
     let refused = transport.dispatch(request("notify", "read_tool"), &credential);
     assert!(refused.response.is_none(), "{refused:?}");
@@ -2057,7 +2064,7 @@ fn an_sse_reply_is_the_response_matching_the_request_id() {
                 )
         }
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("sse", config(endpoint));
     let result = transport.dispatch(
         request("sse", "read_tool"),
         &ResolvedCredential::new(b"token".to_vec(), None, 1),
@@ -2129,7 +2136,7 @@ fn a_cross_origin_redirect_is_not_followed() {
     // Bounds the test if a regression follows into the listener, which
     // accepts the connection but never answers.
     remote_config.request_timeout = Duration::from_secs(2);
-    let transport = McpRemoteTransport::new(remote_config);
+    let transport = McpRemoteTransport::for_test("redirect", remote_config);
     let result = transport.dispatch(
         request("redirect", "read_tool"),
         &ResolvedCredential::new(b"CANARY".to_vec(), None, 1),
@@ -2151,7 +2158,7 @@ fn an_oversized_success_body_is_outcome_unknown() {
         1 => notification_response(),
         _ => response(200, &" ".repeat(MAX_RESPONSE_BODY_BYTES + 1), ""),
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("large", config(endpoint));
     let result = transport.dispatch(
         request("large", "read_tool"),
         &ResolvedCredential::new(b"token".to_vec(), None, 1),
@@ -2181,7 +2188,7 @@ fn a_panic_mid_request_reports_outcome_unknown_and_keeps_the_connection() {
         1 | 5 => notification_response(),
         _ => response(200, r#"{"jsonrpc":"2.0","id":2,"result":{"ok":true}}"#, ""),
     });
-    let transport = McpRemoteTransport::new(config(endpoint));
+    let transport = McpRemoteTransport::for_test("panics", config(endpoint));
     let credential = ResolvedCredential::new(b"token".to_vec(), None, 1);
     let call = || transport.dispatch(request("panics", "write_tool"), &credential);
     assert_eq!(call().response.expect("warm-up call")["ok"], true);
@@ -2242,7 +2249,7 @@ fn a_tool_list_ends_at_its_own_limit() {
         let mut slow = config(format!("http://{}/mcp", vendor.address()));
         slow.request_timeout = Duration::from_secs(30);
         let transport =
-            McpRemoteTransport::new(slow.clone()).with_tool_list_limit(Duration::from_millis(600));
+            McpRemoteTransport::default().with_tool_list_limit(Duration::from_millis(600));
         let started = Instant::now();
         let listed = transport.discover(
             &McpConnection {

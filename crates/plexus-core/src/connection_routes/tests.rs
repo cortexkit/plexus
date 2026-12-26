@@ -434,6 +434,46 @@ fn a_load_overtaken_by_revocation_cannot_publish_or_send() {
 }
 
 #[test]
+fn a_changed_manifest_discards_the_load_without_a_cooldown() {
+    let adapter = Adapter::new();
+    let (_scratch, store, routes) = local_rig(&adapter);
+    let _reconciler = reconciler(&store, &routes);
+    let (entered, release) = adapter.hold_entry_read();
+    let waiting = dispatch_in_thread(&routes, LOCAL);
+    entered.recv_timeout(HANG_GUARD).unwrap();
+
+    let row = store.connection(OWNER, LOCAL).unwrap().unwrap();
+    let principal = crate::CATALOG_PRINCIPAL;
+    let mut document = store
+        .manifest_json(principal, &row.app_key)
+        .unwrap()
+        .unwrap();
+    document["name"] = json!("A different reviewed manifest");
+    let hash = crate::jcs::jcs_sha256(&document).unwrap();
+    store.sql_for_test(|conn| {
+        conn.execute(
+        "UPDATE app_manifests SET content_hash=?1, manifest_json=?2 WHERE principal=?3 AND key=?4",
+        (hash, document.to_string(), principal, row.app_key),
+    )
+    });
+    release.send(()).unwrap();
+    assert_miss(
+        waiting.recv_timeout(HANG_GUARD).unwrap(),
+        Retryability::AutoRetryable,
+    );
+    assert!(!routes.knows(LOCAL));
+    assert!(adapter.calls.lock().unwrap().is_empty());
+
+    let response = routes.dispatch(request(LOCAL), &ResolvedCredential::anonymous());
+    assert_eq!(
+        response.response,
+        Some(json!({"way":"local"})),
+        "{response:?}"
+    );
+    assert_eq!(adapter.reads.load(Ordering::SeqCst), 2);
+}
+
+#[test]
 fn shutdown_wakes_the_first_caller_and_prevents_late_registration() {
     let adapter = Adapter::new();
     let (_scratch, store, routes) = local_rig(&adapter);

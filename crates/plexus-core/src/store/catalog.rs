@@ -3,6 +3,11 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
+pub(crate) struct ValidatedManifest {
+    pub(crate) manifest: std::sync::Arc<AppManifest>,
+    pub(crate) content_hash: String,
+}
+
 /// The open-object schema a catalog row holds before anything has pinned a
 /// reviewed argument schema on it. Governance's undeclared-argument check
 /// treats a schema without `properties` as open, so a row holding this refuses
@@ -1542,6 +1547,16 @@ impl PlexusStore {
         Option<Result<std::sync::Arc<AppManifest>, crate::manifest::ManifestError>>,
         StoreError,
     > {
+        Ok(self
+            .validated_manifest_with_hash(app_key, is_added_local)?
+            .map(|result| result.map(|validated| validated.manifest)))
+    }
+
+    pub(crate) fn validated_manifest_with_hash(
+        &self,
+        app_key: &str,
+        is_added_local: impl Fn() -> Result<bool, StoreError>,
+    ) -> Result<Option<Result<ValidatedManifest, crate::manifest::ManifestError>>, StoreError> {
         use crate::manifest::{validated_manifest_from, ManifestSource, TransportKind};
 
         let source = |names_program: bool| {
@@ -1566,7 +1581,10 @@ impl PlexusStore {
             .and_then(|cached| Some((cached.manifest.clone(), cached.valid_from?)));
         if let Some((manifest, valid_from)) = known {
             if source(manifest.transport.kind == TransportKind::McpStdio)? == valid_from {
-                return Ok(Some(Ok(manifest)));
+                return Ok(Some(Ok(ValidatedManifest {
+                    manifest,
+                    content_hash: hash,
+                })));
             }
         }
         // Read both together: the row may have changed since the hash was read.
@@ -1589,12 +1607,15 @@ impl PlexusStore {
         cache()?.insert(
             cache_key,
             CachedManifest {
-                content_hash,
+                content_hash: content_hash.clone(),
                 manifest: manifest.clone(),
                 valid_from: Some(source),
             },
         );
-        Ok(Some(Ok(manifest)))
+        Ok(Some(Ok(ValidatedManifest {
+            manifest,
+            content_hash,
+        })))
     }
 
     pub fn manifest_json(&self, principal: &str, key: &str) -> Result<Option<Value>, StoreError> {

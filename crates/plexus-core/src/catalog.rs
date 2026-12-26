@@ -655,32 +655,9 @@ impl CatalogReconciler {
         outcome
     }
 
-    /// Re-register every stored connection's endpoint on its transport, with no
-    /// vendor contact and no credential resolution.
-    ///
-    /// TRANSPORT CONFIG IS IN-MEMORY PROCESS STATE. It is populated as a side
-    /// effect of connect-time discovery and of health probes, so after a restart
-    /// the map is EMPTY while the store still holds every connection. A poll in
-    /// that window falls back to the default config, whose endpoint is the empty
-    /// string, and the MCP transport refuses it as a configuration error --
-    /// reported as `mcp_transport_error`, NotSent.
-    ///
-    /// It self-heals when the supervisor's first health probe re-registers
-    /// everything, roughly 30s after boot. The scheduler does not wait that long:
-    /// its first pass runs within a second of start, and because the cadence is
-    /// stamped BEFORE dispatch, every subscription that fails this way waits a
-    /// full cadence before retrying. After a restart, every due subscription can
-    /// lose its first poll this way and wait a full cadence for the next one.
-    ///
-    /// Deliberately does NOT resolve credentials or contact the vendor. Those
-    /// belong to discovery, they can block on a locked vault or a slow endpoint,
-    /// and making boot depend on either would trade a bounded delay for an
-    /// unbounded one. Registration needs only the stored connection and its
-    /// reviewed manifest.
-    ///
-    /// Failures are skipped rather than propagated: one unreadable manifest must
-    /// not stop the remaining connections from being registered, and anything
-    /// missed here is still repaired by the health probe that covers this today.
+    /// Load routes before the first scheduler pass, without resolving
+    /// credentials or contacting vendors. Local routes check the program
+    /// settings through the MCP adapter. One failure doesn't stop other routes.
     pub fn register_transports(&self, principal: &str) -> usize {
         let connections = match self.store.list_connections(principal) {
             Ok(connections) => connections,
@@ -715,14 +692,8 @@ impl CatalogReconciler {
         registered
     }
 
-    /// Register one connection's endpoint on its transport from the stored
-    /// row and its reviewed manifest, with no vendor contact and no
-    /// credential resolution. This is the per-connection form of
-    /// [`Self::register_transports`]: a handle import commits a new
-    /// connection at runtime without running discovery, so without this the
-    /// router has no REST config for it until a restart or health probe
-    /// re-registers it. Failures propagate so the caller can log the
-    /// connection id and keep the committed import.
+    /// Add or replace one route from the stored connection and its reviewed
+    /// manifest, without contacting the vendor or resolving credentials.
     pub fn register_connection_transport(
         &self,
         principal: &str,
@@ -768,12 +739,9 @@ impl CatalogReconciler {
     ///   would add a second writer that can change those rows.
     ///
     /// What remains is what the probe is for on these connections: the stored
-    /// row and its manifest must load, the REST transport config is registered
-    /// again (transport config is in-memory and the probe is what repairs it),
-    /// and success clears `degraded` through the same guarded store update as
-    /// `refresh_rest`, so that recovery path keeps
-    /// working. A failure here never marks the connection degraded. Returns no
-    /// actions because no discovery ran.
+    /// row and its manifest must load. Success clears `degraded` through the
+    /// same guarded store update as `refresh_rest`. A failure never marks the
+    /// connection degraded. Returns no actions because no discovery ran.
     fn health_probe_handle_connection(
         &self,
         principal: &str,
@@ -946,9 +914,9 @@ impl CatalogReconciler {
             let server = self.store.local_server(principal, connection_id)?;
             Ok::<_, StoreError>(matches!(server, LocalServer::Record(_)))
         };
-        let manifest = self
+        let validated = self
             .store
-            .validated_manifest(&connection.app_key, is_added_local)
+            .validated_manifest_with_hash(&connection.app_key, is_added_local)
             .map_err(CatalogError::from)?
             .ok_or(CatalogError::Manifest)?
             .map_err(|error| {
@@ -966,6 +934,8 @@ impl CatalogReconciler {
                 );
                 CatalogError::Manifest
             })?;
+        let manifest = validated.manifest;
+        let revision = &validated.content_hash;
         let prepared = match manifest.transport.kind {
             TransportKind::McpRemote => {
                 let mut mcp_connection = McpConnection::from_manifest(connection_id, &manifest);
@@ -984,6 +954,7 @@ impl CatalogReconciler {
                     &self.store,
                     principal,
                     &connection,
+                    revision,
                     Way::McpRemote(mcp_connection.clone()),
                     require_live,
                 )?;
@@ -1009,6 +980,7 @@ impl CatalogReconciler {
                     &self.store,
                     principal,
                     &connection,
+                    revision,
                     Way::Rest(rest_connection.clone()),
                     require_live,
                 )?;
@@ -1041,6 +1013,7 @@ impl CatalogReconciler {
                     &self.store,
                     principal,
                     &connection,
+                    revision,
                     Way::Local(route_connection.clone()),
                     require_live,
                 )?;

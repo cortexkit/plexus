@@ -44,7 +44,7 @@ fn call(
     });
     let mut config = McpRemoteConfig::from_manifest(&manifest);
     config.endpoint = format!("{base}/mcp");
-    let answer = McpRemoteTransport::new(config).dispatch(
+    let answer = McpRemoteTransport::for_test("server", config).dispatch(
         TransportRequest {
             request_id: "request".into(),
             connection_id: "server".into(),

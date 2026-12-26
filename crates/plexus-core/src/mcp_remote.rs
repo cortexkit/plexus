@@ -274,12 +274,6 @@ impl McpRemoteConfig {
     }
 }
 
-impl Default for McpRemoteConfig {
-    fn default() -> Self {
-        Self::new(String::new())
-    }
-}
-
 impl fmt::Debug for McpRemoteConfig {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -498,7 +492,6 @@ impl Drop for Lease {
 /// removed only when idle and free of in-flight leases.
 #[derive(Clone)]
 pub struct McpRemoteTransport {
-    default_config: McpRemoteConfig,
     configs: Arc<Mutex<HashMap<String, McpRemoteConfig>>>,
     entries: Arc<Mutex<HashMap<String, Arc<PooledEntry>>>>,
     eras: Arc<modern::EraCache>,
@@ -517,16 +510,16 @@ pub struct McpRemoteTransport {
 }
 
 impl McpRemoteTransport {
-    /// Explicit default endpoints are a fixture seam. Production callers must
-    /// register each connection instead of routing unknown ids to a fallback.
+    /// Seed one explicit endpoint for a fixture that exercises MCP directly.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn new(default_config: McpRemoteConfig) -> Self {
-        Self::build(default_config)
+    pub fn for_test(connection_id: impl Into<String>, config: McpRemoteConfig) -> Self {
+        let transport = Self::default();
+        transport.register_config(connection_id, config);
+        transport
     }
 
-    fn build(default_config: McpRemoteConfig) -> Self {
+    fn build() -> Self {
         Self {
-            default_config,
             configs: Arc::new(Mutex::new(HashMap::new())),
             entries: Arc::new(Mutex::new(HashMap::new())),
             eras: Arc::default(),
@@ -650,7 +643,10 @@ impl McpRemoteTransport {
         work: impl FnOnce(&dyn Fn() -> bool) -> R,
     ) -> R {
         let entry = self
-            .entry_for(connection_id, &self.config_for(connection_id))
+            .entry_for(
+                connection_id,
+                &self.config_for(connection_id).unwrap().unwrap(),
+            )
             .unwrap();
         let _busy = entry.lock().unwrap();
         work(&|| entry.leases.load(Ordering::Relaxed) > 1)
@@ -820,15 +816,19 @@ impl McpRemoteTransport {
         &self,
         connection_id: &str,
     ) -> Option<crate::manifest::ApprovalChallenge> {
-        self.config_for(connection_id).approval_challenge()
+        self.config_for(connection_id)
+            .ok()
+            .flatten()?
+            .approval_challenge()
     }
 
-    fn config_for(&self, connection_id: &str) -> McpRemoteConfig {
-        self.configs
+    fn config_for(&self, connection_id: &str) -> Result<Option<McpRemoteConfig>, McpRemoteError> {
+        Ok(self
+            .configs
             .lock()
-            .ok()
-            .and_then(|configs| configs.get(connection_id).cloned())
-            .unwrap_or_else(|| self.default_config.clone())
+            .map_err(|_| poisoned_lock_error())?
+            .get(connection_id)
+            .cloned())
     }
 
     fn entry_for(
@@ -1178,7 +1178,7 @@ fn client_info() -> Value {
 
 impl Default for McpRemoteTransport {
     fn default() -> Self {
-        Self::build(McpRemoteConfig::default())
+        Self::build()
     }
 }
 
@@ -1188,7 +1188,6 @@ impl fmt::Debug for McpRemoteTransport {
         formatter
             .debug_struct("McpRemoteTransport")
             .field("connection_count", &count)
-            .field("default_config", &self.default_config)
             .finish()
     }
 }
@@ -1209,7 +1208,11 @@ impl Transport for McpRemoteTransport {
         _github_facade: bool,
         before_send: &mut BeforeSend<'_>,
     ) -> TransportResponse {
-        let config = self.config_for(&request.connection_id);
+        let config = match self.config_for(&request.connection_id) {
+            Ok(Some(config)) => config,
+            Ok(None) => return local_error_response(McpRemoteError::Configuration),
+            Err(error) => return local_error_response(error),
+        };
         let entry = match self.entry_for(&request.connection_id, &config) {
             Ok(entry) => entry,
             Err(error) => return local_error_response(error),

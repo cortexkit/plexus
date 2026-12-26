@@ -91,7 +91,7 @@ fn run(
     if declare {
         config.approval_challenge = Some(declared());
     }
-    let mut transport = McpRemoteTransport::new(config);
+    let mut transport = McpRemoteTransport::for_test("approval", config);
     if let Some(gate) = gate {
         transport = transport.with_vendor_leg_gate(gate);
     }
@@ -315,7 +315,7 @@ fn a_reused_request_does_not_carry_an_earlier_event() {
     let call = request("reuse", "delete_file");
     call.vendor_approval.record(VendorApprovalEvent::Refused);
     let record = call.vendor_approval.clone();
-    let response = McpRemoteTransport::new(config(format!("{base}/mcp"))).dispatch(
+    let response = McpRemoteTransport::for_test("reuse", config(format!("{base}/mcp"))).dispatch(
         call.clone(),
         &ResolvedCredential::new(b"CANARY".to_vec(), None, 1),
     );
