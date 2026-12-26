@@ -46,6 +46,67 @@ fn migration_59_forward_rollback_and_reforward_preserves_consent() {
     assert_eq!(counts, (2, "before".into(), 2, 3));
 }
 
+#[test]
+fn legacy_search_recovery_requires_automatic_provenance_and_a_surviving_connection() {
+    use super::{PlexusStore, SearchKey};
+    let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
+    let inner = cortexkit_store::open_sqlite(&descriptor).unwrap();
+    let boundary = MIGRATIONS
+        .iter()
+        .position(|migration| migration.version == 122)
+        .unwrap();
+    inner.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
+    inner.with_conn_fenced(|conn| {
+        for id in ["cedar", "birch", "without-audit", "deleted", "removed-since"] {
+            if id != "deleted" {
+                conn.execute("INSERT INTO connections(principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+                    VALUES ('direct',?1,'exa_rest','revoked',1,2)", [id])?;
+            }
+            conn.execute("INSERT INTO web_search_auto_connections VALUES ('direct','exa','apikey:exa',?1,1,?1,1,2)", [id])?;
+            if id != "without-audit" {
+                let action = if id == "birch" { "auto_person_revoked" } else { "auto_key_removed" };
+                conn.execute("INSERT INTO audit_journal(ts,principal,actor,acting_principal,connection_id,action,decision,reason_code)
+                    VALUES (2,'direct','plexus','direct',?1,?2,'ceremony',?2)", (id,action))?;
+            }
+        }
+        Ok(())
+    }).unwrap();
+    drop(inner);
+    let store = PlexusStore::open(&descriptor).unwrap();
+    store.revoke_connection("direct", "removed-since").unwrap();
+    for (id, expected) in [
+        ("cedar", true),
+        ("birch", false),
+        ("without-audit", false),
+        ("deleted", false),
+        ("removed-since", false),
+    ] {
+        assert_eq!(
+            store
+                .restore_legacy_auto_search_connection("direct", id)
+                .unwrap(),
+            expected,
+            "{id}"
+        );
+    }
+    assert_eq!(
+        store.connection("direct", "cedar").unwrap().unwrap().status,
+        "active"
+    );
+    let key = SearchKey {
+        provider: "exa".into(),
+        credential_id: "apikey:exa".into(),
+        incarnation: "cedar".into(),
+        record_version: 1,
+    };
+    store
+        .revoke_auto_search_connection("direct", &key, true)
+        .unwrap();
+    assert!(!store
+        .restore_legacy_auto_search_connection("direct", "cedar")
+        .unwrap());
+}
+
 /// A stored key connects its service without a question. A person who connects the
 /// same service themselves starts anew.
 #[test]

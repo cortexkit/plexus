@@ -324,6 +324,11 @@ impl WebSearchService {
         // refusal must not be hidden by cooldown or quota exhaustion.
         facade::standing_checks(store, facade::SearchTool::Web, connection, action, now_ms).map_err(
             |denial| match denial {
+                facade::SearchDenial::ConnectionUnusable
+                    if crate::storage::web_search_auto::search_key_refused(connection) =>
+                {
+                    SkipReason::Credential
+                }
                 facade::SearchDenial::ConnectionUnusable => SkipReason::ConnectionUnusable,
                 facade::SearchDenial::Quarantined => SkipReason::Quarantined,
                 facade::SearchDenial::AskFirst | facade::SearchDenial::Blocked => {

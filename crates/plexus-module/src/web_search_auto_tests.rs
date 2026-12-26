@@ -160,7 +160,10 @@ fn scoped_search_keys_refuse_unknown_basis_and_source() {
     ] {
         let mut reply = only("exa");
         reply["result"]["credentials"][0][member] = json!(value);
-        assert!(active_keys(&reply).is_err(), "accepted {member}={value}");
+        assert!(
+            listed_search_keys(&reply).is_err(),
+            "accepted {member}={value}"
+        );
     }
 }
 
@@ -505,14 +508,8 @@ async fn an_old_stored_order_neither_stops_a_connection_nor_changes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn leaving_active_revokes_normally_and_keeps_same_consent_revoked() {
-    for state_name in [
-        "needs_reauth",
-        "retired",
-        "corrupt",
-        "future_state",
-        "missing",
-    ] {
+async fn retired_or_missing_revokes_normally_and_keeps_same_consent_revoked() {
+    for state_name in ["retired", "missing"] {
         let state = fixture(true);
         let mut reconciler = Reconciler::default();
         let active = only("exa");
@@ -546,6 +543,39 @@ async fn leaving_active_revokes_normally_and_keeps_same_consent_revoked() {
             "same consent must not recreate a revoked connection"
         );
         assert_eq!(connections(state.store(), "exa_rest")[0].status, "revoked");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn present_search_keys_wait_and_keep_the_same_connection() {
+    let state = fixture(true);
+    let mut reconciler = Reconciler::default();
+    let active = only("exa");
+    reconciler.reconcile(&state, &active, 0, true).unwrap();
+    let id = connections(state.store(), "exa_rest")[0]
+        .connection_id
+        .clone();
+    for (key_state, expected) in [
+        ("needs_reauth", "auth_required"),
+        ("corrupt", "active"),
+        ("future_state", "active"),
+    ] {
+        let mut listed = active.clone();
+        listed["result"]["credentials"][0]["state"] = json!(key_state);
+        reconciler.reconcile(&state, &listed, 1, true).unwrap();
+        assert_eq!(
+            connections(state.store(), "exa_rest")[0].status,
+            expected,
+            "{key_state}"
+        );
+        assert!(state.store().auto_search_connections(OWNER).unwrap()[0]
+            .revoked_at_ms
+            .is_none());
+        reconciler.reconcile(&state, &active, 2, true).unwrap();
+        let rows = connections(state.store(), "exa_rest");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].connection_id, id);
+        assert_eq!(rows[0].status, "active");
     }
 }
 
@@ -739,7 +769,12 @@ async fn discovery_failure_keeps_connection_inert_then_next_notice_completes_it(
     let mut reply = only("exa");
     reply["result"]["credentials"][0]["provider"] = json!("zai");
     reply["result"]["credentials"][0]["id"] = json!("apikey:zai");
-    let key = active_keys(&reply).unwrap().into_keys().next().unwrap();
+    let key = listed_search_keys(&reply)
+        .unwrap()
+        .active
+        .into_keys()
+        .next()
+        .unwrap();
     let vendor = RejectingVendor::start();
     let failing = with_endpoint(&state, &vendor.url);
     let mut reconciler = Reconciler::default();
