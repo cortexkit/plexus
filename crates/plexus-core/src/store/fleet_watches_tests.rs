@@ -141,3 +141,66 @@ fn a_lost_position_doesnt_make_a_watch_due_again() {
     assert_eq!(watch.cursor_state["watermark_ms"], 7, "the hub's position");
     assert_eq!(watch.last_polled_at_ms, Some(polled));
 }
+
+/// The connection to the relay ends after the first frame is stored here and
+/// before its position reaches the hub, as with a long backlog after a move.
+#[test]
+fn a_first_relay_position_that_was_lost_goes_out_again() {
+    use crate::storage::relay::{Event, Hello, Stub, GITHUB_SOURCE};
+    let db = Scratch::database("fleet-first-relay-position");
+    let (store, _) = with_key(&db);
+    let hello = |next_seq| {
+        let hello = Hello {
+            v: 1,
+            source: GITHUB_SOURCE.into(),
+            stream_id: "stream".into(),
+            next_seq,
+            oldest_seq: 1,
+            last_acked_seq: 0,
+        };
+        store.fleet_relay_hello(GITHUB_SOURCE, &hello).unwrap();
+    };
+    let deliver = |seq| {
+        let event = Event {
+            seq,
+            delivery_id: format!("delivery-{seq}"),
+            event: "issues".into(),
+            action: None,
+            installation_id: 1,
+            received_at: "2026-01-02T03:04:05.000Z".into(),
+            stub: Some(Stub::Overflow),
+            body: json!({}),
+        };
+        store
+            .commit_relay_event(GITHUB_SOURCE, "stream", &event)
+            .unwrap();
+    };
+    let on_hub = |seq| {
+        store
+            .fleet_relay_checkpoint(GITHUB_SOURCE, "stream", seq)
+            .unwrap()
+    };
+    let accept = |revision| {
+        for edit in store.pending_fleet_watch_cursors(10).unwrap() {
+            store
+                .finish_fleet_watch_cursor(&edit, Some(revision))
+                .unwrap();
+        }
+    };
+
+    hello(1);
+    deliver(1);
+    hello(2);
+    assert!(store.pending_fleet_watch_cursors(10).unwrap().is_empty());
+    deliver(1);
+    accept(7);
+    assert!(on_hub(1), "the frame can be acknowledged");
+    deliver(1);
+    assert!(
+        store.pending_fleet_watch_cursors(10).unwrap().is_empty(),
+        "the hub has it already"
+    );
+    deliver(2);
+    accept(8);
+    assert!(on_hub(2));
+}

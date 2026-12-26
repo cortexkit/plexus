@@ -703,7 +703,7 @@ impl PlexusStore {
                 return Err(protocol_error());
             }
             if event.seq <= current.committed_seq {
-                return Ok(());
+                return fleet_watches::restage_relay_cursor(conn, source, current.committed_seq);
             }
             if event.seq != current.committed_seq + 1 {
                 return Err(protocol_error());

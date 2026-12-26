@@ -843,6 +843,29 @@ pub(super) fn stage_relay_cursor(conn: &Connection, source: &str) -> rusqlite::R
     Ok(())
 }
 
+/// Stages the position again when the hub doesn't have it. A connection that
+/// ends before its first position got there takes the staged one with it, and
+/// the hub then has no older one to go back to. The relay sends the frame again,
+/// and without a new stage nobody could ever acknowledge it.
+pub(super) fn restage_relay_cursor(
+    conn: &Connection,
+    source: &str,
+    committed: u64,
+) -> rusqlite::Result<()> {
+    let known: Option<i64> = conn
+        .query_row(
+            "SELECT body->>'committed_seq' FROM fleet_watch_seen WHERE key='r.' || ?1",
+            [source],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if known.and_then(|known| u64::try_from(known).ok()) >= Some(committed) {
+        return Ok(());
+    }
+    stage_relay_cursor(conn, source)
+}
+
 #[cfg(test)]
 #[path = "fleet_watches_tests.rs"]
 mod tests;
