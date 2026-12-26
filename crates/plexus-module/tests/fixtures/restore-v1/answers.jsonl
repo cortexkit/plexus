@@ -4,4 +4,4 @@
 {"result":"undone","code":"undone","sentence":"Your previous files are back."}
 {"result":"nothing","code":"nothing","sentence":"There is nothing to bring back.","comes_back":[],"here_now":[],"needs_bytes":0}
 {"result":"refused","code":"update_required","sentence":"Update CortexKit first."}
-{"result":"refused","code":"in_use","sentence":"Stop the module before bringing back a backup."}
+{"result":"refused","code":"in_use","sentence":"CortexKit is using these files. Stop it first."}

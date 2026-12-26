@@ -156,6 +156,10 @@ impl PlexusStore {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             ).optional()?;
             let Some((id, old, connection, removed)) = latest else { return Ok(()); };
+            if old == key.incarnation {
+                conn.execute("DELETE FROM restored_keys WHERE credential_id=?1", [&key.credential_id])?;
+                return Ok(());
+            }
             let now = now_ms();
             let journaled: bool = conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM label_grant_revocations WHERE principal=?1 AND grant_id IN (?2,?3))",

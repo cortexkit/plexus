@@ -651,6 +651,24 @@ impl PlexusStore {
         if !super::restored_key_on_conn(conn, CREDENTIAL_ID)? {
             return Ok(false);
         }
+        let latest: Option<(String, String)> = conn
+            .query_row(
+                "SELECT incarnation,outcome FROM github_key_setups WHERE credential_id=?1
+             ORDER BY rowid DESC LIMIT 1",
+                [CREDENTIAL_ID],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if latest
+            .as_ref()
+            .is_some_and(|(incarnation, _)| incarnation == &key.incarnation)
+        {
+            conn.execute(
+                "DELETE FROM restored_keys WHERE credential_id=?1",
+                [CREDENTIAL_ID],
+            )?;
+            return Ok(false);
+        }
         self.note_removals(conn, now)?;
         let old = last_key(conn)?;
         for spec in plan().connections {
@@ -667,11 +685,9 @@ impl PlexusStore {
         }
         // An existing setup is treated as handled, never as a new key that can
         // provision connections or put back permissions a person took away.
-        let outcome = if old.is_some() {
-            "connected"
-        } else {
-            "left_alone"
-        };
+        let outcome = latest
+            .as_ref()
+            .map_or("left_alone", |(_, outcome)| outcome.as_str());
         // The last handled key is read by insertion order, not wall time.
         conn.execute(
             "DELETE FROM github_key_setups WHERE credential_id=?1 AND incarnation=?2",

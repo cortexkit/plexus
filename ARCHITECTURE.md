@@ -165,6 +165,8 @@ The undo record and the old files survive an interrupted exchange. On the same
 computer, today's revocation journals stay in force; on another computer,
 restored key associations are reconciled on the first vault listing without
 issuing new permissions. The command does not start the module.
+Events that have not been announced are announced after startup unless they
+are older than seven days.
 
 ## Code map
 

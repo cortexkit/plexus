@@ -263,6 +263,125 @@ fn restore_does_not_change_a_held_store() {
     assert!(matches!(f.undo(0), Err(Error::InUse)));
 }
 
+#[test]
+fn restore_keeps_readable_live_revocations_after_a_damaged_line() {
+    let mut f = Fixture::new();
+    f.backup.this_computer = true;
+    let source = open_store(&plexus_store_descriptor(f.original().to_str().unwrap())).unwrap();
+    source
+        .create_connection("direct", "fixture", "test")
+        .unwrap();
+    for grant_id in ["early", "later"] {
+        source
+            .insert_grant(&crate::storage::GrantInput {
+                grant_id: grant_id.into(),
+                principal: "direct".into(),
+                connection_id: "fixture".into(),
+                grantee_principal: "user".into(),
+                risk_ceiling: "read".into(),
+                action_selectors: vec!["read".into()],
+                authority_kind: "invoke".into(),
+                expires_at: None,
+            })
+            .unwrap();
+    }
+    drop(source);
+    let name = "grant-revocations.jsonl";
+    let damage = concat!(
+        "{\"principal\":\"direct\",\"grant_id\":\"early\",\"revoked_at_ms\":1}\n",
+        "{\"principal\":\n",
+        "{\"principal\":\"direct\",\"grant_id\":\"later\",\"revoked_at_ms\":3}\n",
+    );
+    fs::write(f.data.join(name), damage).unwrap();
+    let Ok(Outcome::WouldPlace(check)) = f.apply(true, 0) else {
+        panic!("expected a plan")
+    };
+    assert!(check.here_unreadable);
+    assert_eq!(fs::read_to_string(f.data.join(name)).unwrap(), damage);
+    let Ok(Outcome::Placed(placed, undo)) = f.apply(false, 0) else {
+        panic!("expected restore")
+    };
+    assert!(placed.here_unreadable);
+    let db = read_only(&f.live());
+    let revocations: Vec<String> = db
+        .prepare("SELECT grant_id FROM grant_revocations ORDER BY grant_id")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(revocations, ["early", "later"]);
+    assert_eq!(fs::read_to_string(undo.join(name)).unwrap(), damage);
+}
+
+#[test]
+fn restore_by_hand_uses_a_new_undo_folder_after_each_finished_placement() {
+    let mut f = Fixture::new();
+    f.backup.undo = None;
+    let Ok(Outcome::Placed(_, first)) = f.apply(false, 0) else {
+        panic!("expected first placement")
+    };
+    let db = Connection::open(f.live()).unwrap();
+    db.execute("UPDATE fixture SET label='work done later'", [])
+        .unwrap();
+    drop(db);
+    assert!(matches!(f.apply(true, 0), Ok(Outcome::WouldPlace(_))));
+    assert_eq!(label(&f.live()), "work done later");
+    let Ok(Outcome::Placed(_, second)) = f.apply(false, 0) else {
+        panic!("expected second placement")
+    };
+    assert_eq!(
+        second.file_name().unwrap().to_string_lossy(),
+        format!("{}-2", first.file_name().unwrap().to_string_lossy())
+    );
+    assert_eq!(label(&f.live()), "from-old-user");
+    assert_eq!(label(&first.join("store.db")), "existing");
+    assert!(matches!(
+        undo(&f.storage, &f.files, &second, work(0)),
+        Ok(Outcome::Undone)
+    ));
+    assert_eq!(label(&f.live()), "work done later");
+}
+
+#[test]
+fn restore_counts_bot_restrictions_but_not_automatic_allow_policies() {
+    let f = Fixture::new();
+    for db in [&f.live(), f.original()] {
+        let store = open_store(&plexus_store_descriptor(db.to_str().unwrap())).unwrap();
+        for id in ["bot", "normal"] {
+            store
+                .insert_connection("direct", id, "test", "active", &serde_json::json!({}))
+                .unwrap();
+            store
+                .set_policy("direct", id, "read", "allow", None)
+                .unwrap();
+        }
+        store
+            .set_policy("direct", "bot", "post", "ask_first", None)
+            .unwrap();
+        store
+            .set_policy("direct", "bot", "delete", "block", None)
+            .unwrap();
+        store.sql_for_test(|conn| conn.execute_batch(
+            "INSERT INTO github_app_handle(app_handle_id,agent_id,app_id,credential_reference,status,connection_principal,connection_id)
+             VALUES ('bot-handle','agent',1,'github_app:agent','enabled','direct','bot');"
+        ));
+    }
+    let Ok(Outcome::WouldPlace(check)) = f.apply(true, 0) else {
+        panic!("expected a plan")
+    };
+    let expected = Counts {
+        connections: Some(1),
+        permissions: Some(3),
+    };
+    assert_eq!(check.here_now, expected);
+    assert_eq!(check.comes_back, expected);
+    let Ok(Outcome::Placed(placed, _)) = f.apply(false, 0) else {
+        panic!("expected a restore")
+    };
+    assert_eq!(placed.comes_back, expected);
+}
+
 fn read_only(path: &Path) -> Connection {
     let url = reqwest::Url::from_file_path(path).unwrap();
     Connection::open_with_flags(
@@ -301,6 +420,7 @@ fn restore_rests_requests_and_keeps_paid_searches_and_local_decisions() {
                VALUES ('program','call','direct','dispatch','read','agent','run',1,'agent',1,'old-run',1);
              INSERT INTO cards_to_close(elicitation_id,scope_owner,scope_ref,scope_epoch,approved,ends_at_ms)
                VALUES ('old-card','agent','run',1,0,100);
+             INSERT INTO web_search_card_wait VALUES ('spend-card','agent','{}','agent','spent',1,10,5,'in_flight');
              INSERT INTO access_requests(principal,connection_id,request_id,credential_id,resource,missing,challenged,card_id,created_at_ms)
                VALUES ('direct','fixture','more','key','','[]','[]','more-card',1);
              INSERT INTO access_request_askers VALUES ('more','agent','grant','read','[]','notice');
@@ -336,6 +456,7 @@ fn restore_rests_requests_and_keeps_paid_searches_and_local_decisions() {
             ("held_program_calls", 0),
             ("late_results", 0),
             ("cards_to_close", 0),
+            ("web_search_card_wait", 0),
             ("access_requests", 0),
             ("access_request_askers", 0),
             ("access_card_closings", 0),
@@ -344,7 +465,7 @@ fn restore_rests_requests_and_keeps_paid_searches_and_local_decisions() {
             ("access_declines", 1),
             ("federated_rows", if this_computer { 2 } else { 1 }),
             ("federated_card_records", i64::from(this_computer)),
-            ("connector_home_generation", i64::from(this_computer)),
+            ("connector_home_generation", 0),
             ("usage_outbox", 3),
             ("fixture", 1),
         ] {
@@ -404,10 +525,21 @@ fn restore_drops_shared_email_without_a_verified_sign_in_only_when_changing_grou
 
 #[test]
 fn restore_keeps_key_removals_under_the_vaults_new_incarnation_without_making_permissions() {
+    check_restored_keys(false, "after", 1);
+    check_restored_keys(true, "after", 1);
+}
+
+#[test]
+fn restore_unchanged_incarnations_only_clear_the_restore_marks() {
+    check_restored_keys(true, "before", 7);
+}
+
+fn check_restored_keys(this_computer: bool, incarnation: &str, version: u64) {
     use crate::storage::github_key_auto::{GithubKey, CREDENTIAL_ID};
     use crate::storage::web_search_auto::SearchKey;
 
-    let f = Fixture::new();
+    let mut f = Fixture::new();
+    f.backup.this_computer = this_computer;
     let store = open_store(&plexus_store_descriptor(f.original().to_str().unwrap())).unwrap();
     for (provider, id) in [("exa", "removed-search"), ("brave", "standing-search")] {
         store
@@ -462,6 +594,15 @@ fn restore_keeps_key_removals_under_the_vaults_new_incarnation_without_making_pe
     assert!(store.restored_key_pending(CREDENTIAL_ID).unwrap());
     assert!(store.restored_key_pending("apikey:exa").unwrap());
     assert!(store.restored_key_pending("apikey:brave").unwrap());
+    let journal = f.data.join("label-narrowings.jsonl");
+    let setup_rows = || {
+        store.sql_for_test(|conn| {
+            conn.query_row("SELECT count(*) FROM github_key_setups", [], |r| {
+                r.get::<_, i64>(0)
+            })
+        })
+    };
+    let setups_before = setup_rows();
     for (provider, id, status) in [
         ("exa", "removed-search", "revoked"),
         ("brave", "standing-search", "active"),
@@ -469,8 +610,8 @@ fn restore_keeps_key_removals_under_the_vaults_new_incarnation_without_making_pe
         let key = SearchKey {
             provider: provider.into(),
             credential_id: format!("apikey:{provider}"),
-            incarnation: "after".into(),
-            record_version: 1,
+            incarnation: incarnation.into(),
+            record_version: version,
         };
         store.reconcile_restored_search_key("direct", &key).unwrap();
         assert_eq!(
@@ -491,8 +632,8 @@ fn restore_keeps_key_removals_under_the_vaults_new_incarnation_without_making_pe
         );
     }
     let key = GithubKey {
-        incarnation: "after".into(),
-        record_version: 1,
+        incarnation: incarnation.into(),
+        record_version: version,
     };
     store.apply_github_key(&key).unwrap().unwrap();
     assert!(!store.restored_key_pending(CREDENTIAL_ID).unwrap());
@@ -513,9 +654,13 @@ fn restore_keeps_key_removals_under_the_vaults_new_incarnation_without_making_pe
         "active"
     );
     assert_eq!(grant_count(), grants);
-    let journal = fs::read_to_string(f.data.join("label-narrowings.jsonl")).unwrap();
-    assert!(journal.contains("lg_search-key:exa:after"));
-    assert!(journal.contains("lg_github-key:after:conn-github-prs"));
+    assert_eq!(
+        setup_rows(),
+        setups_before + i64::from(incarnation != "before")
+    );
+    let journal = fs::read_to_string(journal).unwrap();
+    assert!(journal.contains(&format!("lg_search-key:exa:{incarnation}")));
+    assert!(journal.contains(&format!("lg_github-key:{incarnation}:conn-github-prs")));
     drop(store);
     let store = crate::PlexusStore::open(&f.storage).unwrap();
     store.apply_github_key(&key).unwrap().unwrap();

@@ -217,10 +217,11 @@ pub fn apply(
         return Ok(Outcome::Nothing);
     }
     let ready = data.join(READY);
-    let undo = if backup.undo.is_none() {
-        data.join(undo.file_name().ok_or(Error::WrongFolder)?)
+    let (undo, existing) = if backup.undo.is_none() {
+        manual_undo_folder(&data, undo.file_name().ok_or(Error::WrongFolder)?, files)?
     } else {
-        undo
+        let state = exchange::Exchange::read(&data, &undo, files)?;
+        (undo, state)
     };
     if data.starts_with(&undo)
         || backup.root.starts_with(&undo)
@@ -231,11 +232,6 @@ pub fn apply(
     {
         return Err(Error::WrongFolder);
     }
-    let existing = if dir_exists(&undo)? {
-        exchange::Exchange::read(&data, &undo, files)?
-    } else {
-        None
-    };
     if let Some(mut state) = existing {
         if state.backup != backup.root {
             return Err(Error::WrongFolder);
@@ -266,6 +262,31 @@ pub fn apply(
     let state =
         exchange::Exchange::place(&data, &undo, &ready, &backup.root, files, summary, &work)?;
     Ok(Outcome::Placed(state.summary, undo))
+}
+
+fn manual_undo_folder(
+    data: &Path,
+    base: &std::ffi::OsStr,
+    files: &Files,
+) -> Result<(PathBuf, Option<exchange::Exchange>), Error> {
+    for n in 1u64.. {
+        let mut name = base.to_owned();
+        if n > 1 {
+            name.push(format!("-{n}"));
+        }
+        let folder = data.join(name);
+        if !dir_exists(&folder)? {
+            return Ok((folder, None));
+        }
+        let state = exchange::Exchange::read(data, &folder, files)?;
+        if !state
+            .as_ref()
+            .is_some_and(|state| state.phase == exchange::Phase::Placed)
+        {
+            return Ok((folder, state));
+        }
+    }
+    unreachable!("every undo folder suffix is in use")
 }
 
 /// Count the current state without creating a data folder or taking its lease.

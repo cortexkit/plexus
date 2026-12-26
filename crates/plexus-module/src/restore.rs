@@ -456,7 +456,7 @@ fn refused(error: Error) -> Answer {
         ),
         Error::UpdateRequired => ("update_required", "Update CortexKit first."),
         Error::DamagedBackup => ("damaged_backup", "The backup can't be read."),
-        Error::InUse => ("in_use", "Stop the module before bringing back a backup."),
+        Error::InUse => ("in_use", "CortexKit is using these files. Stop it first."),
         Error::UndoMissing => ("undo_missing", "The previous files can't be found."),
         _ => ("failed", "The files couldn't be brought back."),
     };

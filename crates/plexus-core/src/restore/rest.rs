@@ -178,7 +178,9 @@ fn counts(conn: &Connection, changing_group: bool, another_computer: bool) -> Co
                (SELECT count(*) FROM target_rules WHERE revoked_at_ms IS NULL
                  AND NOT (?2 AND holder_kind='paired' AND effect='allow')) +
                (SELECT count(*) FROM email_rules WHERE revoked_at_ms IS NULL) +
-               (SELECT count(*) FROM policies WHERE expires_at IS NULL OR expires_at > ?3) +
+                (SELECT count(*) FROM policies p WHERE (p.expires_at IS NULL OR p.expires_at > ?3)
+                  AND NOT (p.effect='allow' AND EXISTS (SELECT 1 FROM github_app_handle b
+                            WHERE b.connection_id=p.connection_id AND b.connection_principal=p.principal))) +
                (SELECT count(DISTINCT deny_id) FROM fleet_denies) +
                (SELECT count(*) FROM (SELECT DISTINCT package, agent_id, action, account, resource_kind, resource_key
                   FROM fleet_allows WHERE NOT ?1)) +
@@ -255,53 +257,48 @@ fn rest(
     here: &Inspected,
 ) -> rusqlite::Result<(Counts, Vec<String>)> {
     // The audit row commits with the cleanup, not with the file exchange.
-    let did_rest: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM audit_journal WHERE action='store_restore' AND request_id=?1)",
-        [&backup.run],
-        |r| r.get(0),
-    )?;
-    if !did_rest {
-        let now = now_ms();
-        conn.execute(
-            "UPDATE action_requests SET status='expired', scope_outcome='restored',
+    let now = now_ms();
+    conn.execute(
+        "UPDATE action_requests SET status='expired', scope_outcome='restored',
                     settled_outcome='restored', settled_at_ms=?1, card_caller='detached'
               WHERE status IN ('pending','approved')",
-            [now],
-        )?;
-        conn.execute_batch(
+        [now],
+    )?;
+    conn.execute_batch(
             "DELETE FROM held_program_calls;
              DELETE FROM late_results;
+             DELETE FROM web_search_card_wait;
              DELETE FROM cards_to_close;
              DELETE FROM access_request_askers;
              DELETE FROM access_requests;
              DELETE FROM access_card_closings;
              DELETE FROM access_unanswered_filings;
-             DELETE FROM access_notices;",
+             DELETE FROM access_notices;
+             DELETE FROM connector_home_generation;
+             INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM web_search_auto_connections;
+             INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM github_key_setups;",
         )?;
-        let mut email_allows_dropped = 0i64;
-        if !backup.this_computer {
-            conn.execute_batch(
-                "DELETE FROM federated_rows WHERE effect='allow';
+    let mut email_allows_dropped = 0i64;
+    if !backup.this_computer {
+        conn.execute_batch(
+            "DELETE FROM federated_rows WHERE effect='allow';
                  DELETE FROM federated_card_records WHERE state='pending';
-                 DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';
-                 DELETE FROM connector_home_generation;
-                 INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM web_search_auto_connections;
-                 INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM github_key_setups;",
-            )?;
-            if !same_group(conn, here.group.as_deref()) {
-                email_allows_dropped = conn.query_row(
+                 DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';",
+        )?;
+        if !same_group(conn, here.group.as_deref()) {
+            email_allows_dropped = conn.query_row(
                     "SELECT count(*) FROM (SELECT DISTINCT package,agent_id,action,account,resource_kind,resource_key
                       FROM fleet_allows WHERE account IS NOT NULL)",
                     [],
                     |r| r.get(0),
                 )?;
-                let rules = crate::fleet_guard::PluginRules::new(
-                    catalog_plugins::described_plugins_on_conn(conn)?,
-                );
-                store.keep_after_move_on_conn(conn, &rules, fleet_guard::FleetMoment::at(now))?;
-                fleet_allows::end_on_conn(conn)?;
-                conn.execute_batch(
-                    "DELETE FROM fleet_guard;
+            let rules = crate::fleet_guard::PluginRules::new(
+                catalog_plugins::described_plugins_on_conn(conn)?,
+            );
+            store.keep_after_move_on_conn(conn, &rules, fleet_guard::FleetMoment::at(now))?;
+            fleet_allows::end_on_conn(conn)?;
+            conn.execute_batch(
+                "DELETE FROM fleet_guard;
                      DELETE FROM fleet_keep_records;
                      DELETE FROM fleet_keep_cards;
                      DELETE FROM fleet_keep;
@@ -309,34 +306,33 @@ fn rest(
                      DELETE FROM fleet_revoke_requests;
                      DELETE FROM fleet_deny_origins;
                      UPDATE fleet_denies SET restored=1;",
-                )?;
-            } else {
-                conn.execute("UPDATE fleet_guard SET machine_id=NULL", [])?;
-            }
+            )?;
+        } else {
+            conn.execute("UPDATE fleet_guard SET machine_id=NULL", [])?;
         }
-        let mut row = AuditRecord::ceremony(
-            catalog_plugins::OWNER,
-            None,
-            None,
-            "store_restore",
-            "read",
-            None,
-        );
-        row.actor = "plexus".into();
-        row.reason_code = "restored".into();
-        row.gate = None;
-        row.request_id = Some(backup.run.clone());
-        row.args_redaction_summary = Some(
-            serde_json::json!({
-                "computer": backup.computer_name,
-                "machine_id": backup.machine_id,
-                "made_at_ms": backup.made_at_ms,
-                "shared_email_allows_dropped": email_allows_dropped,
-            })
-            .to_string(),
-        );
-        append_audit_on_conn(conn, &row, None, None, None, None)?;
     }
+    let mut row = AuditRecord::ceremony(
+        catalog_plugins::OWNER,
+        None,
+        None,
+        "store_restore",
+        "read",
+        None,
+    );
+    row.actor = "plexus".into();
+    row.reason_code = "restored".into();
+    row.gate = None;
+    row.request_id = Some(backup.run.clone());
+    row.args_redaction_summary = Some(
+        serde_json::json!({
+            "computer": backup.computer_name,
+            "machine_id": backup.machine_id,
+            "made_at_ms": backup.made_at_ms,
+            "shared_email_allows_dropped": email_allows_dropped,
+        })
+        .to_string(),
+    );
+    append_audit_on_conn(conn, &row, None, None, None, None)?;
     for (producer_ref, params_json, next_attempt, failures) in &here.pending_usage {
         conn.execute(
             "INSERT INTO usage_outbox(producer_ref,params_json,next_attempt_at_ms,failures)

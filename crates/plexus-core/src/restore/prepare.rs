@@ -29,6 +29,7 @@ pub(super) fn check(
         return Err(Error::DamagedBackup);
     }
     let comes_back = restore_data::inspect_backup(&database, backup, here.group.as_deref(), work)?;
+    let mut here_unreadable = here.unreadable;
     for name in files.backup.iter().filter(|name| **name != files.database) {
         if let Some(path) = source(backup, name)? {
             check_journal(&path, name, work)?;
@@ -36,14 +37,14 @@ pub(super) fn check(
         }
         let live = data.join(name);
         if backup.this_computer && file_exists(&live)? {
-            check_journal(&live, name, work)?;
+            here_unreadable |= salvage_journal(&live, name, io::sink(), work)?;
             needs_bytes = needs_bytes.saturating_add(fs::metadata(live)?.len().saturating_mul(2));
         }
     }
     Ok(Some(Summary {
         comes_back,
         here_now: here.counts,
-        here_unreadable: here.unreadable,
+        here_unreadable,
         local_servers: Vec::new(),
         needs_bytes,
     }))
@@ -58,6 +59,38 @@ fn check_journal(path: &Path, name: &str, work: &Work) -> Result<(), Error> {
     .map_err(|_| Error::DamagedBackup)?;
     work.tick();
     Ok(())
+}
+
+/// Keep readable records from the current journal even when an earlier line
+/// is damaged. An interrupted final append is still not an acknowledged record.
+fn salvage_journal(path: &Path, name: &str, mut out: impl Write, work: &Work) -> io::Result<bool> {
+    let Ok(file) = fs::File::open(path) else {
+        return Ok(true);
+    };
+    let mut reader = BufReader::new(file);
+    let parse = restore_data::journal_parser(name);
+    let mut line = Vec::new();
+    let mut damaged = false;
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break,
+            Err(_) => return Ok(true),
+            Ok(_) => {}
+        }
+        let complete = line.last() == Some(&b'\n');
+        if complete {
+            line.pop();
+        }
+        if parse(&line).is_ok() {
+            out.write_all(&line)?;
+            out.write_all(b"\n")?;
+        } else if complete {
+            damaged = true;
+        }
+        work.tick();
+    }
+    Ok(damaged)
 }
 
 pub(super) fn prepare(
@@ -77,6 +110,7 @@ pub(super) fn prepare(
         }
     }
     let database = ready.join(&files.database);
+    let mut here_unreadable = here.unreadable;
     for name in files.backup.iter().filter(|name| **name != files.database) {
         let raw = ready.join(name);
         let live = data.join(name);
@@ -91,8 +125,13 @@ pub(super) fn prepare(
         }
         if has_live {
             let today = ready.join(".today");
-            copy_file(&live, &today, work)?;
-            crate::grant_journal::drop_torn_tail(&today, |tail| parse(tail).is_ok())?;
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&today)?;
+            here_unreadable |= salvage_journal(&live, name, &mut out, work)?;
+            out.sync_all()?;
+            drop(out);
             if !has_raw || starts_with(&today, &raw, work)? {
                 fs::rename(&today, &raw)?;
             } else {
@@ -116,7 +155,7 @@ pub(super) fn prepare(
     Ok(Summary {
         comes_back,
         here_now: here.counts,
-        here_unreadable: here.unreadable,
+        here_unreadable,
         local_servers,
         needs_bytes: 0,
     })

@@ -39,7 +39,6 @@ Service Connections comes with CortexKit, and search works without any setup onc
   - "Always allow" also answers the Fonso's other open cards that it covers.
   - A card closes by itself when it has no purpose any more, for example because you removed the plugin or turned it off for that Fonso. If Approvals restarts, it can close a card, too, because it doesn't store the text of every card. The Fonso then asks again if it still needs to.
 - **See and remove permissions:** the Permissions page in the Alfonso app lists what each Fonso and each part of CortexKit may do. What you remove there stays removed, also after a restart or a restored backup.
-- **Bring back a backup:** service connections and permissions come back without resuming pending calls. On another computer, add local server programs again in the MCP adapter's settings.
 
 ### Notices from GitHub
 
