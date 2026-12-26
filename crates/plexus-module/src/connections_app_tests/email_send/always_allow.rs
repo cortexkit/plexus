@@ -383,9 +383,15 @@ fn a_change_between_card_and_answer_saves_nothing_and_sends_nothing() {
         assert_eq!(refusal.reason_code(), code);
         assert_eq!(f.cards.filed.lock().unwrap().len(), 1, "{code}");
         assert_no_send_and_no_allow(&f, code);
+        // A "Don't allow" ends the question in its own transaction. The other
+        // changes are found when the answer comes.
+        let status = match code {
+            "target_denied" => "cancelled",
+            _ => "consumed",
+        };
         assert_eq!(
             request_state(&f),
-            ("consumed".into(), Some(format!("not_run:{code}")))
+            (status.into(), Some(format!("not_run:{code}")))
         );
     }
 }
