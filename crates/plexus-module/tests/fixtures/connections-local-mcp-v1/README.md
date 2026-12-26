@@ -52,9 +52,10 @@ SHA-256 hex of the RFC 8785 bytes of the adapter's settings entry, as
   turn off, a server a connection already uses, and a server whose entry
   cannot be read or has another digest get no such row. An adapter without
   `mcp.server_list`, or one that cannot be reached or answers wrongly, gives
-  no such rows and the overview still answers. The overview watch reads the
-  list again every minute, so the digest changes within a minute when the
-  adapter's settings gain or lose a server.
+  no such rows and the overview still answers. While an app has an overview
+  watch open, the list is read again when it is a minute old, so the digest
+  changes within a minute when the adapter's settings gain or lose a server.
+  Without a watch nothing is read.
 - `start-errors.json`: the row after each adapter start failure. The
   connection's `state` is `degraded` and `start_error` says why:
   `credential_unavailable` (a vault value the program reads could not be

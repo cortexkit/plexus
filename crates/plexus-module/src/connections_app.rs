@@ -111,7 +111,7 @@ pub(super) fn execute(
                 .connections_overview(state.runtime.web_search.now_ms(), true)
                 .map_err(|error| store_failure(&error))?;
             let mut reply = serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
-            add_adapter_rows(state, &facts.added_local_servers, &mut reply, false);
+            add_adapter_rows(state, &facts.added_local_servers, &mut reply);
             let left_out = subtract_left_out_tools(state, &mut reply);
             reply["digest"] = json!(digest(
                 &reply,
@@ -226,14 +226,13 @@ fn github_bot(bot: BotState) -> Value {
 
 /// Append a row for each server in the local MCP adapter's settings that no
 /// connection uses yet, so the person can add it with one Add. The row shows
-/// the program as the added local rows do, never its environment. With
-/// `fresh`, the adapter's list is read again rather than reused. Blocks on
+/// the program as the added local rows do, never its environment. Blocks on
 /// the adapter's route; any failure there only leaves rows out.
-fn add_adapter_rows(state: &ModuleState, added: &BTreeSet<String>, reply: &mut Value, fresh: bool) {
+fn add_adapter_rows(state: &ModuleState, added: &BTreeSet<String>, reply: &mut Value) {
     let servers = state
         .runtime
         .adapter_servers
-        .not_added(&state.runtime.local_mcp, added, fresh);
+        .not_added(&state.runtime.local_mcp, added);
     let Some(rows) = reply["connections"].as_array_mut() else {
         return;
     };

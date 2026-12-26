@@ -14,7 +14,8 @@ use plexus_core::{
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use tokio::time::Instant;
 
 use crate::ModuleState;
 
@@ -148,9 +149,9 @@ pub(crate) fn still_reviewed(
     }
 }
 
-/// How long one read of the adapter's server list is reused. The overview
-/// watch also reads the list afresh at this interval, so a server added to or
-/// removed from the adapter's settings shows within it.
+/// How long one read of the adapter's server list is reused. An open overview
+/// watch reads the list again as soon as it is older, so a server added to or
+/// removed from the adapter's settings shows within this time.
 pub(crate) const ADAPTER_LIST_MAX_AGE: Duration = Duration::from_secs(60);
 
 /// The servers in the local MCP adapter's settings that no connection uses
@@ -199,13 +200,16 @@ impl AdapterServers {
         }
     }
 
-    pub(crate) fn refresh_interval(&self) -> Duration {
-        self.refresh
+    /// How long the list that was read last is still reused.
+    pub(crate) fn expires_in(&self) -> Duration {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let age = state.read_at.map_or(self.refresh, |at| at.elapsed());
+        self.refresh.saturating_sub(age)
     }
 
     /// The listed, enabled servers outside `added`, each with the program
-    /// its entry names, in server-name order. The list is read again when
-    /// `fresh` is set or the last read is older than the refresh interval.
+    /// its entry names, in server-name order. The list is read again when the
+    /// last read is older than the refresh interval.
     /// An unreachable adapter, an adapter without `mcp.server_list`, or a
     /// refused or invalid reply gives no servers; a server whose entry cannot
     /// be read, or whose entry's digest is not the listed one, is left out.
@@ -214,15 +218,13 @@ impl AdapterServers {
         &self,
         transport: &plexus_core::catalog::LocalMcpTransport,
         added: &BTreeSet<String>,
-        fresh: bool,
     ) -> Vec<LocalServerEntry> {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let state = &mut *guard;
         let now = Instant::now();
-        if fresh
-            || state
-                .read_at
-                .is_none_or(|at| now.saturating_duration_since(at) >= self.refresh)
+        if state
+            .read_at
+            .is_none_or(|at| now.saturating_duration_since(at) >= self.refresh)
         {
             state.read_at = Some(now);
             state.listed = match transport.server_list() {

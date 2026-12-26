@@ -1601,3 +1601,42 @@ async fn the_watch_digest_follows_the_adapter_list() {
     assert_eq!(update, json!({"digest": overview["digest"]}));
     assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
 }
+
+/// While nobody looks at the connections page, the adapter isn't asked for its
+/// list. The first new watch reads it only when the page hasn't just done so,
+/// and it notices what changed in the meantime.
+#[tokio::test(start_paused = true)]
+async fn the_adapter_list_is_read_only_while_somebody_watches() {
+    const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
+    let adapter = FakeAdapter::with_entry(NOTES, notes_entry());
+    let (_scratch, mut rig) = local_rig(&adapter, false);
+    rig.bind(Some("alfonso-desktop")).await;
+    let watch = |digest: &Value| json!({"method":WATCH,"params":{"digest":digest}});
+    let shown = overview(&mut rig).await;
+    tokio::time::sleep(MINUTE / 2).await;
+
+    // Two viewers share one reading, and the page's own list serves it.
+    let first = rig.request(17, 3, watch(&json!("stale"))).await;
+    assert_eq!(body(&rig.frame(first).await)["digest"], shown["digest"]);
+    let second = rig.request(17, 3, watch(&json!("stale"))).await;
+    assert_eq!(body(&rig.frame(second).await)["digest"], shown["digest"]);
+    assert_eq!(op_count(&adapter, "mcp.server_list"), 1);
+    assert_eq!(rig.cancel(first).await.header.ty, FrameType::StreamEnd);
+
+    // One is left, so the list is read again when it is a minute old, not a
+    // minute after the watch began.
+    adapter.remove_entry(NOTES);
+    tokio::time::sleep(MINUTE / 2 + std::time::Duration::from_secs(1)).await;
+    assert_eq!(op_count(&adapter, "mcp.server_list"), 2);
+    let empty = body(&rig.frame(second).await)["digest"].clone();
+    assert_ne!(empty, shown["digest"]);
+    assert_eq!(rig.cancel(second).await.header.ty, FrameType::StreamEnd);
+
+    // Nobody watches.
+    tokio::time::sleep(5 * MINUTE).await;
+    assert_eq!(op_count(&adapter, "mcp.server_list"), 2);
+    adapter.set_entry(NOTES, notes_entry());
+    let again = rig.request(17, 3, watch(&empty)).await;
+    assert_eq!(body(&rig.frame(again).await)["digest"], shown["digest"]);
+    assert_eq!(op_count(&adapter, "mcp.server_list"), 3);
+}
