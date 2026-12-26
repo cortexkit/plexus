@@ -3,6 +3,15 @@
     "result": {
       "plugins": [
         {
+          "fleet": {
+            "computers": [
+              "0000000000000000000000000000000a",
+              "0000000000000000000000000000000b"
+            ],
+            "grant_id": "00000000000000000000000000000001",
+            "record_digest": "42952cd75738d47cb47c0f752451df2d6cbfb2d23723b7659470466127350e40",
+            "row_key": "agent:agent_0000000000000001|package:@example/plugin-notes|*"
+          },
           "package": "@example/plugin-notes",
           "permission_id": "plx_13b3dc60d49db635439ed49a",
           "shared": true,

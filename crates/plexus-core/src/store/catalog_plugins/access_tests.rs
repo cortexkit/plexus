@@ -354,6 +354,7 @@ fn server_listed_pairs_cover_wildcard_and_revoke_only_the_chosen_pair() {
             tag: Some("plugin:alpha".into()),
             title: Some("Alpha".into()),
             permission_id,
+            fleet: None,
         }]
     };
     assert_eq!(

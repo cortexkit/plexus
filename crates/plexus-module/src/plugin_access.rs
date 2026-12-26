@@ -202,6 +202,9 @@ fn list_reply(entries: &[PluginAccessEntry]) -> Value {
         if let Some(id) = &entry.permission_id {
             row.insert("permission_id".into(), json!(id));
         }
+        if let Some(fleet) = &entry.fleet {
+            row.insert("fleet".into(), json!(fleet));
+        }
         Value::Object(row)
     }).collect::<Vec<_>>()}})
 }

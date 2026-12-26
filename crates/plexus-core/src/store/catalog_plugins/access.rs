@@ -1,6 +1,7 @@
 use super::*;
 use crate::grant_journal::{self, Revocation};
 use crate::manifest::Risk;
+use crate::storage::fleet_guard::FleetRow;
 use cortexkit_fleet_guard::Scope;
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
@@ -87,6 +88,9 @@ pub struct PluginAccessEntry {
     pub title: Option<String>,
     /// The matching Permissions row, even if a partial grant leaves access off.
     pub permission_id: Option<String>,
+    /// The signed permission that this Permissions row shows. A device needs it to
+    /// turn the plugin off on all of the person's computers.
+    pub fleet: Option<FleetRow>,
 }
 
 #[derive(Default)]
@@ -1046,8 +1050,14 @@ impl PlexusStore {
             if installs.is_empty() {
                 return Ok(Vec::new());
             }
+            let now = now_ms();
             let mut permission_ids =
-                crate::permissions::plugin_permission_ids_on_conn(self, conn, agent_id, now_ms())?;
+                crate::permissions::plugin_permission_ids_on_conn(self, conn, agent_id, now)?;
+            let mut signed = if permission_ids.is_empty() {
+                BTreeMap::new()
+            } else {
+                self.fleet_rows_on_conn(conn, now)?
+            };
             installs
                 .into_iter()
                 .map(|install| {
@@ -1070,6 +1080,9 @@ impl PlexusStore {
                     let permission_id = permission_ids
                         .remove(&install.connection_id)
                         .filter(|_| !self.catalog_plugin_awaiting_recovery(&install.connection_id));
+                    let fleet = permission_id.as_ref().and_then(|_| {
+                        signed.remove(&(agent_id.to_owned(), install.package.clone()))
+                    });
                     Ok(PluginAccessEntry {
                         tag: install.capability_tag.clone(),
                         title: install.capability_title,
@@ -1077,6 +1090,7 @@ impl PlexusStore {
                         state,
                         shared,
                         permission_id,
+                        fleet,
                     })
                 })
                 .collect()
