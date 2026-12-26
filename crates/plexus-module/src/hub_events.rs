@@ -1,6 +1,7 @@
 //! GitHub events enter the local notice outbox through the hub consumer.
 
 use std::{
+    future::Future,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -17,7 +18,7 @@ use cortexkit_bus_naming::federation::{
     hub_plexus_events_stream, module_deliver_prefix, BoxId, HUB_PLEXUS_EVENTS_STREAM,
     HUB_PLEXUS_EVENTS_SUBJECT,
 };
-use futures_util::StreamExt;
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use plexus_core::{
     storage::hub_events::{HubConsumeOutcome, HubEvent},
     PlexusStore,
@@ -31,6 +32,10 @@ use crate::{bus::reconnect_backoff, health::HealthState, ModuleState};
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const IDLE: Duration = Duration::from_secs(30);
 const PUBLISH_BATCH: u32 = 16;
+/// How many events may wait for the hub's acknowledgement at once. The watches'
+/// positions wait until no event is unacknowledged, so with one at a time a
+/// distant hub would hold them back for the sum of all round trips.
+const ACK_WINDOW: usize = 4;
 /// How long an event the store refused waits before the server sends it again.
 ///
 /// A waiting event keeps one of the consumer's `max_ack_pending` slots. The
@@ -97,46 +102,78 @@ fn encode(mut event: HubEvent) -> Result<(String, HeaderMap, Vec<u8>), &'static 
     Ok((subject, headers, body))
 }
 
-pub(super) async fn publish_event(
+/// Hand one event to the connection, which keeps the order of the calls. The
+/// answer is a second future: the server has the event only once that says so,
+/// with whether it had the same event before.
+pub(super) async fn send_event(
     js: &jetstream::Context,
     event: HubEvent,
-) -> Result<bool, &'static str> {
+) -> Result<impl Future<Output = Result<bool, &'static str>>, &'static str> {
     let (subject, headers, body) = encode(event)?;
     let ack = js
         .publish_with_headers(subject, headers, body.into())
         .await
-        .map_err(because("publish_event"))?
-        .await
-        .map_err(because("publish_event_ack"))?;
-    if ack.stream != HUB_PLEXUS_EVENTS_STREAM {
-        return Err("publish_wrong_stream");
-    }
-    Ok(ack.duplicate)
+        .map_err(because("publish_event"))?;
+    Ok(async move {
+        let ack = ack.await.map_err(because("publish_event_ack"))?;
+        if ack.stream != HUB_PLEXUS_EVENTS_STREAM {
+            return Err("publish_wrong_stream");
+        }
+        Ok(ack.duplicate)
+    })
 }
 
 pub(super) async fn publish_pending(
     js: &jetstream::Context,
     db: &Arc<PlexusStore>,
 ) -> Result<usize, &'static str> {
+    publish_batch(db, |event| send_event(js, event)).await
+}
+
+/// Send the oldest waiting events and stamp the ones the hub acknowledged.
+///
+/// After a failure nothing new is sent, and the answers still on their way are
+/// awaited. An event without one stays in the outbox and is sent again, so it
+/// can arrive after a younger one. That does no harm: every event stands for
+/// itself, and its message id keeps a repeat from being stored twice.
+pub(super) async fn publish_batch<S, A>(
+    db: &Arc<PlexusStore>,
+    mut send: impl FnMut(HubEvent) -> S,
+) -> Result<usize, &'static str>
+where
+    S: Future<Output = Result<A, &'static str>>,
+    A: Future<Output = Result<bool, &'static str>>,
+{
     let store = db.clone();
-    let events = tokio::task::spawn_blocking(move || store.pending_hub_events(PUBLISH_BATCH))
+    let mut events = tokio::task::spawn_blocking(move || store.pending_hub_events(PUBLISH_BATCH))
         .await
         .map_err(|_| "read_outbox_join")?
-        .map_err(|_| "read_outbox")?;
-    let mut sent = Vec::new();
+        .map_err(|_| "read_outbox")?
+        .into_iter();
+    let mut acknowledged = Vec::new();
     let mut result = Ok(());
-    for event in events {
-        let key = event.event_key.clone();
-        if let Err(error) = publish_event(js, event).await {
-            result = Err(error);
-            break;
+    let mut waiting = FuturesUnordered::new();
+    loop {
+        while result.is_ok() && waiting.len() < ACK_WINDOW {
+            let Some(event) = events.next() else {
+                break;
+            };
+            let key = event.event_key.clone();
+            match send(event).await {
+                Ok(ack) => waiting.push(async move { ack.await.map(|_| key) }),
+                Err(code) => result = Err(code),
+            }
         }
-        sent.push(key);
+        match waiting.next().await {
+            Some(Ok(key)) => acknowledged.push(key),
+            Some(Err(code)) => result = result.and(Err(code)),
+            None => break,
+        }
     }
-    let count = sent.len();
+    let count = acknowledged.len();
     if count > 0 {
         let store = db.clone();
-        tokio::task::spawn_blocking(move || store.mark_hub_published(&sent))
+        tokio::task::spawn_blocking(move || store.mark_hub_published(&acknowledged))
             .await
             .map_err(|_| "stamp_outbox_join")?
             .map_err(|_| "stamp_outbox")?;

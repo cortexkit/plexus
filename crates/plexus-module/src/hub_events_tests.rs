@@ -7,7 +7,8 @@ use crate::{
     events_get_tests::{basal_flow_scope, execute_tool_call, seed_agent_binding},
     health::HealthState,
     hub_events::{
-        commit, connect_failed, consume, note_round_end, publish_event, publish_pending, subscribe,
+        commit, connect_failed, consume, note_round_end, publish_batch, publish_pending,
+        send_event, subscribe,
     },
     Principal,
 };
@@ -245,6 +246,94 @@ async fn a_store_error_retries_only_its_own_event_while_the_consumer_goes_on() {
     assert_eq!(consumer_metric(&health)["rejected"], 0);
 }
 
+fn event_keys(letters: &str) -> Vec<String> {
+    letters
+        .chars()
+        .map(|letter| letter.to_string().repeat(64))
+        .collect()
+}
+
+fn pending_keys(store: &PlexusStore) -> Vec<String> {
+    let events = store.pending_hub_events(100).unwrap();
+    events.into_iter().map(|event| event.event_key).collect()
+}
+
+#[tokio::test]
+async fn four_events_wait_for_the_hub_at_once_and_a_failure_stops_the_sending() {
+    let (_scratch, watcher) = test_store("hub-ack-window");
+    let sub = seed_connection_and_subscription(&watcher, "conn-github");
+    let keys = event_keys("abcdef");
+    for key in &keys {
+        poll(&watcher, &sub, key, json!({"number":7,"key":key}));
+    }
+    type Answer = tokio::sync::oneshot::Sender<Result<bool, &'static str>>;
+    let (sent, mut arrivals) = tokio::sync::mpsc::unbounded_channel::<(String, Answer)>();
+    let batch = publish_batch(&watcher, |event| {
+        let (answer, ack) = tokio::sync::oneshot::channel();
+        sent.send((event.event_key, answer)).unwrap();
+        std::future::ready(Ok(async move { ack.await.unwrap() }))
+    });
+    let hub = async {
+        let mut answers = std::collections::HashMap::new();
+        for key in &keys[..4] {
+            let (arrived, answer) = arrivals.recv().await.unwrap();
+            assert_eq!(&arrived, key, "the order of the outbox");
+            answers.insert(arrived, answer);
+        }
+        let mut answer = |key: &String, value| answers.remove(key).unwrap().send(value).unwrap();
+        tokio::task::yield_now().await;
+        assert!(arrivals.try_recv().is_err(), "the window is full");
+
+        answer(&keys[2], Ok(false));
+        let (fifth, last) = arrivals.recv().await.unwrap();
+        assert_eq!(fifth, keys[4]);
+        answer(&keys[1], Err("publish_event_ack"));
+        tokio::task::yield_now().await;
+        answer(&keys[0], Ok(false));
+        answer(&keys[3], Ok(true));
+        tokio::task::yield_now().await;
+        last.send(Ok(false)).unwrap();
+    };
+    let (result, ()) = tokio::time::timeout(LIMIT, async { tokio::join!(batch, hub) })
+        .await
+        .unwrap();
+    assert_eq!(result, Err("publish_event_ack"));
+    assert!(arrivals.try_recv().is_err(), "nothing new after a failure");
+    assert_eq!(pending_keys(&watcher), [keys[1].clone(), keys[5].clone()]);
+}
+
+#[tokio::test]
+async fn a_stop_before_the_stamp_repeats_the_events_without_a_second_copy() {
+    let _serial = LIVE.lock().await;
+    let data = Scratch::directory("hub-repeat-nats");
+    let bus = BusFixture::start(data.join("nats")).await;
+    let mut hub = hub_stream(&bus.admin).await;
+    let (path, watcher) = test_store("hub-repeat-watcher");
+    let sub = seed_connection_and_subscription(&watcher, "conn-github");
+    let keys = event_keys("abcdef");
+    for key in &keys {
+        poll(&watcher, &sub, key, json!({"number":7,"key":key}));
+    }
+    for event in watcher.pending_hub_events(4).unwrap() {
+        let ack = send_event(&bus.admin, event).await.unwrap();
+        assert_eq!(ack.await, Ok(false));
+    }
+    drop(watcher);
+
+    let watcher = open_test_store(&path);
+    assert_eq!(pending_keys(&watcher), keys);
+    assert_eq!(publish_pending(&bus.admin, &watcher).await, Ok(6));
+    assert!(pending_keys(&watcher).is_empty());
+    assert_eq!(hub.info().await.unwrap().state.messages, 6);
+    for (sequence, key) in (1..).zip(&keys) {
+        let message = hub.get_raw_message(sequence).await.unwrap();
+        assert_eq!(
+            message.headers.get("Nats-Msg-Id").unwrap().as_str(),
+            format!("github:{key}")
+        );
+    }
+}
+
 #[tokio::test]
 async fn poll_does_not_publish_local_notices_before_hub_commit() {
     let (_scratch, watcher) = test_store("hub-poll-gate");
@@ -300,7 +389,8 @@ async fn two_boxes_receive_same_bytes_and_redelivery_after_commit_does_not_repea
     assert_eq!(local.info().await.unwrap().state.messages, 0);
     let retry = watcher.pending_hub_events(10).unwrap().pop().unwrap();
     assert_eq!(publish_pending(&rig.admin, &watcher).await, Ok(1));
-    assert_eq!(publish_event(&rig.admin, retry).await, Ok(true));
+    let again = send_event(&rig.admin, retry).await.unwrap();
+    assert_eq!(again.await, Ok(true));
     assert_eq!(hub.info().await.unwrap().state.messages, 1);
 
     let delivered = next(&mut peer_messages).await;
