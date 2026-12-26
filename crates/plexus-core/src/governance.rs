@@ -3523,9 +3523,15 @@ where
                             }
                             return self.finish_consent_until(held, scope, record, deadline);
                         }
+                        // Approvals says "not owner" for a card that it has
+                        // forgotten altogether, for example after it went back to
+                        // an older database. The call then gets a new card.
                         Err(crate::consent_card::ElicitationCallError::Refused {
                             code, ..
-                        }) if code == "elicitation_not_found" => {}
+                        }) if matches!(
+                            code.as_str(),
+                            "elicitation_not_found" | "elicitation_not_owner"
+                        ) => {}
                         Err(error) => {
                             return Err(self.audited_refusal(
                                 &request,

@@ -683,3 +683,67 @@ fn corrupt_offer_is_a_store_failure_on_refresh_and_answer() {
     assert!(rules(&engine).is_empty());
     assert!(engine.transport().requests().is_empty());
 }
+
+/// Approvals that no longer knows a card: it takes every new one and refuses
+/// each question about one with `0`.
+struct Forgetful(&'static str, Cards);
+
+impl ElicitationRoute for Forgetful {
+    fn call_scoped(
+        &self,
+        _: &CallScope,
+        operation: &str,
+        params: Value,
+        _: Duration,
+    ) -> Result<Value, ElicitationCallError> {
+        match operation {
+            CONSENT_REQUEST => {
+                let mut filed = self.1 .0.lock().unwrap();
+                filed.push(params);
+                Ok(json!({"elicitation_id": format!("card-{}", filed.len())}))
+            }
+            crate::consent_card::CONSENT_GET => Err(ElicitationCallError::Refused {
+                code: self.0.into(),
+                message: "test".into(),
+            }),
+            _ => Ok(
+                json!({"elicitation_id": params["elicitation_id"], "kind": "consent",
+                "args_digest": last_card(&self.1)["args_digest"], "state": "pending",
+                "detached": true}),
+            ),
+        }
+    }
+}
+
+/// After Approvals went back to an older database, it answers `not_owner` for a
+/// card that it filed since. The same call then gets a new card instead of
+/// failing until the old one would have run out.
+#[test]
+fn a_call_whose_card_approvals_has_forgotten_gets_a_new_one() {
+    for (code, cards) in [
+        ("elicitation_not_found", 2),
+        ("elicitation_not_owner", 2),
+        ("elicitation_storage_failed", 1),
+    ] {
+        let route = Arc::new(Forgetful(code, Cards::default()));
+        let engine = fixture(false, "ask_first")
+            .with_scope_reader(Arc::new(LiveScope))
+            .with_consent_cards(Arc::new(ConsentCards::new(route.clone())));
+        let send = || {
+            engine
+                .invoke_held(
+                    agent_call(&[]),
+                    std::time::Instant::now() + Duration::from_secs(2),
+                )
+                .unwrap_err()
+        };
+        assert!(matches!(send(), Denial::AccessPending { .. }), "{code}");
+        let second = send();
+        assert_eq!(
+            matches!(second, Denial::AccessPending { .. }),
+            cards == 2,
+            "{code}: {second:?}"
+        );
+        assert_eq!(route.1 .0.lock().unwrap().len(), cards, "{code}");
+    }
+}
