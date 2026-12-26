@@ -97,9 +97,11 @@ fn insert_event_row(
 }
 
 /// How a polled issue or pull request moved between open and closed since the
-/// version this watch stored last. GitHub's issue list doesn't say when an issue
-/// was closed, so the item alone can't show it. `None` when nothing was stored
-/// before, or when the state is the same.
+/// newest version this watch has stored. GitHub's issue list doesn't say when an
+/// issue was closed, so the item alone can't show it. The item's own time
+/// decides which version is the newest: after an outage the relay delivers old
+/// versions when polling has stored a newer one already. `None` when nothing was
+/// stored before, or when the state is the same.
 fn polled_state_change(
     conn: &rusqlite::Connection,
     connection_id: &str,
@@ -115,7 +117,7 @@ fn polled_state_change(
             "SELECT json_extract(payload, '$.state') FROM trigger_events
              WHERE connection_id = ?1 AND subscription_id = ?2
                AND vendor_event_id = ?3 AND kind = 'event'
-             ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+             ORDER BY activity_at_ms DESC, created_at_ms DESC, rowid DESC LIMIT 1",
             (connection_id, subscription_id, vendor_event_id),
             |row| row.get(0),
         )
@@ -577,9 +579,9 @@ impl PlexusStore {
         })
     }
 
-    /// Identify keys already stored in this subscription, including webhook
-    /// deliveries whose vendor id differs from polling's item number. This is
-    /// the same subscription/key check used by insert-time deduplication.
+    /// Identify keys already stored in this subscription, including those of
+    /// webhooks, whose payload differs from the polled one. This is the same
+    /// subscription/key check used by insert-time deduplication.
     pub(crate) fn stored_event_keys(
         &self,
         subscription_id: &str,

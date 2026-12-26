@@ -1427,6 +1427,15 @@ fn admit<I>(
     // the same second share a key: the second is treated as a duplicate and its
     // sender is lost. Polling behaves the same way, because a duplicate insert
     // never rewrites a stored row.
+    //
+    // Polling names an issue or a pull request by its number and compares each
+    // version with the one stored last. A webhook's version goes under the same
+    // name, so that it is part of that history; the delivery has a column of
+    // its own. A dequeue isn't a version of the pull request: it has no state,
+    // and its time is not the pull request's.
+    let item_number = (matches!(item_kind, "issue" | "pull_request") && !dequeued)
+        .then(|| payload["number"].to_string());
+    let vendor_event_id = item_number.as_deref().unwrap_or(&event.delivery_id);
     let mut inserted_any = false;
     let mut duplicate_event_id = None;
     let mut delivery_id = Some(event.delivery_id.as_str());
@@ -1449,7 +1458,7 @@ fn admit<I>(
             &target.subscription,
             &KeyedPollEventInput {
                 event: PollEventInput {
-                    vendor_event_id: &event.delivery_id,
+                    vendor_event_id,
                     payload,
                     observed_at_ms: received,
                     item_kind: Some(item_kind),
@@ -1660,6 +1669,9 @@ fn insert_review_notice<I>(
 mod tests {
     mod dequeue_tests {
         include!("relay_dequeue_tests.rs");
+    }
+    mod item_version_tests {
+        include!("relay_item_version_tests.rs");
     }
     use super::*;
 
