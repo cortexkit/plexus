@@ -263,6 +263,8 @@ pub mod granted_scopes;
 mod queued_store;
 #[path = "store/service_tool_lists.rs"]
 pub mod service_tool_lists;
+#[path = "store/sign_in_words.rs"]
+mod sign_in_words;
 pub use connections_overview::{connection_display_name, ConnectionsOverview, OverviewChanges};
 
 #[path = "store/relay.rs"]

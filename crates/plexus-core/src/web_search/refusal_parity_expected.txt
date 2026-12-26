@@ -22,11 +22,11 @@ ambiguous Web reply | {"error":{"code":"web_search_unavailable","detail":[{"prov
 ambiguous Web audit | direct | direct | - | - | - | - | - | deny | web_search_unavailable | not_sent | {"served_by":null,"skipped":[{"provider":"exa","reason":"ambiguous"}]} | pub fn with_capacity | - | - | -
 ambiguous Code reply | {"error":{"code":"backend_ambiguous","message":"more than one connection could serve this code search; an operator must leave one"}}
 ambiguous Code audit | direct | direct | - | grep_app | searchGitHub | - | - | deny | backend_ambiguous | not_sent | {} | pub fn with_capacity | - | - | -
-ask_first Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"policy"}],"message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
+ask_first Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"policy"}],"message":"No connected web search provider can take this search now."}}
 ask_first Web audit | direct | direct | - | - | - | - | - | deny | web_search_unavailable | not_sent | {"served_by":null,"skipped":[{"provider":"exa","reason":"policy"}]} | pub fn with_capacity | - | - | -
 ask_first Code reply | {"error":{"code":"policy_ask_first","message":"Searches cannot be approved per call; set the search policy to allow or block."}}
 ask_first Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | deny | policy_ask_first | not_sent | {} | pub fn with_capacity | - | - | -
-block Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"policy"}],"message":"vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)"}}
+block Web reply | {"error":{"code":"web_search_unavailable","detail":[{"provider":"exa","reason":"policy"}],"message":"No connected web search provider can take this search now."}}
 block Web audit | direct | direct | - | - | - | - | - | deny | web_search_unavailable | not_sent | {"served_by":null,"skipped":[{"provider":"exa","reason":"policy"}]} | pub fn with_capacity | - | - | -
 block Code reply | {"error":{"code":"policy_blocked","message":"a policy blocks code search on the granted backend; an operator must change that policy"}}
 block Code audit | direct | direct | grep | grep_app | searchGitHub | read | S1 | deny | policy_blocked | not_sent | {} | pub fn with_capacity | - | - | -

@@ -38,6 +38,7 @@ pub mod limiter;
 pub mod providers;
 pub mod query;
 pub mod routing;
+mod unavailable;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
@@ -132,6 +133,13 @@ pub enum WebSearchRefusal {
     WebSearchUnavailable {
         providers: Vec<ProviderSkip>,
     },
+    /// Like [`Self::WebSearchUnavailable`], while providers are paused for a
+    /// reason that the person can do something about. `providers` still says
+    /// `cooldown` for them; `causes` has the reason that began the pause.
+    StillPaused {
+        providers: Vec<ProviderSkip>,
+        causes: Vec<ProviderSkip>,
+    },
     /// Like [`Self::WebSearchUnavailable`], and a provider couldn't be reached
     /// because of the computer's proxy or the certificate.
     NoConnection {
@@ -185,6 +193,7 @@ impl WebSearchRefusal {
             Self::BackendQuarantined { .. } => "backend_quarantined",
             Self::BackendAmbiguous => "backend_ambiguous",
             Self::WebSearchUnavailable { .. }
+            | Self::StillPaused { .. }
             | Self::NoConnection { .. }
             | Self::NoRoute { .. } => "web_search_unavailable",
             Self::InvalidQuery { .. } => "invalid_query",
@@ -215,7 +224,9 @@ impl WebSearchRefusal {
             Self::ResumeUnavailable => "This resume_id can't be used: it is unknown, expired, already used, or not yours. If you still need the results, search again with query.",
             Self::Cancelled => "the spending approval wait was cancelled",
             Self::RequestRejected { .. } => "the web search provider rejected the request",
-            Self::WebSearchUnavailable { .. } => crate::transport::OPERATOR_DIAGNOSTIC_MESSAGE,
+            Self::WebSearchUnavailable { .. } | Self::StillPaused { .. } => {
+                unavailable::NOBODY_CAN_TAKE_IT
+            }
             Self::NoConnection { problem, .. } => problem.text(),
             Self::NoRoute { .. } => "AI Model Routing can't choose a connected provider for web search.",
             Self::BackendQuarantined { .. } => {
@@ -308,6 +319,8 @@ impl WebSearchRefusal {
                 connected.join(", "),
                 providers::searchable_titles()
             ),
+            Self::WebSearchUnavailable { providers } => unavailable::text(providers, &[]),
+            Self::StillPaused { providers, causes } => unavailable::text(providers, causes),
             Self::CodeLookup {
                 next_step: Some(next_step),
             } => format!("{} {next_step}", self.message()),
@@ -350,6 +363,7 @@ impl WebSearchRefusal {
             Self::Cancelled => error["transmission"] = json!("not_sent"),
             Self::InvalidQuery { field } => error["field"] = json!(field),
             Self::WebSearchUnavailable { providers }
+            | Self::StillPaused { providers, .. }
             | Self::NoConnection { providers, .. }
             | Self::NoRoute { providers, .. } => error["detail"] = json!(providers),
             Self::Governance(_)
@@ -436,6 +450,9 @@ pub struct WebSearchService {
     clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     chain_backends: std::collections::BTreeMap<&'static str, Arc<dyn WebSearchBackend>>,
     chain_cooldowns: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+    /// Why the cooldown of a connection began. It says something only while
+    /// that cooldown lasts.
+    chain_pauses: std::sync::Mutex<std::collections::HashMap<String, SkipReason>>,
     /// Why a provider, by name, couldn't be reached at its last search, and until
     /// when that counts: as long as the cooldown that the failure began.
     chain_problems: std::sync::Mutex<std::collections::HashMap<String, (ConnectProblem, i64)>>,
@@ -482,6 +499,7 @@ impl WebSearchService {
         Self {
             chain_backends: [(backend.name(), backend)].into(),
             chain_cooldowns: Default::default(),
+            chain_pauses: Default::default(),
             chain_problems: Default::default(),
             router: None,
             budget_peer: None,

@@ -2788,7 +2788,7 @@ where
             },
             GovernedReadFailure::Denied(ref denial) => {
                 let code = denial.reason_code();
-                if code == "connection_disabled" {
+                if matches!(code, "connection_disabled" | "sign_in_needed") {
                     match self.waits_for_sign_in(principal, subscription_id) {
                         // The same wait as for a credential the vault refuses:
                         // the watch goes on by itself once the key is replaced.

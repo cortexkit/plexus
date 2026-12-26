@@ -69,7 +69,12 @@ where
         }
         if let Some(check) = &self.freshness_check {
             if let Err((code, message)) = check(reservation) {
-                return self.refuse_before_transmit(reservation, &code, &message);
+                let mut outcome = self.refuse_before_transmit(reservation, &code, &message);
+                if code == CREDENTIAL_HOME_UNREACHABLE {
+                    // The same answer as when the call itself reads the credential.
+                    outcome.retryability = Retryability::AutoRetryable;
+                }
+                return outcome;
             }
         }
         self.revalidate_and_dispatch(reservation)
@@ -203,6 +208,19 @@ where
                     Ok(credential) => Some(credential),
                     Err(error) => {
                         self.abandon_unsent_reservation(reservation);
+                        if error
+                            == CredentialError::Transient(TransientCredentialError::HomeUnreachable)
+                        {
+                            // The next check of the connection then tells the
+                            // person, long before its regular turn.
+                            if let Some(observer) = &self.call_observer {
+                                observer(
+                                    &reservation.principal,
+                                    &reservation.connection_id,
+                                    CallEnd::NotSent,
+                                );
+                            }
+                        }
                         let denial = credential_denial(&error);
                         self.audit_dispatch_denial_with_fingerprint(
                             reservation,
@@ -234,7 +252,12 @@ where
                                 saved_email_rule: None,
                                 outcome: TransportOutcome::NotSent {
                                     code: denial.reason_code().to_string(),
-                                    message: "credential could not be resolved".to_string(),
+                                    message: self.store.no_credential_text(
+                                        &connection.principal,
+                                        &connection.connection_id,
+                                        &connection.app_key,
+                                        &error,
+                                    ),
                                 },
                             },
                             OutcomeTerminal::Refused {

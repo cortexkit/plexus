@@ -16,6 +16,7 @@ const CONNECTION: &str = "plugin-ck__alpha";
 const AGENT: &str = "agent-a";
 const UPDATE: &str = "update";
 const SEARCH: &str = "search";
+const SIGN_IN: &str = "oauth:alpha";
 const SCOPE_OWNER: &str = crate::github::PREFRONTAL_PRINCIPAL;
 
 fn head(agent_id: &str) -> CallScope {
@@ -56,6 +57,29 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_auth(json!({"mode": "none"}), json!([]))
+    }
+
+    /// The plugin with a sign-in that the vault keeps as [`SIGN_IN`].
+    fn signed_in() -> Self {
+        let f = Self::with_auth(
+            json!({"mode": "oauth", "oauth": {"profile_id": "alpha"}}),
+            json!([{"ref_role": "access_token", "placement": "header", "key": "Authorization",
+                "prefix": "Bearer ", "required": true}]),
+        );
+        f.set_sign_in(Some(SIGN_IN));
+        f
+    }
+
+    fn set_sign_in(&self, id: Option<&str>) {
+        let install = self.store().catalog_plugin_installs().unwrap().remove(0);
+        assert!(self
+            .store()
+            .set_catalog_plugin_credential(&install, id)
+            .unwrap());
+    }
+
+    fn with_auth(auth: Value, bindings: Value) -> Self {
         let scratch = Scratch::database("plugin-governance");
         let store = crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
             scratch.path().to_str().unwrap(),
@@ -66,7 +90,7 @@ impl Fixture {
             "schema_version": 1, "key": "ck__alpha", "name": "Alpha", "description": "Fixture", "tier": "S2",
             "reuse_path": "mcp_direct", "reuse_rationale": "Fixture",
             "transport": {"kind": "mcp_remote", "url": "https://example.test/mcp"},
-            "auth": {"mode": "none"}, "credential_bindings": [],
+            "auth": auth, "credential_bindings": bindings,
             "resource_filters": {"required": [], "optional": [], "write_enabling": ["page"]},
             "actions_baseline": [
                 {"name": SEARCH, "risk": "read", "input_schema": schema},
@@ -721,4 +745,138 @@ mod shared_allows {
         not_sent(&f, &reservation);
         f.park_write();
     }
+}
+
+const NEEDS_SIGN_IN: &str = "Alpha needs a sign-in. The person can do it in Alfonso, on its page \
+    in the Catalog. Don't repeat the call before that.";
+
+#[test]
+fn a_plugin_without_a_sign_in_is_refused_with_what_the_person_can_do() {
+    let f = Fixture::signed_in();
+    f.set_sign_in(None);
+    let denial = f.engine.authorize(request(SEARCH)).unwrap_err();
+    assert_eq!(
+        denial,
+        Denial::Connection(ConnectionDenial::SignInNeeded {
+            text: NEEDS_SIGN_IN.into()
+        })
+    );
+    assert_eq!(denial.reason_code(), "sign_in_needed");
+    assert!(denial.terminal() && !denial.clears_by_waiting());
+    assert_eq!(f.sent(), 0);
+    let reason: String = f.store().sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT reason_code FROM audit_journal ORDER BY journal_id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(reason, "sign_in_needed");
+
+    // It works again as soon as the person has signed in.
+    f.set_sign_in(Some(SIGN_IN));
+    f.engine.authorize(request(SEARCH)).unwrap();
+}
+
+/// The same status on a connection that isn't a plugin, such as a GitHub key's.
+#[test]
+fn another_connection_that_waits_for_its_key_is_still_refused_as_disabled() {
+    let f = Fixture::new();
+    f.store()
+        .insert_connection(OWNER, "ordinary", "ck__alpha", "active", &json!({}))
+        .unwrap();
+    f.store().sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE connections SET status='auth_required' WHERE connection_id='ordinary'",
+            [],
+        )
+    });
+    let request = AuthorizationRequest::new(OWNER, "ordinary", SEARCH, json!({}));
+    assert_eq!(
+        f.engine.authorize(request).unwrap_err(),
+        Denial::Connection(ConnectionDenial::Disabled)
+    );
+}
+
+#[test]
+fn a_call_without_a_credential_says_what_is_missing() {
+    let f = Fixture::signed_in();
+    let ends = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&ends);
+    let engine = f
+        .engine
+        .clone()
+        .with_call_observer(Arc::new(move |owner, connection, end| {
+            seen.lock()
+                .unwrap()
+                .push((owner.to_owned(), connection.to_owned(), end));
+        }));
+    for (error, code, message, retryability) in [
+        (
+            CredentialError::AuthRequired,
+            "credential_auth_required",
+            NEEDS_SIGN_IN,
+            Retryability::Terminal,
+        ),
+        (
+            CredentialError::Transient(TransientCredentialError::HomeUnreachable),
+            "credential_home_unreachable",
+            "The sign-in for Alpha is kept on another of the person's computers, which can't be \
+             reached now. It works again when that computer is on.",
+            Retryability::AutoRetryable,
+        ),
+        (
+            CredentialError::Transient(TransientCredentialError::VaultLocked),
+            "credential_vault_locked",
+            "credential could not be resolved",
+            Retryability::AutoRetryable,
+        ),
+    ] {
+        engine
+            .credential_source()
+            .set_error(SIGN_IN.as_bytes(), error);
+        let reservation = engine.authorize(request(SEARCH)).unwrap();
+        let outcome = engine.revalidate_and_dispatch(&reservation);
+        assert_eq!(
+            outcome.outcome,
+            TransportOutcome::NotSent {
+                code: code.into(),
+                message: message.into(),
+            }
+        );
+        assert_eq!(outcome.transmission, TransmissionState::NotSent);
+        assert_eq!(outcome.retryability, retryability, "{code}");
+    }
+    assert_eq!(f.sent(), 0);
+    // Only the unreachable computer has the connection checked again soon.
+    assert_eq!(
+        *ends.lock().unwrap(),
+        vec![(OWNER.to_owned(), CONNECTION.to_owned(), CallEnd::NotSent)]
+    );
+}
+
+/// The check before a write can be the first to need the credential.
+#[test]
+fn a_write_stopped_by_an_unreachable_computer_may_be_repeated() {
+    let f = Fixture::new();
+    for (code, retryability) in [
+        (CREDENTIAL_HOME_UNREACHABLE, Retryability::AutoRetryable),
+        ("catalog_stale_write", Retryability::Terminal),
+    ] {
+        let engine = f
+            .engine
+            .clone()
+            .with_freshness_check(Arc::new(move |_| Err((code.into(), "why".into()))));
+        let reservation = engine.authorize(request(SEARCH)).unwrap();
+        let outcome = engine.dispatch_checked(&reservation);
+        assert_eq!(
+            outcome.outcome,
+            TransportOutcome::NotSent {
+                code: code.into(),
+                message: "why".into(),
+            }
+        );
+        assert_eq!(outcome.retryability, retryability, "{code}");
+    }
+    assert_eq!(f.sent(), 0);
 }
