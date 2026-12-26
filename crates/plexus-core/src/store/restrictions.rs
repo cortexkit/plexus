@@ -12,7 +12,7 @@ use crate::restriction_journal::{
     self as journal, EmailRestriction, EmailSubject, Entry, LastWords, PolicyRestriction,
     PolicySubject, TargetRestriction, TargetSubject, ToolLabel, ToolOff, ToolSubject,
 };
-use rusqlite::{params, Transaction};
+use rusqlite::params;
 
 #[cfg(test)]
 #[path = "restrictions_tests.rs"]
@@ -48,6 +48,117 @@ impl PlexusStore {
             .as_ref()
             .map(|path| path.with_file_name(journal::NAME))
     }
+
+    /// Put on a connection that Plexus has just made by itself what the person
+    /// forbade on the one that had its id in a lost database.
+    ///
+    /// Nobody was asked before this connection was made, so nobody could forbid
+    /// it again. A person who connects a service themselves starts anew. So does
+    /// a connection whose predecessor went from this very database: somebody
+    /// removed that one, together with its restrictions.
+    pub(super) fn carry_restrictions_over(
+        &self,
+        conn: &Connection,
+        principal: &str,
+        connection_id: &str,
+    ) -> rusqlite::Result<()> {
+        let Some(path) = self.restriction_journal() else {
+            return Ok(());
+        };
+        let (created_at_ms, had_another): (i64, bool) = conn.query_row(
+            "SELECT c.created_at_ms,
+                    EXISTS(SELECT 1 FROM grant_revocations r
+                        WHERE r.principal=c.principal AND r.connection_id=c.connection_id)
+                 OR EXISTS(SELECT 1 FROM audit_journal a WHERE a.principal=c.principal
+                        AND a.connection_id=c.connection_id AND a.action='delete_connection')
+             FROM connections c WHERE c.principal=?1 AND c.connection_id=?2",
+            (principal, connection_id),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        if had_another {
+            return Ok(());
+        }
+        let unreadable = |error: String| rusqlite::Error::ToSqlConversionFailure(error.into());
+        let mut last = LastWords::default();
+        journal::scan(&path, |mut entry| {
+            if move_to_connection(&mut entry, connection_id, created_at_ms) {
+                last.add(entry);
+            }
+            Ok(())
+        })
+        .map_err(unreadable)?;
+        let now = now_ms();
+        let carried = missing(conn, &last, now)?;
+        if carried.is_empty() {
+            return Ok(());
+        }
+        carried
+            .iter()
+            .try_for_each(|item| item.put_back(conn, now))?;
+        let recorded = LastWords::read(&path).map_err(unreadable)?;
+        record(Some(&path), &unrecorded(conn, &recorded, now)?)?;
+        tracing::info!(
+            target: "governance",
+            %connection_id,
+            restriction_count = carried.len(),
+            "a connection made automatically keeps what the person had forbidden for it in an earlier database"
+        );
+        Ok(())
+    }
+
+    /// The same for a connection made with a binding ticket, which a person uses
+    /// as well. Plexus notes which one it's about to make before it does so.
+    pub(super) fn carry_restrictions_over_to_own(
+        &self,
+        conn: &Connection,
+        principal: &str,
+        connection_id: &str,
+    ) -> rusqlite::Result<()> {
+        let own: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM web_search_auto_connections
+                 WHERE principal=?1 AND connection_id=?2 AND revoked_at_ms IS NULL)
+                 OR (?1=?3 AND EXISTS(SELECT 1 FROM built_in_connections WHERE connection_id=?2))",
+            (principal, connection_id, built_in_connections::OWNER),
+            |row| row.get(0),
+        )?;
+        if own {
+            self.carry_restrictions_over(conn, principal, connection_id)?;
+        }
+        Ok(())
+    }
+}
+
+/// Make a journal line about any connection with this id one about the
+/// connection that was made at `created_at_ms`. So the latest line says whether a
+/// restriction is in force, whichever connection it was about. `false` for a line
+/// about another id.
+fn move_to_connection(entry: &mut Entry, connection_id: &str, created_at_ms: i64) -> bool {
+    let (id, created) = match entry {
+        Entry::Policy { subject, .. } => {
+            let ours = subject.connection_id == connection_id;
+            if ours {
+                subject.connection_created_at_ms = Some(created_at_ms);
+            }
+            return ours;
+        }
+        Entry::DenyRule { subject, .. } => (
+            &subject.connection_id,
+            &mut subject.connection_created_at_ms,
+        ),
+        Entry::EmailBlock { subject, .. } => (
+            &subject.connection_id,
+            &mut subject.connection_created_at_ms,
+        ),
+        Entry::ToolOff { subject, .. } | Entry::ToolLabel { subject, .. } => (
+            &subject.connection_id,
+            &mut subject.connection_created_at_ms,
+        ),
+    };
+    let ours = id == connection_id;
+    if ours {
+        *created = created_at_ms;
+    }
+    ours
 }
 
 /// Whether Plexus wrote this policy when it imported a GitHub bot and nobody
@@ -592,7 +703,7 @@ fn action_list(subject: &EmailSubject) -> rusqlite::Result<String> {
 }
 
 impl Missing<'_> {
-    fn put_back(&self, tx: &Transaction<'_>, now: i64) -> rusqlite::Result<()> {
+    fn put_back(&self, tx: &Connection, now: i64) -> rusqlite::Result<()> {
         match self {
             Self::Policy {
                 subject,

@@ -737,6 +737,7 @@ impl PlexusStore {
         let mut usable = Vec::new();
         for spec in plan.connections {
             make(conn, &spec, now)?;
+            self.carry_restrictions_over(conn, OWNER, &spec.connection_id)?;
             usable.push(spec.connection_id);
         }
         for id in removed {

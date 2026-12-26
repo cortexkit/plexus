@@ -45,3 +45,80 @@ fn migration_59_forward_rollback_and_reforward_preserves_consent() {
         .unwrap();
     assert_eq!(counts, (2, "before".into(), 2, 3));
 }
+
+/// A stored key connects its service without a question. A person who connects the
+/// same service themselves starts anew.
+#[test]
+fn a_search_service_connected_by_itself_keeps_what_was_forbidden_in_a_lost_store() {
+    use super::{PlexusStore, SearchKey};
+    use crate::manifest::Risk;
+    use crate::storage::{plexus_store_descriptor, Ceiling, DeleteConnectionOutcome};
+    use crate::test_scratch::Scratch;
+
+    const EXA: &str = "conn-exa";
+    let connect = |store: &PlexusStore, by_itself: bool| {
+        if by_itself {
+            let key = SearchKey {
+                provider: "exa".into(),
+                credential_id: "apikey:exa".into(),
+                incarnation: "one".into(),
+                record_version: 1,
+            };
+            store
+                .remember_auto_search_connection("direct", &key, EXA)
+                .unwrap();
+        }
+        let ceiling = Ceiling {
+            risk: Risk::Read,
+            action_selectors: vec!["search".into()],
+        };
+        store
+            .issue_binding_ticket(
+                "direct",
+                EXA,
+                "exa_rest",
+                "credential_reference",
+                b"apikey:exa",
+                &ceiling,
+            )
+            .unwrap()
+            .unwrap();
+    };
+    let blocked = |store: &PlexusStore| -> bool {
+        store.sql_for_test(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM policies WHERE connection_id=?1 AND effect='block')",
+                [EXA],
+                |row| row.get(0),
+            )
+        })
+    };
+    for by_itself in [true, false] {
+        let db = Scratch::database("search-key-new-store");
+        let open = || {
+            let descriptor = plexus_store_descriptor(db.to_string_lossy());
+            crate::test_scratch::open_store(&descriptor).unwrap()
+        };
+        let store = open();
+        connect(&store, by_itself);
+        store
+            .set_policy("direct", EXA, "search", "block", None)
+            .unwrap();
+        drop(store);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", db.path().display()));
+        }
+
+        let store = open();
+        connect(&store, by_itself);
+        assert_eq!(blocked(&store), by_itself);
+
+        // One that was removed from this very store takes its blocks along.
+        assert!(matches!(
+            store.delete_connection("direct", EXA, true).unwrap(),
+            DeleteConnectionOutcome::Deleted { .. }
+        ));
+        connect(&store, by_itself);
+        assert!(!blocked(&store), "{by_itself}");
+    }
+}

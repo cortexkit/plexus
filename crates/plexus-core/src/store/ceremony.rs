@@ -318,6 +318,7 @@ impl PlexusStore {
                         rusqlite::params![connection_id, principal, app_key, now],
                     )?;
                     labels::seed_binding_labels(conn, principal, connection_id, app_key, &binding_labels)?;
+                    self.carry_restrictions_over_to_own(conn, principal, connection_id)?;
                 }
                 (Some((app_key, status, ceiling_risk, ceiling_selectors)), requested_app) => {
                     if let Some(requested_app) = requested_app.filter(|app| *app != app_key) {
