@@ -966,7 +966,8 @@ mod tests {
             tasks.start(name, grace, move |mut stop| {
                 tokio::spawn(async move {
                     let _ending = ending;
-                    stop.recv().await;
+                    let _stopped =
+                        tokio::time::timeout(crate::bounded::HANG_GUARD, stop.recv()).await;
                     if hangs {
                         std::future::pending::<()>().await;
                     }

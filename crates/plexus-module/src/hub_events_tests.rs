@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    bounded::HANG_GUARD,
     bus::tests::{
         insert_poll_event_at, open_test_store, seed_connection_and_subscription, test_store,
         MockPublisher,
@@ -276,7 +277,7 @@ async fn four_events_wait_for_the_hub_at_once_and_a_failure_stops_the_sending() 
     let hub = async {
         let mut answers = std::collections::HashMap::new();
         for key in &keys[..4] {
-            let (arrived, answer) = arrivals.recv().await.unwrap();
+            let (arrived, answer) = recv_within(arrivals.recv(), HANG_GUARD, "an event").await;
             assert_eq!(&arrived, key, "the order of the outbox");
             answers.insert(arrived, answer);
         }
@@ -285,7 +286,7 @@ async fn four_events_wait_for_the_hub_at_once_and_a_failure_stops_the_sending() 
         assert!(arrivals.try_recv().is_err(), "the window is full");
 
         answer(&keys[2], Ok(false));
-        let (fifth, last) = arrivals.recv().await.unwrap();
+        let (fifth, last) = recv_within(arrivals.recv(), HANG_GUARD, "the fifth event").await;
         assert_eq!(fifth, keys[4]);
         answer(&keys[1], Err("publish_event_ack"));
         tokio::task::yield_now().await;
