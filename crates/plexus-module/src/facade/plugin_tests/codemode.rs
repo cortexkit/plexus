@@ -336,7 +336,7 @@ async fn a_tool_the_service_removed_is_refused_with_its_name_and_the_day() {
     let route = bound(&state, "basal", stamp(AGENT, Some(RUN)), CallMode::Codemode).await;
     let search = json!({"name": "zeta_search", "arguments": {}});
 
-    // Switched off by the person: the refusal keeps its ordinary text.
+    // Switched off by the person.
     let switch = |off, revision: Option<&str>| {
         state
             .store()
@@ -357,9 +357,9 @@ async fn a_tool_the_service_removed_is_refused_with_its_name_and_the_day() {
     switch(true, None);
     let switched_off = call_request(&state, &route, &search).await;
     assert_eq!(switched_off["isError"], true, "{switched_off}");
-    const ORDINARY: &str = "governance denied the connector operation";
+    const SWITCHED_OFF: &str = "This action is switched off. Nothing was done.";
     assert!(
-        switched_off.to_string().contains(ORDINARY),
+        switched_off.to_string().contains(SWITCHED_OFF),
         "{switched_off}"
     );
     let revision = state
@@ -392,7 +392,7 @@ async fn a_tool_the_service_removed_is_refused_with_its_name_and_the_day() {
         "Zeta Workspace Search removed this tool on {day}. Read the plugin's current tool list."
     );
     let expected: Value =
-        serde_json::from_str(&switched_off.to_string().replace(ORDINARY, &message)).unwrap();
+        serde_json::from_str(&switched_off.to_string().replace(SWITCHED_OFF, &message)).unwrap();
     assert_eq!(removed, expected, "only the message differs");
     assert!(transport.requests().is_empty());
 }
