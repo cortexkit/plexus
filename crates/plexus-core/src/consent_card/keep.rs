@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::{
     ConsentCards, ElicitationCallError, CONSENT_GET, CONSENT_REQUEST, CONSENT_WITHDRAW,
-    CONTROL_RPC_TIMEOUT, MAX_EXPIRES_IN_MS, OPTION_APPROVE,
+    CONTROL_RPC_TIMEOUT, GET_BY_KEY_CAPABILITY, MAX_EXPIRES_IN_MS, OPTION_APPROVE,
 };
 use crate::storage::fleet_guard::{KeepAnswer, KeepDraft};
 
@@ -20,7 +20,7 @@ const CAPABILITIES: [&str; 5] = [
     "grant-card-alternatives/v1",
     "grant-card-batch/v1",
     "consent-app-features/v1",
-    "consent-get-by-key/v1",
+    GET_BY_KEY_CAPABILITY,
 ];
 const NAMES_CAPABILITY: &str = "grant-subject-names/v1";
 const APP_FEATURES: &str = "consent.app_features";
@@ -133,9 +133,10 @@ fn grants_on(record: &Value) -> Option<Vec<String>> {
 impl ConsentCards {
     /// Whether Approvals takes such a card at all.
     pub fn takes_keep_cards(&self) -> bool {
+        let approvals = self.approvals_now();
         CAPABILITIES
             .iter()
-            .all(|capability| self.route.module_provides("cingulate", capability))
+            .all(|capability| approvals.provides(capability))
     }
 
     /// Whether every app of the person that looked lately can show such a card. Without an app

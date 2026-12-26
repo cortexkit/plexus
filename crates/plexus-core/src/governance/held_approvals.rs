@@ -5,7 +5,7 @@ use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use crate::consent_card::{
-    preview, preview_digest_matches, withdrawn_for_lost_preview, CardPreview,
+    preview, preview_digest_matches, withdrawn_for_lost_preview, ApprovalsNow, CardPreview,
 };
 use crate::email::Account;
 use crate::manifest::TargetKind;
@@ -27,6 +27,45 @@ fn grant_containers(record: &Value) -> Vec<Vec<u8>> {
                 .unwrap_or_default()
         })
         .collect()
+}
+
+/// How sending an approved request went.
+pub(super) struct ApprovedDispatch {
+    pub(super) result: Result<DispatchOutcome, Denial>,
+    /// Whether the call has ended with this attempt. It hasn't while the
+    /// approval waits for the scheduler's retry, or when another attempt has
+    /// taken the approval. Then this attempt's result says nothing about
+    /// whether the call runs, and the person's card must not say so either.
+    pub(super) ended: bool,
+}
+
+/// The card on which the person approved this request, and the scope that it
+/// was filed under. None when an operator approved it, or nobody has yet.
+fn approving_card(request: &ActionRequestRecord) -> Option<(CallScope, String)> {
+    let id = request.elicitation_id.as_ref()?;
+    let decider = request.decider.as_deref()?;
+    if decider.strip_prefix(CONSENT_CARD_DECIDER_PREFIX) != Some(id.as_str()) {
+        return None;
+    }
+    Some((request.scope.as_ref()?.to_call_scope(), id.clone()))
+}
+
+/// What the scheduler still has to know of an approval after its retry took
+/// the request itself.
+pub(super) struct RetriedApproval {
+    principal: String,
+    request_id: String,
+    card: Option<(CallScope, String)>,
+}
+
+impl RetriedApproval {
+    pub(super) fn of(request: &ActionRequestRecord) -> Self {
+        Self {
+            principal: request.principal.clone(),
+            request_id: request.request_id.clone(),
+            card: approving_card(request),
+        }
+    }
 }
 
 impl<C, T> GovernanceEngine<C, T>
@@ -69,12 +108,18 @@ where
         &self,
         request: ActionRequestRecord,
         decider: &str,
-    ) -> Result<DispatchOutcome, Denial> {
+    ) -> ApprovedDispatch {
         let request_id = request.request_id.clone();
-        let routing = self
+        let waited = request.scope_outcome.as_deref() == Some(crate::scope::APPROVED_WAITING);
+        let Ok(routing) = self
             .store
             .action_request_routing(&request.principal, &request_id)
-            .map_err(|_| Denial::StoreFailure)?;
+        else {
+            return ApprovedDispatch {
+                result: Err(Denial::StoreFailure),
+                ended: false,
+            };
+        };
         let mut authorization = AuthorizationRequest::new(
             request.requester,
             request.connection_id,
@@ -118,17 +163,25 @@ where
         if let Some(relay_origin) = request.relay_origin {
             authorization = authorization.with_relay_origin(relay_origin);
         }
+        let attempt = authorization.request_id.clone();
         let reservation = match self.authorize(authorization) {
             Ok(reservation) => reservation,
             Err(denial) => {
-                // A caller's deadline cannot recover in the scheduler. Preserve
-                // the approval without queuing a send after the caller has
-                // moved on.
-                let recall_only = denial == Denial::RequestDeadlineExceeded;
-                if denial.clears_by_waiting() && !recall_only {
-                    self.hold_approval_for_retry(&request.principal, &request_id);
-                }
-                return Err(denial);
+                let ended = if denial == Denial::RequestDeadlineExceeded {
+                    // A caller's deadline cannot recover in the scheduler.
+                    // Preserve the approval without queuing a send after the
+                    // caller has moved on.
+                    !waited
+                } else if denial.clears_by_waiting() {
+                    self.hold_approval_for_retry(&request.principal, &request_id, &attempt);
+                    false
+                } else {
+                    denial != Denial::Policy(PolicyDenial::ApprovalConsumed)
+                };
+                return ApprovedDispatch {
+                    result: Err(denial),
+                    ended,
+                };
             }
         };
         // The target may have changed while the request waited for approval,
@@ -140,14 +193,23 @@ where
         } else {
             self.dispatch_checked(&reservation)
         };
-        // Retry pre-claim failures from full authorization, unless the claim
-        // found a deny and retired the approval permanently.
-        if matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. }
-                 if code != crate::scope::APPROVED_WAITING && code != TARGET_DENIED_CODE)
-        {
-            self.hold_approval_for_retry(&request.principal, &request_id);
+        let ended = match &outcome.outcome {
+            // The scope check has held the approval already.
+            TransportOutcome::NotSent { code, .. } if code == crate::scope::APPROVED_WAITING => {
+                false
+            }
+            // The claim found a deny and retired the approval permanently.
+            TransportOutcome::NotSent { code, .. } if code == TARGET_DENIED_CODE => true,
+            // Retry other pre-claim failures from full authorization.
+            TransportOutcome::NotSent { .. } => {
+                !self.hold_approval_for_retry(&request.principal, &request_id, &attempt)
+            }
+            _ => true,
+        };
+        ApprovedDispatch {
+            result: Ok(outcome),
+            ended,
         }
-        Ok(outcome)
     }
 
     pub(super) fn request_admin(
@@ -267,14 +329,59 @@ where
 
     /// Mark an approved request as waiting, so `retry_waiting_approvals` runs
     /// it again (until its own expiry). Only a request still `approved` is
-    /// marked; one the claim already consumed is left alone.
-    fn hold_approval_for_retry(&self, principal: &str, request_id: &str) {
-        if let Err(error) = self.store.hold_scoped_approval(principal, request_id) {
-            tracing::error!(
-                target: "governance",
-                %request_id,
-                %error,
-                "could not hold approval for retry"
+    /// marked; one the claim already consumed is left alone. Answers whether
+    /// the call may still run after the attempt that just failed.
+    fn hold_approval_for_retry(&self, principal: &str, request_id: &str, attempt: &str) -> bool {
+        self.store
+            .hold_scoped_approval(principal, request_id, attempt)
+            .unwrap_or_else(|error| {
+                tracing::error!(
+                    target: "governance",
+                    %request_id,
+                    %error,
+                    "could not hold approval for retry"
+                );
+                true
+            })
+    }
+
+    /// Retire an approval that waited for a retry and that nothing will send
+    /// any more, and say so on the person's card.
+    pub(super) fn retire_waiting_approval(&self, request: &RetriedApproval, reason: &str) {
+        match self
+            .store
+            .refuse_scoped_approval(&request.principal, &request.request_id, reason)
+        {
+            Ok(true) => self.report_retried_approval(request, APPROVED_NOT_EXECUTED),
+            // Another attempt has taken the approval and reports how it ends.
+            Ok(false) => {}
+            Err(error) => {
+                tracing::error!(
+                    target: "governance",
+                    request_id = %request.request_id,
+                    %error,
+                    "could not retire refused approval"
+                );
+            }
+        }
+    }
+
+    pub(super) fn report_retried_approval(&self, request: &RetriedApproval, execution: &str) {
+        if let Some((scope, id)) = &request.card {
+            self.report_to_card(scope, id, execution);
+        }
+    }
+
+    fn report_to_card(&self, scope: &CallScope, id: &str, execution: &str) {
+        let Some(cards) = self.consent_cards.as_ref() else {
+            return;
+        };
+        if let Err(error) = cards.report_execution(scope, id, execution) {
+            tracing::warn!(
+                target: "consent",
+                card_id = %id,
+                error = %error.code(),
+                "could not report execution to a consent card"
             );
         }
     }
@@ -334,6 +441,7 @@ where
             })
             .transpose()?;
         let is_email = email.is_some();
+        let approvals = cards.approvals_now();
         // Approvals must not store a mail, nor the arguments of a tool that
         // nobody reviewed.
         let temporary = is_email || self.server_listed(&connection.app_key)?;
@@ -347,11 +455,15 @@ where
             )?,
         };
         if temporary {
-            // Mark first: a cancellation below must clear the arguments too.
-            self.store
-                .mark_transient_preview_request(&connection.principal, request_id)
-                .map_err(|_| Denial::StoreFailure)?;
-            if let Some(missing) = cards.missing_for_temporary_preview(is_email) {
+            // The request was marked when it was stored, unless the app's tools
+            // only became server-listed since. Mark first: a cancellation below
+            // must clear the arguments too.
+            if request.transient_preview_refiles.is_none() {
+                self.store
+                    .mark_transient_preview_request(&connection.principal, request_id)
+                    .map_err(|_| Denial::StoreFailure)?;
+            }
+            if let Some(missing) = approvals.missing_for_temporary_preview(is_email) {
                 tracing::warn!(
                     target: "consent",
                     %request_id,
@@ -367,7 +479,7 @@ where
         }
         // Approvals can change between the offer and this filing. An answer is
         // judged by the stored offer, so it must not allow more than the card.
-        if offer.email_rule().is_some() && !cards.supports_option_presence() {
+        if offer.email_rule().is_some() && !approvals.supports_option_presence() {
             offer.choices.remove(ALWAYS_EXACT);
             self.store
                 .narrow_rule_offer(&connection.principal, request_id, &offer)
@@ -376,7 +488,7 @@ where
         let signable = offer
             .reach
             .as_mut()
-            .and_then(|reach| reach.signed.take_if(|_| !cards.takes_grants()));
+            .and_then(|reach| reach.signed.take_if(|_| !approvals.takes_grants()));
         if signable.is_some() {
             self.store
                 .narrow_rule_offer(&connection.principal, request_id, &offer)
@@ -395,7 +507,7 @@ where
             args: &request.args_snapshot,
             preview: &preview,
             temporary_preview: temporary,
-            reads_complete: cards.supports_transient_preview_once(),
+            reads_complete: approvals.supports_transient_preview_once(),
             args_digest: &request.args_hash,
             expires_in_ms,
             email: is_email,
@@ -404,6 +516,7 @@ where
                 .flatten(),
         };
         if let Err(error) = cards.file(
+            &approvals,
             &self.store,
             &connection.principal,
             &connection.connection_id,
@@ -431,12 +544,13 @@ where
     /// last, so a call that fails an earlier one costs nothing extra.
     pub(super) fn offered_email_rule(
         &self,
+        approvals: Option<&ApprovalsNow<'_>>,
         connection: &ConnectionRecord,
         args: &Value,
         holder: &LocalRuleHolder,
         sender: &crate::email::Account,
     ) -> Option<String> {
-        let cards = self.consent_cards.as_ref()?;
+        let approvals = approvals?;
         // The Permissions page saves and lists email rules only for this owner,
         // and only once the computer is known. A rule nobody could see or
         // remove there must not come from a card.
@@ -448,7 +562,7 @@ where
         }
         let address = crate::consent_card::email::sole_recipient(args)?;
         crate::consent_card::email::always_option(&address, crate::consent_card::Place::Unsaid)?;
-        if !cards.supports_option_presence() {
+        if !approvals.supports_option_presence() {
             return None;
         }
         let sign_ins = self.credential_source.email_sign_ins().ok()?;
@@ -536,8 +650,25 @@ where
         crate::consent_card::service_label(&self.store, app_key)
     }
 
+    /// The refusal of a call whose request was withdrawn while the call waited
+    /// for its card. None when no card was filed.
+    pub(super) fn refuse_withdrawn_request(&self, request: &ActionRequestRecord) -> Option<Denial> {
+        const CODE: &str = "consent_withdrawn";
+        let elicitation_id = request.elicitation_id.clone()?;
+        self.audit_approval_resolution(request, &request.requester, CODE);
+        Some(Denial::ConsentRefused {
+            code: CODE,
+            elicitation_id,
+        })
+    }
+
+    /// Close the card of a request that nothing will send. A card that the
+    /// person has approved can't be withdrawn any more, so it says instead that
+    /// the call wasn't run.
     pub(super) fn withdraw_consent_card(&self, request: &ActionRequestRecord) {
-        if let Some(cards) = self.consent_cards.as_ref() {
+        if let Some((scope, id)) = approving_card(request) {
+            self.report_to_card(&scope, &id, APPROVED_NOT_EXECUTED);
+        } else if let Some(cards) = self.consent_cards.as_ref() {
             cards.withdraw(request);
         }
     }
@@ -762,6 +893,18 @@ where
             record.get("answered_choice_id").and_then(Value::as_str),
         ) {
             (Some("pending"), _) => {
+                // Approvals can still show the card of a request that was ended
+                // here. Nobody can approve it any more, so nobody must wait.
+                if let Ok(Some(current)) = self
+                    .store
+                    .action_request(&request.principal, &request.request_id)
+                {
+                    if RequestStatus::of(&current.status) == RequestStatus::Cancelled {
+                        if let Some(denial) = self.refuse_withdrawn_request(&current) {
+                            return Err(denial);
+                        }
+                    }
+                }
                 let service = self
                     .store
                     .connection(&request.principal, &request.connection_id)
@@ -791,15 +934,7 @@ where
                 // the decision below refuses it without sending anything.
                 if request.transient_preview_refiles.is_some() && !request.args_cleared() {
                     if let Some(denial) = self.approved_preview_refusal(&request, id, &record) {
-                        if let Err(error) = cards.report_execution(scope, id, APPROVED_NOT_EXECUTED)
-                        {
-                            tracing::warn!(
-                                target: "consent",
-                                card_id = %id,
-                                error = %error.code(),
-                                "could not report execution to a consent card"
-                            );
-                        }
+                        self.report_to_card(scope, id, APPROVED_NOT_EXECUTED);
                         return Err(denial);
                     }
                 }
@@ -846,6 +981,7 @@ where
                     return Err(Denial::Policy(PolicyDenial::ApprovalConsumed));
                 }
                 let mut saved_email_rule = None;
+                let mut ended = true;
                 let result = if let Some(refusal) = refusal {
                     self.audit_approval_resolution_with_rules(
                         &request,
@@ -879,7 +1015,9 @@ where
                             .filter(|rule| containers.is_empty() || self.counts_for_email(rule))
                             .map(|(_, _, address)| address.to_owned());
                     }
-                    self.dispatch_approved(current, &decider)
+                    let dispatched = self.dispatch_approved(current, &decider);
+                    ended = dispatched.ended;
+                    dispatched.result
                 } else {
                     Err(Denial::Policy(
                         if RequestStatus::of(&current.status) == RequestStatus::Cancelled {
@@ -893,17 +1031,12 @@ where
                         },
                     ))
                 };
-                let execution = result
-                    .as_ref()
-                    .map(execution_from_dispatch)
-                    .unwrap_or(APPROVED_NOT_EXECUTED);
-                if let Err(error) = cards.report_execution(scope, id, execution) {
-                    tracing::warn!(
-                        target: "consent",
-                        card_id = %id,
-                        error = %error.code(),
-                        "could not report execution to a consent card"
-                    );
+                if ended {
+                    let execution = result
+                        .as_ref()
+                        .map(execution_from_dispatch)
+                        .unwrap_or(APPROVED_NOT_EXECUTED);
+                    self.report_to_card(scope, id, execution);
                 }
                 if let Err(denial) = &result {
                     if !denial.clears_by_waiting() {

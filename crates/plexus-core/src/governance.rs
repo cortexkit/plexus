@@ -13,6 +13,7 @@ pub use lasting_choice::{OtherComputers, PersonsComputers};
 mod plugin_tests;
 mod reservation;
 
+use held_approvals::RetriedApproval;
 use reservation::{approval_scope_of, reservation_record};
 
 use std::{borrow::Cow, sync::Arc};
@@ -2137,17 +2138,27 @@ where
     /// on is also filed as a card the user can answer from their phone.
     pub fn with_consent_cards(mut self, cards: Arc<ConsentCards>) -> Self {
         self.consent_cards = Some(cards);
-        match self.store.take_upgrade_card_withdrawals() {
-            Ok(requests) => {
-                for request in &requests {
-                    self.withdraw_consent_card(request);
+        self.close_cards_of_ended_requests(&|| false);
+        self
+    }
+
+    /// Close the cards of requests that the store ended by itself, for example
+    /// because the service changed the tool. Closing one also wakes the call
+    /// that waits for it.
+    fn close_cards_of_ended_requests(&self, budget_expired: &impl Fn() -> bool) {
+        if self.consent_cards.is_none() {
+            return;
+        }
+        while !budget_expired() {
+            match self.store.take_card_withdrawal() {
+                Ok(Some(request)) => self.withdraw_consent_card(&request),
+                Ok(None) => return,
+                Err(error) => {
+                    tracing::warn!(target: "consent", %error, "could not read the cards to close");
+                    return;
                 }
             }
-            Err(error) => {
-                tracing::warn!(target: "consent", %error, "could not read upgrade card withdrawals")
-            }
         }
-        self
     }
 
     pub fn consent_card_client(&self) -> Option<&ConsentCards> {
@@ -3090,7 +3101,7 @@ where
                 },
             });
         }
-        self.dispatch_approved(request, decider)
+        self.dispatch_approved(request, decider).result
     }
 
     /// Everything that must hold before `decider` may approve this request,
@@ -3140,11 +3151,15 @@ where
     /// batch of unanswered scopes must not use up the scheduler pass that follows.
     /// Approvals selected but not reached go back to the front of the
     /// rotation, so the next pass tries them first.
+    ///
+    /// Before that it closes the cards of requests that ended since the last
+    /// pass. Their callers wait for it.
     pub(crate) fn retry_waiting_approvals_until(
         &self,
         limit: usize,
         budget_expired: impl Fn() -> bool,
     ) -> usize {
+        self.close_cards_of_ended_requests(&budget_expired);
         let waiting = match self.store.waiting_scoped_approvals(limit) {
             Ok(waiting) => waiting,
             Err(error) => {
@@ -3175,21 +3190,12 @@ where
                 break;
             }
             tried += 1;
+            let waited = RetriedApproval::of(&request);
             let principal = request.principal.clone();
             let request_id = request.request_id.clone();
             if request.expires_at <= self.now_ms() {
                 // The approval lapsed while held: nothing will ever send it.
-                if let Err(error) =
-                    self.store
-                        .refuse_scoped_approval(&principal, &request_id, SCOPE_UNVERIFIABLE)
-                {
-                    tracing::error!(
-                        target: "governance",
-                        %request_id,
-                        %error,
-                        "could not retire lapsed approval"
-                    );
-                }
+                self.retire_waiting_approval(&waited, SCOPE_UNVERIFIABLE);
                 tracing::warn!(
                     target: "governance",
                     %request_id,
@@ -3217,15 +3223,17 @@ where
                     ApprovalScopeVerdict::Run => {}
                     ApprovalScopeVerdict::Hold(_) => continue,
                     ApprovalScopeVerdict::Refuse(code) => {
-                        let _ = self
-                            .store
-                            .refuse_scoped_approval(&principal, &request_id, code);
+                        self.retire_waiting_approval(&waited, code);
                         self.audit_approval_resolution(&request, &decider, code);
                         continue;
                     }
                 }
             }
-            if let Err(denial) = self.dispatch_approved(request, &decider) {
+            let dispatched = self.dispatch_approved(request, &decider);
+            if let (Ok(outcome), true) = (&dispatched.result, dispatched.ended) {
+                self.report_retried_approval(&waited, execution_from_dispatch(outcome));
+            }
+            if let Err(denial) = dispatched.result {
                 if denial.clears_by_waiting() {
                     // A passing condition (store, vault, residence, ...)
                     // refused it, not its authority: keep it waiting so a
@@ -3247,17 +3255,7 @@ where
                     reason = %denial.reason_code(),
                     "held approval not run: re-authorization refused it"
                 );
-                if let Err(error) =
-                    self.store
-                        .refuse_scoped_approval(&principal, &request_id, denial.reason_code())
-                {
-                    tracing::error!(
-                        target: "governance",
-                        %request_id,
-                        %error,
-                        "could not retire refused approval"
-                    );
-                }
+                self.retire_waiting_approval(&waited, denial.reason_code());
             }
         }
         tried
@@ -3549,6 +3547,14 @@ where
                     .action_request_by_id(&request_id)
                     .map_err(|_| Denial::StoreFailure)?
                     .ok_or(Denial::StoreFailure)?;
+                // The tool can have changed while the card was being filed,
+                // before the store knew which card to close.
+                if RequestStatus::of(&stored.status) == RequestStatus::Cancelled {
+                    if let Some(denial) = self.refuse_withdrawn_request(&stored) {
+                        self.withdraw_consent_card(&stored);
+                        return Err(denial);
+                    }
+                }
                 let Some(id) = stored.elicitation_id.as_deref() else {
                     self.audit_approval_resolution(
                         &stored,

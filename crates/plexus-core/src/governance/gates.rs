@@ -1116,13 +1116,21 @@ where
                 return Err(denial);
             }
             let expires_at = now.saturating_add(APPROVAL_TTL_MS);
+            let approvals = self
+                .consent_cards
+                .as_ref()
+                .map(|cards| cards.approvals_now());
             let mut offer = RuleOffer::once(holder.clone(), &declaration);
             offer.service_asked = request.service_asked;
             let mut offer = if let Some((sender, _)) = &email {
                 offer.email_sender = Some(sender.clone());
-                if let Some(address) =
-                    self.offered_email_rule(&connection, &request.args, &holder, sender)
-                {
+                if let Some(address) = self.offered_email_rule(
+                    approvals.as_ref(),
+                    &connection,
+                    &request.args,
+                    &holder,
+                    sender,
+                ) {
                     offer.offer_email_rule(
                         &connection.principal,
                         &request.connection_id,
@@ -1144,7 +1152,7 @@ where
             if email.is_none() {
                 offer.preview_label = Some(self.preview_label(&connection.app_key, &action)?);
             }
-            self.reach_other_computers(&connection, &mut offer);
+            self.reach_other_computers(approvals.as_ref(), &connection, &mut offer);
             // A call that names destinations is refused when its whole text
             // wouldn't fit a request, instead of being shown in part.
             if offer.declares_targets || email.is_some() {
@@ -1205,6 +1213,10 @@ where
                 held.delegates = held.delegates && request.scope_grants_agent;
                 held
             });
+            // Approvals must not store a mail, nor the arguments of a tool that
+            // nobody reviewed, and Plexus keeps them only while the call waits.
+            let temporary = email.is_some() || self.server_listed(&connection.app_key)?;
+            let routing = request.routing_context();
             let ensured = match request.call_key.as_deref() {
                 // A call that arrived with a key is stored under the pair
                 // (carrier, call_key), where the carrier is the module that
@@ -1223,23 +1235,24 @@ where
                     request.relay_origin.as_ref(),
                     &offer,
                     self.connector_usage_owner.as_ref(),
+                    &routing,
+                    temporary,
                 ),
-                None => self
-                    .store
-                    .ensure_action_request(
-                        &connection.principal,
-                        &request.connection_id,
-                        &request.action,
-                        &request.args,
-                        &action.schema_hash,
-                        &request.principal,
-                        expires_at,
-                        held_scope.as_ref(),
-                        request.relay_origin.as_ref(),
-                        &offer,
-                        self.connector_usage_owner.as_ref(),
-                    )
-                    .map(EnsuredRequest::Held),
+                None => self.store.ensure_action_request(
+                    &connection.principal,
+                    &request.connection_id,
+                    &request.action,
+                    &request.args,
+                    &action.schema_hash,
+                    &request.principal,
+                    expires_at,
+                    held_scope.as_ref(),
+                    request.relay_origin.as_ref(),
+                    &offer,
+                    self.connector_usage_owner.as_ref(),
+                    &routing,
+                    temporary,
+                ),
             };
             let request_id = match ensured {
                 Ok(EnsuredRequest::Held(request_id)) => request_id,
@@ -1252,22 +1265,14 @@ where
                     audit_refusal(&denial, rule_audit);
                     return Err(denial);
                 }
+                Ok(EnsuredRequest::OtherRouting) => {
+                    return Err(self.audited_refusal(
+                        &request,
+                        Denial::Policy(PolicyDenial::ApprovalShapeMismatch),
+                    ));
+                }
                 Err(_) => return Err(Denial::StoreFailure),
             };
-            if !self
-                .store
-                .bind_action_request_routing(
-                    &connection.principal,
-                    &request_id,
-                    &request.routing_context(),
-                )
-                .map_err(|_| Denial::StoreFailure)?
-            {
-                return Err(self.audited_refusal(
-                    &request,
-                    Denial::Policy(PolicyDenial::ApprovalShapeMismatch),
-                ));
-            }
             let filing =
                 self.file_consent_card(&connection, &action, request.scope.as_ref(), &request_id);
             let denial = Denial::ActionRequestCreated {
@@ -1522,6 +1527,7 @@ where
             return Err(Denial::NeedsDecisionPlane(Box::new(envelope)));
         };
 
+        let routing = request.routing_context();
         // intent_id = action_request row: create-or-reuse BEFORE the verdict call.
         let intent_id = if let Some(approved_id) = request
             .receipt_approval
@@ -1529,6 +1535,14 @@ where
             .map(|value| &value.action_request_id)
             .or(request.approved_request_id.as_ref())
         {
+            if request.origin != RequestOrigin::Facade
+                && !self
+                    .store
+                    .bind_action_request_routing(&connection.principal, approved_id, &routing)
+                    .map_err(|_| Denial::StoreFailure)?
+            {
+                return Err(Denial::Policy(PolicyDenial::ApprovalShapeMismatch));
+            }
             approved_id.clone()
         } else {
             if request.origin == RequestOrigin::Facade {
@@ -1558,23 +1572,25 @@ where
                     request.relay_origin.as_ref(),
                     &offer,
                     self.connector_usage_owner.as_ref(),
+                    &routing,
+                    false,
                 )
             } else {
-                self.store
-                    .ensure_action_request(
-                        &connection.principal,
-                        &request.connection_id,
-                        &request.action,
-                        &request.args,
-                        &action.schema_hash,
-                        &request.principal,
-                        now.saturating_add(APPROVAL_TTL_MS),
-                        held_scope.as_ref(),
-                        request.relay_origin.as_ref(),
-                        &offer,
-                        self.connector_usage_owner.as_ref(),
-                    )
-                    .map(EnsuredRequest::Held)
+                self.store.ensure_action_request(
+                    &connection.principal,
+                    &request.connection_id,
+                    &request.action,
+                    &request.args,
+                    &action.schema_hash,
+                    &request.principal,
+                    now.saturating_add(APPROVAL_TTL_MS),
+                    held_scope.as_ref(),
+                    request.relay_origin.as_ref(),
+                    &offer,
+                    self.connector_usage_owner.as_ref(),
+                    &routing,
+                    false,
+                )
             };
             match ensured.map_err(|_| Denial::StoreFailure)? {
                 EnsuredRequest::Held(id) => id,
@@ -1585,21 +1601,12 @@ where
                         PolicyDenial::CallKeyReused
                     }))
                 }
+                EnsuredRequest::OtherRouting => {
+                    return Err(Denial::Policy(PolicyDenial::ApprovalShapeMismatch))
+                }
             }
         };
 
-        if request.origin != RequestOrigin::Facade
-            && !self
-                .store
-                .bind_action_request_routing(
-                    &connection.principal,
-                    &intent_id,
-                    &request.routing_context(),
-                )
-                .map_err(|_| Denial::StoreFailure)?
-        {
-            return Err(Denial::Policy(PolicyDenial::ApprovalShapeMismatch));
-        }
         let risk = parse_risk(&action.risk);
         let envelope = DecisionEnvelope {
             acting_principal: request.principal.clone(),

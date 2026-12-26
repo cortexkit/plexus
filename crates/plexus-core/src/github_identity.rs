@@ -363,6 +363,34 @@ impl SubcPrefrontalRoutePeer {
             .map(|catalog| catalog.modules)
     }
 
+    /// What one module declares while it's present and verified, read without
+    /// the rest of the daemon's catalog, which is half a megabyte.
+    fn declared_by_module(&self, module_id: &str, timeout: std::time::Duration) -> Vec<String> {
+        let consumer = Arc::clone(&self.consumer);
+        let connection_file = self.connection_file.clone();
+        let asked = module_id.to_owned();
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Vec::new();
+        };
+        blocking_route_call(|| {
+            run_on(runtime, async move {
+                let reply = tokio::time::timeout(timeout, consumer.catalog_snapshot(Some(&asked)))
+                    .await
+                    .map_err(|_| PrefrontalRouteError::OutcomeUnknown)?
+                    .map_err(|_| PrefrontalRouteError::NotSent)?;
+                let mut entries = catalog_values(&reply.modules)?;
+                crate::subc_catalog::project_one_for_discovery(
+                    &connection_file,
+                    &asked,
+                    &mut entries,
+                );
+                Ok(Value::Array(entries))
+            })
+        })
+        .map(|entries| declared(&entries, module_id))
+        .unwrap_or_default()
+    }
+
     pub(crate) fn catalog_for_discovery(
         &self,
         timeout: std::time::Duration,
@@ -468,18 +496,21 @@ pub(crate) async fn read_catalog_for_discovery(
         .modules
         .iter()
         .any(|entry| entry.module_id == "astrocyte");
-    let mut entries = list
-        .modules
-        .iter()
-        .map(serde_json::to_value)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| PrefrontalRouteError::Transport)?;
+    let mut entries = catalog_values(&list.modules)?;
     crate::subc_catalog::project_for_discovery(connection_file, &mut entries);
     Ok(DiscoveryCatalog {
         generation: list.generation,
         modules: Value::Array(entries),
         tracker_installed,
     })
+}
+
+fn catalog_values(modules: &[CatalogEntry]) -> Result<Vec<Value>, PrefrontalRouteError> {
+    modules
+        .iter()
+        .map(serde_json::to_value)
+        .collect::<Result<_, _>>()
+        .map_err(|_| PrefrontalRouteError::Transport)
 }
 
 fn service_error(failure: RouteCallFailure) -> subc_protocol::ErrorBody {
@@ -531,33 +562,33 @@ impl PrefrontalRoutePeer for SubcPrefrontalRoutePeer {
 /// `elicitation_*` code, which is kept so the caller can log and branch on it.
 impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
     fn supports_card_presence(&self) -> bool {
-        self.catalog_modules(std::time::Duration::from_secs(2))
-            .is_ok_and(|modules| cingulate_supports_card_presence(&modules))
+        self.module_provides("cingulate", crate::consent_card::CARD_PRESENCE_CAPABILITY)
     }
 
-    /// Read fresh for every filing, like `supports_card_presence`. An
-    /// unreadable catalog, or a Cingulate entry that is absent, stopped or not
-    /// nonce-verified, counts as not advertised.
     fn supports_transient_preview(&self) -> bool {
-        self.catalog_modules(std::time::Duration::from_secs(2))
-            .is_ok_and(|modules| cingulate_supports_transient_preview(&modules))
+        self.module_provides("cingulate", crate::consent_card::preview::CAPABILITY)
     }
 
     fn supports_transient_preview_once(&self) -> bool {
-        self.catalog_modules(std::time::Duration::from_secs(2))
-            .is_ok_and(|modules| {
-                cingulate_provides(&modules, crate::consent_card::email::CAPABILITY)
-            })
+        self.module_provides("cingulate", crate::consent_card::email::CAPABILITY)
     }
 
     fn supports_option_presence(&self) -> bool {
-        self.catalog_modules(std::time::Duration::from_secs(2))
-            .is_ok_and(|modules| cingulate_supports_option_presence(&modules))
+        self.module_provides(
+            "cingulate",
+            crate::consent_card::email::OPTION_PRESENCE_CAPABILITY,
+        )
+    }
+
+    /// Asked anew each time. An unreadable catalog, or an entry that is absent,
+    /// stopped or not nonce-verified, declares nothing.
+    fn declared_by(&self, module_id: &str) -> Option<Vec<String>> {
+        Some(self.declared_by_module(module_id, std::time::Duration::from_secs(2)))
     }
 
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
-        self.catalog_modules(std::time::Duration::from_secs(2))
-            .is_ok_and(|modules| module_provides(&modules, module_id, capability))
+        self.declared_by(module_id)
+            .is_some_and(|declared| declared.iter().any(|known| known == capability))
     }
 
     fn call_unscoped(
@@ -587,35 +618,19 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
     }
 }
 
-fn cingulate_supports_card_presence(modules: &Value) -> bool {
-    cingulate_provides(modules, "consent-card-picks/v1")
-}
-
-fn cingulate_supports_transient_preview(modules: &Value) -> bool {
-    cingulate_provides(modules, crate::consent_card::preview::CAPABILITY)
-}
-
-fn cingulate_supports_option_presence(modules: &Value) -> bool {
-    cingulate_provides(
-        modules,
-        crate::consent_card::email::OPTION_PRESENCE_CAPABILITY,
-    )
-}
-
-fn cingulate_provides(modules: &Value, capability: &str) -> bool {
-    module_provides(modules, "cingulate", capability)
-}
-
-fn module_provides(modules: &Value, module_id: &str, capability: &str) -> bool {
-    modules.as_array().into_iter().flatten().any(|entry| {
-        CatalogEntry::deserialize(entry).is_ok_and(|entry| entry.is_present())
-            && entry["module_id"] == module_id
-            && entry["nonce_verified"] == true
-            && entry
-                .pointer("/capabilities/provides")
-                .and_then(Value::as_array)
-                .is_some_and(|provides| provides.iter().any(|value| value == capability))
-    })
+/// What the entry of `module_id` declares, if it's present and verified.
+fn declared(modules: &Value, module_id: &str) -> Vec<String> {
+    let entries = modules.as_array().into_iter().flatten();
+    entries
+        .filter(|entry| {
+            CatalogEntry::deserialize(*entry).is_ok_and(|entry| entry.is_present())
+                && entry["module_id"] == module_id
+                && entry["nonce_verified"] == true
+        })
+        .filter_map(|entry| entry.pointer("/capabilities/provides")?.as_array())
+        .flatten()
+        .filter_map(|capability| capability.as_str().map(str::to_owned))
+        .collect()
 }
 
 fn elicitation_result(
@@ -675,6 +690,25 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn provides(modules: &Value, capability: &str) -> bool {
+        declared(modules, "cingulate").contains(&capability.to_owned())
+    }
+
+    fn cingulate_supports_card_presence(modules: &Value) -> bool {
+        provides(modules, crate::consent_card::CARD_PRESENCE_CAPABILITY)
+    }
+
+    fn cingulate_supports_transient_preview(modules: &Value) -> bool {
+        provides(modules, crate::consent_card::preview::CAPABILITY)
+    }
+
+    fn cingulate_supports_option_presence(modules: &Value) -> bool {
+        provides(
+            modules,
+            crate::consent_card::email::OPTION_PRESENCE_CAPABILITY,
+        )
+    }
 
     fn refusal(code: &str) -> subc_protocol::ErrorBody {
         subc_protocol::ErrorBody {

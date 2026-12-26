@@ -18,7 +18,7 @@ use crate::test_scratch::Scratch;
 /// `github_installation_look` notes, and the stored
 /// search-key, built-in and GitHub key connection records that must outlive a
 /// deleted connection, and the cards still to be closed after one is deleted.
-const KEPT_OR_REFUSED: [&str; 13] = [
+const KEPT_OR_REFUSED: [&str; 14] = [
     "connections",
     "audit_journal",
     "grant_revocations",
@@ -32,6 +32,7 @@ const KEPT_OR_REFUSED: [&str; 13] = [
     "github_key_connections",
     "catalog_plugin_installs",
     "access_card_closings",
+    "access_unanswered_filings",
 ];
 
 // These tables use ON DELETE CASCADE with the store's foreign-key enforcement,

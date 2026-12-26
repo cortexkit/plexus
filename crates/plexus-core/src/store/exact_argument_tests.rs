@@ -18,33 +18,39 @@ fn action_request_reuse_distinguishes_large_integers() {
     let a = json!({"n": 9007199254740992_u64});
     let b = json!({"n": 9007199254740993_u64});
     let expires = now_ms() + 60_000;
+    let routing = json!({});
     let offer =
         target_rules::RuleOffer::once(target_rules::LocalRuleHolder::Module, &Default::default());
     let first = store
         .ensure_action_request(
             "direct", "conn", "write", &a, "schema", "actor", expires, None, None, &offer, None,
+            &routing, false,
         )
-        .unwrap();
+        .unwrap()
+        .held_id();
     let second = store
         .ensure_action_request(
             "direct", "conn", "write", &b, "schema", "actor", expires, None, None, &offer, None,
+            &routing, false,
         )
-        .unwrap();
+        .unwrap()
+        .held_id();
     assert_ne!(first, second);
     assert_eq!(
         second,
         store
             .ensure_action_request(
                 "direct", "conn", "write", &b, "schema", "actor", expires, None, None, &offer,
-                None,
+                None, &routing, false,
             )
             .unwrap()
+            .held_id()
     );
     assert!(matches!(
         store
             .ensure_keyed_action_request(
                 "direct", "conn", "write", &a, "schema", "actor", "key", expires, None, None,
-                &offer, None,
+                &offer, None, &routing, false,
             )
             .unwrap(),
         EnsuredRequest::Held(_)
@@ -53,7 +59,7 @@ fn action_request_reuse_distinguishes_large_integers() {
         store
             .ensure_keyed_action_request(
                 "direct", "conn", "write", &b, "schema", "actor", "key", expires, None, None,
-                &offer, None,
+                &offer, None, &routing, false,
             )
             .unwrap(),
         EnsuredRequest::KeyTaken(_)

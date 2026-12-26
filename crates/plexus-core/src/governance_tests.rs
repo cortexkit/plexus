@@ -529,8 +529,11 @@ fn shape_reuse_never_crosses_requesters() {
                         &Default::default(),
                     ),
                     None,
+                    &serde_json::json!({}),
+                    false,
                 )
-                .unwrap(),
+                .unwrap()
+                .held_id(),
         );
     }
     assert_ne!(ids[0], ids[1]);
@@ -632,7 +635,10 @@ fn waiting_approval_batches_back_off_between_attempts() {
         .store()
         .decide_action_request("direct", &id, true, "operator")
         .unwrap();
-    engine.store().hold_scoped_approval("direct", &id).unwrap();
+    engine
+        .store()
+        .hold_scoped_approval("direct", &id, "")
+        .unwrap();
     assert_eq!(
         engine.store().waiting_scoped_approvals(10).unwrap().len(),
         1
@@ -684,7 +690,10 @@ fn waiting_scope_precheck_does_not_reserve_or_audit_again() {
         .store()
         .decide_action_request("direct", &id, true, "operator")
         .unwrap();
-    engine.store().hold_scoped_approval("direct", &id).unwrap();
+    engine
+        .store()
+        .hold_scoped_approval("direct", &id, "")
+        .unwrap();
     assert_eq!(engine.retry_waiting_approvals(10), 1);
     let count: i64 = rusqlite::Connection::open(scratch.path())
         .unwrap()

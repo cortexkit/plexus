@@ -60,8 +60,8 @@ pub(super) fn bot_connection_on_conn(
 /// - `github_key_connections`: the record that the person's GitHub key made
 ///   this connection. A deletion is noted there as the person's, so that the
 ///   key never makes the connection again.
-/// - `access_card_closings`: a card about this connection that is still to be
-///   closed.
+/// - `access_card_closings` and `access_unanswered_filings`: a card about this
+///   connection that is still to be closed, or first to be found.
 ///
 /// The schema test `every_connection_keyed_table_is_deleted_or_deliberately_kept`
 /// fails when a table gains a `connection_id` column without being listed

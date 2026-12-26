@@ -3,6 +3,10 @@
 
 use super::{ToolListChange, REMOVALS_FOR_CONNECTIONS};
 use crate::catalog::CatalogReconciler;
+use crate::consent_card::{
+    ConsentCards, ElicitationCallError, ElicitationRoute, CONSENT_AWAIT, CONSENT_DETACH,
+    CONSENT_REQUEST, CONSENT_WITHDRAW,
+};
 use crate::governance::{Denial, PolicyDenial};
 use crate::manifest::{ingest_value, AppManifest, TargetKind};
 use crate::mcp_remote::{DiscoveredAction, McpConnection, McpRemoteTransport};
@@ -21,7 +25,8 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 const PACKAGE: &str = "@cortexkit/plugin-linear";
 const ADDRESS: &str = "http://127.0.0.1/mcp";
@@ -1344,4 +1349,105 @@ fn a_changed_local_server_is_marked_once() {
     list();
     assert_eq!(service.total_changes(), before);
     assert_eq!(state(), marked);
+}
+
+/// Approvals that goes on showing its card as open, whatever happens here. The
+/// service changes its tool while Approvals serves the call `at`.
+struct StubbornApprovals {
+    at: &'static str,
+    change: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    args_digest: Mutex<Value>,
+    withdrawn: Mutex<Vec<(String, Value)>>,
+}
+
+impl ElicitationRoute for StubbornApprovals {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
+    fn call_scoped(
+        &self,
+        scope: &CallScope,
+        operation: &str,
+        params: Value,
+        _: Duration,
+    ) -> Result<Value, ElicitationCallError> {
+        if operation == self.at {
+            let change = self.change.lock().unwrap().take();
+            change.expect("the tool changes once")();
+        }
+        match operation {
+            CONSENT_REQUEST => {
+                *self.args_digest.lock().unwrap() = params["args_digest"].clone();
+                Ok(json!({"elicitation_id": "card-1"}))
+            }
+            CONSENT_AWAIT => Err(ElicitationCallError::NotSent),
+            CONSENT_DETACH => Ok(json!({"elicitation_id": "card-1", "kind": "consent",
+                "args_digest": *self.args_digest.lock().unwrap(), "state": "pending"})),
+            CONSENT_WITHDRAW => {
+                let entry = (scope.scope_ref.clone(), params);
+                self.withdrawn.lock().unwrap().push(entry);
+                Ok(Value::Null)
+            }
+            other => panic!("unexpected call {other}"),
+        }
+    }
+}
+
+/// The person would answer a card for nothing, and the Fonso would be told to
+/// wait for that answer.
+#[test]
+fn a_changed_tool_closes_the_card_and_ends_the_waiting_call() {
+    for at in [CONSENT_REQUEST, CONSENT_AWAIT] {
+        let service = Service::catalog_plugin(json!([]));
+        service.lists(&[write(EDIT)]);
+
+        let engine = Arc::new(OnceLock::new());
+        let change = {
+            let (engine, store) = (engine.clone(), service.engine.store().clone());
+            let (connection, manifest) = (service.connection.clone(), service.manifest.clone());
+            move || {
+                CatalogReconciler::new(
+                    store,
+                    Arc::new(McpRemoteTransport::default()),
+                    Default::default(),
+                )
+                .reconcile(
+                    OWNER,
+                    &McpConnection::new(&connection, &manifest.transport.url),
+                    &manifest,
+                    &[destructive(EDIT)],
+                )
+                .unwrap();
+                // The scheduler's next pass comes while the call still waits.
+                let engine: &GovernanceEngine<StubCredentialSource, MockTransport> =
+                    engine.get().unwrap();
+                engine.retry_waiting_approvals(10);
+            }
+        };
+        let approvals = Arc::new(StubbornApprovals {
+            at,
+            change: Mutex::new(Some(Box::new(change))),
+            args_digest: Mutex::default(),
+            withdrawn: Mutex::default(),
+        });
+        let cards = Arc::new(ConsentCards::new(approvals.clone()));
+        let engine = engine.get_or_init(|| service.engine.clone().with_consent_cards(cards));
+
+        let refused = engine
+            .invoke_held(
+                service.request(EDIT),
+                Instant::now() + Duration::from_secs(8),
+            )
+            .unwrap_err();
+        assert_eq!(refused.reason_code(), "consent_withdrawn", "{at}");
+        assert_eq!(
+            *approvals.withdrawn.lock().unwrap(),
+            [("head-1".to_owned(), json!({"elicitation_id": "card-1"}))],
+            "{at}"
+        );
+        assert!(engine.transport().requests().is_empty(), "{at}");
+        // A repeat is a new call that asks about the changed tool.
+        service.asks(EDIT);
+    }
 }

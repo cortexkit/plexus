@@ -9,7 +9,7 @@ use std::sync::Arc;
 use cortexkit_fleet_guard::CarrierBook;
 
 use super::*;
-use crate::consent_card::{email::always_option, Place};
+use crate::consent_card::{email::always_option, ApprovalsNow, Place};
 use crate::email::Recipients;
 use crate::fleet_guard::unasked::{account_key, account_subject, Unasked, What};
 use crate::fleet_guard::{draw_always_allow, PlaceForRecords};
@@ -52,6 +52,7 @@ where
     /// Say where the lasting choices of a new offer count, and draw up what the person can sign.
     pub(super) fn reach_other_computers(
         &self,
+        approvals: Option<&ApprovalsNow<'_>>,
         connection: &ConnectionRecord,
         offer: &mut RuleOffer,
     ) {
@@ -75,17 +76,17 @@ where
         }
         let signed = others
             .place
-            .and_then(|place| self.signable_choice(connection, offer, &place));
+            .and_then(|place| self.signable_choice(approvals?, connection, offer, &place));
         offer.reach = Some(Reach { signed });
     }
 
     fn signable_choice(
         &self,
+        approvals: &ApprovalsNow<'_>,
         connection: &ConnectionRecord,
         offer: &RuleOffer,
         place: &PlaceForRecords,
     ) -> Option<SignableChoice> {
-        let cards = self.consent_cards.as_ref()?;
         // Only a plugin from the Catalog has a name that means the same on another computer.
         let package = self
             .store
@@ -126,7 +127,7 @@ where
         };
         // Whether the person signs with a tap or with "Verify it's you" is between Approvals and
         // the app.
-        if !cards.takes_grants() {
+        if !approvals.takes_grants() {
             return None;
         }
         let (definition_digest, reads) = self

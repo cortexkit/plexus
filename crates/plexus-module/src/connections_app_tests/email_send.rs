@@ -521,6 +521,37 @@ fn assert_cingulate_contract(card: &Value, source: &str) {
     }
 }
 
+/// A program that stops right after it stored the call for its approval can do
+/// nothing more with it. The minute sweep of the next start clears the mail.
+#[test]
+fn a_stop_right_after_the_call_was_stored_leaves_no_mail_behind() {
+    let f = Fixture::new(true, "pending");
+    let database = rusqlite::Connection::open(f.scratch.path()).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER stopped BEFORE UPDATE ON action_requests
+             BEGIN SELECT RAISE(ABORT, 'stopped'); END;",
+        )
+        .unwrap();
+    f.authorize(json!({"to":[TO], "subject":"Status", "body":"Mail text to keep out."}))
+        .unwrap_err();
+    database.execute_batch("DROP TRIGGER stopped;").unwrap();
+    assert_eq!(f.count("action_requests WHERE status='pending'"), 1);
+
+    let expires_at: i64 = database
+        .query_row("SELECT expires_at FROM action_requests", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    f.store()
+        .prune_ceremony_history(expires_at + 1, 30 * 86_400_000)
+        .unwrap();
+    assert_eq!(
+        f.count("action_requests WHERE status='expired' AND args_snapshot='null'"),
+        1
+    );
+}
+
 /// A mail must never be in what Approvals stores. Without the ability to show it
 /// for a while only, nobody can be asked, and nothing of the mail stays here.
 #[test]

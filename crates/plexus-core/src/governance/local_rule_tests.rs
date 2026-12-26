@@ -931,7 +931,10 @@ fn claim_refuses_a_late_deny_without_queueing_the_approval() {
         }
         None
     }));
-    let outcome = engine.dispatch_approved(request, "operator").unwrap();
+    let outcome = engine
+        .dispatch_approved(request, "operator")
+        .result
+        .unwrap();
     assert_eq!(outcome.transmission, TransmissionState::NotSent);
     assert_eq!(outcome.retryability, Retryability::Terminal);
     assert!(

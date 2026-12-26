@@ -143,6 +143,19 @@ pub(crate) enum EnsuredRequest {
     /// The carrier already holds a request under this key that cannot take
     /// this call.
     KeyTaken(Box<ActionRequestRecord>),
+    /// The open request was shown to the person with other routing than this
+    /// call has.
+    OtherRouting,
+}
+
+#[cfg(test)]
+impl EnsuredRequest {
+    pub(crate) fn held_id(self) -> String {
+        match self {
+            Self::Held(request_id) => request_id,
+            other => panic!("the call is not held: {other:?}"),
+        }
+    }
 }
 
 /// A new approval request row, with its id minted and its arguments hashed.
@@ -161,6 +174,8 @@ struct NewActionRequest<'a> {
     relay_origin: Option<&'a RelayOrigin>,
     offer_json: String,
     usage_owner_json: Option<String>,
+    routing_json: Option<String>,
+    temporary: bool,
 }
 
 impl<'a> NewActionRequest<'a> {
@@ -178,6 +193,8 @@ impl<'a> NewActionRequest<'a> {
         relay_origin: Option<&'a RelayOrigin>,
         offer: &RuleOffer,
         usage_owner: Option<&crate::usage::Attribution>,
+        routing: Option<&Value>,
+        temporary: bool,
     ) -> Result<Self, StoreError> {
         Ok(Self {
             request_id: new_id("req"),
@@ -201,6 +218,11 @@ impl<'a> NewActionRequest<'a> {
                 .map(serde_json::to_string)
                 .transpose()
                 .map_err(|error| StoreError::Backend(error.to_string()))?,
+            routing_json: routing
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(|error| StoreError::Backend(error.to_string()))?,
+            temporary,
         })
     }
 }
@@ -215,9 +237,10 @@ fn insert_action_request_on_conn(
             (request_id, principal, connection_id, action, args_snapshot, args_hash,
              schema_hash, requester, status, expires_at, created_at_ms, agent_id,
               scope_owner, scope_ref, scope_epoch, scope_delegates, scope_owner_authorized,
-              call_key, origin_carrier, origin_call_key, scope_flow_id, offered_rules_json, usage_owner_json)
+              call_key, origin_carrier, origin_call_key, scope_flow_id, offered_rules_json, usage_owner_json,
+              routing_context, transient_preview_refiles)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?10, ?11, ?12, ?13, ?14,
-                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
         rusqlite::params![
             row.request_id,
             row.principal,
@@ -241,9 +264,48 @@ fn insert_action_request_on_conn(
             scope.and_then(|scope| scope.flow_id.as_deref()),
             row.offer_json,
             row.usage_owner_json,
+            row.routing_json,
+            row.temporary.then_some(0_i64),
         ],
     )?;
     Ok(())
+}
+
+/// Let a call join the open request `request_id`. The routing stored with the
+/// request was shown to the person, so a call with other routing can't.
+///
+/// A request from an older version can lack its routing or its mark for
+/// temporary arguments; both are added. A mark that is there stays, because it
+/// also counts the one refiling.
+fn join_action_request_on_conn(
+    conn: &Connection,
+    request_id: String,
+    row: &NewActionRequest<'_>,
+) -> rusqlite::Result<EnsuredRequest> {
+    conn.execute(
+        "UPDATE action_requests SET routing_context = ?3
+         WHERE principal = ?1 AND request_id = ?2 AND routing_context IS NULL",
+        (row.principal, &request_id, &row.routing_json),
+    )?;
+    if row.temporary {
+        conn.execute(
+            "UPDATE action_requests SET transient_preview_refiles = 0
+             WHERE principal = ?1 AND request_id = ?2 AND status = 'pending'
+               AND transient_preview_refiles IS NULL",
+            (row.principal, &request_id),
+        )?;
+    }
+    let same_routing: bool = conn.query_row(
+        "SELECT routing_context IS ?3 FROM action_requests
+         WHERE principal = ?1 AND request_id = ?2",
+        (row.principal, &request_id, &row.routing_json),
+        |found| found.get(0),
+    )?;
+    Ok(if same_routing {
+        EnsuredRequest::Held(request_id)
+    } else {
+        EnsuredRequest::OtherRouting
+    })
 }
 
 /// The `refused` reason a withdrawal reports for a request the scope
@@ -362,12 +424,22 @@ const TOOL_CHANGED_OUTCOME: &str = "not_run:tool_changed";
 /// pins only the tool's input schema, so an approval given before a change to
 /// the tool's annotations or its server address would still match it. The
 /// person was asked about the tool as it was: the call has to ask again.
+///
+/// Their cards are queued in the same transaction, and the engine closes them
+/// once it has committed ([`PlexusStore::take_card_withdrawal`]).
 pub(super) fn withdraw_requests_for_changed_tool(
     conn: &Connection,
     principal: &str,
     connection: &str,
     action: &str,
 ) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO upgrade_card_withdrawals (request_id)
+         SELECT request_id FROM action_requests
+         WHERE principal=?1 AND connection_id=?2 AND action=?3
+           AND status IN ('pending','approved') AND elicitation_id IS NOT NULL",
+        (principal, connection, action),
+    )?;
     conn.execute(
         "UPDATE action_requests SET status='cancelled', scope_outcome=?4
          WHERE principal=?1 AND connection_id=?2 AND action=?3
@@ -531,6 +603,8 @@ impl PlexusStore {
                 &Declaration::default(),
             ),
             None,
+            None,
+            false,
         )?;
         self.inner
             .with_conn_fenced(|conn| insert_action_request_on_conn(conn, &row))?;
@@ -570,6 +644,11 @@ impl PlexusStore {
     /// The lookup and the insert share one transaction, as in
     /// [`Self::ensure_keyed_action_request`], so two concurrent arrivals of the
     /// same write make one request rather than two approval prompts.
+    ///
+    /// `routing` is what an approved request is dispatched with. `temporary`
+    /// says that the arguments are kept only until the request settles. Both
+    /// are written with the row: without them a stop right after this write
+    /// would leave arguments that nothing clears.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn ensure_action_request(
         &self,
@@ -584,7 +663,9 @@ impl PlexusStore {
         relay_origin: Option<&RelayOrigin>,
         offer: &RuleOffer,
         usage_owner: Option<&crate::usage::Attribution>,
-    ) -> Result<String, StoreError> {
+        routing: &Value,
+        temporary: bool,
+    ) -> Result<EnsuredRequest, StoreError> {
         let row = NewActionRequest::new(
             principal,
             connection_id,
@@ -598,6 +679,8 @@ impl PlexusStore {
             relay_origin,
             offer,
             usage_owner,
+            Some(routing),
+            temporary,
         )?;
         race_point("action_request_insert");
         self.inner.with_conn_fenced(|conn| {
@@ -613,10 +696,10 @@ impl PlexusStore {
                 requester,
                 offer,
             )? {
-                return Ok(existing.request_id);
+                return join_action_request_on_conn(conn, existing.request_id, &row);
             }
             insert_action_request_on_conn(conn, &row)?;
-            Ok(row.request_id.clone())
+            Ok(EnsuredRequest::Held(row.request_id.clone()))
         })
     }
 
@@ -633,7 +716,8 @@ impl PlexusStore {
     /// key would let a withdrawn call run after all.
     ///
     /// `relay_origin` is written on a new row for attribution and plays no part
-    /// in the lookup or the reuse test.
+    /// in the lookup or the reuse test. `routing` and `temporary` are as in
+    /// [`Self::ensure_action_request`].
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn ensure_keyed_action_request(
         &self,
@@ -649,6 +733,8 @@ impl PlexusStore {
         relay_origin: Option<&RelayOrigin>,
         offer: &RuleOffer,
         usage_owner: Option<&crate::usage::Attribution>,
+        routing: &Value,
+        temporary: bool,
     ) -> Result<EnsuredRequest, StoreError> {
         let row = NewActionRequest::new(
             principal,
@@ -663,6 +749,8 @@ impl PlexusStore {
             relay_origin,
             offer,
             usage_owner,
+            Some(routing),
+            temporary,
         )?;
         self.inner.with_conn_fenced(|conn| {
             let existing = conn
@@ -698,11 +786,10 @@ impl PlexusStore {
                 && existing.schema_hash == schema_hash
                 && existing.rule_offer.as_ref().is_some_and(|saved| saved.same_context(offer))
                 && same_scope;
-            Ok(if reusable {
-                EnsuredRequest::Held(existing.request_id)
-            } else {
-                EnsuredRequest::KeyTaken(Box::new(existing))
-            })
+            if reusable {
+                return join_action_request_on_conn(conn, existing.request_id, &row);
+            }
+            Ok(EnsuredRequest::KeyTaken(Box::new(existing)))
         })
     }
 
@@ -874,7 +961,7 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn action_request(
+    pub fn action_request(
         &self,
         principal: &str,
         request_id: &str,
@@ -950,18 +1037,32 @@ impl PlexusStore {
 
     /// Record that a scoped approval is held unsent, waiting for its scope to
     /// be confirmed. Only an approval still `approved` is marked.
+    ///
+    /// Answers whether the approval's call is still to end somewhere else than
+    /// in the attempt `attempt_request_id`: in a retry, or in another attempt
+    /// that has claimed the approval meanwhile.
     pub(crate) fn hold_scoped_approval(
         &self,
         principal: &str,
         request_id: &str,
-    ) -> Result<(), StoreError> {
+        attempt_request_id: &str,
+    ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute(
+            let held = conn.execute(
                 "UPDATE action_requests SET scope_outcome = ?1
                  WHERE principal = ?2 AND request_id = ?3 AND status = 'approved'",
                 rusqlite::params![crate::scope::APPROVED_WAITING, principal, request_id],
             )?;
-            Ok(())
+            if held != 0 {
+                return Ok(true);
+            }
+            conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM action_requests
+                 WHERE principal = ?1 AND request_id = ?2 AND status = 'consumed'
+                   AND claimed_request_id IS NOT NULL AND claimed_request_id <> ?3)",
+                (principal, request_id, attempt_request_id),
+                |row| row.get(0),
+            )
         })
     }
 
@@ -970,20 +1071,19 @@ impl PlexusStore {
     /// it was not run and why. `consumed` rather than a new status keeps the
     /// table's status check intact, and a binary from before scopes, which
     /// does not know this column, still reads the row as spent after a
-    /// rollback.
+    /// rollback. Answers whether this call retired it.
     pub(crate) fn refuse_scoped_approval(
         &self,
         principal: &str,
         request_id: &str,
         reason: &str,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute(
+            Ok(conn.execute(
                 "UPDATE action_requests SET status = 'consumed', scope_outcome = ?1
                  WHERE principal = ?2 AND request_id = ?3 AND status = 'approved'",
                 rusqlite::params![format!("not_run:{reason}"), principal, request_id],
-            )?;
-            Ok(())
+            )? != 0)
         })
     }
 
@@ -1406,37 +1506,47 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn take_upgrade_card_withdrawals(
-        &self,
-    ) -> Result<Vec<ActionRequestRecord>, StoreError> {
-        if !self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM upgrade_card_withdrawals)",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-        })? {
-            return Ok(Vec::new());
+    /// Take the next request that was ended here and whose card is still to be
+    /// closed. The table is named after its first use, a store upgrade.
+    ///
+    /// The entry is gone before the card is closed. The request can't run any
+    /// more, so a stop in between leaves only a card that ends by itself.
+    pub(crate) fn take_card_withdrawal(&self) -> Result<Option<ActionRequestRecord>, StoreError> {
+        const NEXT: &str = "SELECT min(request_id) FROM upgrade_card_withdrawals";
+        let next =
+            |conn: &Connection| conn.query_row(NEXT, [], |row| row.get::<_, Option<String>>(0));
+        if self.inner.with_read(|conn| next(conn))?.is_none() {
+            return Ok(None);
         }
-        self.inner.with_conn_fenced(|tx| {
-            let requests = tx
-                .prepare(&format!(
-                    "SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests
-                 WHERE request_id IN (SELECT request_id FROM upgrade_card_withdrawals)
-                 AND status='expired' AND elicitation_id IS NOT NULL ORDER BY request_id",
-                ))?
-                .query_map([], map_action_request_row)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            // Claim the best-effort withdrawals before an external call. The
-            // requests are already expired, so even an interrupted attempt
-            // cannot authorize dispatch or require a repeat withdrawal.
-            tx.execute("DELETE FROM upgrade_card_withdrawals", [])?;
-            Ok(requests)
+        self.inner.with_conn_fenced(|conn| {
+            while let Some(request_id) = next(conn)? {
+                conn.execute(
+                    "DELETE FROM upgrade_card_withdrawals WHERE request_id = ?1",
+                    [&request_id],
+                )?;
+                let request = conn
+                    .query_row(
+                        &format!(
+                            "SELECT {ACTION_REQUEST_COLUMNS} FROM action_requests
+                             WHERE request_id = ?1 AND status IN ('expired','cancelled')
+                               AND elicitation_id IS NOT NULL
+                             ORDER BY created_at_ms LIMIT 1"
+                        ),
+                        [&request_id],
+                        map_action_request_row,
+                    )
+                    .optional()?;
+                if request.is_some() {
+                    return Ok(request);
+                }
+            }
+            Ok(None)
         })
     }
 
     /// Mark a pending request as one whose card shows a temporary preview, so
     /// its arguments are cleared when it settles (see migration 85's trigger).
+    /// A new request has the mark from its first write on.
     pub(crate) fn mark_transient_preview_request(
         &self,
         principal: &str,
