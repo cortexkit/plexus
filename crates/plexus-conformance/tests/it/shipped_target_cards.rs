@@ -24,6 +24,10 @@ pub(super) fn load(vendor: &str) -> IngestedManifest {
 struct Cards(Mutex<Vec<Value>>);
 
 impl ElicitationRoute for Cards {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
     fn call_scoped(
         &self,
         _: &CallScope,
@@ -173,7 +177,7 @@ fn resend_card_covers_to_and_cc_when_bcc_is_omitted() {
             {"id":"deny","effect":"decline","label":"Don't allow"}
         ])
     );
-    let preview = card["preview"]["text"].as_str().unwrap();
+    let preview = card["transient_preview"]["text"].as_str().unwrap();
     assert!(
         preview.contains("bob@example.com") && preview.contains("alice@example.com"),
         "{preview}"
@@ -181,7 +185,8 @@ fn resend_card_covers_to_and_cc_when_bcc_is_omitted() {
     println!(
         "Resend card sample: {}",
         json!({
-            "target": card["target"], "options": card["options"], "preview": card["preview"]
+            "target": card["target"], "options": card["options"],
+            "transient_preview": card["transient_preview"]
         })
     );
 }

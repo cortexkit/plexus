@@ -5,9 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::FederatedCaller;
-use crate::consent_card::{
-    file_temporary_preview, preview, request_body, service_label, CardPreview, ParkedApproval,
-};
+use crate::consent_card::{preview, request_body, service_label, CardPreview, ParkedApproval};
 use crate::jcs::{self, JcsError};
 use crate::scope::CallScope;
 use crate::storage::target_rules::{Declaration, PairedRuleHolder, PairedRuleOffer};
@@ -151,6 +149,8 @@ pub struct Context<'a> {
     pub filed_scope: &'a CallScope,
     pub expires_in_ms: i64,
     pub per_call_only: bool,
+    /// Whether Approvals reads `complete` on the card's temporary preview.
+    pub reads_complete: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -202,6 +202,9 @@ impl LastingGrants {
 pub struct PreparedCard {
     pub record: Record,
     pub body: Value,
+    /// What `body` shows of the call. Approvals keeps this text only while the
+    /// card is pending, so nothing a paired computer sent stays in its history.
+    pub preview: CardPreview,
 }
 
 impl PreparedCard {
@@ -241,18 +244,6 @@ impl PreparedCard {
             }
         }
         self.record.rule_offer = Some(offer);
-        self
-    }
-
-    /// File the call's own arguments as a temporary preview in place of the
-    /// stored one. Approvals keeps the text only while the card is pending, so
-    /// nothing a paired computer sent stays in its history.
-    pub(crate) fn with_temporary_preview(
-        mut self,
-        preview: &CardPreview,
-        reads_complete: bool,
-    ) -> Self {
-        file_temporary_preview(&mut self.body, preview, reads_complete);
         self
     }
 
@@ -370,8 +361,7 @@ impl PreparedCard {
                 risk: input.risk_shown,
                 args: input.args,
                 preview: input.preview,
-                temporary_preview: false,
-                reads_complete: false,
+                reads_complete: context.reads_complete,
                 args_digest: &record.binding.args_digest,
                 expires_in_ms: context.expires_in_ms,
                 email: false,
@@ -381,7 +371,11 @@ impl PreparedCard {
             Value::Array(choice_options(record.standing_choices_offered)),
             "deny_once",
         );
-        Ok(Self { record, body })
+        Ok(Self {
+            record,
+            body,
+            preview: input.preview.clone(),
+        })
     }
 }
 

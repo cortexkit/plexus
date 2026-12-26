@@ -46,6 +46,10 @@ impl plexus_core::scope::ScopeReader for RecipientScopes {
     }
 }
 impl ElicitationRoute for Cards {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
     fn call_scoped(
         &self,
         _: &CallScope,
@@ -309,7 +313,7 @@ async fn one_unlisted_recipient_overrides_allow_and_files_complete_preview() {
     assert!(f.transport.requests().is_empty());
     let cards = f.cards.0.lock().unwrap();
     assert_eq!(cards.len(), 1);
-    let preview = cards[0]["preview"]["text"].as_str().unwrap();
+    let preview = cards[0]["transient_preview"]["text"].as_str().unwrap();
     assert!(preview.contains("bob@example.com"), "{preview}");
     assert!(preview.contains(args["text"].as_str().unwrap()));
 }

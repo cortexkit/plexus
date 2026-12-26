@@ -259,8 +259,9 @@ fn grant(id: &str, kind: &str) -> GrantInput {
 /// alone authorizes nothing: the retry needs a valid grant of its own.
 #[test]
 fn a_refused_waiting_write_leaves_its_approval_for_an_authorized_retry() {
-    // A card with a temporary preview has its arguments cleared when the claim
-    // consumes the approval, so the undo must also bring them back.
+    // The arguments are cleared when the claim consumes the approval, so the undo
+    // must also bring them back. Only a request that an older version stored for a
+    // card with a stored preview keeps them.
     for temporary_preview in [false, true] {
         let vendor = Vendor::start();
         let engine = over(&fixture(false, "ask_first"), vendor.rest());
@@ -274,8 +275,10 @@ fn a_refused_waiting_write_leaves_its_approval_for_an_authorized_retry() {
         else {
             panic!("the call must be held for approval");
         };
-        if temporary_preview {
-            store.mark_transient_preview_request("direct", &id).unwrap();
+        if !temporary_preview {
+            store.sql_for_test(|conn| {
+                conn.execute_batch("UPDATE action_requests SET transient_preview_refiles=NULL")
+            });
         }
         let approval = || store.action_request("direct", &id).unwrap().unwrap();
         let outcome = change_while_waiting(

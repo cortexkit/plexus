@@ -90,7 +90,17 @@ async fn register_federated_fixture(
     id: &str,
 ) -> (TcpStream, String) {
     register_management_fixture(connection, directory, id, |module| {
-        use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
+        use subc_protocol::manifest::{
+            CapabilityDeclarations, ManagementOperation, ManagementOperationKind,
+        };
+        // No card is filed with an Approvals that would store its text.
+        if id == "cingulate" {
+            module.capabilities = Some(CapabilityDeclarations {
+                provides: vec!["transient-preview/v1".into()],
+                requires: Vec::new(),
+                must_never_reach: Vec::new(),
+            });
+        }
         for role in &mut module.provides {
             if let ProviderRole::ManagementSurface { operations, .. } = role {
                 *operations = ["consent.request", "consent.get", "consent.await"]
@@ -221,6 +231,14 @@ impl CingulateStandIn {
                                 card["elicitation_id"] =
                                     json!(format!("el_conformance_{}", state.cards.len()));
                                 card["state"] = json!("pending");
+                                let shown = card
+                                    .as_object_mut()
+                                    .unwrap()
+                                    .remove("transient_preview")
+                                    .expect("every card has a temporary preview");
+                                card["preview_digest"] = json!(plexus_core::jcs::sha256_hex(
+                                    &plexus_core::jcs::canonicalize(&shown).unwrap()
+                                ));
                                 // Keep the verified subject beside the body, never derive it from params.
                                 card["test_stamp"] = bind["scope"].clone();
                                 let result = json!({"elicitation_id":card["elicitation_id"]});

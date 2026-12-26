@@ -96,7 +96,8 @@ pub(crate) struct RuleOffer<H = LocalRuleHolder> {
     pub preview_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email_sender: Option<crate::email::Account>,
-    /// Whether a paired computer's card carries a temporary preview.
+    /// Set on every record of a paired computer's call. It says `false` only when an
+    /// older version made the record for a card with a stored preview.
     #[serde(
         default,
         rename = "paired_email_transient",

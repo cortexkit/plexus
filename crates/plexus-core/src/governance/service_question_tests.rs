@@ -75,6 +75,10 @@ impl Approvals {
 }
 
 impl ElicitationRoute for Approvals {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
     fn call_scoped(
         &self,
         _: &CallScope,
@@ -86,8 +90,9 @@ impl ElicitationRoute for Approvals {
         if operation == CONSENT_REQUEST {
             self.filed.lock().unwrap().push(params.clone());
             let id = format!("card-{}", records.len() + 1);
+            let shown = jcs::canonicalize(&params["transient_preview"]).unwrap();
             let record = json!({"elicitation_id":id, "kind":"consent", "state":"pending",
-                "args_digest":params["args_digest"]});
+                "args_digest":params["args_digest"], "preview_digest":jcs::sha256_hex(&shown)});
             records.insert(id.clone(), record);
             return Ok(json!({"elicitation_id":id}));
         }

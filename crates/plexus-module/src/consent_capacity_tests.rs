@@ -26,6 +26,10 @@ impl Cards {
     }
 }
 impl ElicitationRoute for Cards {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
     fn call_scoped(
         &self,
         _: &CallScope,
@@ -38,6 +42,8 @@ impl ElicitationRoute for Cards {
             let mut record = params;
             record["elicitation_id"] = json!(id);
             record["state"] = json!("pending");
+            let shown = plexus_core::jcs::canonicalize(&record["transient_preview"]).unwrap();
+            record["preview_digest"] = json!(plexus_core::jcs::sha256_hex(&shown));
             self.records.lock().unwrap().insert(id.clone(), record);
             return Ok(json!({"elicitation_id":id}));
         }

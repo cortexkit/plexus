@@ -29,6 +29,10 @@ fn approved_agent_invoke_reports_original_owner_after_restart() {
 
     struct FilingOnly;
     impl ElicitationRoute for FilingOnly {
+        fn supports_transient_preview(&self) -> bool {
+            true
+        }
+
         fn call_scoped(
             &self,
             _: &CallScope,

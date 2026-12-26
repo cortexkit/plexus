@@ -1201,7 +1201,6 @@ where
                     risk: action.risk_shown(),
                     args: &request.args,
                     preview: &shown,
-                    temporary_preview: email.is_some(),
                     reads_complete: true,
                     args_digest: &args_hash,
                     expires_in_ms: APPROVAL_TTL_MS,
@@ -1233,9 +1232,6 @@ where
                 held.delegates = held.delegates && request.scope_grants_agent;
                 held
             });
-            // Approvals must not store a mail, nor the arguments of a tool that
-            // nobody reviewed, and Plexus keeps them only while the call waits.
-            let temporary = email.is_some() || self.server_listed(&connection.app_key)?;
             let routing = request.routing_context();
             let ensured = match request.call_key.as_deref() {
                 // A call that arrived with a key is stored under the pair
@@ -1256,7 +1252,9 @@ where
                     &offer,
                     self.connector_usage_owner.as_ref(),
                     &routing,
-                    temporary,
+                    // The card shows the arguments, and nobody keeps them once
+                    // it's settled: neither Approvals nor Plexus.
+                    true,
                 ),
                 None => self.store.ensure_action_request(
                     &connection.principal,
@@ -1271,7 +1269,7 @@ where
                     &offer,
                     self.connector_usage_owner.as_ref(),
                     &routing,
-                    temporary,
+                    true,
                 ),
             };
             let request_id = match ensured {

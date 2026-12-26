@@ -3,8 +3,9 @@
 The `consent.request` params Service Connections (Plexus) sends to Approvals
 (Cingulate) for calls whose arguments are hard to show. Recorded by Plexus's own
 test over a real in-process daemon, with an Approvals stand-in that declares
-`card-check-setting/v1` for every card and `transient-preview/v1` and
-`transient-preview-once/v1` for the server-listed tool. The filings carry
+`card-check-setting/v1`, `transient-preview/v1` and `transient-preview-once/v1`.
+Every card shows the arguments as `transient_preview`, which Approvals keeps in
+memory only. No card has a stored `preview`. The filings carry
 `everyday: true`. `requester_ref` and
 `expires_in_ms`, the only members that vary between runs, are replaced with
 `req_fixture` and `60000`.
@@ -20,7 +21,7 @@ Each file but the last is an agent's call to the server-listed tool
 | `cut.json` | A text over the limit. It starts with `Showing the first 80 KiB of <N> KiB` and a blank line. |
 | `withheld-word.json` | One word that looks like a credential is `[withheld]`; the text around it is shown. |
 | `unseen-characters.json` | Characters that nobody can see are written as codes, and a first line says so. |
-| `reviewed-connection.json` | The same short text for a reviewed connection: an ordinary `preview` that Approvals stores. |
+| `reviewed-connection.json` | The same short text for a connection whose actions were reviewed: only the heading is another one, `Will send`. |
 
 What a reader can rely on:
 

@@ -111,6 +111,9 @@ where
                     filed_scope: scope,
                     expires_in_ms: APPROVAL_TTL_MS,
                     per_call_only: false,
+                    reads_complete: self.consent_cards.as_ref().is_some_and(|cards| {
+                        cards.approvals_now().supports_transient_preview_once()
+                    }),
                 },
                 search,
                 &authority.arguments,
@@ -125,7 +128,6 @@ where
                     crate::code_search::DISPLAY_LABEL
                 },
                 &binding.action,
-                None,
                 None,
             )?);
             self.federated_live(caller)?;

@@ -2,10 +2,10 @@
 //!
 //! Every card shows the call's own arguments, so that a person who says yes can
 //! read all that will be sent. Only a credential is left out, and the text says
-//! where. For a tool from a server's own list the card files them as a temporary
-//! preview: Approvals (Cingulate) keeps that text only in memory while the card
-//! is pending and records only its digest. Plexus recomputes the digest from the
-//! held arguments when the card settles, so the person is known to have approved
+//! where. The card files them as a temporary preview, whatever the service:
+//! Approvals (Cingulate) keeps that text only in memory while the card is pending
+//! and records only its digest. Plexus recomputes the digest from the held
+//! arguments when the card settles, so the person is known to have approved
 //! exactly what will be sent.
 
 use serde_json::{json, Value};
@@ -26,8 +26,6 @@ pub(crate) const UNSTORED_LABEL: &str = "What it sends";
 /// The longest heading Approvals accepts, in characters.
 const LABEL_MAX_CHARS: usize = 120;
 /// The largest text Approvals accepts as a temporary preview, in UTF-8 bytes.
-/// An ordinary preview keeps to it too: Approvals stores that text and sends it
-/// to every app with every list of cards.
 pub const TEXT_MAX_BYTES: usize = 81_920;
 /// Shown for a call that sends no arguments.
 const NO_ARGUMENTS: &str = "(no arguments)";
@@ -96,7 +94,7 @@ impl CardPreview {
         !self.cut && !self.withheld
     }
 
-    /// The `preview` or `transient_preview` member of a `consent.request` body.
+    /// The `label` and `text` of a `transient_preview` in a `consent.request` body.
     pub fn to_wire(&self) -> Value {
         json!({"label": self.label, "text": self.text})
     }

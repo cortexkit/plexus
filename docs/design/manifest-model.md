@@ -58,12 +58,13 @@ Without `tools`, discovery continues to hold undeclared tools for review.
 An approval card shows everything the call sends, including for calls from
 paired computers: every argument in full, with `[withheld]` only in place of a
 credential, and characters that nobody could see written as codes. A text over
-80 KiB is cut, and the card says so. For a server-listed tool the card carries
-that text as a temporary preview, which Approvals keeps only while the card is
-pending. A mail goes on its card the same way. If Approvals does not advertise
-the capability for that (`transient-preview/v1`, for a mail
-`transient-preview-once/v1`), the call is refused `consent_unavailable`: no card
-is filed and nothing is sent. `"transient_preview"` on a named tool's override
+80 KiB is cut, and the card says so. Whatever the service, the card carries that
+text as a temporary preview, which Approvals keeps in memory only and only while
+the card is pending. Plexus clears the call's stored arguments when the call
+settles and keeps their hash. If Approvals does not advertise the capability for
+that (`transient-preview/v1`, for a mail `transient-preview-once/v1`), or doesn't
+take the card, the call is refused `consent_unavailable`: no card is filed and
+nothing is sent. `"transient_preview"` on a named tool's override
 once chose the temporary preview. It is still accepted with
 `"tools": "from_server"` and changes nothing.
 

@@ -13,7 +13,10 @@ the generated requester ref and remaining lifetime before replacing them with
 fixed values. The digest, preview, wording, option IDs and effects come from
 the requester. `approve`, `always_exact` and `always_scope` all grant; `deny`
 declines. The Approvals stand-in advertises `card-check-setting/v1`, so the
-filing carries `everyday: true`.
+filing carries `everyday: true`. It also advertises `transient-preview/v1` and
+`transient-preview-once/v1`. The arguments are in `transient_preview`, which
+Approvals keeps in memory only, and `complete: true` says that they are all
+there. No card has a stored `preview`.
 
 To regenerate the sample and its checksum:
 

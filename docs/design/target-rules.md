@@ -84,7 +84,9 @@ choice saves only the rules shown in that offer, for the identity on the card.
 The system keeps the offered choices with the request and checks them against
 the current call before granting new authority. Cards for declared targets show
 the complete secret-filtered argument preview rather than truncating recipient
-lists or message text.
+lists or message text. Approvals keeps that preview in memory only, while the card
+is pending. The labels of the lasting choices, which can name one address or
+domain, are part of the card that it stores.
 
 ## Managing and backing up rules
 

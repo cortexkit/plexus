@@ -260,6 +260,7 @@ fn prepared_body_and_stored_record_share_one_requester_ref() {
             filed_scope: &filed_scope,
             expires_in_ms: 42_000,
             per_call_only: false,
+            reads_complete: false,
         },
         Search::Code,
         &json!({"query":"rust"}),
