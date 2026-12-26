@@ -227,7 +227,10 @@ impl SubcCkcredRoutePeer {
                 let subc_protocol::RouteTarget::ManagementSurface { module_id } = &target else {
                     unreachable!("vault uses the management surface");
                 };
-                tokio::time::timeout(std::time::Duration::from_secs(2), consumer.catalog_list())
+                // Only the vault's own entry: the list of all modules is half a
+                // megabyte, and this runs for every key that a bot needs.
+                let entry = consumer.catalog_snapshot(Some(module_id));
+                tokio::time::timeout(std::time::Duration::from_secs(2), entry)
                     .await
                     .ok()
                     .and_then(Result::ok)

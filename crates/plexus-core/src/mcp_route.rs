@@ -1075,7 +1075,7 @@ impl McpRoutePeer for SubcMcpRoutePeer {
             run_on(runtime, async move {
                 let list = tokio::time::timeout(
                     std::time::Duration::from_secs(2),
-                    consumer.catalog_list(),
+                    consumer.catalog_snapshot(Some(&module_id)),
                 )
                 .await
                 .map_err(|_| McpRouteError::NotSent)?
