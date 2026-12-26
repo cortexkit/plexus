@@ -155,6 +155,9 @@ fn also_waiting(request: &AccessRequest, labels: &BTreeMap<String, String>) -> O
     })
 }
 
+/// What "Don't ask again" does, the same at every service.
+const AFTER_DONT_ASK: &str = "\"Don't ask again\" counts for every Fonso. Tools that need this then leave their lists until you turn asking on again on the plugin's page.";
+
 /// What one kind of sign-in puts on the card. The rest is the same for all.
 struct CardParts {
     title: String,
@@ -162,7 +165,6 @@ struct CardParts {
     /// One permission per line, in words where we have any.
     missing: String,
     on_that_page: String,
-    after_dont_ask: &'static str,
     sign_in: Value,
 }
 
@@ -215,8 +217,6 @@ fn hosted_parts(
         prompt,
         missing: missing_lines,
         on_that_page: on_that_page.into(),
-        // These services list every tool, whatever the sign-in allows.
-        after_dont_ask: "A call that needs it is then refused without asking you.",
         sign_in: json!({
             "label": "Add permission…",
             "provider": provider,
@@ -267,7 +267,7 @@ pub fn request_body(
         "options": [
             {"id": NOT_NOW, "label": "Not now", "effect": "decline"},
             {"id": DONT_ASK, "label": "Don't ask again", "effect": "decline",
-             "detail": parts.after_dont_ask},
+             "detail": AFTER_DONT_ASK},
         ],
         "default": NOT_NOW,
         "urgency": "normal",
@@ -333,7 +333,6 @@ fn mcp_parts(request: &AccessRequest, service: &str, wish: &str) -> CardParts {
         prompt,
         missing,
         on_that_page,
-        after_dont_ask: "Fonsos then see only the tools that this sign-in allows.",
         sign_in: json!({
             "label": "Add access…",
             "provider": "mcp",

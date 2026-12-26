@@ -1546,6 +1546,9 @@ pub(super) fn plugin_outcome(
     mut outcome: plexus_core::governance::DispatchOutcome,
 ) -> Value {
     let challenge = outcome.scope_challenge.take();
+    if let (Some(tool), TransportOutcome::Completed { .. }) = (plugin_tool, &outcome.outcome) {
+        more_access::worked(state, tool);
+    }
     let reply = dispatch_response(outcome);
     match (plugin_tool, challenge) {
         (Some(tool), Some(challenge)) => {

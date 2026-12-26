@@ -547,6 +547,9 @@ pub(super) struct PluginTool {
     pub(super) connection: String,
     pub(super) action: String,
     advertised: bool,
+    /// The tool needs more access, and the person doesn't want to be asked for
+    /// it. So no list has it; a call that names it is still answered.
+    unasked: bool,
     pub(super) learning: AnswerLearning,
     /// The service may hide this tool because the sign-in is too narrow, and
     /// its list doesn't have it. A tool the service once listed keeps its
@@ -590,14 +593,17 @@ impl PluginTool {
     fn program_row(&self) -> Option<ListedRow<'_>> {
         match &self.hidden {
             Some(hidden) => hidden.shown.then(|| hidden.row.listed()),
-            None => self.advertised.then(|| self.definition.listed()),
+            None => (self.advertised && !self.unasked).then(|| self.definition.listed()),
         }
     }
 
     /// The row a flow sees for this tool now, if any. Flows get no hidden
     /// tools: they run without a person who could be asked.
     fn listed_flow_row(&self) -> Option<ListedRow<'_>> {
-        let flow = self.flow.as_ref().filter(|_| self.advertised)?;
+        let flow = self
+            .flow
+            .as_ref()
+            .filter(|_| self.advertised && !self.unasked)?;
         Some(ListedRow {
             tool: &self.definition.tool,
             bytes: flow.bytes,
@@ -897,6 +903,7 @@ impl PluginSnapshot {
         };
         let manifest = store.cached_manifest(&install.key)?;
         let prefix = tool_prefix(&install.package).ok_or_else(invalid)?;
+        let unasked = store.unasked_tools(&install.connection_id)?;
         if manifest.tools.is_some() {
             let (mut hidden, shown) = hidden_tools(store, install, &manifest)?;
             let descriptions: BTreeMap<_, _> = store
@@ -995,6 +1002,7 @@ impl PluginSnapshot {
                     definition: Row::new(definition),
                     flow,
                     connection: install.connection_id.clone(),
+                    unasked: unasked.contains(&action.name),
                     action: action.name,
                     advertised: active,
                     learning,
@@ -1014,6 +1022,8 @@ impl PluginSnapshot {
                     connection: install.connection_id.clone(),
                     action: action.to_owned(),
                     advertised: false,
+                    // `hidden` says whether this one is shown.
+                    unasked: false,
                     learning: AnswerLearning::Off,
                     hidden: Some(hidden),
                 };
@@ -1066,6 +1076,7 @@ impl PluginSnapshot {
                         connection: install.connection_id.clone(),
                         action: action.name.clone(),
                         advertised: true,
+                        unasked: unasked.contains(&action.name),
                         learning: AnswerLearning::Off,
                         hidden: None,
                     }),

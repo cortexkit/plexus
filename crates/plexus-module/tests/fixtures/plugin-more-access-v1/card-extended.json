@@ -35,7 +35,7 @@
         "label": "Not now"
       },
       {
-        "detail": "Fonsos then see only the tools that this sign-in allows.",
+        "detail": "\"Don't ask again\" counts for every Fonso. Tools that need this then leave their lists until you turn asking on again on the plugin's page.",
         "effect": "decline",
         "id": "dont_ask",
         "label": "Don't ask again"

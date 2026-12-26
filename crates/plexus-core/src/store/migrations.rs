@@ -2282,6 +2282,26 @@ CREATE TABLE github_former_names (
 );
 ",
     },
+    // The tools that a plugin's service refused because the person's sign-in is too narrow, each
+    // with the sign-in that it was refused with (`refused_tools.rs`). `granted` is what the vault
+    // said about the permissions of that sign-in then. `worked` says that the tool also worked
+    // with it. The table starts empty: an older version didn't note which tool was refused.
+    Migration {
+        version: 118,
+        statements: "
+CREATE TABLE access_refused_tools (
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    tool TEXT NOT NULL,
+    credential_id TEXT NOT NULL,
+    signed_in_at_ms INTEGER,
+    granted TEXT,
+    worked INTEGER NOT NULL CHECK(worked IN (0, 1)),
+    PRIMARY KEY (principal, connection_id, tool),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
+);
+",
+    },
 ];
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
