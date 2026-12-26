@@ -844,9 +844,14 @@ fn with_call_observer(
 /// Add the pre-write catalog check to the engine. Before a write or
 /// destructive action is sent, the connection's stored catalog of vendor
 /// actions must be current; the check refreshes it from the vendor when it is
-/// stale. Reads skip the check. When the check refreshes the catalog or
-/// refuses, an audit row is written for the call being checked, and a refused
-/// write is not sent.
+/// stale. When the check refreshes the catalog or refuses, an audit row is
+/// written for the call being checked, and a refused write is not sent.
+///
+/// Reads skip the check, and a read is what the stored catalog calls one. For a
+/// tool that the service lists itself, that is what the service said when its
+/// list was last read. If the service has since made it a writing tool, it still
+/// runs as a read, without a card, until the list is read again. This check
+/// can't protect from a service that says something false about its own tools.
 fn with_freshness_check(
     engine: FacadeEngine,
     store: &Arc<PlexusStore>,

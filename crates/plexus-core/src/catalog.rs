@@ -744,6 +744,8 @@ impl CatalogReconciler {
 
     /// Check that the stored connection and action are fresh enough for a
     /// write, using the action's risk level to determine the required freshness.
+    /// The risk is the stored one, so a tool that was a read when the list was
+    /// last read counts as fresh, even if the service has changed it since.
     pub fn ensure_fresh_for_action(
         &self,
         principal: &str,
