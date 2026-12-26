@@ -1413,6 +1413,43 @@ mod tests {
     }
 
     #[test]
+    fn a_ci_watch_takes_no_argument_but_its_repository() {
+        let store = fixture(true);
+        let subscribe = |args: Value| {
+            store
+                .subscribe_with_cursor_state(
+                    "direct",
+                    CI,
+                    "list_workflow_runs",
+                    300,
+                    &json!({}),
+                    &args,
+                )
+                .unwrap()
+        };
+        for (key, value) in [
+            ("status", json!("failure")),
+            ("page", json!(2)),
+            ("created", json!(">=2026-01-01")),
+        ] {
+            let mut args = json!({"owner":"owner","repo":"repo"});
+            args[key] = value;
+            let refusal = subscribe(args).unwrap_err();
+            assert_eq!(
+                refusal,
+                SubscriptionRefusal::FixedArgCursorOwned(key.into())
+            );
+        }
+        // A name that the action doesn't have at all is still called unknown.
+        assert_eq!(
+            subscribe(json!({"owner":"owner","repo":"repo","branch":"main"})).unwrap_err(),
+            SubscriptionRefusal::FixedArgNotDeclared("branch".into())
+        );
+        assert!(store.ci_repository_watches().unwrap().is_empty());
+        subscribe(json!({"owner":"owner","repo":"repo"})).unwrap();
+    }
+
+    #[test]
     fn asking_for_one_repositorys_watch_uses_the_index() {
         let store = fixture(false);
         let plan = store
