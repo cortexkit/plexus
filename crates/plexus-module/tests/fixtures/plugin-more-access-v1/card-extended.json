@@ -4,7 +4,7 @@
     "asked_by": {
       "agent_id": "agent-cedar"
     },
-    "dedup_key": "access:access-0000000000000000",
+    "dedup_key": "access:connection:plugin-cortexkit__cloudflare",
     "default": "not_now",
     "facts": [
       {
@@ -43,7 +43,8 @@
     ],
     "prompt": "Cedar wants to use “Execute” in Cloudflare. The sign-in doesn't allow that yet. You decide on Cloudflare's own page, and only there a permission is added.",
     "scope": {
-      "connection_id": "plugin-cortexkit__cloudflare"
+      "connection_id": "plugin-cortexkit__cloudflare",
+      "request_id": "access-0000000000000000"
     },
     "sign_in": {
       "id": "oauth:mcp:mcp.example.test",

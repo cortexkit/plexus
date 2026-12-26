@@ -2339,6 +2339,22 @@ UPDATE web_search_auto_connections AS a SET ended_reason = COALESCE((
 WHERE a.revoked_at_ms IS NOT NULL;
 ",
     },
+    // A connection can have several requests in succession. Keep the creation
+    // time of the request whose unfinished filing needs to be looked up.
+    Migration {
+        version: 123,
+        statements: "
+ALTER TABLE access_unanswered_filings ADD COLUMN request_created_at_ms INTEGER;
+DROP TRIGGER access_request_deleted_while_filing;
+CREATE TRIGGER access_request_deleted_while_filing AFTER DELETE ON access_requests
+WHEN OLD.filing IS NOT NULL
+BEGIN
+    INSERT INTO access_unanswered_filings(request_id, connection_id, created_at_ms, request_created_at_ms)
+    VALUES (OLD.request_id, OLD.connection_id, unixepoch() * 1000, OLD.created_at_ms)
+    ON CONFLICT DO NOTHING;
+END;
+",
+    },
 ];
 
 const OPEN_QUESTIONS: &str = include_str!("migrations/open_questions.sql");

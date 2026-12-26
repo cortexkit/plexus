@@ -740,7 +740,8 @@ impl Follow {
                 open = true;
                 continue;
             }
-            match cards.find_sign_in_card(key) {
+            match cards.find_sign_in_card(key, &filing.connection_id, filing.request_created_at_ms)
+            {
                 Ok(card_id) => {
                     self.retries.remove(key);
                     store.unanswered_filing_looked_up(&filing, card_id.as_deref(), now)?;
@@ -771,7 +772,7 @@ impl Follow {
         // Read before a change: filing on an answered card would open a new one
         // right after the person said no.
         if let Some(card_id) = request.card_id.as_deref() {
-            match cards.sign_in_card(card_id) {
+            match cards.sign_in_card(request, card_id) {
                 Ok(SignInCardState::Open) => {
                     self.retries.remove(key);
                 }
@@ -808,7 +809,7 @@ impl Follow {
         }
         if request.unanswered_filing && request.card_id.is_none() {
             // The card of the earlier filing can be there, and even answered.
-            match cards.find_sign_in_card(&request.request_id) {
+            match cards.find_sign_in_card(&request.request_id, key, Some(request.created_at_ms)) {
                 Ok(Some(card_id)) => {
                     store.access_card_found(request, &card_id, now)?;
                     let requests = store.access_requests()?;

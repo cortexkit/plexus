@@ -226,10 +226,34 @@ fn hosted_parts(
     }
 }
 
-/// The key of a request's card. Each request has its own, so that a card found by it can't be
-/// that of an earlier request for the same connection, which the person has answered already.
-fn dedup_key(request_id: &str) -> String {
+fn legacy_key(request_id: &str) -> String {
     format!("access:{request_id}")
+}
+
+/// A restored store can have forgotten the request, but not the connection.
+fn connection_key(connection_id: &str) -> String {
+    format!("access:connection:{connection_id}")
+}
+
+fn belongs_to_filing(
+    record: &Value,
+    request_id: &str,
+    connection_id: &str,
+    created_at_ms: Option<i64>,
+) -> bool {
+    if let Some(since) = created_at_ms {
+        if !record["created_at_ms"]
+            .as_i64()
+            .is_some_and(|at| at >= since)
+        {
+            return false;
+        }
+    }
+    record["dedup_key"] == legacy_key(request_id)
+        || (created_at_ms.is_some()
+            && record["dedup_key"] == connection_key(connection_id)
+            && record["scope"]["connection_id"] == connection_id
+            && record["scope"]["request_id"] == request_id)
 }
 
 /// The filing for an open request. Filing it again changes the open card.
@@ -256,10 +280,10 @@ pub fn request_body(
     }
     let mut body = json!({
         "kind": "consent",
-        "dedup_key": dedup_key(&request.request_id),
-        // Approvals wants to know what a card is about, and replaces the open
-        // card when this changes. So only the connection stands here.
-        "scope": {"connection_id": request.connection_id},
+        "dedup_key": connection_key(&request.connection_id),
+        // A new request replaces an open card about the same connection. The
+        // request id lets a retry find only the card it actually filed.
+        "scope": {"connection_id": request.connection_id, "request_id": request.request_id},
         "title": parts.title,
         "prompt": parts.prompt,
         "facts": facts,
@@ -448,6 +472,8 @@ impl ConsentCards {
     pub fn find_sign_in_card(
         &self,
         request_id: &str,
+        connection_id: &str,
+        created_at_ms: Option<i64>,
     ) -> Result<Option<String>, ElicitationCallError> {
         let approvals = self.approvals_now();
         if !approvals.provides(CAPABILITY) && !approvals.provides(HOSTED_CAPABILITY) {
@@ -457,23 +483,57 @@ impl ConsentCards {
         if !approvals.provides(GET_BY_KEY_CAPABILITY) {
             return Ok(None);
         }
-        let params = json!({"dedup_key": dedup_key(request_id)});
+        let current = created_at_ms.map(|_| connection_key(connection_id));
+        for key in current
+            .into_iter()
+            .chain(std::iter::once(legacy_key(request_id)))
+        {
+            let params = json!({"dedup_key": key});
+            match self
+                .route
+                .call_unscoped(CONSENT_GET, params, CONTROL_RPC_TIMEOUT)
+            {
+                Ok(record)
+                    if belongs_to_filing(&record, request_id, connection_id, created_at_ms) =>
+                {
+                    return record["elicitation_id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .map(|id| Some(id.to_owned()))
+                        .ok_or(ElicitationCallError::Transport);
+                }
+                Ok(_) => {}
+                Err(error) if card_unknown(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn sign_in_card(
+        &self,
+        request: &AccessRequest,
+        card_id: &str,
+    ) -> Result<SignInCardState, ElicitationCallError> {
+        let params = json!({"elicitation_id": card_id});
         match self
             .route
             .call_unscoped(CONSENT_GET, params, CONTROL_RPC_TIMEOUT)
         {
-            Ok(record) => record["elicitation_id"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .map(|id| Some(id.to_owned()))
-                .ok_or(ElicitationCallError::Transport),
-            Err(error) if card_unknown(&error) => Ok(None),
+            Ok(record)
+                if belongs_to_filing(
+                    &record,
+                    &request.request_id,
+                    &request.connection_id,
+                    Some(request.created_at_ms),
+                ) =>
+            {
+                card_state(&record, card_id)
+            }
+            Ok(_) => Ok(SignInCardState::Ended),
+            Err(error) if card_unknown(&error) => Ok(SignInCardState::Ended),
             Err(error) => Err(error),
         }
-    }
-
-    pub fn sign_in_card(&self, card_id: &str) -> Result<SignInCardState, ElicitationCallError> {
-        self.sign_in_call(CONSENT_GET, json!({"elicitation_id": card_id}), card_id)
     }
 
     /// Close the card. When the person was faster, the reply holds that answer.
@@ -519,6 +579,7 @@ mod tests {
         AccessRequest {
             connection_id: "plugin-cortexkit__cloudflare".into(),
             request_id: "access-1".into(),
+            created_at_ms: 10,
             credential_id: "oauth:mcp:mcp.cloudflare.com-08594bff".into(),
             resource: "https://mcp.cloudflare.com/mcp".into(),
             signed_in_at_ms: None,
@@ -551,6 +612,23 @@ mod tests {
         ["Cedar", "Birch", "CUE", "ADA", "BOB"]
             .map(|name| (name.to_lowercase(), name.to_owned()))
             .into()
+    }
+
+    #[test]
+    fn a_connection_key_lookup_still_has_to_match_the_request_and_its_time() {
+        let mut record = json!({
+            "dedup_key": connection_key("notion"),
+            "scope": {"connection_id": "notion", "request_id": "new"},
+            "created_at_ms": 19,
+            "state": "answered",
+        });
+        assert!(!belongs_to_filing(&record, "new", "notion", Some(20)));
+        record["created_at_ms"] = json!(20);
+        assert!(!belongs_to_filing(&record, "old", "notion", Some(10)));
+        assert!(belongs_to_filing(&record, "new", "notion", Some(20)));
+        record["dedup_key"] = json!(legacy_key("old"));
+        record["scope"] = json!({"connection_id": "notion"});
+        assert!(belongs_to_filing(&record, "old", "notion", Some(10)));
     }
 
     #[test]
