@@ -540,6 +540,29 @@ fn reference_dispatch_rejects_mismatched_resolved_id_without_sending_or_leaking(
 }
 
 #[test]
+fn an_unknown_outcome_says_its_cause_when_there_is_one() {
+    let fixture = Fixture::new("unknown-outcome-cause");
+    let mut result = fixture
+        .state
+        .runtime
+        .engine
+        .revalidate_and_dispatch(&fixture.reserve());
+    result.outcome = TransportOutcome::OutcomeUnknown;
+    for (cause, message) in [
+        (None, "vendor outcome is unresolved"),
+        (
+            Some("The program took too long."),
+            "The program took too long.",
+        ),
+    ] {
+        result.unknown_cause = cause;
+        let reply = dispatch_response(result.clone());
+        assert_eq!(reply["result"]["transmission"], "outcome_unknown");
+        assert_eq!(reply["result"]["message"], message);
+    }
+}
+
+#[test]
 fn rebind_rejects_mismatched_resolved_id_without_mutating_or_leaking() {
     if std::env::var_os("PLEXUS_LOG_STDERR_CHILD").is_none() {
         let stderr = module_diagnostic_output(

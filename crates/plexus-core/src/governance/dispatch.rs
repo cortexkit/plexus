@@ -244,6 +244,7 @@ where
                                 error_signal: None,
                                 rejected_query: None,
                                 scope_challenge: None,
+                                unknown_cause: None,
                                 reconciliation: None,
                                 reservation_id: reservation.reservation_id.clone(),
                                 transmission: TransmissionState::NotSent,
