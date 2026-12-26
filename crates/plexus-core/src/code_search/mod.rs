@@ -294,43 +294,6 @@ impl CodeSearchService {
         )
     }
 
-    pub fn search_federated<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
-        &self,
-        engine: &GovernanceEngine<C, T>,
-        caller: &crate::federated::FederatedCaller,
-        arguments: &Map<String, Value>,
-        scope: Option<&CallScope>,
-        relay_origin: Option<&RelayOrigin>,
-    ) -> Result<CodeSearchResponse, CodeSearchRefusal> {
-        self.search_federated_held(engine, caller, arguments, scope, relay_origin, None)
-    }
-
-    /// Search with the admitted route's `held-reply/v1` declaration and reply
-    /// deadline. The optional `wait` pair comes from the binding, not arguments.
-    #[allow(clippy::too_many_arguments)]
-    pub fn search_federated_held<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
-        &self,
-        engine: &GovernanceEngine<C, T>,
-        caller: &crate::federated::FederatedCaller,
-        arguments: &Map<String, Value>,
-        scope: Option<&CallScope>,
-        relay_origin: Option<&RelayOrigin>,
-        wait: Option<(bool, Instant)>,
-    ) -> Result<CodeSearchResponse, CodeSearchRefusal> {
-        self.search_call(
-            engine,
-            arguments,
-            CodeSearchCall {
-                principal: "reserved:callosum",
-                scope,
-                relay_origin,
-                federated: Some(caller),
-                federated_wait: wait,
-                throttle_wait: None,
-            },
-        )
-    }
-
     /// Run one search with everything the admitted route says about the call.
     pub fn search_call<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         &self,

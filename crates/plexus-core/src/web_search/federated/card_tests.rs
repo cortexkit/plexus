@@ -88,18 +88,7 @@ fn search_until(
 ) -> Result<bool, Value> {
     let wait = Some((declared, deadline));
     match f.tool {
-        Tool::Code => f
-            .code
-            .search_federated_held(
-                &f.engine,
-                caller,
-                args.as_object().unwrap(),
-                Some(&scope()),
-                None,
-                wait,
-            )
-            .map(|_| false)
-            .map_err(|e| e.to_wire()),
+        Tool::Code => f.search_code(caller, args, Some(&scope()), wait),
         _ => f
             .web
             .search_federated_held(
