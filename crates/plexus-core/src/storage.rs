@@ -431,9 +431,9 @@ pub struct PlexusStore {
     fleet_recheck: tokio::sync::Notify,
     outbox_ready: tokio::sync::Notify,
     hub_events_ready: tokio::sync::Notify,
-    /// When the newest of this computer's own events was sent whose copy came
-    /// back from the hub since the start. 0 before the first.
-    hub_returned_sent_at_ms: std::sync::atomic::AtomicI64,
+    /// When the hub got the newest event that it delivered here since the start,
+    /// from any computer. 0 before the first.
+    hub_delivered_up_to_ms: std::sync::atomic::AtomicI64,
     pub(crate) usage_outbox: usage_outbox::Wake,
     github_bot_binding_changed: tokio::sync::Notify,
     github_vault_view: std::sync::RwLock<github_bot_grants::VaultView>,
@@ -708,7 +708,7 @@ impl PlexusStore {
             plugin_recovery: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
             hub_events_ready: tokio::sync::Notify::new(),
-            hub_returned_sent_at_ms: Default::default(),
+            hub_delivered_up_to_ms: Default::default(),
             usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
             github_vault_view: Default::default(),

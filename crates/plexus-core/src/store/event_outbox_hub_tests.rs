@@ -505,6 +505,7 @@ fn an_event_is_sent_again_ten_minutes_after_the_hub_took_it() {
     let sent = store.pending_hub_events(10).unwrap();
     store.mark_hub_published(&keys).unwrap();
     store.consume_hub_event(&sent[1]).unwrap();
+    store.note_hub_delivery(crate::now_ms());
     let minutes = |minutes: i64| 1_000_000_000 + minutes * 60_000;
     store
         .inner
@@ -641,32 +642,52 @@ fn stamps_of_both_versions_keep_the_first_time_and_end_the_wait() {
     assert!(!store.notices_waiting().unwrap());
 }
 
+/// Any later event that the hub delivers shows that the way from there is open,
+/// also one that another computer observed.
 #[test]
 fn nothing_is_sent_again_while_nothing_comes_back() {
     let store = store();
     subscription(&store, "a", "ordered_timestamp");
-    let keys: Vec<String> = (1..=2).map(|number| format!("{number:064x}")).collect();
-    for (number, key) in keys.iter().enumerate() {
-        commit(
-            &store,
-            "a",
-            &[input(&json!({"number": number}), key, &headers("p"))],
-        );
-    }
-    let sent = store.pending_hub_events(10).unwrap();
-    store.mark_hub_published(&keys).unwrap();
+    let key = format!("{:064x}", 1);
+    commit(
+        &store,
+        "a",
+        &[input(&json!({"number": 1}), &key, &headers("p"))],
+    );
+    store.mark_hub_published(&[key]).unwrap();
     let hour = 60 * 60_000;
+    let sent = crate::now_ms() - hour;
     store
         .inner
-        .with_conn_fenced(|conn| {
-            conn.execute(
-                "UPDATE event_outbox SET hub_sent_at_ms=hub_sent_at_ms-?1 WHERE event_key=?2",
-                (hour, &keys[0]),
-            )
-        })
+        .with_conn_fenced(|conn| conn.execute("UPDATE event_outbox SET hub_sent_at_ms=?1", [sent]))
         .unwrap();
+    let again = || {
+        store
+            .requeue_unreturned_hub_events(crate::now_ms())
+            .unwrap()
+    };
+    assert_eq!(again(), 0);
+    store.note_hub_delivery(sent - 1);
+    assert_eq!(again(), 0, "that one came before");
+    store.note_hub_delivery(sent + 1);
+    assert_eq!(again(), 1);
+}
+
+/// Taken as it is, a time that lies ahead would make every event sent before it
+/// look lost, also one that is still on its way.
+#[test]
+fn a_hub_whose_clock_is_fast_proves_nothing_about_later_events() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let key = format!("{:064x}", 1);
+    commit(
+        &store,
+        "a",
+        &[input(&json!({"number": 1}), &key, &headers("p"))],
+    );
+    let hour = 60 * 60_000;
+    store.note_hub_delivery(crate::now_ms() + hour);
+    store.mark_hub_published(&[key]).unwrap();
     let later = crate::now_ms() + hour;
     assert_eq!(store.requeue_unreturned_hub_events(later).unwrap(), 0);
-    store.consume_hub_event(&sent[1]).unwrap();
-    assert_eq!(store.requeue_unreturned_hub_events(later).unwrap(), 1);
 }

@@ -3292,7 +3292,7 @@ mod tests {
             fleet_recheck: Default::default(),
             outbox_ready: tokio::sync::Notify::new(),
             hub_events_ready: tokio::sync::Notify::new(),
-            hub_returned_sent_at_ms: Default::default(),
+            hub_delivered_up_to_ms: Default::default(),
             usage_outbox: Default::default(),
             github_bot_binding_changed: Default::default(),
             github_vault_view: Default::default(),

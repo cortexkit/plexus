@@ -526,11 +526,13 @@ async fn a_restored_store_sends_an_event_again_that_the_hub_already_gave_back() 
     drop(messages);
     drop(watcher);
 
-    // Whatever is sent and comes back later shows that the hub has nothing left
-    // for this computer from before.
+    // Another computer watches GitHub now. An event that it observes and that
+    // arrives here shows that the hub has nothing left from before.
     let restored = open_test_store(&backup);
-    poll(&restored, &sub, &"b".repeat(64), json!({"number":8}));
-    assert_eq!(publish_pending(&bus.admin, &restored).await, Ok(1));
+    let (_other_scratch, other) = test_store("hub-restore-other");
+    let sub = seed_connection_and_subscription(&other, "conn-github");
+    poll(&other, &sub, &"b".repeat(64), json!({"number":8}));
+    assert_eq!(publish_pending(&bus.admin, &other).await, Ok(1));
     let mut messages = subscribe(&bus.admin, &box_id, wait).await.unwrap();
     let copy = next(&mut messages).await;
     commit(&restored, &copy).await.unwrap();
