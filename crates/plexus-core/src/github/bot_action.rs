@@ -1,11 +1,13 @@
 //! The facade's supported GitHub requests and the calls each request can make.
 
+/// Whose number `target.number` is. GitHub calls it differently on each route.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Number {
     Issue,
     PullRequest,
 }
 
+/// How the request looks on the wire, and so which fields it may have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestShape {
     Speech,
@@ -20,6 +22,8 @@ pub enum RequestShape {
     Run(RunShape),
 }
 
+/// Requests that keep everything in `target` and `body`, with a closed list of
+/// fields in each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nested {
     PrEdit,
@@ -40,8 +44,13 @@ pub enum RunShape {
     Dispatch,
 }
 
+/// Whose the thing must be before the bot may change it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Owner {
+    /// Also for a workflow run: it belongs to the repository, not to the bot
+    /// that started it. A repeat reads the run first for another reason,
+    /// because the run's code may come from a fork. Cancelling runs nothing,
+    /// and a start takes its code from the repository itself.
     Anybody,
     OwnComment,
     OwnLastComment,
@@ -53,6 +62,7 @@ pub enum Owner {
     ThreadInRepository,
 }
 
+/// How the write goes to GitHub, and what its reply must look like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sent {
     Rest,
@@ -71,6 +81,7 @@ pub enum Sent {
     Run,
 }
 
+/// What the caller learns after the write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
     UrlAndId,
@@ -88,6 +99,7 @@ pub enum Answer {
     WorkflowDispatched,
 }
 
+/// What one read can show about a write whose reply was lost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookUp {
     IssueState,
@@ -99,6 +111,7 @@ pub enum LookUp {
     Draft(bool),
 }
 
+/// How a write gets its arguments from the request's.
 #[derive(Clone, Copy)]
 pub(super) enum LegArgs {
     Mapped,
@@ -111,8 +124,11 @@ pub(super) enum LegArgs {
     RemoveAssignees,
 }
 
+/// One write that an action can send.
 pub struct Leg {
+    /// The catalog's name of the write.
     pub action: &'static str,
+    /// The request may not need it, or GitHub may already be in that state.
     pub may_be_left_out: bool,
     pub looked_up: Option<LookUp>,
     pub(super) args: LegArgs,
@@ -130,11 +146,13 @@ pub struct Description {
     /// Fields mapping may carry on to the reads and writes. Individual calls
     /// lower and filter these fields to the catalog action's own arguments.
     pub arguments: &'static [&'static str],
-    pub number: Number,
+    /// None if the request names no issue and no pull request by number.
+    pub number: Option<Number>,
     pub shape: RequestShape,
     pub owner: Owner,
     pub sent: Sent,
     pub answer: Answer,
+    /// What the person calls it, for sentences.
     pub command: &'static str,
 }
 
@@ -253,7 +271,7 @@ describe_actions! {
         writes: &[COMMENT],
         reads: &[],
         arguments: &["issue_number", "body"],
-        number: Number::Issue,
+        number: Some(Number::Issue),
         shape: RequestShape::Speech,
         owner: Owner::Anybody,
         sent: Sent::Rest,
@@ -266,7 +284,7 @@ describe_actions! {
         writes: &[COMMENT_EDIT],
         reads: &["github.issue_comments.list", "github.issue_comment.get"],
         arguments: &["issue_number", "comment_id", "body"],
-        number: Number::Issue,
+        number: Some(Number::Issue),
         shape: RequestShape::Speech,
         owner: Owner::OwnLastComment,
         sent: Sent::Rest,
@@ -279,7 +297,7 @@ describe_actions! {
         writes: &[COMMENT_EDIT],
         reads: &["github.issue_comment.get"],
         arguments: &["issue_number", "comment_id", "body"],
-        number: Number::Issue,
+        number: Some(Number::Issue),
         shape: RequestShape::Speech,
         owner: Owner::OwnComment,
         sent: Sent::Rest,
@@ -292,7 +310,7 @@ describe_actions! {
         writes: &[leg("add_pr_review", false, None, LegArgs::Mapped)],
         reads: &[],
         arguments: &["pull_number", "body", "event"],
-        number: Number::PullRequest,
+        number: Some(Number::PullRequest),
         shape: RequestShape::PrReview,
         owner: Owner::Anybody,
         sent: Sent::Rest,
@@ -305,7 +323,7 @@ describe_actions! {
         writes: &[leg("add_reaction", false, None, LegArgs::Mapped)],
         reads: &[],
         arguments: &["issue_number", "content"],
-        number: Number::Issue,
+        number: Some(Number::Issue),
         shape: RequestShape::Reaction,
         owner: Owner::Anybody,
         sent: Sent::Rest,
@@ -318,7 +336,7 @@ describe_actions! {
         writes: &[leg("create_issue", false, None, LegArgs::Mapped)],
         reads: &[],
         arguments: &["title", "body", "labels"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Speech,
         owner: Owner::Anybody,
         sent: Sent::Rest,
@@ -331,7 +349,7 @@ describe_actions! {
         writes: &[ISSUE_EDIT, LABEL_ADD, LABEL_REMOVE, ASSIGNEE_ADD, ASSIGNEE_REMOVE],
         reads: &["github.issue.get"],
         arguments: &["issue_number", "title", "body", "labels", "assignees", "add_labels", "remove_labels", "add_assignees", "remove_assignees"],
-        number: Number::Issue,
+        number: Some(Number::Issue),
         shape: RequestShape::IssueEdit,
         owner: Owner::OwnIssue,
         sent: Sent::Rest,
@@ -346,7 +364,7 @@ describe_actions! {
         // The repository comes from the binding, not GitHub's head_repo option.
         // The shim cannot set maintainer_can_modify or file from an issue either.
         arguments: &["title", "body", "base", "head", "draft"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::PrCreate,
         owner: Owner::Anybody,
         sent: Sent::Rest,
@@ -359,7 +377,7 @@ describe_actions! {
         writes: &[STATE_COMMENT, CLOSE],
         reads: &[],
         arguments: &["issue_number", "state", "state_reason", "comment"],
-        number: Number::Issue,
+        number: Some(Number::Issue),
         shape: RequestShape::Close,
         owner: Owner::Anybody,
         sent: Sent::Rest,
@@ -372,7 +390,7 @@ describe_actions! {
         writes: &[STATE_COMMENT, REOPEN],
         reads: &[],
         arguments: &["issue_number", "state", "comment"],
-        number: Number::Issue,
+        number: Some(Number::Issue),
         shape: RequestShape::Reopen,
         owner: Owner::Anybody,
         sent: Sent::Rest,
@@ -385,7 +403,7 @@ describe_actions! {
         writes: &[PR_READY],
         reads: &["github.pull_request.get"],
         arguments: &["pull_number"],
-        number: Number::PullRequest,
+        number: Some(Number::PullRequest),
         shape: RequestShape::PrReady,
         owner: Owner::OwnPullRequest,
         sent: Sent::PullRequestState { mutation: "markPullRequestReadyForReview", draft: false },
@@ -398,7 +416,7 @@ describe_actions! {
         writes: &[PR_DRAFT],
         reads: &["github.pull_request.get"],
         arguments: &["pull_number"],
-        number: Number::PullRequest,
+        number: Some(Number::PullRequest),
         shape: RequestShape::PrReady,
         owner: Owner::OwnPullRequest,
         sent: Sent::PullRequestState { mutation: "convertPullRequestToDraft", draft: true },
@@ -411,7 +429,7 @@ describe_actions! {
         writes: &[leg("enqueue_pull_request", true, None, LegArgs::Mapped)],
         reads: &["github.pull_request.queue_state.get"],
         arguments: &["pull_number", "expected_head_sha"],
-        number: Number::PullRequest,
+        number: Some(Number::PullRequest),
         shape: RequestShape::Nested(Nested::PrEnqueue),
         owner: Owner::OwnPullRequest,
         sent: Sent::MergeQueue { mutation: "enqueuePullRequest", queued: true },
@@ -424,7 +442,7 @@ describe_actions! {
         writes: &[leg("dequeue_pull_request", true, None, LegArgs::Mapped)],
         reads: &["github.pull_request.queue_state.get"],
         arguments: &["pull_number"],
-        number: Number::PullRequest,
+        number: Some(Number::PullRequest),
         shape: RequestShape::Nested(Nested::PrDequeue),
         owner: Owner::OwnPullRequest,
         sent: Sent::MergeQueue { mutation: "dequeuePullRequest", queued: false },
@@ -437,7 +455,7 @@ describe_actions! {
         writes: &[PR_EDIT],
         reads: &["github.pull_request.get"],
         arguments: &["pull_number", "title", "body", "base"],
-        number: Number::PullRequest,
+        number: Some(Number::PullRequest),
         shape: RequestShape::Nested(Nested::PrEdit),
         owner: Owner::OwnPullRequest,
         sent: Sent::Rest,
@@ -450,7 +468,7 @@ describe_actions! {
         writes: &[leg("reply_to_review_comment", false, None, LegArgs::Mapped)],
         reads: &[],
         arguments: &["pull_number", "comment_id", "body"],
-        number: Number::PullRequest,
+        number: Some(Number::PullRequest),
         shape: RequestShape::Nested(Nested::ReviewReply),
         owner: Owner::Anybody,
         sent: Sent::Rest,
@@ -463,7 +481,7 @@ describe_actions! {
         writes: &[leg("resolve_review_thread", false, None, LegArgs::Mapped)],
         reads: &["github.review_thread.get", "github.pull_request.get"],
         arguments: &["thread_id"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Nested(Nested::ReviewThread),
         owner: Owner::OwnThreadPullRequest,
         sent: Sent::ReviewThread { mutation: "resolveReviewThread", resolved: true },
@@ -476,7 +494,7 @@ describe_actions! {
         writes: &[leg("unresolve_review_thread", false, None, LegArgs::Mapped)],
         reads: &["github.review_thread.get"],
         arguments: &["thread_id"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Nested(Nested::ReviewThread),
         owner: Owner::ThreadInRepository,
         sent: Sent::ReviewThread { mutation: "unresolveReviewThread", resolved: false },
@@ -489,7 +507,7 @@ describe_actions! {
         writes: &[leg("create_pull_request_stack", false, None, LegArgs::Mapped)],
         reads: &["github.pull_request.get"],
         arguments: &["pull_requests"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Nested(Nested::StackCreate),
         owner: Owner::OwnPullRequests,
         sent: Sent::Rest,
@@ -502,7 +520,7 @@ describe_actions! {
         writes: &[leg("add_to_pull_request_stack", false, None, LegArgs::Mapped)],
         reads: &["github.pull_request.get"],
         arguments: &["stack_number", "pull_requests"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Nested(Nested::StackAdd),
         owner: Owner::OwnPullRequests,
         sent: Sent::Rest,
@@ -515,7 +533,7 @@ describe_actions! {
         writes: &[leg("unstack_pull_requests", false, None, LegArgs::Mapped)],
         reads: &["github.stack.get"],
         arguments: &["stack_number"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Nested(Nested::StackUnstack),
         owner: Owner::OwnStackPullRequests,
         sent: Sent::Rest,
@@ -528,7 +546,7 @@ describe_actions! {
         writes: &[leg("cancel_workflow_run", false, None, LegArgs::Mapped)],
         reads: &[],
         arguments: &["run_id"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Run(RunShape::Cancel),
         owner: Owner::Anybody,
         sent: Sent::Run,
@@ -541,7 +559,7 @@ describe_actions! {
         writes: &[leg("force_cancel_workflow_run", false, None, LegArgs::Mapped)],
         reads: &[],
         arguments: &["run_id"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Run(RunShape::Cancel),
         owner: Owner::Anybody,
         sent: Sent::Run,
@@ -554,7 +572,7 @@ describe_actions! {
         writes: &[leg("rerun_workflow_run", false, None, LegArgs::Mapped)],
         reads: &["github.actions.run.get"],
         arguments: &["run_id", "enable_debug_logging"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Run(RunShape::Rerun),
         owner: Owner::Anybody,
         sent: Sent::Run,
@@ -567,7 +585,7 @@ describe_actions! {
         writes: &[leg("rerun_failed_workflow_jobs", false, None, LegArgs::Mapped)],
         reads: &["github.actions.run.get"],
         arguments: &["run_id", "enable_debug_logging"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Run(RunShape::Rerun),
         owner: Owner::Anybody,
         sent: Sent::Run,
@@ -581,7 +599,7 @@ describe_actions! {
         // Only the job says which run it belongs to.
         reads: &["github.actions.job.get", "github.actions.run.get"],
         arguments: &["job_id", "enable_debug_logging"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Run(RunShape::JobRerun),
         owner: Owner::Anybody,
         sent: Sent::Run,
@@ -594,7 +612,7 @@ describe_actions! {
         writes: &[leg("dispatch_workflow", false, None, LegArgs::Mapped)],
         reads: &[],
         arguments: &["workflow_id", "ref", "inputs"],
-        number: Number::Issue,
+        number: None,
         shape: RequestShape::Run(RunShape::Dispatch),
         owner: Owner::Anybody,
         sent: Sent::Run,

@@ -562,10 +562,13 @@ pub fn map(
             .ok_or("request_field_forbidden{field: number}")?;
         // The same target field addresses issues and PRs on different routes.
         let field = match description.number {
-            Number::Issue => "issue_number",
-            Number::PullRequest => "pull_number",
+            Some(Number::Issue) => Some("issue_number"),
+            Some(Number::PullRequest) => Some("pull_number"),
+            None => None,
         };
-        body.insert(field.into(), Value::from(parsed));
+        if let Some(field) = field {
+            body.insert(field.into(), Value::from(parsed));
+        }
     }
     if let Some(id) = request.pointer("/target/comment_id") {
         let parsed = id
