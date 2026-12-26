@@ -311,6 +311,21 @@ async fn a_flow_that_asks_again_keeps_its_watch_without_a_key_or_any_question() 
     assert_eq!(c.audited(), ["outside", "outside", "outside", "ended"]);
 }
 
+/// Agents and Projects is away for some seconds while it is updated. The flow asks
+/// once and would take a refusal as the end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_short_silence_of_agents_and_projects_is_waited_for() {
+    let c = Computer::new();
+    c.f.watch_whole(ISSUES, "list_issues", 0, "outside", "repo");
+    c.fleet.set_down_for(2);
+    assert_eq!(
+        c.ensure("ada", ensure(REPO, 7, tomorrow())).await,
+        existing("issue", json!(7))
+    );
+    assert_eq!(c.fleet.asked().len(), 3);
+    assert_eq!(c.audited(), ["existing"]);
+}
+
 /// Without an answer of Agents and Projects nobody knows whether the Fonso
 /// hears of the repository anyway. A public one can be followed all the same,
 /// because a folder may stay unreadable for days.

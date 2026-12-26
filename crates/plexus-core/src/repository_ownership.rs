@@ -1031,9 +1031,10 @@ impl RepositoryClaims {
         (!claimants.is_empty() || self.unread.is_empty()).then_some(claimants)
     }
 
-    /// Whose `repository` is, seen from `projects`. `None` means that it may be
-    /// in a folder of these projects that couldn't be read.
-    fn seen_from(&self, projects: &BTreeSet<String>, repository: &str) -> Option<Claim> {
+    /// Whose `repository` (a lowercase `owner/name`) is, seen from `projects`.
+    /// `None` means that it may be in a folder of these projects that couldn't be
+    /// read.
+    pub fn seen_from(&self, projects: &BTreeSet<String>, repository: &str) -> Option<Claim> {
         let claimants = self.known(repository);
         if !claimants.is_disjoint(projects) {
             return Some(if claimants.len() == 1 {
@@ -1046,18 +1047,6 @@ impl RepositoryClaims {
             .is_disjoint(projects)
             .then_some(Claim::NotTheirs)
     }
-}
-
-/// Whose `repository` (a lowercase `owner/name`) is, seen from `projects`.
-/// `None` means that the registry didn't say, or couldn't read a folder of these
-/// projects in which the repository may be.
-pub fn claim_on(
-    registry: &dyn RepositoryRegistry,
-    former: FormerNames,
-    projects: &BTreeSet<String>,
-    repository: &str,
-) -> Option<Claim> {
-    RepositoryClaims::read(registry, former)?.seen_from(projects, repository)
 }
 
 fn folders_unread(reply: &EnumerateReply, projects: &BTreeSet<String>) -> bool {

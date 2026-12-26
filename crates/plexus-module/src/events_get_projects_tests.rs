@@ -16,7 +16,8 @@ pub(super) struct Fleet(Mutex<FleetState>);
 struct FleetState {
     agents: Vec<Value>,
     generation: u64,
-    down: bool,
+    /// How many of the next questions get no answer.
+    down: usize,
     asked: Vec<Value>,
 }
 
@@ -27,7 +28,7 @@ impl Fleet {
         let fleet = Self(Mutex::new(FleetState {
             agents: Vec::new(),
             generation: 6,
-            down: false,
+            down: 0,
             asked: Vec::new(),
         }));
         fleet.place(agents);
@@ -57,7 +58,11 @@ impl Fleet {
     }
 
     pub(super) fn set_down(&self, down: bool) {
-        self.0.lock().unwrap().down = down;
+        self.set_down_for(if down { usize::MAX } else { 0 });
+    }
+
+    pub(super) fn set_down_for(&self, questions: usize) {
+        self.0.lock().unwrap().down = questions;
     }
 
     /// The params of every call since the last look.
@@ -79,7 +84,8 @@ impl PrefrontalRoutePeer for Fleet {
         assert_eq!(operation, "agent.fleet_identity");
         let mut state = self.0.lock().unwrap();
         state.asked.push(params.clone());
-        if state.down {
+        if state.down > 0 {
+            state.down -= 1;
             return Err(PrefrontalRouteError::NotSent);
         }
         if params

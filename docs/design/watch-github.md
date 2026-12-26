@@ -123,6 +123,10 @@ GitHub. The checks run in this order:
    exists, and there can be 5 of them per Fonso and 25 overall. It lasts at most
    30 days. A private repository is refused at once.
 
+When Agents and Projects doesn't answer, for example while it is updated, the
+question waits up to 12 seconds, because an automation asks once and can't wait
+by itself.
+
 Sometimes Agents and Projects can't say what belongs to the Fonso, for days if a
 project has a folder that can't be looked into. Then the third step is tried,
 too, because a public repository can be followed whoever has it, and a watch

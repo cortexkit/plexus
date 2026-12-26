@@ -17,9 +17,10 @@
 use super::*;
 use cortexkit_store::StoreError;
 use plexus_core::github_watch::{Hears, WatchError, WatchKind};
-use plexus_core::repository_ownership::{claim_on, Claim, RepositoryClaims};
+use plexus_core::repository_ownership::{Claim, RepositoryClaims};
 use plexus_core::storage::repository_coverage::{shown_to, GithubWatching, Unwatched};
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 pub(super) const ACTION: &str = "github.repository.coverage";
 
@@ -90,7 +91,7 @@ fn coverage(
             add_current_name(&mut reply["result"], answer.current_name.as_deref());
             Ok(reply)
         }
-        Err(NoVerdict::Projects) => Err(agent_projects_unavailable()),
+        Err(NoVerdict::Silent | NoVerdict::Unreadable) => Err(agent_projects_unavailable()),
         Err(NoVerdict::Store(error)) => Err(crate::wire::store_failure(
             "repository coverage read",
             "the watches of this repository could not be read",
@@ -98,6 +99,20 @@ fn coverage(
         )),
     }
 }
+
+/// How long a flow's question waits for Agents and Projects, which is away for
+/// some seconds while it is updated. A flow asks once and can't wait by itself.
+/// The rest of its 30 seconds is for the questions to GitHub.
+const WAIT_FOR_PROJECTS: Duration = if cfg!(test) {
+    Duration::from_millis(400)
+} else {
+    Duration::from_secs(12)
+};
+const ASK_AGAIN_AFTER: Duration = if cfg!(test) {
+    Duration::from_millis(5)
+} else {
+    Duration::from_secs(1)
+};
 
 /// Say what a repository is called now, if it was asked for by a former name.
 /// What comes through CortexKit's GitHub app carries the present one, so a filter
@@ -120,7 +135,15 @@ pub(super) fn hears(
     repository: &str,
     kind: WatchKind,
 ) -> Result<Hears, WatchError> {
-    let answer = blocking_section(|| for_fonso(runtime, agent, repository, Some(kind)));
+    let started = Instant::now();
+    let answer = blocking_section(|| loop {
+        let answer = for_fonso(runtime, agent, repository, Some(kind));
+        let silent = matches!(answer, Err(NoVerdict::Silent));
+        if !silent || started.elapsed() + ASK_AGAIN_AFTER >= WAIT_FOR_PROJECTS {
+            break answer;
+        }
+        std::thread::sleep(ASK_AGAIN_AFTER);
+    });
     let current_name = match &answer {
         Ok(answer) => answer.current_name.clone(),
         Err(_) => None,
@@ -138,7 +161,7 @@ pub(super) fn hears(
             verdict: Ok(()), ..
         }) => Ok(Hears::Yes),
         Ok(_) => Ok(Hears::No),
-        Err(NoVerdict::Projects) => Ok(Hears::Unknown),
+        Err(NoVerdict::Silent | NoVerdict::Unreadable) => Ok(Hears::Unknown),
         Err(NoVerdict::Store(error)) => Err(error.into()),
     }
 }
@@ -153,8 +176,11 @@ struct Answer {
 
 /// Why nobody can say whether a repository is covered.
 enum NoVerdict {
-    /// Agents and Projects didn't say what belongs to the Fonso.
-    Projects,
+    /// Agents and Projects didn't answer.
+    Silent,
+    /// Agents and Projects couldn't look into a folder that the repository may
+    /// be in. That can last for days.
+    Unreadable,
     Store(StoreError),
 }
 
@@ -173,7 +199,7 @@ fn for_fonso(
     let projects = if own_bot {
         None
     } else {
-        Some(agent_projects(runtime, agent).map_err(|_| NoVerdict::Projects)?)
+        Some(agent_projects(runtime, agent).map_err(|_| NoVerdict::Silent)?)
     };
     let watching = store.github_watching().map_err(NoVerdict::Store)?;
     let shown_to_them = |watches: &[Option<String>]| shown_to(watches, own_bot, projects.as_ref());
@@ -181,20 +207,20 @@ fn for_fonso(
     let mut several_projects = false;
     if let Some(projects) = &projects {
         match claim(runtime, &watching, projects, repository) {
-            Some(Claim::Several) => several_projects = true,
-            Some(Claim::Theirs) => {}
+            Ok(Claim::Several) => several_projects = true,
+            Ok(Claim::Theirs) => {}
             // `events_get` goes by the watch's project, which follows the
             // registry an hour later. What it shows now is covered now, also
             // while a folder can't be looked into.
             _ if shown => {}
             // It isn't said either what somebody else's repository is called now.
-            Some(Claim::NotTheirs) => {
+            Ok(Claim::NotTheirs) => {
                 return Ok(Answer {
                     verdict: Err("not_your_project"),
                     current_name: None,
                 })
             }
-            None => return Err(NoVerdict::Projects),
+            Err(why) => return Err(why),
         }
     }
     let elsewhere = runtime.watch_github.held_elsewhere();
@@ -332,23 +358,22 @@ fn app_verdict(
     .map_err(Reason::Unwatched)
 }
 
-/// Whose the repository is, as the registry lists it now, or `None` when it
-/// can't say.
+/// Whose the repository is, as the registry lists it now.
 fn claim(
     runtime: &ModuleRuntime,
     watching: &GithubWatching,
     projects: &BTreeSet<String>,
     repository: &str,
-) -> Option<Claim> {
+) -> Result<Claim, NoVerdict> {
     if projects.is_empty() {
-        return Some(Claim::NotTheirs);
+        return Ok(Claim::NotTheirs);
     }
-    claim_on(
-        runtime.repository_registry.as_deref()?,
-        watching.former_names(),
-        projects,
-        repository,
-    )
+    let registry = runtime.repository_registry.as_deref();
+    registry
+        .and_then(|registry| RepositoryClaims::read(registry, watching.former_names()))
+        .ok_or(NoVerdict::Silent)?
+        .seen_from(projects, repository)
+        .ok_or(NoVerdict::Unreadable)
 }
 
 #[cfg(test)]
