@@ -246,6 +246,94 @@ fn safety_remote_read_revocation_of_committed_permission_still_refuses() {
     assert_eq!(engine.transport().requests().len(), 1);
 }
 
+fn remote_reads_without_a_card(engine: &Engine) {
+    engine
+        .safety_settings()
+        .apply(crate::safety_settings::SafetyChoices {
+            allow_remote_reads: true,
+            ..Default::default()
+        });
+}
+
+fn worker_for(fonso: &str, worker_ref: &str) -> Option<Value> {
+    Some(
+        json!({"kind":"worker","owner_module_id":"aft","worker_ref":worker_ref,
+                "on_behalf_of":fonso}),
+    )
+}
+
+#[test]
+fn a_refused_fonso_cant_read_through_its_worker() {
+    let (engine, db, requester, _) = setup();
+    remote_reads_without_a_card(&engine);
+    sent(&engine, req(worker_for("cedar", "one")));
+    let reservation = engine.authorize(req(worker_for("cedar", "one"))).unwrap();
+    seed(
+        &db,
+        Some(json!({"kind":"agent","agent_id":"cedar"})),
+        "read",
+        "deny",
+    );
+    assert_eq!(
+        run(&engine, req(worker_for("cedar", "one")))
+            .unwrap_err()
+            .reason_code(),
+        "consent_denied"
+    );
+    // The refusal also reaches a call that was let through before it.
+    assert_eq!(
+        engine.revalidate_and_dispatch(&reservation).transmission,
+        TransmissionState::NotSent
+    );
+    sent(&engine, req(worker_for("birch", "two")));
+    assert_eq!(engine.transport().requests().len(), 2);
+    assert!(requester.cards.lock().unwrap().is_empty());
+}
+
+#[test]
+fn what_is_refused_to_a_worker_counts_for_that_worker_only() {
+    let (engine, db, requester, _) = setup();
+    remote_reads_without_a_card(&engine);
+    seed(&db, worker_for("cedar", "one"), "read", "deny");
+    assert_eq!(
+        run(&engine, req(worker_for("cedar", "one")))
+            .unwrap_err()
+            .reason_code(),
+        "consent_denied"
+    );
+    sent(&engine, req(worker_for("cedar", "two")));
+    sent(
+        &engine,
+        req(Some(json!({"kind":"agent","agent_id":"cedar"}))),
+    );
+    assert!(requester.cards.lock().unwrap().is_empty());
+}
+
+#[test]
+fn what_was_taken_away_from_a_fonso_holds_for_its_worker_until_it_is_given_again() {
+    let (engine, db, requester, _) = setup();
+    let cedar = || Some(json!({"kind":"agent","agent_id":"cedar"}));
+    pending(&engine, req(cedar()));
+    requester.answer(0, "answered", Some("allow_always"));
+    sent(&engine, req(cedar()));
+    let id: String = db
+        .query_row("SELECT id FROM federated_rows", [], |row| row.get(0))
+        .unwrap();
+    engine.store().delete_federated_row(&id).unwrap();
+    remote_reads_without_a_card(&engine);
+    assert_eq!(
+        run(&engine, req(worker_for("cedar", "one")))
+            .unwrap_err()
+            .reason_code(),
+        "consent_denied"
+    );
+    sent(&engine, req(worker_for("birch", "two")));
+
+    seed(&db, cedar(), "read", "allow");
+    sent(&engine, req(worker_for("cedar", "one")));
+    assert_eq!(requester.cards.lock().unwrap().len(), 1);
+}
+
 #[test]
 fn safety_remote_read_claim_rechecks_denial_and_live_setting() {
     let (engine, db, requester, _) = setup();
