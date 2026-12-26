@@ -82,7 +82,9 @@ impl SearchAuthorization {
 /// The invoke denial members are retained inside the search error envelope.
 pub(crate) fn denial_wire(denial: &Denial) -> Value {
     let mut error = json!({"code": denial.reason_code(), "terminal": denial.terminal(),
-        "message": "governance denied the connector operation", "transmission": "not_sent"});
+        "message": crate::governance::stopped_by_the_person(denial.reason_code())
+            .unwrap_or("governance denied the connector operation"),
+        "transmission": "not_sent"});
     match denial {
         Denial::AccessPending { elicitation_id, .. } => {
             error = json!({"code":"access_pending", "message":"Waiting for the user to answer this request. Send the same call again to collect the answer.", "elicitation_id":elicitation_id,"transmission":"not_sent"});
@@ -91,7 +93,8 @@ pub(crate) fn denial_wire(denial: &Denial) -> Value {
             code,
             elicitation_id,
         } => {
-            error = json!({"code":code,"message":code,"elicitation_id":elicitation_id,"transmission":"not_sent"});
+            let message = crate::governance::stopped_by_the_person(code).unwrap_or(*code);
+            error = json!({"code":code,"message":message,"elicitation_id":elicitation_id,"transmission":"not_sent"});
         }
         Denial::FederatedPairingEnded | Denial::FederatedLivenessUnavailable => {
             error = json!({"code":denial.reason_code(), "message":denial.reason_code(),

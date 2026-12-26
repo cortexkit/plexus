@@ -531,7 +531,7 @@
         "reply": {
           "error": {
             "code": "policy_blocked",
-            "message": "governance denied the connector operation",
+            "message": "The person's settings block this action. Nothing was done.",
             "terminal": true
           }
         }
@@ -584,7 +584,7 @@
         "reply": {
           "error": {
             "code": "policy_blocked",
-            "message": "governance denied the connector operation",
+            "message": "The person's settings block this action. Nothing was done.",
             "terminal": true
           }
         }

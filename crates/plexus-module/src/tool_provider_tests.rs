@@ -1807,8 +1807,15 @@ async fn role_describe_route_lists_required_ops_and_is_cacheable() {
     .await;
     assert_eq!(first.header.ty, subc_protocol::FrameType::Response);
     assert_eq!(first.body, second.body);
+    // The digest holds for every version of the program.
+    let text = std::str::from_utf8(&first.body).unwrap();
+    let own_version = format!("\"{}\"", env!("CARGO_PKG_VERSION"));
+    assert_eq!(text.matches(&own_version).count(), 1, "{text}");
     assert_eq!(
-        format!("{:x}", Sha256::digest(&first.body)),
+        format!(
+            "{:x}",
+            Sha256::digest(text.replace(&own_version, "\"0.1.0\""))
+        ),
         "43661ac45bbeed1f86aa071d2dd06ed333f78c773909ea1e5bbd776bca4e97a1",
         "role.describe bytes changed"
     );

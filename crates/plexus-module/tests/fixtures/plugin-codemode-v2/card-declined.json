@@ -5,16 +5,19 @@
   "reply": {
     "content": [
       {
-        "text": "consent_denied: consent_denied",
+        "text": "consent_denied: The person said no to this call. Nothing was done. Don't try it again unless they ask for it.",
         "type": "text"
       }
     ],
     "errorCode": "consent_denied",
     "isError": true,
+    "refused": {
+      "by": "person"
+    },
     "structuredContent": {
       "code": "consent_denied",
       "elicitation_id": "fixture-card",
-      "message": "consent_denied"
+      "message": "The person said no to this call. Nothing was done. Don't try it again unless they ask for it."
     }
   },
   "request": {

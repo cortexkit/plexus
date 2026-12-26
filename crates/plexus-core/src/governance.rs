@@ -212,6 +212,29 @@ const TARGET_DENIED_CODE: &str = "target_denied";
 pub const TARGET_DENIED_MESSAGE: &str =
     "The person has forbidden this call. Do not try another way or ask again.";
 
+/// What a Fonso reads when a person's answer or setting stopped its call. "Done" and not "sent",
+/// because a service may have asked for the confirmation itself.
+pub fn stopped_by_the_person(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "consent_denied" => {
+            "The person said no to this call. Nothing was done. Don't try it again unless they ask for it."
+        }
+        "consent_expired" => {
+            "Nobody answered the card in time. Nothing was done. Make the same call again if it is still needed."
+        }
+        "consent_withdrawn" => "The card was closed before the person answered. Nothing was done.",
+        "policy_blocked" => "The person's settings block this action. Nothing was done.",
+        "catalog_action_disabled" => "This action is switched off. Nothing was done.",
+        "connection_disabled" | "connection_revoked" => {
+            "The connection to this service is turned off. Nothing was done."
+        }
+        "resource_filter_value_denied" => {
+            "The limits set for this connection don't allow this. Nothing was done."
+        }
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RequestStatus {
     Pending,

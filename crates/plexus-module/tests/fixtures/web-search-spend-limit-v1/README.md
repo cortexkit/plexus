@@ -8,7 +8,8 @@ is shown on a legacy route and on a route that negotiated `tool-result/v1`.
 
 The legacy body carries its fields under `error`. The negotiated body puts the
 same fields under `structuredContent` and names the code in `errorCode`.
-Only the pending verdict includes a card and is retryable. Every fixture is
+Only the pending verdict includes a card and is retryable. A refusal by the
+limit also has `refused: {by: "policy"}`, so that no reader takes the tool for a broken one. Every fixture is
 the response frame's JSON body followed by one newline.
 
 `verdict.request.json` is the question that Plexus asks before a paid search.
