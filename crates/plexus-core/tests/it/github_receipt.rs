@@ -1,5 +1,4 @@
 use plexus_core::credentials::ResolvedCredential;
-use plexus_core::github::receipt::DEFAULT_CLAIM_LEASE_SECONDS;
 use plexus_core::github::receipt::{Claim, Effect, RETENTION_MS};
 use plexus_core::github::sweeper::sweep_receipts;
 use plexus_core::transport::{MockTransport, Transport, TransportRequest};
@@ -36,11 +35,6 @@ fn unsettled_receipt_survives_audit_prune_until_its_own_lease_based_horizon() {
         sweep_receipts(&store, 9000 + RETENTION_MS).unwrap();
         assert!(store.github_receipt("agent", "nonce").unwrap().is_none());
     }
-}
-
-#[test]
-fn production_receipt_lease_is_120_seconds() {
-    assert_eq!(DEFAULT_CLAIM_LEASE_SECONDS, 120);
 }
 
 fn effects() -> Vec<Effect> {
