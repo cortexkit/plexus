@@ -131,6 +131,37 @@ fn full_page_reaching_before_watermark_stops() {
 }
 
 #[test]
+fn a_row_that_became_visible_late_is_found_behind_a_busy_first_page() {
+    let watch = Fixture::new(shape(true), seed());
+    let mut first = rows(1, 9);
+    first.push(row(10, -1));
+    let late = vec![row(11, -2), row(12, -120)];
+    watch.assert_inserted(vec![page(first.clone()), page(late.clone())], 11);
+    assert_eq!(watch.calls(), [(10, Some(1)), (10, Some(2))]);
+    let events = watch.events();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| event.payload == row(11, -2))
+            .count(),
+        1
+    );
+    // The first page reached below the watermark, so no news can be missing.
+    assert!(events.iter().all(|event| event.kind == "event"));
+
+    watch.assert_inserted(vec![page(first), page(late)], 0);
+}
+
+#[test]
+fn a_scan_that_ends_among_late_rows_keeps_its_depth_and_reports_no_gap() {
+    let watch = Fixture::new(shape(true), seed());
+    let late = |page: i64| (0..10).map(|n| row(page * 10 + n, -1)).collect::<Vec<_>>();
+    watch.assert_inserted((0..11).map(|number| page(late(number))).collect(), 100);
+    assert_eq!(watch.calls().len(), 10);
+    assert!(watch.events().iter().all(|event| event.kind == "event"));
+}
+
+#[test]
 fn twenty_five_updates_take_three_small_pages() {
     let watch = Fixture::new(shape(true), seed());
     watch.assert_inserted(
@@ -192,8 +223,12 @@ fn item_moving_to_page_one_is_seen_on_the_next_poll() {
 
         let mut head = vec![row(20, update)];
         head.extend(rows(22, 30));
-        watch.assert_inserted(vec![page(head)], 1);
-        assert_eq!(watch.calls().last(), Some(&(10, Some(1))));
+        // Every row of this page is recent enough to have become visible late,
+        // so one more page is read.
+        let mut rest = vec![row(21, 21)];
+        rest.extend(rows(16, 19));
+        watch.assert_inserted(vec![page(head), page(rest)], 1);
+        assert_eq!(watch.calls()[2..], [(10, Some(1)), (10, Some(2))]);
         assert!(watch
             .events()
             .iter()
