@@ -2638,7 +2638,6 @@ dependencies = [
  "plexus-core",
  "plexus-probe",
  "rusqlite",
- "rustix",
  "rustls",
  "serde",
  "serde_jcs",

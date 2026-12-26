@@ -27,7 +27,7 @@ use crate::http_support::{
     build_headers, classify_reqwest_error, credentialed_redirect_policy, duration_ms,
     read_body_bounded, redacted_endpoint, redirect_location_for_log, reqwest_error_cause,
     response_throttle, throttle_deadline, throttle_gate, throttle_refusal, with_request_deadline,
-    BodyReadFailure, ConnectTarget, FailedRequest, HttpAttemptFailure, ThrottleGate,
+    BodyReadFailure, ClockMark, ConnectTarget, FailedRequest, HttpAttemptFailure, ThrottleGate,
     TransportClock, VendorConnectDiagnostics, DEFAULT_CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT,
     DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BODY_BYTES, POOLED_CONNECTION_IDLE_LIMIT,
 };
@@ -233,6 +233,8 @@ struct RestConnectionEntry {
     /// Sends every other method; follows only same-origin 307 and 308.
     write_client: Client,
     last_used: Instant,
+    /// When the last request began, to notice a sleep of the computer since.
+    last_request: ClockMark,
     throttle_until: Option<Instant>,
     idle_timeout: Duration,
     settings: RestClientSettings,
@@ -266,6 +268,7 @@ impl RestConnectionEntry {
             client: client(true)?,
             write_client: client(false)?,
             last_used: clock.now(),
+            last_request: clock.mark(),
             throttle_until: None,
             idle_timeout: config.idle_timeout,
             settings: RestClientSettings::of(config),
@@ -644,7 +647,17 @@ impl RestTransport {
                 Err(_) => return local_not_sent(),
             }
         }
+        if state.clock.slept_since(&state.last_request) {
+            // Only the sockets are old. The vendor's throttle still counts.
+            let throttle_until = state.throttle_until;
+            match RestConnectionEntry::build(config, state.clock.clone()) {
+                Ok(fresh) => *state = fresh,
+                Err(_) => return local_not_sent(),
+            }
+            state.throttle_until = throttle_until;
+        }
         state.last_used = state.clock.now();
+        state.last_request = state.clock.mark();
         // Honor a vendor throttle recorded by an earlier call on this
         // connection, exactly as the MCP transport does: a short one is waited
         // out, a long one refuses locally rather than parking this thread.
@@ -3060,6 +3073,33 @@ mod tests {
             (1, 2),
             "each call must have used its own connection"
         );
+    }
+
+    /// The HTTP client measures idle time on a clock that stands still while the
+    /// computer sleeps, so it would send the first request afterwards on a socket
+    /// that the vendor closed long ago.
+    #[test]
+    fn after_a_sleep_of_the_computer_a_request_gets_a_new_connection() {
+        let vendor = crate::test_http::KeepAliveServer::start(Duration::from_secs(20), |_| {
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\n\r\n{\"ok\":true}".into()
+        });
+        let clock = TransportClock::manual();
+        let transport = RestTransport::new(config(
+            format!("http://{}", vendor.address()),
+            vec![("ping", http_op(HttpMethod::Get, "/v1/ping"))],
+        ))
+        .with_clock(clock.clone());
+        let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
+        for (slept, connections) in [(0, 1), (3, 1), (3_600, 2), (0, 2)] {
+            clock.computer_sleeps(Duration::from_secs(slept));
+            let reply = transport.dispatch(request("rest", "ping", json!({})), &credential);
+            assert_eq!(reply.response.expect("the call succeeds")["ok"], true);
+            assert_eq!(
+                vendor.connections(),
+                connections,
+                "after {slept} s of sleep"
+            );
+        }
     }
 
     /// The control for `a_connection_idle_past_the_pool_limit_is_replaced_not_reused`:

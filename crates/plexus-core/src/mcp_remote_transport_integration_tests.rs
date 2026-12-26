@@ -1645,7 +1645,7 @@ fn a_reconnect_does_not_carry_the_stale_session() {
 /// against the idle timeout production actually uses.
 #[test]
 fn the_sweep_evicts_an_idle_entry_and_spares_a_leased_one() {
-    let vendor = keep_alive_mcp_vendor();
+    let vendor = keep_alive_mcp_vendor(VENDOR_KEEP_ALIVE, |_| {});
     let config = config(format!("http://{}/mcp", vendor.address()));
     let idle_timeout = config.idle_timeout;
     let transport = McpRemoteTransport::new(config);
@@ -1698,8 +1698,12 @@ const IDLE_GAP: Duration = Duration::from_millis(1300);
 
 /// A keep-alive MCP vendor: answers initialize, the initialized
 /// notification and any tool call, without ever asking to close.
-fn keep_alive_mcp_vendor() -> crate::test_http::KeepAliveServer {
-    crate::test_http::KeepAliveServer::start(VENDOR_KEEP_ALIVE, |request| {
+fn keep_alive_mcp_vendor(
+    keep_alive: Duration,
+    seen: impl Fn(&str) + Send + Sync + 'static,
+) -> crate::test_http::KeepAliveServer {
+    crate::test_http::KeepAliveServer::start(keep_alive, move |request| {
+        seen(request);
         let rpc: Value = serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
         let (status, body) = if rpc["method"] == "server/discover" {
             ("400 Bad Request", String::new())
@@ -1730,7 +1734,7 @@ fn keep_alive_mcp_vendor() -> crate::test_http::KeepAliveServer {
 fn two_calls_across_an_idle_gap(
     pool_limit: Duration,
 ) -> (TransportResponse, TransportResponse, usize, usize) {
-    let vendor = keep_alive_mcp_vendor();
+    let vendor = keep_alive_mcp_vendor(VENDOR_KEEP_ALIVE, |_| {});
     let mut config = config(format!("http://{}/mcp", vendor.address()));
     config.pooled_connection_idle_limit = pool_limit;
     let transport = McpRemoteTransport::new(config);
@@ -1779,6 +1783,33 @@ fn a_connection_idle_past_the_pool_limit_is_replaced_not_reused() {
         1,
         "the second call must have opened exactly one fresh connection"
     );
+}
+
+/// As for REST services: a socket from before a sleep of the computer isn't used
+/// any more. The session is, because the server may well know it still.
+#[test]
+fn after_a_sleep_of_the_computer_a_call_gets_a_new_connection() {
+    let initialized = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&initialized);
+    let vendor = keep_alive_mcp_vendor(Duration::from_secs(20), move |request| {
+        if request.contains("\"initialize\"") {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let clock = TransportClock::manual();
+    let transport = McpRemoteTransport::new(config(format!("http://{}/mcp", vendor.address())))
+        .with_clock(clock.clone());
+    let credential = ResolvedCredential::new(b"CANARY".to_vec(), None, 1);
+    let call = |slept| {
+        clock.computer_sleeps(Duration::from_secs(slept));
+        let before = vendor.connections();
+        let reply = transport.dispatch(request("keep-alive", "read_tool"), &credential);
+        assert_eq!(reply.response.expect("the call succeeds")["ok"], true);
+        vendor.connections() - before
+    };
+    call(0);
+    assert_eq!([call(0), call(3), call(3_600), call(0)], [0, 0, 1, 0]);
+    assert_eq!(initialized.load(Ordering::SeqCst), 1, "one session");
 }
 
 /// The control for `a_connection_idle_past_the_pool_limit_is_replaced_not_reused`:

@@ -22,10 +22,10 @@ use crate::http_support::{
     build_headers, classify_reqwest_error, credentialed_redirect_policy, duration_ms,
     read_body_bounded, redact_value, redacted_endpoint, redirect_location_for_log,
     reqwest_error_cause, response_throttle, throttle_deadline, throttle_gate, throttle_refusal,
-    with_request_deadline, BodyReadFailure, ConnectTarget, FailedRequest, HttpAttemptFailure,
-    ThrottleGate, TransportClock, VendorConnectDiagnostics, DEFAULT_CONNECT_TIMEOUT,
-    DEFAULT_IDLE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT, MAX_RESPONSE_BODY_BYTES,
-    POOLED_CONNECTION_IDLE_LIMIT,
+    with_request_deadline, BodyReadFailure, ClockMark, ConnectTarget, FailedRequest,
+    HttpAttemptFailure, ThrottleGate, TransportClock, VendorConnectDiagnostics,
+    DEFAULT_CONNECT_TIMEOUT, DEFAULT_IDLE_TIMEOUT, DEFAULT_REQUEST_TIMEOUT,
+    MAX_RESPONSE_BODY_BYTES, POOLED_CONNECTION_IDLE_LIMIT,
 };
 use crate::manifest::CredentialBinding;
 #[cfg(test)]
@@ -304,6 +304,9 @@ struct ConnectionEntry {
     session_id: Option<String>,
     protocol_version: &'static str,
     last_used: Instant,
+    /// When the last call or tool list began, to notice a sleep of the
+    /// computer since.
+    last_request: ClockMark,
     throttle_until: Option<Instant>,
     idle_timeout: Duration,
     /// The config this entry's client and session were built for. A
@@ -336,6 +339,7 @@ impl ConnectionEntry {
             session_id: None,
             protocol_version: MCP_PROTOCOL_VERSION,
             last_used: clock.now(),
+            last_request: clock.mark(),
             throttle_until: None,
             idle_timeout: config.idle_timeout,
             config: config.clone(),
@@ -349,10 +353,15 @@ impl ConnectionEntry {
     /// Rebuild the client and drop the session and throttle when the config
     /// differs from the one this entry was built for. The pool's lease count
     /// lives outside this state, so rebuilding a client cannot discard callers.
+    /// After a sleep of the computer only the client is new, for its sockets:
+    /// the server may well know the session still.
     fn ensure_current(&mut self, config: &McpRemoteConfig) -> Result<(), McpRemoteError> {
         if self.config != *config {
             self.rebuild(config)?;
+        } else if self.clock.slept_since(&self.last_request) {
+            self.client = build_client(config)?;
         }
+        self.last_request = self.clock.mark();
         Ok(())
     }
 

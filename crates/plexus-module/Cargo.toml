@@ -118,9 +118,6 @@ rustls = { workspace = true }
 rusqlite = { workspace = true }
 futures-util = { version = "0.3", features = ["sink"] }
 
-[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-rustix = { version = "1", features = ["time"] }
-
 [build-dependencies]
 cortexkit-windows-program-info = "=0.1.0"
 

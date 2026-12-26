@@ -100,9 +100,13 @@ subc-os = { workspace = true }
 tokio = { workspace = true }
 plexus-probe = { path = "../plexus-probe" }
 
-# Sets the attribute that keeps the mark file of shared permissions out of Time Machine.
+# `fs` sets the attribute that keeps the mark file of shared permissions out of Time Machine,
+# `time` reads the clock that goes on while the computer sleeps.
 [target.'cfg(target_os = "macos")'.dependencies]
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["time"] }
 
 [target.'cfg(windows)'.dependencies]
 cortexkit-lease = "=0.1.14"

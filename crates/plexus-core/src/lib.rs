@@ -34,6 +34,7 @@ pub mod agent_projects;
 pub mod agent_registry;
 pub mod agent_retirement;
 pub mod backoff;
+pub mod boot_clock;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "../tests/support/bounded.rs"]
 pub(crate) mod bounded;

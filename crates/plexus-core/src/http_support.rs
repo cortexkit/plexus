@@ -612,9 +612,9 @@ fn parse_retry_after(value: &str) -> Option<Duration> {
 }
 
 /// The time source for a transport's pool bookkeeping: when a pooled
-/// connection was last used, when a vendor throttle ends, and the wait for a
-/// short throttle to lapse. It reads awake time (`Instant`), as those checks
-/// always have.
+/// connection was last used, when a vendor throttle ends, the wait for a
+/// short throttle to lapse, and whether the computer slept. Except for the
+/// last it reads awake time (`Instant`), as those checks always have.
 ///
 /// Production uses [`TransportClock::real`], which is `Instant::now` and
 /// `thread::sleep` behind a shared function pointer: an indirect call, with no
@@ -626,20 +626,61 @@ fn parse_retry_after(value: &str) -> Option<Duration> {
 #[derive(Clone)]
 pub(crate) struct TransportClock {
     now: Arc<dyn Fn() -> Instant + Send + Sync>,
+    since_boot_ms: Arc<dyn Fn() -> Option<u64> + Send + Sync>,
     sleep: Arc<dyn Fn(Duration) + Send + Sync>,
+    /// How long the computer slept, on a clock that a test moves.
+    #[cfg(test)]
+    slept_ms: Arc<std::sync::atomic::AtomicU64>,
 }
+
+/// One moment on both clocks: the one that stands still while the computer
+/// sleeps and the one that goes on.
+#[derive(Clone, Copy)]
+pub(crate) struct ClockMark {
+    awake: Instant,
+    since_boot_ms: Option<u64>,
+}
+
+/// Shorter differences between the two clocks aren't taken for a sleep.
+const SHORTEST_SLEEP: Duration = Duration::from_secs(5);
 
 impl TransportClock {
     /// The real clock: `Instant::now`, and a sleep that blocks the thread.
     pub(crate) fn real() -> Self {
         Self {
             now: Arc::new(Instant::now),
+            since_boot_ms: Arc::new(crate::boot_clock::milliseconds),
             sleep: Arc::new(std::thread::sleep),
+            #[cfg(test)]
+            slept_ms: Default::default(),
         }
     }
 
     pub(crate) fn now(&self) -> Instant {
         (self.now)()
+    }
+
+    pub(crate) fn mark(&self) -> ClockMark {
+        ClockMark {
+            awake: self.now(),
+            since_boot_ms: (self.since_boot_ms)(),
+        }
+    }
+
+    /// Whether the computer slept since `mark`.
+    ///
+    /// The HTTP client then still keeps the sockets from before, because it
+    /// measures their idle time with `Instant`. The other side has closed them
+    /// long ago, so a request written to one is lost, and nobody can tell
+    /// whether it arrived.
+    pub(crate) fn slept_since(&self, mark: &ClockMark) -> bool {
+        let now = self.mark();
+        let (Some(before), Some(after)) = (mark.since_boot_ms, now.since_boot_ms) else {
+            return false;
+        };
+        let passed = Duration::from_millis(after.saturating_sub(before));
+        let awake = now.awake.saturating_duration_since(mark.awake);
+        passed.saturating_sub(awake) >= SHORTEST_SLEEP
     }
 
     /// Block for `duration`, as this clock measures it.
@@ -656,14 +697,28 @@ impl TransportClock {
         use std::sync::atomic::{AtomicU64, Ordering};
         let origin = Instant::now();
         let elapsed_nanos = Arc::new(AtomicU64::new(0));
+        let slept_ms = Arc::new(AtomicU64::new(0));
         let read = Arc::clone(&elapsed_nanos);
+        let (awake, slept) = (Arc::clone(&elapsed_nanos), Arc::clone(&slept_ms));
         Self {
             now: Arc::new(move || origin + Duration::from_nanos(read.load(Ordering::SeqCst))),
+            since_boot_ms: Arc::new(move || {
+                Some(awake.load(Ordering::SeqCst) / 1_000_000 + slept.load(Ordering::SeqCst))
+            }),
             sleep: Arc::new(move |duration: Duration| {
                 let nanos = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
                 elapsed_nanos.fetch_add(nanos, Ordering::SeqCst);
             }),
+            slept_ms,
         }
+    }
+
+    /// Let the computer sleep on a [`Self::manual`] clock.
+    #[cfg(test)]
+    pub(crate) fn computer_sleeps(&self, duration: Duration) {
+        let ms = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+        self.slept_ms
+            .fetch_add(ms, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
