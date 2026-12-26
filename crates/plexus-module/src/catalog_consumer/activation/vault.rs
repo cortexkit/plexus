@@ -1,4 +1,4 @@
-use super::{ask_for_first_list, refresh_connection, ModuleState};
+use super::{ask_for_first_list, refresh_connection, wait_after, ModuleState, BACKSTOP};
 use plexus_core::credentials::{valid_credential_id, vault_start, CkcredRoutePeer};
 use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
 use plexus_core::storage::catalog_plugins::{is_local_plugin, Install, OWNER};
@@ -26,9 +26,14 @@ fn is_personal_server_key(id: &str) -> bool {
 pub(crate) struct Reconcile {
     last_error: Option<&'static str>,
     ambiguous: BTreeSet<String>,
-    /// The next [`vault_start`] check, while the vault hasn't confirmed the
-    /// permission since `started`. Without `started` every answer is believed.
-    start_check: Option<Instant>,
+    /// When to look again without a notice: an hour after the last look that
+    /// worked, or sooner after one that failed.
+    next: Option<Instant>,
+    /// How many looks failed one after the other.
+    failures: usize,
+    /// A refusal isn't believed yet, because this module has just started
+    /// ([`vault_start`]). Without `started` every answer is believed.
+    settling: bool,
     started: Option<Instant>,
 }
 
@@ -36,28 +41,41 @@ impl Reconcile {
     pub(super) fn starting_at(now: Instant) -> Self {
         Self {
             started: Some(now),
+            next: Some(now),
             ..Self::default()
         }
     }
 
     /// When [`Self::apply`] has to run again without a notice.
     pub(super) fn next_check(&self) -> Option<Instant> {
-        self.start_check
+        self.next
     }
 
-    pub(super) fn apply(&mut self, state: &ModuleState, now: Instant) {
-        self.start_check = self.started.and_then(|started| {
-            vault_start::next_check(now.saturating_duration_since(started))
+    /// Bind the sign-ins, and set the time of the next look. A look that failed
+    /// is repeated until one works: the vault sends no notice when it's only
+    /// unlocked again, or when the store was what failed. Right after a start
+    /// the checks of [`vault_start`] are those repeats.
+    pub(super) fn apply(&mut self, state: &ModuleState) {
+        let began = Instant::now();
+        let start_check = self.started.and_then(|started| {
+            vault_start::next_check(began.saturating_duration_since(started))
                 .map(|check| started + check)
         });
+        self.settling = start_check.is_some();
         let error = self
             .reconcile(state, state.runtime.vault_peer.as_deref())
             .err();
         if error.is_none() {
-            self.start_check = None;
-        } else if self.start_check.is_some() {
-            // Expected right after a start. The last check logs what is left.
-            return;
+            self.failures = 0;
+            self.next = Some(began + BACKSTOP);
+        } else {
+            self.failures += 1;
+            self.next =
+                Some(start_check.unwrap_or_else(|| Instant::now() + wait_after(self.failures)));
+            if self.settling {
+                // Expected right after a start. The last check logs what is left.
+                return;
+            }
         }
         if error != self.last_error {
             if let Some(error) = error {
@@ -116,7 +134,7 @@ impl Reconcile {
             .call("credential.list_scoped", json!({}))
             .map_err(|_| "scoped vault list is unavailable")?;
         let granted = connector_grant(&reply)?;
-        if !granted && self.start_check.is_some() {
+        if !granted && self.settling {
             return Err(NOT_GRANTED);
         }
         let keys = if granted {

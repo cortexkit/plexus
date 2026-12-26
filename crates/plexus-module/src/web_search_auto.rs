@@ -420,11 +420,6 @@ fn spawn_with_reconnect_delay(
                         _ = tick.tick() => {
                             let now = plexus_core::storage::now_ms();
                             if reconcile.due(now) {
-                                if reconcile.relist.is_some() {
-                                    // The plugins' own list needs the same route
-                                    // and permissions, so it was refused as well.
-                                    state.runtime.catalog_plugin_wakes.vault.notify_one();
-                                }
                                 blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), now, false));
                             }
                             if reconcile.github.follow_up_due(now) {

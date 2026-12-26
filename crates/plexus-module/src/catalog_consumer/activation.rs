@@ -28,14 +28,15 @@ use tokio::sync::{mpsc, Notify};
 
 pub(super) const INSTALL_GENERATION: &str = "catalog.install_generation";
 pub(super) const ACK_ACTIVATION: &str = "catalog.ack_activation";
-/// How often the install set is read, and the vault's list with it, while a
-/// watch would have said that something changed.
+/// How often the install set is read, and the vault's list, while a watch would
+/// have said that something changed.
 const BACKSTOP: Duration = Duration::from_secs(3_600);
 /// The same for the install set while no watch is open.
 const UNWATCHED: Duration = Duration::from_secs(60);
-/// The waits after a failed step, one after the other. The last one stays until
-/// a step works: a person waits for the plugin, and nothing says when the other
-/// program or the store is back.
+/// The waits after a failed step, one after the other, for the install set and
+/// for the vault's list alike. The last one stays until a step works: a person
+/// waits for the plugin, and nothing says when the other program or the store is
+/// back.
 const RETRIES: [Duration; 4] = [
     Duration::from_secs(5),
     Duration::from_secs(15),
@@ -43,11 +44,16 @@ const RETRIES: [Duration; 4] = [
     Duration::from_secs(60),
 ];
 
+/// The wait after this many failures of one step. There is at least one.
+fn wait_after(failures: usize) -> Duration {
+    RETRIES[failures.clamp(1, RETRIES.len()) - 1]
+}
+
 fn read_again_after(failures: usize, watched: bool) -> Duration {
-    match failures.checked_sub(1) {
-        Some(earlier) => RETRIES[earlier.min(RETRIES.len() - 1)],
-        None if watched => BACKSTOP,
-        None => UNWATCHED,
+    match failures {
+        0 if watched => BACKSTOP,
+        0 => UNWATCHED,
+        failures => wait_after(failures),
     }
 }
 
@@ -717,13 +723,15 @@ async fn run<P: CatalogPeer>(
     let mut last_error = None;
     let mut failures = 0;
     let mut read_at = None;
-    let mut vault_read_at = None;
     loop {
         let vault_check = vault.next_check();
         let next_read = read_at.map_or(started, |at: tokio::time::Instant| {
             at + read_again_after(failures, wakes.install_watches.any())
         });
-        let (install, told) = tokio::select! {
+        // Whether to read the install set, and whether to look at the vault. An
+        // install set that nobody asked for and that has nothing new is no
+        // reason for the second: the vault has a watch and times of its own.
+        let (install, mut look) = tokio::select! {
             // An installed or removed plugin goes first: reading tool lists
             // after sign-ins can take a minute for each server.
             biased;
@@ -735,7 +743,6 @@ async fn run<P: CatalogPeer>(
             _ = wakes.vault.notified() => (false, true),
             _ = tokio::time::sleep_until(vault_check.unwrap_or(started)), if vault_check.is_some() => (false, true),
         };
-        let mut changed = false;
         if install {
             let peer = peer();
             let result = activation
@@ -743,7 +750,7 @@ async fn run<P: CatalogPeer>(
                     state.store(),
                     &peer,
                     |ids, refresh| {
-                        changed |= !ids.is_empty();
+                        look |= !ids.is_empty();
                         blocking_section(|| installs_applied(state, ids, refresh));
                     },
                     state,
@@ -771,13 +778,8 @@ async fn run<P: CatalogPeer>(
             }
             read_at = Some(tokio::time::Instant::now());
         }
-        // The vault has a watch of its own. A look at the install set that
-        // nobody asked for and that found nothing is no reason to list it.
-        let long_ago =
-            vault_read_at.is_none_or(|at: tokio::time::Instant| at.elapsed() >= BACKSTOP);
-        if told || changed || long_ago {
-            blocking_section(|| vault.apply(state, tokio::time::Instant::now()));
-            vault_read_at = Some(tokio::time::Instant::now());
+        if look {
+            blocking_section(|| vault.apply(state));
         }
     }
 }

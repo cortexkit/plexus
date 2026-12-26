@@ -1120,39 +1120,45 @@ fn refused() -> Value {
     json!({"result":{"error":{"class":"permanent","code":"not_found"}}})
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_missing_connector_permission_is_believed_only_half_a_minute_after_the_start() {
     let id = "oauth:linear";
     let granted = vault(vec![oauth(id, "active")]).0;
     let (_scratch, mut state) = credential_fixture(AuthMode::Oauth).await;
     let peer = ChangingVault::new(vec![granted.clone()]);
     state.runtime.vault_peer = Some(peer.clone());
-    let start = tokio::time::Instant::now();
-    let after = |seconds| start + Duration::from_secs(seconds);
-    vault::Reconcile::default().apply(&state, start);
+    vault::Reconcile::default().apply(&state);
     assert_binding(&state, "active", Some(id), Some(id));
 
+    let start = tokio::time::Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
     let mut reconcile = vault::Reconcile::starting_at(start);
     peer.set(without_permission());
     for (now, next) in [(0, 1), (1, 3), (3, 7), (7, 15), (15, 31), (30, 31)] {
-        reconcile.apply(&state, after(now));
+        tokio::time::advance(after(now) - tokio::time::Instant::now()).await;
+        reconcile.apply(&state);
         assert_eq!(reconcile.next_check(), Some(after(next)), "after {now} s");
         assert_binding(&state, "active", Some(id), Some(id));
     }
-    reconcile.apply(&state, after(31));
-    assert_eq!(reconcile.next_check(), None);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    reconcile.apply(&state);
     assert_binding(&state, "auth_required", None, Some(id));
+    // Believed, and still asked again. The short waits were those of the start.
+    assert_eq!(reconcile.next_check(), Some(after(31 + 60)));
 
     // The permission shows up at one of the checks.
-    peer.set(granted);
-    vault::Reconcile::default().apply(&state, start);
+    peer.set(granted.clone());
+    vault::Reconcile::default().apply(&state);
+    let start = tokio::time::Instant::now();
+    let after = |seconds| start + Duration::from_secs(seconds);
     let mut reconcile = vault::Reconcile::starting_at(start);
     peer.set(refused());
-    reconcile.apply(&state, start);
+    reconcile.apply(&state);
     assert_eq!(reconcile.next_check(), Some(after(1)));
-    peer.set(vault(vec![oauth(id, "active")]).0);
-    reconcile.apply(&state, after(1));
-    assert_eq!(reconcile.next_check(), None);
+    peer.set(granted);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    reconcile.apply(&state);
+    assert_eq!(reconcile.next_check(), Some(after(1 + 3_600)));
     assert_binding(&state, "active", Some(id), Some(id));
 }
 
@@ -1265,6 +1271,72 @@ async fn a_failed_step_is_repeated_until_it_works_and_then_the_notices_suffice()
     // Without the bus the same task asks every minute.
     drop(watch);
     assert_eq!(read_until(3_960).await, [3_890, 3_950]);
+}
+
+/// Gives the present answer and notes when it was asked.
+struct TimedVault {
+    started: tokio::time::Instant,
+    answer: std::sync::Mutex<Value>,
+    reads: std::sync::Mutex<Vec<u64>>,
+}
+
+impl plexus_core::credentials::CkcredRoutePeer for TimedVault {
+    fn call(&self, _: &str, _: Value) -> Result<Value, plexus_core::credentials::CkcredRouteError> {
+        let now = self.started.elapsed().as_secs();
+        self.reads.lock().unwrap().push(now);
+        Ok(self.answer.lock().unwrap().clone())
+    }
+}
+
+/// A vault that is locked for a moment sends no notice when it's back, so a
+/// plugin whose sign-in couldn't be found then has to be looked at again. That
+/// says nothing about what is installed, and the hour until the next look
+/// counts from the last one that worked.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_that_could_not_be_found_is_looked_for_again_without_a_notice() {
+    let id = "oauth:linear";
+    let (_scratch, mut state) = credential_fixture(AuthMode::Oauth).await;
+    let started = tokio::time::Instant::now();
+    let signed_out = vault(vec![]).0;
+    let vault_peer = Arc::new(TimedVault {
+        started,
+        answer: std::sync::Mutex::new(signed_out),
+        reads: std::sync::Mutex::default(),
+    });
+    state.runtime.vault_peer = Some(vault_peer.clone());
+    let installs = std::sync::Mutex::new(Vec::new());
+    let peer = |method: &'static str, _: Value| {
+        assert_eq!(method, INSTALL_GENERATION);
+        installs.lock().unwrap().push(started.elapsed().as_secs());
+        Ok(json!({"active":null,"ready":[]}))
+    };
+    let _watch = state.runtime.catalog_plugin_wakes.install_watches.open();
+    let (_running, stop) = mpsc::channel(1);
+    let task = run(&state, stop, || &peer);
+    tokio::pin!(task);
+    // The seconds of the looks at the vault and at the installs since then.
+    let mut until = async |seconds| {
+        let end = started + Duration::from_secs(seconds);
+        assert!(tokio::time::timeout_at(end, &mut task).await.is_err());
+        (
+            std::mem::take(&mut *vault_peer.reads.lock().unwrap()),
+            std::mem::take(&mut *installs.lock().unwrap()),
+        )
+    };
+    let none: Vec<u64> = Vec::new();
+    assert_eq!(until(100).await, (vec![0], vec![0]));
+
+    *vault_peer.answer.lock().unwrap() = refused();
+    state.runtime.catalog_plugin_wakes.vault.notify_one();
+    assert_eq!(until(200).await, (vec![100, 105, 120, 150], none.clone()));
+    assert_binding(&state, "auth_required", None, None);
+
+    *vault_peer.answer.lock().unwrap() = vault(vec![oauth(id, "active")]).0;
+    assert_eq!(until(3_500).await, (vec![210], none.clone()));
+    assert_binding(&state, "active", Some(id), Some(id));
+
+    assert_eq!(until(3_700).await, (none.clone(), vec![3_600]));
+    assert_eq!(until(3_900).await, (vec![3_810], none));
 }
 
 struct AckRefusalPeer<'a> {
