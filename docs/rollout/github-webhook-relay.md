@@ -40,7 +40,8 @@ Other refusals increment closed `relay_drop_*` counters in
 `event_outbox_counters`; they still advance the relay cursor and are acked. The
 one exception is a computer that has just taken over: until it has read the
 list of CortexKit's app again and matched it with the projects, an event of a
-repository without a watch stays unacknowledged at the relay.
+repository without a watch stays unacknowledged at the relay, for ten minutes at
+most.
 
 Oversized and rate-limited stubs never publish. They make existing watches for
 the repository due now; an absent repository conservatively makes the whole
