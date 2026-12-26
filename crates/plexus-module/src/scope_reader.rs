@@ -258,6 +258,17 @@ impl ScopeReader for DaemonScopeReader {
             .map(|(scope, _)| scope)
     }
 
+    fn describe_until(
+        &self,
+        owner: &str,
+        scope_ref: &str,
+        deadline: std::time::Instant,
+    ) -> Result<ScopeDescription, ScopeReadError> {
+        let deadline = deadline.min(std::time::Instant::now() + self.timeout);
+        let reply = crate::blocking_section(|| self.request_scope(owner, scope_ref, deadline))?;
+        describe_reply(&reply).map(|(scope, _)| scope)
+    }
+
     fn describe_plugin_run(
         &self,
         owner: &str,

@@ -6,7 +6,65 @@ use cortexkit_store::StoreError;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use subc_protocol::scope::RemoteClaim;
+
+/// How many paired computers are asked about at once.
+const PAIRINGS_AT_ONCE: usize = 4;
+/// How long that may take for all of them together. A person waits for the list.
+const PAIRINGS_BUDGET: Duration = Duration::from_secs(5);
+
+/// By the peer's fingerprint and the pairing's id.
+type Pairing = (String, String);
+
+/// Which pairings have surely ended, and whether the state of any other is
+/// unknown, because the daemon didn't answer in time or doesn't know it.
+fn ended_pairings(
+    reader: Option<&dyn ScopeReader>,
+    pairings: BTreeSet<Pairing>,
+    budget: Duration,
+) -> (BTreeSet<Pairing>, bool) {
+    let Some(reader) = reader else {
+        return (BTreeSet::new(), !pairings.is_empty());
+    };
+    let deadline = Instant::now() + budget;
+    let workers = pairings.len().min(PAIRINGS_AT_ONCE);
+    let waiting = Mutex::new(pairings.into_iter());
+    let result = Mutex::new((BTreeSet::new(), false));
+    let work = || loop {
+        let next = waiting.lock().expect("pairings to ask about").next();
+        let Some(pairing) = next else {
+            return;
+        };
+        let description = (Instant::now() < deadline).then(|| {
+            reader.describe_until(
+                "reserved:callosum",
+                &format!("fed-base:{}:{}", pairing.0, pairing.1),
+                deadline,
+            )
+        });
+        let mut result = result.lock().expect("answers about pairings");
+        match description {
+            Some(Ok(description)) if description.status == ScopeStatus::Live => {}
+            Some(Ok(description))
+                if description.status == ScopeStatus::Ended
+                    || (description.status == ScopeStatus::NotLive
+                        && description.owner_synced
+                        && description.owner_configured) =>
+            {
+                result.0.insert(pairing);
+            }
+            _ => result.1 = true,
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(work);
+        }
+    });
+    result.into_inner().expect("answers about pairings")
+}
 
 struct Row {
     id: String,
@@ -76,32 +134,11 @@ impl PlexusStore {
         // Release the connection before describing: a revoke must never wait
         // for the daemon while holding the store's writer fence.
         let rows = self.federated_rows(None)?;
-        let pairs: BTreeSet<_> = rows
+        let pairings = rows
             .iter()
-            .map(|row| (&row.fingerprint, &row.pairing))
+            .map(|row| (row.fingerprint.clone(), row.pairing.clone()))
             .collect();
-        let mut ended = BTreeSet::new();
-        let mut unavailable = false;
-        for (fingerprint, pairing) in pairs {
-            let description = reader.map(|reader| {
-                reader.describe(
-                    "reserved:callosum",
-                    &format!("fed-base:{fingerprint}:{pairing}"),
-                )
-            });
-            match description {
-                Some(Ok(description)) if description.status == ScopeStatus::Live => {}
-                Some(Ok(description))
-                    if description.status == ScopeStatus::Ended
-                        || (description.status == ScopeStatus::NotLive
-                            && description.owner_synced
-                            && description.owner_configured) =>
-                {
-                    ended.insert((fingerprint.clone(), pairing.clone()));
-                }
-                _ => unavailable = true,
-            }
-        }
+        let (ended, unavailable) = ended_pairings(reader, pairings, PAIRINGS_BUDGET);
         // Check every pairing before deciding the result. Confirmed-ended
         // rows must be journaled even if a different pairing is indeterminate.
         for row in &rows {

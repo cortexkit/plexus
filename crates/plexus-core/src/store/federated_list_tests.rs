@@ -4,6 +4,7 @@ use crate::scope::{ScopeDescription, ScopeReadError};
 use crate::test_scratch::Scratch;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use rusqlite::params;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 fn fixture() -> (Scratch, StorageDescriptor, PlexusStore) {
@@ -251,6 +252,64 @@ fn list_liveness_table_deletes_only_confirmed_ended_and_journals() {
         Err(ListError::LivenessUnavailable)
     ));
     assert_eq!(count(&store, "federated_rows"), 1);
+}
+
+/// Computers that are switched off must not make the person wait for each of
+/// them, and the answers of the others still count.
+#[test]
+fn silent_pairings_share_one_wait_and_are_asked_a_few_at_a_time() {
+    #[derive(Default)]
+    struct Silent {
+        open: AtomicUsize,
+        most: AtomicUsize,
+        calls: AtomicUsize,
+    }
+    impl ScopeReader for Silent {
+        fn describe(&self, _: &str, _: &str) -> Result<ScopeDescription, ScopeReadError> {
+            unreachable!("the list has a deadline")
+        }
+        fn describe_until(
+            &self,
+            _: &str,
+            scope_ref: &str,
+            deadline: Instant,
+        ) -> Result<ScopeDescription, ScopeReadError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let open = 1 + self.open.fetch_add(1, Ordering::SeqCst);
+            self.most.fetch_max(open, Ordering::SeqCst);
+            let answer = if scope_ref.ends_with(":a-ended") {
+                reader(ScopeStatus::Ended, true, true).answer
+            } else if scope_ref.ends_with(":b-live") {
+                reader(ScopeStatus::Live, true, true).answer
+            } else {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                Err(ScopeReadError("no answer".into()))
+            };
+            self.open.fetch_sub(1, Ordering::SeqCst);
+            answer
+        }
+    }
+    let pairing = |id: &str| ("f".repeat(32), id.to_owned());
+    let silent = (0..8).map(|i| pairing(&format!("silent-{i}")));
+    let pairings: BTreeSet<_> = [pairing("a-ended"), pairing("b-live")]
+        .into_iter()
+        .chain(silent)
+        .collect();
+    let read = Silent::default();
+    let budget = Duration::from_millis(300);
+    let started = Instant::now();
+    let (ended, unavailable) = ended_pairings(Some(&read), pairings, budget);
+    // One after the other, the silent ones would take eight times the budget.
+    assert!(started.elapsed() < 4 * budget, "{:?}", started.elapsed());
+    assert_eq!(ended, BTreeSet::from([pairing("a-ended")]));
+    assert!(unavailable);
+    assert_eq!(read.most.load(Ordering::SeqCst), PAIRINGS_AT_ONCE);
+    // Nobody is asked after the time is up.
+    assert_eq!(read.calls.load(Ordering::SeqCst), 2 + PAIRINGS_AT_ONCE);
+
+    let known = BTreeSet::from([pairing("a-ended"), pairing("b-live")]);
+    let (ended, unavailable) = ended_pairings(Some(&read), known, budget);
+    assert_eq!((ended.len(), unavailable), (1, false));
 }
 
 #[test]

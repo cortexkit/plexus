@@ -415,3 +415,18 @@ async fn an_owner_that_has_not_synced_yields_the_retryable_not_synced() {
         ApprovalScopeVerdict::Hold(SCOPE_NOT_SYNCED)
     );
 }
+
+/// The caller's time can be up before the reader's own.
+#[test]
+fn describe_until_stops_waiting_at_the_callers_deadline() {
+    let (writer, _outbound) = mpsc::channel::<Frame>(4);
+    let pending = std::sync::Arc::new(PendingControlReplies::default());
+    let reader = DaemonScopeReader::new(writer, subc_protocol::PROTOCOL_VERSION, pending.clone())
+        .with_timeout(Duration::from_secs(60));
+    let started = std::time::Instant::now();
+    let deadline = started + Duration::from_millis(50);
+    let silent = reader.describe_until("reserved:callosum", "fed-base:peer:pairing", deadline);
+    assert!(silent.is_err());
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(pending.waiting.lock().unwrap().is_empty());
+}

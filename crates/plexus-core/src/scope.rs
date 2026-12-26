@@ -282,6 +282,17 @@ pub struct ScopeReadError(pub String);
 pub trait ScopeReader: Send + Sync {
     fn describe(&self, owner: &str, scope_ref: &str) -> Result<ScopeDescription, ScopeReadError>;
 
+    /// The same with a time after which the caller has no use for the answer.
+    /// A reader that can wait has to stop then.
+    fn describe_until(
+        &self,
+        owner: &str,
+        scope_ref: &str,
+        _deadline: std::time::Instant,
+    ) -> Result<ScopeDescription, ScopeReadError> {
+        self.describe(owner, scope_ref)
+    }
+
     /// Read the scope and its run ID from the same daemon response. A reader
     /// that cannot verify run IDs must not authorize dispatch of run approvals.
     fn describe_plugin_run(
