@@ -4,7 +4,7 @@
       "method": "consent.request",
       "params": {
         "args_digest": "sha256:86a94d5eec32a6d93cafc016c5230592dbf272da986af97b6c5572fdb5fabe62",
-        "dedup_key": "req_mail_fixture",
+        "dedup_key": "call:sha256:c07f6a4a042fb43003535e42949fe896219f3abec5a84d93098864bd0badd999",
         "default": "deny",
         "everyday": true,
         "expires_in_ms": 60000,
