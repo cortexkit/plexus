@@ -72,11 +72,17 @@ pub(super) fn check(
         findings.push(finding(
             "store.corrupt",
             Severity::Error,
-            STORE_CORRUPT,
+            &store_corrupt(),
             vec![
                 path_evidence("store_file", PathCategory::Data, path)?,
                 detail_evidence("first_problem", &problem)?,
             ],
+        )?);
+        findings.push(finding(
+            "store.corrupt.after",
+            Severity::Error,
+            STORE_AFTER,
+            Vec::new(),
         )?);
     }
     Ok(())
