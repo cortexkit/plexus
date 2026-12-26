@@ -13,11 +13,10 @@ use github_key_auto::WATCHED_REPOSITORY;
 use std::collections::BTreeMap;
 
 /// Why nobody hears about a repository that belongs to a project. The first
-/// that applies counts, in this order.
+/// that applies counts, in this order. Versions before other projects could join
+/// a watch also gave `several_projects`, before all of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unwatched {
-    /// A repository that several projects claim belongs to none of them.
-    SeveralProjects,
     /// Neither a GitHub watching connection nor CortexKit's GitHub app can be
     /// used. Watching starts by itself once the app is connected, or the
     /// person's key is stored or works again.
@@ -35,7 +34,6 @@ pub enum Unwatched {
 impl Unwatched {
     pub fn code(self) -> &'static str {
         match self {
-            Self::SeveralProjects => "several_projects",
             Self::NoSignIn => "no_github_sign_in",
             Self::NotChosen => "repository_not_chosen",
             Self::NotReadable => "repository_not_readable",
@@ -49,7 +47,15 @@ impl Unwatched {
 struct PolledWatch {
     /// The action it polls with, which decides what it finds.
     action: String,
-    project: Option<String>,
+    /// Every project it belongs to, or one `None` if it belongs to none.
+    projects: Vec<Option<String>>,
+}
+
+fn all_projects(label: Option<String>, others: Option<String>) -> Vec<Option<String>> {
+    let others = watch_projects::from_column(label.as_deref(), others);
+    std::iter::once(label)
+        .chain(others.into_iter().map(Some))
+        .collect()
 }
 
 /// One look at everything that is watched, so that a caller with several
@@ -64,7 +70,7 @@ pub struct GithubWatching {
     /// What GitHub refuses to this computer's sign-in.
     refused: BTreeSet<String>,
     /// Each repository's active polled watches, also those of the person's other
-    /// computers. An event is stored under the project of the watch that found
+    /// computers. An event is stored under the projects of the watch that found
     /// it.
     polled: BTreeMap<String, Vec<PolledWatch>>,
     /// What comes through CortexKit's GitHub app, while it is connected. Every
@@ -77,7 +83,7 @@ impl GithubWatching {
     /// `owner/name`, also of those that find nothing at the moment.
     pub fn projects(&self, repository: &str, kind: Option<WatchKind>) -> Vec<Option<String>> {
         let mut projects = self.polled_projects(repository, kind);
-        projects.extend(self.app_project(repository, kind));
+        projects.extend(self.app_projects(repository, kind));
         projects
     }
 
@@ -98,36 +104,36 @@ impl GithubWatching {
         let watches = self.polled.get(repository).into_iter().flatten();
         watches
             .filter(|watch| kind.is_none_or(|kind| kind.poll().1 == watch.action))
-            .map(|watch| watch.project.clone())
+            .flat_map(|watch| watch.projects.iter().cloned())
             .collect()
     }
 
-    fn app_project(&self, repository: &str, kind: Option<WatchKind>) -> Option<Option<String>> {
+    /// Empty without a watch of the app.
+    fn app_projects(&self, repository: &str, kind: Option<WatchKind>) -> Vec<Option<String>> {
         if kind == Some(WatchKind::Release) {
-            return None;
+            return Vec::new();
         }
-        let project = self.app.as_ref()?.project(repository)?;
-        Some(Some(project.to_owned()))
+        let app = self.app.iter();
+        app.flat_map(|app| app.projects(repository))
+            .cloned()
+            .map(Some)
+            .collect()
     }
 
     /// The projects of the watches of `repository` that work, at least one, or
-    /// why there are none. `several_projects` says that more than one project
-    /// claims it, `watched_elsewhere` that another computer is confirmed to
-    /// watch GitHub now.
+    /// why there are none. `watched_elsewhere` says that another computer is
+    /// confirmed to watch GitHub now.
     pub fn check(
         &self,
         repository: &str,
         kind: Option<WatchKind>,
-        several_projects: bool,
         watched_elsewhere: bool,
     ) -> Result<Vec<Option<String>>, Unwatched> {
-        if several_projects {
-            return Err(Unwatched::SeveralProjects);
-        }
-        let app = self.app_project(repository, kind);
+        let app = self.app_projects(repository, kind);
         match self.working_polls(repository, kind, watched_elsewhere) {
             Ok(polled) => Ok(polled.into_iter().chain(app).collect()),
-            Err(reason) => app.map(|project| vec![project]).ok_or(reason),
+            Err(reason) if app.is_empty() => Err(reason),
+            Err(_) => Ok(app),
         }
     }
 
@@ -170,17 +176,17 @@ impl GithubWatching {
     }
 }
 
-/// Whether `events_get` would show a Fonso the events of one of the watches
-/// with these projects. A Fonso whose own bot is bound to the repository needs
+/// Whether `events_get` would show a Fonso the events of a watch with one of
+/// these projects. A Fonso whose own bot is bound to the repository needs
 /// no `projects`.
 pub fn shown_to(
-    watches: &[Option<String>],
+    watched_for: &[Option<String>],
     own_bot: bool,
     projects: Option<&BTreeSet<String>>,
 ) -> bool {
-    watches
-        .iter()
-        .any(|watch| event_outbox::agent_sees(own_bot, watch, projects) == Some(true))
+    // Without a watch there are no events, also not for a Fonso with a bot.
+    !watched_for.is_empty()
+        && event_outbox::agent_sees(own_bot, watched_for.iter().flatten(), projects) == Some(true)
 }
 
 impl PlexusStore {
@@ -199,7 +205,8 @@ impl PlexusStore {
             // Where the connection is known, only these apps give notices.
             let mut polled = BTreeMap::<String, Vec<PolledWatch>>::new();
             let mut watches = conn.prepare(&format!(
-                "SELECT {WATCHED_REPOSITORY}, s.action, s.project_id FROM trigger_subscriptions s
+                "SELECT {WATCHED_REPOSITORY}, s.action, s.project_id, s.other_projects
+                 FROM trigger_subscriptions s
                  WHERE s.status='active' AND s.outside_github_watch=0
                    AND s.action IN ('list_issues','list_pull_requests','get_latest_release',
                        'list_workflow_runs')
@@ -212,7 +219,7 @@ impl PlexusStore {
             while let Some(row) = rows.next()? {
                 polled.entry(row.get(0)?).or_default().push(PolledWatch {
                     action: row.get(1)?,
-                    project: row.get(2)?,
+                    projects: all_projects(row.get(2)?, row.get(3)?),
                 });
             }
             let watching = conn

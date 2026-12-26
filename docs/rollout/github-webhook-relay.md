@@ -25,7 +25,7 @@ semantic event keys and the same insertion helper as polling. The first inserted
 copy retains its body and project headers.
 
 Only repositories with active issue/PR watches are admitted, using the issue
-watch's project stamp and the payload's repository id. If that payload id differs
+watch's projects and the payload's repository id. If that payload id differs
 from the id in `github_repo_id_cache` for the same repository name, Plexus
 suspends the repository's active watches rather than publishing under a reused
 name. Polling resolves repository names to numeric ids with `get_repository`;

@@ -5,9 +5,8 @@
 //! can't disagree about the owners. It runs by itself because it runs on every
 //! computer: these watches aren't shared, and each computer makes its own.
 //!
-//! Only this pass knows what a repository was called before. A project claims a
-//! repository by the address of its folder, and that can still be the former one.
-//! Everything here goes by the present name: what projects claim, the answers of
+//! A project claims a repository by the address of its folder, and that can still be
+//! a former name. Everything in this pass goes by the present name: what projects claim, the answers of
 //! the registry, the place where a pass stopped, and the note about where a
 //! project has the repository.
 
@@ -47,6 +46,7 @@ pub(super) fn reconcile_app(
     progress.go_by(&former);
     let mut projects = Projects {
         former,
+        by_own_name: false,
         ..Projects::new(registry, progress.take_answers(now_ms))
     };
     report.stopped = progress.run(|phase, after| match phase {

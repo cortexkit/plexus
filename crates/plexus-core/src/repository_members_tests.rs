@@ -358,6 +358,61 @@ fn the_apps_watch_and_the_polled_ones_decide_the_same() {
     assert_eq!(projects(&store), ["birch"]);
 }
 
+/// Birch's folder has the address from before a rename. With the person's key
+/// both names are polled, and a change is stored only once, by whichever watch
+/// finds it first. So both watches have both projects.
+#[test]
+fn watches_under_the_old_and_the_new_name_have_the_projects_of_both() {
+    let now = crate::now_ms();
+    let (store, registry) = watched_by_cedar(now);
+    store.bind_github_repo("example/shop", "handle").unwrap();
+    for (at, name) in [(1, "example/shop"), (2, "example/app")] {
+        store
+            .replace_github_app_repositories(
+                &[AppRepository {
+                    id: 1,
+                    full_name: name.into(),
+                    installation_id: 42,
+                }],
+                at,
+            )
+            .unwrap();
+    }
+    let cedar = folder("cedar", &["example/app"]);
+    say(
+        &registry,
+        &[cedar.clone(), folder("birch", &["example/shop"])],
+        &["cedar"],
+    );
+    registry.answer("example", "shop", RemoteResolution::Found("birch".into()));
+    let report = reconcile(&store, &registry, now).unwrap();
+    assert_eq!((report.created, report.changed), (2, 2));
+    let of = |repo: &str| -> BTreeSet<Vec<String>> {
+        store
+            .repository_watches()
+            .unwrap()
+            .iter()
+            .filter(|watch| watch.repo == repo)
+            .map(|watch| watch.projects().cloned().collect::<BTreeSet<_>>())
+            .map(|projects| projects.into_iter().collect())
+            .collect()
+    };
+    let both = BTreeSet::from([vec!["birch".to_owned(), "cedar".to_owned()]]);
+    assert_eq!((of("app"), of("shop")), (both.clone(), both));
+
+    // Birch takes the new address. Nobody has the old one any more, so its
+    // watches lose their projects, as after any change of an address.
+    say(
+        &registry,
+        &[cedar, folder("birch", &["example/app"])],
+        &["birch", "cedar"],
+    );
+    registry.answer("example", "shop", RemoteResolution::None);
+    reconcile(&store, &registry, now).unwrap();
+    assert_eq!(of("app").len(), 1);
+    assert_eq!(of("shop"), BTreeSet::from([vec![]]));
+}
+
 /// Bots are for writing. A repository that two projects have is offered to
 /// neither of their bots by itself, although both hear about it.
 #[test]

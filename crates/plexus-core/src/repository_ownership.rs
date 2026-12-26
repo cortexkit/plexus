@@ -425,9 +425,14 @@ fn reconcile_with_budget(
 ) -> Result<OwnershipReport, StoreError> {
     let mut watches = store.repository_watches()?;
     watches.extend(store.key_made_ci_watches()?);
+    let former = store.github_app_former_names()?;
+    progress.go_by(&former);
     let mut pass = Pass {
         store,
-        projects: Projects::new(registry, progress.take_answers(now_ms)),
+        projects: Projects {
+            former,
+            ..Projects::new(registry, progress.take_answers(now_ms))
+        },
         now_ms,
         elapsed,
         hand: watches
@@ -667,10 +672,14 @@ struct Projects<'a> {
     resolved: Answers,
     /// The registry was asked about a repository since the budget was looked at.
     asked: bool,
-    /// The former names that count as the present ones. Empty in the pass for
-    /// polled watches: such a watch asks GitHub by the name in the folder's
-    /// address, and GitHub redirects it.
+    /// The names of the repositories that have or had several. A folder with one
+    /// of them counts for the others.
     former: FormerNames,
+    /// Somebody must have a folder with the very name that is asked about, or
+    /// else nobody has the repository. This is for polled watches: one asks
+    /// GitHub by the name in the folder's address, so it ends when the last
+    /// folder has another address.
+    by_own_name: bool,
 }
 
 impl<'a> Projects<'a> {
@@ -682,6 +691,7 @@ impl<'a> Projects<'a> {
             resolved: known,
             asked: false,
             former: FormerNames::default(),
+            by_own_name: true,
         }
     }
 
@@ -710,9 +720,11 @@ impl<'a> Projects<'a> {
 
     /// Every project that has a repository. `None` when the registry gives no
     /// answer. `resolve_remote` answers only for the folders on this computer, so
-    /// the project list has to say whose checkout another computer has. It is
-    /// asked by the present name, and a folder with a former one counts just the
-    /// same.
+    /// the project list has to say whose checkout another computer has.
+    ///
+    /// A folder with another name of the same repository counts as well. A change
+    /// has one notice, so when two projects have the repository under two names,
+    /// the watch that finds it first has to speak to both.
     fn resolve(&mut self, owner: &str, repo: &str) -> Option<Owners> {
         let name = (owner.to_owned(), repo.to_owned());
         if let Some(known) = self.resolved.get(&name) {
@@ -725,16 +737,15 @@ impl<'a> Projects<'a> {
     }
 
     fn ask(&mut self, owner: &str, repo: &str) -> Option<Owners> {
-        let present = format!("{owner}/{repo}");
-        let mut names = vec![(owner.to_owned(), repo.to_owned())];
-        names.extend(
-            self.former
-                .of(&present)
-                .filter_map(|former| former.split_once('/'))
-                .map(|(owner, repo)| (owner.to_owned(), repo.to_owned())),
-        );
+        let names = self.former.names_of(&format!("{owner}/{repo}"));
         let mut owners = Owners::new();
-        for (owner, repo) in &names {
+        for (position, name) in names.iter().enumerate() {
+            if position > 0 && owners.is_empty() && self.by_own_name {
+                break;
+            }
+            let Some((owner, repo)) = name.split_once('/') else {
+                continue;
+            };
             match self.registry.resolve_remote(owner, repo) {
                 RemoteResolution::None => {}
                 RemoteResolution::Found(project) => {
@@ -745,19 +756,11 @@ impl<'a> Projects<'a> {
                 }
                 RemoteResolution::Unavailable => return None,
             }
-        }
-        for project in self
-            .listed()
-            .into_iter()
-            .flat_map(|listed| &listed.projects)
-        {
-            let shares_it = shared_repositories(project).any(|shared| {
-                names
-                    .iter()
-                    .any(|(owner, repo)| shared == (owner.as_str(), repo.as_str()))
-            });
-            if shares_it {
-                owners.entry(project.project_id.clone()).or_insert(true);
+            let listed = self.listed().map(|listed| listed.projects.as_slice());
+            for project in listed.unwrap_or_default() {
+                if shared_repositories(project).any(|shared| shared == (owner, repo)) {
+                    owners.entry(project.project_id.clone()).or_insert(true);
+                }
             }
         }
         Some(owners)
@@ -890,11 +893,9 @@ pub fn repositories_of(
 /// Whose a repository is, seen from some projects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Claim {
-    /// It belongs to one of them.
+    /// One of them has it. Other projects can have it as well.
     Theirs,
-    /// One of them claims it, and so does another project.
-    Several,
-    /// None of them claims it.
+    /// None of them has it.
     NotTheirs,
 }
 
@@ -949,11 +950,7 @@ impl RepositoryClaims {
     pub fn seen_from(&self, projects: &BTreeSet<String>, repository: &str) -> Option<Claim> {
         let claimants = self.known(repository);
         if !claimants.is_disjoint(projects) {
-            return Some(if claimants.len() == 1 {
-                Claim::Theirs
-            } else {
-                Claim::Several
-            });
+            return Some(Claim::Theirs);
         }
         self.unread
             .is_disjoint(projects)

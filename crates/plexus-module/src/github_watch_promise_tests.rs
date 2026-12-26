@@ -62,7 +62,7 @@ impl Computer {
                 "INSERT OR REPLACE INTO github_app_state(id,read_at_ms) VALUES (1,1);
                  INSERT INTO github_app_repositories VALUES (101,'Outside/Repo',1);
                  INSERT INTO github_app_watches
-                     VALUES (101,'Outside/Repo','project-1','github-app:101',1,NULL)",
+                     VALUES (101,'Outside/Repo','project-1','github-app:101',1,NULL,NULL)",
             )
             .unwrap();
     }

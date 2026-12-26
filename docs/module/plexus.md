@@ -60,7 +60,7 @@ If more than 7 days were missed, the next notice from that repository says that 
 
 Good to know:
 
-- **Which repositories:** the ones that your projects' folders were cloned from. To see which one that is, run `git remote get-url origin` in the folder. A Fonso hears only about its own projects, and only if your key can read the repository or you chose it for the app. If two projects have a folder of the same repository, neither hears about it.
+- **Which repositories:** the ones that your projects' folders were cloned from. To see which one that is, run `git remote get-url origin` in the folder. A Fonso hears only about its own projects, and only if your key can read the repository or you chose it for the app. A repository that you have in two projects: the Fonsos of both hear about it.
 - **How fast:** with a key, Service Connections asks GitHub every few minutes, and for new releases every half hour. The app brings each of them within seconds.
 - **One key** covers one person or one organization.
 - **Builds:** you hear about GitHub Actions. Such a key can't see other build services.

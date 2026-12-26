@@ -11,6 +11,26 @@ suppress the second version. V2 consumers must fetch using its `event_key` heade
 not the version-qualified transport id. The manifest declares this v2-only header
 beside the per-event filter labels.
 
+An event whose repository is in several projects of the person is announced once
+for each of them, in both versions, with the same subject and the same
+`Ck-Content-Digest`. Only these parts differ:
+
+| | first notice | every other project |
+|---|---|---|
+| `Nats-Msg-Id` in v1 | `<event_key>` | `<event_key>.<project>` |
+| `Nats-Msg-Id` in v2 | `<event_key>.v2` | `<event_key>.v2.<project>` |
+| `project` | the project on the label of the watch | that project |
+| `event_key` | only in v2 | in both versions |
+
+The first notice is byte for byte the one that an event of a single project has. A
+reader that knows only that form goes on hearing for the first project. One that
+reads all of them takes the key from the header `event_key` if it is there, and
+from the message id otherwise. `events_get` answers the Fonsos of each project,
+whichever notice they got. A consumer that wants each event once recognizes it by
+subject and event key. The event counts as announced in a version when all its
+notices of that version are out; if the program stops before that, all of them go
+out again with the same ids.
+
 Both versions of `github_issue_changed` and `github_pr_changed` declare the
 `agent` filter header. It names the Fonso whose enabled bot handle the repository
 was bound to when Plexus first stored the event. Migration 70 adds the nullable

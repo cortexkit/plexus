@@ -232,12 +232,16 @@ impl FormerNames {
         self.current(name).unwrap_or(name)
     }
 
-    /// The former names of the repository that is called `present` now.
-    pub(crate) fn of<'a>(&'a self, present: &'a str) -> impl Iterator<Item = &'a str> {
-        self.0
-            .iter()
-            .filter(move |(_, now)| *now == present)
-            .map(|(former, _)| former.as_str())
+    /// Every name that leads to the repository `name`: that one first, then the
+    /// present one and the other former ones.
+    pub(crate) fn names_of(&self, name: &str) -> Vec<String> {
+        let present = self.present(name);
+        let former = self.0.iter().filter(|(_, now)| *now == present);
+        let others = std::iter::once(present).chain(former.map(|(former, _)| former.as_str()));
+        std::iter::once(name)
+            .chain(others.filter(|other| *other != name))
+            .map(str::to_owned)
+            .collect()
     }
 }
 

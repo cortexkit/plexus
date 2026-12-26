@@ -36,10 +36,12 @@ stamp and refuses a call without one.
 Workspace reach is an additional pre-dispatch fence, never a substitute for
 Basal's existing grants. Excluded repositories refuse before the grant checks;
 allowed repositories still pass every existing grant and policy check.
-A repository must have exactly one distinct project across GitHub watch rows
-with `project_source='entorhinal'` and `status <> 'retired'`. Suspended watches
-are paused but still own their repository watch, so they participate. Retired
-watches retain historical projects and are ignored.
+A repository can be in several projects, and a workspace reaches it if at least
+one of them is in the workspace. The repository's projects are the ones that all
+its GitHub watch rows with `project_source='entorhinal'` and `status <> 'retired'`
+name, on the label or in `other_projects`. Suspended watches are paused but still
+own their repository watch, so they participate. Retired watches retain historical
+projects and are ignored.
 Operator-set project labels (`project_source='hand'`) are annotations, not registry ownership evidence;
 missing, conflicting or unreadable stamps deny reach. Owner and name compare
 case-insensitively. Refusals disclose the repository, not workspace project IDs.

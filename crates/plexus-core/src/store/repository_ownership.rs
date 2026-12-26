@@ -1142,9 +1142,7 @@ mod tests {
     impl Registry {
         fn hand() -> Self {
             Self {
-                resolution: Mutex::new(RemoteResolution::Several(
-                    ["P".to_owned(), "Q".to_owned()].into(),
-                )),
+                resolution: Mutex::new(RemoteResolution::None),
                 owned: false,
             }
         }
