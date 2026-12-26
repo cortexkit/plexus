@@ -10,7 +10,7 @@
 
 use super::*;
 use cortexkit_store::StoreError;
-use plexus_core::github_watch::{WatchError, WatchKind};
+use plexus_core::github_watch::{Hears, WatchError, WatchKind};
 use plexus_core::repository_ownership::{claim_on, Claim, RepositoryClaims};
 use plexus_core::storage::repository_coverage::{shown_to, GithubWatching, Unwatched};
 use std::collections::BTreeSet;
@@ -94,10 +94,11 @@ pub(super) fn hears(
     agent: &str,
     repository: &str,
     kind: WatchKind,
-) -> Result<bool, WatchError> {
+) -> Result<Hears, WatchError> {
     match blocking_section(|| for_fonso(runtime, agent, repository, Some(kind))) {
-        Ok(verdict) => Ok(verdict.is_ok()),
-        Err(NoVerdict::Projects) => Err(WatchError::AgentProjectsUnavailable),
+        Ok(Ok(())) => Ok(Hears::Yes),
+        Ok(Err(_)) => Ok(Hears::No),
+        Err(NoVerdict::Projects) => Ok(Hears::Unknown),
         Err(NoVerdict::Store(error)) => Err(error.into()),
     }
 }

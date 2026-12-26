@@ -1,6 +1,7 @@
 //! Subscription authority, probe registration, and polling schedules.
 
 use super::fleet_watches::mirrored_fleet_watch;
+use super::github_outside_watches_store::polled_by_ordinary_watch;
 use super::*;
 
 macro_rules! trigger_subscription_columns {
@@ -39,7 +40,12 @@ pub(super) const DUE_SCHEDULER_SUBSCRIPTIONS_SELECT: &str = due_subscriptions_se
            AND c.app_key IN ('github','github_actions','github_rest')
        ))) AS github_watch"
     ),
-    concat!(" AND (?3 OR NOT ", mirrored_fleet_watch!(""), ")")
+    concat!(
+        " AND (?3 OR NOT ",
+        mirrored_fleet_watch!(""),
+        ") AND NOT ",
+        polled_by_ordinary_watch!("trigger_subscriptions")
+    )
 );
 
 pub(super) fn poll_grants_on_conn(
@@ -1250,9 +1256,10 @@ impl PlexusStore {
     /// chooses the repository for the key, which says nothing about the scheduler.
     /// The same holds for a watch that failed so often that it is read only once
     /// an hour, and for one that waits for its repository's number. Health names
-    /// each in a sentence of its own. Release watches are far slower than all
-    /// others, so their cadence only counts where nothing else is watched:
-    /// otherwise a stopped scheduler would be noticed much later.
+    /// each in a sentence of its own. A flow's watch that isn't polled because an
+    /// ordinary one reads the same is no work at all. Release watches are far
+    /// slower than all others, so their cadence only counts where nothing else is
+    /// watched: otherwise a stopped scheduler would be noticed much later.
     pub fn active_subscription_schedule(&self) -> Result<Option<(u64, u64)>, StoreError> {
         let (count, max_cadence_s): (i64, Option<i64>) = self.inner.with_read(|conn| {
             conn.query_row(
@@ -1262,10 +1269,11 @@ impl PlexusStore {
                             MAX(s.cadence_s))
                        FROM trigger_subscriptions s
                       WHERE s.status = 'active' AND NOT {UNREADABLE_REPOSITORY}
-                        AND NOT {} AND NOT {} AND NOT {}",
+                        AND NOT {} AND NOT {} AND NOT {} AND NOT {}",
                     github_key_auto::FAILING_WATCH,
                     github_key_auto::NUMBERLESS_WATCH,
-                    github_app::WAITS_BESIDE_THE_APP
+                    github_app::WAITS_BESIDE_THE_APP,
+                    polled_by_ordinary_watch!("s")
                 ),
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
@@ -1417,7 +1425,9 @@ impl PlexusStore {
     }
 
     /// Fetch due rows with the GitHub flag used to choose their polling lease.
-    /// A computer without that lease does not select hub-backed watches.
+    /// A computer without that lease does not select hub-backed watches. A flow's
+    /// watch isn't due while an ordinary one reads the same. It keeps its
+    /// position and goes on from there as soon as the ordinary one stops.
     pub(crate) fn due_scheduler_subscriptions(
         &self,
         principal: &str,

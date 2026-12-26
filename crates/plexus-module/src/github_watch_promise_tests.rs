@@ -86,8 +86,17 @@ impl Computer {
         false
     }
 
-    /// Poll one watch. GitHub lists issue 7, last changed at `updated_at_ms`.
-    fn poll(&self, subscription: &str, updated_at_ms: i64) -> usize {
+    /// `projects`: nobody says which Fonso is in which project. `folders`:
+    /// nobody says which repositories a project has.
+    fn set_down(&self, whose: &str) {
+        match whose {
+            "projects" => self.fleet.set_down(true),
+            _ => self.folders.set_down(true),
+        }
+    }
+
+    /// GitHub lists issue 7, last changed at `updated_at_ms`.
+    fn lists_issue(&self, updated_at_ms: i64) {
         let issue = json!({"number":7,"title":"watched","updated_at":iso_time(updated_at_ms),
             "created_at":iso_time(updated_at_ms - DAY)});
         self.f.mock.set_response_for_method(
@@ -95,6 +104,11 @@ impl Computer {
             "",
             MockResponse::Success(json!({"issues":[issue]})),
         );
+    }
+
+    /// Poll one watch, whether it is due or not.
+    fn poll(&self, subscription: &str, updated_at_ms: i64) -> usize {
+        self.lists_issue(updated_at_ms);
         let poller = plexus_core::Poller::new(self.f.runtime.runtime.engine.clone());
         match poller.poll_once(OWNER, subscription) {
             plexus_core::PollCycle::Completed {
@@ -260,42 +274,216 @@ async fn a_flow_that_asks_again_keeps_its_watch_without_a_key_or_any_question() 
 }
 
 /// Without an answer of Agents and Projects nobody knows whether the Fonso
-/// hears of the repository anyway. The flow asks again later.
+/// hears of the repository anyway. A public one can be followed all the same,
+/// because a folder may stay unreadable for days.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn without_an_answer_nothing_is_promised_and_nothing_is_created() {
+async fn without_an_answer_a_public_repository_is_followed() {
     for whose in ["projects", "folders"] {
         let c = Computer::new();
-        let set_down = |down| match whose {
-            "projects" => c.fleet.set_down(down),
-            _ => c.folders.set_down(down),
-        };
-        set_down(true);
+        c.set_down(whose);
         let reply = c.ensure("lin", ensure(REPO, 7, tomorrow())).await;
-        assert_eq!(
-            reply,
-            json!({"error":{
-                "code": "agent_projects_unavailable",
-                "message": "could not check which projects this Fonso belongs to; try again later",
-                "transmission": "not_sent",
-                "retryable": true,
-            }}),
-            "{whose}"
+        assert_eq!(reply["result"]["watch"], "outside", "{whose}: {reply}");
+        // A definite answer about the item stays one.
+        c.f.mock.set_response_for_method(
+            "issue_read",
+            "get",
+            MockResponse::VendorError {
+                code: "http_404".into(),
+                message: "synthetic".into(),
+            },
         );
-        assert!(c.f.mock.requests().is_empty());
-        for table in ["trigger_subscriptions", "github_outside_watches"] {
-            assert_eq!(c.count(table), 0, "{whose}: {table}");
-        }
-        set_down(false);
-        let reply = c.ensure("lin", ensure(REPO, 7, tomorrow())).await;
-        assert_eq!(reply["result"]["watch"], "outside", "{reply}");
-        assert_eq!(c.audited(), ["agent_projects_unavailable", "outside"]);
+        refused(
+            &c.ensure("lin", ensure(REPO, 9, tomorrow())).await,
+            "item_not_found",
+        );
+        assert_eq!(c.audited(), ["outside", "item_not_found"]);
     }
 }
 
-/// The project polls the whole repository, and a flow of another project
-/// follows one of its issues. Whichever poll reads a change first, there is one
-/// notice of it, which reaches both and names the project and the Fonso whose
-/// bot is bound. What happened before the flow asked stays unread for it.
+/// The repository may be the Fonso's own, for which these refusals would be
+/// wrong and final. The flow asks again later.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_an_answer_no_refusal_is_final_that_may_be_wrong() {
+    for whose in ["projects", "folders"] {
+        for (cause, code) in [
+            ("private", "repository_not_public"),
+            ("no key", "grant_missing"),
+            ("90 days", "invalid_request"),
+        ] {
+            let c = Computer::new();
+            let mut expiry = tomorrow();
+            match cause {
+                "private" => c.f.mock.set_response_for_method(
+                    "get_repository",
+                    "",
+                    MockResponse::Success(json!({"private":true,"id":101})),
+                ),
+                "no key" => c.loses_its_key(),
+                _ => expiry += 90 * DAY,
+            }
+            refused(&c.ensure("lin", ensure(REPO, 7, expiry)).await, code);
+            c.set_down(whose);
+            assert_eq!(
+                c.ensure("lin", ensure(REPO, 7, expiry)).await,
+                json!({"error":{
+                    "code": "agent_projects_unavailable",
+                    "message": "could not check which projects this Fonso belongs to; try again later",
+                    "transmission": "not_sent",
+                    "retryable": true,
+                }}),
+                "{whose}, {cause}"
+            );
+            for table in ["trigger_subscriptions", "github_outside_watches"] {
+                assert_eq!(c.count(table), 0, "{whose}, {cause}: {table}");
+            }
+            assert_eq!(c.audited(), [code, "agent_projects_unavailable"]);
+        }
+    }
+}
+
+/// While the project's watch works, only that one is polled. Its notice names
+/// who acted, and the flow reads it, too. When it stops, the flow's watch goes
+/// on and brings the next change once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flows_watch_is_polled_only_while_no_ordinary_one_works() {
+    let c = Computer::new();
+    let start = plexus_core::now_ms();
+    let whole =
+        c.f.watch_whole(ISSUES, "list_issues", start - 60_000, "outside", "repo");
+    c.f.store
+        .set_subscription_actor_source(
+            OWNER,
+            &whole,
+            Some(&plexus_core::ActorSource {
+                connection_id: ISSUES.into(),
+                action: "issue_read".into(),
+                methods: vec!["get_comments".into()],
+            }),
+        )
+        .unwrap();
+    c.f.mock.set_response_for_method(
+        "issue_read",
+        "get_comments",
+        MockResponse::Success(json!([{"user":{"login":"octocat"},"body":"Merged.",
+            "html_url":"https://github.com/outside/repo/issues/7#issuecomment-1",
+            "created_at":iso_time(start - 5_000),"updated_at":iso_time(start - 5_000)}])),
+    );
+    let reply = c.ensure("lin", ensure(REPO, 7, tomorrow())).await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    let single = c.outside_subscription();
+    let scheduler = plexus_core::Scheduler::new(c.f.runtime.runtime.engine.clone(), 30 * DAY);
+    let owner = [OWNER.to_owned()];
+    let due = |at: i64| -> Vec<String> {
+        scheduler
+            .due_now(&owner, at)
+            .into_iter()
+            .map(|watch| watch.subscription_id)
+            .collect()
+    };
+    let pass = |at: i64, changed_at: i64| -> Vec<String> {
+        c.lists_issue(changed_at);
+        let outcomes = scheduler.run_pass(&owner, at);
+        outcomes
+            .into_iter()
+            .map(|outcome| {
+                assert!(
+                    matches!(outcome.cycle, plexus_core::PollCycle::Completed { .. }),
+                    "{outcome:?}"
+                );
+                outcome.subscription_id
+            })
+            .collect()
+    };
+    assert_eq!(due(start), [whole.clone()]);
+    // The watch that nobody polls is neither work nor late.
+    assert_eq!(
+        c.f.store.active_subscription_schedule().unwrap(),
+        Some((1, 300))
+    );
+
+    assert_eq!(pass(start, start + 60_000), [whole.clone()]);
+    let notices = c.f.store.drain_event_outbox(10).unwrap();
+    assert_eq!(notices.len(), 1);
+    let body: Value = serde_json::from_str(notices[0].envelope_v2.as_deref().unwrap()).unwrap();
+    assert_eq!(body["actor_logins"], json!(["octocat"]), "{body}");
+    assert!(c.reads("lin", "flow-lin", &notices[0].event_key).await);
+
+    // Hours later there is still nothing to do for it.
+    let later = start + DAY / 2;
+    assert_eq!(due(later), [whole.clone()]);
+    assert!(c
+        .f
+        .store
+        .suspend(OWNER, &whole, "circuit_breaker_vendor_failures")
+        .unwrap());
+    assert_eq!(due(later), [single.clone()]);
+    assert_eq!(
+        c.f.store.active_subscription_schedule().unwrap(),
+        Some((1, 900))
+    );
+    // It reads the change that is already told, which gives no second notice.
+    assert_eq!(pass(later, start + 60_000), [single.clone()]);
+    assert_eq!(c.f.store.drain_event_outbox(10).unwrap(), notices);
+    assert_eq!(pass(later + DAY / 24, start + 120_000), [single]);
+    let mut next = c.f.store.drain_event_outbox(10).unwrap();
+    next.retain(|notice| notice.event_key != notices[0].event_key);
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].headers.project.as_deref(), Some("project-1"));
+    assert!(c.reads("lin", "flow-lin", &next[0].event_key).await);
+}
+
+/// CortexKit's GitHub app has no poll that could make up for lost events. And a
+/// watch of another kind reads something else.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn neither_the_app_nor_another_kind_replaces_the_poll_of_a_flows_watch() {
+    let c = Computer::new();
+    c.connect_app();
+    let reply = c.ensure("lin", ensure(REPO, 7, tomorrow())).await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    let pulls = c.f.watch_whole(
+        "conn-github-prs",
+        "list_pull_requests",
+        0,
+        "outside",
+        "repo",
+    );
+    let scheduler = plexus_core::Scheduler::new(c.f.runtime.runtime.engine.clone(), 30 * DAY);
+    let mut due: Vec<_> = scheduler
+        .due_now(&[OWNER.to_owned()], plexus_core::now_ms())
+        .into_iter()
+        .map(|watch| watch.subscription_id)
+        .collect();
+    due.sort();
+    let mut expected = [c.outside_subscription(), pulls];
+    expected.sort();
+    assert_eq!(due, expected);
+}
+
+/// Failures from before stay on a watch that nobody polls any more. Health
+/// mustn't go on naming it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flows_watch_that_is_not_polled_is_not_reported_as_failing() {
+    let c = Computer::new();
+    let reply = c.ensure("lin", ensure(REPO, 7, tomorrow())).await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    c.sql()
+        .execute_batch(
+            "INSERT INTO github_key_connections VALUES ('conn-github','live',1);
+             UPDATE trigger_subscriptions SET consecutive_vendor_failures=4",
+        )
+        .unwrap();
+    let failing = || c.f.store.failing_watches().unwrap();
+    assert_eq!(failing(), [("list_issues".to_owned(), REPO.to_owned())]);
+    let whole = c.f.watch_whole(ISSUES, "list_issues", 0, "outside", "repo");
+    assert!(failing().is_empty());
+    assert!(c.f.store.unsubscribe(OWNER, &whole).unwrap());
+    assert_eq!(failing().len(), 1);
+}
+
+/// The project's watch can stop for a while and go on later, so that both watches
+/// read a change. Whichever reads it first, there is one notice of it, which
+/// reaches both and names the project and the Fonso whose bot is bound. What
+/// happened before the flow asked stays unread for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_change_that_two_watches_read_is_told_once_to_both() {
     for flow_first in [true, false] {

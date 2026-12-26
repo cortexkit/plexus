@@ -83,6 +83,15 @@ impl WatchKind {
     }
 }
 
+/// Whether `events_get` shows a Fonso all events of a kind in a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hears {
+    Yes,
+    No,
+    /// Agents and Projects didn't say what belongs to the Fonso.
+    Unknown,
+}
+
 pub(crate) struct WatchKey {
     pub(crate) repository: String,
     pub(crate) kind: WatchKind,
@@ -147,8 +156,8 @@ impl WatchKey {
 pub enum WatchError {
     InvalidRequest,
     AgentIdentityRequired,
-    /// Agents and Projects didn't say what belongs to the Fonso, so nobody
-    /// knows whether it hears of the repository anyway.
+    /// The flow can't get a watch of its own, and Agents and Projects didn't say
+    /// whether the Fonso needs one.
     AgentProjectsUnavailable,
     RepositoryNotPublic,
     ItemNotFound,
@@ -259,17 +268,16 @@ pub fn audit_refusal(
 
 /// Serve one `ensure` or `end` and write its one audit row.
 ///
-/// `hears` says whether `events_get` shows this Fonso all events of a kind in a
-/// repository, because then the flow needs no watch of its own. Only another
-/// module knows the Fonso's projects, so `hears` is asked at most once, only for
-/// an `ensure` of something the flow doesn't follow yet, and never while the
-/// store is held.
+/// `hears` answers for this Fonso, a repository and a kind. After a yes the flow
+/// needs no watch of its own. Only another module knows the Fonso's projects, so
+/// `hears` is asked at most once, only for an `ensure` of something the flow
+/// doesn't follow yet, and never while the store is held.
 pub fn call<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     args: &Map<String, Value>,
     carrier: &str,
     scope: Option<&CallScope>,
-    hears: impl FnOnce(&str, WatchKind) -> Result<bool, WatchError>,
+    hears: impl FnOnce(&str, WatchKind) -> Result<Hears, WatchError>,
 ) -> Result<Value, WatchError> {
     let result = match scope
         .filter(|_| basal_flow_read_agent(carrier, scope).is_some_and(|agent| !agent.is_empty()))
@@ -287,7 +295,7 @@ fn call_for_flow<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     engine: &GovernanceEngine<C, T>,
     args: &Map<String, Value>,
     scope: &CallScope,
-    hears: impl FnOnce(&str, WatchKind) -> Result<bool, WatchError>,
+    hears: impl FnOnce(&str, WatchKind) -> Result<Hears, WatchError>,
 ) -> Result<Value, WatchError> {
     if !args.keys().all(|key| {
         matches!(
@@ -329,7 +337,7 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     key: &WatchKey,
     now: i64,
     expiry: i64,
-    hears: impl FnOnce(&str, WatchKind) -> Result<bool, WatchError>,
+    hears: impl FnOnce(&str, WatchKind) -> Result<Hears, WatchError>,
 ) -> Result<Value, WatchError> {
     let store = engine.store();
     let audited = |result: &str| {
@@ -349,10 +357,32 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         audited("outside")?;
         return Ok(key.ensure_reply(Some(expiry)));
     }
-    if hears(&key.repository, key.kind)? {
+    let heard = hears(&key.repository, key.kind)?;
+    if heard == Hears::Yes {
         audited("existing")?;
         return Ok(key.ensure_reply(None));
     }
+    create_outside(engine, scope, key, now, expiry).map_err(|error| match error {
+        // A repository of the Fonso's own may be private, needs no key here and
+        // may be followed for longer than 30 days. A flow takes these refusals
+        // as final, so they mustn't come from a missing answer.
+        WatchError::RepositoryNotPublic | WatchError::GrantMissing | WatchError::InvalidRequest
+            if heard == Hears::Unknown =>
+        {
+            WatchError::AgentProjectsUnavailable
+        }
+        error => error,
+    })
+}
+
+fn create_outside<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
+    engine: &GovernanceEngine<C, T>,
+    scope: &CallScope,
+    key: &WatchKey,
+    now: i64,
+    expiry: i64,
+) -> Result<Value, WatchError> {
+    let store = engine.store();
     if expiry > now.saturating_add(MAX_AGE_MS) {
         return Err(WatchError::InvalidRequest);
     }

@@ -8,6 +8,42 @@ use crate::github_watch::{
 use rusqlite::params;
 use std::collections::BTreeMap;
 
+/// SQL for a watch that a flow made and that nobody has to poll, because an
+/// ordinary watch of the whole repository works and reads the same with the same
+/// key. A change has one notice, and the flow may read it whoever found it. The
+/// ordinary poll also finds out who acted, so it should be the one that makes
+/// the notice. A connection whose tools couldn't be listed is still polled. The
+/// argument is the name of the watch's row in the query.
+///
+/// A repository that only CortexKit's GitHub app brings has no such watch.
+macro_rules! polled_by_ordinary_watch {
+    ($watch:literal) => {
+        concat!(
+            "(",
+            $watch,
+            ".outside_github_watch=1 AND EXISTS (
+               SELECT 1 FROM trigger_subscriptions whole JOIN connections whole_connection
+                 ON whole_connection.principal=whole.principal
+                AND whole_connection.connection_id=whole.connection_id
+               WHERE whole.principal=",
+            $watch,
+            ".principal AND whole.connection_id=",
+            $watch,
+            ".connection_id AND whole.action=",
+            $watch,
+            ".action AND whole.status='active' AND whole.outside_github_watch=0
+                 AND whole_connection.status IN ('active','degraded')
+                 AND lower(json_extract(whole.fixed_args,'$.owner') || '/' || json_extract(whole.fixed_args,'$.repo'))
+                   = lower(json_extract(",
+            $watch,
+            ".fixed_args,'$.owner') || '/' || json_extract(",
+            $watch,
+            ".fixed_args,'$.repo'))))"
+        )
+    };
+}
+pub(super) use polled_by_ordinary_watch;
+
 pub(crate) struct OutsidePoll {
     pub(crate) repo_id: Option<i64>,
     pub(crate) missing_grant: bool,

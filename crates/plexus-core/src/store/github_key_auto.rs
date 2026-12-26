@@ -389,12 +389,17 @@ const REFUSED_WATCH: &str = concat!(
 );
 
 /// A watch `s` that is stopped, or that one more failed read stops. It is read
-/// once an hour, and between two such reads it is one or the other.
+/// once an hour, and between two such reads it is one or the other. A flow's
+/// watch doesn't count while an ordinary one reads the same: nobody polls it, so
+/// its old failures would stay for good and say nothing.
 pub(super) const FAILING_WATCH: &str = concat!(
     "(",
     served_watch!(),
     " AND (s.status='active' AND s.consecutive_vendor_failures>=4
-          OR s.status='suspended' AND s.suspended_reason='circuit_breaker_vendor_failures'))"
+          OR s.status='suspended' AND s.suspended_reason='circuit_breaker_vendor_failures')
+      AND NOT ",
+    github_outside_watches_store::polled_by_ordinary_watch!("s"),
+    ")"
 );
 const _: () = assert!(crate::scheduler::CIRCUIT_BREAKER_FAILURES == 5);
 
@@ -461,8 +466,10 @@ impl PlexusStore {
     /// can add a repository or a permission to the key they already have, and an
     /// outage ends, and nothing tells us. Of a repository that GitHub refuses one
     /// watch gets a single poll, and an answer resumes the others as well. Where
-    /// the repository itself can be read, each watch gets its own. Only the
-    /// computer that watches GitHub may call this.
+    /// the repository itself can be read, each watch gets its own, except a
+    /// flow's watch while an ordinary one reads the same: it only becomes active
+    /// again, which the flow needs to read the events. Only the computer that
+    /// watches GitHub may call this.
     pub fn retry_stopped_watches(&self, now: i64) -> Result<(), StoreError> {
         // A workflow-run poll reserves the most requests, and a repository
         // without a release gives the same answer as one that isn't shown. So an

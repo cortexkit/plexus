@@ -10,7 +10,7 @@ on a standby computer: flows can create watches on any computer while only the
 
 The `item_not_found` sample injects an explicit HTTP 404. That code requires a definite not-found signal; the current GitHub MCP actions surface generic tool errors instead. The `read_dispatch_failed` sample shows that case, which can also be an upstream failure. No outside watch is committed on either refusal.
 
-Two refusals say nothing about the item. `grant_missing` means that this Fonso doesn't hear of the item by itself and that this computer has no GitHub key that Automations may use. `agent_projects_unavailable` has no sample here: Agents and Projects couldn't say what belongs to the Fonso, so nothing was promised or created. Its code and message are those of the refusal of `events_get`, with `transmission: not_sent` and `retryable: true`.
+Two refusals say nothing about the item. `grant_missing` means that this Fonso doesn't hear of the item by itself and that this computer has no GitHub key that Automations may use. `agent_projects_unavailable` has no sample here: Agents and Projects couldn't say what belongs to the Fonso, and the flow can't get a watch of its own either. It stands in for `repository_not_public`, `grant_missing` and the refusal of an expiry more than 30 days away, which would be wrong if the repository is the Fonso's own. Its code and message are those of the refusal of `events_get`, with `transmission: not_sent` and `retryable: true`.
 
 ## Deploy authority
 
