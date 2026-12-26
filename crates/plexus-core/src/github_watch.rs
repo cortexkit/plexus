@@ -588,13 +588,7 @@ pub(crate) fn housekeeping<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     stop: impl Fn() -> bool,
 ) -> Result<(), WatchError> {
     let store = engine.store();
-    for repo in store.expire_outside_watches(now).map_err(store_failure)? {
-        tracing::warn!(
-            target: "poller",
-            repository = %repo,
-            "ended outside watches: no affirmative public check in 24 hours"
-        );
-    }
+    store.expire_outside_watches(now).map_err(store_failure)?;
     for repo in store
         .outside_watch_rechecks_due(now)
         .map_err(store_failure)?

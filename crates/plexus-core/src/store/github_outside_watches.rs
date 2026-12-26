@@ -340,7 +340,11 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn expire_outside_watches(&self, now: i64) -> Result<Vec<String>, StoreError> {
+    /// End the watches whose time is over. One whose repository couldn't be asked
+    /// about lately stays: the computer was off, or GitHub didn't answer. It is
+    /// neither polled nor read meanwhile, and it goes on where it stopped with the
+    /// next answer that says public.
+    pub(crate) fn expire_outside_watches(&self, now: i64) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
             retire_after_removing(conn, "expires_at_ms<=?1", [now])?;
             // Older programs gave such a watch the repository's project. It
@@ -352,14 +356,7 @@ impl PlexusStore {
                    AND status<>'retired'",
                 [],
             )?;
-            let mut query = conn.prepare("SELECT DISTINCT repository FROM github_outside_watches WHERE last_public_check_at_ms<=?1")?;
-            let stale = now.saturating_sub(24 * HOUR_MS);
-            let stale_repos = query.query_map([stale], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for repository in &stale_repos {
-                retire_after_removing(conn, "repository=?1", [repository])?;
-            }
-            Ok(stale_repos)
+            Ok(())
         })
     }
 

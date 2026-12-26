@@ -1044,7 +1044,7 @@ async fn a_flows_watch_loses_a_project_that_nobody_chose() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn inconclusive_public_check_pauses_then_resumes_or_retires() {
+async fn inconclusive_public_check_pauses_then_resumes() {
     let f = Fixture::new();
     let now = plexus_core::now_ms();
     let reply = f
@@ -1112,7 +1112,10 @@ async fn inconclusive_public_check_pauses_then_resumes_or_retires() {
         poller.poll_once(OWNER, &sub.subscription_id),
         plexus_core::PollCycle::Completed { .. }
     ));
-    set_public_check(now - DAY + 10 * hour);
+
+    // The computer was off for three days, and at its start GitHub can't be
+    // reached yet. The flow asked for the watch once and won't ask again.
+    set_public_check(now - 3 * DAY);
     f.mock.set_response_for_method(
         "get_repository",
         "",
@@ -1121,24 +1124,28 @@ async fn inconclusive_public_check_pauses_then_resumes_or_retires() {
             message: "transient".into(),
         },
     );
-    housekeep(now + 9 * hour);
-    assert_eq!(
-        f.store
-            .subscription(OWNER, &sub.subscription_id)
-            .unwrap()
-            .unwrap()
-            .status,
-        "active"
+    let status = || {
+        let watch = f.store.subscription(OWNER, &sub.subscription_id);
+        watch.unwrap().unwrap().status
+    };
+    housekeep(now);
+    assert_eq!(status(), "active");
+    assert!(matches!(
+        poller.poll_once(OWNER, &sub.subscription_id),
+        plexus_core::PollCycle::NotEligible { .. }
+    ));
+    f.mock.set_response_for_method(
+        "get_repository",
+        "",
+        MockResponse::Success(json!({"private":false,"id":101})),
     );
-    housekeep(now + 10 * hour);
-    assert_eq!(
-        f.store
-            .subscription(OWNER, &sub.subscription_id)
-            .unwrap()
-            .unwrap()
-            .status,
-        "retired"
-    );
+    housekeep(now + hour);
+    assert!(matches!(
+        poller.poll_once(OWNER, &sub.subscription_id),
+        plexus_core::PollCycle::Completed { .. }
+    ));
+    housekeep(now + 2 * DAY);
+    assert_eq!(status(), "retired", "its own time is over");
 }
 
 /// A public recheck the scheduler sends is named in its leg watch while it is

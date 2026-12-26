@@ -144,7 +144,10 @@ CortexKit's GitHub app doesn't replace the poll. Its watch has no poll that coul
 make up for events the relay lost.
 
 The hourly question whether the repository is still public goes on in any case,
-because the flow may read only while the answer is fresh. The relay delivers to
+because the flow may read only while the answer is fresh. Without an answer, for
+example because the computer was off, the watch only pauses. It ends early when
+GitHub says that the repository is private or that the name belongs to another
+one. The relay delivers to
 the ordinary watch and never to an outside one. An outside watch never tells of
 what happened before it was made.
 
