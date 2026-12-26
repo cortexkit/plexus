@@ -197,11 +197,10 @@ pub use storage::{
     CatalogActionInput, CatalogActionReview, Ceiling, CeremonyRefusal, ConfigureOutcome,
     ConnectionAdminRevokeOutcome, ConnectionRecord, ConnectionSummary, ConsentSettlement,
     DeleteConnectionOutcome, GrantInput, GrantMintRequest, GrantRecord, ManifestSummary,
-    ManifestWriteOutcome, PlexusStore, PolicyInput, PolicyRecord, PollEventInput,
-    ProbeRegistration, ProbeSubscription, RelayOrigin, RepinActionRefusal, ReservationRecord,
-    SnapshotGenerations, SubscriptionRefusal, SubscriptionResumeRefusal, TriggerEventInsertOutcome,
-    TriggerSubscription, CATALOG_PRINCIPAL, CIRCUIT_BREAKER_SUSPENSION_REASON, MIGRATIONS,
-    NO_CREDENTIAL_REF_ROLE, PROBE_SUBSCRIPTION_ACTION,
+    ManifestWriteOutcome, PlexusStore, PolicyInput, PolicyRecord, PollEventInput, RelayOrigin,
+    RepinActionRefusal, ReservationRecord, SnapshotGenerations, SubscriptionRefusal,
+    SubscriptionResumeRefusal, TriggerEventInsertOutcome, TriggerSubscription, CATALOG_PRINCIPAL,
+    CIRCUIT_BREAKER_SUSPENSION_REASON, MIGRATIONS, NO_CREDENTIAL_REF_ROLE,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use storage::{AuditRow, TriggerEvent};

@@ -1806,7 +1806,7 @@ mod seeded_rehearsal_tests {
         let boundary = migrations.iter().position(|m| m.version == 44).unwrap();
         inner.migrate("plexus", &migrations[..boundary]).unwrap();
         inner.with_conn_fenced(|conn| {
-            for kind in ["sync_token", "ordered_timestamp", "snapshot_diff", "scalar_diff", "sorted_head", "probe"] {
+            for kind in ["sync_token", "ordered_timestamp", "snapshot_diff", "scalar_diff", "sorted_head"] {
                 conn.execute("INSERT INTO trigger_subscriptions
                     (subscription_id, principal, connection_id, action, cadence_s, cursor_kind, cursor_state, schema_hash, status,
                      created_at_ms, project_id, project_source, actor_source_json, deliver_to, fixed_args)
@@ -1816,7 +1816,7 @@ mod seeded_rehearsal_tests {
                     (event_id, principal, connection_id, subscription_id, vendor_event_id, payload_hash, payload, kind, observed_at_ms, created_at_ms)
                     VALUES (?1, 'direct', 'github', ?1, '7', 'hash', '{\"number\":7}', 'event', 2, 3)", [kind])?;
             }
-            assert!(conn.execute("UPDATE trigger_subscriptions SET project_id=NULL WHERE subscription_id='probe'", []).is_err());
+            assert!(conn.execute("UPDATE trigger_subscriptions SET project_id=NULL WHERE subscription_id='sync_token'", []).is_err());
             Ok(())
         }).unwrap();
         drop(inner);
@@ -1838,7 +1838,7 @@ mod seeded_rehearsal_tests {
         );
         for expected in [
             head.as_str(),
-            "pre-existing event rows: 6; NULL event_key rows: 6",
+            "pre-existing event rows: 5; NULL event_key rows: 5",
             "outbox depth: 0",
             "first drain notices: 0",
             "tables with row drift: 0",

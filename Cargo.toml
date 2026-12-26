@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/plexus-core",
-    "crates/plexus-probe",
     "crates/plexus-module",
     "crates/plexus-conformance",
 ]
@@ -65,15 +64,6 @@ zeroize = "1"
 rusqlite = { version = "0.43", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum", "std", "tls12"] }
-
-# The probe sandbox interprets guests with Wasmtime's Pulley interpreter (see
-# crates/plexus-probe). Unoptimized, that interpreter is slow enough that the
-# probe tests' heavy guest runs past the sandbox's 5 s deadline and reports a
-# timeout instead of the memory ceiling it exists to test. Optimizing just the
-# interpreter keeps test timings close to the release binary's; release builds
-# are already optimized and unaffected.
-[profile.dev.package.pulley-interpreter]
-opt-level = 3
 
 # The conformance harness runs subc-daemon in-process, so the daemon's
 # provenance probe hashes the test binary itself. On Linux that is a full

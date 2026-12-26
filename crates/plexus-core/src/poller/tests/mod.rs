@@ -212,7 +212,6 @@ fn strategy_resolution_by_cursor_kind() {
     assert!(strategy_for("ordered_timestamp", Some(&bare)).is_none());
     // snapshot_diff and unknown kinds are not implemented in this slice.
     assert!(strategy_for("snapshot_diff", None).is_none());
-    assert!(strategy_for("probe", None).is_some());
     assert!(strategy_for("ci_runs", None).is_none());
     assert!(strategy_for("anything_else", None).is_none());
 }
@@ -1789,47 +1788,6 @@ fn ordered_poll_path_refuses_a_malformed_item_without_committing() {
     );
 }
 
-/// A validation failure must not retire a `once` probe. A malformed return
-/// is not a successful fire, and treating it as one silently kills the
-/// watch it was meant to serve.
-///
-/// Mutation-proved: retiring on any non-success completion, or retiring
-/// before checking the outcome, leaves this row `retired`.
-#[test]
-fn a_validation_failure_does_not_retire_a_once_probe() {
-    let (store, engine, _transport) = poll_engine(json!({}));
-    let subscription = store
-        .register_probe(
-            "direct",
-            "connection",
-            crate::storage::ProbeRegistration {
-                name: "once-watch",
-                actions: &["read_action".to_string()],
-                script_source: "() => 1",
-                return_schema: &json!({"kind": "bool"}),
-                rearm: "once",
-                cadence_s: 30,
-                fixed_args: &json!({}),
-                cursor_state: &json!({}),
-            },
-        )
-        .expect("store")
-        .expect("accepted");
-    let cycle = Poller::new(engine).poll_once("direct", &subscription.subscription_id);
-    assert!(
-        matches!(&cycle, PollCycle::Suspended { reason } if reason.starts_with("probe_return_invalid:")),
-        "a type-mismatched return must pause visibly: {cycle:?}"
-    );
-    let stored = store
-        .subscription("direct", &subscription.subscription_id)
-        .expect("read")
-        .expect("present");
-    assert_eq!(
-        stored.status, "suspended",
-        "a validation failure must suspend, not retire a once probe"
-    );
-}
-
 /// A failed replay lookup keeps the candidate in the batch that reaches the
 /// real event commit, preferring insert-time dedupe over permanent loss.
 ///
@@ -1914,56 +1872,6 @@ fn ordered_timestamp_issues_no_replay_candidate_lookup() {
         "ordered-timestamp must not issue a replay-candidate lookup"
     );
     assert_eq!(advance.events.len(), 1, "the ordered event remains intact");
-}
-
-/// A successful `once` fire retires in the same commit as the event.
-#[test]
-fn a_successful_once_fire_retires_the_probe() {
-    let (store, engine, _transport) = poll_engine(json!({}));
-    let subscription = store
-        .register_probe(
-            "direct",
-            "connection",
-            crate::storage::ProbeRegistration {
-                name: "once-watch",
-                actions: &["read_action".to_string()],
-                script_source: "() => 'fired'",
-                return_schema: &json!({"kind": "string", "max_len": 16}),
-                rearm: "once",
-                cadence_s: 30,
-                fixed_args: &json!({}),
-                cursor_state: &json!({"baseline": "seed", "observation_ordinal": 0}),
-            },
-        )
-        .expect("store")
-        .expect("accepted");
-    let cycle = Poller::new(engine).poll_once("direct", &subscription.subscription_id);
-    match cycle {
-        PollCycle::Completed { inserted, .. } => {
-            assert_eq!(inserted, 1, "the seeded change must deliver");
-        }
-        other => panic!("expected a completed fire, got {other:?}"),
-    }
-    let stored = store
-        .subscription("direct", &subscription.subscription_id)
-        .expect("read")
-        .expect("present");
-    assert_eq!(
-        stored.status, "retired",
-        "a successful once fire must retire"
-    );
-}
-
-/// Allow another thread to change the state, but stop if the test hangs.
-fn wait_until(what: &str, condition: impl Fn() -> bool) {
-    let deadline = std::time::Instant::now() + crate::bounded::HANG_GUARD;
-    while !condition() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "timed out waiting: {what}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
 }
 
 /// A comment created in the previous observation's own second but edited in
@@ -2064,19 +1972,6 @@ fn ordered_timestamp_refuses_cursor_values_it_could_not_have_written() {
         assert!(strategy.build_args(&state).is_ok(), "{input}");
         assert!((parsed - bound).abs() < 86_400_000, "{input}");
     }
-}
-
-/// A probe whose observation ordinal is at its limit refuses to advance
-/// rather than overflowing.
-#[test]
-fn probe_ordinal_exhaustion_is_refused() {
-    let state = json!({"baseline": false, "observation_ordinal": i64::MAX});
-    assert!(matches!(
-        ProbeStrategy.derive(&state, &json!(true)),
-        Err(CursorError::InvalidState(_))
-    ));
-    // An unchanged value does not advance the ordinal, so it still derives.
-    assert!(ProbeStrategy.derive(&state, &json!(false)).is_ok());
 }
 
 /// A page whose newest row is older than the stored watermark (the row that
@@ -2220,125 +2115,4 @@ fn ordered_poll_path_widens_only_on_a_row_that_arrived_late() {
     assert_eq!(cursor["window_ms"], json!(2 * INITIAL_WINDOW_MS));
     assert!(cursor["window_changed_ms"].is_i64(), "{cursor}");
     assert_eq!(late_rows(), json!(1));
-}
-
-/// Delay a result after the vendor has run: a callback can exceed a short
-/// test deadline even when its eventual result is definitive.
-struct DelayedReplyTransport<T> {
-    inner: Arc<T>,
-    reply_delay: Duration,
-}
-
-impl<T: crate::transport::Transport> crate::transport::Transport for DelayedReplyTransport<T> {
-    fn dispatch(
-        &self,
-        request: crate::transport::TransportRequest,
-        credential: &crate::credentials::ResolvedCredential,
-    ) -> crate::transport::TransportResponse {
-        let response = self.inner.dispatch(request, credential);
-        thread::sleep(self.reply_delay);
-        response
-    }
-}
-
-/// A transport whose calls block until the test opens the gate, so a probe
-/// action call outlives its callback deadline.
-struct GatedTransport {
-    open: std::sync::Mutex<bool>,
-    opened: std::sync::Condvar,
-    calls: AtomicU64,
-}
-
-impl crate::transport::Transport for GatedTransport {
-    fn dispatch(
-        &self,
-        _request: crate::transport::TransportRequest,
-        _credential: &crate::credentials::ResolvedCredential,
-    ) -> crate::transport::TransportResponse {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        let mut open = self.open.lock().unwrap();
-        while !*open {
-            open = self.opened.wait(open).unwrap();
-        }
-        crate::transport::TransportResponse::success(json!(true))
-    }
-}
-
-/// A probe action call abandoned at its deadline keeps running, because a
-/// request on the wire cannot be recalled. Until it ends, the next poll of
-/// that probe must not start a second call against the same vendor; once
-/// it ends, polling resumes normally.
-#[test]
-fn an_abandoned_probe_call_blocks_the_next_poll_until_it_ends() {
-    assert_abandoned_probe_call_recovers(Duration::ZERO);
-}
-
-#[test]
-fn an_abandoned_probe_call_recovers_with_a_slow_reply() {
-    assert_abandoned_probe_call_recovers(Duration::from_millis(600));
-}
-
-fn assert_abandoned_probe_call_recovers(reply_delay: Duration) {
-    let (store, credentials) = poll_store_with_shape(json!({
-        "item_kind": "issue",
-        "cursor_kind": "sync_token"
-    }));
-    let transport = Arc::new(GatedTransport {
-        open: std::sync::Mutex::new(false),
-        opened: std::sync::Condvar::new(),
-        calls: AtomicU64::new(0),
-    });
-    let engine = GovernanceEngine::new(
-        store.clone(),
-        Arc::new(credentials),
-        Arc::new(DelayedReplyTransport {
-            inner: transport.clone(),
-            reply_delay,
-        }),
-    );
-    let id = store
-        .register_probe(
-            "direct",
-            "connection",
-            crate::storage::ProbeRegistration {
-                name: "slow-vendor",
-                actions: &["read_action".to_string()],
-                script_source: "() => invoke('read_action', {})",
-                return_schema: &json!({"kind": "bool"}),
-                rearm: "always",
-                cadence_s: 30,
-                fixed_args: &json!({}),
-                cursor_state: &json!({}),
-            },
-        )
-        .expect("store")
-        .expect("accepted")
-        .subscription_id;
-    let poller = Poller::new(engine);
-    let calls = || transport.calls.load(Ordering::SeqCst);
-
-    assert_eq!(
-        poller.poll_once("direct", &id),
-        PollCycle::Inconclusive {
-            code: "probe_action_failed".to_string()
-        }
-    );
-    wait_until("the abandoned call reaches the vendor", || calls() == 1);
-    assert_eq!(
-        poller.poll_once("direct", &id),
-        PollCycle::Inconclusive {
-            code: PROBE_ACTION_IN_FLIGHT.to_string()
-        }
-    );
-    assert_eq!(calls(), 1, "a second call overlapped the abandoned one");
-
-    *transport.open.lock().unwrap() = true;
-    transport.opened.notify_all();
-    wait_until("the abandoned call ends", || !ProbeCallInFlight::held(&id));
-    let recovered = poller.poll_once("direct", &id);
-    assert!(
-        matches!(recovered, PollCycle::Completed { .. }),
-        "{recovered:?}"
-    );
-    assert_eq!(calls(), 2);
 }

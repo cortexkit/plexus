@@ -106,7 +106,7 @@ pub(super) fn pin_shared_watch(conn: &Connection, subscription_id: &str) -> rusq
     let watch: Option<(String, String)> = conn
         .query_row(
             "SELECT principal, connection_id FROM trigger_subscriptions
-             WHERE subscription_id=?1 AND cursor_kind<>'probe'",
+             WHERE subscription_id=?1",
             [subscription_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )

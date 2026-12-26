@@ -20,8 +20,7 @@ struct WatchedWork {
     purpose: &'static str,
 }
 
-/// What the running poll must respect. Cloned onto a probe's action worker
-/// thread so a leg sent from there obeys the same limits.
+/// What the running poll must respect.
 #[derive(Clone, Default)]
 pub(crate) struct PollLimits {
     pub(crate) deadline: Option<Instant>,
@@ -52,10 +51,6 @@ impl PollShutdown {
             legs,
         }
     }
-}
-
-pub(super) fn current() -> PollLimits {
-    LIMITS.with(|limits| limits.borrow().clone())
 }
 
 pub(super) fn deadline() -> Option<Instant> {
@@ -209,8 +204,8 @@ pub struct LegInFlight {
 #[derive(Clone, Default)]
 pub struct VendorLegWatch(Arc<Mutex<Option<(u64, LegInFlight)>>>);
 
-/// Distinguishes one leg's entry from the next, so a probe action leg still
-/// finishing after its poll moved on cannot clear a newer leg's entry.
+/// Distinguishes one leg's entry from the next, so a leg that finishes late
+/// cannot clear another leg's newer entry.
 static NEXT_LEG: AtomicU64 = AtomicU64::new(0);
 
 impl VendorLegWatch {

@@ -1,4 +1,4 @@
-//! Subscription authority, probe registration, and polling schedules.
+//! Subscription authority and polling schedules.
 
 use super::fleet_watches::mirrored_fleet_watch;
 use super::github_outside_watches_store::polled_by_ordinary_watch;
@@ -35,11 +35,11 @@ pub(super) const DUE_SCHEDULER_SUBSCRIPTIONS_SELECT: &str = due_subscriptions_se
     concat!(
         ", (",
         mirrored_fleet_watch!(""),
-        " OR (cursor_kind <> 'probe' AND EXISTS (
+        " OR EXISTS (
          SELECT 1 FROM connections c WHERE c.principal = trigger_subscriptions.principal
            AND c.connection_id = trigger_subscriptions.connection_id
            AND c.app_key IN ('github','github_actions','github_rest')
-       ))) AS github_watch"
+       )) AS github_watch"
     ),
     concat!(
         " AND (?3 OR NOT ",
@@ -74,21 +74,13 @@ fn subscription_authority_from_grants(
     grants: &PollGrants,
     now: i64,
 ) -> (Option<i64>, &'static str) {
-    let (grantee, actions) = if subscription.cursor_kind == "probe" {
-        (
-            subscription
-                .registered_by
-                .as_deref()
-                .unwrap_or(&subscription.principal),
-            subscription.actions.as_deref().unwrap_or_default(),
-        )
-    } else {
-        (
-            subscription.principal.as_str(),
-            std::slice::from_ref(&subscription.action),
-        )
-    };
-    poll_authority_from_grants(grants, &subscription.connection_id, grantee, actions, now)
+    poll_authority_from_grants(
+        grants,
+        &subscription.connection_id,
+        &subscription.principal,
+        std::slice::from_ref(&subscription.action),
+        now,
+    )
 }
 
 pub(super) fn poll_authority_from_grants(
@@ -136,8 +128,6 @@ pub(super) fn poll_authority_from_grants(
 
 /// Validate connection status and read-only action availability in the writer
 /// snapshot, treating a retired app as disabled without rewriting its actions.
-/// A scripted probe may call several vendor actions and pins its own return
-/// schema, so only an ordinary single-action watch has a vendor-schema pin.
 pub(super) fn recheck_watch_preconditions(
     conn: &Connection,
     principal: &str,
@@ -183,36 +173,6 @@ pub(super) fn recheck_watch_preconditions(
     Ok(None)
 }
 
-fn map_probe_subscription_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProbeSubscription> {
-    let actions: String = row.get(2)?;
-    let return_schema: String = row.get(4)?;
-    Ok(ProbeSubscription {
-        subscription_id: row.get(0)?,
-        name: row.get(1)?,
-        actions: parse_string_list(&actions)?,
-        script_source: row.get(3)?,
-        return_schema: parse_json_column(&return_schema)?,
-        rearm: row.get(5)?,
-        registered_by: row.get(6)?,
-    })
-}
-
-/// The sandbox's closed grammar, checked at registration so a bad schema is a
-/// refused watch rather than a poll that never completes.
-///
-/// Delegates to the probe crate's own validator rather than re-encoding its
-/// limits. An earlier revision duplicated the 256-byte and 16-field caps here,
-/// which is two sources of truth for one grammar: they drift silently, and the
-/// symptom is a registration this store accepted producing a poll-time
-/// `probe_return_invalid` forever, on a watch that never retires.
-fn validate_probe_return_schema(schema: &Value) -> Result<(), String> {
-    let parsed: plexus_probe::ReturnSchema =
-        serde_json::from_value(schema.clone()).map_err(|error| error.to_string())?;
-    parsed
-        .validate_declaration()
-        .map_err(|error| error.to_string())
-}
-
 fn map_trigger_subscription_row(
     row: &rusqlite::Row<'_>,
     now: i64,
@@ -254,10 +214,6 @@ fn map_trigger_subscription_row(
         // liveness value would be asserting something it cannot see.
         authority_expires_at_ms: None,
         authority_state: "absent".to_string(),
-        name: None,
-        registered_by: None,
-        rearm: None,
-        actions: None,
     })
 }
 
@@ -714,235 +670,11 @@ impl PlexusStore {
             other_projects: Vec::new(),
             deliver_to: None,
             actor_source: None,
-            name: None,
-            registered_by: None,
-            rearm: None,
-            actions: None,
         }))
     }
 
-    /// Register a probe against a connection the caller is already allowed to poll.
-    ///
-    /// THE SUBSCRIPTION ROW BELONGS TO THE CONNECTION OWNER. The caller is
-    /// recorded as `registered_by` and may be different from the owner.
-    /// Poll-time connection, catalog, and credential lookups are owner-scoped.
-    ///
-    /// Authority is the existing `poll` grant naming the caller as grantee.
-    /// Registration mints nothing -- every declared action must already be
-    /// covered by that grant.
-    pub fn register_probe(
-        &self,
-        registrant: &str,
-        connection_id: &str,
-        request: ProbeRegistration<'_>,
-    ) -> Result<Result<TriggerSubscription, SubscriptionRefusal>, StoreError> {
-        let name = request.name.trim();
-        if name.is_empty() {
-            return Ok(Err(SubscriptionRefusal::ProbeNameRequired));
-        }
-        if request.script_source.len() > plexus_probe::MAX_SOURCE_BYTES {
-            return Ok(Err(SubscriptionRefusal::ProbeSourceTooLarge));
-        }
-        if request.script_source.trim().is_empty() {
-            return Ok(Err(SubscriptionRefusal::ProbeScriptRequired));
-        }
-        if request.cadence_s <= 0 {
-            return Ok(Err(SubscriptionRefusal::InvalidCadence));
-        }
-        let rearm = request.rearm.trim();
-        if rearm != "once" && rearm != "always" {
-            return Ok(Err(SubscriptionRefusal::ProbeRearmInvalid));
-        }
-        let mut actions: BTreeSet<String> = BTreeSet::new();
-        for action in request.actions {
-            let action = action.trim();
-            if action.is_empty() {
-                continue;
-            }
-            actions.insert(action.to_string());
-        }
-        if actions.is_empty() {
-            return Ok(Err(SubscriptionRefusal::ProbeActionsRequired));
-        }
-        if let Err(reason) = validate_probe_return_schema(request.return_schema) {
-            return Ok(Err(SubscriptionRefusal::ProbeReturnSchemaInvalid(reason)));
-        }
-        let Some(fixed_args) = request.fixed_args.as_object() else {
-            return Ok(Err(SubscriptionRefusal::FixedArgsMustBePerActionMap));
-        };
-        for key in fixed_args.keys() {
-            if !actions.contains(key) {
-                return Ok(Err(SubscriptionRefusal::FixedArgNotDeclared(key.clone())));
-            }
-            if !fixed_args[key].is_object() {
-                return Ok(Err(SubscriptionRefusal::FixedArgsMustBePerActionMap));
-            }
-        }
-        if !request.cursor_state.is_object() {
-            return Ok(Err(SubscriptionRefusal::FixedArgsMustBeObject));
-        }
-
-        let now = now_ms();
-        let matching =
-            self.live_poll_grants_for_registrant(registrant, Some(connection_id), now)?;
-        let owner = match matching.as_slice() {
-            [] => return Ok(Err(SubscriptionRefusal::PollGrantRequired)),
-            [first, rest @ ..] => {
-                if rest.iter().any(|grant| grant.principal != first.principal) {
-                    return Ok(Err(SubscriptionRefusal::AmbiguousConnectionOwner));
-                }
-                first.principal.as_str()
-            }
-        };
-
-        let Some(connection) = self.connection(owner, connection_id)? else {
-            return Ok(Err(SubscriptionRefusal::ConnectionNotFound));
-        };
-        if connection.status != "active" {
-            return Ok(Err(SubscriptionRefusal::ConnectionInactive(
-                connection.status,
-            )));
-        }
-
-        let empty_elsewhere = BTreeSet::new();
-        let mut pinned_actions = std::collections::BTreeMap::new();
-        for action in &actions {
-            // Grants are additive: any one live grant may cover this action.
-            let covered = matching.iter().any(|grant| grant.authorizes(action, now));
-            if !covered {
-                return Ok(Err(SubscriptionRefusal::ActionNotCoveredByGrant {
-                    action: action.clone(),
-                }));
-            }
-            let Some(catalog_action) = self.catalog_action(owner, connection_id, action)? else {
-                return Ok(Err(SubscriptionRefusal::ActionNotFound));
-            };
-            if catalog_action.risk != "read" {
-                return Ok(Err(SubscriptionRefusal::ActionRiskNotRead));
-            }
-            if catalog_action.status != "active" {
-                let reason = catalog_action
-                    .quarantine_reason
-                    .unwrap_or_else(|| catalog_action.status.clone());
-                return Ok(Err(SubscriptionRefusal::ActionUnavailable(reason)));
-            }
-            pinned_actions.insert(action.clone(), catalog_action.schema_hash.clone());
-            let action_args = fixed_args
-                .get(action)
-                .cloned()
-                .unwrap_or_else(|| Value::Object(Default::default()));
-            if let Err(refusal) =
-                validate_fixed_args(&action_args, &catalog_action.schema, &empty_elsewhere)
-            {
-                return Ok(Err(refusal));
-            }
-        }
-
-        // Pin the return schema, not a vendor action schema: a probe has no
-        // single action whose hash would describe the watch.
-        let action_list: Vec<String> = actions.into_iter().collect();
-        let schema_hash = jcs_store_hash(request.return_schema)?;
-        let cursor_state = serde_json::to_string(request.cursor_state)
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        let fixed_args_json = serde_json::to_string(request.fixed_args)
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        let actions_json = serde_json::to_string(&action_list)
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        let return_schema_json = serde_json::to_string(request.return_schema)
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        let subscription_id = new_id("subscription");
-        let created_at_ms = now_ms();
-        race_point("probe_insert");
-        let refusal = self.inner.with_conn_fenced(|conn| {
-            let pins: Vec<_> = pinned_actions
-                .iter()
-                .map(|(action, hash)| (action.as_str(), Some(hash.as_str())))
-                .collect();
-            if let Some(refusal) = recheck_watch_preconditions(conn, owner, connection_id, &pins)? {
-                return Ok(Some(refusal));
-            }
-            let now = now_ms();
-            let grants = poll_grants_on_conn(conn, owner, Some(connection_id), now)?;
-            let (_, state) =
-                poll_authority_from_grants(&grants, connection_id, registrant, &action_list, now);
-            if state != "live" {
-                return Ok(Some(SubscriptionRefusal::PollGrantRequired));
-            }
-            conn.execute(
-                "INSERT INTO trigger_subscriptions
-                    (subscription_id, principal, connection_id, action, cadence_s,
-                     cursor_kind, cursor_state, fixed_args, schema_hash, status,
-                     generation, created_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 'probe', ?6, ?7, ?8, 'active', 0, ?9)",
-                rusqlite::params![
-                    subscription_id,
-                    owner,
-                    connection_id,
-                    PROBE_SUBSCRIPTION_ACTION,
-                    request.cadence_s,
-                    cursor_state,
-                    fixed_args_json,
-                    schema_hash,
-                    created_at_ms,
-                ],
-            )?;
-            conn.execute(
-                "INSERT INTO probe_subscriptions
-                    (subscription_id, name, actions, script_source, return_schema,
-                     rearm, registered_by)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                rusqlite::params![
-                    subscription_id,
-                    name,
-                    actions_json,
-                    request.script_source,
-                    return_schema_json,
-                    rearm,
-                    registrant,
-                ],
-            )?;
-            Ok(None)
-        })?;
-        if let Some(refusal) = refusal {
-            return Ok(Err(refusal));
-        }
-        let mut subscription = TriggerSubscription {
-            subscription_id,
-            principal: owner.to_string(),
-            connection_id: connection_id.to_string(),
-            action: PROBE_SUBSCRIPTION_ACTION.to_string(),
-            cadence_s: request.cadence_s,
-            cursor_kind: "probe".to_string(),
-            cursor_state: request.cursor_state.clone(),
-            fixed_args: request.fixed_args.clone(),
-            schema_hash,
-            status: "active".to_string(),
-            suspended_reason: None,
-            last_polled_at_ms: None,
-            relay_poll_retry_s: None,
-            last_success_at_ms: None,
-            cursor_age_ms: None,
-            consecutive_vendor_failures: 0,
-            generation: 0,
-            created_at_ms,
-            authority_expires_at_ms: None,
-            authority_state: "live".to_string(),
-            project_id: None,
-            other_projects: Vec::new(),
-            deliver_to: None,
-            actor_source: None,
-            name: Some(name.to_string()),
-            registered_by: Some(registrant.to_string()),
-            rearm: Some(rearm.to_string()),
-            actions: Some(action_list),
-        };
-        let (expiry, state) = self.subscription_authority(&subscription, now_ms())?;
-        subscription.authority_expires_at_ms = expiry;
-        subscription.authority_state = state.to_string();
-        Ok(Ok(subscription))
-    }
-
-    /// Find candidate owners for probe registration using only live grants.
+    /// Find live poll grants for one grantee, optionally on one connection.
+    #[cfg(test)]
     fn live_poll_grants_for_registrant(
         &self,
         grantee: &str,
@@ -977,128 +709,6 @@ impl PlexusStore {
             .collect())
     }
 
-    /// Probe-only fields for one subscription, if it is a probe.
-    pub fn probe_subscription(
-        &self,
-        subscription_id: &str,
-    ) -> Result<Option<ProbeSubscription>, StoreError> {
-        self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT subscription_id, name, actions, script_source, return_schema,
-                        rearm, registered_by
-                 FROM probe_subscriptions
-                 WHERE subscription_id = ?1",
-                [subscription_id],
-                map_probe_subscription_row,
-            )
-            .optional()
-        })
-    }
-
-    fn attach_probe_fields(
-        &self,
-        subscriptions: &mut [TriggerSubscription],
-    ) -> Result<(), StoreError> {
-        let ids: Vec<_> = subscriptions
-            .iter()
-            .filter(|subscription| subscription.cursor_kind == "probe")
-            .map(|subscription| subscription.subscription_id.clone())
-            .collect();
-        if ids.is_empty() {
-            return Ok(());
-        }
-        let probes=self.inner.with_read(|conn| {
-            let mut probes=std::collections::BTreeMap::new();
-            for chunk in ids.chunks(900) {
-                let placeholders=vec!["?";chunk.len()].join(",");
-                let mut query=conn.prepare(&format!("SELECT subscription_id,name,registered_by,rearm,actions FROM probe_subscriptions WHERE subscription_id IN ({placeholders})"))?;
-                let rows=query.query_map(rusqlite::params_from_iter(chunk),|row|Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,parse_string_list(&row.get::<_,String>(4)?)?)))?;
-                for row in rows { let (id,name,registrant,rearm,actions)=row?; probes.insert(id,(name,registrant,rearm,actions)); }
-            }
-            Ok(probes)
-        })?;
-        for subscription in subscriptions {
-            if let Some((name, registrant, rearm, actions)) =
-                probes.get(&subscription.subscription_id)
-            {
-                subscription.name = Some(name.clone());
-                subscription.registered_by = Some(registrant.clone());
-                subscription.rearm = Some(rearm.clone());
-                subscription.actions = Some(actions.clone());
-            }
-        }
-        Ok(())
-    }
-
-    fn subscription_authority(
-        &self,
-        subscription: &TriggerSubscription,
-        now: i64,
-    ) -> Result<(Option<i64>, &'static str), StoreError> {
-        self.inner.with_read(|conn| {
-            let grants = poll_grants_on_conn(
-                conn,
-                &subscription.principal,
-                Some(&subscription.connection_id),
-                now,
-            )?;
-            Ok(subscription_authority_from_grants(
-                subscription,
-                &grants,
-                now,
-            ))
-        })
-    }
-
-    /// A delegated probe still needs the poll grant that allowed registration.
-    /// Dispatch separately checks the connection owner's grant for each call.
-    pub(crate) fn probe_registrant_has_poll_authority(
-        &self,
-        subscription: &TriggerSubscription,
-        probe: &ProbeSubscription,
-    ) -> Result<bool, StoreError> {
-        if probe.registered_by == subscription.principal {
-            return Ok(true);
-        }
-        self.inner.with_read(|conn| {
-            let now = now_ms();
-            let connection_id = &subscription.connection_id;
-            let grants =
-                poll_grants_on_conn(conn, &subscription.principal, Some(connection_id), now)?;
-            let (_, state) = poll_authority_from_grants(
-                &grants,
-                connection_id,
-                &probe.registered_by,
-                &probe.actions,
-                now,
-            );
-            Ok(state == "live")
-        })
-    }
-
-    /// Bind (or clear) the project a subscription's events belong to.
-    ///
-    /// A SEPARATE operator act rather than a mint parameter, because the watches
-    /// that need it most already exist: binding a project at mint only would mean
-    /// unsubscribe-and-resubscribe for every running watch, which discards each
-    /// cursor and re-backfills its repository against the vendor. One
-    /// pull-request backfill on a busy repository can take tens of seconds of
-    /// sequential polling and hundreds of events, so that cost is real rather
-    /// than theoretical.
-    ///
-    /// `None` CLEARS the binding, and clearing is deliberately expressible: an
-    /// operator who bound the wrong project must be able to say "no project"
-    /// again rather than being stuck choosing between two wrong answers. A
-    /// consumer reads the cleared state as loudly unroutable, which is the
-    /// correct reading of "nobody has decided".
-    ///
-    /// Scoped to the caller's principal like every other write here, so one
-    /// principal cannot re-route another's watch. Returns whether a row changed,
-    /// so a caller naming an unknown subscription learns it did nothing instead
-    /// of assuming success.
-    ///
-    /// Routing metadata leaves the subscription change counter unchanged.
-    /// This counter is not part of governance's reservation snapshot.
     pub fn set_subscription_project(
         &self,
         principal: &str,
@@ -1234,7 +844,7 @@ impl PlexusStore {
         principal: &str,
         subscription_id: &str,
     ) -> Result<Option<TriggerSubscription>, StoreError> {
-        let mut found = self.inner.with_read(|conn| {
+        self.inner.with_read(|conn| {
             conn.query_row(
                 &format!(
                     "SELECT {TRIGGER_SUBSCRIPTION_COLUMNS} FROM trigger_subscriptions
@@ -1244,11 +854,7 @@ impl PlexusStore {
                 |row| map_trigger_subscription_row(row, now_ms()),
             )
             .optional()
-        })?;
-        if let Some(subscription) = found.as_mut() {
-            self.attach_probe_fields(std::slice::from_mut(subscription))?;
-        }
-        Ok(found)
+        })
     }
 
     /// Count and longest cadence of subscriptions the scheduler can still act on.
@@ -1330,7 +936,6 @@ impl PlexusStore {
             let subscriptions: Vec<TriggerSubscription> = rows.collect::<rusqlite::Result<_>>()?;
             Ok(subscriptions)
         })?;
-        self.attach_probe_fields(&mut subscriptions)?;
 
         let grants = self
             .inner
@@ -1345,8 +950,8 @@ impl PlexusStore {
     }
 
     /// List owned and granted watches, filtering selectors before decoding rows.
-    /// Probe metadata and poll authority are loaded once for the selected lanes,
-    /// rather than once per overlapping consume grant.
+    /// Poll authority is loaded once for the selected lanes, rather than once
+    /// per overlapping consume grant.
     pub fn list_subscriptions_including_granted(
         &self,
         principal: &str,
@@ -1371,7 +976,6 @@ impl PlexusStore {
                 |row| map_trigger_subscription_row(row, now_ms_value))?;
             rows.collect::<rusqlite::Result<Vec<_>>>()
         })?;
-        self.attach_probe_fields(&mut subscriptions)?;
         let lanes: BTreeSet<_> = subscriptions
             .iter()
             .map(|sub| (&sub.principal, &sub.connection_id))
@@ -1543,9 +1147,7 @@ impl PlexusStore {
             if subscription.status == "retired" {
                 return Ok(Err(SubscriptionResumeRefusal::SubscriptionRetired));
             }
-            let registrant_grant_suspension = subscription.cursor_kind == "probe"
-                && subscription.suspended_reason.as_deref() == Some(SubscriptionResumeRefusal::PollGrantRequired.code());
-            let resumable = registrant_grant_suspension || subscription.suspended_reason.as_deref().is_some_and(|reason| {
+            let resumable = subscription.suspended_reason.as_deref().is_some_and(|reason| {
                 reason == CIRCUIT_BREAKER_SUSPENSION_REASON
                     || reason == crate::governance::GITHUB_WATCH_NOT_HELD
                     || reason == crate::governance::LEGACY_ROLE_NOT_HELD
@@ -1555,23 +1157,12 @@ impl PlexusStore {
             if subscription.status != "active" && !resumable {
                 return Ok(Err(SubscriptionResumeRefusal::SuspensionNotResumable(subscription.suspended_reason)));
             }
-            if subscription.cursor_kind == "probe" {
-                let probe = conn.query_row(
-                    "SELECT subscription_id,name,actions,script_source,return_schema,rearm,registered_by
-                     FROM probe_subscriptions WHERE subscription_id=?1",
-                    [subscription_id], map_probe_subscription_row,
-                )?;
-                subscription.name = Some(probe.name);
-                subscription.registered_by = Some(probe.registered_by);
-                subscription.rearm = Some(probe.rearm);
-                subscription.actions = Some(probe.actions);
-            }
-            let actions = if let Some(actions) = &subscription.actions {
-                actions.iter().map(|action| (action.as_str(), None)).collect::<Vec<_>>()
-            } else {
-                vec![(subscription.action.as_str(), Some(subscription.schema_hash.as_str()))]
-            };
-            if let Some(refusal) = recheck_watch_preconditions(conn, principal, &subscription.connection_id, &actions)? {
+            if let Some(refusal) = recheck_watch_preconditions(
+                conn,
+                principal,
+                &subscription.connection_id,
+                &[(subscription.action.as_str(), Some(subscription.schema_hash.as_str()))],
+            )? {
                 return Ok(Err(SubscriptionResumeRefusal::SuspensionNotResumable(Some(refusal.to_string()))));
             }
             let grants = poll_grants_on_conn(conn, principal, Some(&subscription.connection_id), now)?;
@@ -1598,12 +1189,7 @@ impl PlexusStore {
     }
 
     pub fn unsubscribe(&self, principal: &str, subscription_id: &str) -> Result<bool, StoreError> {
-        // The owner may always withdraw a watch on their connection. A probe's
-        // registrant may also withdraw it, INCLUDING AFTER ITS GRANT IS REVOKED:
-        // narrowing must stay frictionless, and a registrant that cannot clean
-        // up its own probe after losing authority leaves rows only an operator
-        // ceremony can remove.
-        let probe = self.probe_subscription(subscription_id)?;
+        // Only the owner may withdraw a watch on their connection.
         let owner = self.inner.with_read(|conn| {
             conn.query_row(
                 "SELECT principal FROM trigger_subscriptions WHERE subscription_id = ?1",
@@ -1615,8 +1201,7 @@ impl PlexusStore {
         let Some(owner) = owner else {
             return Ok(false);
         };
-        let registrant = probe.as_ref().map(|probe| probe.registered_by.as_str());
-        if principal != owner && registrant != Some(principal) {
+        if principal != owner {
             return Ok(false);
         }
         self.inner.with_conn_fenced(|conn| {
@@ -1821,18 +1406,6 @@ impl PlexusStore {
                  WHERE subscription_id = ?1 AND principal = ?2 AND status = 'active'",
                 (subscription_id, principal),
             )? != 0)
-        })
-    }
-
-    /// Whether any owner has a probe that the scheduler polls.
-    pub fn has_active_probe(&self) -> Result<bool, StoreError> {
-        self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions
-                                WHERE cursor_kind='probe' AND status='active')",
-                [],
-                |row| row.get(0),
-            )
         })
     }
 

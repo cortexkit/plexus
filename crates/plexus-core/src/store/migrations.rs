@@ -2350,6 +2350,14 @@ CREATE TABLE hub_event_progress (
     replay_through INTEGER
 );
 ",
+    },    // Retire stored script watches so no poll picks them up. The table and the
+    // 'probe' cursor kind stay so an older binary can still open this database.
+    Migration {
+        version: 124,
+        statements: "
+UPDATE trigger_subscriptions SET status = 'retired', suspended_reason = 'wake_scripts_removed'
+WHERE cursor_kind = 'probe';
+",
     },
 ];
 

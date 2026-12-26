@@ -122,6 +122,7 @@ fn map_trigger_event_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<TriggerEve
 /// nothing but argument order distinguishes a kind from a principal, and a
 /// swapped pair compiles and writes the wrong column. Same reasoning as the
 /// bundled grant-mint request.
+#[cfg(any(test, feature = "test-support"))]
 fn insert_event_row(
     conn: &rusqlite::Connection,
     principal: &str,
@@ -1023,74 +1024,6 @@ impl PlexusStore {
             relay_activity.extend(activity);
         }
         Ok(outcomes)
-    }
-
-    /// Commit a probe observation: advance the baseline and ordinal, write any
-    /// events, and -- for a successful `once` fire -- retire the subscription,
-    /// all in one fenced transaction.
-    ///
-    /// Retirement belongs inside this transaction because a crash between
-    /// insert and retire would re-fire a one-shot on the next pass, which is
-    /// the failure a one-shot exists to prevent. The status change is the same
-    /// UPDATE as the cursor advance so it cannot be reordered past the event
-    /// insert without still sharing the transaction: a failed insert rolls the
-    /// retirement back with the cursor.
-    #[allow(clippy::too_many_arguments)]
-    pub fn commit_probe_success(
-        &self,
-        principal: &str,
-        connection_id: &str,
-        subscription_id: &str,
-        cursor_state: &Value,
-        events: &[PollEventInput<'_>],
-        at_ms: i64,
-        retire: bool,
-    ) -> Result<Vec<TriggerEventInsertOutcome>, PollCommitError> {
-        if events
-            .iter()
-            .any(|event| event.vendor_event_id.trim().is_empty())
-        {
-            return Err(PollCommitError::InvalidInput(
-                "poll event has a blank vendor_event_id",
-            ));
-        }
-        let cursor_json = serde_json::to_string(cursor_state)
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        let next_status = if retire { "retired" } else { "active" };
-        self.inner
-            .with_conn_fenced(|conn| {
-                let advanced = conn.execute(
-                    "UPDATE trigger_subscriptions
-                 SET cursor_state = ?1, last_success_at_ms = ?2,
-                     consecutive_vendor_failures = 0, generation = generation + 1,
-                      status = ?3
-                  WHERE subscription_id = ?4 AND principal = ?5
-                    AND connection_id = ?6 AND status = 'active'",
-                    rusqlite::params![
-                        cursor_json,
-                        at_ms,
-                        next_status,
-                        subscription_id,
-                        principal,
-                        connection_id
-                    ],
-                )?;
-                if advanced == 0 {
-                    return Ok(None);
-                }
-                let mut outcomes = Vec::with_capacity(events.len());
-                for event in events {
-                    outcomes.push(insert_event_row(
-                        conn,
-                        principal,
-                        connection_id,
-                        subscription_id,
-                        event,
-                    )?);
-                }
-                Ok(Some(outcomes))
-            })?
-            .ok_or(PollCommitError::Inactive)
     }
 
     #[allow(clippy::too_many_arguments)]

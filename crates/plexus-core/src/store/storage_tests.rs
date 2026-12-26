@@ -1,7 +1,6 @@
 //! Storage regression tests and their shared fixtures.
 
 use super::*;
-use crate::poller::CursorStrategy;
 use crate::test_scratch::Scratch;
 use rusqlite::Connection;
 use std::collections::BTreeSet;
@@ -2346,44 +2345,6 @@ fn catalog_seed_skips_the_action_whose_schema_hash_fails() {
             .expect("query refused action")
             .is_none(),
         "the action whose schema cannot be pinned must not be seeded"
-    );
-}
-
-#[test]
-fn probe_registration_returns_a_store_error_when_its_schema_hash_fails() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let actions = vec!["read_action".to_string()];
-    let fixed_args = serde_json::json!({});
-    let cursor_state = serde_json::json!({});
-    let return_schema = serde_json::json!({"kind": "bool"});
-
-    let result = crate::jcs::with_sha256_failure_on_call(0, || {
-        store.register_probe(
-            "direct",
-            "connection",
-            ProbeRegistration {
-                name: "watch",
-                actions: &actions,
-                script_source: "() => true",
-                return_schema: &return_schema,
-                rearm: "always",
-                cadence_s: 30,
-                fixed_args: &fixed_args,
-                cursor_state: &cursor_state,
-            },
-        )
-    });
-
-    assert!(
-        result.is_err(),
-        "registration must return the store failure"
-    );
-    assert!(
-        store
-            .list_subscriptions("direct", Some("connection"), None)
-            .expect("list subscriptions")
-            .is_empty(),
-        "a probe without a trustworthy return-schema pin must not be registered"
     );
 }
 
@@ -5007,53 +4968,6 @@ fn overlapping_consume_grants_list_a_watch_once() {
     );
 }
 
-/// Grants are additive: a probe whose actions are covered by two poll
-/// grants from one owner, one action each, registers.
-#[test]
-fn a_probe_may_rely_on_two_poll_grants_from_one_owner() {
-    let store = trigger_store(crate::governance::AUTHORITY_INVOKE);
-    let schema = serde_json::json!({"type": "object", "properties": {}});
-    store
-        .upsert_catalog_action(&CatalogActionInput {
-            connection_id: "connection".to_string(),
-            principal: "direct".to_string(),
-            name: "read_other".to_string(),
-            title: None,
-            schema: schema.clone(),
-            schema_hash: "hash-read_other".to_string(),
-            risk: "read".to_string(),
-            severity: "S2".to_string(),
-            ask_first: false,
-            status: "active".to_string(),
-            quarantine_reason: None,
-            reconciliation: None,
-        })
-        .expect("second read action");
-    let poll = crate::governance::AUTHORITY_POLL;
-    insert_grant_with_selectors_for_test(&store, "poll-one", "agent", &["read_action"], poll);
-    insert_grant_with_selectors_for_test(&store, "poll-two", "agent", &["read_other"], poll);
-    let registered = register_probe_on(
-        &store,
-        "agent",
-        &["read_action", "read_other"],
-        "always",
-        &serde_json::json!({}),
-    );
-    assert!(registered.is_ok(), "{registered:?}");
-    // Control: an action neither grant names is still refused.
-    let refused = register_probe_on(
-        &store,
-        "agent",
-        &["read_action", "write_action"],
-        "always",
-        &serde_json::json!({}),
-    );
-    assert!(
-        matches!(refused, Err(SubscriptionRefusal::ActionNotCoveredByGrant { ref action }) if action == "write_action"),
-        "{refused:?}"
-    );
-}
-
 /// When two owners each share a connection id with the caller, the invoke
 /// lookup names neither rather than whichever sorts first.
 #[test]
@@ -5779,358 +5693,6 @@ fn prune_failure_after_commit_does_not_fail_the_poll_cycle() {
     );
 }
 
-fn register_probe_on(
-    store: &PlexusStore,
-    registrant: &str,
-    actions: &[&str],
-    rearm: &str,
-    cursor_state: &Value,
-) -> Result<TriggerSubscription, SubscriptionRefusal> {
-    store
-        .register_probe(
-            registrant,
-            "connection",
-            ProbeRegistration {
-                name: "watch",
-                actions: &actions
-                    .iter()
-                    .map(|action| action.to_string())
-                    .collect::<Vec<_>>(),
-                script_source: "() => true",
-                return_schema: &serde_json::json!({"kind": "bool"}),
-                rearm,
-                cadence_s: 30,
-                fixed_args: &serde_json::json!({}),
-                cursor_state,
-            },
-        )
-        .expect("register_probe store")
-}
-
-/// A return schema outside the closed grammar is refused AT REGISTRATION.
-///
-/// This fences the delegation to `plexus_probe`'s validator. Without it the
-/// validator can be neutered with every other probe test still green — which
-/// was true when this test was written, and is why it exists: an earlier
-/// revision re-encoded the caps here instead of delegating, and nothing
-/// asserted either copy actually refused anything.
-///
-/// The consequence of a missed refusal is worse than a late error. A schema
-/// accepted here fails at POLL time as `probe_return_invalid`, which
-/// deliberately does not retire the watch — so the subscription lives
-/// forever, polls forever, and never delivers.
-#[test]
-fn probe_registration_refuses_a_return_schema_outside_the_grammar() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let over_cap = serde_json::json!({"kind": "string", "max_len": 4096});
-    let refusal = store
-        .register_probe(
-            "direct",
-            "connection",
-            ProbeRegistration {
-                name: "watch",
-                actions: &["read_action".to_string()],
-                script_source: "() => \"x\"",
-                return_schema: &over_cap,
-                rearm: "always",
-                cadence_s: 30,
-                fixed_args: &serde_json::json!({}),
-                cursor_state: &serde_json::json!({}),
-            },
-        )
-        .expect("register_probe store call succeeds with a typed refusal");
-    assert!(
-        refusal.is_err(),
-        "a 4096-byte string cap is outside the grammar and must be refused: {refusal:?}"
-    );
-
-    // The positive arm, so this cannot pass by refusing everything.
-    let within = serde_json::json!({"kind": "string", "max_len": 256});
-    let accepted = store
-        .register_probe(
-            "direct",
-            "connection",
-            ProbeRegistration {
-                name: "watch-ok",
-                actions: &["read_action".to_string()],
-                script_source: "() => \"x\"",
-                return_schema: &within,
-                rearm: "always",
-                cadence_s: 30,
-                fixed_args: &serde_json::json!({}),
-                cursor_state: &serde_json::json!({}),
-            },
-        )
-        .expect("register_probe store call");
-    assert!(
-        accepted.is_ok(),
-        "a schema at the cap is inside the grammar and must be accepted: {accepted:?}"
-    );
-}
-
-#[test]
-fn probe_registration_rejects_an_empty_grant_but_accepts_a_matching_grant() {
-    let empty = trigger_store(crate::governance::AUTHORITY_POLL);
-    assert!(empty
-        .revoke_grant("direct", "grant-poll")
-        .expect("remove fixture grant"));
-    insert_grant_with_selectors_for_test(
-        &empty,
-        "grant-poll-empty",
-        "direct",
-        &[],
-        crate::governance::AUTHORITY_POLL,
-    );
-    assert_eq!(
-        register_probe_on(
-            &empty,
-            "direct",
-            &["read_action"],
-            "always",
-            &serde_json::json!({})
-        )
-        .expect_err("an empty grant must authorize no probe actions"),
-        SubscriptionRefusal::ActionNotCoveredByGrant {
-            action: "read_action".to_string(),
-        }
-    );
-
-    let matching = trigger_store(crate::governance::AUTHORITY_POLL);
-    assert!(register_probe_on(
-        &matching,
-        "direct",
-        &["read_action"],
-        "always",
-        &serde_json::json!({}),
-    )
-    .is_ok());
-}
-
-/// Registration mints nothing: an action outside the grant is refused.
-///
-/// Mutation-proved: dropping the coverage check accepts this call, and the
-/// assertion that it is refused fails.
-#[test]
-fn probe_registration_refuses_an_action_outside_the_grant() {
-    // Narrow the grant to one action so the second is a real miss, not a
-    // wildcard that would make this test pass for the wrong reason.
-    let store = {
-        let descriptor = crate::storage::plexus_store_descriptor(crate::test_scratch::store_path());
-        let store = crate::test_scratch::open_store(&descriptor).expect("open");
-        store
-            .insert_connection(
-                "direct",
-                "connection",
-                "trigger_fixture",
-                "active",
-                &serde_json::json!({}),
-            )
-            .expect("connection");
-        let manifest = crate::manifest::ingest_value(trigger_manifest()).expect("manifest");
-        store
-            .upsert_manifest(CATALOG_PRINCIPAL, &manifest)
-            .expect("manifest");
-        for name in ["read_action", "other_read"] {
-            store
-                .upsert_catalog_action(&CatalogActionInput {
-                    connection_id: "connection".to_string(),
-                    principal: "direct".to_string(),
-                    name: name.to_string(),
-                    title: Some(name.to_string()),
-                    schema: serde_json::json!({"type": "object", "properties": {}}),
-                    schema_hash: format!("hash-{name}"),
-                    risk: "read".to_string(),
-                    severity: "S2".to_string(),
-                    ask_first: false,
-                    status: "active".to_string(),
-                    quarantine_reason: None,
-                    reconciliation: None,
-                })
-                .expect("catalog");
-        }
-        store
-            .insert_grant(&GrantInput {
-                grant_id: "grant-narrow".to_string(),
-                principal: "direct".to_string(),
-                connection_id: "connection".to_string(),
-                grantee_principal: "module:prefrontal".to_string(),
-                risk_ceiling: "read".to_string(),
-                action_selectors: vec!["read_action".to_string()],
-                authority_kind: crate::governance::AUTHORITY_POLL.to_string(),
-                expires_at: Some(now_ms() + 3_600_000),
-            })
-            .expect("narrow grant");
-        store
-    };
-    let refusal = register_probe_on(
-        &store,
-        "module:prefrontal",
-        &["read_action", "other_read"],
-        "always",
-        &serde_json::json!({}),
-    )
-    .expect_err("an action outside the grant must be refused");
-    assert_eq!(
-        refusal,
-        SubscriptionRefusal::ActionNotCoveredByGrant {
-            action: "other_read".to_string(),
-        }
-    );
-    assert!(
-        store
-            .list_subscriptions("direct", None, None)
-            .expect("list")
-            .is_empty(),
-        "a refused registration must not leave a row"
-    );
-}
-
-/// A, B, A is three real transitions when the watch is seeded, and the
-/// second A must deliver. Value-only identity is swallowed by the shipped
-/// uniqueness constraint; the ordinal in the event id is what keeps the
-/// third insert distinct.
-///
-/// Mutation-proved: removing the ordinal from event identity makes the
-/// third commit a duplicate and this count fails.
-#[test]
-fn probe_a_b_a_delivers_three_times_when_seeded() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let subscription = register_probe_on(
-        &store,
-        "direct",
-        &["read_action"],
-        "always",
-        &serde_json::json!({"baseline": "seed", "observation_ordinal": 0}),
-    )
-    .expect("register");
-    let strategy = crate::poller::ProbeStrategy;
-    let mut state = subscription.cursor_state.clone();
-    let mut inserted = 0;
-    for value in ["A", "B", "A"] {
-        let advance = strategy
-            .derive(&state, &serde_json::json!(value))
-            .expect("derive");
-        assert_eq!(
-            advance.events.len(),
-            1,
-            "seeded A, B, A must each differ from the previous baseline"
-        );
-        let inputs: Vec<PollEventInput<'_>> = advance
-            .events
-            .iter()
-            .map(|event| PollEventInput {
-                vendor_event_id: event.vendor_event_id.as_str(),
-                payload: &event.payload,
-                observed_at_ms: now_ms(),
-                item_kind: Some("probe"),
-                activity_at_ms: None,
-                actor: &ActorAttribution::NotEnriched,
-            })
-            .collect();
-        let outcomes = store
-            .commit_probe_success(
-                "direct",
-                "connection",
-                &subscription.subscription_id,
-                &advance.cursor_state,
-                &inputs,
-                now_ms(),
-                false,
-            )
-            .expect("commit");
-        inserted += outcomes
-            .iter()
-            .filter(|outcome| matches!(outcome, TriggerEventInsertOutcome::Inserted { .. }))
-            .count();
-        state = advance.cursor_state;
-    }
-    assert_eq!(
-        inserted, 3,
-        "A, B, A must deliver three times; if the ordinal is dropped from \
-         event identity the second A is a duplicate"
-    );
-}
-
-/// An unchanged value still does not deliver. Without this, dropping the
-/// baseline comparison (always emit) would pass any test that only checks
-/// that changes deliver.
-#[test]
-fn an_unchanged_probe_value_does_not_deliver() {
-    let strategy = crate::poller::ProbeStrategy;
-    let first = strategy
-        .derive(&serde_json::json!({}), &serde_json::json!("A"))
-        .expect("baseline");
-    assert!(
-        first.events.is_empty(),
-        "the first unseeded observation is a baseline, not an event"
-    );
-    let again = strategy
-        .derive(&first.cursor_state, &serde_json::json!("A"))
-        .expect("unchanged");
-    assert!(
-        again.events.is_empty(),
-        "re-observing the same value must not deliver"
-    );
-    let changed = strategy
-        .derive(&again.cursor_state, &serde_json::json!("B"))
-        .expect("changed");
-    assert_eq!(changed.events.len(), 1, "a real change must still deliver");
-}
-
-/// Retirement is inside the fenced transaction with the insert. A failed
-/// event write must roll the retirement back; otherwise a crash between
-/// insert and retire is expressible as "retired with no event" or, if the
-/// order flips, as a one-shot that can fire twice.
-///
-/// Mutation-proved: moving retire to a second transaction after a successful
-/// cursor UPDATE (and before the insert) leaves the row retired when this
-/// insert fails.
-#[test]
-fn once_retirement_rolls_back_when_the_event_write_fails() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let subscription = register_probe_on(
-        &store,
-        "direct",
-        &["read_action"],
-        "once",
-        &serde_json::json!({"baseline": "seed"}),
-    )
-    .expect("register");
-    let payload = serde_json::json!("A");
-    let result = store.commit_probe_success(
-        "direct",
-        "connection",
-        &subscription.subscription_id,
-        &serde_json::json!({"baseline": "A", "observation_ordinal": 1}),
-        &[PollEventInput {
-            vendor_event_id: "",
-            payload: &payload,
-            observed_at_ms: now_ms(),
-            item_kind: Some("probe"),
-            activity_at_ms: None,
-            actor: &ActorAttribution::NotEnriched,
-        }],
-        now_ms(),
-        true,
-    );
-    assert!(result.is_err(), "a blank vendor id must abort the commit");
-    let stored = store
-        .subscription("direct", &subscription.subscription_id)
-        .expect("read")
-        .expect("still present");
-    assert_eq!(
-        stored.status, "active",
-        "retirement must roll back with the failed insert"
-    );
-    assert!(
-        store
-            .list_events("direct", None, Some(&subscription.subscription_id))
-            .expect("events")
-            .is_empty(),
-        "no event may survive a rolled-back once fire"
-    );
-}
-
 /// An unreadable random source must stop the mint rather than fall back to
 /// an id built from guessable inputs such as the clock and the process id.
 #[test]
@@ -6171,4 +5733,106 @@ fn the_release_script_finds_the_last_migration_version() {
         .next_back()
         .unwrap();
     assert_eq!(found, MIGRATIONS.last().unwrap().version.to_string());
+}
+
+/// Opening a database that holds a hand-made script watch retires the watch
+/// with its reason and keeps its companion row and stored events, and nothing
+/// polls it.
+#[test]
+fn migration_124_retires_hand_made_script_rows_and_keeps_their_events() {
+    let scratch = Scratch::database("migration-124-script-retirement");
+    let descriptor =
+        crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
+    let inner = open_sqlite(&descriptor).expect("open pre-124 store");
+    let boundary = MIGRATIONS.iter().position(|m| m.version == 124).unwrap();
+    assert_eq!(MIGRATIONS[boundary - 1].version, 123);
+    inner.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
+    inner.with_conn_fenced(|conn| {
+        conn.execute(
+            "INSERT INTO connections (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+             VALUES ('direct','conn-script','public','active',1,1)",
+            [],
+        )?;
+        for (id, kind) in [("sub-script", "probe"), ("sub-ordinary", "sync_token")] {
+            conn.execute(
+                "INSERT INTO trigger_subscriptions
+                 (subscription_id,principal,connection_id,action,cadence_s,cursor_kind,cursor_state,
+                  schema_hash,status,created_at_ms,fixed_args)
+                 VALUES (?1,'direct','conn-script','list_issues',30,?2,'{}','hash','active',1,'{}')",
+                rusqlite::params![id, kind],
+            )?;
+        }
+        conn.execute(
+            "INSERT INTO probe_subscriptions
+             (subscription_id,name,actions,script_source,return_schema,rearm,registered_by)
+             VALUES ('sub-script','hand-made','[\"list_issues\"]','() => true','{\"kind\":\"bool\"}','always','direct')",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO trigger_events
+             (event_id,principal,connection_id,subscription_id,vendor_event_id,payload_hash,payload,
+              kind,observed_at_ms,created_at_ms)
+             VALUES ('ev-script-1','direct','conn-script','sub-script','v1','hash-1','{\"ok\":true}',
+                     'event',5,5)",
+            [],
+        )?;
+        Ok(())
+    }).unwrap();
+    drop(inner);
+
+    let store = PlexusStore::open(&descriptor).expect("open migrated store");
+    let retired = store
+        .subscription("direct", "sub-script")
+        .unwrap()
+        .expect("row kept");
+    assert_eq!(retired.status, "retired");
+    assert_eq!(
+        retired.suspended_reason.as_deref(),
+        Some("wake_scripts_removed")
+    );
+
+    let companion_rows: i64 = store
+        .inner
+        .with_read(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM probe_subscriptions WHERE subscription_id = 'sub-script'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(companion_rows, 1, "nothing deletes the companion row");
+
+    let events = store
+        .list_events("direct", None, Some("sub-script"))
+        .unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event_id, "ev-script-1");
+
+    let now = now_ms();
+    let due: Vec<String> = store
+        .due_subscriptions("direct", now)
+        .unwrap()
+        .into_iter()
+        .map(|row| row.subscription_id)
+        .collect();
+    assert_eq!(
+        due,
+        vec!["sub-ordinary".to_string()],
+        "due list has only the ordinary watch"
+    );
+    let scheduled: Vec<String> = store
+        .due_scheduler_subscriptions("direct", now, true)
+        .unwrap()
+        .into_iter()
+        .map(|(row, _)| row.subscription_id)
+        .collect();
+    assert!(
+        !scheduled.contains(&"sub-script".to_string()),
+        "scheduler due list excludes it: {scheduled:?}"
+    );
+    assert!(
+        scheduled.contains(&"sub-ordinary".to_string()),
+        "scheduler due list keeps ordinary watch: {scheduled:?}"
+    );
 }
