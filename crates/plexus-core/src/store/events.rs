@@ -132,16 +132,21 @@ fn insert_event_row(
 }
 
 /// How a polled issue or pull request moved between open and closed since the
-/// newest version this watch has stored. GitHub's issue list doesn't say when an
-/// issue was closed, so the item alone can't show it. The item's own time
-/// decides which version is the newest: after an outage the relay delivers old
-/// versions when polling has stored a newer one already. `None` when nothing was
-/// stored before, or when the state is the same.
+/// version before it that this watch has stored. GitHub's issue list doesn't say
+/// when an issue was closed, so the item alone can't show it. The item's own
+/// time decides which version came before: after an outage the relay delivers
+/// old versions when polling has stored a newer one already. `None` when nothing
+/// was stored before, or when the state is the same.
+///
+/// Also `None` when a later version is stored: a webhook can overtake a poll
+/// that still reads the comments. How the item stands was told with that later
+/// version, and a change named now would look like the newest one.
 fn polled_state_change(
     conn: &rusqlite::Connection,
     connection_id: &str,
     subscription_id: &str,
     vendor_event_id: &str,
+    activity_at_ms: Option<i64>,
     payload: &Value,
 ) -> rusqlite::Result<Option<&'static str>> {
     let Some(state) = payload["state"].as_str() else {
@@ -149,11 +154,20 @@ fn polled_state_change(
     };
     let before: Option<String> = conn
         .query_row(
-            "SELECT json_extract(payload, '$.state') FROM trigger_events
-             WHERE connection_id = ?1 AND subscription_id = ?2
-               AND vendor_event_id = ?3 AND kind = 'event'
-             ORDER BY activity_at_ms DESC, created_at_ms DESC, rowid DESC LIMIT 1",
-            (connection_id, subscription_id, vendor_event_id),
+            "SELECT json_extract(e.payload, '$.state') FROM trigger_events e
+             WHERE e.connection_id = ?1 AND e.subscription_id = ?2
+               AND e.vendor_event_id = ?3 AND e.kind = 'event' AND e.activity_at_ms < ?4
+               AND NOT EXISTS (SELECT 1 FROM trigger_events later
+                   WHERE later.connection_id = ?1 AND later.subscription_id = ?2
+                     AND later.vendor_event_id = ?3 AND later.kind = 'event'
+                     AND later.activity_at_ms > ?4)
+             ORDER BY e.activity_at_ms DESC, e.created_at_ms DESC, e.rowid DESC LIMIT 1",
+            (
+                connection_id,
+                subscription_id,
+                vendor_event_id,
+                activity_at_ms,
+            ),
             |row| row.get(0),
         )
         .optional()?
@@ -294,6 +308,7 @@ pub(super) fn insert_keyed_event_row(
                 connection_id,
                 subscription_id,
                 vendor_event_id,
+                activity_at_ms,
                 payload,
             )?
         }
