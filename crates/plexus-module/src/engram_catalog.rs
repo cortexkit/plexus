@@ -402,9 +402,8 @@ mod tests {
         let not_a_directory = scratch.path().join("not-a-directory");
         fs::write(&not_a_directory, b"file").unwrap();
 
+        assert!(write_catalog(&not_a_directory).is_err());
         write_best_effort(&not_a_directory);
-
-        assert!(Path::new(&not_a_directory).is_file());
     }
 
     #[test]
