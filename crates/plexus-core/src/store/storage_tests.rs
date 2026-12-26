@@ -2507,6 +2507,8 @@ fn action_request_hash_failures_abort_create_and_reuse_writes() {
                 &Default::default(),
             ),
             None,
+            &serde_json::json!({}),
+            false,
         )
     });
     assert!(reused.is_err(), "reuse lookup must return the hash failure");
@@ -2727,8 +2729,11 @@ fn a_concurrent_identical_write_raises_one_action_request() {
                     &Default::default(),
                 ),
                 None,
+                &serde_json::json!({}),
+                false,
             )
             .expect("ensure request")
+            .held_id()
     };
     let racing = store.clone();
     let raced = std::rc::Rc::new(std::cell::RefCell::new(None));

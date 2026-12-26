@@ -347,10 +347,14 @@ where
             )?,
         };
         if temporary {
-            // Mark first: a cancellation below must clear the arguments too.
-            self.store
-                .mark_transient_preview_request(&connection.principal, request_id)
-                .map_err(|_| Denial::StoreFailure)?;
+            // The request was marked when it was stored, unless the app's tools
+            // only became server-listed since. Mark first: a cancellation below
+            // must clear the arguments too.
+            if request.transient_preview_refiles.is_none() {
+                self.store
+                    .mark_transient_preview_request(&connection.principal, request_id)
+                    .map_err(|_| Denial::StoreFailure)?;
+            }
             if let Some(missing) = cards.missing_for_temporary_preview(is_email) {
                 tracing::warn!(
                     target: "consent",

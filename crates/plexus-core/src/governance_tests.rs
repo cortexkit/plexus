@@ -529,8 +529,11 @@ fn shape_reuse_never_crosses_requesters() {
                         &Default::default(),
                     ),
                     None,
+                    &serde_json::json!({}),
+                    false,
                 )
-                .unwrap(),
+                .unwrap()
+                .held_id(),
         );
     }
     assert_ne!(ids[0], ids[1]);

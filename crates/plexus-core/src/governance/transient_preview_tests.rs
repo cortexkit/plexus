@@ -622,3 +622,70 @@ fn a_lost_preview_after_the_approval_window_closed_ends_as_an_expiry() {
     assert_eq!(stored(&plugin, &id).status, "expired");
     assert_cleared(&plugin, &id);
 }
+
+/// Stands for a program that stops right after it stored the call: no later
+/// write to the request gets through, but the row is there after the restart.
+#[test]
+fn a_stop_right_after_the_call_was_stored_leaves_no_arguments_behind() {
+    for call_key in [None, Some("call-1")] {
+        let plugin = plugin();
+        plugin.engine.store().sql_for_test(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER stopped BEFORE UPDATE ON action_requests
+                 BEGIN SELECT RAISE(ABORT, 'stopped'); END;",
+            )
+        });
+        let call = match call_key {
+            Some(key) => send(MARKER).with_call_key(key),
+            None => send(MARKER),
+        };
+        plugin.engine.authorize(call).unwrap_err();
+        plugin
+            .engine
+            .store()
+            .sql_for_test(|conn| conn.execute_batch("DROP TRIGGER stopped;"));
+
+        let rows = plugin
+            .engine
+            .store()
+            .list_action_requests("direct")
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{call_key:?}");
+        let id = rows[0].request_id.clone();
+        assert_eq!(rows[0].status, "pending", "{call_key:?}");
+        assert!(
+            plugin
+                .engine
+                .store()
+                .action_request_routing("direct", &id)
+                .unwrap()
+                .is_some(),
+            "{call_key:?}: an approval must know how to dispatch the call"
+        );
+
+        // The minute sweep ends it, and nobody ever calls again.
+        plugin
+            .engine
+            .store()
+            .prune_ceremony_history(rows[0].expires_at + 1, 30 * 86_400_000)
+            .unwrap();
+        assert_eq!(stored(&plugin, &id).status, "expired", "{call_key:?}");
+        assert_cleared(&plugin, &id);
+        assert!(!database_holds(&plugin, MARKER), "{call_key:?}");
+    }
+}
+
+/// The mark also counts the one refiling, so a repeat of the call must not
+/// give it back.
+#[test]
+fn a_repeated_call_keeps_the_refiling_that_was_used() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    assert!(plugin
+        .engine
+        .store()
+        .claim_transient_preview_refile("direct", &id, crate::storage::now_ms())
+        .unwrap());
+    assert_eq!(held(&plugin.engine, send("hello")), id);
+    assert_eq!(stored(&plugin, &id).transient_preview_refiles, Some(1));
+}
