@@ -12,7 +12,7 @@ The `item_not_found` sample injects an explicit HTTP 404. That code requires a d
 
 Two refusals say nothing about the item. `grant_missing` means that this Fonso doesn't hear of the item by itself and that this computer has no GitHub key that Automations may use. `agent_projects_unavailable` has no sample here: Agents and Projects couldn't say what belongs to the Fonso, and the flow can't get a watch of its own either. It stands in for `repository_not_public`, `grant_missing` and the refusal of an expiry more than 30 days away, which would be wrong if the repository is the Fonso's own. Its code and message are those of the refusal of `events_get`, with `transmission: not_sent` and `retryable: true`.
 
-`repository_renamed` is refused where the asked name is a former one of a repository that CortexKit's GitHub app sees. The app's events carry the present name, so the flow has to be made again with that one. The refusal is final and has the present name in lower case as `current_name`, but only if the repository belongs to the Fonso. It has no sample here.
+`repository_renamed` is refused where the asked name is a former one of a repository that CortexKit's GitHub app sees. The app's events carry the present name, so the flow has to be made again with that one. The refusal is final and has the present name in lower case as `current_name`, but only if the repository belongs to the Fonso. Its sample is in `github-watch-renamed-v1`.
 
 ## Deploy authority
 

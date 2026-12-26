@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "error": {
+      "code": "repository_renamed",
+      "current_name": "outside/renamed",
+      "message": "This GitHub repository has another name now. Its events carry the new name, so ask for that one.",
+      "retryable": false,
+      "transmission": "not_sent"
+    }
+  },
+  "request": {
+    "arguments": {
+      "action": "ensure",
+      "kind": "issue",
+      "number": 7,
+      "repository": "outside/repo"
+    },
+    "name": "github_watch"
+  }
+}

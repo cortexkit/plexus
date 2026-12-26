@@ -248,7 +248,9 @@ async fn a_former_name_is_refused_instead_of_promised() {
         .unwrap();
     let reply = c.ensure("ada", ensure(REPO, 7, tomorrow())).await;
     refused(&reply, "repository_renamed");
-    assert_eq!(reply["error"]["current_name"], "outside/renamed", "{reply}");
+    let sample = include_str!("../tests/fixtures/github-watch-renamed-v1/refused.json");
+    let sample: Value = serde_json::from_str(sample).unwrap();
+    assert_eq!(reply, sample["reply"]);
     let mut promised = existing("issue", json!(7));
     promised["result"]["repository"] = json!("outside/renamed");
     assert_eq!(
