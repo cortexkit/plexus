@@ -39,6 +39,9 @@ pub enum TransientCredentialError {
     RefreshFailed,
     VaultLocked,
     ContextOverflow,
+    /// The person signed in on another of their computers. The vault there keeps
+    /// the sign-in, and it can't be reached now.
+    HomeUnreachable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1037,6 +1040,7 @@ fn map_ckcred_error(error: &serde_json::Value) -> CredentialError {
         "context_overflow" => CredentialError::Transient(TransientCredentialError::ContextOverflow),
         "transient" => CredentialError::Transient(match code {
             "vault_locked" => TransientCredentialError::VaultLocked,
+            "home_unreachable" => TransientCredentialError::HomeUnreachable,
             _ => TransientCredentialError::RefreshFailed,
         }),
         _ => CredentialError::Transient(TransientCredentialError::RefreshFailed),
@@ -1701,6 +1705,29 @@ mod ckcred_wire_tests {
         }
         let sent = peer.threads.lock().expect("thread log lock").len();
         assert!(sent <= AUTH_FAILURE_REPORT_QUEUE + 1, "{sent} reports sent");
+    }
+
+    /// The vault's answer when the person signed in on another computer and that
+    /// one can't be reached. Its other temporary answers stay one code.
+    #[test]
+    fn an_unreachable_home_vault_is_a_reason_of_its_own() {
+        for (code, expected) in [
+            (
+                "home_unreachable",
+                TransientCredentialError::HomeUnreachable,
+            ),
+            ("home_unavailable", TransientCredentialError::RefreshFailed),
+        ] {
+            let (source, peer) = source();
+            peer.push(serde_json::json!({
+                "result": {"error": {"code": code, "class": "transient"}}
+            }));
+            assert_eq!(
+                source.get_by_id("credential"),
+                Err(CredentialError::Transient(expected)),
+                "{code}"
+            );
+        }
     }
 
     #[test]

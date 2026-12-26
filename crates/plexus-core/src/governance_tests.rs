@@ -2608,8 +2608,7 @@ fn an_unknown_severity_string_gates_at_the_strongest_tier() {
 /// Asserts the codes are DISTINCT rather than pinning their spellings, so
 /// a later rename of a code still passes while a collapse fails.
 ///
-/// Mutation-proved: mapping all three variants back to one string fails
-/// this test.
+/// Mapping any two of the variants to one string fails this test.
 #[test]
 fn transient_credential_failures_are_distinguishable() {
     let route = Denial::Credential(CredentialDenial::Transient(
@@ -2622,15 +2621,20 @@ fn transient_credential_failures_are_distinguishable() {
         TransientCredentialError::ContextOverflow,
     ));
 
+    let home = Denial::Credential(CredentialDenial::Transient(
+        TransientCredentialError::HomeUnreachable,
+    ));
+
     let codes = [
         route.reason_code(),
         locked.reason_code(),
         overflow.reason_code(),
+        home.reason_code(),
     ];
     let distinct: std::collections::BTreeSet<_> = codes.iter().collect();
     assert_eq!(
         distinct.len(),
-        3,
+        4,
         "each transient credential failure needs its own operator-visible code, got {codes:?}"
     );
 

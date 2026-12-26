@@ -199,10 +199,24 @@ async fn app_operation_samples() {
         "agent-a",
         "bob@example.com",
     );
+    for reason in ["consent_expired", "consent_withdrawn"] {
+        decided(
+            rig.state.store(),
+            "direct",
+            SHARED,
+            "agent-a",
+            "bob@example.com",
+            ("deny", reason),
+        );
+    }
     let mut audit = sample_frame(&rig.call(AUDIT, params.clone()).await);
-    assert!(audit["body"]["entries"][0]["ts"].is_number());
-    assert_eq!(audit["body"]["entries"][0]["title"], "Send mail");
-    audit["body"]["entries"][0]["ts"] = json!(NOW_MS);
+    let entries = audit["body"]["entries"].as_array_mut().unwrap();
+    assert_eq!(entries.len(), 3);
+    for entry in entries {
+        assert!(entry["ts"].is_number());
+        assert_eq!(entry["title"], "Send mail");
+        entry["ts"] = json!(NOW_MS);
+    }
     samples.insert(
         "audit_list".into(),
         json!({"request":{"method":AUDIT,"params":params},"reply":audit}),

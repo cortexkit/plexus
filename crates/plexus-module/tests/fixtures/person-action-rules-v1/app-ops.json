@@ -12,6 +12,70 @@
               "kind": "agent"
             },
             "holder_name": "a Fonso (agent-a)",
+            "journal_id": 8,
+            "outcome": "no outcome recorded",
+            "outcome_code": null,
+            "reason": "The approval was withdrawn",
+            "reason_code": "consent_withdrawn",
+            "request_id": null,
+            "rule_id": null,
+            "targets": [
+              {
+                "kind": "email",
+                "rule_id": null,
+                "value": "bob@example.com"
+              }
+            ],
+            "title": "Send mail",
+            "ts": 1767484800000,
+            "verdict": "Refused",
+            "verdict_code": "refused",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail to"
+            }
+          },
+          {
+            "action_label": "send",
+            "card_ref": null,
+            "connection_label": "Test Mail",
+            "holder": {
+              "agent_id": "agent-a",
+              "kind": "agent"
+            },
+            "holder_name": "a Fonso (agent-a)",
+            "journal_id": 7,
+            "outcome": "no outcome recorded",
+            "outcome_code": null,
+            "reason": "The approval expired",
+            "reason_code": "consent_expired",
+            "request_id": null,
+            "rule_id": null,
+            "targets": [
+              {
+                "kind": "email",
+                "rule_id": null,
+                "value": "bob@example.com"
+              }
+            ],
+            "title": "Send mail",
+            "ts": 1767484800000,
+            "verdict": "Refused",
+            "verdict_code": "refused",
+            "words": {
+              "does": "sends mail",
+              "to": "send mail to"
+            }
+          },
+          {
+            "action_label": "send",
+            "card_ref": null,
+            "connection_label": "Test Mail",
+            "holder": {
+              "agent_id": "agent-a",
+              "kind": "agent"
+            },
+            "holder_name": "a Fonso (agent-a)",
             "journal_id": 6,
             "outcome": "no outcome recorded",
             "outcome_code": null,

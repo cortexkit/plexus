@@ -1,9 +1,10 @@
-//! Why a connection to a service couldn't be opened, where the person can do
-//! something about it: the computer's proxy or the certificate.
+//! Why a service can't be reached, where the person can do something about it:
+//! the computer's proxy, the certificate, or a sign-in that is kept on another
+//! of their computers.
 //!
-//! Every place that tells a Fonso or the person about such a failure takes its
-//! words from here. In all of these cases the failure came before the first byte
-//! for the service left, so the request wasn't sent and may be tried again.
+//! Every place that tells the person about such a failure takes its words from
+//! here. In all of these cases the failure came before the first byte for the
+//! service left, so the request wasn't sent and may be tried again.
 
 use std::error::Error;
 
@@ -18,16 +19,20 @@ pub enum ConnectProblem {
     CertificateUntrusted,
     CertificateExpired,
     CertificateWrongHost,
+    /// Not a failure of the connection itself: the vault can't get the
+    /// credential, so nobody asked the service. [`Self::of`] never finds it.
+    SignInElsewhere,
 }
 
 impl ConnectProblem {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::ProxyUnreachable,
         Self::ProxySignIn,
         Self::ProxyRefused,
         Self::CertificateUntrusted,
         Self::CertificateExpired,
         Self::CertificateWrongHost,
+        Self::SignInElsewhere,
     ];
 
     /// What an error and its sources say, or `None` when it's something else.
@@ -67,6 +72,7 @@ impl ConnectProblem {
             Self::CertificateUntrusted => "certificate_untrusted",
             Self::CertificateExpired => "certificate_expired",
             Self::CertificateWrongHost => "certificate_wrong_host",
+            Self::SignInElsewhere => "sign_in_elsewhere",
         }
     }
 
@@ -85,6 +91,9 @@ impl ConnectProblem {
                 "the connection's certificate has expired or isn't valid yet"
             }
             Self::CertificateWrongHost => "the connection's certificate is for another server",
+            Self::SignInElsewhere => {
+                "the sign-in is kept on another of your computers, which can't be reached now"
+            }
         }
     }
 
@@ -115,6 +124,10 @@ impl ConnectProblem {
             Self::CertificateWrongHost => {
                 "The certificate of this connection is for another server. Check the address, or \
                  ask whoever runs your network."
+            }
+            Self::SignInElsewhere => {
+                "This sign-in is kept on another of your computers, which can't be reached now. \
+                 It works again when that computer is on."
             }
         }
     }

@@ -432,3 +432,17 @@ fn dispatch_outcome_is_found_within_its_window_only() {
     assert_eq!(outcome("late"), Value::Null, "{page}");
     assert_eq!(outcome("refused"), Value::Null, "{page}");
 }
+
+#[test]
+fn a_card_without_an_answer_and_a_missing_sign_in_have_their_own_words() {
+    for (code, words) in [
+        ("consent_expired", "The approval expired"),
+        ("approval_expired", "The approval expired"),
+        ("consent_withdrawn", "The approval was withdrawn"),
+        ("approval_withdrawn", "The approval was withdrawn"),
+        ("sign_in_needed", "It needs a sign-in"),
+        ("connection_disabled", "The connection is turned off"),
+    ] {
+        assert_eq!(reason(code), words, "{code}");
+    }
+}

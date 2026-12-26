@@ -138,6 +138,13 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
     ) {
         response["error"]["message"] = json!(plexus_core::governance::TARGET_DENIED_MESSAGE);
     }
+    if let plexus_core::Denial::Connection(plexus_core::ConnectionDenial::SignInNeeded { text }) =
+        denial
+    {
+        response["error"]["message"] = json!(text);
+        response["error"]["retryable"] = json!(false);
+        response["error"]["transmission"] = json!("not_sent");
+    }
     if matches!(denial, plexus_core::Denial::NeedsDecisionPlane(_)) {
         response["error"]["message"] =
             json!("S3/S4 execution is not active: no production decision plane is configured.");
@@ -996,6 +1003,23 @@ pub(super) async fn send(writer: &mpsc::Sender<Frame>, frame: Frame) -> Result<(
 #[cfg(test)]
 mod local_card_reply_tests {
     use super::*;
+
+    #[test]
+    fn a_missing_sign_in_is_told_in_its_own_sentence() {
+        use plexus_core::{ConnectionDenial, Denial};
+        let reply = denial_response(&Denial::Connection(ConnectionDenial::SignInNeeded {
+            text: "Notion needs a sign-in.".into(),
+        }));
+        assert_eq!(
+            reply,
+            json!({"error": {"code": "sign_in_needed", "message": "Notion needs a sign-in.",
+                "terminal": true, "retryable": false, "transmission": "not_sent"}})
+        );
+        assert_eq!(
+            refusal_text(&reply["error"]),
+            "sign_in_needed: Notion needs a sign-in."
+        );
+    }
 
     #[test]
     fn stale_offer_is_retryable_without_transmission() {

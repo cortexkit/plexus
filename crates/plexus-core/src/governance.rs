@@ -677,6 +677,11 @@ pub enum ConnectionDenial {
     Revoked,
     Pending,
     Unhealthy,
+    /// The plugin has no sign-in, or its service ended the one it had.
+    SignInNeeded {
+        /// The whole sentence for the caller. It names the plugin.
+        text: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -758,28 +763,28 @@ impl CredentialDenial {
     }
 }
 
+/// The code when the sign-in is kept on another of the person's computers and
+/// that computer can't be reached.
+pub const CREDENTIAL_HOME_UNREACHABLE: &str = "credential_home_unreachable";
+
 /// Name WHICH transient credential failure occurred, rather than collapsing
 /// them into one code.
 ///
-/// All three used to render as `credential_transient`, and they are diagnosed
-/// in opposite directions. A vault that is briefly locked is the vault's
-/// problem and clears itself. A route that could not be carried is OUR
-/// problem: the commonest cause is this module dialling a credential-module id
-/// that no longer answers, which is what a rename of the vault module leaves
-/// behind in any caller that has not moved yet.
+/// They have different remedies. A locked vault clears by itself. A sign-in
+/// that is kept on another of the person's computers works again when that
+/// computer can be reached.
 ///
-/// The failure this distinction exists for is a routing fault wearing the
-/// costume of a policy decision. Credential resolution REFUSES rather than
-/// degrades, so a stale route target does not produce a slow connector — it
-/// produces a denial that reads as though authority was evaluated and
-/// withheld. An operator seeing `credential_route_failed` knows to check the
-/// route target; one seeing `credential_transient` has no reason to suspect
-/// configuration at all.
+/// `credential_route_failed` is everything else. Either the vault was never
+/// reached, for example because this module calls it by a name that it no longer
+/// has, or it answered with a temporary failure of its own, such as a renewal
+/// that didn't work. An operator who sees this code checks the route to the
+/// vault first and the vault's own health second.
 fn transient_credential_code(reason: TransientCredentialError) -> &'static str {
     match reason {
         TransientCredentialError::RefreshFailed => "credential_route_failed",
         TransientCredentialError::VaultLocked => "credential_vault_locked",
         TransientCredentialError::ContextOverflow => "credential_context_overflow",
+        TransientCredentialError::HomeUnreachable => CREDENTIAL_HOME_UNREACHABLE,
     }
 }
 
@@ -979,6 +984,7 @@ impl Denial {
                 ConnectionDenial::Revoked => "connection_revoked",
                 ConnectionDenial::Pending => "connection_pending",
                 ConnectionDenial::Unhealthy => "connection_unhealthy",
+                ConnectionDenial::SignInNeeded { .. } => "sign_in_needed",
             },
             Self::Catalog(reason) => match reason {
                 CatalogDenial::NotFound => "catalog_action_not_found",
@@ -1592,6 +1598,7 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
             ConnectionDenial::Revoked => "Connection(Revoked)",
             ConnectionDenial::Pending => "Connection(Pending)",
             ConnectionDenial::Unhealthy => "Connection(Unhealthy)",
+            ConnectionDenial::SignInNeeded { .. } => "sign_in_needed",
         },
         Denial::Catalog(reason) => match reason {
             CatalogDenial::NotFound => "Catalog(NotFound)",
@@ -1872,8 +1879,9 @@ pub enum CallEnd {
     Other,
 }
 
-/// Told the owner, the connection and the end of every dispatched call. It runs
-/// on the caller's thread, so it must not block.
+/// Told the owner, the connection and the end of every dispatched call, and of
+/// one that couldn't be sent because its sign-in is kept on a computer that can't
+/// be reached. It runs on the caller's thread, so it must not block.
 pub type CallObserver = Arc<dyn Fn(&str, &str, CallEnd) + Send + Sync>;
 
 /// The code for a poll or relay call stopped because this computer doesn't
@@ -3692,8 +3700,11 @@ pub(crate) fn connection_denial(connection: &ConnectionRecord) -> Option<Connect
         }
         "pending" => Some(ConnectionDenial::Pending),
         "revoked" => Some(ConnectionDenial::Revoked),
-        // Every other status, including the retired `auth_required` and
-        // `disabled` the schema still admits, is refused as disabled.
+        // Every other status is refused as disabled. Among them is
+        // `auth_required`, which a plugin has until the person signs in, and a
+        // GitHub key's connection until the key is replaced. A plugin's call
+        // gets a refusal of its own for it (`connection_refusal`); a search
+        // takes another provider and doesn't need one.
         _ => Some(ConnectionDenial::Disabled),
     }
 }

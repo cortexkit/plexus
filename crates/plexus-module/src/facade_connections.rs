@@ -139,7 +139,11 @@ pub(super) fn connect_time_catalog(
             "unavailable",
             Some(format!("transport kind '{kind}' is not available")),
         ),
-        Err(CatalogError::Credential) => (
+        Err(
+            CatalogError::Credential
+            | CatalogError::CredentialAuthRequired
+            | CatalogError::CredentialHomeUnreachable,
+        ) => (
             "credential_unresolved",
             Some("credential could not be resolved during connect discovery".to_string()),
         ),

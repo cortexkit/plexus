@@ -22,10 +22,11 @@ use plexus_core::usage::UsageDrain;
 use plexus_core::web_search::WebSearchService;
 use plexus_core::{
     AgentRegistry, CatalogReconciler, CatalogRefreshPolicy, CkcredCredentialSource, ConsentCards,
-    CredentialSource, EntorhinalAgentRegistry, ExpectDigestSupport, Freshness, GovernanceEngine,
-    LocalRouteObserver, McpManagementReply, McpRemoteTransport, McpRouteError, McpRouteFrame,
-    McpRoutePeer, McpRouteTransport, PlexusStore, RestTransport, SubcCkcredRoutePeer,
-    SubcMcpRoutePeer, SubcPrefrontalRoutePeer, Transport, TransportRequest, TransportResponse,
+    CredentialError, CredentialSource, EntorhinalAgentRegistry, ExpectDigestSupport, Freshness,
+    GovernanceEngine, LocalRouteObserver, McpManagementReply, McpRemoteTransport, McpRouteError,
+    McpRouteFrame, McpRoutePeer, McpRouteTransport, PlexusStore, RestTransport,
+    SubcCkcredRoutePeer, SubcMcpRoutePeer, SubcPrefrontalRoutePeer, TransientCredentialError,
+    Transport, TransportRequest, TransportResponse,
 };
 #[cfg(any(test, feature = "test-support"))]
 use plexus_core::{MockTransport, StubAgentRegistry, StubCredentialSource};
@@ -888,6 +889,20 @@ fn with_freshness_check(
                 "transport_unavailable".to_string(),
                 format!("transport kind '{kind}' is not available"),
             )),
+            // The call itself would fail for the same reason, so it gets the same
+            // answer.
+            Err(plexus_core::CatalogError::CredentialAuthRequired) => Some((
+                "credential_auth_required".to_string(),
+                no_credential_text(&store, reservation, &CredentialError::AuthRequired),
+            )),
+            Err(plexus_core::CatalogError::CredentialHomeUnreachable) => Some((
+                plexus_core::governance::CREDENTIAL_HOME_UNREACHABLE.to_string(),
+                no_credential_text(
+                    &store,
+                    reservation,
+                    &CredentialError::Transient(TransientCredentialError::HomeUnreachable),
+                ),
+            )),
             Err(other) => {
                 tracing::warn!(
                     target: "catalog",
@@ -925,6 +940,19 @@ fn with_freshness_check(
         }
         refusal.map_or(Ok(()), Err)
     }))
+}
+
+fn no_credential_text(
+    store: &PlexusStore,
+    reservation: &plexus_core::governance::Reservation,
+    error: &CredentialError,
+) -> String {
+    store.no_credential_text(
+        &reservation.principal,
+        &reservation.connection_id,
+        &reservation.app_key,
+        error,
+    )
 }
 
 /// The module that serves `flow.audience`.

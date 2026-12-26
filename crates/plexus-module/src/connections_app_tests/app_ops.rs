@@ -664,12 +664,25 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
 }
 
 fn decision(store: &PlexusStore, owner: &str, connection: &str, agent: &str, key: &str) {
+    let allowed = ("allow", "credential_resolved");
+    decided(store, owner, connection, agent, key, allowed);
+}
+
+/// A call's row in the history, with the decision and its reason code.
+fn decided(
+    store: &PlexusStore,
+    owner: &str,
+    connection: &str,
+    agent: &str,
+    key: &str,
+    (decision, reason): (&str, &str),
+) {
     let mut row = AuditRecord::ceremony(owner, None, Some(connection), SEND, "", None);
     row.agent_id = Some(agent.into());
     row.gate = Some("policy".into());
     row.outcome = None;
-    row.decision = "allow".into();
-    row.reason_code = "credential_resolved".into();
+    row.decision = decision.into();
+    row.reason_code = reason.into();
     row.args_redaction_summary = Some(format!(
         "args_hash:fixture targets:{}",
         json!([{"kind":"email","value":key,"rule_id":null}])

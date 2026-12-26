@@ -257,6 +257,50 @@ impl WebSearchService {
         Ok(())
     }
 
+    /// Skip this connection for a while after a failure. A longer pause that
+    /// already runs stays, with its reason.
+    fn pause(&self, connection_id: &str, reason: SkipReason, cooldown_ms: u64) {
+        let until = (self.clock)().saturating_add(cooldown_ms as i64);
+        let mut cooldowns = self
+            .chain_cooldowns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let paused_until = cooldowns
+            .entry(connection_id.to_owned())
+            .or_insert(i64::MIN);
+        if until < *paused_until {
+            return;
+        }
+        *paused_until = until;
+        self.chain_pauses
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(connection_id.to_owned(), reason);
+    }
+
+    /// For a connection skipped with `reason`: why it is paused, if it is and the
+    /// person can do something about it.
+    fn cause_of_pause(
+        &self,
+        provider: &str,
+        connection_id: &str,
+        reason: SkipReason,
+    ) -> Option<ProviderSkip> {
+        if reason != SkipReason::Cooldown {
+            return None;
+        }
+        self.chain_pauses
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(connection_id)
+            .copied()
+            .filter(|reason| unavailable::person_can_act(*reason))
+            .map(|reason| ProviderSkip {
+                provider: provider.to_owned(),
+                reason,
+            })
+    }
+
     /// Checks 3-5: connection health, action status, then policy and per-call
     /// approval, in the order governance itself checks them. A cache hit must
     /// pass these too; cooldown, the monthly allowance and the deadline only
@@ -522,6 +566,7 @@ impl WebSearchService {
         let mut first_grant_refusal = None;
         let mut retry_after = None::<u64>;
         let mut request_rejected = false;
+        let mut causes = Vec::new();
         let mut federated_gate_refusal = None;
         let mut federated_consent_refusal = None;
 
@@ -588,7 +633,12 @@ impl WebSearchService {
                 // routing chose the provider, so a gate's own refusal or
                 // consent request is what the caller sees.
                 if audit.federated.is_none() {
-                    self.chain_checks(engine.store(), &connection, &action, now_ms)?;
+                    if let Err(reason) =
+                        self.chain_checks(engine.store(), &connection, &action, now_ms)
+                    {
+                        causes.extend(self.cause_of_pause(name, &connection.connection_id, reason));
+                        return Err(reason);
+                    }
                 }
                 let (Some(backend), Some(prepared), Some(route)) =
                     (backend, prepared, route_of(name))
@@ -904,7 +954,12 @@ impl WebSearchService {
                             ));
                         }
                     }
-                    self.chain_checks(engine.store(), &connection, &action, now_ms)?;
+                    if let Err(reason) =
+                        self.chain_checks(engine.store(), &connection, &action, now_ms)
+                    {
+                        causes.extend(self.cause_of_pause(name, &connection.connection_id, reason));
+                        return Err(reason);
+                    }
                 }
 
                 // Check after policy/approval and cooldown, immediately before
@@ -1120,13 +1175,7 @@ impl WebSearchService {
                         reason,
                         cooldown_ms,
                     } => {
-                        let until = (self.clock)().saturating_add(cooldown_ms as i64);
-                        self.chain_cooldowns
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .entry(connection.connection_id.clone())
-                            .and_modify(|old| *old = (*old).max(until))
-                            .or_insert(until);
+                        self.pause(&connection.connection_id, reason, cooldown_ms);
                         return Err(reason);
                     }
                 };
@@ -1202,7 +1251,7 @@ impl WebSearchService {
         if let Some(refusal) = federated_gate_refusal {
             return Err(refusal);
         }
-        Err(self.unavailable_providers(skipped.clone()))
+        Err(self.unavailable_providers(skipped.clone(), causes))
     }
 
     /// Remember why this provider couldn't be reached, or that it was.
@@ -1222,8 +1271,13 @@ impl WebSearchService {
     }
 
     /// The refusal when no provider could serve, with the cause that the caller
-    /// can pass on to the person, if one of them couldn't be reached.
-    fn unavailable_providers(&self, providers: Vec<ProviderSkip>) -> WebSearchRefusal {
+    /// can pass on to the person, if one of them couldn't be reached. `causes`
+    /// says why paused ones are paused.
+    fn unavailable_providers(
+        &self,
+        providers: Vec<ProviderSkip>,
+        causes: Vec<ProviderSkip>,
+    ) -> WebSearchRefusal {
         let now = self.now_ms();
         let problem = {
             let problems = self
@@ -1241,7 +1295,8 @@ impl WebSearchService {
         };
         match problem {
             Some(problem) => WebSearchRefusal::NoConnection { problem, providers },
-            None => WebSearchRefusal::WebSearchUnavailable { providers },
+            None if causes.is_empty() => WebSearchRefusal::WebSearchUnavailable { providers },
+            None => WebSearchRefusal::StillPaused { providers, causes },
         }
     }
 
@@ -1263,10 +1318,15 @@ impl WebSearchService {
             backend: name.clone(),
         };
         let skipped = |reason| {
-            self.unavailable_providers(vec![ProviderSkip {
-                provider: name.clone(),
-                reason,
-            }])
+            // A pause never ends an approved search: its reply says that the
+            // approval is kept, so the pause's cause isn't needed here.
+            self.unavailable_providers(
+                vec![ProviderSkip {
+                    provider: name.clone(),
+                    reason,
+                }],
+                Vec::new(),
+            )
         };
         let try_later = |refusal, retry_after_ms| {
             Ok(ReviewedDispatch::TryLater {
@@ -1537,13 +1597,7 @@ impl WebSearchService {
                     reason,
                     cooldown_ms,
                 } => {
-                    let until = self.now_ms().saturating_add(cooldown_ms as i64);
-                    self.chain_cooldowns
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .entry(connection.connection_id)
-                        .and_modify(|old| *old = (*old).max(until))
-                        .or_insert(until);
+                    self.pause(&connection.connection_id, reason, cooldown_ms);
                     if transmission == TransmissionState::NotSent
                         && matches!(reason, SkipReason::Unavailable | SkipReason::Throttled)
                     {

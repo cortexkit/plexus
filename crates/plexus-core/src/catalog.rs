@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::connect_problem::ConnectProblem;
-use crate::credentials::{ConnectionCredentialBinding, CredentialSource};
+use crate::credentials::{
+    ConnectionCredentialBinding, CredentialError, CredentialSource, TransientCredentialError,
+};
 use crate::governance::Severity;
 use crate::jcs::jcs_sha256;
 use crate::manifest::{AppManifest, AuthMode, Risk, Tools, TransportKind};
@@ -88,6 +90,11 @@ pub enum CatalogError {
         kind: String,
     },
     Credential,
+    /// The vault says that the person has to sign in again.
+    CredentialAuthRequired,
+    /// The sign-in is kept on another of the person's computers, which can't be
+    /// reached. The connection is marked with it.
+    CredentialHomeUnreachable,
     Manifest,
     /// A local server's adapter entry or its program could not be used. The
     /// text names the adapter's refusal code or the route failure, never a
@@ -130,6 +137,11 @@ impl std::fmt::Display for CatalogError {
                 write!(formatter, "transport kind '{kind}' is not available")
             }
             Self::Credential => formatter.write_str("credential could not be resolved for catalog"),
+            Self::CredentialAuthRequired => {
+                formatter.write_str("the credential needs a new sign-in")
+            }
+            Self::CredentialHomeUnreachable => formatter
+                .write_str("the sign-in is kept on another computer, which can't be reached"),
             Self::Manifest => formatter.write_str("connection manifest is missing or invalid"),
             Self::LocalServer(cause) => {
                 write!(formatter, "local MCP server refresh failed: {cause}")
@@ -557,6 +569,7 @@ impl CatalogReconciler {
             connection_id,
             credential_source,
             endpoint_override,
+            &access,
         )?;
         let read = ListRead {
             access: &access,
@@ -759,6 +772,7 @@ impl CatalogReconciler {
         connection_id: &str,
         credential_source: &dyn CredentialSource,
         endpoint_override: Option<&str>,
+        access: &ListAccess,
     ) -> Result<
         (
             Arc<AppManifest>,
@@ -797,7 +811,31 @@ impl CatalogReconciler {
                 code = error.class(),
                 "catalog credential resolution failed"
             );
-            CatalogError::Credential
+            match error {
+                CredentialError::AuthRequired => CatalogError::CredentialAuthRequired,
+                CredentialError::Transient(TransientCredentialError::HomeUnreachable) => {
+                    // Calls fail for the same reason, for as long as the other
+                    // computer is off. No other failure to get a credential
+                    // says anything about the connection.
+                    let address = (manifest.tools == Some(Tools::FromServer))
+                        .then_some(manifest.transport.url.as_str());
+                    let counts = mark_reading_failed(
+                        &self.store,
+                        principal,
+                        connection_id,
+                        address,
+                        Some(access),
+                        None,
+                        Some(ConnectProblem::SignInElsewhere),
+                    );
+                    if counts {
+                        CatalogError::CredentialHomeUnreachable
+                    } else {
+                        CatalogError::Superseded
+                    }
+                }
+                _ => CatalogError::Credential,
+            }
         })?;
         Ok((manifest, prepared, credential, Some(handle)))
     }
@@ -1169,6 +1207,9 @@ impl CatalogReconciler {
         let access = self.store.list_access(principal, connection_id)?;
         match refresh() {
             Ok(_) => Ok(Freshness::Refreshed),
+            // The reading has marked the connection with this reason already, and
+            // the caller is told it instead of a stale catalog.
+            Err(error @ CatalogError::CredentialHomeUnreachable) => Err(error),
             Err(error) => {
                 tracing::warn!(
                     target: "catalog",
@@ -1187,6 +1228,9 @@ impl CatalogReconciler {
                         None,
                         None,
                     );
+                }
+                if error == CatalogError::CredentialAuthRequired {
+                    return Err(error);
                 }
                 Err(CatalogError::StaleWrite)
             }
@@ -4562,6 +4606,76 @@ mod tests {
 
         assert_eq!(result.err(), Some(CatalogError::Credential));
         let _ = std::fs::remove_file(path);
+    }
+
+    /// The connection says why it can't work while the computer with the sign-in
+    /// is off, and works again after the first good check. No other failure to
+    /// get a credential says anything about the connection.
+    #[test]
+    fn a_sign_in_on_an_unreachable_computer_is_the_connections_problem() {
+        const SIGN_IN: &str = "oauth:restdemo";
+        let (store, _path) = rest_test_store();
+        let manifest = ingest_value(serde_json::to_value(rest_manifest()).unwrap()).unwrap();
+        store.upsert_manifest(CATALOG_PRINCIPAL, &manifest).unwrap();
+        let row = || store.connection("direct", "connection").unwrap().unwrap();
+        assert!(store
+            .rebind_credential_reference("direct", "connection", row().generation, SIGN_IN)
+            .unwrap());
+        let reconciler = CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let vault = StubCredentialSource::default();
+        let probe = || reconciler.health_probe_connection("direct", "connection", &vault);
+        let unreachable = || CredentialError::Transient(TransientCredentialError::HomeUnreachable);
+
+        for (error, expected) in [
+            (
+                CredentialError::Transient(TransientCredentialError::VaultLocked),
+                CatalogError::Credential,
+            ),
+            (
+                CredentialError::Transient(TransientCredentialError::RefreshFailed),
+                CatalogError::Credential,
+            ),
+            (
+                CredentialError::AuthRequired,
+                CatalogError::CredentialAuthRequired,
+            ),
+        ] {
+            vault.set_error(SIGN_IN.as_bytes(), error);
+            assert_eq!(probe().err(), Some(expected));
+            assert_eq!(row().status, "active");
+        }
+
+        vault.set_error(SIGN_IN.as_bytes(), unreachable());
+        assert_eq!(probe().err(), Some(CatalogError::CredentialHomeUnreachable));
+        assert_eq!(row().status, "degraded");
+        assert_eq!(row().health_state["problem"], "sign_in_elsewhere");
+        assert_eq!(
+            crate::governance::connection_denial(&row()),
+            None,
+            "the mark doesn't stop a call"
+        );
+
+        vault.set_success(SIGN_IN.as_bytes(), b"token".to_vec(), None, 1);
+        probe().unwrap();
+        assert_eq!(row().status, "active");
+
+        // The check before a write says the same instead of a stale catalog.
+        store.sql_for_test(|conn| conn.execute("UPDATE catalog_actions SET last_seen_at_ms=1", []));
+        vault.set_error(SIGN_IN.as_bytes(), unreachable());
+        assert_eq!(
+            reconciler.ensure_fresh_for_action("direct", "connection", "create_issue", &vault),
+            Err(CatalogError::CredentialHomeUnreachable)
+        );
+        assert_eq!(row().health_state["problem"], "sign_in_elsewhere");
+        vault.set_error(SIGN_IN.as_bytes(), CredentialError::AuthRequired);
+        assert_eq!(
+            reconciler.ensure_fresh_for_action("direct", "connection", "create_issue", &vault),
+            Err(CatalogError::CredentialAuthRequired)
+        );
     }
 
     /// A write on an S1 app is still a write. Freshness must judge it by its

@@ -74,9 +74,12 @@ Revoke a rule with `permissions.revoke` and its `id`.
 `held`, `refused`), `reason_code`, and `outcome_code` (null when not recorded).
 The holder is `agent` with `agent_id`, `module`, or `paired` without identifiers.
 The existing `action_label` is joined by optional `words` and the same
-short per-action `title` as the policy rows.
+short per-action `title` as the policy rows. The sample has a call that was
+allowed, one whose card ran out without an answer (`consent_expired`) and one
+whose card was withdrawn (`consent_withdrawn`). Nobody refused the last two,
+although their `verdict_code` is `refused`: show their `reason`.
 
-The captures normalize generated rule IDs and the audit entry's timestamp.
+The captures normalize generated rule IDs and the audit entries' timestamps.
 All other fields come from the handlers unchanged.
 
 Regenerate on Linux with:

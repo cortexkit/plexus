@@ -360,10 +360,15 @@ pub(crate) fn read_tools(
         }
         Err(
             CatalogError::Credential
+            | CatalogError::CredentialAuthRequired
             | CatalogError::Manifest
             | CatalogError::Store(_)
             | CatalogError::Superseded,
         ) => Probed::NotAsked,
+        // Asking the vault makes it look for the other computer, which can stay
+        // off all night, so the waits grow. A call that gets through has the
+        // connection looked at again at once.
+        Err(CatalogError::CredentialHomeUnreachable) => Probed::Failed,
         // Nothing is sent before the pause is over, so the passes may go on
         // trying. Without a time the waits grow as after a failure.
         Err(error) if error.pause().is_some_and(|pause| !pause.is_zero()) => Probed::NotAsked,

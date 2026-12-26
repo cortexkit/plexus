@@ -138,6 +138,9 @@ left of the search's existing 120-second admission deadline.
 - `no_route`, or nothing eligible: `web_search_unavailable` with the
   per-provider skip list. If routing refused the first select, the message names
   the connected providers and says how to go on, because no request was sent.
+  For a provider without credit, one at the person's own monthly limit and one
+  that refused the key, the message has a line that says so, also while the
+  provider is paused for it (`detail` then says `cooldown`).
 - A caller granted no provider: `web_search_not_granted`, or a module grant
   refusal naming the module-wide web search target (connection null). The codes
   are the same when the caller may search but no provider is connected on this

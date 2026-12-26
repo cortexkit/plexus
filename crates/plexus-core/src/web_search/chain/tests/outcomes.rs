@@ -112,6 +112,58 @@ fn a_provider_behind_a_failing_proxy_is_refused_with_the_cause() {
     );
 }
 
+/// The refusal while Exa is paused for `cause`.
+fn still_paused(cause: SkipReason) -> WebSearchRefusal {
+    let exa = |reason| {
+        vec![ProviderSkip {
+            provider: "exa".into(),
+            reason,
+        }]
+    };
+    WebSearchRefusal::StillPaused {
+        providers: exa(SkipReason::Cooldown),
+        causes: exa(cause),
+    }
+}
+
+/// A Fonso often repeats a refused search. It must hear the same reason for as
+/// long as the provider is paused for it, and another one afterwards.
+#[test]
+fn an_empty_account_is_named_for_as_long_as_the_pause_lasts() {
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("chain-empty-account");
+    let now = Arc::new(AtomicI64::new(NOW));
+    let service = clocked_service(&now, &["exa"]);
+    transport.set_response(MockResponse::VendorError {
+        code: "http_402".into(),
+        message: "secret-vendor-body".into(),
+    });
+    for reason in ["quota", "cooldown"] {
+        let wire = search(&service, &engine, "direct").unwrap_err().to_wire();
+        assert_eq!(
+            wire,
+            json!({"error": {
+                "code": "web_search_unavailable",
+                "message": "Exa has no credit left, or its plan is used up. The person can add \
+                    credit there.\nSearching again fails the same way until then.",
+                "detail": [{"provider": "exa", "reason": reason}],
+            }})
+        );
+    }
+    assert_eq!(transport.requests().len(), 1);
+
+    now.store(NOW + 3_600_000, Ordering::SeqCst);
+    transport.set_response(MockResponse::VendorError {
+        code: "http_503".into(),
+        message: "down".into(),
+    });
+    for reason in [SkipReason::Unavailable, SkipReason::Cooldown] {
+        assert_eq!(
+            search(&service, &engine, "direct"),
+            Err(unavailable(&[("exa", reason)]))
+        );
+    }
+}
+
 #[test]
 fn quota_cooldown_is_connection_local() {
     let (engine, transport) =
@@ -136,7 +188,7 @@ fn quota_cooldown_is_connection_local() {
             "other",
             json!({"query":"other weather report"}).as_object().unwrap()
         ),
-        Err(unavailable(&[("exa", SkipReason::Cooldown)]))
+        Err(still_paused(SkipReason::Quota))
     );
     assert_eq!(transport.requests().len(), 2);
     assert_eq!(transport.requests()[1].connection_id, "exa");
@@ -195,7 +247,11 @@ fn credential_cooldown_and_vault_reporting_exclude_forbidden() {
         now.store(NOW + 59_999, Ordering::SeqCst);
         assert_eq!(
             service.search(&engine, "direct", args.as_object().unwrap()),
-            Err(unavailable(&[("exa", SkipReason::Cooldown)]))
+            Err(if status == 401 {
+                still_paused(SkipReason::Credential)
+            } else {
+                unavailable(&[("exa", SkipReason::Cooldown)])
+            })
         );
         engine
             .store()

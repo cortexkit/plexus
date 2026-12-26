@@ -99,6 +99,26 @@ where
         }
     }
 
+    /// Why this connection can't serve a call. A plugin without a sign-in says so
+    /// by its name, because the person can repair that in a minute.
+    fn connection_refusal(&self, connection: &ConnectionRecord) -> Option<Denial> {
+        let reason = connection_denial(connection)?;
+        if connection.status != "auth_required" {
+            return Some(Denial::Connection(reason));
+        }
+        match self.store.is_catalog_plugin_connection(
+            &connection.principal,
+            &connection.connection_id,
+            &connection.app_key,
+        ) {
+            Ok(true) => Some(Denial::Connection(ConnectionDenial::SignInNeeded {
+                text: self.store.sign_in_needed_text(&connection.app_key),
+            })),
+            Ok(false) => Some(Denial::Connection(reason)),
+            Err(_) => Some(Denial::StoreFailure),
+        }
+    }
+
     /// Whether `agent_id` may use the plugin installed on `connection_id`
     /// right now, judged by the same plugin grant a named plugin call checks
     /// before dispatch. It never waits for the standing-allow drain and
@@ -471,7 +491,7 @@ where
         let mut refusal = self
             .check_bot_dispatch(&connection.principal, &connection.connection_id, true)
             .err()
-            .or_else(|| connection_denial(&connection).map(Denial::Connection));
+            .or_else(|| self.connection_refusal(&connection));
         if refusal.is_none()
             && self
                 .store
