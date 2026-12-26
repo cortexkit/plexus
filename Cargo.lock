@@ -592,6 +592,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortexkit-causes"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce72e382a4246f541aed276fc4238003db3d21d559854620ab849ecd4d8c318c"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cortexkit-doctor"
 version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2163,6 +2173,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "cortexkit-agent-identity",
+ "cortexkit-causes",
  "cortexkit-fleet-guard",
  "cortexkit-lease",
  "cortexkit-log",
@@ -2216,6 +2227,7 @@ dependencies = [
  "cortexkit-bus-nats",
  "cortexkit-bus-testkit",
  "cortexkit-bus-trait",
+ "cortexkit-causes",
  "cortexkit-doctor",
  "cortexkit-doctor-conformance",
  "cortexkit-fleet-guard",

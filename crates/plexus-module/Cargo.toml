@@ -61,6 +61,7 @@ path = "tests/scope_describe_live_daemon.rs"
 required-features = ["test-support"]
 
 [dependencies]
+cortexkit-causes = { workspace = true }
 cortexkit-doctor = "=0.7.5"
 cortexkit-log = { workspace = true }
 # `tokio` opens the relay's connection, through the computer's proxy where one is set.
