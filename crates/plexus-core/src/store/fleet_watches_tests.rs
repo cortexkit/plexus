@@ -303,13 +303,13 @@ fn a_pass_doesnt_overwrite_projects_that_changed_meanwhile() {
 
 /// Watches and events from the version before have the one project they had.
 #[test]
-fn migration_119_starts_with_no_other_projects() {
+fn migration_121_starts_with_no_other_projects() {
     use crate::storage::MIGRATIONS;
     let scratch = Scratch::database("several-projects-migration");
     let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
     let index = MIGRATIONS
         .iter()
-        .position(|migration| migration.version == 119)
+        .position(|migration| migration.version == 121)
         .unwrap();
     let before = cortexkit_store::open_sqlite(&descriptor).unwrap();
     before.migrate("plexus", &MIGRATIONS[..index]).unwrap();
