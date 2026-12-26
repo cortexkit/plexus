@@ -1,0 +1,379 @@
+//! Offline preparation and exchange of a backup under the live store's lease.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use cortexkit_store::{acquire_store_lease, LeaseError, StorageDescriptor, StoreError, StoreLease};
+use cortexkit_store_types::StorageBackend;
+use serde::{Deserialize, Serialize};
+
+use crate::storage::{plexus_store_descriptor, restore_data};
+
+mod exchange;
+mod prepare;
+#[cfg(test)]
+#[path = "restore/tests.rs"]
+mod tests;
+
+const READY: &str = "restore-ready";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    WrongFolder,
+    NoDestination,
+    NoRoom,
+    UpdateRequired,
+    DamagedBackup,
+    InUse,
+    UndoMissing,
+    Failed,
+    #[cfg(test)]
+    Cut,
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::StorageFull {
+            Self::NoRoom
+        } else {
+            Self::Failed
+        }
+    }
+}
+
+impl From<StoreError> for Error {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Lease(LeaseError::Held { .. }) => Self::InUse,
+            StoreError::Damaged(_) | StoreError::OwnershipMismatch { .. } => Self::DamagedBackup,
+            StoreError::StorageFull(_) => Self::NoRoom,
+            _ => Self::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Counts {
+    pub connections: Option<u64>,
+    pub permissions: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Summary {
+    pub comes_back: Counts,
+    pub here_now: Counts,
+    pub here_unreadable: bool,
+    pub local_servers: Vec<String>,
+    pub needs_bytes: u64,
+}
+
+pub enum Outcome {
+    WouldPlace(Summary),
+    Placed(Summary, PathBuf),
+    Nothing,
+    Undone,
+    Here(Counts, bool),
+}
+
+pub struct Backup {
+    pub root: PathBuf,
+    pub run: String,
+    pub computer_name: String,
+    pub machine_id: String,
+    pub made_at_ms: i64,
+    pub this_computer: bool,
+    pub undo: Option<PathBuf>,
+    /// Validated source paths, keyed by their name beside the live database.
+    pub sources: BTreeMap<String, PathBuf>,
+}
+
+pub struct Files {
+    database: String,
+    backup: Vec<String>,
+    live: Vec<String>,
+}
+
+impl Files {
+    /// Build the exchange list from the portable entries of the backup catalog.
+    pub fn from_catalog(database: &str, journals: &[&str]) -> Result<Self, Error> {
+        let valid = |name: &str| {
+            !name.is_empty()
+                && matches!(
+                    Path::new(name).components().next(),
+                    Some(Component::Normal(_))
+                )
+                && Path::new(name).file_name().is_some_and(|part| part == name)
+        };
+        let journal_set: BTreeSet<_> = journals.iter().copied().collect();
+        if !valid(database)
+            || journal_set.len() != journals.len()
+            || journal_set != restore_data::JOURNALS.into_iter().collect()
+        {
+            return Err(Error::Failed);
+        }
+        let mut backup = vec![database.to_owned()];
+        backup.extend(journals.iter().map(|name| (*name).to_owned()));
+        let mut live = backup.clone();
+        live.extend(["-wal", "-shm", "-journal"].map(|suffix| format!("{database}{suffix}")));
+        live.push("fleet-guard.mark".into());
+        Ok(Self {
+            database: database.into(),
+            backup,
+            live,
+        })
+    }
+}
+
+/// A tick represents actual work, not elapsed time. The caller decides when to print it.
+type Report = dyn Fn(u64, u64, &'static str) + Send + Sync;
+
+#[derive(Clone)]
+pub struct Work {
+    report: Arc<Report>,
+    done: u64,
+    total: u64,
+    what: &'static str,
+    #[cfg(test)]
+    cut: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Work {
+    pub fn new(report: impl Fn(u64, u64, &'static str) + Send + Sync + 'static) -> Self {
+        Self {
+            report: Arc::new(report),
+            done: 0,
+            total: 3,
+            what: "Checking the backup",
+            #[cfg(test)]
+            cut: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+
+    fn step(&mut self, what: &'static str) {
+        self.done += 1;
+        self.what = what;
+    }
+
+    pub fn one_step(mut self, what: &'static str) -> Self {
+        self.what = what;
+        self.total = 1;
+        self
+    }
+
+    pub fn tick(&self) {
+        (self.report)(self.done, self.total, self.what);
+    }
+
+    pub(crate) fn sqlite(&self, conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+        let (report, done, total, what) = (self.report.clone(), self.done, self.total, self.what);
+        conn.progress_handler(
+            16_384,
+            Some(move || {
+                report(done, total, what);
+                false
+            }),
+        )
+    }
+
+    #[cfg(test)]
+    fn after_move(&self) -> Result<(), Error> {
+        use std::sync::atomic::Ordering::Relaxed;
+        match self.cut.load(Relaxed).checked_sub(1) {
+            Some(remaining) => {
+                self.cut.store(remaining, Relaxed);
+                if remaining == 0 {
+                    Err(Error::Cut)
+                } else {
+                    Ok(())
+                }
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+pub fn apply(
+    descriptor: &StorageDescriptor,
+    files: &Files,
+    backup: &Backup,
+    check: bool,
+    mut work: Work,
+) -> Result<Outcome, Error> {
+    let data = data_dir(descriptor, files)?;
+    let undo = match &backup.undo {
+        Some(path) => {
+            if !dir_exists(path).map_err(|_| Error::WrongFolder)? {
+                return Err(Error::WrongFolder);
+            }
+            path.canonicalize()?
+        }
+        None => data.join(format!("before-restore-{}", backup.run)),
+    };
+    let (data, lease) = lease(data, descriptor)?;
+    if !backup.sources.contains_key(&files.database) {
+        return Ok(Outcome::Nothing);
+    }
+    let ready = data.join(READY);
+    let undo = if backup.undo.is_none() {
+        data.join(undo.file_name().ok_or(Error::WrongFolder)?)
+    } else {
+        undo
+    };
+    if data.starts_with(&undo)
+        || backup.root.starts_with(&undo)
+        || undo.starts_with(&backup.root)
+        || undo.starts_with(&ready)
+        || backup.root.starts_with(&ready)
+        || data.starts_with(&backup.root)
+    {
+        return Err(Error::WrongFolder);
+    }
+    let existing = if dir_exists(&undo)? {
+        exchange::Exchange::read(&data, &undo, files)?
+    } else {
+        None
+    };
+    if let Some(mut state) = existing {
+        if state.backup != backup.root {
+            return Err(Error::WrongFolder);
+        }
+        if state.phase == exchange::Phase::Placed {
+            return Ok(if check {
+                Outcome::WouldPlace(state.summary)
+            } else {
+                Outcome::Placed(state.summary, undo)
+            });
+        }
+        if !check {
+            state.undo(&undo, files, &work)?;
+        }
+    }
+    let live_db = data.join(&files.database);
+    let here = restore_data::inspect_existing(&live_db, !check, &work);
+    let Some(summary) = prepare::check(files, backup, &data, &here, &work)? else {
+        return Ok(Outcome::Nothing);
+    };
+    if check {
+        return Ok(Outcome::WouldPlace(summary));
+    }
+    work.step("Preparing the files");
+    let summary = prepare::prepare(files, backup, &ready, &data, &lease, &here, &work)?;
+    work.step("Putting the files back");
+    ensure_dir(&undo)?;
+    let state =
+        exchange::Exchange::place(&data, &undo, &ready, &backup.root, files, summary, &work)?;
+    Ok(Outcome::Placed(state.summary, undo))
+}
+
+/// Count the current state without creating a data folder or taking its lease.
+pub fn here(storage: &StorageDescriptor, files: &Files, work: Work) -> Result<Outcome, Error> {
+    let data = data_dir(storage, files)?;
+    let inspected = restore_data::inspect_existing(&data.join(&files.database), false, &work);
+    Ok(Outcome::Here(inspected.counts, inspected.unreadable))
+}
+
+pub fn undo(
+    descriptor: &StorageDescriptor,
+    files: &Files,
+    folder: &Path,
+    mut work: Work,
+) -> Result<Outcome, Error> {
+    if !dir_exists(folder).map_err(|_| Error::UndoMissing)? {
+        return Err(Error::UndoMissing);
+    }
+    let folder = folder.canonicalize().map_err(|_| Error::UndoMissing)?;
+    let (data, _lease) = lease(data_dir(descriptor, files)?, descriptor)?;
+    if data.starts_with(&folder) || folder.starts_with(data.join(READY)) {
+        return Err(Error::UndoMissing);
+    }
+    work.total = 1;
+    work.what = "Putting the previous files back";
+    match exchange::Exchange::read(&data, &folder, files)? {
+        Some(mut state) if state.phase != exchange::Phase::Undone => {
+            state.undo(&folder, files, &work)?;
+            Ok(Outcome::Undone)
+        }
+        _ => Ok(Outcome::Nothing),
+    }
+}
+
+pub fn destination(data: &Path, files: &Files) -> Result<StorageDescriptor, Error> {
+    let path = data.join(&files.database);
+    Ok(plexus_store_descriptor(
+        path.to_str().ok_or(Error::NoDestination)?,
+    ))
+}
+
+fn data_dir<'a>(descriptor: &'a StorageDescriptor, files: &Files) -> Result<&'a Path, Error> {
+    let StorageBackend::Sqlite { path } = &descriptor.backend else {
+        return Err(Error::NoDestination);
+    };
+    let path = Path::new(path);
+    if !path.is_absolute()
+        || !path
+            .file_name()
+            .is_some_and(|name| name == files.database.as_str())
+    {
+        return Err(Error::NoDestination);
+    }
+    path.parent().ok_or(Error::NoDestination)
+}
+
+fn lease(data: &Path, descriptor: &StorageDescriptor) -> Result<(PathBuf, StoreLease), Error> {
+    fs::create_dir_all(data)?;
+    let data = data.canonicalize()?;
+    let lease = acquire_store_lease(descriptor)?;
+    Ok((data, lease))
+}
+
+fn remove_ready(path: &Path) -> io::Result<()> {
+    if dir_exists(path)? {
+        fs::remove_dir_all(path)?;
+        sync_directory(path.parent().expect("restore directory has a parent"))?;
+    }
+    Ok(())
+}
+
+fn exists_as(path: &Path, kind: impl FnOnce(&fs::Metadata) -> bool) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if kind(&meta) => Ok(true),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "unexpected restore file type",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn file_exists(path: &Path) -> io::Result<bool> {
+    exists_as(path, fs::Metadata::is_file)
+}
+
+fn dir_exists(path: &Path) -> io::Result<bool> {
+    exists_as(path, fs::Metadata::is_dir)
+}
+
+fn ensure_dir(path: &Path) -> io::Result<()> {
+    if !dir_exists(path)? {
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(path)?;
+        sync_directory(path.parent().expect("restore directory has a parent"))?;
+    }
+    Ok(())
+}
+
+fn sync_directory(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    return crate::sync_directory(path);
+    #[cfg(not(windows))]
+    fs::File::open(path)?.sync_all()
+}

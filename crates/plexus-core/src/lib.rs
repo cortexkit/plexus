@@ -92,6 +92,7 @@ pub mod recipients;
 pub mod reconciliation;
 pub mod repository_ownership;
 pub mod rest_api;
+pub mod restore;
 mod review_body;
 pub mod scheduler;
 pub mod scope;

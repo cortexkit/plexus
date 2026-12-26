@@ -2360,6 +2360,10 @@ UPDATE trigger_subscriptions SET status = 'retired', suspended_reason = 'wake_sc
 WHERE cursor_kind = 'probe';
 ",
     },
+    Migration {
+        version: 125,
+        statements: "CREATE TABLE restored_keys (credential_id TEXT PRIMARY KEY NOT NULL);",
+    },
 ];
 
 const OPEN_QUESTIONS: &str = include_str!("migrations/open_questions.sql");

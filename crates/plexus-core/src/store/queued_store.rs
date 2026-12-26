@@ -24,21 +24,31 @@ pub(super) struct SqliteStore {
 }
 
 pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore, StoreError> {
-    Ok(SqliteStore {
-        sqlite: cortexkit_store::open_sqlite(descriptor)?,
-        writers: WriterQueue::default(),
-        overview_changes: tokio::sync::watch::Sender::new(super::OverviewChanges::default()),
-        target_rules_changed: Default::default(),
-        fleet_work_queued: Default::default(),
-        fleet_work: Default::default(),
-        local_only_watches: Default::default(),
-        granted_scopes: Default::default(),
-        github_app_sign_in: Default::default(),
-        catalog_listings: Default::default(),
-    })
+    cortexkit_store::open_sqlite(descriptor).map(SqliteStore::new)
 }
 
 impl SqliteStore {
+    pub(super) fn new(sqlite: cortexkit_store::SqliteStore) -> Self {
+        Self {
+            sqlite,
+            writers: WriterQueue::default(),
+            overview_changes: tokio::sync::watch::Sender::new(super::OverviewChanges::default()),
+            target_rules_changed: Default::default(),
+            fleet_work_queued: Default::default(),
+            fleet_work: Default::default(),
+            local_only_watches: Default::default(),
+            granted_scopes: Default::default(),
+            github_app_sign_in: Default::default(),
+            catalog_listings: Default::default(),
+        }
+    }
+
+    pub(super) fn offline_connection<T>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        self.sqlite.with_conn_mut(work)
+    }
     /// For the stores of [`crate::test_scratch::open_store`] only.
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn never_wait_for_the_disk(&self) -> Result<(), StoreError> {
