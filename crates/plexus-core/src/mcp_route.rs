@@ -647,6 +647,7 @@ fn adapter_unavailable() -> TransportResponse {
         retry_after_ms: None,
         error_signal: None,
         rejected_query: None,
+        service_message: None,
         scope_challenge: None,
     }
 }
@@ -922,6 +923,7 @@ fn adapter_refusal_response(
         retry_after_ms,
         error_signal: None,
         rejected_query: None,
+        service_message: None,
         scope_challenge: None,
     }
 }

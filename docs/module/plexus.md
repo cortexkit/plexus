@@ -1,6 +1,6 @@
 # Service Connections
 
-Service Connections lets your Fonsos, the AI agents in CortexKit, work with the services you use: they search the web, read your calendar, look into Linear or Notion, and hear what happens in your GitHub repositories. You decide which Fonso may use which service. A Fonso never sees a password or a key: Service Connections checks that it may do what it asks for, gets the key for that one request, sends it, and writes down what happened.
+Service Connections lets your Fonsos, the AI agents in CortexKit, work with the services you use: they search the web, read your calendar, look into Linear or Notion, and hear what happens in your GitHub repositories. You decide which Fonso may use which service. A Fonso never sees a password or a key: Service Connections checks that it may do what it asks for, gets the key for that one request, sends it, and writes down what happened. The Fonso sees the service's answer and, if a plugin's action fails, the service's own message about it, shortened and without your key.
 
 ## What it does
 

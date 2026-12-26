@@ -96,6 +96,7 @@ pub mod scope;
 pub mod scope_challenge;
 pub mod scope_labels;
 mod security_body;
+pub mod service_message;
 pub mod storage;
 mod stored_vendor_object;
 mod subc_catalog;

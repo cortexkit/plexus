@@ -1535,6 +1535,7 @@ fn classify_response_with_privacy(
             retry_after_ms: None,
             error_signal: signal,
             rejected_query: None,
+            service_message: None,
             scope_challenge: None,
         };
     }
@@ -1629,6 +1630,7 @@ fn local_not_sent() -> TransportResponse {
         retry_after_ms: None,
         error_signal: None,
         rejected_query: None,
+        service_message: None,
         scope_challenge: None,
     }
 }

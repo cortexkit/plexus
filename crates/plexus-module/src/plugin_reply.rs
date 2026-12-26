@@ -12,8 +12,10 @@
 //! keeps the vendor's `structuredContent`, else the JSON held in a single text
 //! block, else the whole result. So a structured answer's `content` is one
 //! text block with its compact JSON, rebuilt here, and only a prose answer
-//! keeps the vendor's own content. A vendor's own tool error reaches Plexus as
-//! the fixed `mcp_tool_error` refusal; its text goes to the operator log only.
+//! keeps the vendor's own content. A vendor's own tool error is the refusal
+//! `mcp_tool_error`. Its message quotes the vendor where the vendor's text may
+//! be passed on (`plexus_core::service_message`), and `service_message` holds
+//! that text alone. Everywhere else the message is a fixed one.
 
 use super::*;
 use crate::answer_shape::Shape;
@@ -129,6 +131,8 @@ fn failure(facade: &Value) -> Value {
         let mut error = json!({"code": code});
         for member in [
             "message",
+            "service_message",
+            "service_message_cut",
             "transmission",
             "retryability",
             "reservation_id",

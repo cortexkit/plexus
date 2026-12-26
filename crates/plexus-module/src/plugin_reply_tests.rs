@@ -74,6 +74,17 @@ fn dispatched_failures_keep_their_code_and_retry_facts() {
                 "transmission": "failed"},
         })
     );
+    // The service's own words stand beside the message, too.
+    let mut quoted = dispatched(
+        "failed",
+        json!({"code": "mcp_tool_error"}),
+        Some("Linear: no"),
+    );
+    quoted["result"]["service_message"] = json!("no");
+    quoted["result"]["service_message_cut"] = json!(true);
+    let body = tool_result(&quoted);
+    assert_eq!(body["structuredContent"]["service_message"], "no");
+    assert_eq!(body["structuredContent"]["service_message_cut"], true);
     let unknown = tool_result(&dispatched(
         "outcome_unknown",
         Value::Null,
