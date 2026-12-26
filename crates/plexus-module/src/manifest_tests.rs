@@ -207,6 +207,7 @@ fn manifest_events_match_published_names_and_notice_headers() {
         pr: Some("12".to_string()),
         branch: Some("main".to_string()),
         conclusion: Some("success".to_string()),
+        ..Default::default()
     };
     for published in plexus_core::event_key::PUBLISHED_EVENTS {
         for &version in published.versions() {

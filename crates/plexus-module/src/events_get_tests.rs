@@ -855,6 +855,7 @@ async fn v2_fetch_preserves_pre_workflow_name_ci_job_envelope_and_digest() {
         pr: None,
         branch: Some("main".into()),
         conclusion: Some("failure".into()),
+        ..Default::default()
     };
     let actor = ActorAttribution::NotEnriched;
     let job = KeyedPollEventInput {

@@ -3647,6 +3647,7 @@ fn poll_event_identities(
             } else { None };
             Ok(Some(PollEventIdentity { key, change, headers: EventHeaders {
                 repo: repository.name.clone(), project: subscription.project_id.clone(),
+                other_projects: subscription.other_projects.clone(),
                 pr: (repository.event_name == crate::event_key::GITHUB_PR_CHANGED).then(|| event.payload["number"].to_string()),
                 branch: None, conclusion: None,
             } }))

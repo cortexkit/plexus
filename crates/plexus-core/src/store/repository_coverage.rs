@@ -180,7 +180,7 @@ pub fn shown_to(
 ) -> bool {
     watches
         .iter()
-        .any(|watch| event_outbox::agent_sees(own_bot, watch.as_deref(), projects) == Some(true))
+        .any(|watch| event_outbox::agent_sees(own_bot, watch, projects) == Some(true))
 }
 
 impl PlexusStore {

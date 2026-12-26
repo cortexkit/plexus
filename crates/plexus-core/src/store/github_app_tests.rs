@@ -1226,6 +1226,35 @@ fn another_computer_can_read_the_event_by_its_project() {
     assert!(matches!(read(&["another"]), EventLookupOutcome::NotVisible));
 }
 
+/// Every kind of event that the app brings goes to all projects of the
+/// repository's watch, and so does one that a flow's own poll finds first.
+#[test]
+fn the_apps_events_belong_to_all_projects_of_the_watch() {
+    let store = store();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+        .unwrap();
+    let projects = ["birch".to_owned(), "cedar".to_owned()].into();
+    let projects = WatchProjects::with_label(Some("cedar"), &projects).unwrap();
+    store
+        .create_github_app_watch("org/repo", projects, 2)
+        .unwrap();
+    for (event, _) in every_kind() {
+        commit(&store, &event);
+    }
+    let events = store.drain_event_outbox(100).unwrap();
+    assert!(!events.is_empty());
+    for event in events {
+        let projects: Vec<_> = event.headers.projects().cloned().collect();
+        assert_eq!(projects, ["cedar", "birch"], "{}", event.event_name);
+    }
+    let watching = store
+        .inner
+        .with_read(|conn| relay::watching_projects(conn, "org/repo", REPO, "list_issues"))
+        .unwrap();
+    assert_eq!(watching, (Some("cedar".into()), vec!["birch".into()]));
+}
+
 /// An automation without a Fonso reads through its permission for everything
 /// labelled GitHub, because the app has no connection to give one for.
 #[test]

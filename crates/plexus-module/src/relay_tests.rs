@@ -3707,6 +3707,7 @@ async fn relay_logs_ci_completions_only_when_polling_stored_them_first() {
                             branch: None,
                             conclusion: Some("success".into()),
                             pr: None,
+                            ..Default::default()
                         },
                     }),
                     delivery_id: None,

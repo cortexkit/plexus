@@ -1,6 +1,6 @@
 //! Durable exchange of immutable GitHub event snapshots between computers.
 
-use super::{event_outbox, fleet_watches, new_id, PlexusStore, StoreError};
+use super::{event_outbox, fleet_watches, new_id, watch_projects, PlexusStore, StoreError};
 use event_outbox::{EventHeaders, KeyedEventIdentity};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -102,6 +102,7 @@ fn pending_event(row: &Row<'_>) -> rusqlite::Result<HubEvent> {
             .as_ref()
             .map(|body| crate::jcs::sha256_hex(body.as_bytes()))
     });
+    let project: Option<String> = row.get("project")?;
     Ok(HubEvent {
         event_key: row.get("event_key")?,
         event_name: row.get("event_name")?,
@@ -115,7 +116,11 @@ fn pending_event(row: &Row<'_>) -> rusqlite::Result<HubEvent> {
         change: row.get("change")?,
         headers: EventHeaders {
             repo: row.get("repo")?,
-            project: row.get("project")?,
+            other_projects: watch_projects::from_column(
+                project.as_deref(),
+                row.get("other_projects")?,
+            ),
+            project,
             pr: row.get("pr")?,
             branch: row.get("branch")?,
             conclusion: row.get("conclusion")?,
@@ -179,7 +184,7 @@ impl PlexusStore {
     pub fn pending_hub_events(&self, limit: u32) -> Result<Vec<HubEvent>, StoreError> {
         self.inner.with_read(|conn| {
             let mut query = conn.prepare(
-                &format!("SELECT o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,o.pr,
+                &format!("SELECT o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,o.other_projects,o.pr,
                         o.branch,o.conclusion,o.agent,o.digest_v1,o.envelope_v2,o.digest_v2,
                         {STORED_BODY_V1} AS body_v1,
                         e.principal,e.connection_id,e.subscription_id,e.vendor_event_id,e.payload_hash,
@@ -328,15 +333,16 @@ impl PlexusStore {
             conn.execute(
                 "INSERT INTO event_outbox (event_key,event_id,event_name,repo_id,change,repo,project,pr,
                     branch,conclusion,created_at_ms,envelope_v2,digest_v2,body_v1,digest_v1,agent,
-                    hub_phase,hub_omitted_bodies,hub_item_number,from_hub)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,?15,2,?16,?17,1)",
+                    hub_phase,hub_omitted_bodies,hub_item_number,from_hub,other_projects)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,?15,2,?16,?17,1,?18)",
                 params![event.event_key,id,event.event_name,event.repo_id,event.change,h.repo,h.project,h.pr,
                     h.branch,h.conclusion,now,
                     local.body_v2.as_ref().or(event.body_v2.as_ref()),
                     local.digest_v2.as_ref().or(event.digest_v2.as_ref()),
                     // The text is this event's payload just above, so it isn't stored again.
                     event.digest_v1,
-                    local.agent.as_ref().or(event.agent.as_ref()),event.omitted_bodies,event.item_number],
+                    local.agent.as_ref().or(event.agent.as_ref()),event.omitted_bodies,event.item_number,
+                    watch_projects::to_column(&h.other_projects)],
             )?;
             Ok(true)
         })?;
