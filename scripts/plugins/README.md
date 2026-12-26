@@ -138,6 +138,16 @@ a tool was added or removed, needs something else, or the source no longer has
 the reviewed form, the summary issue gets a section "`<plugin>`: tools that need
 more access". The job proposes no change to these lists.
 
+## Tools that a service took away
+
+The nightly job looks at the vendors' repositories, not at their servers: most
+services show their tools only after a sign-in. `python3
+scripts/plugins/check-live-tools.py` closes that gap from a computer where the
+plugins are installed and signed in. It reads the tool lists that Service
+Connections has fetched there, asks no service, and names each tool that one of
+our guides, skills or `mcp.json` exceptions mentions and that the service no
+longer offers. Run it once a week and before publishing a new version.
+
 ## Nightly update proposals
 
 The **Vendor plugin updates** workflow runs nightly at 04:23 UTC on the
