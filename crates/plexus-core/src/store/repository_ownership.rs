@@ -487,16 +487,12 @@ impl PlexusStore {
         consent: WatchConsent,
         now: i64,
     ) -> Result<usize, StoreError> {
-        let existing = self.repository_watches()?;
-        let has = |action: &str| {
-            existing.iter().any(|watch| {
-                watch.owner.eq_ignore_ascii_case(owner)
-                    && watch.repo.eq_ignore_ascii_case(repo)
-                    && watch.action == action
-            })
-        };
-        let missing_issue = !has("list_issues");
-        let missing_pr = !has("list_pull_requests");
+        let (missing_issue, missing_pr) = self.inner.with_read(|conn| {
+            Ok((
+                !repository_watch_exists(conn, "list_issues", (owner, repo))?,
+                !repository_watch_exists(conn, "list_pull_requests", (owner, repo))?,
+            ))
+        })?;
         if !missing_issue && !missing_pr {
             return Ok(0);
         }
@@ -693,21 +689,27 @@ const MISSING_ELSEWHERE_MS: i64 = 3 * 86_400_000;
 /// Few releases happen, and none needs an answer within minutes.
 const RELEASE_CADENCE_S: i64 = 1800;
 
-/// Like [`PlexusStore::repository_watches`], for one repository and action.
+/// Whether [`PlexusStore::repository_watches`] has one for this repository and
+/// action. A pass asks this for every repository of every project, so it has to
+/// use the index over the repositories' names.
 fn repository_watch_exists(
     conn: &rusqlite::Connection,
     action: &str,
     (owner, repo): (&str, &str),
 ) -> rusqlite::Result<bool> {
     conn.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions s JOIN connections c
-             ON c.principal=s.principal AND c.connection_id=s.connection_id
-             WHERE {WATCH_EXISTS_SQL} AND c.app_key='github' AND s.outside_github_watch=0 AND s.action=?1
-              AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?2 || '/' || ?3))"
-        ),
+        &repository_watch_exists_sql(),
         [action, owner, repo],
         |row| row.get(0),
+    )
+}
+
+fn repository_watch_exists_sql() -> String {
+    format!(
+        "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions s JOIN connections c
+         ON c.principal=s.principal AND c.connection_id=s.connection_id
+         WHERE {WATCH_EXISTS_SQL} AND c.app_key='github' AND s.outside_github_watch=0 AND s.action=?1
+          AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?2 || '/' || ?3))"
     )
 }
 
@@ -1408,6 +1410,26 @@ mod tests {
                 assert_eq!(stored_cursor(&store, &id), cursor_bytes);
             }
         }
+    }
+
+    #[test]
+    fn asking_for_one_repositorys_watch_uses_the_index() {
+        let store = fixture(false);
+        let plan = store
+            .inner
+            .with_read(|conn| {
+                conn.prepare(&format!(
+                    "EXPLAIN QUERY PLAN {}",
+                    repository_watch_exists_sql()
+                ))?
+                .query_map(["list_issues", "owner", "repo"], |row| {
+                    row.get::<_, String>(3)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap()
+            .join("; ");
+        assert!(plan.contains("idx_subscription_repo"), "{plan}");
     }
 
     /// A flow can follow single items of a public repository before a project

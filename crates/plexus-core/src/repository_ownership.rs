@@ -325,24 +325,12 @@ fn reconcile_with_budget(
     // are visible. Hand-made pairs do not need a bot binding to acquire CI.
     let watches = store.repository_watches()?;
     let ci_watches = store.ci_repository_watches()?;
-    let mut pairs = BTreeMap::<_, Vec<&RepositoryWatch>>::new();
-    for watch in &watches {
-        pairs
-            .entry((
-                watch.owner.to_ascii_lowercase(),
-                watch.repo.to_ascii_lowercase(),
-            ))
-            .or_default()
-            .push(watch);
-    }
-    for ((owner, repo), watches) in pairs {
+    let mut ci_watches = by_repository(&ci_watches);
+    for (repository, watches) in by_repository(&watches) {
         let Some(issue) = watches.iter().find(|w| w.action == "list_issues") else {
             continue;
         };
-        let existing: Vec<_> = ci_watches
-            .iter()
-            .filter(|w| w.owner.eq_ignore_ascii_case(&owner) && w.repo.eq_ignore_ascii_case(&repo))
-            .collect();
+        let existing = ci_watches.remove(&repository).unwrap_or_default();
         if existing.is_empty() {
             if !watches.iter().any(|w| w.action == "list_pull_requests") {
                 continue;
@@ -366,6 +354,21 @@ fn reconcile_with_budget(
     Ok(report)
 }
 
+/// The watches of each repository, by its lowercase `(owner, name)`.
+fn by_repository(watches: &[RepositoryWatch]) -> BTreeMap<(String, String), Vec<&RepositoryWatch>> {
+    let mut repositories = BTreeMap::<_, Vec<_>>::new();
+    for watch in watches {
+        repositories
+            .entry((
+                watch.owner.to_ascii_lowercase(),
+                watch.repo.to_ascii_lowercase(),
+            ))
+            .or_default()
+            .push(watch);
+    }
+    repositories
+}
+
 /// One pass over the polled watches.
 struct Pass<'a, E> {
     store: &'a PlexusStore,
@@ -385,17 +388,7 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
         watches: &[RepositoryWatch],
         after: Option<&(String, String)>,
     ) -> Result<Option<Stopped>, StoreError> {
-        let mut repos: BTreeMap<(String, String), Vec<&RepositoryWatch>> = BTreeMap::new();
-        for watch in watches {
-            repos
-                .entry((
-                    watch.owner.to_ascii_lowercase(),
-                    watch.repo.to_ascii_lowercase(),
-                ))
-                .or_default()
-                .push(watch);
-        }
-        let mut repos: Vec<_> = repos.into_iter().collect();
+        let mut repos: Vec<_> = by_repository(watches).into_iter().collect();
         resume_order(&mut repos, after);
         for ((owner, repo), watches) in repos {
             let repository = format!("{owner}/{repo}");
