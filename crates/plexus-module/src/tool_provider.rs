@@ -267,6 +267,9 @@ fn generation(tools: &[CatalogTool]) -> String {
 
 pub(crate) type RevokedPlugins = BTreeSet<(String, String)>;
 
+/// How often one call builds a snapshot if the store changes each time.
+const MAX_BUILD_TRIES: usize = 5;
+
 pub(super) struct PluginTools {
     state: RwLock<PluginToolState>,
     /// Held while a snapshot is built, so that calls that need the same one
@@ -336,11 +339,16 @@ impl PluginTools {
     /// Reading all definitions takes a while, so it happens without the lock on
     /// the state, and calls that can use the present snapshot go on. What was
     /// read may be a mix of two states if something changed meanwhile. Then it
-    /// is thrown away and read again.
+    /// is thrown away and read again. A store that changes all the time must not
+    /// keep the caller waiting for ever, so the last try counts anyway. It has
+    /// the store's state from before the reading, so the next caller builds
+    /// again. What was built for other revoked plugins never counts.
     fn build(&self, store: &PlexusStore, always: bool) -> Arc<PluginSnapshot> {
         let _building = self.building.lock().expect("plugin snapshot build lock");
         let structure = || store.subscribe_connections_overview().borrow().structure;
+        let mut tries = 0;
         loop {
+            tries += 1;
             let before = structure();
             let revoked = {
                 let state = self.state.read().expect("plugin snapshot lock");
@@ -356,7 +364,7 @@ impl PluginTools {
                 after_build();
             }
             let mut state = self.state.write().expect("plugin snapshot lock");
-            if state.revoked == revoked && structure() == before {
+            if state.revoked == revoked && (structure() == before || tries >= MAX_BUILD_TRIES) {
                 state.replace(snapshot);
                 return Arc::clone(&state.snapshot);
             }
