@@ -80,6 +80,14 @@ for the 60-second relay receive watchdog, 30-second HTTP request budget and
 30-second credential read; it is a conservative fallback policy, not a hosted
 delivery guarantee.
 
+A run and its jobs come in separate webhooks. When a run that failed or timed
+out is known by its webhook alone and no failed job of it is stored, the next
+poll that starts at least three minutes after its end reads its jobs once,
+within the cycle's eight requests. Jobs found that way are stored like any
+others. A run that never had a job, for example because its workflow file is
+invalid or nobody approved it, stays without one and isn't read again. The jobs
+of other runs aren't read.
+
 A miss immediately restores normal polling with reason `relay_missed_events`,
 logs a WARN with the miss count, and queues reconciliation. Slow polling needs
 resumed deliveries and another clean hour. Silence expires delivery evidence

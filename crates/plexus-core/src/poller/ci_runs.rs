@@ -14,6 +14,16 @@ const REQUEST_CAP: usize = 8;
 const CI_PAGE_SIZE: u64 = 100;
 const AGE_FLOOR_MS: i64 = (7 * 24 - 1) * 60 * 60 * 1000;
 const OPEN_ATTEMPT_LIMIT: usize = 4096;
+/// How long after a run's end its failed job may still arrive by webhook before
+/// the jobs are read.
+const MISSING_JOB_DELAY_MS: i64 = 3 * 60 * 1000;
+/// Stands in [`OpenAttempt::checked`] for an attempt that ended already and
+/// whose jobs are to be read once, because its webhook came without a failed
+/// job. It sorts first. A field of its own would be clearer, but another
+/// computer with an older version can take the watch over, and that refuses a
+/// cursor with a field it doesn't know. An entry with this value it removes,
+/// as it does with every attempt whose run is stored, and the watch goes on.
+const JOBS_MISSING: i64 = -1;
 
 static CI_POLLS_DEFERRED: AtomicU64 = AtomicU64::new(0);
 static RUNS_VANISHED: AtomicU64 = AtomicU64::new(0);
@@ -50,6 +60,12 @@ struct OpenAttempt {
     repo: i64,
     #[serde(skip_serializing_if = "never_checked")]
     checked: i64,
+}
+
+impl OpenAttempt {
+    fn jobs_missing(&self) -> bool {
+        self.checked == JOBS_MISSING
+    }
 }
 
 fn never_checked(checked: &i64) -> bool {
@@ -602,7 +618,10 @@ where
             let pages = count.div_ceil(CI_PAGE_SIZE).max(1);
             let oversized = count > 500;
             if !oversized && pages - 1 > (REQUEST_CAP - used) as u64 {
-                cursor.open.get_mut(&key).expect("open attempt").checked = now;
+                let attempt = cursor.open.get_mut(&key).expect("open attempt");
+                if !attempt.jobs_missing() {
+                    attempt.checked = now;
+                }
                 continue;
             }
             if !oversized {
@@ -921,7 +940,8 @@ where
         // before spending vendor reads or reporting an expiry gap for a run we
         // actually recorded. Keep the matches through discovery in case GitHub
         // still lists one of those attempts as in progress.
-        let recorded = if let Some(oldest) = cursor.open.values().map(|entry| entry.created).min() {
+        let unfinished = cursor.open.values().filter(|entry| !entry.jobs_missing());
+        let recorded = if let Some(oldest) = unfinished.map(|entry| entry.created).min() {
             match store.recorded_ci_attempts(&repo_name, oldest) {
                 Ok(recorded) => recorded,
                 Err(error) => return store_failed(error),
@@ -931,12 +951,35 @@ where
         };
         cursor.open.retain(|key, entry| {
             let (run, attempt) = attempt_ids(key).expect("validated cursor attempt key");
-            !recorded.contains(&(entry.repo, run, attempt))
+            entry.jobs_missing() || !recorded.contains(&(entry.repo, run, attempt))
         });
         let base = json!({"owner":owner, "repo":repo});
         let scanned = cursor.scanned_through_ms.unwrap_or(now);
+        // The run and its failed job come in separate webhooks, and the second
+        // can get lost. The time scanned so far is saved with the events, so an
+        // attempt is picked once, and one without any job is not read again.
+        let failures =
+            match store.unexplained_ci_failures(&repo_name, MISSING_JOB_DELAY_MS, scanned, now) {
+                Ok(failures) => failures,
+                Err(error) => return store_failed(error),
+            };
         let from = scanned.saturating_sub(sub.cadence_s.saturating_mul(2_000));
         let floor = now.saturating_sub(AGE_FLOOR_MS);
+        for failure in failures {
+            // Older jobs wouldn't be reported.
+            if failure.ended_at_ms >= floor.max(sub.created_at_ms) {
+                cursor.open.insert(
+                    format!("{}:{}", failure.run_id, failure.run_attempt),
+                    OpenAttempt {
+                        // A rerun keeps the time at which its first attempt was
+                        // created, which can be too long ago by now.
+                        created: failure.ended_at_ms,
+                        repo: failure.repo_id,
+                        checked: JOBS_MISSING,
+                    },
+                );
+            }
+        }
         let mut gaps = Vec::new();
         if scanned < floor {
             gaps.push(PollGapInput {
@@ -1093,6 +1136,8 @@ fn ci_event(
 
 #[cfg(test)]
 mod tests {
+    mod missing_job_tests;
+
     #[test]
     fn pending_attempt_limit_records_eviction_as_a_durable_gap() {
         let f = Fixture::new();
