@@ -393,6 +393,7 @@ fn facade_tool_reply_inner(
                 | cortexkit_role_tool_provider::ops::ROLE_DESCRIBE
                 | cortexkit_role_tool_provider::ops::TOOL_VIEWS
         )
+        && !(late_calls::is_op(name) && state.runtime.late_calls.holds())
     {
         if plugins.retired(name) {
             return Ok(denial_response(&plexus_core::Denial::PluginToolUnavailable));
@@ -571,9 +572,13 @@ fn facade_tool_reply_inner(
         && (plugin_tool.is_some()
             || (principal_key == principal::BASAL_PRINCIPAL
                 && matches!(name, manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL)));
+    // What the carrier of a held call asks about it belongs to no flow.
+    let custody_call = state.runtime.late_calls.holds()
+        && (late_calls::is_op(name) || (name == manifest::WITHDRAW_TOOL && local_code_program));
     if !federated_route
         && !tool_provider::is_metadata_op(name)
         && !code_program_call
+        && !custody_call
         && (mode == CallMode::Flow || ADMITTED_FLOW_CARRIERS.contains(&principal_key.as_str()))
         && !route_scope
             .as_ref()
@@ -1280,6 +1285,16 @@ fn facade_tool_reply_inner(
             if let Some(relay_origin) = relay_origin.clone() {
                 request = request.with_relay_origin(relay_origin);
             }
+            let holds = plugin_tool.is_some()
+                && !flow_plugin_call
+                && state.runtime.late_calls.holds()
+                && route_bindings
+                    .binding(channel, epoch)?
+                    .is_some_and(|binding| binding.reads_tool_result_v1 && binding.held_reply_v1);
+            let keeps = holds && object.get(CALL_KEY_FIELD).is_some_and(Value::is_string);
+            if keeps {
+                request = request.held_for_program(name);
+            }
             // Authorization first: the freshness check `dispatch_checked`
             // runs before sending may contact the vendor, so it never runs for
             // a caller the engine refused.
@@ -1343,29 +1358,24 @@ fn facade_tool_reply_inner(
                 } else {
                     engine.invoke_held(request, held_deadline)
                 };
-                let (result, saved_email_rule) = match result {
-                    Err(plexus_core::Denial::AfterSavedEmailRule { address, denial }) => {
-                        (Err(*denial), Some(address))
-                    }
-                    result => (result, None),
-                };
-                let reply = match result {
-                    Ok(outcome) => {
-                        let agent = route_scope.as_ref().and_then(CallScope::plugin_run_agent);
-                        plugin_outcome(state, plugin_tool, agent, outcome)
-                    }
-                    Err(plexus_core::Denial::PluginToolUnavailable) if plugin_tool.is_none() => {
-                        plugin_mode_refusal()
-                    }
-                    Err(denial) => match plugin_tool {
-                        Some(tool) => plugin_denial(state, tool, &denial),
-                        None => denial_response(&denial),
-                    },
-                };
-                match saved_email_rule {
-                    Some(address) => with_saved_email_rule(reply, &address),
-                    None => reply,
+                // An "always" answers other open questions with it, and their
+                // calls may be waiting.
+                state.runtime.late_calls.wake();
+                if let (
+                    true,
+                    Err(plexus_core::Denial::AccessPending {
+                        elicitation_id,
+                        service,
+                        action,
+                    }),
+                ) = (keeps, &result)
+                {
+                    // The answer can have come while the call was being stored.
+                    state.runtime.late_calls.card_settled(elicitation_id);
+                    return late_calls::held_reply(service, action, elicitation_id);
                 }
+                let agent = route_scope.as_ref().and_then(CallScope::plugin_run_agent);
+                plugin_call_reply(state, plugin_tool, agent, result)
             })
         }
         (manifest::INVOKE_TOOL, _) => {
@@ -1458,14 +1468,27 @@ fn facade_tool_reply_inner(
             }
         }),
         (manifest::WITHDRAW_TOOL, _) => blocking_section(|| {
-            withdraw_response(
+            let answer = withdraw_response(
                 &state.runtime.engine,
                 &principal_key,
                 route_scope.as_ref(),
                 object.get(CALL_KEY_FIELD),
                 arguments,
-            )
+            );
+            // The question of a held call stays, and Approvals has to hear that
+            // the answer now goes to the Fonso.
+            state.runtime.late_calls.wake();
+            answer
         }),
+        _ if late_calls::is_op(name) => {
+            if federated_route {
+                return Ok(federated::caller_not_allowed());
+            }
+            blocking_section(|| {
+                late_calls::serve(state, &principal_key, name, arguments)
+                    .unwrap_or_else(|error| json!({"error": error}))
+            })
+        }
         (manifest::REQUESTS_TOOL, Some("inspect")) => return facade_requests_inspect(&call),
         (manifest::REQUESTS_TOOL, Some("list")) => return facade_requests_list(&call),
         // A held call waits for the person's own answer. No administration
@@ -1519,6 +1542,41 @@ fn facade_tool_reply_inner(
     };
     drop(search_start);
     Ok(response)
+}
+
+/// The reply for one call through governance, for a plugin's tool also when
+/// the call was held and is answered later.
+pub(super) fn plugin_call_reply(
+    state: &ModuleState,
+    plugin_tool: Option<&tool_provider::PluginTool>,
+    agent: Option<&str>,
+    result: Result<plexus_core::governance::DispatchOutcome, plexus_core::Denial>,
+) -> Value {
+    let (result, saved_email_rule) = match result {
+        Err(plexus_core::Denial::AfterSavedEmailRule { address, denial }) => {
+            (Err(*denial), Some(address))
+        }
+        result => (result, None),
+    };
+    let reply = match result {
+        Ok(outcome) => plugin_outcome(state, plugin_tool, agent, outcome),
+        Err(plexus_core::Denial::PluginToolUnavailable) if plugin_tool.is_none() => {
+            plugin_mode_refusal()
+        }
+        Err(denial) => match plugin_tool {
+            // Only code programs get here with a plugin's tool. They can't end
+            // a turn, so the words for a chat would mislead them.
+            Some(tool) if matches!(denial, plexus_core::Denial::AccessPending { .. }) => {
+                late_calls::program_pending(plugin_denial(state, tool, &denial))
+            }
+            Some(tool) => plugin_denial(state, tool, &denial),
+            None => denial_response(&denial),
+        },
+    };
+    match saved_email_rule {
+        Some(address) => with_saved_email_rule(reply, &address),
+        None => reply,
+    }
 }
 
 /// The reply for a call to a plugin's tool that governance refused.
@@ -2530,7 +2588,8 @@ pub(super) fn github_read_failure(
 /// request arrived on.
 ///
 /// The reply is `{"result": {"answer": ...}}` with the answer read from the
-/// stored request, or the route error `withdraw_not_permitted` when the caller
+/// stored request, and for a call that was answered with `held` the bare
+/// `{"answer": ...}` of the tool-provider contract. Or it is the route error `withdraw_not_permitted` when the caller
 /// may not withdraw that call. A malformed request is `invalid_request`
 /// naming the field. When the call is withdrawn, its consent card, if it has
 /// one, is withdrawn from Prefrontal core too.
@@ -2609,6 +2668,7 @@ fn withdraw_response(
         carrier,
         scope: route_scope,
     }) {
+        Ok(answer) if engine.was_held(carrier.unwrap_or(caller), call_key) => answer.to_wire(),
         Ok(answer) => json!({"result": answer.to_wire()}),
         Err(WithdrawRefusal::NotPermitted(why)) => not_permitted(why),
         Err(WithdrawRefusal::Store(error)) => crate::wire::store_failure(

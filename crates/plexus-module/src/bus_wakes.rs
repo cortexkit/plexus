@@ -213,7 +213,7 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
     };
     let store = state.store().clone();
     let _sequence = pointer.seq;
-    let (bots, access, keep) = tokio::task::spawn_blocking(move || {
+    let (bots, access, keep, question) = tokio::task::spawn_blocking(move || {
         let card_id = pointer.elicitation_id.as_str();
         let bots: BTreeSet<_> = store
             .github_manifest_bindings()?
@@ -227,6 +227,7 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
             bots,
             store.is_access_card(card_id)?,
             store.is_keep_card(card_id)?,
+            store.is_question_card(card_id)?.then(|| card_id.to_owned()),
         ))
     })
     .await
@@ -238,6 +239,8 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
         state.runtime.access_card_settled.notify_one();
     } else if keep {
         state.runtime.keep_card_settled.notify_one();
+    } else if let Some(card_id) = question {
+        state.runtime.late_calls.card_settled(&card_id);
     } else {
         tracing::debug!(target: "bus", "card settlement is for no card that is followed here");
     }

@@ -918,7 +918,7 @@ async fn answer_held_plugin_call_on(
         reply = &mut held => panic!("the call replied before waiting on a card: {reply:?}"),
         _ = tokio::time::sleep(crate::bounded::HANG_GUARD) => panic!("no card filed for {tool}"),
     };
-    assert_eq!(card["dedup_key"], format!("{PLUGIN_CARRIER}:fixture/held"));
+    assert!(card["dedup_key"].as_str().unwrap().starts_with("call:"));
     assert!(card["options"]
         .as_array()
         .unwrap()
@@ -999,7 +999,8 @@ async fn a_plugin_read_the_service_questions_waits_for_one_card() {
 async fn held_plugin_write_rechecks_the_grant_and_run_before_dispatch() {
     let (reply, sends) =
         answer_held_plugin_call("zeta_edit", "approve", ChangeWhileHeld::RevokeGrant).await;
-    assert_eq!(reply["errorCode"], "agent_grant_absent", "{reply}");
+    // Turning the plugin off for the Fonso has ended the question itself.
+    assert_eq!(reply["errorCode"], "approval_withdrawn", "{reply}");
     assert_eq!(sends, 0);
     for (change, reason) in [
         (ChangeWhileHeld::EndRun, "scope_ended"),
@@ -1026,5 +1027,7 @@ async fn destructive_plugin_card_decline_and_expiry_send_nothing() {
     }
 }
 
+#[path = "held_calls.rs"]
+mod held_calls;
 #[path = "codemode_v2.rs"]
 mod v2;

@@ -189,6 +189,9 @@ pub(super) fn spawn_background_tasks(
     tasks.start("permissions to keep", TASK_SHUTDOWN_GRACE, |stop| {
         keep_permissions::spawn(Arc::clone(&state), stop)
     });
+    tasks.start("open questions", TASK_SHUTDOWN_GRACE, |stop| {
+        late_calls::spawn(Arc::clone(&state), stop)
+    });
     tasks.start("bot permissions watch", TASK_SHUTDOWN_GRACE, |stop| {
         let wakes = Arc::clone(&state.health.bot_permissions_wakes);
         bot_permissions::spawn(Arc::clone(&state), stop, wakes)
