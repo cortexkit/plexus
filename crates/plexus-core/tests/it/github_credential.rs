@@ -169,7 +169,7 @@ fn rotation_changes_bearer_without_connection_remint() {
 fn vendor_401_invalidates_and_reports_once_but_403_does_not() {
     let (peer, preparer, _, source) = setup_with_source();
     preparer.prepare("handle", 1, "github_app:one").unwrap();
-    preparer.vendor_status("handle", 1, "github_app:one", 403);
+    preparer.vendor_status("handle", 1, "github_app:one", 1, 403);
     preparer.prepare("handle", 1, "github_app:one").unwrap();
     assert_eq!(
         peer.calls
@@ -180,7 +180,7 @@ fn vendor_401_invalidates_and_reports_once_but_403_does_not() {
             .count(),
         1
     );
-    preparer.vendor_status("handle", 1, "github_app:one", 401);
+    preparer.vendor_status("handle", 1, "github_app:one", 1, 401);
     preparer.prepare("handle", 1, "github_app:one").unwrap();
     // Reports reach the vault from one background thread, in queue order. The
     // source only ever sends status 401, so a wrongful report for the 403
@@ -190,7 +190,7 @@ fn vendor_401_invalidates_and_reports_once_but_403_does_not() {
     // Queue a report for a different credential after both, and wait for that
     // one: when it has arrived, everything queued before it has arrived too.
     const BARRIER_ID: &str = "github_app:report-barrier";
-    source.report_scoped_auth_failure(BARRIER_ID, 401);
+    source.report_scoped_auth_failure(BARRIER_ID, 1, 401);
     peer.wait_for_401_report(BARRIER_ID);
     let calls = peer.calls.lock().unwrap();
     assert_eq!(
@@ -268,7 +268,7 @@ fn store_backed_seam_reads_scoped_token_from_handle_row_not_caller() {
     assert!(missing
         .prepare_handle_credential(&connection, &handle)
         .is_err());
-    seams.handle_auth_failure(&connection, &handle);
+    seams.handle_auth_failure(&connection, &handle, token.record_version);
     peer.wait_for_401_report("github_app:one");
     assert_eq!(
         peer.calls

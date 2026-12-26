@@ -389,7 +389,7 @@ fn reference_dispatch_reports_401_but_not_403_by_id() {
     const BARRIER_ID: &str = "apikey:report-barrier";
     fixture
         .credentials
-        .report_scoped_auth_failure(BARRIER_ID, 401);
+        .report_scoped_auth_failure(BARRIER_ID, 1, 401);
     fixture.vault.wait_for_401_report(BARRIER_ID);
     fixture
         .vault

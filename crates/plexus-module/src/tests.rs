@@ -3451,7 +3451,7 @@ impl plexus_core::github::credential::HandleCredentialProvider for AnyHandleToke
             1,
         ))
     }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
 }
 
 /// An installation reader for binds that must refuse before listing: any read

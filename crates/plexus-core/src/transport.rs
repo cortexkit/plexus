@@ -373,10 +373,13 @@ impl TransportResponse {
     /// Return the provider HTTP status encoded by an auth rejection without
     /// exposing any vendor response body. Without a reviewed credential signal,
     /// treat HTTP 403 as a permission refusal; it does not establish that the
-    /// credential was rejected.
+    /// credential was rejected. Any other reviewed signal, such as a used-up
+    /// quota, says that a 401 isn't about the credential.
     pub fn provider_auth_status(&self) -> Option<u16> {
-        if self.error_signal == Some(crate::manifest::ErrorSignal::CredentialRejected) {
-            return Some(401);
+        match self.error_signal {
+            Some(crate::manifest::ErrorSignal::CredentialRejected) => return Some(401),
+            Some(_) => return None,
+            None => {}
         }
         let code = self.error_code.as_deref()?;
         code.strip_prefix("http_")

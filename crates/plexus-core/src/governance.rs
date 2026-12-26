@@ -1846,7 +1846,13 @@ pub trait GovernanceSeams: Send + Sync {
         Err(crate::github::credential::UNRESOLVABLE_PERMANENT)
     }
 
-    fn handle_auth_failure(&self, _connection: &ConnectionRecord, _handle: &HandleAuthority) {}
+    fn handle_auth_failure(
+        &self,
+        _connection: &ConnectionRecord,
+        _handle: &HandleAuthority,
+        _refused_version: u64,
+    ) {
+    }
 }
 
 pub struct GovernanceEngine<C, T>
@@ -3009,13 +3015,21 @@ where
                     })
             }
         };
+        if response.service_answered() {
+            if let Some(handle) = handle.as_ref() {
+                handle.report_accepted(self.credential_source.as_ref());
+            }
+        }
         if response.provider_auth_status() == Some(401) {
             if let Some(authority) = handle_authority.as_ref() {
-                if !strict_handle_read {
+                // A key for one request came without the version of the App's
+                // record, and the vault keeps such keys apart from the one that
+                // a report is about. We keep none, so there is nothing to drop.
+                if !strict_handle_read && github_leg.is_none() {
                     self.seams
                         .as_ref()
                         .expect("handle came from seams")
-                        .handle_auth_failure(&connection, authority);
+                        .handle_auth_failure(&connection, authority, credential.record_version);
                 }
                 self.audit_dispatch_result(
                     reservation,
@@ -3052,7 +3066,7 @@ where
                 );
             }
             if let Some(handle) = handle.as_ref() {
-                handle.report_auth_failure(self.credential_source.as_ref());
+                handle.report_auth_failure(self.credential_source.as_ref(), &credential);
             }
         }
         let outcome = outcome_from_transport(&response);

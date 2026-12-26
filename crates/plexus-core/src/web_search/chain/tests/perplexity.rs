@@ -25,7 +25,7 @@ impl CredentialSource for RecordingVault {
             7,
         ))
     }
-    fn report_id_auth_failure(&self, _: &str, status: u16) {
+    fn report_id_auth_failure(&self, _: &str, _: u64, status: u16) {
         self.failures.lock().unwrap().push(status);
     }
 }

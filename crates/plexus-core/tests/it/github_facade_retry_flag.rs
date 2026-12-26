@@ -117,7 +117,7 @@ impl plexus_core::github::credential::HandleCredentialProvider for Token {
     ) -> Result<plexus_core::credentials::ResolvedCredential, &'static str> {
         Ok(plexus_core::credentials::ResolvedCredential::anonymous())
     }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
 }
 
 fn reaction_request() -> Value {

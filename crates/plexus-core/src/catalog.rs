@@ -583,7 +583,7 @@ impl CatalogReconciler {
             &outcome,
             Err(CatalogError::Transport(McpRemoteError::AuthRejected))
         ) {
-            if let Some(binding) = binding {
+            if let Some(binding) = &binding {
                 if self
                     .store
                     .is_catalog_plugin_connection(principal, connection_id, &manifest.key)
@@ -595,9 +595,12 @@ impl CatalogReconciler {
                 {
                     // Report against the exact record used for discovery, not
                     // a binding that may have changed during the vendor call.
-                    binding.report_auth_failure(credential_source);
+                    binding.report_auth_failure(credential_source, &credential);
                 }
             }
+        }
+        if let (Ok(_), Some(binding)) = (&outcome, binding.as_ref()) {
+            binding.report_accepted(credential_source);
         }
         outcome
     }
@@ -2491,7 +2494,7 @@ mod tests {
                 assert_eq!(id, "apikey:linear:work");
                 Ok(ResolvedCredential::new(b"fixture-token".to_vec(), None, 1))
             }
-            fn report_id_auth_failure(&self, id: &str, status: u16) {
+            fn report_id_auth_failure(&self, id: &str, _: u64, status: u16) {
                 self.0.lock().unwrap().push((id.into(), status));
             }
         }

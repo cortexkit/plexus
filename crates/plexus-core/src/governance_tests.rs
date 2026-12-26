@@ -1279,7 +1279,12 @@ impl GovernanceSeams for TestHandleSeams {
         }
         Ok(ResolvedCredential::new(b"ghs_test".to_vec(), None, 1))
     }
-    fn handle_auth_failure(&self, _connection: &ConnectionRecord, _handle: &HandleAuthority) {
+    fn handle_auth_failure(
+        &self,
+        _connection: &ConnectionRecord,
+        _handle: &HandleAuthority,
+        _refused_version: u64,
+    ) {
         self.0.lock().unwrap().auth_failures += 1;
     }
 }

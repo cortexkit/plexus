@@ -221,7 +221,7 @@ pub(super) fn anonymous_handle_credentials(
         ) -> Result<plexus_core::ResolvedCredential, &'static str> {
             Ok(plexus_core::ResolvedCredential::anonymous())
         }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
     }
     Arc::new(Anonymous)
 }

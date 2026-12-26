@@ -625,7 +625,7 @@ impl plexus_core::github::credential::HandleCredentialProvider for RecordingToke
     ) -> Result<plexus_core::ResolvedCredential, &'static str> {
         Ok(plexus_core::ResolvedCredential::anonymous())
     }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, status: u16) {
+    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, status: u16) {
         self.0.lock().unwrap().push(status);
     }
 }

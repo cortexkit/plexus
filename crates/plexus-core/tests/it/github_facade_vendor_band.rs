@@ -33,7 +33,7 @@ impl HandleCredentialProvider for Token {
     fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
         Ok(ResolvedCredential::anonymous())
     }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
 }
 type Setup = (
     plexus_core::test_scratch::Scratch,
@@ -3299,7 +3299,7 @@ mod scoped {
             *self.0.lock().unwrap() += 1;
             Ok(ResolvedCredential::anonymous())
         }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
     }
 
     /// The bot a delegating stamp resolves must be the App its credential
@@ -4053,7 +4053,7 @@ fn read_page_bound_is_distinct_from_invalid_response() {
         ) -> Result<ResolvedCredential, &'static str> {
             panic!("page-bound read requested a broad credential: {reference}")
         }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
     }
 
     let (_scratch, store, engine, transport, _) =

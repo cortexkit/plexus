@@ -19,7 +19,7 @@ impl CredentialSource for Vault {
         self.reads.lock().unwrap().push(id.into());
         Ok(ResolvedCredential::new(b"zai-test-key".to_vec(), None, 1))
     }
-    fn report_id_auth_failure(&self, _: &str, status: u16) {
+    fn report_id_auth_failure(&self, _: &str, _: u64, status: u16) {
         self.failures.lock().unwrap().push(status);
     }
 }

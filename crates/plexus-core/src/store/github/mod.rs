@@ -592,7 +592,12 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
         provider.prepare(&app_handle_id, handle.credential_generation, reference)
     }
 
-    fn handle_auth_failure(&self, connection: &ConnectionRecord, handle: &HandleAuthority) {
+    fn handle_auth_failure(
+        &self,
+        connection: &ConnectionRecord,
+        handle: &HandleAuthority,
+        refused_version: u64,
+    ) {
         let Some(provider) = self.credential_provider.as_ref() else {
             return;
         };
@@ -607,7 +612,13 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
             app_handle_id,
             std::str::from_utf8(&handle.credential_reference),
         ) {
-            provider.vendor_status(&id, handle.credential_generation, reference, 401);
+            provider.vendor_status(
+                &id,
+                handle.credential_generation,
+                reference,
+                refused_version,
+                401,
+            );
         }
     }
 

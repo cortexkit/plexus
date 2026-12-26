@@ -162,7 +162,14 @@ pub trait HandleCredentialProvider: Send + Sync {
         reference: &str,
     ) -> Result<ResolvedCredential, &'static str>;
 
-    fn vendor_status(&self, app_handle_id: &str, generation: i64, reference: &str, status: u16);
+    fn vendor_status(
+        &self,
+        app_handle_id: &str,
+        generation: i64,
+        reference: &str,
+        refused_version: u64,
+        status: u16,
+    );
 }
 
 /// Mints a policy token for a governed GitHub request. An error refuses the
@@ -354,6 +361,7 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
         app_handle_id: &str,
         generation: i64,
         reference: &str,
+        refused_version: u64,
         status: u16,
     ) {
         if status == 401 {
@@ -362,7 +370,8 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialPreparer<P> {
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 cache.remove(&(app_handle_id.to_owned(), generation));
             }
-            self.source.report_scoped_auth_failure(reference, status);
+            self.source
+                .report_scoped_auth_failure(reference, refused_version, status);
         }
     }
 }
@@ -377,7 +386,21 @@ impl<P: CkcredRoutePeer + 'static> HandleCredentialProvider for HandleCredential
         HandleCredentialPreparer::prepare(self, app_handle_id, generation, reference)
     }
 
-    fn vendor_status(&self, app_handle_id: &str, generation: i64, reference: &str, status: u16) {
-        HandleCredentialPreparer::vendor_status(self, app_handle_id, generation, reference, status)
+    fn vendor_status(
+        &self,
+        app_handle_id: &str,
+        generation: i64,
+        reference: &str,
+        refused_version: u64,
+        status: u16,
+    ) {
+        HandleCredentialPreparer::vendor_status(
+            self,
+            app_handle_id,
+            generation,
+            reference,
+            refused_version,
+            status,
+        )
     }
 }

@@ -44,7 +44,7 @@ impl HandleCredentialProvider for Token {
             1,
         ))
     }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
 }
 
 /// The installation can reach exactly the one repository the agent is bound to.
