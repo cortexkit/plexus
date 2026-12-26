@@ -379,6 +379,18 @@ impl TransportResponse {
             .filter(|status| *status == 401)
     }
 
+    /// Whether the service itself answered the call, with a result, with an
+    /// error of the tool or by asking for a pause. Any of them shows that it is
+    /// there and speaks to us. Some errors are everyday answers: GitHub reports
+    /// a repository without releases as one.
+    pub(crate) fn service_answered(&self) -> bool {
+        self.transmission == TransmissionState::Sent
+            && matches!(
+                self.error_code.as_deref(),
+                None | Some("mcp_tool_error" | "throttled")
+            )
+    }
+
     pub fn success(response: Value) -> Self {
         Self {
             transmission: TransmissionState::Sent,
@@ -866,6 +878,30 @@ pub(crate) const OPERATOR_DIAGNOSTIC_MESSAGE: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// After a call without an answer a server's whole tool list is read again,
+    /// so an everyday error must not count as one.
+    #[test]
+    fn a_tools_error_and_a_pause_are_answers_of_the_service() {
+        let paused = || crate::http_support::throttled_response("MCP", Duration::from_secs(30));
+        assert!(TransportResponse::success(serde_json::json!({})).service_answered());
+        assert!(TransportResponse::vendor_error("mcp_tool_error").service_answered());
+        assert!(paused().service_answered());
+        // During a pause nothing is sent, so nobody answers either.
+        assert!(!paused().not_sent().service_answered());
+        for code in [
+            "http_401",
+            "http_502",
+            "mcp_request_failed",
+            "mcp_transport_error",
+        ] {
+            assert!(
+                !TransportResponse::vendor_error(code).service_answered(),
+                "{code}"
+            );
+        }
+        assert!(!TransportResponse::unknown().service_answered());
+    }
 
     /// Inside `with_call_deadline` every vendor leg ends by the call's
     /// deadline, whether or not a lease also limits it, and the call is

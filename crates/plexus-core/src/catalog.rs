@@ -97,6 +97,18 @@ pub enum CatalogError {
     LocalServer(String),
 }
 
+impl CatalogError {
+    /// The pause that the service asked for while its tools were read, zero if
+    /// it named no time. It says nothing against the connection, so the
+    /// connection isn't marked as failing.
+    pub fn pause(&self) -> Option<Duration> {
+        match self {
+            Self::Transport(error) => error.pause(),
+            _ => None,
+        }
+    }
+}
+
 impl std::fmt::Display for CatalogError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -461,6 +473,7 @@ impl CatalogReconciler {
         };
         let discovered = match listed {
             Ok(discovered) => discovered,
+            Err(error) if error.pause().is_some() => return Err(CatalogError::Transport(error)),
             Err(error) => {
                 let problem = match &error {
                     McpRemoteError::NoConnection(problem) => Some(*problem),
@@ -1166,15 +1179,17 @@ impl CatalogReconciler {
                     %error,
                     "catalog freshness refresh failed"
                 );
-                mark_reading_failed(
-                    &self.store,
-                    principal,
-                    connection_id,
-                    None,
-                    Some(&access),
-                    None,
-                    None,
-                );
+                if error.pause().is_none() {
+                    mark_reading_failed(
+                        &self.store,
+                        principal,
+                        connection_id,
+                        None,
+                        Some(&access),
+                        None,
+                        None,
+                    );
+                }
                 Err(CatalogError::StaleWrite)
             }
         }
@@ -4335,6 +4350,43 @@ mod tests {
              this is what catches a credential that is genuinely dead now that a \
              403 no longer reports one"
         );
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// A service that asks for a pause is there and works. Shown as broken, a
+    /// person would look for a fault that nobody has.
+    #[test]
+    fn a_pause_that_the_service_asked_for_is_no_failure_of_the_connection() {
+        let (store, path) = test_store();
+        let manifest = test_manifest();
+        let reconciler = CatalogReconciler::new(
+            store.clone(),
+            Arc::new(McpRemoteTransport::default()),
+            Default::default(),
+        );
+        let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = requests.clone();
+        let vendor = crate::test_http::KeepAliveServer::start(Duration::from_secs(20), move |_| {
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 120\r\nContent-Length: 0\r\n\r\n".into()
+        });
+        let connection =
+            McpConnection::new("connection", format!("http://{}/mcp", vendor.address()));
+        // The first is refused by the service, the second waits for its pause.
+        for sent in [1, 1] {
+            let error = reconciler
+                .refresh(
+                    "direct",
+                    &connection,
+                    &manifest,
+                    &ResolvedCredential::new(b"CANARY".to_vec(), None, 1),
+                )
+                .unwrap_err();
+            assert!(error.pause().is_some(), "{error}");
+            assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), sent);
+            let row = store.connection("direct", "connection").unwrap().unwrap();
+            assert_eq!(row.status, "active");
+        }
         let _ = std::fs::remove_file(path);
     }
 

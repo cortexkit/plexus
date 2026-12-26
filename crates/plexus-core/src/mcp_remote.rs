@@ -99,6 +99,17 @@ pub enum McpRemoteError {
     Vendor,
 }
 
+impl McpRemoteError {
+    /// The pause that the service asked for, zero if it named no time. Such a
+    /// service is there and works, and only this request got no answer.
+    pub fn pause(&self) -> Option<Duration> {
+        match self {
+            Self::Throttled(pause) | Self::ThrottleInEffect(pause) => Some(*pause),
+            _ => None,
+        }
+    }
+}
+
 impl fmt::Display for McpRemoteError {
     /// Authentication errors carry an observed HTTP status; throttle errors
     /// carry the vendor's retry delay. Render known observations so operators

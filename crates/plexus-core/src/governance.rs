@@ -1864,11 +1864,11 @@ pub type CallerWaits = Arc<dyn Fn() -> bool + Send + Sync>;
 /// How a dispatched call ended, as far as it says whether the server is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallEnd {
-    /// The server answered the call.
+    /// The server answered the call, if only with an error of the tool.
     Answered,
     /// Nothing was sent.
     NotSent,
-    /// Anything else: a refusal, a timeout or an unknown outcome.
+    /// Anything else: a refused request, a timeout or an unknown outcome.
     Other,
 }
 
@@ -2875,7 +2875,7 @@ where
         };
         if let Some(observer) = &self.call_observer {
             let end = match response.transmission {
-                TransmissionState::Sent if response.error_code.is_none() => CallEnd::Answered,
+                _ if response.service_answered() => CallEnd::Answered,
                 TransmissionState::NotSent => CallEnd::NotSent,
                 _ => CallEnd::Other,
             };

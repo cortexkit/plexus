@@ -433,6 +433,8 @@ impl HealthState {
             // The answer came for an earlier sign-in. The reading that follows
             // says how the connection is.
             Err(plexus_core::CatalogError::Superseded) => {}
+            // The transport has logged the service's refusal already.
+            Err(error) if error.pause().is_some() => {}
             Err(error) => {
                 let reason = error.to_string();
                 if failures.get(&key) == Some(&reason) {

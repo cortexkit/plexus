@@ -88,8 +88,8 @@ enum Probed {
     /// out that its settings or its program changed.
     Local,
     /// The server was never asked, because the credential, the manifest or the
-    /// store couldn't be read, or it answered for an earlier sign-in. That says
-    /// nothing about the server.
+    /// store couldn't be read, or it answered for an earlier sign-in. The same
+    /// goes for a pause that it asked for. That says nothing about the server.
     NotAsked,
     Failed,
 }
@@ -364,6 +364,9 @@ pub(crate) fn read_tools(
             | CatalogError::Store(_)
             | CatalogError::Superseded,
         ) => Probed::NotAsked,
+        // Nothing is sent before the pause is over, so the passes may go on
+        // trying. Without a time the waits grow as after a failure.
+        Err(error) if error.pause().is_some_and(|pause| !pause.is_zero()) => Probed::NotAsked,
         Err(_) => Probed::Failed,
     };
     waits.finished(reading, probed);
