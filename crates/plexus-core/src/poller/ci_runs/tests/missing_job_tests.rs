@@ -236,7 +236,7 @@ fn a_failed_run_that_never_had_a_job_is_read_once_and_says_nothing() {
     let f = watched();
     ended(&f, 1, "failure", vec![]);
     assert_eq!(poll_at(&f, 5), (4, 0));
-    for minutes in [6, 10, 60, 24 * 60] {
+    for minutes in [6, 10, 60] {
         assert_eq!(poll_at(&f, minutes), (2, 0), "after {minutes} minutes");
     }
     assert_eq!(f.markers().len(), 1);

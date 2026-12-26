@@ -6394,7 +6394,7 @@ fn an_imported_handle_reads_the_timeline_after_manifest_refresh_and_poll_grant()
 // ---------------------------------------------------------------------------
 
 /// The newest item's timestamp; the watermark sits on it after the first pass.
-const TIMESTAMPED_ISSUE_AT: &str = "2026-08-20T12:00:00Z";
+const TIMESTAMPED_ISSUE_AT: &str = "2026-08-20T12:00:01Z";
 
 /// An ordered-timestamp issue watch with comment enrichment and the timeline
 /// handle bound, so a later observation with an empty comment window would

@@ -518,7 +518,7 @@ async fn invoke_reaches_direct_gates_with_no_grants_and_never_dispatches() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn existing_refusal_body_is_unchanged_for_local_invoke() {
-    let state = state(true);
+    let state = state();
     let local = Arc::new(RouteBindings::new());
     local
         .insert_mode(17, 3, Principal::Direct, None, CallMode::Classic)

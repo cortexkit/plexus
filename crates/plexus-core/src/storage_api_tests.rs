@@ -421,7 +421,7 @@ fn a_stored_manifest_is_validated_once_and_again_when_its_document_changes() {
     assert_eq!(validated().unwrap(), first);
 
     let program = serde_json::json!({
-        "schema_version": 1, "key": "trigger_fixture", "name": "Files",
+        "schema_version": 1, "key": "added__acme_files", "name": "Files",
         "description": "local server", "reuse_path": "mcp_direct",
         "reuse_rationale": "fixture", "tier": "S2",
         "transport": {"kind": "mcp_stdio", "server": "acme-files"},
@@ -430,10 +430,17 @@ fn a_stored_manifest_is_validated_once_and_again_when_its_document_changes() {
         "resource_filters": {"required": [], "optional": [], "write_enabling": []},
         "defaults": {"ask_first_risk": ["write", "destructive"]}, "availability": "ga"
     });
-    write(&program, "program");
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO app_manifests
+                 (principal, key, schema_version, content_hash, manifest_json, ingested_at_ms)
+             VALUES (?1, 'added__acme_files', 1, 'program', ?2, 1)",
+            (CATALOG_PRINCIPAL, program.to_string()),
+        )
+    });
     let source = |added| {
         store
-            .validated_manifest("trigger_fixture", || Ok(added))
+            .validated_manifest("added__acme_files", || Ok(added))
             .unwrap()
             .unwrap()
     };

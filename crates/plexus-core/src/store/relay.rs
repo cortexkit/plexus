@@ -189,7 +189,7 @@ pub struct Event<I = i64> {
 }
 
 /// The relay's stream of CortexKit's public GitHub app.
-const GITHUB_SOURCE: &str = "github";
+pub(super) const GITHUB_SOURCE: &str = "github";
 pub const GITHUB_APPS_SOURCE: &str = "github-apps";
 
 pub fn canonical_app_id(value: &str) -> Option<i64> {
