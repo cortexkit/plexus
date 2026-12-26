@@ -67,6 +67,19 @@ impl GithubWatching {
         polled.chain(self.app_project(repository)).collect()
     }
 
+    /// The former names that the app's list knows. None while the app isn't
+    /// connected.
+    pub fn former_names(&self) -> github_app::FormerNames {
+        let app = self.app.as_ref();
+        app.map(|app| app.former.clone()).unwrap_or_default()
+    }
+
+    /// The name that `repository` has on GitHub now, if it is a former one. It
+    /// is lowercase, as in the events that the app brings.
+    pub fn current_name(&self, repository: &str) -> Option<&str> {
+        self.app.as_ref()?.former.current(repository)
+    }
+
     fn app_project(&self, repository: &str) -> Option<Option<String>> {
         let project = self.app.as_ref()?.project(repository)?;
         Some(Some(project.to_owned()))

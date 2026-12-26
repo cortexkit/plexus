@@ -5,6 +5,12 @@
 //! wait forever. `github.coverage` answers for the Fonsos of a project, on the
 //! project's page in the Alfonso app. Both are in this file, and both take their
 //! verdict from [`watched`], so that they can't contradict each other.
+//!
+//! A repository can be asked for by a former name that the list of CortexKit's
+//! GitHub app knows, because a folder's address keeps it after a rename. Two
+//! projects with the old and the new address then count as several, also while
+//! watches with the person's key go on under both names: each change is announced
+//! once, to the project whose watch finds it first.
 
 use super::*;
 use cortexkit_store::StoreError;
@@ -93,13 +99,14 @@ fn coverage(
     let shown = shown_to_them(&watching.projects(&repository));
     let mut several_projects = false;
     if let Some(projects) = &projects {
-        match claim(runtime, projects, &repository) {
+        match claim(runtime, &watching, projects, &repository) {
             Some(Claim::Several) => several_projects = true,
             Some(Claim::Theirs) => {}
             // `events_get` goes by the watch's project, which follows the
             // registry an hour later. What it shows now is covered now, also
             // while a folder can't be looked into.
             _ if shown => {}
+            // It isn't said either what somebody else's repository is called now.
             Some(Claim::NotTheirs) => return Ok(not_covered("not_your_project")),
             None => return Err(agent_projects_unavailable()),
         }
@@ -112,10 +119,21 @@ fn coverage(
         shown_to_them,
         elsewhere,
     );
-    Ok(match verdict {
+    let mut reply = match verdict {
         Ok(()) => json!({"result": {"covered": true}}),
         Err(reason) => not_covered(reason.code()),
-    })
+    };
+    add_current_name(&mut reply["result"], &watching, &repository);
+    Ok(reply)
+}
+
+/// Say what `asked` is called now, if that is a former name. What comes through
+/// CortexKit's GitHub app carries the present one, so a filter for the former one
+/// doesn't match it.
+fn add_current_name(answer: &mut Value, watching: &GithubWatching, asked: &str) {
+    if let Some(name) = watching.current_name(asked) {
+        answer["current_name"] = json!(name);
+    }
 }
 
 fn not_covered(reason: &str) -> Value {
@@ -169,11 +187,11 @@ pub(super) fn for_app(runtime: &ModuleRuntime, asked: &[String]) -> Result<Value
         .iter()
         .map(|name| (name, plexus_core::github::repository_name(name)))
         .collect();
+    let watching = runtime.store.github_watching()?;
     let registry = runtime.repository_registry.as_deref();
     let claims = registry
         .filter(|_| names.iter().any(|(_, name)| name.is_some()))
-        .and_then(RepositoryClaims::read);
-    let watching = runtime.store.github_watching()?;
+        .and_then(|registry| RepositoryClaims::read(registry, watching.former_names()));
     let elsewhere = runtime.watch_github.held_elsewhere();
     let row = |(asked, name): &(&String, Option<String>)| {
         let Some(name) = name else {
@@ -186,6 +204,7 @@ pub(super) fn for_app(runtime: &ModuleRuntime, asked: &[String]) -> Result<Value
         if several {
             row["projects"] = json!(claimants);
         }
+        add_current_name(&mut row, &watching, name);
         row
     };
     Ok(json!({"repositories": names.iter().map(row).collect::<Vec<_>>()}))
@@ -230,12 +249,18 @@ fn app_verdict(
 
 /// Whose the repository is, as the registry lists it now, or `None` when it
 /// can't say.
-fn claim(runtime: &ModuleRuntime, projects: &BTreeSet<String>, repository: &str) -> Option<Claim> {
+fn claim(
+    runtime: &ModuleRuntime,
+    watching: &GithubWatching,
+    projects: &BTreeSet<String>,
+    repository: &str,
+) -> Option<Claim> {
     if projects.is_empty() {
         return Some(Claim::NotTheirs);
     }
     claim_on(
         runtime.repository_registry.as_deref()?,
+        watching.former_names(),
         projects,
         repository,
     )

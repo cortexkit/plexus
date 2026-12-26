@@ -173,6 +173,14 @@ impl Fixture {
         }
     }
 
+    /// `example-org/alpha` is called `example-org/omega` since the app's last list,
+    /// and `project-1` still has the folder with the old address. Without a
+    /// `project` nothing watches it yet.
+    fn rename_alpha(&self, project: Option<&str>) {
+        self.connect_app(&[("Example-Org/Omega", project)]);
+        self.run("INSERT OR REPLACE INTO github_former_names VALUES ('example-org/alpha',0,1)");
+    }
+
     /// Another computer holds `watch.github`; this one has no GitHub key.
     fn watch_elsewhere(&mut self) {
         struct Elsewhere;
@@ -443,6 +451,71 @@ async fn a_computer_that_does_not_watch_knows_what_the_app_brings() {
         f.ask("ada", beta).await,
         not_covered("repository_not_chosen")
     );
+}
+
+/// The folder's address keeps the name from before the rename. Both names get
+/// the same answer, and the old one also gets the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_former_name_is_answered_like_the_present_one() {
+    use plexus_core::storage::github_app::AppSignIn;
+    let omega = "example-org/omega";
+    let f = Fixture::new();
+    f.run("DELETE FROM connections; UPDATE trigger_subscriptions SET status='retired'");
+    let renamed = |mut answer: Value| {
+        answer["result"]["current_name"] = json!(omega);
+        answer
+    };
+
+    f.rename_alpha(Some("project-1"));
+    assert_eq!(f.ask("ada", ALPHA).await, renamed(covered()));
+    assert_eq!(f.ask("ada", "EXAMPLE-ORG/Omega").await, covered());
+    assert_eq!(
+        f.rows(&["Example-Org/Alpha", omega]).await,
+        [
+            json!({"repository": "Example-Org/Alpha", "covered": true, "current_name": omega}),
+            json!({"repository": omega, "covered": true}),
+        ]
+    );
+    // Whose it isn't hears nothing about it, also not its name.
+    for name in [ALPHA, omega] {
+        assert_eq!(f.ask("lin", name).await, not_covered("not_your_project"));
+    }
+
+    // Nothing watches it yet, and the folder says whose it is.
+    f.rename_alpha(None);
+    let not_yet = not_covered("not_watched_yet");
+    assert_eq!(f.ask("ada", ALPHA).await, renamed(not_yet.clone()));
+    assert_eq!(f.ask("ada", omega).await, not_yet);
+    for name in [ALPHA, omega] {
+        assert_eq!(
+            verdict(&f.row(name).await),
+            (Some(false), Some("not_watched_yet".into()))
+        );
+    }
+
+    // Another project has a folder with the new address.
+    f.rename_alpha(Some("project-1"));
+    f.claim("project-2", "example-org", "omega");
+    let several = not_covered("several_projects");
+    for agent in ["ada", "lin"] {
+        assert_eq!(f.ask(agent, ALPHA).await, renamed(several.clone()));
+        assert_eq!(f.ask(agent, omega).await, several);
+    }
+    for row in f.rows(&[ALPHA, omega]).await {
+        assert_eq!(row["projects"], json!(["project-1", "project-2"]));
+    }
+
+    // Another repository has the name now, and the old folder means that one.
+    f.connect_app(&[(omega, Some("project-2")), (ALPHA, Some("project-1"))]);
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+    assert_eq!(f.ask("lin", omega).await, covered());
+
+    // Without the app nobody knows the new name.
+    f.rename_alpha(Some("project-1"));
+    f.state
+        .store()
+        .set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
+    assert_eq!(f.ask("ada", ALPHA).await, not_covered("no_github_sign_in"));
 }
 
 /// Another flow's watch of one item tells this Fonso nothing about the rest.
@@ -824,6 +897,9 @@ async fn app_samples_match_the_handlers_replies() {
     app_alone.run("DELETE FROM connections");
     app_alone.claim("project-1", "example-org", "beta");
     app_alone.connect_app(&[(ALPHA, Some("project-1"))]);
+    let renamed = Fixture::new();
+    renamed.run("DELETE FROM connections");
+    renamed.rename_alpha(Some("project-1"));
     let unanswered = Fixture::new();
     unanswered.folders(|folders| folders.down = true);
     let many = [
@@ -866,6 +942,12 @@ async fn app_samples_match_the_handlers_replies() {
             &app_alone,
             &[ALPHA, "example-org/beta"],
             &["covered", "repository_not_chosen"],
+        ),
+        (
+            "renamed.json",
+            &renamed,
+            &[ALPHA, "example-org/omega"],
+            &["covered", "covered"],
         ),
         (
             "unknown.json",
@@ -913,6 +995,9 @@ async fn samples_match_the_handlers_replies() {
     app_alone.connect_app(&[]);
     let contested = Fixture::new();
     contested.claim("project-2", "example-org", "alpha");
+    let renamed = Fixture::new();
+    renamed.run("DELETE FROM connections");
+    renamed.rename_alpha(Some("project-1"));
     let unanswered = Fixture::new();
     unanswered.fleet.set_down(true);
 
@@ -954,6 +1039,7 @@ async fn samples_match_the_handlers_replies() {
             ALPHA,
             "agent_projects_unavailable",
         ),
+        ("renamed", &renamed, Some("ada"), ALPHA, "true"),
         (
             "repository-not-chosen",
             &app_alone,

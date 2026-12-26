@@ -13,13 +13,16 @@ them from the real handler. All names are synthetic.
 | `several-repositories.json` | one call with a covered repository, one that isn't watched yet, one that two projects have, one that no project has, a badly formed name, and the first one again |
 | `no-github-sign-in.json` | neither a GitHub key nor CortexKit's GitHub app can be used; watching starts by itself once the app is connected, or a key is stored or works again |
 | `repository-not-chosen.json` | only CortexKit's GitHub app is connected; it brings the notices of the first repository, and the second one wasn't chosen for it on GitHub |
+| `renamed.json` | the repository has another name on GitHub now. It is asked for by the old one, which a project's folder still has, and by the new one |
 | `repository-not-readable.json` | GitHub refuses the repository to the sign-in |
 | `unknown.json` | Agents and Projects didn't answer: a repository with an active watch still counts as covered, the other one is unknown |
 | `refused-empty-list.json` | a call without a repository; more than 100 are refused in the same way |
 
 The reply has one row for each name, in the order asked, also for a name that is
-asked twice. `repository` is the name exactly as it was asked. `reason` is there
-whenever `covered` isn't `true`:
+asked twice. `repository` is the name exactly as it was asked. `current_name` is
+there only if CortexKit's GitHub app knows that the repository has another name on
+GitHub now; it is that name, in lower case. `reason` is there whenever `covered`
+isn't `true`:
 
 | `reason` | `covered` | Meaning |
 |---|---|---|

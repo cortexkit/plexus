@@ -60,7 +60,7 @@ Good to know:
 - **Builds:** you hear about GitHub Actions. Such a key can't see other build services.
 - **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself. Until then, notices still come through the app if you connected it.
 - **Several computers:** one of them watches GitHub for all of them, also for projects whose folder is only on another one. If you remove the computer on which you connected the app, connect it again on another one.
-- **You renamed or moved a repository on GitHub:** give the project's folder the new address with `git remote set-url origin https://github.com/owner/new-name.git`. Without that, the app's notices for it end.
+- **You renamed or moved a repository on GitHub:** its notices go on. Only a computer that got the app after that needs the new address in the project's folder: `git remote set-url origin https://github.com/owner/new-name.git`.
 - **To stop polling with the key,** remove it. If you removed only one of the GitHub connections and want it back, remove the key and add it again.
 
 If a repository is missing, run `ck health plexus` in a terminal. It names the cause:

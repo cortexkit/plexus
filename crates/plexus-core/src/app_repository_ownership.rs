@@ -4,6 +4,12 @@
 //! It decides by the same functions as the pass for polled watches, so the two
 //! can't disagree about an owner. It runs by itself because it runs on every
 //! computer: these watches aren't shared, and each computer makes its own.
+//!
+//! Only this pass knows what a repository was called before. A project claims a
+//! repository by the address of its folder, and that can still be the former one.
+//! Everything here goes by the present name: what projects claim, the answers of
+//! the registry, the place where a pass stopped, and the note about where a
+//! project has the repository.
 
 use super::*;
 use crate::storage::github_app::AppWatch;
@@ -39,7 +45,12 @@ pub(super) fn reconcile_app(
     if listed.is_empty() && store.github_app_watches()?.is_empty() {
         return Ok(report);
     }
-    let mut projects = Projects::new(registry, progress.take_answers(now_ms));
+    let former = store.github_app_former_names()?;
+    progress.go_by(&former);
+    let mut projects = Projects {
+        former,
+        ..Projects::new(registry, progress.take_answers(now_ms))
+    };
     report.stopped = progress.run(|phase, after| match phase {
         Phase::Watched => {
             update_watches(store, &mut projects, now_ms, after, &elapsed, &mut report)
@@ -150,8 +161,7 @@ fn without_watch(
         .iter()
         .filter_map(|watch| key(&watch.repository))
         .collect();
-    Ok(projects.listed().map(|reply| {
-        let mut claimed = claimed_repositories(reply);
+    Ok(projects.claims().map(|mut claimed| {
         claimed.retain(|name, _| listed.contains(name) && !watched.contains(name));
         claimed
     }))
