@@ -850,7 +850,7 @@ fn with_call_observer(
 /// Reads skip the check, and a read is what the stored catalog calls one. For a
 /// tool that the service lists itself, that is what the service said when its
 /// list was last read. If the service has since made it a writing tool, it still
-/// runs as a read, without a card, until the list is read again. This check
+/// runs as a read, without asking the person, until the list is read again. This check
 /// can't protect from a service that says something false about its own tools.
 fn with_freshness_check(
     engine: FacadeEngine,
