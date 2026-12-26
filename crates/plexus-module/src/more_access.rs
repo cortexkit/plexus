@@ -508,9 +508,33 @@ fn log_store_failure(error: &cortexkit_store::StoreError) {
 /// new sign-in. A vault that doesn't say when a person signed in leaves the
 /// request open, except at Google and Slack, where a new grant says it. What an
 /// earlier sign-in was refused is forgotten.
-pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
+///
+/// `ask_again` asks the vault for one more complete listing. That happens when
+/// this one has an earlier time than what is known here: either it is older, or
+/// the person signed in again after the clock was set back. Only a listing that
+/// was asked for now can say which.
+pub(crate) fn sign_ins_listed(
+    state: &ModuleState,
+    listing: &Value,
+    ask_again: impl FnOnce() -> Option<Value>,
+) {
     let store = state.store();
-    let forgotten = store.forget_refusals_of_earlier_sign_ins(|id| {
+    let mut known = match store.known_sign_ins() {
+        Ok(known) => known,
+        Err(error) => return log_store_failure(&error),
+    };
+    let time_of = |id: &str| sign_in_row(listing, id)?.signed_in_at_ms;
+    let mut again = None;
+    if known.any_later_than(time_of) {
+        again = ask_again();
+        if again.is_none() {
+            // An earlier time says nothing for now. The next pass asks again.
+            known = Default::default();
+            state.runtime.catalog_plugin_wakes.vault.notify_one();
+        }
+    }
+    let listing = again.as_ref().unwrap_or(listing);
+    let forgotten = store.forget_refusals_of_earlier_sign_ins(&known, |id| {
         let row = sign_in_row(listing, id).filter(|row| !row.retired)?;
         Some(row.refused(id))
     });
@@ -531,7 +555,7 @@ pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
                         .is_some_and(|kind| kind.host().is_some());
                     match (row.signed_in_at_ms, &row.scopes) {
                         (Some(at), scopes) => {
-                            store.access_signed_in(id, at, scopes.as_ref(), now)?;
+                            store.access_signed_in(id, at, scopes.as_ref(), &known, now)?;
                         }
                         (None, Some(scopes)) if hosted => store.access_granted(id, scopes, now)?,
                         (None, _) => {}

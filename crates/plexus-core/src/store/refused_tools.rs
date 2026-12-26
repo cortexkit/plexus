@@ -7,7 +7,7 @@
 //! A refusal counts for the sign-in that it was made with. A newer one, or
 //! another account, starts anew.
 
-use super::access_requests::{asks_on_conn, sign_in_on_conn, CardSignIn};
+use super::access_requests::{asks_on_conn, sign_in_on_conn, CardSignIn, KnownSignIns};
 use super::catalog_plugins::OWNER;
 use super::granted_scopes::{split_scopes, Scopes};
 use super::{parse_json_column, PlexusStore};
@@ -28,9 +28,10 @@ pub struct RefusedSignIn {
 impl RefusedSignIn {
     /// Whether `now`, the same credential at a later look, is a newer sign-in.
     /// Without the time only a permission that wasn't there before says so.
-    fn is_followed_by(&self, now: &Self) -> bool {
+    /// `known` says what was known before that look.
+    fn is_followed_by(&self, now: &Self, known: &KnownSignIns) -> bool {
         match (self.signed_in_at_ms, now.signed_in_at_ms) {
-            (Some(then), Some(now)) => now > then,
+            (Some(then), Some(now)) => known.is_new(&self.credential_id, then, now),
             _ => {
                 let nothing = Scopes::new();
                 let had = self.granted.as_ref().unwrap_or(&nothing);
@@ -97,8 +98,12 @@ impl PlexusStore {
                     sign_in_of_row,
                 )
                 .optional()?;
+            // Another call can have asked the vault later than this one did, so
+            // an earlier time says nothing here.
+            let nothing = KnownSignIns::default();
             let same = known.is_some_and(|known| {
-                known.credential_id == sign_in.credential_id && !known.is_followed_by(sign_in)
+                known.credential_id == sign_in.credential_id
+                    && !known.is_followed_by(sign_in, &nothing)
             });
             if same {
                 return Ok(None);
@@ -157,13 +162,14 @@ impl PlexusStore {
     }
 
     /// The vault listed its sign-ins completely. `now` says what it has for a
-    /// credential, `None` when that one is gone. Refusals of an earlier sign-in
-    /// are forgotten.
+    /// credential, `None` when that one is gone, and `known` what was known
+    /// before it was asked. Refusals of an earlier sign-in are forgotten.
     pub fn forget_refusals_of_earlier_sign_ins(
         &self,
+        known: &KnownSignIns,
         now: impl Fn(&str) -> Option<RefusedSignIn>,
     ) -> Result<(), StoreError> {
-        let known: Vec<RefusedSignIn> = self.inner.with_read(|conn| {
+        let refused: Vec<RefusedSignIn> = self.inner.with_read(|conn| {
             conn.prepare(
                 "SELECT DISTINCT credential_id, signed_in_at_ms, granted FROM access_refused_tools
                  WHERE principal=?1",
@@ -171,27 +177,27 @@ impl PlexusStore {
             .query_map([OWNER], sign_in_of_row)?
             .collect()
         })?;
-        for known in known {
-            let same = now(&known.credential_id).filter(|now| !known.is_followed_by(now));
+        for before in refused {
+            let same = now(&before.credential_id).filter(|now| !before.is_followed_by(now, known));
             let Some(same) = same else {
                 self.inner.with_overview_write(|conn| {
                     conn.execute(
                         "DELETE FROM access_refused_tools
                          WHERE principal=?1 AND credential_id=?2 AND signed_in_at_ms IS ?3",
-                        params![OWNER, known.credential_id, known.signed_in_at_ms],
+                        params![OWNER, before.credential_id, before.signed_in_at_ms],
                     )?;
                     Ok(())
                 })?;
                 continue;
             };
-            if known.signed_in_at_ms.is_none() && same.signed_in_at_ms.is_some() {
+            if before.signed_in_at_ms.is_none() && same.signed_in_at_ms.is_some() {
                 // An older vault didn't say the time of this sign-in. The next
                 // one is compared with it.
                 self.inner.with_conn_fenced(|conn| {
                     conn.execute(
                         "UPDATE access_refused_tools SET signed_in_at_ms=?3
                          WHERE principal=?1 AND credential_id=?2 AND signed_in_at_ms IS NULL",
-                        params![OWNER, known.credential_id, same.signed_in_at_ms],
+                        params![OWNER, before.credential_id, same.signed_in_at_ms],
                     )?;
                     Ok(())
                 })?;

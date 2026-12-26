@@ -123,7 +123,7 @@ fn a_newer_sign_in_starts_anew() {
     };
     let look = |now: Option<RefusedSignIn>| {
         store
-            .forget_refusals_of_earlier_sign_ins(|id| {
+            .forget_refusals_of_earlier_sign_ins(&Default::default(), |id| {
                 assert_eq!(id, SIGN_IN);
                 now.clone()
             })
@@ -158,6 +158,24 @@ fn a_newer_sign_in_starts_anew() {
     store.note_working_tool(ID, "execute").unwrap();
     assert_eq!(left_out(&store), set(&[]));
     refuse(&sign_in(Some(now_ms() + 3_600_000), None));
+}
+
+/// Catches a tool that stays hidden because the refused sign-in was dated by a
+/// clock that was ahead.
+#[test]
+fn a_sign_in_with_an_earlier_time_starts_anew() {
+    let (_scratch, store) = store("refused-tools-clock");
+    let too_early = store.known_sign_ins().unwrap();
+    store
+        .note_refused_tool(ID, "execute", &sign_in(Some(20), None))
+        .unwrap();
+    let known = store.known_sign_ins().unwrap();
+    for (known, left) in [(too_early, set(&["execute"])), (known, set(&[]))] {
+        store
+            .forget_refusals_of_earlier_sign_ins(&known, |_| Some(sign_in(Some(10), None)))
+            .unwrap();
+        assert_eq!(left_out(&store), left);
+    }
 }
 
 #[test]

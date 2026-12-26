@@ -159,8 +159,8 @@ impl Reconcile {
             self.ambiguous.clear();
             return Ok(());
         }
+        let peer = peer.ok_or("scoped vault route is unavailable")?;
         let reply = peer
-            .ok_or("scoped vault route is unavailable")?
             .call("credential.list_scoped", json!({}))
             .map_err(|_| "scoped vault list is unavailable")?;
         let granted = connector_grant(&reply)?;
@@ -281,7 +281,12 @@ impl Reconcile {
         }
         self.ambiguous = ambiguous;
         if granted {
-            crate::more_access::sign_ins_listed(state, &reply);
+            crate::more_access::sign_ins_listed(state, &reply, || {
+                let again = peer.call("credential.list_scoped", json!({})).ok()?;
+                // Without the permission to list them, every sign-in would look
+                // as if it were gone.
+                connector_grant(&again).ok()?.then_some(again)
+            });
             // Only now, because that has already read some of these lists.
             for connection_id in &bound {
                 ask_for_first_list(state, connection_id);

@@ -1402,6 +1402,41 @@ async fn a_vault_row_without_scopes_shows_the_whole_challenge() {
     assert_eq!(rig.approvals.states(), ["withdrawn"]);
 }
 
+/// Catches a card that stays although the person signed in again, because the
+/// sign-in before was dated by a clock that was a day ahead. An older list of the
+/// vault has an earlier time as well, and must not end the card.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sign_in_with_an_earlier_time_ends_the_request_and_an_older_list_doesnt() {
+    let mut rig = Rig::new("more_access_added");
+    let mut older = rig.vault.0.lock().unwrap().clone();
+    let mut listing = older.clone();
+    let time = &listing["result"]["credentials"][0]["signed_in_at_ms"];
+    let time = time.as_i64().unwrap();
+    // Without its permissions, a new sign-in would end the card.
+    let row = older["result"]["credentials"][0].as_object_mut().unwrap();
+    row.remove("scopes");
+    listing["result"]["credentials"][0]["signed_in_at_ms"] = json!(time + 86_400_000);
+    rig.set_vault(listing.clone());
+    rig.needs("execute", &["workers:write"]);
+    assert_eq!(rig.refused(CEDAR, EXECUTE).await, "filed");
+    rig.pass(false, 0).await;
+
+    for again in [Some(listing.clone()), None] {
+        blocking_section(|| sign_ins_listed(&rig.state, &older, || again));
+        rig.pass(true, 0).await;
+        assert_eq!(rig.approvals.states(), ["pending"]);
+    }
+
+    let row = &mut listing["result"]["credentials"][0];
+    row["signed_in_at_ms"] = json!(time + 1);
+    row["scopes"] = json!(["account:read", "user:read", "workers:write"]);
+    rig.set_vault(listing);
+    rig.list();
+    rig.pass(true, 0).await;
+    assert_eq!(rig.approvals.states(), ["withdrawn"]);
+    assert_eq!(rig.published().len(), 1);
+}
+
 /// The refusal in the tool's result counts like the one by status, a flow asks
 /// nobody, and a refusal that names nothing new says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
