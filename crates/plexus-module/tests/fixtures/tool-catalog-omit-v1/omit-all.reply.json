@@ -1,1 +1,1 @@
-{"capabilities":{"call_key":true},"catalog_digest":"sha256:a680305f55bc7a8ea67fb65221a8fccccc0e1ae600d1522722b492c9fdbdcb6f","generation":"sha256:34e01874897301855f67cdd846fdb412925d5892baa7a8f0150a3ef07c81b303","omitted":["example_retired","example_unserved"],"tools":[]}
+{"capabilities":{"call_key":true},"catalog_digest":"sha256:5097d72c1a365144d477dac236212dca0e07b2af590582ab5c577334e386a701","generation":"sha256:401b4c53a9a26a1a60d96688a12947910fca466949fbe91dcf99c5b19e0ef47e","omitted":["example_retired","example_unserved"],"tools":[]}

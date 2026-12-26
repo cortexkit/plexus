@@ -1,0 +1,46 @@
+{
+  "reply": {
+    "cursor": {
+      "provider_incarnation": "plexus-start-1",
+      "seq": 1
+    },
+    "entries": [
+      {
+        "call_key": "run-1/save",
+        "custodian": "reserved:basal",
+        "event_id": "held:reserved:basal:run-1/save",
+        "kind": "result",
+        "owner": "reserved:prefrontal",
+        "reduced": false,
+        "ref": "program-1",
+        "result": {
+          "content": [
+            {
+              "text": "{\"saved\":true}",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "structuredContent": {
+            "saved": true
+          }
+        },
+        "scope_epoch": 1,
+        "settled_at": 1767225600000
+      }
+    ],
+    "more": false
+  },
+  "request": {
+    "arguments": {
+      "limit": 10
+    },
+    "name": "late_results"
+  },
+  "route": {
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    }
+  }
+}

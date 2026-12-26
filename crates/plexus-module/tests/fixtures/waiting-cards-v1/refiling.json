@@ -1,0 +1,55 @@
+{
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "args_digest": "sha256:fe42e5a467e2df3b439e81f87b149fabc53915ad2267ef1fcd879f16b90eeec6",
+      "dedup_key": "call:sha256:d43db92199e15d773122b75461627c1b69823f6b6855e59cc1fa03913052f7e2",
+      "default": "deny",
+      "expires_in_ms": 86100000,
+      "facts": [
+        {
+          "label": "Action",
+          "value": "use “Zeta” for Edit"
+        },
+        {
+          "label": "Effect",
+          "value": "Changes data"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Allow once"
+        },
+        {
+          "effect": "grant",
+          "id": "always_action",
+          "label": "Always allow this Fonso to do this"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Allow Edit to run once on Zeta with the arguments shown? It changes data in Zeta.",
+      "requester_ref": "req_fixture",
+      "target": {
+        "kind": "service",
+        "label": "Zeta"
+      },
+      "title": "Edit on Zeta",
+      "transient_preview": {
+        "label": "Edit in Zeta",
+        "text": "page: Garden plan"
+      },
+      "urgency": "normal"
+    }
+  },
+  "session": "program-2"
+}

@@ -1,0 +1,10 @@
+{
+  "request": {
+    "method": "consent.detach",
+    "params": {
+      "elicitation_id": "card-1",
+      "session_ended": true
+    }
+  },
+  "session": null
+}

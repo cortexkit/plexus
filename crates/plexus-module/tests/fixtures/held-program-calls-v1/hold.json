@@ -1,0 +1,48 @@
+{
+  "reply": {
+    "content": [
+      {
+        "text": "Waiting for the person to approve Zeta edit. The result comes once they have answered.",
+        "type": "text"
+      }
+    ],
+    "held": {
+      "detail": {
+        "elicitation_id": "card-1"
+      },
+      "reason": "consent"
+    }
+  },
+  "request": {
+    "arguments": {
+      "page": "Garden plan"
+    },
+    "call_key": "run-1/save",
+    "name": "zeta_edit"
+  },
+  "route": {
+    "call_mode": "codemode",
+    "consumer_capabilities": [
+      "tool-result/v1",
+      "held-reply/v1"
+    ],
+    "principal": {
+      "kind": "reserved",
+      "module_id": "basal"
+    },
+    "scope": {
+      "attributes": {
+        "agent_id": "agent-a",
+        "run_id": "run-of-program-1"
+      },
+      "kind": "ephemeral",
+      "owner": {
+        "kind": "reserved",
+        "module_id": "prefrontal"
+      },
+      "owner_authorized": true,
+      "ref": "program-1",
+      "scope_epoch": 1
+    }
+  }
+}

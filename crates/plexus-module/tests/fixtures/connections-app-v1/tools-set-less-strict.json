@@ -1,0 +1,25 @@
+{
+  "check": {
+    "kind": "operation",
+    "op": "operator.confirm",
+    "operation": "connections.tools.set",
+    "route_channel": 17,
+    "route_epoch": 3,
+    "summary": "Treat tool \"remove\" on \"Demo Service\" as one that changes data, no longer as destructive"
+  },
+  "reply": {
+    "body": {
+      "outcome": "updated",
+      "tool": "remove"
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "connections.tools.set",
+    "params": {
+      "connection_id": "server-demo",
+      "label": "write",
+      "tool": "remove"
+    }
+  }
+}

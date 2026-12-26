@@ -431,6 +431,30 @@
       }
     }
   },
+  "policies_set_ask_first_where_blocked": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "policies.set",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Stop blocking calls to send mail with Test Mail (work); ask first unless you always allowed it"
+    },
+    "reply": {
+      "body": {
+        "outcome": "set"
+      },
+      "type": "Response"
+    },
+    "request": {
+      "method": "policies.set",
+      "params": {
+        "action": "send",
+        "connection_id": "shared",
+        "effect": "ask_first"
+      }
+    }
+  },
   "policies_set_check_declined": {
     "check": {
       "kind": "operation",
