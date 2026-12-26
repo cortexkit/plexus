@@ -17,7 +17,6 @@ use crate::mcp_payload::{
 use crate::mcp_remote::{classify_json_rpc_error, json_rpc_error_response, DiscoveredAction};
 use crate::transport::{
     Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
-    OPERATOR_DIAGNOSTIC_MESSAGE,
 };
 use crate::ResolvedCredential;
 
@@ -598,7 +597,10 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
                 }
                 response
             }
-            Err(McpRouteError::NotSent) => TransportResponse::transient_not_sent(),
+            Err(McpRouteError::NotSent) => TransportResponse {
+                error_message: local_program_text("adapter_unavailable").map(str::to_owned),
+                ..TransportResponse::transient_not_sent()
+            },
             Err(McpRouteError::OutcomeUnknown) => TransportResponse::unknown(),
             Err(McpRouteError::Protocol) => {
                 TransportResponse::unknown_with_error("mcp_protocol_error")
@@ -632,15 +634,82 @@ enum ExpectDigestError {
     CapabilityUnknown,
 }
 
+/// What the caller reads for a local program's error or for a refusal of the
+/// adapter that runs it. `None` for a code of neither. The log keeps only the
+/// code and a size, because a program's own words can repeat its environment, so
+/// none of these texts sends anyone to the log.
+pub(crate) fn local_program_text(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "mcp_tool_error" => {
+            "The program on this computer reported an error. The person can start the program in a \
+             terminal to see its own message."
+        }
+        "spawn_failed" => {
+            "The program on this computer didn't start. The person can start it in a terminal to \
+             see its own message."
+        }
+        "initialize_failed" => {
+            "The program on this computer was started but didn't get ready for calls. The person \
+             can start it in a terminal to see its own message."
+        }
+        "child_unresponsive" => {
+            "The program on this computer took too long to answer. It isn't known whether it did \
+             what was asked. The person can start the program in a terminal to see its own message."
+        }
+        "call_outcome_unknown" => {
+            "The program on this computer ended before it answered. It isn't known whether it did \
+             what was asked. The person can start the program in a terminal to see its own message."
+        }
+        "child_framing_error" => {
+            "The program on this computer sent an answer that is too long or can't be read. It \
+             isn't known whether it did what was asked. The person can start the program in a \
+             terminal to see its own message."
+        }
+        "child_capacity" => {
+            "Too many calls to programs on this computer are running. Nothing was sent. Try again \
+             in a moment."
+        }
+        "server_unknown" => {
+            "This computer's settings for local programs don't have this program any more. Nothing \
+             was sent."
+        }
+        "server_disabled" => {
+            "The program is turned off in this computer's settings for local programs. Nothing was \
+             sent."
+        }
+        "server_changed" => {
+            "The program's settings changed since the person last reviewed them. Nothing was sent. \
+             The person can accept the change in the desktop app on this computer."
+        }
+        "bad_request" | "invalid_params" => {
+            "The part of CortexKit that runs programs on this computer didn't accept this call. \
+             Nothing was sent to the program."
+        }
+        "adapter_unavailable" => {
+            "The part of CortexKit that runs programs on this computer didn't answer. Nothing was \
+             sent. Try again in a moment."
+        }
+        _ => return None,
+    })
+}
+
+/// A failed local call with the text of its code.
+fn with_local_text(mut response: TransportResponse) -> TransportResponse {
+    if let Some(text) = response.error_code.as_deref().and_then(local_program_text) {
+        response.error_message = Some(text.to_string());
+    }
+    response
+}
+
 /// A local call refused before sending because it is not yet known whether
 /// the adapter checks the reviewed digest. Retried once the catalog answers.
 fn adapter_unavailable() -> TransportResponse {
-    TransportResponse {
+    with_local_text(TransportResponse {
         transmission: TransmissionState::NotSent,
         retryability: Retryability::AutoRetryable,
         response: None,
         error_code: Some("adapter_unavailable".to_string()),
-        error_message: Some(OPERATOR_DIAGNOSTIC_MESSAGE.to_string()),
+        error_message: None,
         vendor_request_id: None,
         served_from: None,
         observed_at_ms: None,
@@ -648,7 +717,7 @@ fn adapter_unavailable() -> TransportResponse {
         error_signal: None,
         rejected_query: None,
         scope_challenge: None,
-    }
+    })
 }
 
 fn adapter_request(server: String, op: &str, params: Value) -> Value {
@@ -825,7 +894,7 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
             {
                 log_tool_error(&result);
                 return with_provenance(
-                    TransportResponse::vendor_error("mcp_tool_error"),
+                    with_local_text(TransportResponse::vendor_error("mcp_tool_error")),
                     served_from,
                     observed_at_ms,
                 );
@@ -906,16 +975,15 @@ fn adapter_refusal_response(
         })
         .flatten();
     // The adapter's message can carry file paths or a program's text, which
-    // can repeat its environment. The agent gets the fixed phrase every other
-    // vendor failure gets and the operator log gets the code and the
-    // message's length; the closed refusal code still says what happened.
+    // can repeat its environment. The agent gets a fixed text for the closed
+    // refusal code, and the operator log gets the code and the message's length.
     log_adapter_refusal(&code, &message);
-    TransportResponse {
+    with_local_text(TransportResponse {
         transmission,
         retryability,
         response: None,
         error_code: Some(code),
-        error_message: Some(OPERATOR_DIAGNOSTIC_MESSAGE.to_string()),
+        error_message: None,
         vendor_request_id: None,
         served_from: None,
         observed_at_ms: None,
@@ -923,7 +991,7 @@ fn adapter_refusal_response(
         error_signal: None,
         rejected_query: None,
         scope_challenge: None,
-    }
+    })
 }
 
 /// Logs a tool result marked `isError`. A local program's error text can
@@ -1376,7 +1444,7 @@ mod tests {
     }
 
     #[test]
-    fn vendor_tool_error_points_to_operator_log_without_echoing_payload() {
+    fn a_tool_error_names_the_terminal_and_echoes_no_payload() {
         let (transport, peer) = transport();
         peer.push_success(
             McpRouteServedFrom::Live,
@@ -1391,7 +1459,11 @@ mod tests {
         );
         assert_eq!(response.error_code.as_deref(), Some("mcp_tool_error"));
         let message = response.error_message.as_deref().expect("agent error text");
-        assert!(message.contains("ck module logs plexus"), "{message}");
+        // The log has only the size of the error, so the reply must not send
+        // anyone there.
+        assert!(message.contains("reported an error"), "{message}");
+        assert!(message.contains("in a terminal"), "{message}");
+        assert!(!message.contains("log"), "{message}");
         assert!(!message.contains("ghs_SECRET123"), "{message}");
         assert!(!message.contains("?token=abc"), "{message}");
         let line = crate::test_log_capture::capture_logs(|| {
@@ -1552,10 +1624,24 @@ mod tests {
                 detail: None,
             });
             assert_eq!(response.error_code.as_deref(), Some(code));
+            let text = local_program_text(code).unwrap_or_else(|| panic!("{code} has no text"));
             assert_eq!(
                 response.error_message.as_deref(),
-                Some(OPERATOR_DIAGNOSTIC_MESSAGE),
+                Some(text),
                 "{code} relayed adapter text to the agent: {response:?}"
+            );
+            // The log line below has no diagnostic that a text could promise.
+            assert!(!text.contains("log"), "{code}: {text}");
+            // "Nothing was sent" may only stand where that is certain.
+            assert_eq!(
+                text.contains("It isn't known whether"),
+                response.transmission == TransmissionState::OutcomeUnknown,
+                "{code}: {text}"
+            );
+            assert!(
+                !text.contains("Nothing was sent")
+                    || response.transmission == TransmissionState::NotSent,
+                "{code}: {text}"
             );
         }
         let line = crate::test_log_capture::capture_logs(|| {
@@ -1820,6 +1906,57 @@ mod tests {
             subscription.subscription_id,
             peer,
         )
+    }
+
+    /// An unknown outcome has no message of its own on the way to the caller, so
+    /// the cause has to go beside it.
+    #[test]
+    fn a_program_that_took_too_long_is_named_as_the_cause() {
+        let (_poller, engine, path, _subscription, peer) = route_poller_fixture("too-long");
+        engine
+            .store()
+            .insert_grant(&GrantInput {
+                grant_id: "route-invoke-grant".to_string(),
+                principal: "direct".to_string(),
+                connection_id: "route-connection".to_string(),
+                grantee_principal: "direct".to_string(),
+                risk_ceiling: "read".to_string(),
+                action_selectors: vec!["read_feed".to_string()],
+                authority_kind: "invoke".to_string(),
+                expires_at: None,
+            })
+            .expect("insert invoke grant");
+        let call = || {
+            let reservation = engine
+                .authorize(crate::AuthorizationRequest::new(
+                    "direct",
+                    "route-connection",
+                    "read_feed",
+                    json!({}),
+                ))
+                .expect("authorize the read");
+            engine.revalidate_and_dispatch(&reservation)
+        };
+        peer.push_error("child_unresponsive");
+        let result = call();
+        assert_eq!(result.outcome, crate::TransportOutcome::OutcomeUnknown);
+        assert_eq!(
+            result.unknown_cause,
+            local_program_text("child_unresponsive")
+        );
+        assert!(result.unknown_cause.is_some());
+
+        peer.push_error("spawn_failed");
+        let result = call();
+        assert_eq!(result.unknown_cause, None);
+        assert_eq!(
+            result.outcome,
+            crate::TransportOutcome::NotSent {
+                code: "spawn_failed".into(),
+                message: local_program_text("spawn_failed").unwrap().into(),
+            }
+        );
+        let _ = std::fs::remove_file(path);
     }
 
     /// A `spawn_failed` refusal means the local MCP adapter could not start

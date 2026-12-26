@@ -16,7 +16,7 @@ use crate::{
     ModuleError, ModuleState,
 };
 use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk};
-use plexus_core::storage::catalog_plugins::{Install, PluginCapability};
+use plexus_core::storage::catalog_plugins::{may_use_its_sign_in, Install, PluginCapability};
 use plexus_core::PlexusStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -30,6 +30,10 @@ pub(super) const CHECK_REPLACES_CAPABILITY: &str = "ck-catalog-consumer-check-re
 pub(super) const SERVICE: &str = "catalog-consumer";
 pub(super) const CHECK: &str = "catalog_consumer.check";
 pub(super) const PREFETCH: &str = "catalog_consumer.prefetch";
+
+/// The refusal of another publisher's plugin that asks for a stored key, or for
+/// a sign-in that isn't made for its own server address.
+const SIGN_IN_PUBLISHER: &str = "plugin_sign_in_publisher";
 
 /// Asking Approvals takes up to five seconds and reading the Fonsos three.
 const TIME_FOR_GRANTS: Duration = Duration::from_secs(10);
@@ -414,8 +418,12 @@ async fn review_packages(
             Ok(reviewed) => reviewed,
             // The exact installed pin was reviewed when it was installed. A package
             // published in a format this build no longer reads stays usable, and is
-            // left out of the review instead of refusing every other package.
-            Err(error) if unchanged && error.code == "manifest_invalid" => {
+            // left out of the review instead of refusing every other package. So does a
+            // plugin of another publisher from before its kind of sign-in was refused:
+            // it stays installed and never gets one.
+            Err(error)
+                if unchanged && matches!(error.code, "manifest_invalid" | SIGN_IN_PUBLISHER) =>
+            {
                 // Entorhinal requires a card line for every plain entry it sends,
                 // even in a generation check that shows no card.
                 let title = install
@@ -670,7 +678,23 @@ async fn review_package(
 ) -> Result<ReviewedPackage, Refusal> {
     refuse_local_scope(&package.name)?;
     let bytes = blobs::manifest(package, peer).await?;
-    review_package_bytes(package, peer, key_is_taken, version, &bytes).await
+    let reviewed = review_package_bytes(package, peer, key_is_taken, version, &bytes).await?;
+    if let Some(connector) = &reviewed.connector {
+        refuse_borrowed_sign_in(&package.name, &connector.manifest.manifest)?;
+    }
+    Ok(reviewed)
+}
+
+/// Another publisher's package can name any provider beside its own server
+/// address, and the stored key or sign-in would be sent there.
+fn refuse_borrowed_sign_in(package: &str, manifest: &AppManifest) -> Result<(), Refusal> {
+    if may_use_its_sign_in(package, manifest) {
+        return Ok(());
+    }
+    Err(Refusal::new(
+        SIGN_IN_PUBLISHER,
+        "For now, only plugins from CortexKit can use this kind of sign-in.",
+    ))
 }
 
 fn parse_plugin_manifest(
@@ -741,7 +765,7 @@ async fn review_package_bytes(
     let guide = blobs::read_member(package, &capability.guide, body::GUIDE_LIMIT, peer).await?;
     let guide = String::from_utf8(guide)
         .map_err(|_| body::invalid("body.capability.guide", "expected UTF-8 text"))?;
-    let mut card = render_card(&manifest.manifest)?;
+    let mut card = render_card(&package.name, &manifest.manifest)?;
     review::append_card_scopes(&mut card, oauth_profile, &scopes);
     Ok(ReviewedPackage {
         connector: Some(ReviewedConnector {
@@ -794,7 +818,7 @@ fn action_counts(manifest: &AppManifest) -> (usize, usize) {
     (reads, manifest.actions_baseline.len() - reads)
 }
 
-fn render_card(manifest: &AppManifest) -> Result<String, Refusal> {
+fn render_card(package: &str, manifest: &AppManifest) -> Result<String, Refusal> {
     let host = manifest.transport.fixed_host().ok_or_else(|| {
         Refusal::new(
             "connector_manifest_invalid",
@@ -821,7 +845,7 @@ fn render_card(manifest: &AppManifest) -> Result<String, Refusal> {
         "{}\nCalls: mcp_remote · {host}\nSign-in: {auth}\n",
         card_label(&manifest.name)
     );
-    review::append_server_tools_card(&mut card, manifest);
+    review::append_server_tools_card(&mut card, package, manifest);
     Ok(card)
 }
 

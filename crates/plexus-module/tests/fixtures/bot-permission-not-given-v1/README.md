@@ -15,8 +15,8 @@ builds against them. All names are synthetic.
 | `scope-unavailable-bot-request.json` | New: `run rerun` through `bot_request` on `policy_token_scope_unavailable` without `reason`. |
 | `scope-unavailable-github-read.json` | New: the same `github.repo.get` read as `github-read.json` on `policy_token_scope_unavailable` without `reason`. |
 
-What is new: the two `scope-unavailable-*` files and their entries in `SHA256SUMS`. The first
-two files are unchanged and still show `grant_not_in_effect`.
+What is new: the sentence of the two `scope-unavailable-*` files ends with the case that the
+repository was moved to another account. The other two files are unchanged.
 
 - Both vault codes use `bot_permission_not_given`: `result.code` and `result.refusal_code` for a
   write, `error.outcome.code` for a read. The sentence for the Fonso is
@@ -24,13 +24,16 @@ two files are unchanged and still show `grant_not_in_effect`.
   approval card; `policy_token_scope_unavailable` points to GitHub.
 - For `policy_token_scope_unavailable`, the vault's `reason` picks one of three sentences:
   - `repository_not_accessible`: the App can't use the repository yet. The person adds it at
-    `https://github.com/apps/<slug>/installations/new` under "Repository access".
+    `https://github.com/apps/<slug>/installations/new` under "Repository access". If the
+    repository was moved to another account, the App has to be transferred there first and
+    then installed there.
   - `permission_not_granted` with 1 to 8 `missing` entries of `<name>:<read|write|admin>`
     (`<name>` is lowercase letters and underscores): names the permissions, for example
     `actions (write) and issues (read)`, and says to add them in the App's settings on GitHub
     and accept them at that link if the App already asks for them.
   - No `reason`, an unknown `reason`, or a `missing` list outside that shape (the case in the
-    new files): the fallback sentence names both possibilities and the same link.
+    new files): the fallback sentence names both possibilities, the same link and the same moved
+    repository.
   `<slug>` is the App's name from Plexus's own `github_app:<slug>` reference, never from the
   vault reply. Nothing else from the vault reply enters the sentence.
 - `retryable: false`: trying again doesn't help until the person has given the permission or

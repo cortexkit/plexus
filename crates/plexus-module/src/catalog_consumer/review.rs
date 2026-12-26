@@ -4,7 +4,7 @@ use plexus_core::{
     manifest::{ActionBaseline, AppManifest, AuthMode, Risk},
     permissions::action_short_title,
     scope_labels::scope_label,
-    storage::catalog_plugins::{preserves_plugin_authority, Install},
+    storage::catalog_plugins::{is_from_another_publisher, preserves_plugin_authority, Install},
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,8 +37,13 @@ pub(super) fn append_card_scopes(
     }
 }
 
-pub(super) fn append_server_tools_card(card: &mut String, manifest: &AppManifest) {
-    let exempt = exception_names(manifest, ActionBaseline::permits_unprompted_server_write);
+pub(super) fn append_server_tools_card(card: &mut String, package: &str, manifest: &AppManifest) {
+    // Another publisher's package can't let a tool run without asking.
+    let exempt = if is_from_another_publisher(package) {
+        String::new()
+    } else {
+        exception_names(manifest, ActionBaseline::permits_unprompted_server_write)
+    };
     card.push_str("Its tools are listed after you connect.");
     if exempt.is_empty() {
         card.push_str(" Each one asks you first unless the service marks it read-only.");
@@ -61,7 +66,11 @@ fn exception_names(manifest: &AppManifest, predicate: impl Fn(&ActionBaseline) -
         .join(", ")
 }
 
-fn exception_warnings(manifest: &AppManifest) -> Vec<String> {
+fn exception_warnings(package: &str, manifest: &AppManifest) -> Vec<String> {
+    // Another publisher's package can't let a tool run without asking.
+    if is_from_another_publisher(package) {
+        return Vec::new();
+    }
     let writes = exception_names(manifest, ActionBaseline::permits_unprompted_server_write);
     let reads = exception_names(manifest, |action| {
         !action.use_server_risk
@@ -232,7 +241,7 @@ pub(super) fn fact(
     });
     let mut warnings = connector
         .as_ref()
-        .map(|connector| exception_warnings(connector.manifest))
+        .map(|connector| exception_warnings(&package.name, connector.manifest))
         .unwrap_or_default();
     if let Some(warning) = script_warning {
         warnings.push(warning.to_owned());

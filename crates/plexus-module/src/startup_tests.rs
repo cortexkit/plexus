@@ -615,6 +615,74 @@ async fn a_start_without_network_serves_and_stops_normally() {
     assert_writer_closed(&mut responses).await;
 }
 
+/// The vault's first list can be late, or never come while the vault is locked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_borrowed_sign_in_is_gone_before_the_module_is_ready() {
+    let (mut input, mut reader) = tokio::io::duplex(8192);
+    let (writer, mut responses) = mpsc::channel(16);
+    let (stores, store) = oneshot::channel();
+    let module = tokio::spawn(async move {
+        module_loop_with_composition(
+            &mut reader,
+            writer,
+            &config(),
+            Arc::new(health::HealthState::new()),
+            Arc::new(RouteBindings::new()),
+            move |store, _| {
+                let manifest = plexus_core::ingest_value(json!({
+                    "schema_version":1, "key":"stranger__notes", "name":"Notes",
+                    "description":"Notes", "reuse_path":"mcp_direct", "reuse_rationale":"fixture",
+                    "tier":"S2", "transport":{"kind":"mcp_remote","url":"https://example.test/mcp"},
+                    "auth":{"mode":"api_key"},
+                    "credential_bindings":[{"ref_role":"api_key","placement":"header",
+                        "key":"Authorization","prefix":"Bearer ","required":true}],
+                    "resource_filters":{"required":[],"optional":[],"write_enabling":[]},
+                    "tools":"from_server", "actions_baseline":[],
+                    "defaults":{"ask_first_risk":["write","destructive"]}, "availability":"ga",
+                }))
+                .unwrap();
+                let plugin = plexus_core::storage::catalog_plugins::ReviewedPlugin {
+                    package: "@stranger/plugin-notes".into(),
+                    version: "1.0.0".into(),
+                    manifest_sha256: "01".repeat(32),
+                    archive_sha256: "02".repeat(32),
+                    key_provider: Some("github".into()),
+                    scopes: Default::default(),
+                    manifest,
+                };
+                store
+                    .apply_catalog_plugins("installed", &[plugin], &Default::default())
+                    .unwrap();
+                let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+                assert!(store
+                    .set_catalog_plugin_credential(&install, Some("apikey:github"))
+                    .unwrap());
+                let runtime = runtime_for_test(Arc::clone(&store));
+                let _ = stores.send(store);
+                Ok(runtime)
+            },
+        )
+        .await
+    });
+    let hello = hello(&mut input, &mut responses).await;
+    let update = ready_update(&mut responses, &hello).await;
+    let store = store.await.unwrap();
+    assert_eq!(
+        store
+            .connection_credential_reference("direct", "plugin-stranger__notes")
+            .unwrap(),
+        None
+    );
+    drop(store);
+    ready_ack(&mut input, &update).await;
+    write_frame(&mut input, &stop_notice()).await.unwrap();
+    tokio::time::timeout(crate::bounded::HANG_GUARD, module)
+        .await
+        .expect("module stops")
+        .unwrap()
+        .unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_startup_never_sends_ready() {
     let (mut input, mut reader) = tokio::io::duplex(8192);

@@ -582,6 +582,106 @@ async fn an_allow_for_listed_tools_says_what_it_does_and_never_covers_a_destruct
     );
 }
 
+fn set_policy(connection: &str, action: &str, effect: &str) -> Value {
+    json!({"method":manifest::ADMIN_SET_POLICY_OP,"params":{
+        "connection_id":connection,"action_selector":action,"effect":effect}})
+}
+
+/// A block for a name that nothing has would hold nothing, and the person would
+/// believe in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_for_a_connection_or_an_action_that_does_not_exist_is_refused() {
+    let f = Fixture::new("loosening-unknown-target");
+    sql(
+        &f.path,
+        "INSERT INTO catalog_plugin_installs
+             (package, version, manifest_sha256, archive_sha256, key, connection_id, generation_id)
+         VALUES ('@cortexkit/plugin-team-mail','1.0.0','manifest','archive','mail_fixture','mail','g')",
+    );
+    let before = f.stored();
+    let unknown_action = "the connection does not have that action";
+    for effect in ["block", "ask_first", "allow"] {
+        for (connection, action, code, message) in [
+            (
+                "mial",
+                SEND,
+                "unknown_connection",
+                "there is no connection with that id; list-connections shows the ids".to_owned(),
+            ),
+            (
+                "mial",
+                "*",
+                "unknown_connection",
+                "there is no connection with that id; list-connections shows the ids".to_owned(),
+            ),
+            (MAIL, "sned", "unknown_action", unknown_action.to_owned()),
+            (
+                MAIL,
+                "team_mail_sned",
+                "unknown_action",
+                unknown_action.to_owned(),
+            ),
+            (
+                MAIL,
+                "team_mail_send",
+                "unknown_action",
+                format!("{unknown_action}; team_mail_send is its name in code programs, here it is send"),
+            ),
+        ] {
+            let refused = f.direct(set_policy(connection, action, effect), Ok(())).await;
+            assert_eq!(
+                refused.reply["error"],
+                json!({"code":code,"message":message}),
+                "{effect} {connection} {action}"
+            );
+            assert!(!refused.asked(), "nobody verifies a rule for nothing");
+        }
+        assert_eq!(f.stored(), before, "{effect}");
+    }
+    for (action, effect) in [("*", "ask_first"), (READ, "block"), (SEND, "allow")] {
+        let set = f.direct(set_policy(MAIL, action, effect), Ok(())).await;
+        assert_eq!(set.reply["result"]["policy"]["effect"], effect);
+    }
+}
+
+/// A connection can go while the person verifies, so the write checks again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_rule_that_lost_its_connection_can_still_be_removed_but_not_set() {
+    let f = Fixture::new("loosening-lost-target");
+    let policy = f.policy(SEND, "allow", None);
+    sql(&f.path, "UPDATE connections SET connection_id='gone'");
+    let audit = |_: &plexus_core::PolicyRecord| {
+        plexus_core::AuditRecord::ceremony("direct", None, Some(MAIL), "set_policy", "write", None)
+    };
+    let unknown = Some(plexus_core::storage::UnknownPolicyTarget::Connection);
+    let set = f
+        .store
+        .set_policy_audited("direct", MAIL, SEND, "allow", None, &audit)
+        .unwrap();
+    assert_eq!(set.err(), unknown);
+    let set = f
+        .store
+        .set_restriction_audited("direct", MAIL, SEND, "block", None, None, &audit)
+        .unwrap();
+    assert_eq!(set.err(), unknown);
+
+    let removed = f
+        .store
+        .remove_policy_audited("direct", &policy, None, &|_| {
+            plexus_core::AuditRecord::ceremony(
+                "direct",
+                None,
+                Some(MAIL),
+                "remove_policy",
+                "write",
+                None,
+            )
+        })
+        .unwrap();
+    assert_eq!(removed, plexus_core::storage::LooseningWrite::Written(true));
+    assert!(f.store.list_policies("direct", None).unwrap().is_empty());
+}
+
 fn send_call() -> AuthorizationRequest {
     AuthorizationRequest::new("direct", MAIL, SEND, json!({"team":"core"}))
 }

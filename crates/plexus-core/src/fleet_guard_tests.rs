@@ -8,7 +8,7 @@ use cortexkit_fleet_guard::cortexkit_fleet_records::KeyBook;
 use cortexkit_fleet_guard::{Env, Guard, State};
 use serde_json::json;
 
-const PACKAGE: &str = "@example/plugin-notes";
+const PACKAGE: &str = "@cortexkit/plugin-notes";
 const NOW: u64 = 1_800_000_000_000;
 
 fn manifest(tools: Value) -> AppManifest {
@@ -314,7 +314,7 @@ fn a_server_that_the_person_added_is_never_described() {
 #[test]
 fn a_long_question_is_cut_so_that_every_choice_fits() {
     let manifest = manifest(unasked_tools());
-    let packages: Vec<_> = (0..9).map(|n| format!("@example/plugin-n{n}")).collect();
+    let packages: Vec<_> = (0..9).map(|n| format!("@cortexkit/plugin-n{n}")).collect();
     let plugins: Vec<_> = packages
         .iter()
         .map(|package| {
@@ -376,6 +376,7 @@ fn the_digests_of_a_tool_and_of_a_packages_email_tools_are_pinned() {
         &hash(&json!({"type": "object"})),
         &hash(&marks),
         &marks,
+        false,
     )
     .unwrap();
     assert_eq!(

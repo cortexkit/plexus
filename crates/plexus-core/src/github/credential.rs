@@ -43,6 +43,17 @@ pub(crate) fn permission_not_given(action: &str, repository: &str) -> String {
     )
 }
 
+/// The way out when the repository belongs to another owner now. A bot's app is
+/// private, and GitHub installs such an app only on the account that owns it.
+/// It says no more than GitHub's own pages, read 26 December 2026:
+/// <https://docs.github.com/en/apps/maintaining-github-apps/transferring-ownership-of-a-github-app>
+/// and <https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party>.
+const REPOSITORY_MOVED: &str =
+    "If the repository was moved to another account or an organization, that page doesn't offer it \
+     until the app belongs to that account, too: the person transfers the app to it, in the app's \
+     settings at GitHub under \"Advanced\", and then installs it there. In an organization, an \
+     owner may have to install it.";
+
 /// What the Fonso reads with [`PERMISSION_NOT_GIVEN`] after the vault's
 /// grants-mode `policy_token_scope_unavailable`. `slug` comes from Plexus's own
 /// `github_app:<slug>` reference and `reason` is already checked, so the vault
@@ -57,7 +68,8 @@ pub(crate) fn app_scope_unavailable(
     match reason {
         Some(ScopeReason::RepositoryNotAccessible) => format!(
             "Your GitHub bot's app can't use {repository} yet ({action}). The person adds it at \
-             https://github.com/apps/{slug}/installations/new, under \"Repository access\"."
+             https://github.com/apps/{slug}/installations/new, under \"Repository access\". \
+             {REPOSITORY_MOVED}"
         ),
         Some(ScopeReason::MissingPermissions(permissions)) => {
             let listed: Vec<String> = permissions
@@ -76,7 +88,8 @@ pub(crate) fn app_scope_unavailable(
             "Your GitHub bot's app can't do this at GitHub yet ({action} on {repository}). \
              Mostly the app can't use the repository: the person adds it at \
              https://github.com/apps/{slug}/installations/new, under \"Repository access\". \
-             If it's there already, the app lacks a permission, or a new one waits there to be accepted."
+             If it's there already, the app lacks a permission, or a new one waits there to be accepted. \
+             {REPOSITORY_MOVED}"
         ),
     }
 }

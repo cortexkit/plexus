@@ -16,6 +16,8 @@ mod access;
 mod added;
 #[path = "catalog_plugins/local_reviews.rs"]
 mod local_reviews;
+#[path = "catalog_plugins/publisher.rs"]
+mod publisher;
 #[path = "catalog_plugins/skills.rs"]
 mod skills;
 use access::records::{accept_reach_on_conn, forget_reach_on_conn};
@@ -40,6 +42,7 @@ pub use added::{
 };
 pub use local_reviews::AcceptLocalChange;
 pub(super) use local_reviews::{accept_recorded_entry, change_on_conn, LocalServerChange};
+pub use publisher::{is_from_another_publisher, is_general_mcp_sign_in, may_use_its_sign_in};
 pub use skills::{
     GrantedSkillPackage, PluginSkill, PluginSkillFile, PluginSkillIndex, PluginSkillProblem,
 };

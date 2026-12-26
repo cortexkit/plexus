@@ -224,7 +224,12 @@ pub(super) fn dispatch_response(outcome: DispatchOutcome) -> Value {
         TransportOutcome::OutcomeUnknown => (
             "outcome_unknown",
             None,
-            Some("vendor outcome is unresolved".to_string()),
+            Some(
+                outcome
+                    .unknown_cause
+                    .unwrap_or("vendor outcome is unresolved")
+                    .to_string(),
+            ),
         ),
         TransportOutcome::NotSent { code, message } => {
             ("not_sent", Some(json!({"code": code})), Some(message))

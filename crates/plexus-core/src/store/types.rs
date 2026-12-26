@@ -961,6 +961,10 @@ pub struct GrantSummary {
     /// gone, which is itself worth showing rather than hiding.
     pub app_key: Option<String>,
     pub grantee_principal: String,
+    /// The one Fonso that the module holds it for. `None` when it counts for
+    /// the module itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     pub risk_ceiling: String,
     pub action_selectors: Vec<String>,
     pub authority_kind: String,
@@ -1130,6 +1134,13 @@ pub enum OwnedPolicyOutcome {
     Unchanged,
     ConnectionNotFound,
     ActionNotFound,
+}
+
+/// Why a policy wasn't stored: nothing exists that it could apply to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnknownPolicyTarget {
+    Connection,
+    Action,
 }
 
 /// A stored `ask_first` or `block` that a new restriction would weaken.

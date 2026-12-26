@@ -212,10 +212,16 @@ fn scope_reply(extra: Value) -> Value {
     json!({"result":{"error":error}})
 }
 
+const MOVED: &str =
+    "If the repository was moved to another account or an organization, that page doesn't offer it \
+     until the app belongs to that account, too: the person transfers the app to it, in the app's \
+     settings at GitHub under \"Advanced\", and then installs it there. In an organization, an \
+     owner may have to install it.";
+
 fn app_repo_sentence(action: &str) -> String {
     format!(
         "Your GitHub bot's app can't use {REPO} yet ({action}). The person adds it at \
-         https://github.com/apps/app-fixture/installations/new, under \"Repository access\"."
+         https://github.com/apps/app-fixture/installations/new, under \"Repository access\". {MOVED}"
     )
 }
 
@@ -233,7 +239,8 @@ fn app_fallback_sentence(action: &str) -> String {
         "Your GitHub bot's app can't do this at GitHub yet ({action} on {REPO}). \
          Mostly the app can't use the repository: the person adds it at \
          https://github.com/apps/app-fixture/installations/new, under \"Repository access\". \
-         If it's there already, the app lacks a permission, or a new one waits there to be accepted."
+         If it's there already, the app lacks a permission, or a new one waits there to be accepted. \
+         {MOVED}"
     )
 }
 

@@ -1306,6 +1306,9 @@ impl CatalogReconciler {
             let hold_all = local.is_some_and(|record| !record.reviewed());
             let local_address = local.map(LocalServerRecord::tool_listing_address);
             let address = local_address.as_deref().unwrap_or(&manifest.transport.url);
+            let only_tightens = self
+                .store
+                .is_another_publishers_plugin(principal, connection_id)?;
             let observations = discovered
                 .iter()
                 .filter_map(|tool| {
@@ -1315,6 +1318,7 @@ impl CatalogReconciler {
                         manifest,
                         tool,
                         baseline.get(tool.name.as_str()).copied(),
+                        only_tightens,
                     )
                     .transpose()
                 })
@@ -1499,31 +1503,49 @@ impl CatalogReconciler {
 /// The label a server-listed tool has before the person chooses one: from the
 /// reviewed manifest entry when that decides it, otherwise from what the
 /// server says about the tool.
+///
+/// With `only_tightens`, for a plugin of another publisher, the package's
+/// label counts only where it is stricter than the server's, and a tool that
+/// the server doesn't describe stays unclassified whatever the package says.
 pub(crate) fn server_label(
     reviewed: Option<&crate::manifest::ActionBaseline>,
     annotations: &serde_json::Value,
+    only_tightens: bool,
 ) -> (Risk, &'static str, &'static str) {
     let hint = |key| annotations.get(key).and_then(serde_json::Value::as_bool) == Some(true);
-    // An exemption cannot replace the server's risk label: a tool may have
-    // changed since the exemption was reviewed.
-    if let Some(reviewed) = reviewed
-        .filter(|action| !action.use_server_risk && !action.permits_unprompted_server_write())
-    {
-        let label = match reviewed.risk {
-            Risk::Read => "read",
-            Risk::Write => "write",
-            Risk::Destructive => "destructive",
-        };
-        (reviewed.risk, label, "reviewed")
-    } else if hint("readOnlyHint") {
-        (Risk::Read, "read", "server")
+    let (server_risk, server_label) = if hint("readOnlyHint") {
+        (Risk::Read, "read")
     } else if hint("destructiveHint") {
-        (Risk::Write, "destructive", "server")
+        (Risk::Write, "destructive")
     } else if annotations.is_object() {
-        (Risk::Write, "write", "server")
+        (Risk::Write, "write")
     } else {
-        (Risk::Write, "unclassified", "server")
-    }
+        (Risk::Write, "unclassified")
+    };
+    let strictness = |label: &str| match label {
+        "read" => 0,
+        "destructive" => 2,
+        _ => 1,
+    };
+    reviewed
+        .filter(|action| !action.use_server_risk)
+        .map(|action| match action.risk {
+            Risk::Read => (action, "read"),
+            Risk::Write => (action, "write"),
+            Risk::Destructive => (action, "destructive"),
+        })
+        .filter(|&(action, label)| {
+            if only_tightens {
+                annotations.is_object() && strictness(label) > strictness(server_label)
+            } else {
+                // An exemption cannot replace the server's risk label: a tool may have
+                // changed since the exemption was reviewed.
+                !action.permits_unprompted_server_write()
+            }
+        })
+        .map_or((server_risk, server_label, "server"), |(action, label)| {
+            (action.risk, label, "reviewed")
+        })
 }
 
 fn server_observation(
@@ -1532,6 +1554,7 @@ fn server_observation(
     manifest: &AppManifest,
     tool: &DiscoveredAction,
     reviewed: Option<&crate::manifest::ActionBaseline>,
+    only_tightens: bool,
 ) -> Result<Option<ServerObservation>, CatalogError> {
     let annotations = tool
         .annotations
@@ -1543,9 +1566,9 @@ fn server_observation(
         return Ok(None);
     };
     let hint = |key| annotations.get(key).and_then(serde_json::Value::as_bool) == Some(true);
-    let write_exemption =
-        reviewed.is_some_and(crate::manifest::ActionBaseline::permits_unprompted_server_write);
-    let (risk, label, label_source) = server_label(reviewed, &annotations);
+    let write_exemption = !only_tightens
+        && reviewed.is_some_and(crate::manifest::ActionBaseline::permits_unprompted_server_write);
+    let (risk, label, label_source) = server_label(reviewed, &annotations, only_tightens);
     let tags = [
         ("idempotentHint", "repeatable"),
         ("openWorldHint", "external"),
@@ -1705,7 +1728,7 @@ mod tests {
             )
             .unwrap();
             let observed =
-                server_observation("direct", "connection", &test_manifest(), &tool, None)
+                server_observation("direct", "connection", &test_manifest(), &tool, None, false)
                     .unwrap()
                     .unwrap();
             assert_eq!(

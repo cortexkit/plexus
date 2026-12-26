@@ -1108,6 +1108,8 @@ pub struct DispatchOutcome {
     pub(crate) rejected_query: Option<crate::transport::RejectedQuery>,
     /// See [`crate::transport::TransportResponse::scope_challenge`].
     pub scope_challenge: Option<crate::scope_challenge::ScopeChallenge>,
+    /// Why the outcome is unknown, for a program on this computer.
+    pub unknown_cause: Option<&'static str>,
     pub outcome: TransportOutcome,
 }
 
@@ -1146,6 +1148,7 @@ impl DispatchOutcome {
             error_signal: None,
             rejected_query: None,
             scope_challenge: None,
+            unknown_cause: None,
             reconciliation: None,
             reservation_id: reservation.reservation_id.clone(),
             transmission: TransmissionState::NotSent,
@@ -2972,6 +2975,7 @@ where
                         error_signal: response.error_signal,
                         rejected_query: response.rejected_query.clone(),
                         scope_challenge: response.scope_challenge.clone(),
+                        unknown_cause: None,
                         reconciliation: None,
                         reservation_id: reservation.reservation_id.clone(),
                         transmission: response.transmission,
@@ -3026,6 +3030,11 @@ where
             error_signal: response.error_signal,
             rejected_query: response.rejected_query.clone(),
             scope_challenge: response.scope_challenge.clone(),
+            unknown_cause: response
+                .error_code
+                .as_deref()
+                .filter(|_| matches!(outcome, TransportOutcome::OutcomeUnknown))
+                .and_then(crate::mcp_route::local_program_text),
             reconciliation,
             reservation_id: reservation.reservation_id.clone(),
             transmission: response.transmission,
@@ -3101,6 +3110,7 @@ where
                 error_signal: None,
                 rejected_query: None,
                 scope_challenge: None,
+                unknown_cause: None,
                 outcome: TransportOutcome::NotSent {
                     code: crate::scope::APPROVED_WAITING.into(),
                     message:

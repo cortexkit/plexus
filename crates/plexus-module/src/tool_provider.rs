@@ -1277,7 +1277,7 @@ impl PluginSnapshot {
 /// shortened, because a tool name may have 64 characters. The shortened form
 /// ends with a part of the whole name's hash: it stays the same for one server,
 /// and servers whose names only begin alike get different ones.
-fn tool_prefix(package: &str) -> Option<String> {
+pub(super) fn tool_prefix(package: &str) -> Option<String> {
     const LOCAL_NAME_BYTES: usize = 16;
     const HASH_BYTES: usize = 5;
     let slug = package

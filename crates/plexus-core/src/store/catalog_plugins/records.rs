@@ -75,13 +75,26 @@ pub(in crate::storage) fn described_plugins_on_conn(
         let mut digests = accepted.remove(&install.package).unwrap_or_default();
         let own = reach_digest(&manifest, install.key_provider.as_deref(), &install.scopes);
         digests.extend(own.clone());
-        let tools = listed_tools_on_conn(conn, &install.connection_id, &manifest, None)?;
-        let plugin = InstalledPlugin::new(&manifest, digests)
+        let tools = listed_tools_on_conn(conn, &install, &manifest, None)?;
+        let plugin = described(&install, &manifest, digests)
             .with_own_digest(own)
             .with_tools(tools);
         plugins.insert(install.package, plugin);
     }
     Ok(plugins)
+}
+
+fn described(
+    install: &Install,
+    manifest: &AppManifest,
+    accepted: BTreeSet<String>,
+) -> InstalledPlugin {
+    let plugin = InstalledPlugin::new(manifest, accepted);
+    if is_from_another_publisher(&install.package) {
+        plugin.asking_for_every_change()
+    } else {
+        plugin
+    }
 }
 
 /// The installed plugins whose manifest this version can't read. Their grants are still there, but
@@ -111,9 +124,9 @@ pub(in crate::storage) fn described_for_call_on_conn(
     let Ok(manifest) = installed_manifest(conn, &install) else {
         return Ok(None);
     };
-    let tools = listed_tools_on_conn(conn, &install.connection_id, &manifest, Some(tool))?;
+    let tools = listed_tools_on_conn(conn, &install, &manifest, Some(tool))?;
     Ok(Some(
-        InstalledPlugin::new(&manifest, BTreeSet::new()).with_tools(tools),
+        described(&install, &manifest, BTreeSet::new()).with_tools(tools),
     ))
 }
 
@@ -133,7 +146,7 @@ pub(in crate::storage) fn mail_tools_on_conn(
 /// The tools that the plugin's server lists now, or the one of this name.
 fn listed_tools_on_conn(
     conn: &Connection,
-    connection_id: &str,
+    install: &Install,
     manifest: &AppManifest,
     only: Option<&str>,
 ) -> rusqlite::Result<BTreeMap<String, ListedTool>> {
@@ -142,7 +155,8 @@ fn listed_tools_on_conn(
          FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND (?3 IS NULL OR name=?3)
            AND status<>'disabled' AND tool_annotations_hash IS NOT NULL",
     )?;
-    let mut rows = query.query((OWNER, connection_id, only))?;
+    let mut rows = query.query((OWNER, &install.connection_id, only))?;
+    let only_tightens = is_from_another_publisher(&install.package);
     let mut tools = BTreeMap::new();
     while let Some(row) = rows.next()? {
         let name: String = row.get(0)?;
@@ -152,7 +166,8 @@ fn listed_tools_on_conn(
             .transpose()?
             .unwrap_or_default();
         let (schema, marks_hash): (String, String) = (row.get(1)?, row.get(2)?);
-        if let Some(tool) = ListedTool::new(manifest, &name, &schema, &marks_hash, &marks) {
+        let tool = ListedTool::new(manifest, &name, &schema, &marks_hash, &marks, only_tightens);
+        if let Some(tool) = tool {
             tools.insert(name, tool);
         }
     }

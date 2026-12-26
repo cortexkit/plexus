@@ -820,6 +820,7 @@ mod tests {
             error_signal: None,
             rejected_query: None,
             scope_challenge: None,
+            unknown_cause: None,
             outcome,
         })
     }

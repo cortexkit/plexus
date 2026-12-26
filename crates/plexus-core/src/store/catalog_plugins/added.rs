@@ -1,4 +1,5 @@
 use super::*;
+use crate::label_journal::Narrowing;
 use crate::manifest::{ingest_added_local_value, ingest_value, transport_url_is_acceptable};
 use crate::mcp_route::{LocalServerEntry, LocalServerSettings};
 use crate::storage::catalog_store::release_tools_of_returned_program;
@@ -203,6 +204,45 @@ pub enum LocalEntryObservation {
 pub struct AddedMcpTarget {
     pub name: String,
     pub install: Install,
+}
+
+/// A removal is kept the way a built-in connection keeps its decision: as the
+/// revocation of a grant that never existed. The journal beside the database
+/// then replays it into a restored older store. The creation time tells the
+/// removed server from one that is added again later, which can get its id.
+fn removal_id(connection_id: &str, created_at_ms: i64) -> String {
+    format!("lg_added-server:{created_at_ms}:{connection_id}")
+}
+
+/// The added servers that are here although the person removed them. Only a
+/// restored older store has any.
+fn removed_before_on_conn(conn: &Connection) -> rusqlite::Result<Vec<Install>> {
+    let mut removed = Vec::new();
+    for install in installs_on_conn(conn)? {
+        if !is_local_plugin(&install.package) {
+            continue;
+        }
+        let Some(created_at_ms) = created_at_on_conn(conn, &install.connection_id)? else {
+            continue;
+        };
+        if conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM label_grant_revocations WHERE principal=?1 AND grant_id=?2)",
+            (OWNER, removal_id(&install.connection_id, created_at_ms)),
+            |row| row.get(0),
+        )? {
+            removed.push(install);
+        }
+    }
+    Ok(removed)
+}
+
+fn created_at_on_conn(conn: &Connection, connection_id: &str) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "SELECT created_at_ms FROM connections WHERE principal=?1 AND connection_id=?2",
+        (OWNER, connection_id),
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 fn duplicate_on_conn(conn: &Connection, url: &str) -> rusqlite::Result<Option<String>> {
@@ -756,28 +796,70 @@ impl PlexusStore {
             {
                 return Ok(None);
             }
-            let now = now_ms();
-            self.remove_plugin_on_conn(conn, &current, false, now)?;
-            let before = current_pairs(conn, [&current.package], now)?;
-            let id = &current.connection_id;
-            let grants = Grants::read(conn, id, true)?;
-            let mut plan = GrantPlan::new(id, grants);
-            plan.revoke_all();
-            self.plugin_recovery.begin(
-                BTreeMap::from([(id.clone(), current.package.clone())]),
-                before.clone(),
-            );
-            plan.journal_and_revoke(self, conn, actor, now)?;
-            self.remove_plugin_on_conn(conn, &current, true, now)?;
-            conn.execute(
-                "DELETE FROM app_manifests WHERE principal=?1 AND key=?2 AND plugin_package=?3",
-                (CATALOG_PRINCIPAL, &current.key, &current.package),
-            )?;
-            Ok(Some(CatalogPluginApply {
-                changed_connections: vec![id.clone()],
-                pair_changes: pair_changes(&before, &PairInstances::new(), &labels([&current])),
-                skill_agents: BTreeSet::new(),
-            }))
+            let created_at_ms = created_at_on_conn(conn, &current.connection_id)?;
+            let applied = self.remove_added_on_conn(conn, &current, actor)?;
+            // Last, because the journal is outside the database: nothing after
+            // it may fail and leave it ahead of the store.
+            if let Some(created_at_ms) = created_at_ms {
+                self.journal_label_narrowing(
+                    conn,
+                    &Narrowing::RevokeGrant {
+                        principal: OWNER.into(),
+                        grant_id: removal_id(&current.connection_id, created_at_ms),
+                        at_ms: now_ms(),
+                    },
+                )?;
+            }
+            Ok(Some(applied))
+        })
+    }
+
+    /// Remove the added servers that a restored backup brought back although
+    /// the person had removed them. Returns their connection ids.
+    pub fn remove_restored_servers(&self) -> Result<Vec<String>, StoreError> {
+        // Nearly always there is none, and then nothing has to wait for the writer.
+        if self.inner.with_read(removed_before_on_conn)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.plugin_write(true, |conn| {
+            let removed = removed_before_on_conn(conn)?;
+            for install in &removed {
+                self.remove_added_on_conn(conn, install, "plexus")?;
+            }
+            Ok(removed
+                .into_iter()
+                .map(|install| install.connection_id)
+                .collect())
+        })
+    }
+
+    fn remove_added_on_conn(
+        &self,
+        conn: &Connection,
+        current: &Install,
+        actor: &str,
+    ) -> rusqlite::Result<CatalogPluginApply> {
+        let now = now_ms();
+        self.remove_plugin_on_conn(conn, current, false, now)?;
+        let before = current_pairs(conn, [&current.package], now)?;
+        let id = &current.connection_id;
+        let grants = Grants::read(conn, id, true)?;
+        let mut plan = GrantPlan::new(id, grants);
+        plan.revoke_all();
+        self.plugin_recovery.begin(
+            BTreeMap::from([(id.clone(), current.package.clone())]),
+            before.clone(),
+        );
+        plan.journal_and_revoke(self, conn, actor, now)?;
+        self.remove_plugin_on_conn(conn, current, true, now)?;
+        conn.execute(
+            "DELETE FROM app_manifests WHERE principal=?1 AND key=?2 AND plugin_package=?3",
+            (CATALOG_PRINCIPAL, &current.key, &current.package),
+        )?;
+        Ok(CatalogPluginApply {
+            changed_connections: vec![id.clone()],
+            pair_changes: pair_changes(&before, &PairInstances::new(), &labels([current])),
+            skill_agents: BTreeSet::new(),
         })
     }
 }
@@ -904,6 +986,67 @@ mod tests {
                 .map(|entry| entry.grant_id)
                 .collect();
         assert_eq!(live, journaled);
+    }
+
+    #[test]
+    fn a_restored_backup_does_not_bring_a_removed_server_back() {
+        const ADDRESS: &str = "https://docs.example.test/MCP";
+        let scratch = Scratch::directory("added-mcp-restore");
+        let path = scratch.join("store.db");
+        let descriptor = plexus_store_descriptor(path.to_str().unwrap());
+        let back_up = |store: &PlexusStore, name: &str| {
+            let backup = scratch.join(name);
+            store
+                .inner
+                .with_conn(|conn| conn.execute("VACUUM INTO ?1", [backup.to_str().unwrap()]))
+                .unwrap();
+            backup
+        };
+        let restore = |backup: &std::path::Path| {
+            for sidecar in ["store.db-wal", "store.db-shm"] {
+                let _ = std::fs::remove_file(scratch.join(sidecar));
+            }
+            std::fs::copy(backup, &path).unwrap();
+            PlexusStore::open(&descriptor).unwrap()
+        };
+        let store = PlexusStore::open(&descriptor).unwrap();
+        let empty = back_up(&store, "empty.db");
+        add(&store, ADDRESS, &["ada"]).unwrap();
+        let monday = back_up(&store, "monday.db");
+        assert!(store.remove_restored_servers().unwrap().is_empty());
+        let target = store.added_mcp_target(ID).unwrap().unwrap();
+        store.remove_mcp(&target, OWNER).unwrap().unwrap();
+        drop(store);
+
+        let store = restore(&monday);
+        assert!(store.connection(OWNER, ID).unwrap().is_some());
+        assert_eq!(store.remove_restored_servers().unwrap(), [ID]);
+        assert!(store.connection(OWNER, ID).unwrap().is_none());
+        assert!(store.catalog_plugin_installs().unwrap().is_empty());
+        assert!(store
+            .manifest_json(CATALOG_PRINCIPAL, KEY)
+            .unwrap()
+            .is_none());
+        assert!(store
+            .list_all_grants(OWNER)
+            .unwrap()
+            .iter()
+            .all(|grant| grant.revoked_at_ms.is_some()));
+        assert!(store.remove_restored_servers().unwrap().is_empty());
+        drop(store);
+
+        // This store knows nothing of the first server, so the same address
+        // gets the same id. It was added anew, and stays.
+        let store = restore(&empty);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        let AddMcpOutcome::Added(applied) = add(&store, ADDRESS, &[]).unwrap() else {
+            panic!("expected a new server")
+        };
+        assert_eq!(applied.changed_connections, [ID]);
+        drop(store);
+        let store = PlexusStore::open(&descriptor).unwrap();
+        assert!(store.remove_restored_servers().unwrap().is_empty());
+        assert!(store.connection(OWNER, ID).unwrap().is_some());
     }
 
     /// A removed server's connection id is never used again, because the

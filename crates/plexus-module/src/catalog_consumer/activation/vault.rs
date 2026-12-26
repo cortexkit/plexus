@@ -1,7 +1,11 @@
 use super::{ask_for_first_list, refresh_connection, wait_after, ModuleState, BACKSTOP};
 use plexus_core::credentials::{valid_credential_id, vault_start, CkcredRoutePeer};
 use plexus_core::manifest::{AuthMode, MCP_OAUTH_PROFILE};
-use plexus_core::storage::catalog_plugins::{is_local_plugin, Install, OWNER};
+use plexus_core::storage::catalog_plugins::{
+    is_from_another_publisher, is_general_mcp_sign_in, is_local_plugin, may_use_its_sign_in,
+    Install, OWNER,
+};
+use plexus_core::PlexusStore;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::time::Instant;
@@ -18,6 +22,23 @@ const INVALID_LIST: &str = "scoped vault credential listing is incomplete; no bi
 // servers keep their own listed-key path and are unaffected.
 fn is_personal_server_key(id: &str) -> bool {
     id.starts_with("apikey:mcp-remote:") || id.starts_with("apikey:mcp-env-")
+}
+
+/// Take every stored sign-in off a plugin of another publisher that mustn't have
+/// it. A listing of the vault never binds one, but the store can hold one from
+/// before that rule, or from a backup.
+pub(crate) fn take_off_borrowed_sign_ins(
+    store: &PlexusStore,
+) -> Result<Vec<Install>, cortexkit_store::StoreError> {
+    let taken = store.take_off_borrowed_sign_ins()?;
+    for install in &taken {
+        tracing::warn!(
+            target: "catalog",
+            package = %install.package,
+            "stored sign-in taken off a plugin of another publisher"
+        );
+    }
+    Ok(taken)
 }
 
 // Crate-visible so the connections-app overview samples bind through this
@@ -95,6 +116,12 @@ impl Reconcile {
         peer: Option<&dyn CkcredRoutePeer>,
     ) -> Result<(), &'static str> {
         let store = state.store();
+        // Before anything that can fail, such as asking a locked vault.
+        for install in take_off_borrowed_sign_ins(store)
+            .map_err(|_| "could not take a sign-in off a plugin")?
+        {
+            refresh_connection(state, &install.connection_id);
+        }
         let mut plugins = Vec::new();
         for install in store
             .catalog_plugin_installs()
@@ -103,6 +130,9 @@ impl Reconcile {
             let manifest = store
                 .cached_manifest(&install.key)
                 .map_err(|_| "could not read plugin manifest")?;
+            if !may_use_its_sign_in(&install.package, &manifest) {
+                continue;
+            }
             let target = match manifest.auth.mode {
                 AuthMode::None => continue,
                 AuthMode::Oauth => manifest
@@ -153,6 +183,7 @@ impl Reconcile {
         let mut bound = Vec::new();
         for (install, kind, provider, resource) in plugins {
             let added = is_local_plugin(&install.package);
+            let another_publisher = is_from_another_publisher(&install.package);
             // A reserved provider never contributes candidates, so an install
             // that still names one stays unbound.
             let both;
@@ -162,13 +193,14 @@ impl Reconcile {
                 // Rows of the manifest's own provider win whenever any record
                 // this server address. Only without them may a sign-in through
                 // another vault profile, such as a dedicated hosted one, that
-                // recorded the same exact address become a candidate.
+                // recorded the same exact address become a candidate, and
+                // never for a plugin of another publisher.
                 let own = keys
                     .by_provider
                     .get(&(kind, provider.as_str(), resource.as_deref()));
                 let other = resource
                     .as_deref()
-                    .filter(|_| kind == "oauth")
+                    .filter(|_| kind == "oauth" && !another_publisher)
                     .and_then(|resource| keys.by_resource.get(resource));
                 match (own, other) {
                     // That precedence only decides a new binding. A plugin
@@ -228,7 +260,10 @@ impl Reconcile {
             let id = if added {
                 id
             } else {
-                id.filter(|id| !is_personal_server_key(id))
+                id.filter(|id| {
+                    !is_personal_server_key(id)
+                        && (!another_publisher || is_general_mcp_sign_in(id))
+                })
             };
             if store
                 .set_catalog_plugin_credential(&install, id)

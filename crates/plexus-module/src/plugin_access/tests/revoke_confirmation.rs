@@ -174,3 +174,34 @@ async fn retirement_sweep_revokes_without_asking_for_presence() {
         confirmations
     );
 }
+
+/// Several Fonsos may use one plugin, and their grants differ only in the
+/// Fonso. The person has to see whose they end.
+#[tokio::test]
+async fn the_terminals_list_of_grants_names_the_fonso() {
+    let silent = || catalog_consumer::Refusal {
+        code: "fleet_unavailable",
+        detail: "Agents and Projects doesn't answer".into(),
+    };
+    for (names, label) in [(Ok(fleet()), Some("Ada")), (Err(silent()), None)] {
+        let answers = names.is_ok();
+        let store = Arc::new(test_support::open_memory_store("grants-name-the-fonso"));
+        install(&store, "v1", true);
+        store
+            .grant_catalog_plugin_access(A, PACKAGE, "v1", "named-grant")
+            .unwrap();
+        let (state, _, _) = module(store, FixtureFleet(names));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        let list = json!({"method":manifest::ADMIN_LIST_GRANTS_OP,"params":{}});
+        let reply = Call::start(&state, &direct, list).reply().await;
+        let grants = reply["result"]["grants"].as_array().unwrap();
+        let mut held = 0;
+        for grant in grants.iter().filter(|grant| !grant["agent_id"].is_null()) {
+            held += 1;
+            assert_eq!(grant["agent_id"], A, "{answers}: {grant}");
+            assert_eq!(grant["agent_name"].as_str(), label, "{answers}: {grant}");
+            assert!(grant["connection_id"].is_string());
+        }
+        assert_ne!(held, 0, "{reply}");
+    }
+}

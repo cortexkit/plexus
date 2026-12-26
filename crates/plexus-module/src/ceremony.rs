@@ -29,7 +29,7 @@
 use std::sync::Arc;
 
 use plexus_core::storage::web_search_store::{WebSearchLimits, MAX_WEB_SEARCH_ALLOWANCE};
-use plexus_core::storage::{LiftedRestriction, LooseningWrite};
+use plexus_core::storage::{LiftedRestriction, LooseningWrite, UnknownPolicyTarget};
 use plexus_core::web_search::providers::{provider_named, PROVIDER_NAMES};
 use plexus_core::{
     AuditRecord, Ceiling, CeremonyRefusal, DeleteConnectionOutcome, GrantMintRequest, PolicyRecord,
@@ -576,7 +576,37 @@ pub(crate) fn grant(state: &Arc<ModuleState>, principal_key: &str, params: &Valu
 /// Read-only. It reports the caller's own grants, so there is no way to ask
 /// about someone else's. A `connection_id` that is present but not a string is
 /// refused rather than ignored: ignoring it would answer with every grant.
-pub(crate) fn list_grants(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
+///
+/// A grant that a module holds for one Fonso names it: `agent_id`, and
+/// `agent_name` when Agents and Projects answers.
+pub(crate) async fn list_grants(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+) -> Value {
+    let mut reply = blocking_section(|| read_grants(state, principal_key, params));
+    let agents: std::collections::BTreeSet<String> = reply["result"]["grants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|grant| grant["agent_id"].as_str().map(str::to_owned))
+        .collect();
+    let agents: Vec<&str> = agents.iter().map(String::as_str).collect();
+    let names = operator_confirmation::fleet_labels(state, &agents).await;
+    let grants = reply
+        .pointer_mut("/result/grants")
+        .and_then(Value::as_array_mut);
+    if let Some(grants) = grants {
+        for grant in grants {
+            if let Some(name) = grant["agent_id"].as_str().and_then(|id| names.get(id)) {
+                grant["agent_name"] = json!(name);
+            }
+        }
+    }
+    reply
+}
+
+fn read_grants(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
     let connection_id = match params.get("connection_id") {
         None | Some(Value::Null) => None,
         Some(Value::String(connection_id)) => Some(connection_id.as_str()),
@@ -886,8 +916,58 @@ fn repin_refusal_response(refusal: &RepinActionRefusal) -> Value {
     json!({"error": {"code": refusal.code(), "message": refusal.to_string()}})
 }
 
-/// Why an `allow` for the named action can't be set: a tool that its service, or
-/// the person, calls destructive asks each time whatever is set.
+/// The refusal of a policy for a connection or an action that doesn't exist,
+/// with the codes that the app's own setting has. In a code program a plugin's
+/// tool has the plugin's name in front, so a name taken from there is answered
+/// with the one that counts here.
+fn unknown_policy_target(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    connection_id: &str,
+    selector: &str,
+    unknown: UnknownPolicyTarget,
+) -> Value {
+    if unknown == UnknownPolicyTarget::Connection {
+        return crate::tool_error(
+            "unknown_connection",
+            "there is no connection with that id; list-connections shows the ids",
+        );
+    }
+    let store = state.store();
+    let without_plugin = || -> Result<Option<String>, cortexkit_store::StoreError> {
+        let named = store
+            .catalog_plugin_installs()?
+            .into_iter()
+            .find(|install| install.connection_id == connection_id)
+            .and_then(|install| crate::tool_provider::tool_prefix(&install.package))
+            .and_then(|prefix| {
+                Some(
+                    selector
+                        .strip_prefix(&prefix)?
+                        .strip_prefix('_')?
+                        .to_owned(),
+                )
+            });
+        match named {
+            Some(name) => Ok(store
+                .catalog_action(principal_key, connection_id, &name)?
+                .map(|action| action.name)),
+            None => Ok(None),
+        }
+    };
+    // The refusal stands without the better name, too.
+    let message = match without_plugin().ok().flatten() {
+        Some(name) => format!(
+            "the connection does not have that action; {selector} is its name in code programs, here it is {name}"
+        ),
+        None => "the connection does not have that action".to_owned(),
+    };
+    crate::tool_error("unknown_action", &message)
+}
+
+/// Why an `allow` can't be set: nothing has that name, or the action is a tool
+/// that its service, or the person, calls destructive, which asks each time
+/// whatever is set. Checked before the person is asked to verify it's them.
 pub(crate) fn allow_refusal(
     state: &Arc<ModuleState>,
     principal_key: &str,
@@ -896,7 +976,30 @@ pub(crate) fn allow_refusal(
     let connection_id = params["connection_id"].as_str()?;
     let action = params["action_selector"]
         .as_str()
-        .filter(|action| *action != "*")?;
+        .filter(|action| !action.is_empty())?;
+    match state
+        .store()
+        .unknown_policy_target(principal_key, connection_id, action)
+    {
+        Ok(None) if action == "*" => return None,
+        Ok(None) => {}
+        Ok(Some(unknown)) => {
+            return Some(unknown_policy_target(
+                state,
+                principal_key,
+                connection_id,
+                action,
+                unknown,
+            ))
+        }
+        Err(error) => {
+            return Some(crate::wire::store_failure(
+                "policy set",
+                "policy could not be set",
+                &error,
+            ))
+        }
+    }
     match state
         .store()
         .destructive_tool_allow_forbidden(principal_key, connection_id, action)
@@ -1013,7 +1116,7 @@ fn write_policy(
                 expires_at,
                 &audit,
             )
-            .map(LooseningWrite::Written)
+            .map(|written| written.map(LooseningWrite::Written))
     } else {
         store.set_restriction_audited(
             principal_key,
@@ -1024,6 +1127,19 @@ fn write_policy(
             confirmed,
             &audit,
         )
+    };
+    let result = match result {
+        Ok(Ok(write)) => Ok(write),
+        Ok(Err(unknown)) => {
+            return Ok(unknown_policy_target(
+                state,
+                principal_key,
+                connection_id,
+                action_selector,
+                unknown,
+            ))
+        }
+        Err(error) => Err(error),
     };
     crate::loosening::answer(
         result,

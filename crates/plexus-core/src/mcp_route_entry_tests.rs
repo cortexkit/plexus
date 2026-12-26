@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 
 use super::*;
-use crate::transport::{DispatchConsent, TransmissionState};
+use crate::transport::{DispatchConsent, TransmissionState, OPERATOR_DIAGNOSTIC_MESSAGE};
 
 const SAMPLES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

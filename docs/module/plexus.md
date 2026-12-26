@@ -15,12 +15,14 @@ Service Connections lets your Fonsos, the AI agents in CortexKit, work with the 
 
 Service Connections comes with CortexKit, and search works without any setup once a search provider is connected. Commands such as `ck auth login` are typed in a terminal on the computer where CortexKit runs.
 
-- **Connect a service:** open the Catalog in the Alfonso app on your computer and choose the plugin. Pick the Fonsos that can use it, sign in to the service, and press Install. You can also sign in after the install, and turn a plugin on or off for a Fonso at any time.
+- **Connect a service:** open the Catalog in the Alfonso app on your computer and choose the plugin. Pick the Fonsos that can use it, sign in to the service, and press Install. You can also sign in after the install, and turn a plugin on or off for a Fonso at any time. The workers that a Fonso starts can't use its plugins: the Fonso does that part itself.
 - **Add a web search provider:** in the Alfonso app, open "Sign-ins & keys", press "Add a sign-in or a key…" and store the provider's API key. In a terminal, `ck auth login` does the same. Your Fonsos can search with it right away.
   - This works for Exa, Tavily, Brave, DeepSeek, Kimi, Ollama, Kagi, Perplexity, Parallel, TinyFish, Firecrawl, Jina, Synthetic or Z.AI.
   - SearXNG runs on a server of your own and needs its address instead: `ck plexus-admin add-web-search-provider searxng --instance-url <address>`. That shows what it would do; add `--apply` to do it.
 - **Hear about your GitHub repositories:** connect CortexKit's GitHub app or add a GitHub key once, see [Notices from GitHub](#notices-from-github). No bot is needed for that.
-- **Give a Fonso a GitHub bot:** run `ck auth github-app create` in a terminal on the computer where that Fonso lives, and follow the steps. The bot starts without any permission. One card then asks you for all the repositories that you gave its GitHub App, and your approval works at once. If the App may see all your repositories, the card names only those of the Fonso's own projects. Archived repositories are left out.
+- **Give a Fonso a GitHub bot:** run `ck auth github-app create --agent <id>` in a terminal on the computer where that Fonso lives, and follow the steps. `ck agents list` shows the ids of your Fonsos. For the repositories of an organization, add `--org <name>`. The bot starts without any permission. One card then asks you for all the repositories that you gave its GitHub App, and your approval works at once. If the App may see all your repositories, the card names only those of the Fonso's own projects. Archived repositories are left out.
+  - A bot works for the repositories of one owner: your own account or one organization.
+  - If you move a repository to another account or an organization, the bot can't use it there until its GitHub App belongs to that account, too. On GitHub, open the App's settings, choose "Advanced" and then "Transfer ownership". Then install the App there; in an organization, an owner may have to do that. After that, the App can no longer be installed for repositories that stay with the old owner.
 - **Use a plugin on several computers:** a plugin's sign-in stays on the computer where you made it. Your other computers use it from there, so that computer has to be on and connected. While it can't be reached, the plugin soon stops working on the others and its page there says why; when it is on again, everything goes on by itself. An API key is copied to your other computers and works there on its own. If you give a computer away, sign in again on one you keep.
 - **Remove a plugin:** its Fonsos can't use it any more, but you stay signed in to the service. To end that too, remove the sign-in under "Sign-ins & keys".
 - **Give a service more access when a Fonso needs it:** you can sign in with few permissions. If a Fonso then needs one that is missing, you get one card for that service.
@@ -28,6 +30,7 @@ Service Connections comes with CortexKit, and search works without any setup onc
   - "Not now" keeps the same request away for a day.
   - "Don't ask again" counts for every Fonso until you turn it on again on the plugin's page.
 - **Add your own server:** some services and programs offer their tools to AI agents through a standard called MCP. Press "Install MCP server…" in the Catalog and enter its web address or, for one that runs on your computer, the command that starts it. The service's or program's own documentation names one of the two. You verify it's you before it is added.
+  - This works only in the Alfonso app on the computer where the Fonso lives. On a server without a screen you can't add one yet.
   - The app has no button yet to remove a server that you added by its web address. To stop it, turn it off on the page of each Fonso that has it. If it has a key or a sign-in, remove that under "Sign-ins & keys", too.
 - **See and remove permissions:** the Permissions page in the Alfonso app lists what each Fonso and each part of CortexKit may do. What you remove there stays removed, also after a restart or a restored backup.
 
@@ -124,9 +127,9 @@ Whether Fonsos on your paired computers ask you before they read or search throu
 `ck doctor` checks that Service Connections is installed and runs healthy, and that its files are intact: the database, the records of removed permissions, the settings and the catalog. If one of them is damaged, it says how to go on. `ck health plexus` shows the current health.
 
 - **Setting up a GitHub bot is refused:** a bot is set up on the computer where its Fonso lives. If the Fonso lives on another computer, run the command there. If the Fonso is moving, or the message says Fonsos and Projects can't say where the Fonso lives, nothing was changed and you can try again in a moment.
-- **Health says "Not watching GitHub yet":** no computer is confirmed to be watching GitHub. Run `ck roles take watch.github` on the computer that should. "Standing by" is normal: another computer watches GitHub.
+- **Health says "Not watching GitHub yet":** no computer is confirmed to be watching GitHub. Run `ck roles take watch.github --reason "this computer should watch"` on the computer that should. "Standing by" is normal: another computer watches GitHub.
 - **A GitHub bot request is refused with "doesn't have the permission for this yet":** you haven't given this bot the permission that the message names. When a card asks for it, allow it there. Your Fonso can then try again.
-- **A GitHub bot request is refused with "can't use … yet", "lacks a permission at GitHub" or "can't do this at GitHub yet":** the message is about your bot's GitHub App on GitHub, not about an approval card. Follow what the message says: add the App to that repository on the GitHub page in the message (under "Repository access"), or add the named permission in the App's settings on GitHub and accept it on that page if GitHub asks. Your Fonso can then try again with the same request.
+- **A GitHub bot request is refused with "can't use … yet", "lacks a permission at GitHub" or "can't do this at GitHub yet":** the message is about your bot's GitHub App on GitHub, not about an approval card. Follow what the message says: add the App to that repository on the GitHub page in the message (under "Repository access"), or add the named permission in the App's settings on GitHub and accept it on that page if GitHub asks. If that page doesn't offer the repository because it was moved to another account or an organization, transfer the App there first, see [Give a Fonso a GitHub bot](#how-to-use-it). Your Fonso can then try again with the same request.
 - **A GitHub bot request is refused with "credential unresolvable":** the vault refused the bot's key for that request. The Service Connections log names the bot, the repository and the vault's reason. A bot can't act on a repository its GitHub App isn't installed on.
 - **Health says "Credential Vault is too old for this version":** your Fonsos' GitHub bots wait until Credential Vault is updated. Everything else goes on. Run `ck upgrade`.
 - **A search is refused with "No web search provider is connected on this computer":** no provider's key is stored here, or the stored key stopped working. Add one under "Sign-ins & keys". No permission is missing.
@@ -142,7 +145,9 @@ Whether Fonsos on your paired computers ask you before they read or search throu
 
 Service Connections commands run through `ck plexus-admin`. Run `ck plexus-admin --help` for the full list. The most used:
 
-- `ck plexus-admin list-grants`: every grant, with its service and state.
+- `ck plexus-admin list-connections`: every connection with its id, which other commands ask for, its service and state.
+- `ck plexus-admin list-grants`: every grant, with its service, its connection, who holds it and its state.
+- `ck plexus-admin list-policies`: what you set for single actions, with the connection it counts for.
 - `ck plexus-admin add-web-search-provider`, `add-write-connection`, `add-poll-connection`, `onboard-github-bot`: add something after you verify it's you once. Each previews by default.
 - `ck plexus-admin revoke-grant`: remove a grant after you verify it's you on this computer. No check is needed if the grant is already gone.
 - `ck plexus-admin set-policy`: set an action to `allow`, `ask_first` or `block`. `allow` asks you to verify it's you, and so does a setting that holds back less than the one in force: `ask_first` where calls are blocked, or one that ends sooner.
@@ -153,7 +158,7 @@ Service Connections commands run through `ck plexus-admin`. Run `ck plexus-admin
 
 - **Module id:** `plexus`. Agent Coordination, Model Runner, Third-Party Harnesses and Automations call it for their Fonsos. It gets credentials from the Credential Vault, project folders from Fonsos and Projects, approval cards from Approvals, search routes from AI Model Routing, and the reach of an automation from Automations.
 - **Install:** `ck setup` installs `ck-plexus`, its command `ck-plexus-admin` (run it as `ck plexus-admin`) and the reviewed service catalog. Each program ZIP includes `THIRD-PARTY-NOTICES.md`; the catalog ZIP holds the service manifests and Plexus's license.
-- **Tools for models:** `web_search`, with 15 web search providers, and `github_code_search`. Plugin tools are not direct tools: they are available in a Fonso's code programs, and the ones that only read also in its automations.
+- **Tools for models:** `web_search`, with 15 web search providers, and `github_code_search`. Plugin tools are not direct tools: they are available in a Fonso's code programs, and the ones that only read also in its automations. A Fonso's workers don't have them.
 - **Service types:** REST APIs and remote MCP servers, each described by a reviewed catalog file or a signed plugin, and local MCP servers that you add.
 - **Services without a plugin:** the catalog also has services with a plain API. `ck plexus-admin add-write-connection` connects one for actions that change things, `add-poll-connection` for watching events.
 - **GitHub bots:** each request uses a key narrowed to one repository and one permission set.

@@ -153,9 +153,7 @@
               "package": "@example/plugin-alpha",
               "update": null,
               "version": "1.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             },
             {
               "choices": [],
@@ -179,9 +177,7 @@
                 ]
               },
               "version": "2.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             },
             {
               "choices": [],
@@ -205,9 +201,7 @@
                 ]
               },
               "version": "2.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             }
           ],
           "ok": true,
@@ -401,9 +395,7 @@
               "package": "@example/plugin-alpha",
               "update": null,
               "version": "1.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             },
             {
               "choices": [],
@@ -427,9 +419,7 @@
                 ]
               },
               "version": "2.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             },
             {
               "choices": [],
@@ -453,9 +443,7 @@
                 ]
               },
               "version": "2.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             }
           ],
           "ok": true,
@@ -650,9 +638,7 @@
               "package": "@example/plugin-alpha",
               "update": null,
               "version": "1.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             },
             {
               "choices": [],
@@ -676,9 +662,7 @@
                 ]
               },
               "version": "2.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             },
             {
               "choices": [],
@@ -702,9 +686,7 @@
                 ]
               },
               "version": "2.0.0",
-              "warnings": [
-                "Some tools are treated as read-only, so they run without asking you: Get issue, Search issues."
-              ]
+              "warnings": []
             }
           ],
           "ok": true,
