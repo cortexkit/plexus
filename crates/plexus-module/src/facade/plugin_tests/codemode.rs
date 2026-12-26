@@ -544,7 +544,10 @@ async fn code_program_discovery_lists_the_fonsos_granted_plugin_tools() {
     );
     assert!(names[2..].iter().all(|name| name.starts_with("zeta_")));
     assert_eq!(names.len(), 8, "{names:?}");
-    assert_eq!(reply["capabilities"], json!({"call_key": true}));
+    assert_eq!(
+        reply["capabilities"],
+        json!({"call_key": true, "late_results": true})
+    );
     assert_eq!(
         reply["presets"],
         json!(["head", "worker", "reader", "flow"])
