@@ -17,10 +17,11 @@ const RECORDED_CI_ATTEMPTS_SQL: &str = "SELECT o.repo_id, json_extract(e.payload
    AND o.event_name = ?3";
 
 // Failed run attempts that only a webhook brought and of which no failed job is
-// stored. A poll stores a run as `run:<id>:<attempt>` and reads its jobs in the
-// same cycle; a webhook's row has the delivery's id there, also in the copy that
-// another computer gets. An attempt is due ?4 ms after it ended, or when it was
-// stored if that was later.
+// stored. ?6 and ?7 are the conclusions that count as failed. A poll reads the
+// jobs of a run in the same cycle, so the runs that a poll stored are left out;
+// their ids have the form ?8. The id is shared with the event, so this also
+// holds for an event that another computer stored. An attempt is due ?4 ms
+// after it ended, or when it was stored if that was later.
 //
 // A webhook goes to the polled watch while its connection works, and otherwise
 // to the watch of CortexKit's GitHub app. So a run and its job can lie in
@@ -43,8 +44,8 @@ const UNEXPLAINED_CI_FAILURES_SQL: &str = "WITH watch AS (
       AND e.subscription_id = w.subscription_id AND e.created_at_ms >= ?2
  CROSS JOIN event_outbox o ON o.event_key = e.event_key
  WHERE e.item_kind = 'ci_run'
-   AND e.vendor_event_id NOT LIKE 'run:%'
-   AND json_extract(e.payload,'$.conclusion') IN ('failure','timed_out')
+   AND e.vendor_event_id NOT LIKE ?8
+   AND json_extract(e.payload,'$.conclusion') IN (?6,?7)
    AND max(e.created_at_ms, e.activity_at_ms + ?4) > ?3
    AND max(e.created_at_ms, e.activity_at_ms + ?4) <= ?5
    AND NOT EXISTS (SELECT 1 FROM watch v
@@ -54,7 +55,7 @@ const UNEXPLAINED_CI_FAILURES_SQL: &str = "WITH watch AS (
              json_extract(e.payload,'$.run_started_at')) * 1000 - 3600000, 0)
        CROSS JOIN event_outbox p ON p.event_key = j.event_key
        WHERE j.item_kind = 'ci_job' AND p.repo_id = o.repo_id
-         AND json_extract(j.payload,'$.conclusion') IN ('failure','timed_out')
+         AND json_extract(j.payload,'$.conclusion') IN (?6,?7)
          AND coalesce(json_extract(j.payload,'$.run_id'),
              json_extract(j.payload,'$.run.run_id')) = json_extract(e.payload,'$.id')
          AND coalesce(json_extract(j.payload,'$.run_attempt'),
@@ -622,7 +623,18 @@ impl PlexusStore {
         let stored_since = after_ms.saturating_sub(delay_ms).saturating_sub(3_600_000);
         self.inner.with_read(|conn| {
             let mut query = conn.prepare(UNEXPLAINED_CI_FAILURES_SQL)?;
-            let rows = query.query_map((repo, stored_since, after_ms, delay_ms, by_ms), |row| {
+            let [failed, timed_out] = crate::event_key::CI_FAILED;
+            let args = (
+                repo,
+                stored_since,
+                after_ms,
+                delay_ms,
+                by_ms,
+                failed,
+                timed_out,
+                crate::event_key::PolledCi::Run.like(),
+            );
+            let rows = query.query_map(args, |row| {
                 // An event from another computer can lack its body, which was
                 // too large to send. Then it doesn't say which run it is.
                 let (Ok(run_id), Ok(run_attempt)) =

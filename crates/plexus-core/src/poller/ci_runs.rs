@@ -2,6 +2,7 @@
 //! rereading a whole attempt is safe because completed objects have semantic keys.
 
 use super::*;
+use crate::event_key::{ci_job_event, PolledCi};
 use crate::storage::event_outbox::{QuotaAdmission, QuotaRequest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -587,7 +588,7 @@ where
                 if completed < sub.created_at_ms {
                     examined += 1;
                     dropped.push((
-                        format!("run:{run_id}:{run_attempt}"),
+                        PolledCi::Run.id(run_id, run_attempt),
                         DropReason::OlderThanWatermark,
                     ));
                     cursor.open.remove(&key);
@@ -667,9 +668,9 @@ where
                     examined += 1;
                     // Its condition wasn't met, so it never ran. There can be
                     // more of these than of all other jobs together.
-                    if conclusion == crate::event_key::SKIPPED_JOB {
+                    if ci_job_event(conclusion).is_none() {
                         dropped.push((
-                            format!("job:{}:{run_attempt}", job["id"]),
+                            PolledCi::Job.id(&job["id"], run_attempt),
                             DropReason::SkippedJob,
                         ));
                         continue;
@@ -685,7 +686,7 @@ where
                             })
                     {
                         dropped.push((
-                            format!("job:{}:{run_attempt}", job["id"]),
+                            PolledCi::Job.id(&job["id"], run_attempt),
                             DropReason::CarriedOverJob,
                         ));
                         continue;
@@ -1077,7 +1078,7 @@ fn ci_event(
     let conclusion = completed_conclusion(&body).ok_or(())?.to_owned();
     let activity_at_ms =
         timestamp(&body, if is_run { "updated_at" } else { "completed_at" }).ok_or(())?;
-    let kind = if is_run { "run" } else { "job" };
+    let kind = if is_run { PolledCi::Run } else { PolledCi::Job };
     if activity_at_ms < floor {
         tracing::warn!(
             target: "poller",
@@ -1087,10 +1088,9 @@ fn ci_event(
             item = %body["id"],
             "ci_age_floor_refused"
         );
-        return Ok(CiItem::BelowAgeFloor(format!(
-            "{kind}:{}:{}",
-            body["id"], meta.run_attempt
-        )));
+        return Ok(CiItem::BelowAgeFloor(
+            kind.id(&body["id"], meta.run_attempt),
+        ));
     }
     let id = body
         .get("id")
@@ -1099,10 +1099,8 @@ fn ci_event(
         .ok_or(())?;
     let event_name = if is_run {
         RUN_EVENT
-    } else if matches!(conclusion.as_str(), "failure" | "timed_out") {
-        crate::event_key::GITHUB_CI_JOB_FAILED
     } else {
-        crate::event_key::GITHUB_CI_JOB_COMPLETED
+        ci_job_event(&conclusion).ok_or(())?
     };
     let key = crate::event_key::derive_event_key(
         event_name,
@@ -1114,7 +1112,7 @@ fn ci_event(
         body["run"] = serde_json::to_value(meta).map_err(|_| ())?;
     }
     Ok(CiItem::Event(Box::new(CiEvent {
-        vendor_id: format!("{kind}:{id}:{}", meta.run_attempt),
+        vendor_id: kind.id(id, meta.run_attempt),
         payload: body,
         activity_at_ms,
         item_kind: if is_run { "ci_run" } else { "ci_job" },

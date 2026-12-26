@@ -1035,20 +1035,17 @@ fn event_shape<I>(event: &Event<I>) -> Result<EventShape, DropReason> {
                 .and_then(Value::as_str)
                 == Some("completed") =>
         {
+            // Without a conclusion no key can be made, which refuses it later.
             let conclusion = event
                 .body
                 .pointer("/workflow_job/conclusion")
-                .and_then(Value::as_str);
-            if conclusion == Some(SKIPPED_JOB) {
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let Some(event_name) = ci_job_event(conclusion) else {
                 return Err(DropReason::SkippedJob);
-            }
-            let failed = matches!(conclusion, Some("failure" | "timed_out"));
+            };
             (
-                if failed {
-                    GITHUB_CI_JOB_FAILED
-                } else {
-                    GITHUB_CI_JOB_COMPLETED
-                },
+                event_name,
                 "ci_job",
                 "workflow_job",
                 "list_workflow_runs",
@@ -1190,8 +1187,8 @@ fn late_ci_delivery(
     repo: String,
 ) -> Option<LateCiDelivery> {
     let kind = match item_kind {
-        "ci_job" => "job",
-        "ci_run" => "run",
+        "ci_job" => crate::event_key::PolledCi::Job,
+        "ci_run" => crate::event_key::PolledCi::Run,
         _ => return None,
     };
     if !is_repository_name(&repo) {
@@ -1199,19 +1196,19 @@ fn late_ci_delivery(
     }
     let id = payload["id"].as_u64()?;
     let attempt = payload["run_attempt"].as_u64()?;
-    // The poller uses a kind/id/attempt ID; the relay uses a delivery GUID.
+    // Only a row that a poll stored counts here.
     // This diagnostic lookup must not stop the cursor from committing.
     let created_at_ms: i64 = conn
         .query_row(
             "SELECT created_at_ms FROM trigger_events
              WHERE event_id=?1 AND event_key=?2 AND vendor_event_id=?3 AND delivery_id IS NULL",
-            (event_id, event_key, format!("{kind}:{id}:{attempt}")),
+            (event_id, event_key, kind.id(id, attempt)),
             |row| row.get(0),
         )
         .ok()?;
     Some(LateCiDelivery {
         repo,
-        kind,
+        kind: kind.as_str(),
         id,
         // A queued relay delivery may have reached the relay before the poll.
         late_ms: received.saturating_sub(created_at_ms),

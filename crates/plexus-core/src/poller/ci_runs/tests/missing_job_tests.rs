@@ -182,6 +182,54 @@ fn a_run_or_a_job_that_came_through_the_app_counts_as_well() {
     assert_eq!(poll_at(&f, 5), (2, 0));
 }
 
+/// A poll and a webhook must give the same job the same name. The name is part
+/// of the event's key, so with two of them the job would be announced twice.
+#[test]
+fn a_job_is_announced_once_under_the_same_name_whoever_brings_it_first() {
+    for (conclusion, name) in [
+        ("failure", Some("github_ci_job_failed")),
+        ("timed_out", Some("github_ci_job_failed")),
+        ("success", Some("github_ci_job_completed")),
+        ("cancelled", Some("github_ci_job_completed")),
+        ("skipped", None),
+    ] {
+        for webhook_first in [true, false] {
+            let f = watched();
+            let mut job = failed_job(&f, 11, 1);
+            job["conclusion"] = json!(conclusion);
+            f.add(
+                run(1, 1, f.now, "completed", Some("cancelled")),
+                vec![job.clone()],
+                true,
+            );
+            let by_webhook = |first: bool| {
+                let expected = match (name, first) {
+                    (None, _) => CommitOutcome::Dropped(DropReason::SkippedJob),
+                    (Some(_), true) => CommitOutcome::Stored,
+                    (Some(_), false) => CommitOutcome::Dropped(DropReason::AlreadyDelivered),
+                };
+                let outcome = deliver(&f, "workflow_job", job.clone());
+                assert_eq!(outcome, expected, "{conclusion}, webhook first: {first}");
+            };
+            if webhook_first {
+                by_webhook(true);
+            }
+            assert_eq!(poll_at(&f, 5).0, 4);
+            if !webhook_first {
+                by_webhook(false);
+            }
+            let mut names: Vec<_> = f.markers().into_iter().map(|row| row.event_name).collect();
+            names.sort();
+            let mut expected: Vec<_> = name.into_iter().collect();
+            expected.push("github_ci_run_completed");
+            assert_eq!(
+                names, expected,
+                "{conclusion}, webhook first: {webhook_first}"
+            );
+        }
+    }
+}
+
 /// An invalid workflow file, or a run that nobody approved.
 #[test]
 fn a_failed_run_that_never_had_a_job_is_read_once_and_says_nothing() {
