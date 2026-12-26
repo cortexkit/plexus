@@ -121,28 +121,29 @@ async fn applies_upgraded_row_keeps_newer_row_and_confirms_repeat() {
     };
     module_search_grant(&store, "exa", "exa_rest");
     db.execute(
-        "UPDATE grants SET created_at_ms=100 WHERE grant_id='exa'",
+        "UPDATE grants SET created_at_ms=100000 WHERE grant_id='exa'",
         [],
     )
     .unwrap();
     let before = row();
     module_search_grant(&store, "tavily", "tavily_rest");
     db.execute(
-        "UPDATE grants SET created_at_ms=200 WHERE grant_id='tavily'",
+        "UPDATE grants SET created_at_ms=200000 WHERE grant_id='tavily'",
         [],
     )
     .unwrap();
     let upgraded = row();
     assert_eq!(upgraded["id"], before["id"]);
-    assert_eq!(upgraded["granted_at_ms"], 200);
+    assert_eq!(upgraded["granted_at_ms"], 200_000);
     let state = runtime(store.clone());
     let (stop, rx) = mpsc::channel(1);
     let task = spawn_outbox_drain(state, rx, session_factory(Some(rig.path.clone())));
 
     for (message, revoke_id, requested, expected) in [
-        ("message-1", "early-revoke", 199, "kept_regranted"),
-        ("message-2", "later-revoke", 200, "revoked"),
-        ("message-3", "later-revoke", 200, "not_found"),
+        // Within seconds of each other, the removal wins.
+        ("message-1", "early-revoke", 180_000, "kept_regranted"),
+        ("message-2", "later-revoke", 199_000, "revoked"),
+        ("message-3", "later-revoke", 199_000, "not_found"),
     ] {
         send_revoke(
             &rig,

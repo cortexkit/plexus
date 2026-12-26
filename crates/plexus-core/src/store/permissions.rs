@@ -5,7 +5,7 @@ use cortexkit_store::StoreError;
 use rusqlite::{params, OptionalExtension};
 
 use super::{parse_string_list, target_rules::RevokeReason, AuditRecord, PlexusStore};
-use crate::permissions::LocalRule;
+use crate::permissions::{LocalRule, WaitingRemoval};
 
 /// One live agent-layer grant (a `grants` row with an `agent_id`), with the
 /// GitHub bot identity of the connection it is on, when there is one.
@@ -179,7 +179,7 @@ impl PlexusStore {
         rule: LocalRule,
         id: &str,
         actor: super::AuditActor<'_>,
-        requested_at: i64,
+        asked: WaitingRemoval,
         device_checked: bool,
     ) -> Result<crate::permissions::DurableRevokeOutcome, StoreError> {
         use crate::permissions::DurableRevokeOutcome as Outcome;
@@ -197,7 +197,7 @@ impl PlexusStore {
             ).optional()?;
             match live {
                 None => Ok(Outcome::NotFound),
-                Some((at, _)) if at > requested_at => Ok(Outcome::KeptRegranted),
+                Some((at, _)) if asked.given_again_since(at) => Ok(Outcome::KeptRegranted),
                 Some((_, effect)) if effect == denial && !device_checked => {
                     Ok(Outcome::CheckRequired)
                 }
@@ -216,8 +216,7 @@ impl PlexusStore {
         &self,
         id: &str,
         actor: &str,
-        requested_at: i64,
-        now: i64,
+        asked: WaitingRemoval,
         device_checked: bool,
     ) -> Result<crate::permissions::DurableRevokeOutcome, StoreError> {
         use crate::permissions::DurableRevokeOutcome as Outcome;
@@ -237,12 +236,12 @@ impl PlexusStore {
                 .optional()?;
             match live {
                 None => Ok(Outcome::NotFound),
-                Some((at, _, _)) if at > requested_at => Ok(Outcome::KeptRegranted),
+                Some((at, _, _)) if asked.given_again_since(at) => Ok(Outcome::KeptRegranted),
                 Some((_, _, effect)) if effect == "deny" && !device_checked => {
                     Ok(Outcome::CheckRequired)
                 }
                 Some((_, owner, _)) => {
-                    self.delete_federated_row_on_conn(tx, id, None, now)?;
+                    self.delete_federated_row_on_conn(tx, id, None, asked.now)?;
                     let mut audit = AuditRecord::ceremony(
                         &owner,
                         None,

@@ -405,6 +405,67 @@ async fn vendored_unchecked_event_keeps_the_denial_listed_unchanged() {
     assert_eq!(row_of(&after, "plxr_deny")["effect"], "deny");
 }
 
+/// Catches a removal that is ignored because the permission was given while the
+/// clock was a day ahead, or seconds before the clock was set back a little.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_removal_that_waited_wins_unless_the_permission_was_given_again() {
+    let asked = plexus_core::storage::now_ms() - 120_000;
+    for (given, outcome) in [
+        (asked + 86_400_000, "revoked"),
+        (asked + 5_000, "revoked"),
+        (asked + 60_000, "kept_regranted"),
+    ] {
+        let g = guard();
+        rule(&g, "plxr_allow", RuleEffect::Allow, "example.test");
+        email_rule(&g, "plxe_allow", "allow");
+        federated_denial(&g, "plxf_deny");
+        g.store
+            .insert_connection("direct", "exa", "exa_rest", "active", &json!({}))
+            .unwrap();
+        g.store
+            .insert_grant(&plexus_core::storage::GrantInput {
+                grant_id: "exa".into(),
+                principal: "direct".into(),
+                connection_id: "exa".into(),
+                grantee_principal: "reserved:broca".into(),
+                risk_ceiling: "read".into(),
+                action_selectors: vec!["search".into()],
+                authority_kind: "invoke".into(),
+                expires_at: None,
+            })
+            .unwrap();
+        sql(&g.scratch)
+            .execute_batch(&format!(
+                "UPDATE target_rules SET created_at_ms={given};
+                 UPDATE email_rules SET created_at_ms={given};
+                 UPDATE federated_rows SET granted_at_ms={given};
+                 UPDATE grants SET created_at_ms={given};"
+            ))
+            .unwrap();
+        let search = plexus_core::permissions::list(&g.store, None, asked)
+            .unwrap()
+            .iter()
+            .map(|row| row.to_wire())
+            .find(|row| row["scope"] == "web_search")
+            .unwrap();
+        for id in [
+            "plxr_allow",
+            "plxe_allow",
+            "plxf_deny",
+            search["id"].as_str().unwrap(),
+        ] {
+            let event = json!({"revoke_id": "revoke-example", "module": "plexus",
+                "grant_id": id, "requested_at_ms": asked, "check": "device"});
+            assert_eq!(
+                apply_event(&g, &event).await["outcome"],
+                outcome,
+                "{id} given {} ms later",
+                given - asked
+            );
+        }
+    }
+}
+
 /// Record one direct `permissions.revoke` as the caller receives it: the
 /// `operator.confirm` request the daemon saw, how it answered, and the reply
 /// frame's type and exact body.
