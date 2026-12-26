@@ -5,7 +5,7 @@
 //! key request itself, so nothing is given away by that.
 
 use super::rules::lower_hex;
-use crate::credentials::{CkcredRouteError, CkcredRoutePeer};
+use crate::credentials::CkcredRoutePeer;
 use serde::Deserialize;
 use serde_json::Value;
 

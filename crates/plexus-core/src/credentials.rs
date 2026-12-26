@@ -1988,7 +1988,7 @@ mod report_diagnostic_tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         assert!(
-            stderr.contains("credential auth-failure report failed refusal_code=\"not_the_owner\""),
+            stderr.contains("credential auth-failure report failed refusal_code=not_the_owner"),
             "the log must say why the vault refused: {stderr}"
         );
         assert!(

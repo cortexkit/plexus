@@ -612,8 +612,7 @@ async fn job_log_with_max_bytes_keeps_the_tail_form_off_the_bot() {
     );
 }
 
-/// Records every status the GitHub handle credential path reports to the
-/// vault, which treats a reported 401 as a credential to refresh or revoke.
+/// Records every status that is reported to the vault about a bot's App.
 #[derive(Default)]
 struct RecordingToken(std::sync::Mutex<Vec<u16>>);
 impl plexus_core::github::credential::HandleCredentialProvider for RecordingToken {
@@ -631,8 +630,10 @@ impl plexus_core::github::credential::HandleCredentialProvider for RecordingToke
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_403_on_a_bot_read_is_never_reported_to_the_vault_but_a_401_is() {
-    for (code, reported) in [("http_403", Vec::<u16>::new()), ("http_401", vec![401])] {
+async fn a_refused_key_for_one_bot_request_is_not_reported_to_the_vault() {
+    // The key was made for this request. It came without the version of the
+    // App's record, so a report could only be about something else.
+    for code in ["http_403", "http_401"] {
         let token = Arc::new(RecordingToken::default());
         let (runtime, _store, transport, _scratch) =
             imported_runtime_with_provider(BOT_ACTIONS, token.clone());
@@ -650,6 +651,6 @@ async fn a_403_on_a_bot_read_is_never_reported_to_the_vault_but_a_401_is() {
         .await;
         assert_eq!(reply["error"]["code"], "vendor_error", "{reply}");
         assert_eq!(reply["error"]["transmission"], "sent");
-        assert_eq!(*token.0.lock().unwrap(), reported, "{code}");
+        assert!(token.0.lock().unwrap().is_empty(), "{code}");
     }
 }

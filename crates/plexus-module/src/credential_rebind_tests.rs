@@ -362,7 +362,7 @@ fn reference_ticket_and_debug_never_expose_bearer_bytes() {
 }
 
 #[test]
-fn reference_dispatch_reports_401_but_not_403_by_id() {
+fn one_refusal_of_a_stored_key_is_not_reported_to_the_vault() {
     let fixture = Fixture::new("reference-auth-status");
     assert_eq!(fixture.rebind(true)["result"]["applied"], true);
     fixture.vault.calls.lock().unwrap().clear();
@@ -383,10 +383,9 @@ fn reference_dispatch_reports_401_but_not_403_by_id() {
             TransportOutcome::VendorFailed { .. }
         ));
     }
-    // A mistaken 403 authentication classification is also reported as 401 by
-    // the binding hook. Use a distinct later marker on the same queue rather
-    // than letting that erroneous early report satisfy the completion wait.
-    const BARRIER_ID: &str = "apikey:report-barrier";
+    // Reports reach the vault from a thread of their own, in order. When this
+    // later one has arrived, a wrongful one before it would have, too.
+    const BARRIER_ID: &str = "oauth:report-barrier";
     fixture
         .credentials
         .report_scoped_auth_failure(BARRIER_ID, 1, 401);
@@ -405,10 +404,6 @@ fn reference_dispatch_reports_401_but_not_403_by_id() {
         vec![
             ("credential.get_scoped".into(), json!({"credential_id": ID})),
             ("credential.get_scoped".into(), json!({"credential_id": ID})),
-            (
-                "credential.report_auth_failure".into(),
-                json!({"credential_id": ID, "provider_status": 401})
-            ),
         ]
     );
 }
