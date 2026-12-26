@@ -36,7 +36,7 @@ impl Computer {
     fn loses_its_key(&self) {
         self.sql()
             .execute_batch(
-                "DELETE FROM call_grants WHERE connection_id LIKE 'conn-github%';
+                "DELETE FROM grants WHERE connection_id LIKE 'conn-github%';
                  DELETE FROM connections
                      WHERE principal='direct' AND connection_id LIKE 'conn-github%'",
             )
@@ -394,14 +394,14 @@ async fn a_flows_watch_is_polled_only_while_no_ordinary_one_works() {
             })
             .collect()
     };
-    assert_eq!(due(start), [whole.clone()]);
+    assert_eq!(due(start), std::slice::from_ref(&whole));
     // The watch that nobody polls is neither work nor late.
     assert_eq!(
         c.f.store.active_subscription_schedule().unwrap(),
         Some((1, 300))
     );
 
-    assert_eq!(pass(start, start + 60_000), [whole.clone()]);
+    assert_eq!(pass(start, start + 60_000), std::slice::from_ref(&whole));
     let notices = c.f.store.drain_event_outbox(10).unwrap();
     assert_eq!(notices.len(), 1);
     let body: Value = serde_json::from_str(notices[0].envelope_v2.as_deref().unwrap()).unwrap();
@@ -410,19 +410,19 @@ async fn a_flows_watch_is_polled_only_while_no_ordinary_one_works() {
 
     // Hours later there is still nothing to do for it.
     let later = start + DAY / 2;
-    assert_eq!(due(later), [whole.clone()]);
+    assert_eq!(due(later), std::slice::from_ref(&whole));
     assert!(c
         .f
         .store
         .suspend(OWNER, &whole, "circuit_breaker_vendor_failures")
         .unwrap());
-    assert_eq!(due(later), [single.clone()]);
+    assert_eq!(due(later), std::slice::from_ref(&single));
     assert_eq!(
         c.f.store.active_subscription_schedule().unwrap(),
         Some((1, 900))
     );
     // It reads the change that is already told, which gives no second notice.
-    assert_eq!(pass(later, start + 60_000), [single.clone()]);
+    assert_eq!(pass(later, start + 60_000), std::slice::from_ref(&single));
     assert_eq!(c.f.store.drain_event_outbox(10).unwrap(), notices);
     assert_eq!(pass(later + DAY / 24, start + 120_000), [single]);
     let mut next = c.f.store.drain_event_outbox(10).unwrap();
