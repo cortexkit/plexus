@@ -1000,6 +1000,32 @@ async fn a_waiting_key_never_shortens_the_wait_for_a_refused_list() {
     }
 }
 
+/// The person can take away a search service that never got ready, and leave its
+/// key in the vault. Then nothing is left to try, so Plexus asks for the vault's
+/// list again only when the vault reports a change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_service_revoked_before_it_got_ready_is_not_tried_again() {
+    let mut list = only("exa");
+    list["result"]["credentials"][0]["provider"] = json!("zai");
+    list["result"]["credentials"][0]["id"] = json!("apikey:zai");
+    let vendor = RejectingVendor::start();
+    let state = with_endpoint(&fixture(false), &vendor.url);
+    let vault = ChangingVault(Mutex::new(Some(list)));
+    let mut reconciler = Reconciler::default();
+    reconciler.list_and_reconcile(&state, &vault, 0, true);
+    assert!(reconciler.due(60_000), "the failed service has a next try");
+
+    state
+        .store()
+        .revoke_connection(OWNER, "conn-web-search-zai")
+        .unwrap();
+    reconciler.list_and_reconcile(&state, &vault, 60_000, false);
+    assert!(!reconciler.due(i64::MAX));
+    let kept = connections(state.store(), "zai");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].status, "revoked");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_search_key_that_the_store_could_not_take_is_tried_again() {
     let db = Scratch::database("search-auto-store-failure");

@@ -308,6 +308,9 @@ impl Reconciler {
             let prior = recorded.iter().find(|row| row.key == *key);
             if prior.is_some_and(|row| row.revoked_at_ms.is_some() || row.appended_at_ms.is_some())
             {
+                // Nothing is left to try, so an earlier failure must not go on
+                // asking for the vault's list.
+                self.retries.remove(key);
                 continue;
             }
             if !notice && self.retries.get(key).is_some_and(|(next, _)| *next > now) {
