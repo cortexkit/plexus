@@ -7,11 +7,9 @@ use cortexkit_bus_naming::AccountNames;
 use plexus_core::{
     permissions::{
         apply_durable_fleet_revoke, apply_durable_revoke, DurableRevokeOutcome, FleetRevokeRequest,
-        GrantRevokeDrain,
+        GrantRevokeDrain, RowKind,
     },
     storage::{
-        fleet_allows::is_shared_allow,
-        fleet_denies::is_shared_deny,
         fleet_guard::{is_shared_row, FleetRevokeRef},
         now_ms,
     },
@@ -53,13 +51,16 @@ impl FleetTarget {
     /// never one, so its removal goes the usual way, with the device check for
     /// a denial.
     fn applies_to(row_id: &str) -> bool {
-        row_id.starts_with("plx_") || is_shared_allow(row_id)
+        match RowKind::of(row_id) {
+            RowKind::Grants | RowKind::SharedAllow => true,
+            RowKind::Rule(_) | RowKind::Paired | RowKind::SharedDeny | RowKind::Unknown => false,
+        }
     }
 
     /// A shared "Don't allow" is never removed, so what the event names doesn't matter. The
     /// page still has to hear why.
     fn may_go_on(&self, row_id: &str) -> bool {
-        is_shared_deny(row_id) || self.valid()
+        RowKind::of(row_id) == RowKind::SharedDeny || self.valid()
     }
 
     fn valid(&self) -> bool {
@@ -215,9 +216,8 @@ pub(super) async fn apply_revoke(
     state: &Arc<ModuleState>,
     revoke: Revoke,
 ) -> Result<Confirmation, &'static str> {
-    if revoke.grant_id.starts_with("plxe_") {
-        crate::permissions::email_computer(state).map_err(|_| "email rule computer identity")?;
-    }
+    crate::permissions::check_computer(state, RowKind::of(&revoke.grant_id))
+        .map_err(|_| "email rule computer identity")?;
     let device_checked = revoke.check.as_deref() == Some("device");
     let state = state.clone();
     tokio::task::spawn_blocking(move || {

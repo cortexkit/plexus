@@ -5,6 +5,7 @@ use cortexkit_store::StoreError;
 use rusqlite::{params, OptionalExtension};
 
 use super::{parse_string_list, target_rules::RevokeReason, AuditRecord, PlexusStore};
+use crate::permissions::LocalRule;
 
 /// One live agent-layer grant (a `grants` row with an `agent_id`), with the
 /// GitHub bot identity of the connection it is on, when there is one.
@@ -175,6 +176,7 @@ impl PlexusStore {
     pub(crate) fn apply_rule_revoke(
         &self,
         owner: &str,
+        rule: LocalRule,
         id: &str,
         actor: super::AuditActor<'_>,
         requested_at: i64,
@@ -182,13 +184,11 @@ impl PlexusStore {
     ) -> Result<crate::permissions::DurableRevokeOutcome, StoreError> {
         use crate::permissions::DurableRevokeOutcome as Outcome;
         self.inner.with_conn_fenced(|tx| {
-            let email = id.starts_with("plxe_");
             // The stored denial value differs by table: email rules say
             // "block", generic rules say "deny".
-            let (table, denial) = if email {
-                ("email_rules", "block")
-            } else {
-                ("target_rules", "deny")
+            let (table, denial) = match rule {
+                LocalRule::Email => ("email_rules", "block"),
+                LocalRule::Target => ("target_rules", "deny"),
             };
             let live = tx.query_row(
                 &format!("SELECT created_at_ms, effect FROM {table} WHERE owner=?1 AND rule_id=?2 AND revoked_at_ms IS NULL"),
@@ -202,8 +202,10 @@ impl PlexusStore {
                     Ok(Outcome::CheckRequired)
                 }
                 Some(_) => {
-                    if email { self.revoke_email_rule_on(tx, owner, id, actor, RevokeReason::Requested)?; }
-                    else { self.revoke_target_rule_on(tx, owner, id, actor, RevokeReason::Requested)?; }
+                    match rule {
+                        LocalRule::Email => { self.revoke_email_rule_on(tx, owner, id, actor, RevokeReason::Requested)?; }
+                        LocalRule::Target => { self.revoke_target_rule_on(tx, owner, id, actor, RevokeReason::Requested)?; }
+                    }
                     Ok(Outcome::Revoked)
                 }
             }

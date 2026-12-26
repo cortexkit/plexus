@@ -15,13 +15,13 @@ use cortexkit_store::StoreError;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::{joined, uppercase_first, ListedRow, NeedsCheck, MODULE, RULE_ALL_ACTIONS};
+use super::{joined, uppercase_first, ListedRow, NeedsCheck, RowKind, MODULE, RULE_ALL_ACTIONS};
 use crate::fleet_guard::unasked::What;
 use crate::fleet_guard::SignedGrant;
 use crate::manifest::TargetKind;
 use crate::storage::catalog_plugins::{installed_manifest, installs_on_conn, is_local_plugin};
-use crate::storage::fleet_allows::{self, is_shared_allow, SharedAllow};
-use crate::storage::fleet_denies::{self, is_shared_deny, SharedDeny};
+use crate::storage::fleet_allows::{self, SharedAllow};
+use crate::storage::fleet_denies::{self, SharedDeny};
 use crate::storage::fleet_guard::catching_up::{catching_up_on_conn, waiting_on_conn};
 use crate::storage::fleet_guard::FleetRow;
 use crate::storage::target_rules::{
@@ -528,37 +528,42 @@ pub fn signed_row(
     id: &str,
     now: i64,
 ) -> Result<Option<SignedRow>, StoreError> {
-    let (record_id, denied) = if is_shared_deny(id) {
-        let rows = list_shared_denies(store, None, None, now)?;
-        let Some(row) = rows.into_iter().find(|row| row.id() == id) else {
-            return Ok(None);
-        };
-        (row.deny.deny_id.clone(), Some(row.deny))
-    } else if is_shared_allow(id) {
-        let allow = store.read_permission_rows(|conn| {
-            let mut not_yet = catching_up_on_conn(conn, now)?.allows;
-            not_yet.extend(waiting_on_conn(conn, now)?.allows);
-            Ok(fleet_allows::read_on_conn(conn)?
+    let (record_id, denied) = match RowKind::of(id) {
+        RowKind::SharedDeny => {
+            let rows = list_shared_denies(store, None, None, now)?;
+            let Some(row) = rows.into_iter().find(|row| row.id() == id) else {
+                return Ok(None);
+            };
+            (row.deny.deny_id.clone(), Some(row.deny))
+        }
+        RowKind::SharedAllow => {
+            let allow = store.read_permission_rows(|conn| {
+                let mut not_yet = catching_up_on_conn(conn, now)?.allows;
+                not_yet.extend(waiting_on_conn(conn, now)?.allows);
+                Ok(fleet_allows::read_on_conn(conn)?
+                    .into_iter()
+                    .chain(not_yet.into_iter().map(|(allow, ..)| allow))
+                    .find(|allow| allow.id() == id))
+            })?;
+            let Some(allow) = allow else {
+                return Ok(None);
+            };
+            (allow.grant_id, None)
+        }
+        RowKind::Grants => {
+            let fleet = super::list_with(store, None, NeedsCheck::Listed, now)?
                 .into_iter()
-                .chain(not_yet.into_iter().map(|(allow, ..)| allow))
-                .find(|allow| allow.id() == id))
-        })?;
-        let Some(allow) = allow else {
-            return Ok(None);
-        };
-        (allow.grant_id, None)
-    } else {
-        let fleet = super::list_with(store, None, NeedsCheck::Listed, now)?
-            .into_iter()
-            .find(|row| row.id() == id)
-            .and_then(|row| match row {
-                ListedRow::PluginAccess(row) => row.fleet,
-                _ => None,
-            });
-        let Some(fleet) = fleet else {
-            return Ok(None);
-        };
-        (fleet.grant_id, None)
+                .find(|row| row.id() == id)
+                .and_then(|row| match row {
+                    ListedRow::PluginAccess(row) => row.fleet,
+                    _ => None,
+                });
+            let Some(fleet) = fleet else {
+                return Ok(None);
+            };
+            (fleet.grant_id, None)
+        }
+        RowKind::Rule(_) | RowKind::Paired | RowKind::Unknown => return Ok(None),
     };
     store.read_permission_rows(|conn| {
         let Some(container) = store.fleet_container_on_conn(conn, &record_id, now)? else {

@@ -20,20 +20,16 @@ use sha2::{Digest, Sha256};
 
 use super::catalog_plugins::{is_local_plugin, OWNER};
 use super::*;
+use crate::permissions::RowKind;
 use crate::shared_deny_journal::{self as journal, Entry, LastWords, SharedRestriction};
 use crate::targets::Target;
 
 /// What the id of a shared "Don't allow" begins with, as a rule and as a row of a page.
-const ID_PREFIX: &str = "fleet-deny:";
+pub(crate) const ID_PREFIX: &str = "fleet-deny:";
 
 /// The action that a "Don't allow" about addresses names. Every tool that sends email is asked
 /// about it, besides its own name.
 pub(crate) const SEND_EMAIL: &str = "email.send";
-
-/// Whether this id names a shared "Don't allow". Only one of the person's devices can lift it.
-pub fn is_shared_deny(id: &str) -> bool {
-    id.starts_with(ID_PREFIX)
-}
 
 pub(crate) fn tool_action(name: &str) -> String {
     format!("tool:{name}")
@@ -320,7 +316,7 @@ impl PlexusStore {
     /// "Don't allow", or a rule of this computer that went into one. A page that was read before
     /// still shows the rule, and "removed" would be wrong: it goes on counting.
     pub fn needs_lift(&self, row_id: &str) -> Result<bool, StoreError> {
-        if is_shared_deny(row_id) {
+        if RowKind::of(row_id) == RowKind::SharedDeny {
             return Ok(true);
         }
         self.inner.with_read(|conn| {

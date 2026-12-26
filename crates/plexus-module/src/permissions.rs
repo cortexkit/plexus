@@ -8,7 +8,9 @@
 //! request.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use plexus_core::permissions::{self as core_permissions, NeedsCheck, RevokeOutcome, RuleDateZone};
+use plexus_core::permissions::{
+    self as core_permissions, LocalRule, NeedsCheck, RevokeOutcome, RowKind, RuleDateZone,
+};
 use plexus_core::storage::{
     email_rules::EmailRule,
     target_rules::{RuleEffect, RuleHolder},
@@ -137,10 +139,8 @@ pub(super) async fn run(
         Ok(true) => return Ok(lift_required()),
         Err(error) => return Ok(revoke_failure(error)),
     }
-    if id.starts_with("plxe_") {
-        if let Err(error) = email_computer(state) {
-            return Ok(json!({"error": error}));
-        }
+    if let Err(error) = check_computer(state, RowKind::of(id)) {
+        return Ok(json!({"error": error}));
     }
     if matches!(binding.principal, Principal::Direct) {
         // Cingulate's own route is not asked again: Approvals already asked
@@ -252,156 +252,158 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
         );
         RevokeCheck::Device(unreadable_summary())
     };
-    if id.starts_with("plxe_") {
-        let rule = blocking_section(|| -> Result<_, cortexkit_store::StoreError> {
-            let revoked = store.email_rule_revoked("direct", id)?;
-            if revoked != Some(false) {
-                return Ok((revoked, None));
+    match RowKind::of(id) {
+        RowKind::Rule(LocalRule::Email) => {
+            let rule = blocking_section(|| -> Result<_, cortexkit_store::StoreError> {
+                let revoked = store.email_rule_revoked("direct", id)?;
+                if revoked != Some(false) {
+                    return Ok((revoked, None));
+                }
+                let rule = store
+                    .list_email_rules("direct", None)?
+                    .into_iter()
+                    .find(|row| row.rule_id == id);
+                Ok((revoked, rule))
+            });
+            let rule = match rule {
+                Ok(rule) => rule,
+                Err(error) => return Ok(unreadable(&error)),
+            };
+            return match rule {
+                (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
+                (Some(false), Some(rule)) if rule.effect == RuleEffect::Deny => {
+                    // Name the holder and rule exactly as `permissions.list` does.
+                    let fleet = operator_confirmation::fleet_label(state, &rule.agent_id).await;
+                    let holder = RuleHolder::Agent(rule.agent_id.clone())
+                        .local_label(fleet.as_deref())
+                        .expect("an email rule holder is local");
+                    let scope = email_rule_label(&rule, &holder);
+                    Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
+                }
+                (Some(false), Some(rule)) => {
+                    let agent = agent_name(state, &rule.agent_id).await;
+                    let scope = email_rule_label(&rule, &agent);
+                    Ok(RevokeCheck::Revoke(format!(
+                        "Remove: {}",
+                        label(&scope, 192, "this standing email rule")
+                    )))
+                }
+                (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
+                (None, _) => Err(missing()),
+            };
+        }
+        RowKind::Rule(LocalRule::Target) => {
+            let read = blocking_section(|| {
+                let revoked = store.target_rule_revoked("direct", id)?;
+                let rule = if revoked == Some(false) {
+                    core_permissions::list_rules(
+                        store,
+                        None,
+                        NeedsCheck::LeftOut,
+                        now,
+                        RuleDateZone::Local,
+                    )?
+                    .into_iter()
+                    .find(|row| row.rule().rule_id == id)
+                } else {
+                    None
+                };
+                Ok::<_, cortexkit_store::StoreError>((revoked, rule))
+            });
+            let (revoked, rule) = match read {
+                Ok(read) => read,
+                Err(error) => return Ok(unreadable(&error)),
+            };
+            return match (revoked, rule) {
+                (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
+                (Some(false), Some(rule)) if rule.rule().rule.effect == RuleEffect::Deny => {
+                    // Name the holder and rule exactly as `permissions.list` does.
+                    let fleet = match rule.agent_id() {
+                        Some(id) => operator_confirmation::fleet_label(state, id).await,
+                        None => None,
+                    };
+                    let holder = rule.holder_label(fleet.as_deref(), None);
+                    let scope = rule.scope_label(&holder);
+                    Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
+                }
+                (Some(false), Some(rule)) => {
+                    let agent = match rule.agent_id() {
+                        Some(id) => Some(agent_name(state, id).await),
+                        None => None,
+                    };
+                    let holder = rule.holder_label(agent.as_deref(), None);
+                    Ok(RevokeCheck::Revoke(format!(
+                        "Remove: {}",
+                        label(&rule.scope_label(&holder), 192, "this standing rule")
+                    )))
+                }
+                (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
+                (None, _) => Err(missing()),
+            };
+        }
+        RowKind::Paired => {
+            use plexus_core::storage::FederatedRevokeRow;
+            match blocking_section(|| store.federated_revoke_row(id)) {
+                Ok(None) => return Err(missing()),
+                Ok(Some(FederatedRevokeRow::Deny(row))) => {
+                    let scope = row["scope_label"]
+                        .as_str()
+                        .or_else(|| row["subject_label"].as_str())
+                        .unwrap_or_default();
+                    return Ok(RevokeCheck::Device(denial_summary(
+                        scope,
+                        row["holder"]["label"].as_str(),
+                    )));
+                }
+                Ok(Some(FederatedRevokeRow::Allow)) => {}
+                Err(error) => return Ok(unreadable(&error)),
             }
-            let rule = store
-                .list_email_rules("direct", None)?
-                .into_iter()
-                .find(|row| row.rule_id == id);
-            Ok((revoked, rule))
-        });
-        let rule = match rule {
-            Ok(rule) => rule,
-            Err(error) => return Ok(unreadable(&error)),
-        };
-        return match rule {
-            (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
-            (Some(false), Some(rule)) if rule.effect == RuleEffect::Deny => {
-                // Name the holder and rule exactly as `permissions.list` does.
-                let fleet = operator_confirmation::fleet_label(state, &rule.agent_id).await;
-                let holder = RuleHolder::Agent(rule.agent_id.clone())
-                    .local_label(fleet.as_deref())
-                    .expect("an email rule holder is local");
-                let scope = email_rule_label(&rule, &holder);
-                Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
-            }
-            (Some(false), Some(rule)) => {
-                let agent = agent_name(state, &rule.agent_id).await;
-                let scope = email_rule_label(&rule, &agent);
-                Ok(RevokeCheck::Revoke(format!(
-                    "Remove: {}",
-                    label(&scope, 192, "this standing email rule")
-                )))
-            }
-            (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
-            (None, _) => Err(missing()),
-        };
-    }
-    if id.starts_with("plxr_") {
-        let read = blocking_section(|| {
-            let revoked = store.target_rule_revoked("direct", id)?;
-            let rule = if revoked == Some(false) {
-                core_permissions::list_rules(
+            let (peer, scope, subject) = blocking_section(|| store.federated_revoke_labels(id))
+                .map_err(revoke_failure)?
+                .ok_or_else(missing)?;
+            return Ok(RevokeCheck::Revoke(format!(
+                "Remove {} access to {} for {}",
+                label(&scope, 40, "standing"),
+                label(&subject, 65, "this service"),
+                label(&peer, 60, "a paired computer")
+            )));
+        }
+        RowKind::SharedAllow => {
+            let read = blocking_section(|| {
+                let rules = core_permissions::list_rules(
                     store,
                     None,
-                    NeedsCheck::LeftOut,
+                    NeedsCheck::Listed,
                     now,
                     RuleDateZone::Local,
-                )?
-                .into_iter()
-                .find(|row| row.rule().rule_id == id)
-            } else {
-                None
+                )?;
+                let email = core_permissions::list_shared_email(store, None, now)?;
+                Ok::<_, cortexkit_store::StoreError>((rules, email))
+            });
+            let (rules, email) = read.map_err(revoke_failure)?;
+            let rule = rules.iter().find(|row| row.rule().rule_id == id);
+            let email = email.iter().find(|row| row.id() == id);
+            let holder = match (rule, email) {
+                (Some(rule), _) => rule.agent_id().map(str::to_owned),
+                (None, Some(email)) => Some(email.agent_id().to_owned()),
+                (None, None) => None,
             };
-            Ok::<_, cortexkit_store::StoreError>((revoked, rule))
-        });
-        let (revoked, rule) = match read {
-            Ok(read) => read,
-            Err(error) => return Ok(unreadable(&error)),
-        };
-        return match (revoked, rule) {
-            (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
-            (Some(false), Some(rule)) if rule.rule().rule.effect == RuleEffect::Deny => {
-                // Name the holder and rule exactly as `permissions.list` does.
-                let fleet = match rule.agent_id() {
-                    Some(id) => operator_confirmation::fleet_label(state, id).await,
-                    None => None,
-                };
-                let holder = rule.holder_label(fleet.as_deref(), None);
-                let scope = rule.scope_label(&holder);
-                Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
-            }
-            (Some(false), Some(rule)) => {
-                let agent = match rule.agent_id() {
-                    Some(id) => Some(agent_name(state, id).await),
-                    None => None,
-                };
-                let holder = rule.holder_label(agent.as_deref(), None);
-                Ok(RevokeCheck::Revoke(format!(
-                    "Remove: {}",
-                    label(&rule.scope_label(&holder), 192, "this standing rule")
-                )))
-            }
-            (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
-            (None, _) => Err(missing()),
-        };
-    }
-    if id.starts_with("plxf_") {
-        use plexus_core::storage::FederatedRevokeRow;
-        match blocking_section(|| store.federated_revoke_row(id)) {
-            Ok(None) => return Err(missing()),
-            Ok(Some(FederatedRevokeRow::Deny(row))) => {
-                let scope = row["scope_label"]
-                    .as_str()
-                    .or_else(|| row["subject_label"].as_str())
-                    .unwrap_or_default();
-                return Ok(RevokeCheck::Device(denial_summary(
-                    scope,
-                    row["holder"]["label"].as_str(),
-                )));
-            }
-            Ok(Some(FederatedRevokeRow::Allow)) => {}
-            Err(error) => return Ok(unreadable(&error)),
+            let holder = agent_name(state, &holder.ok_or_else(missing)?).await;
+            let scope = match (rule, email) {
+                (Some(rule), _) => rule.scope_label(&rule.holder_label(Some(&holder), None)),
+                (None, Some(email)) => email.scope_label(&holder),
+                (None, None) => return Err(missing()),
+            };
+            // This removes it here only, and the person must not think that it's gone everywhere.
+            return Ok(RevokeCheck::Revoke(format!(
+                "Remove on this computer: {}",
+                label(&scope, 175, "this standing permission")
+            )));
         }
-        let (peer, scope, subject) = blocking_section(|| store.federated_revoke_labels(id))
-            .map_err(revoke_failure)?
-            .ok_or_else(missing)?;
-        return Ok(RevokeCheck::Revoke(format!(
-            "Remove {} access to {} for {}",
-            label(&scope, 40, "standing"),
-            label(&subject, 65, "this service"),
-            label(&peer, 60, "a paired computer")
-        )));
-    }
-    // The `plx_` rows are always allows.
-    if plexus_core::storage::fleet_allows::is_shared_allow(id) {
-        let read = blocking_section(|| {
-            let rules = core_permissions::list_rules(
-                store,
-                None,
-                NeedsCheck::Listed,
-                now,
-                RuleDateZone::Local,
-            )?;
-            let email = core_permissions::list_shared_email(store, None, now)?;
-            Ok::<_, cortexkit_store::StoreError>((rules, email))
-        });
-        let (rules, email) = read.map_err(revoke_failure)?;
-        let rule = rules.iter().find(|row| row.rule().rule_id == id);
-        let email = email.iter().find(|row| row.id() == id);
-        let holder = match (rule, email) {
-            (Some(rule), _) => rule.agent_id().map(str::to_owned),
-            (None, Some(email)) => Some(email.agent_id().to_owned()),
-            (None, None) => None,
-        };
-        let holder = agent_name(state, &holder.ok_or_else(missing)?).await;
-        let scope = match (rule, email) {
-            (Some(rule), _) => rule.scope_label(&rule.holder_label(Some(&holder), None)),
-            (None, Some(email)) => email.scope_label(&holder),
-            (None, None) => return Err(missing()),
-        };
-        // This removes it here only, and the person must not think that it's gone everywhere.
-        return Ok(RevokeCheck::Revoke(format!(
-            "Remove on this computer: {}",
-            label(&scope, 175, "this standing permission")
-        )));
-    }
-    if !id.starts_with("plx_") {
-        return Err(missing());
+        // Nobody is asked about a shared "Don't allow": the request is refused before.
+        RowKind::SharedDeny | RowKind::Unknown => return Err(missing()),
+        // These rows are always allows.
+        RowKind::Grants => {}
     }
     let row =
         blocking_section(|| core_permissions::list_with(store, None, NeedsCheck::Listed, now))
@@ -558,7 +560,21 @@ fn approvals_can_sign(state: &ModuleState) -> bool {
         .is_some_and(|approvals| approvals.can_sign_on_the_page())
 }
 
-pub(super) fn email_computer(state: &ModuleState) -> Result<&str, ErrorBody> {
+/// The row of an email rule names this computer, so none is removed while its
+/// id isn't known.
+pub(super) fn check_computer(state: &ModuleState, kind: RowKind) -> Result<(), ErrorBody> {
+    match kind {
+        RowKind::Rule(LocalRule::Email) => email_computer(state).map(|_| ()),
+        RowKind::Rule(LocalRule::Target)
+        | RowKind::Grants
+        | RowKind::Paired
+        | RowKind::SharedAllow
+        | RowKind::SharedDeny
+        | RowKind::Unknown => Ok(()),
+    }
+}
+
+fn email_computer(state: &ModuleState) -> Result<&str, ErrorBody> {
     state
         .runtime
         .machine_id

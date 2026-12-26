@@ -266,6 +266,47 @@ fn vendored_guard() -> Guard {
     g
 }
 
+/// The page can name a row that is gone, or one of a kind that this version
+/// doesn't know. The three ways in say the same about it, and nobody is asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_way_in_gives_the_same_answer_for_a_row_that_is_not_there() {
+    for (id, outcome) in [
+        ("plx_absent", "not_found"),
+        ("plxr_absent", "not_found"),
+        ("plxe_absent", "not_found"),
+        ("plxf_absent", "not_found"),
+        ("fleet-allow:absent:0", "not_found"),
+        // Nothing on this computer can take it back, whether it's still there or not.
+        ("fleet-deny:absent:0", "lift_required"),
+        ("plxg_a_later_kind", "not_found"),
+        ("plxr", "not_found"),
+    ] {
+        let g = vendored_guard();
+        let before = live(&g);
+        for principal in [Principal::Direct, reserved("cingulate")] {
+            let answered = route_call_answering(
+                &g.state,
+                principal,
+                CallMode::Classic,
+                revoke_request(id),
+                DECLINED,
+            )
+            .await;
+            assert!(answered.prompts.is_empty(), "{id}: {:?}", answered.prompts);
+            let reply = answered.reply();
+            let said = match &reply["error"]["code"] {
+                Value::Null => &reply["result"]["outcome"],
+                code => code,
+            };
+            assert_eq!(said, outcome, "{id}: {reply}");
+        }
+        let event = json!({"revoke_id": "revoke-example", "module": "plexus", "grant_id": id,
+            "requested_at_ms": GRANTED_AT + 1, "check": "device"});
+        assert_eq!(apply_event(&g, &event).await["outcome"], outcome, "{id}");
+        assert_eq!(live(&g), before, "{id}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vendored_cases_replay_through_the_guard_handlers() {
     let cases = vendored_cases();

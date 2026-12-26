@@ -29,12 +29,7 @@ use crate::rule_journal;
 use crate::targets::Target;
 
 /// What the id of a shared "Always allow" begins with, as a rule and as a row of a page.
-const ID_PREFIX: &str = "fleet-allow:";
-
-/// Whether this id names a shared "Always allow".
-pub fn is_shared_allow(id: &str) -> bool {
-    id.starts_with(ID_PREFIX)
-}
+pub(crate) const ID_PREFIX: &str = "fleet-allow:";
 
 /// One "Always allow" and the record that gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
