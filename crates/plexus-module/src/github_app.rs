@@ -282,19 +282,26 @@ impl Schedule {
     /// It asks the vault, the relay and the project registry, so it blocks.
     fn round(&mut self, state: &ModuleState, url: &str, now: i64) {
         let app = state.health.relay.app();
-        let (read, matching, takeovers) = {
+        let (read, matching, takeovers, unusable) = {
             let mut requests = app.requests();
             (
                 std::mem::take(&mut requests.read_list),
                 std::mem::take(&mut requests.match_projects),
                 requests.takeovers,
+                matches!(
+                    requests.listed[SignIn::PublicApp as usize],
+                    Listed::Absent | Listed::Refused
+                ),
             )
         };
         let listed_since = self.listed_since;
         if read {
             self.next_read = self.next_read.min(self.earliest_read.max(now));
         }
-        let changed = self.next_read <= now && self.read(state, url, now, takeovers);
+        // The pauses are for the relay. What the vault says about the sign-in
+        // counts at once, and nobody asks the relay without one that works.
+        let due = self.next_read <= now || (read && unusable);
+        let changed = due && self.read(state, url, now, takeovers);
         // Events may wait for the match after a takeover, also when the list
         // is the same as before.
         let taken_over = self.listed_since != listed_since;
@@ -309,7 +316,8 @@ impl Schedule {
         let store = state.store();
         let app = state.health.relay.app();
         let listed = app.requests().listed[SignIn::PublicApp as usize].clone();
-        self.next_read = now.saturating_add(RECHECK_MS);
+        // Another sign-in doesn't end a pause that the relay asked for.
+        self.next_read = now.saturating_add(RECHECK_MS).max(self.earliest_read);
         let credential = match &listed {
             Listed::Absent => {
                 self.signed_out(state);

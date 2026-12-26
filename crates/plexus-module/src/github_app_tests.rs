@@ -321,6 +321,46 @@ fn the_vaults_list_drives_the_sign_in() {
     assert_eq!(replaced(&mut news), (5, 4));
 }
 
+/// The relay asks for a pause, or the clock was set back after a reading. That
+/// is no reason to go on showing an app that the person disconnected.
+#[test]
+fn a_removed_sign_in_ends_the_watches_during_a_pause_of_the_relay() {
+    for now in [NOW + PAUSE_MS + 1_000, NOW - 24 * HOUR_MS] {
+        let mut rig = Rig::new();
+        rig.app()
+            .observe_vault_list(&vault(json!([row("active", 1)])));
+        rig.answered(NOW, list(&["org/mine"]));
+        rig.app().read_list();
+        let until = NOW + PAUSE_MS + 120_000;
+        rig.answered(
+            NOW + PAUSE_MS,
+            http("429 Too Many Requests", "Retry-After: 120\r\n", "{}"),
+        );
+        assert_eq!(rig.numbers(), (1, 1));
+
+        rig.app()
+            .observe_vault_list(&vault(json!([row("needs_reauth", 1)])));
+        rig.quiet(now);
+        assert_eq!(
+            rig.store().github_app_sign_in(),
+            Some(AppSignIn::NeedsSignIn)
+        );
+        rig.app().observe_vault_list(&vault(json!([])));
+        rig.schedule.round(&rig.state, NOWHERE, now + 1);
+        assert_eq!(rig.numbers(), (0, 0));
+        assert_eq!(rig.store().github_app_sign_in(), None);
+        assert_eq!(rig.error(), None, "the relay was asked");
+
+        // Another sign-in waits for the end of the pause.
+        rig.app()
+            .observe_vault_list(&vault(json!([row("active", 2)])));
+        rig.quiet(until - 1);
+        assert_eq!(rig.wait_ms(until - 1), 1);
+        rig.answered(until, list(&["org/mine"]));
+        assert_eq!(rig.numbers(), (1, 1));
+    }
+}
+
 #[test]
 fn a_vault_without_an_answer_ends_nothing() {
     let mut rig = Rig::new();
