@@ -2265,8 +2265,6 @@ END;
         version: 116,
         statements: "
 ALTER TABLE event_outbox ADD COLUMN hub_sent_at_ms INTEGER;
-CREATE INDEX idx_event_outbox_unreturned
-    ON event_outbox(COALESCE(hub_sent_at_ms, created_at_ms)) WHERE hub_phase=1;
 ",
     },
 ];

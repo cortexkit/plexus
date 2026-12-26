@@ -20,8 +20,15 @@ const STORED_BODY_V1: &str = "CASE WHEN o.digest_v1='' THEN NULL
 /// long ago: the hub remembers that, and doesn't deliver it twice.
 const RETURN_BOUND_MS: i64 = 10 * 60_000;
 
-/// Outbox rows that the hub took before `?1` and never gave back.
-const UNRETURNED: &str = "hub_phase=1 AND COALESCE(hub_sent_at_ms,created_at_ms)<?1
+/// The outbox through the index of the rows whose notice hasn't gone out. An
+/// index for [`UNRETURNED`] alone would have to read the whole table once, and
+/// that is gigabytes for somebody with many repositories.
+const WITHOUT_NOTICE: &str = "event_outbox INDEXED BY idx_event_outbox_pending_v1";
+
+/// Rows that the hub took before `?1` and never gave back. Their notice hasn't
+/// gone out, because it waits for that.
+const UNRETURNED: &str = "published_at_ms IS NULL
+    AND hub_phase=1 AND COALESCE(hub_sent_at_ms,created_at_ms)<?1
     AND EXISTS (SELECT 1 FROM trigger_events e WHERE e.event_id=event_outbox.event_id)";
 
 /// Computers can run different versions during a rollout. Mark each new field
@@ -211,12 +218,13 @@ impl PlexusStore {
         let before = now
             .saturating_sub(RETURN_BOUND_MS)
             .min(self.hub_delivered_up_to_ms.load(Ordering::Relaxed));
+        if before <= 0 {
+            // Nothing was delivered since the start.
+            return Ok(0);
+        }
         let any: bool = self.inner.with_read(|conn| {
             conn.query_row(
-                &format!(
-                    "SELECT EXISTS(SELECT 1 FROM event_outbox
-                        INDEXED BY idx_event_outbox_unreturned WHERE {UNRETURNED})"
-                ),
+                &format!("SELECT EXISTS(SELECT 1 FROM {WITHOUT_NOTICE} WHERE {UNRETURNED})"),
                 [before],
                 |row| row.get(0),
             )
@@ -226,10 +234,7 @@ impl PlexusStore {
         }
         self.inner.with_conn_fenced(|conn| {
             conn.execute(
-                &format!(
-                    "UPDATE event_outbox INDEXED BY idx_event_outbox_unreturned
-                     SET hub_phase=0 WHERE {UNRETURNED}"
-                ),
+                &format!("UPDATE {WITHOUT_NOTICE} SET hub_phase=0 WHERE {UNRETURNED}"),
                 [before],
             )
         })
