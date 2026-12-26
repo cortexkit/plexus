@@ -1,5 +1,7 @@
 use super::*;
-use plexus_core::credentials::{CkcredCredentialSource, CkcredRouteError, CkcredRoutePeer};
+use plexus_core::credentials::{
+    CkcredCredentialSource, CkcredRouteError, CkcredRoutePeer, CredentialSource,
+};
 use plexus_core::{
     AuthorizationRequest, CatalogActionInput, GovernanceEngine, GrantInput, PolicyInput,
     TransportOutcome,
@@ -388,7 +390,7 @@ fn one_refusal_of_a_stored_key_is_not_reported_to_the_vault() {
     const BARRIER_ID: &str = "oauth:report-barrier";
     fixture
         .credentials
-        .report_scoped_auth_failure(BARRIER_ID, 1, 401);
+        .report_id_auth_failure(BARRIER_ID, 1, 401);
     fixture.vault.wait_for_401_report(BARRIER_ID);
     fixture
         .vault

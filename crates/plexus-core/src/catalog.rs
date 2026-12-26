@@ -716,11 +716,8 @@ impl CatalogReconciler {
     /// they are skipped rather than attempted and failed:
     ///
     /// - Credential resolution. A handle connection has no stored credential
-    ///   binding: its installation token comes from the App vault through the
-    ///   handle credential provider, per request, at dispatch. REST catalog
-    ///   refresh never uses a credential anyway (`refresh_rest` builds the
-    ///   catalog from the manifest), so resolving one here would only fetch a
-    ///   token every probe to throw it away.
+    ///   binding. The vault mints a key for each GitHub request, and the probe
+    ///   makes none: `refresh_rest` builds the catalog from the manifest.
     /// - Catalog reconcile. For a REST connector the reviewed manifest is the
     ///   catalog and there is no vendor discovery to reconcile against.
     ///   Manifest ingest updates reviewed policy and adds newly declared actions

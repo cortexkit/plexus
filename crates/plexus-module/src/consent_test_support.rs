@@ -93,8 +93,6 @@ pub(super) fn live_reader(scope: CallScope) -> Arc<dyn plexus_core::scope::Scope
     Arc::new(Live(scope))
 }
 
-pub(super) use crate::test_fixtures::anonymous_handle_credentials;
-
 pub(super) fn worker_stamp(scope_ref: &str, epoch: u64) -> subc_protocol::scope::ScopeStamp {
     let owner = subc_protocol::Principal::Reserved {
         module_id: "prefrontal".into(),

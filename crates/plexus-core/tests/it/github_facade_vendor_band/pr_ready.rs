@@ -95,7 +95,6 @@ impl ReadyRun {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: None,
         }))
         .with_test_github_policy_tokens(ScriptedPolicyToken(token))
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));

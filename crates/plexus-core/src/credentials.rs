@@ -811,9 +811,22 @@ impl<P: CkcredRoutePeer + 'static> CredentialSource for CkcredCredentialSource<P
         record_version: u64,
         provider_status: u16,
     ) {
-        if provider_status == 401 {
-            self.report_scoped_auth_failure(credential_id, record_version, provider_status);
+        if provider_status != 401 {
+            return;
         }
+        let report = self
+            .refusals
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .refused(credential_id, record_version, std::time::Instant::now());
+        if !report {
+            return;
+        }
+        self.queue_auth_failure_report(serde_json::json!({
+            "credential_id": credential_id,
+            "record_version": record_version,
+            "provider_status": provider_status,
+        }));
     }
 
     fn credential_accepted(&self, credential_id: &str) {
@@ -925,33 +938,6 @@ impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
     }
 }
 
-impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
-    /// Report a rejected scoped credential to the vault without exposing the token.
-    pub fn report_scoped_auth_failure(
-        &self,
-        credential_id: &str,
-        record_version: u64,
-        status: u16,
-    ) {
-        if status != 401 {
-            return;
-        }
-        let report = self
-            .refusals
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .refused(credential_id, record_version, std::time::Instant::now());
-        if !report {
-            return;
-        }
-        self.queue_auth_failure_report(serde_json::json!({
-            "credential_id": credential_id,
-            "record_version": record_version,
-            "provider_status": status,
-        }));
-    }
-}
-
 impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
     /// Read a scoped credential by vault id, never an App private key.
     /// The daemon's subc client authenticates the module on this route.
@@ -1006,8 +992,8 @@ impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
     }
 }
 
-/// Vault response keeps the resolved id alongside the installation token so
-/// the handle owner can reject a route that resolved a different App.
+/// Vault response includes the resolved id, so callers can reject a reply
+/// for a different credential.
 #[derive(Debug)]
 pub struct ScopedCredential {
     pub credential_id: String,
@@ -1734,7 +1720,7 @@ mod ckcred_wire_tests {
         let source = CkcredCredentialSource::new(Arc::clone(&peer));
         let (done, finished) = std::sync::mpsc::channel();
         let reporter = std::thread::spawn(move || {
-            source.report_scoped_auth_failure("ckcred:fixture", 1, 401);
+            source.report_id_auth_failure("ckcred:fixture", 1, 401);
             done.send(()).unwrap();
         });
         let returned = finished.recv_timeout(crate::bounded::HANG_GUARD);

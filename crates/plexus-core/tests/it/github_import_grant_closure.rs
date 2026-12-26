@@ -7,7 +7,6 @@ use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
 };
-use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::github::facade::bot_request_scoped;
 use plexus_core::governance::GovernanceEngine;
 use plexus_core::scope::CallScope;
@@ -27,25 +26,6 @@ const INVENTORY_WRITES: &[&str] = &[
     "close_issue",
     "reopen_issue",
 ];
-
-/// Supplies the vault token for facade dispatch; repository listings are
-/// token-free.
-struct Token;
-impl HandleCredentialProvider for Token {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        reference: &str,
-    ) -> Result<ResolvedCredential, &'static str> {
-        Ok(ResolvedCredential::new(
-            reference.as_bytes().to_vec(),
-            None,
-            1,
-        ))
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
-}
 
 /// The installation can reach exactly the one repository the agent is bound to.
 struct Repositories;
@@ -246,7 +226,6 @@ fn with_imported_bot(label: &str, onboard: impl FnOnce(&PlexusStore)) -> Importe
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     }))
     .with_test_github_policy_tokens(
         plexus_core::github::credential::test_support::FixedHandleReadToken(

@@ -1425,10 +1425,7 @@ fn resolver_store_failures_are_retryable_and_never_repository_unbound() {
             .inner
             .with_conn_fenced(|conn| conn.execute_batch(&format!("DROP TABLE {table}")))
             .unwrap();
-        let seams = github_store::GithubGovernanceSeams {
-            store,
-            credential_provider: None,
-        };
+        let seams = github_store::GithubGovernanceSeams { store };
         let refusal = seams
             .resolve_invoke(&AuthorizationRequest::new(
                 "owner",

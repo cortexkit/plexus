@@ -18,7 +18,7 @@ mod review_threads_tests;
 mod size_tests;
 use super::*;
 pub(super) use crate::test_fixtures::{github_manifest, imported_runtime};
-use crate::test_fixtures::{imported_runtime_with_actions, imported_runtime_with_provider};
+use crate::test_fixtures::{imported_runtime_with_actions, imported_runtime_with_credentials};
 use plexus_core::storage::github_store::{GithubHandle, GithubImportRow};
 use plexus_core::{ingest_value, MockResponse, CATALOG_PRINCIPAL};
 

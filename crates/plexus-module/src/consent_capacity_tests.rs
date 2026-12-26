@@ -242,9 +242,6 @@ async fn parked_calls_do_not_starve_work(recalled: bool) {
         .with_governance_seams(Arc::new(
             plexus_core::storage::github_store::GithubGovernanceSeams {
                 store: fixture.store.clone(),
-                credential_provider: Some(
-                    crate::consent_test_support::anonymous_handle_credentials(),
-                ),
             },
         ))
         .with_test_github_policy_tokens(

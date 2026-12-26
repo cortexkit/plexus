@@ -3,9 +3,7 @@
 use super::{
     health, MockTransport, ModuleRuntime, ModuleState, PlexusStore, Scratch, StubCredentialSource,
 };
-use plexus_core::github::credential::{
-    test_support::FixedHandleReadToken, HandleCredentialProvider,
-};
+use plexus_core::github::credential::test_support::FixedHandleReadToken;
 use plexus_core::storage::github_store::{GithubGovernanceSeams, GithubHandle, GithubImportRow};
 use plexus_core::{ingest_value, MockResponse, CATALOG_PRINCIPAL};
 use serde_json::json;
@@ -135,14 +133,14 @@ pub(super) fn imported_runtime_with_actions(
     Arc<MockTransport>,
     Scratch,
 ) {
-    imported_runtime_with_provider(actions, anonymous_handle_credentials())
+    imported_runtime_with_credentials(actions, Arc::new(StubCredentialSource::default()))
 }
 
-/// [`imported_runtime_with_actions`] whose bot tokens come from `provider`,
-/// so a test can see what the vault is told about a vendor reply.
-pub(super) fn imported_runtime_with_provider(
+/// Lets a test observe any calls to the ordinary credential source, while the
+/// bot's request keys come from a policy-token stub.
+pub(super) fn imported_runtime_with_credentials(
     actions: &[&str],
-    provider: Arc<dyn HandleCredentialProvider>,
+    credentials: Arc<StubCredentialSource>,
 ) -> (
     Arc<ModuleState>,
     Arc<PlexusStore>,
@@ -182,14 +180,13 @@ pub(super) fn imported_runtime_with_provider(
     ]})));
     let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
         store.clone(),
-        Arc::new(StubCredentialSource::default()),
+        credentials,
         transport.clone(),
     );
     runtime.engine = runtime
         .engine
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(provider),
         }));
     runtime
         .engine
@@ -205,25 +202,6 @@ pub(super) fn imported_runtime_with_provider(
         transport,
         scratch,
     )
-}
-
-/// A bot-token source that hands every handle an anonymous credential, for
-/// tests whose vendor is a mock transport that never reads the token.
-pub(super) fn anonymous_handle_credentials(
-) -> Arc<dyn plexus_core::github::credential::HandleCredentialProvider> {
-    struct Anonymous;
-    impl plexus_core::github::credential::HandleCredentialProvider for Anonymous {
-        fn prepare(
-            &self,
-            _: &str,
-            _: i64,
-            _: &str,
-        ) -> Result<plexus_core::ResolvedCredential, &'static str> {
-            Ok(plexus_core::ResolvedCredential::anonymous())
-        }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
-    }
-    Arc::new(Anonymous)
 }
 
 /// A migrated store in the SQLite database file at `path`, namespaced by that

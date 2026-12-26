@@ -1,8 +1,6 @@
 //! Transactional GitHub handle and binding writes, plus governance projections.
 
 use super::PlexusStore;
-use crate::credentials::ResolvedCredential;
-use crate::github::credential::{BotCredentialDenial, HandleCredentialProvider};
 use crate::github::receipt::{
     has_uncertain_effect, lease_expires_at, Claim, Effect, Receipt, RETENTION_MS,
 };
@@ -16,7 +14,6 @@ use crate::storage::{
 use cortexkit_store::StoreError;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
-use std::sync::Arc;
 
 pub mod agent_move;
 mod attested_probe;
@@ -32,8 +29,8 @@ enum GithubBindingSelector<'a> {
     Enabled,
 }
 
-/// The credential reference identifies one App; an installation id is optional
-/// because the vault delivers a ready installation token by credential id.
+/// The credential reference identifies one App to the vault, without needing
+/// its GitHub installation id.
 #[derive(Debug, Clone)]
 pub struct GithubHandle {
     pub app_handle_id: String,
@@ -385,30 +382,6 @@ impl PlexusStore {
 /// facade-origin request, which still undergoes grant matching.
 pub struct GithubGovernanceSeams<S: std::ops::Deref<Target = PlexusStore>> {
     pub store: S,
-    /// Without an installed scoped vault reader, handle dispatch fails closed.
-    pub credential_provider: Option<Arc<dyn HandleCredentialProvider>>,
-}
-
-impl<S: std::ops::Deref<Target = PlexusStore>> GithubGovernanceSeams<S> {
-    fn credential_request<'a>(
-        &'a self,
-        connection: &ConnectionRecord,
-        handle: &'a HandleAuthority,
-    ) -> Result<(&'a dyn HandleCredentialProvider, String, &'a str), BotCredentialDenial> {
-        use BotCredentialDenial::{Permanent, Transient};
-        // No provider wired in is a plexus setup fault; a failed store read may
-        // clear on retry; a non-UTF-8 reference is malformed.
-        let provider = self.credential_provider.as_deref().ok_or(Permanent)?;
-        let app_handle_id: String = self.store.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT app_handle_id FROM github_app_handle WHERE connection_principal=?1 AND connection_id=?2",
-                params![connection.principal, connection.connection_id],
-                |row| row.get(0),
-            )
-        }).map_err(|_| Transient)?;
-        let reference = std::str::from_utf8(&handle.credential_reference).map_err(|_| Permanent)?;
-        Ok((provider, app_handle_id, reference))
-    }
 }
 
 impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
@@ -579,47 +552,6 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
             ).optional()
             })
             .map_err(|_| Denial::StoreFailure)
-    }
-
-    fn prepare_handle_credential(
-        &self,
-        connection: &ConnectionRecord,
-        handle: &HandleAuthority,
-    ) -> Result<ResolvedCredential, &'static str> {
-        let (provider, app_handle_id, reference) = self
-            .credential_request(connection, handle)
-            .map_err(BotCredentialDenial::code)?;
-        provider.prepare(&app_handle_id, handle.credential_generation, reference)
-    }
-
-    fn handle_auth_failure(
-        &self,
-        connection: &ConnectionRecord,
-        handle: &HandleAuthority,
-        refused_version: u64,
-    ) {
-        let Some(provider) = self.credential_provider.as_ref() else {
-            return;
-        };
-        let app_handle_id = self.store.inner.with_read(|conn| {
-            conn.query_row::<String, _, _>(
-                "SELECT app_handle_id FROM github_app_handle WHERE connection_principal=?1 AND connection_id=?2",
-                params![connection.principal, connection.connection_id],
-                |row| row.get(0),
-            )
-        });
-        if let (Ok(id), Ok(reference)) = (
-            app_handle_id,
-            std::str::from_utf8(&handle.credential_reference),
-        ) {
-            provider.vendor_status(
-                &id,
-                handle.credential_generation,
-                reference,
-                refused_version,
-                401,
-            );
-        }
     }
 
     fn grant_rows(
@@ -1539,10 +1471,7 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
             mapped.args.clone(),
         )
         .with_bound_agent(agent, &handle.app_handle_id);
-        let seams = GithubGovernanceSeams {
-            store: self,
-            credential_provider: None,
-        };
+        let seams = GithubGovernanceSeams { store: self };
         let rows = seams
             .grant_rows(&connection, &request)
             .map_err(|_| "store_failure")?;
@@ -1892,9 +1821,8 @@ pub struct GithubHandleBind {
 }
 
 impl PlexusStore {
-    /// Whether this connection was created by a GitHub handle import, so its
-    /// credential comes from the handle credential provider rather than a
-    /// stored credential binding.
+    /// Whether this connection was created by a GitHub handle import. Its
+    /// requests use keys minted by the vault rather than a stored binding.
     pub fn is_github_handle_connection(
         &self,
         principal: &str,
@@ -3214,10 +3142,7 @@ mod facade_seam_tests {
     #[test]
     fn unproved_facade_write_cannot_pass_ownership_barrier() {
         let (_scratch, store) = store();
-        let seams = GithubGovernanceSeams {
-            store: &store,
-            credential_provider: None,
-        };
+        let seams = GithubGovernanceSeams { store: &store };
         let request = facade_origin::request(
             AuthorizationRequest::new(
                 crate::github::AFT_PRINCIPAL,
@@ -3234,10 +3159,7 @@ mod facade_seam_tests {
     #[test]
     fn unclaimed_facade_write_never_pretransmits() {
         let (_scratch, store) = store();
-        let seams = GithubGovernanceSeams {
-            store: &store,
-            credential_provider: None,
-        };
+        let seams = GithubGovernanceSeams { store: &store };
         let mut reservation = Reservation {
             reservation_id: String::new(),
             principal: String::new(),
@@ -3326,10 +3248,7 @@ mod facade_seam_tests {
                 connection_id: "shared-id".into(),
             })
             .unwrap();
-        let seams = GithubGovernanceSeams {
-            store: &store,
-            credential_provider: None,
-        };
+        let seams = GithubGovernanceSeams { store: &store };
         let invoke = |principal: &str| {
             seams.resolve_invoke(&AuthorizationRequest::new(
                 principal,

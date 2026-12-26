@@ -47,7 +47,6 @@ fn stack_pre_reads_stop_when_the_first_slow_read_exhausts_the_claim_lease() {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(Arc::new(Token)),
         }))
         .with_test_github_policy_tokens(policy_token())
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -392,7 +391,6 @@ fn transient_governance_denial_between_legs_keeps_nonce_retryable() {
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     }))
     .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));

@@ -3,7 +3,6 @@ use crate::scope_support::{delegating_scope, LiveScopeReader};
 use plexus_core::credentials::ResolvedCredential;
 use plexus_core::github::credential::test_support::{FixedHandleReadToken, ScriptedPolicyToken};
 use plexus_core::github::credential::BotCredentialDenial;
-use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::github::facade::bot_request_scoped;
 use plexus_core::governance::GovernanceEngine;
 use plexus_core::scope::CallScope;
@@ -25,17 +24,10 @@ mod review_threads;
 mod v22;
 mod workflow_runs;
 
-struct Token;
 fn policy_token() -> FixedHandleReadToken {
     FixedHandleReadToken(ResolvedCredential::anonymous())
 }
 
-impl HandleCredentialProvider for Token {
-    fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
-        Ok(ResolvedCredential::anonymous())
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
-}
 type Setup = (
     plexus_core::test_scratch::Scratch,
     Arc<PlexusStore>,
@@ -130,7 +122,6 @@ fn setup_as(label: &str, actions: &[(&str, &str)], module: &str, scope: CallScop
     let transport = Arc::new(MockTransport::default());
     let seams = GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     };
     let engine = GovernanceEngine::new(
         store.clone(),
@@ -686,7 +677,6 @@ fn g9_policy_movement_after_get_stops_the_write() {
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     }))
     .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -765,7 +755,6 @@ fn edit_last_paginates_then_gets_own_comment_before_patch() {
     let engine = GovernanceEngine::new(store.clone(), engine.credential_source().clone(), paging)
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(Arc::new(Token)),
         }))
         .with_test_github_policy_tokens(policy_token())
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -820,7 +809,6 @@ fn swept_uncertain_facade_effect_records_argument_free_disposition_with_original
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     }))
     .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -909,7 +897,6 @@ fn swept_receipt_with_future_reconciliation_class_never_queues_empty_args() {
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     }))
     .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -1056,7 +1043,6 @@ fn missing_handle_credential_is_reported_at_the_kind_specific_gate() {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: None,
         }))
         .with_test_github_policy_tokens(ScriptedPolicyToken(|| Err(BotCredentialDenial::Permanent)))
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -1579,7 +1565,6 @@ fn expired_retry_records_unknown_disposition_before_any_sweep_and_never_resends(
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     }))
     .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -1951,7 +1936,6 @@ fn g9_after_last_read_matrix_blocks_each_branch_before_mutation() {
             )
             .with_governance_seams(Arc::new(GithubGovernanceSeams {
                 store: store.clone(),
-                credential_provider: Some(Arc::new(Token)),
             }))
             .with_test_github_policy_tokens(policy_token());
             let now = plexus_core::now_ms();
@@ -2796,7 +2780,6 @@ fn validation_facade_reply(label: &str, status: u16, body: &str) -> Value {
     let engine = engine
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(Arc::new(Token)),
         }))
         .with_test_github_policy_tokens(policy_token())
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -3291,18 +3274,6 @@ mod scoped {
         assert!(fixture.transport.requests().is_empty());
     }
 
-    /// Counts every request for a handle's credential, standing in for the
-    /// vault read an installation token needs.
-    #[derive(Default)]
-    struct CountingToken(Mutex<usize>);
-    impl HandleCredentialProvider for CountingToken {
-        fn prepare(&self, _: &str, _: i64, _: &str) -> Result<ResolvedCredential, &'static str> {
-            *self.0.lock().unwrap() += 1;
-            Ok(ResolvedCredential::anonymous())
-        }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
-    }
-
     /// The bot a delegating stamp resolves must be the App its credential
     /// names; a handle row whose vault credential belongs to another App is
     /// refused before anything is read from the vault or sent to GitHub.
@@ -3310,7 +3281,7 @@ mod scoped {
     fn a_stamp_resolved_handle_with_another_apps_credential_refuses_unknown() {
         let (scratch, store, _engine, transport, _scope) =
             setup("scoped-foreign-credential", &[("add_reaction", "write")]);
-        let token = Arc::new(CountingToken::default());
+        let token_requests = Arc::new(Mutex::new(0));
         let reader = Arc::new(ScriptedScope::default());
         let engine = GovernanceEngine::new(
             store.clone(),
@@ -3323,12 +3294,11 @@ mod scoped {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(token.clone()),
         }))
         .with_test_github_policy_tokens(ScriptedPolicyToken({
-            let token = token.clone();
+            let token_requests = token_requests.clone();
             move || {
-                *token.0.lock().unwrap() += 1;
+                *token_requests.lock().unwrap() += 1;
                 Ok(ResolvedCredential::anonymous())
             }
         }))
@@ -3365,7 +3335,7 @@ mod scoped {
             .unwrap();
         assert_eq!(gate, "G2");
         assert!(transport.requests().is_empty(), "nothing sent to GitHub");
-        assert_eq!(*token.0.lock().unwrap(), 0, "no credential was read");
+        assert_eq!(*token_requests.lock().unwrap(), 0, "no key was requested");
         assert_eq!(reader.asked(), 0);
         assert!(store
             .github_receipt("agent-fixture", "foreign-credential")
@@ -3675,7 +3645,6 @@ fn handle_unbind_after_authorization_stops_dispatch() {
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     }))
     .with_test_github_policy_tokens(policy_token())
     .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
@@ -3754,7 +3723,6 @@ fn close_after_a_transient_second_leg_with_generation_failure(
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: None,
     }))
     // Posting the comment mints first; changing the issue state mints second.
     .with_test_github_policy_tokens(ScriptedPolicyToken({
@@ -3978,7 +3946,6 @@ fn wildcard_module_grant_authorizes_no_scoped_bot_carrier() {
     ] {
         let seam = GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(Arc::new(Token)),
         };
         let connection = store
             .connection("operator", "conn-fixture")
@@ -4044,25 +4011,8 @@ fn read_handle_store_failure_is_not_repository_unbound() {
 fn read_page_bound_is_distinct_from_invalid_response() {
     use plexus_core::github::credential::test_support::FixedHandleReadToken;
 
-    struct RejectScopedRead;
-    impl HandleCredentialProvider for RejectScopedRead {
-        fn prepare(
-            &self,
-            _: &str,
-            _: i64,
-            reference: &str,
-        ) -> Result<ResolvedCredential, &'static str> {
-            panic!("page-bound read requested a broad credential: {reference}")
-        }
-        fn vendor_status(&self, _: &str, _: i64, _: &str, _: u64, _: u16) {}
-    }
-
-    let (_scratch, store, engine, transport, _) =
+    let (_scratch, _, mut engine, transport, _) =
         setup("read-page-bound", &[("github.issue_comments.list", "read")]);
-    let mut engine = engine.with_governance_seams(Arc::new(GithubGovernanceSeams {
-        store,
-        credential_provider: Some(Arc::new(RejectScopedRead)),
-    }));
     engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(ResolvedCredential::new(
         b"narrowed-page-read".to_vec(),
         None,
