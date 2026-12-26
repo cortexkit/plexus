@@ -230,7 +230,7 @@ pub(in crate::storage) fn change_on_conn(
 }
 
 impl PlexusStore {
-    /// The Fonsos that may use an added server now.
+    /// The agents (Fonsos) that may use an added server now, by id.
     pub fn added_server_agents(&self, connection_id: &str) -> Result<Vec<String>, StoreError> {
         self.inner.with_read(|conn| {
             Ok(access::agents_with_access_on_conn(conn, connection_id)?

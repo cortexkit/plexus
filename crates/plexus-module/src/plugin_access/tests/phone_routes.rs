@@ -318,6 +318,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::app_ops::Method::SetTool,
         crate::app_ops::Method::AddMcp,
         crate::app_ops::Method::RemoveMcp,
+        crate::app_ops::Method::AcceptMcpChange,
         crate::app_ops::Method::SetAskForAccess,
     ];
     let mut admitted_by_case: Vec<(String, Vec<&str>)> = Vec::new();

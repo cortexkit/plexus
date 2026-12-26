@@ -290,12 +290,18 @@ const REVOKES: &[&str] = &[
 ];
 
 #[test]
-fn remote_mcp_remove_allows_silent_desktop_confirmation_but_add_does_not() {
+fn only_removing_an_mcp_server_allows_silent_desktop_confirmation() {
     let manifest = manifest::build("plexus");
     let declared = manifest.confirm_operations.unwrap();
     assert!(declared.iter().any(|op| op == "connections.remove_mcp"));
-    assert!(!declared.iter().any(|op| op == "connections.add_mcp"));
-    for op in ["connections.add_mcp", "connections.remove_mcp"] {
+    for op in ["connections.add_mcp", "connections.accept_mcp_change"] {
+        assert!(!declared.iter().any(|declared| declared == op), "{op}");
+    }
+    for op in [
+        "connections.add_mcp",
+        "connections.remove_mcp",
+        "connections.accept_mcp_change",
+    ] {
         assert!(operator_confirmation::may_need_confirmation(op, &json!({})));
         assert_eq!(operator_confirmation::summary(op, &json!({})), None);
     }
@@ -340,7 +346,7 @@ fn manifest_declares_routine_operations_and_revokes_and_all_widening_ones_confir
         widening
             .union(&revokes)
             .copied()
-            .chain([crate::app_ops::ADD_MCP])
+            .chain([crate::app_ops::ADD_MCP, crate::app_ops::ACCEPT_MCP_CHANGE])
             .collect()
     );
 }

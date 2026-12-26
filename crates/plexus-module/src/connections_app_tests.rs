@@ -879,17 +879,18 @@ fn seed_enabled_for(store: &PlexusStore) {
             &[(NOTES_PACKAGE.into(), access)].into(),
         )
         .unwrap();
-    let entry = plexus_core::LocalServerEntry {
-        server: "acme-files".into(),
-        command: "acme-files-mcp".into(),
-        args: vec!["--read-only".into()],
-        server_digest: "0".repeat(64),
-    };
+    let settings =
+        plexus_core::LocalServerSettings::with_program_only(plexus_core::LocalServerEntry {
+            server: "acme-files".into(),
+            command: "acme-files-mcp".into(),
+            args: vec!["--read-only".into()],
+            server_digest: "0".repeat(64),
+        });
     let AddLocalMcpOutcome::Added(_) = store
         .add_local_mcp(
             AddedLocalMcpManifest::new("Acme Files", "acme-files").unwrap(),
-            &entry,
-            &entry.server_digest,
+            &settings,
+            &settings.entry().server_digest,
             InstallPicks {
                 review_id: "local-review".into(),
                 agent_ids: Default::default(),

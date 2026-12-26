@@ -5,10 +5,10 @@ use crate::catalog_consumer::activation::{
 use cortexkit_role_tool_provider::{plugin_capability_tag, plugin_package_for_tag};
 use plexus_core::credentials::valid_credential_id;
 use plexus_core::storage::catalog_plugins::{
-    AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest, InstallPicks,
-    McpAuth,
+    AcceptLocalChange, AddLocalMcpOutcome, AddMcpOutcome, AddedLocalMcpManifest, AddedMcpManifest,
+    InstallPicks, LocalServer, McpAuth,
 };
-use plexus_core::LocalServerEntry;
+use plexus_core::{LocalServerEntry, LocalServerSettings};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,6 +33,23 @@ pub(super) struct Add {
 #[serde(deny_unknown_fields)]
 pub(super) struct Remove {
     connection_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct AcceptChange {
+    connection_id: String,
+    /// The digest of the entry that the page showed.
+    server_digest: String,
+}
+
+/// A local server's entry as the adapter has it now, recorded in the store.
+struct PresentProgram {
+    name: String,
+    entry: LocalServerEntry,
+    reviewed: bool,
+    /// The Fonsos that may use the server.
+    agents: Vec<String>,
 }
 
 /// The adopt form: connect a server already in the local MCP adapter's
@@ -94,6 +111,28 @@ fn local_summary(name: &str, entry: &LocalServerEntry, labels: &[String]) -> Str
     }
 }
 
+/// The presence check for a changed program names it and who uses it.
+/// `labels` has the names that the fleet answered for the `users` Fonsos.
+fn change_summary(name: &str, entry: &LocalServerEntry, labels: &[String], users: usize) -> String {
+    let program = crate::local_mcp::program_line(&entry.command, &entry.args);
+    let head = format!("Accept the changed local program “{name}” ({program})");
+    let names = labels
+        .iter()
+        .filter_map(|name| bounded_label(name, 48))
+        .collect::<Vec<_>>();
+    let summary = format!("{head} for {}", names.join(", "));
+    match users {
+        0 => head,
+        _ if names.len() == users && operator_confirmation::valid_summary(&summary) => summary,
+        1 => format!("{head} for 1 Fonso"),
+        _ => format!("{head} for {users} Fonsos"),
+    }
+}
+
+fn invalid_server_digest() -> ErrorBody {
+    invalid("server_digest must be a lowercase SHA-256 hex digest")
+}
+
 pub(super) fn refuse_local_commands(body: &Value) -> Result<(), ErrorBody> {
     if ["command", "args", "env"]
         .iter()
@@ -119,6 +158,13 @@ fn not_added() -> ErrorBody {
     ErrorBody::new(
         "not_added_server",
         "this connection is not an added MCP server",
+    )
+}
+
+fn not_local() -> ErrorBody {
+    ErrorBody::new(
+        "not_added_server",
+        "this connection is not an added local MCP server",
     )
 }
 
@@ -211,7 +257,7 @@ impl Request {
         state: &Arc<ModuleState>,
         server: &str,
         digest: &str,
-    ) -> Result<LocalServerEntry, ErrorBody> {
+    ) -> Result<LocalServerSettings, ErrorBody> {
         let store = Arc::clone(state.store());
         let (state, server, digest) = (Arc::clone(state), server.to_owned(), digest.to_owned());
         self.store_work(&store, move |_| {
@@ -239,9 +285,7 @@ impl Request {
             ));
         }
         if !crate::local_mcp::valid_server_digest(&params.server_digest) {
-            return Err(invalid(
-                "server_digest must be a lowercase SHA-256 hex digest",
-            ));
+            return Err(invalid_server_digest());
         }
         let manifest = AddedLocalMcpManifest::new(&params.name, &params.server).map_err(invalid)?;
         let server = params.server.clone();
@@ -269,7 +313,7 @@ impl Request {
         getrandom::fill(&mut nonce).map_err(|error| store_failure(&error))?;
         let review_id = plexus_core::jcs::sha256_hex(&nonce);
         if !params.picks.is_empty() {
-            let summary = local_summary(manifest.name(), &entry, &labels);
+            let summary = local_summary(manifest.name(), entry.entry(), &labels);
             if !self.confirm(Method::AddMcp, "-", &[], &summary).await? {
                 return Ok(json!({"outcome":"declined"}));
             }
@@ -305,6 +349,121 @@ impl Request {
         blocking_section(|| refresh_tools(state, applied.changed_connections, true));
         plugin_access::publish_changes(state, &applied.pair_changes);
         Ok(json!({"connection_id":id,"state":"pending"}))
+    }
+
+    /// Read the adapter's entry of an added local server and record it, so the
+    /// overview has it, and require the digest that the person's page showed.
+    async fn present_program(
+        &self,
+        state: &Arc<ModuleState>,
+        connection_id: &str,
+        digest: &str,
+    ) -> Result<PresentProgram, ErrorBody> {
+        let store = Arc::clone(state.store());
+        let (state, id, digest) = (
+            Arc::clone(state),
+            connection_id.to_owned(),
+            digest.to_owned(),
+        );
+        self.store_work(&store, move |store| {
+            let connection = operator_connection(store, &id)?;
+            let local = || {
+                store
+                    .local_server(OPERATOR_OWNER, &id)
+                    .map_err(|error| store_failure(&error))
+            };
+            let LocalServer::Record(record) = local()? else {
+                return Err(not_local());
+            };
+            let settings =
+                crate::local_mcp::present_entry(&state, &record.server).map_err(local_refusal)?;
+            plexus_core::catalog::record_local_server_entry(store, OPERATOR_OWNER, &id, &settings)
+                .map_err(|error| store_failure(&error))?;
+            let entry = settings.entry().clone();
+            if entry.server_digest != digest {
+                return Err(local_refusal(crate::local_mcp::SERVER_CHANGED));
+            }
+            let LocalServer::Record(record) = local()? else {
+                return Err(not_local());
+            };
+            Ok(PresentProgram {
+                name: reviewed_manifest(store, &connection)?.name.clone(),
+                entry,
+                reviewed: record.reviewed(),
+                agents: store
+                    .added_server_agents(&id)
+                    .map_err(|error| store_failure(&error))?,
+            })
+        })
+        .await
+    }
+
+    /// Accept the changed program of a local server at the digest that the
+    /// page showed, after one presence check. The server's connection, name,
+    /// Fonsos, switched-off tools and "Don't allow" stay.
+    pub(super) async fn accept_mcp_change(
+        &self,
+        state: &Arc<ModuleState>,
+        params: AcceptChange,
+    ) -> Result<Value, ErrorBody> {
+        if !self.on_this_computers_app()? {
+            return Err(tools::local_change_elsewhere());
+        }
+        let AcceptChange {
+            connection_id,
+            server_digest,
+        } = params;
+        if !crate::local_mcp::valid_server_digest(&server_digest) {
+            return Err(invalid_server_digest());
+        }
+        let shown = self
+            .present_program(state, &connection_id, &server_digest)
+            .await?;
+        if shown.reviewed {
+            return Ok(json!({"outcome":"unchanged"}));
+        }
+        let fleet = catalog_consumer::EntorhinalFleet(
+            state.runtime.catalog_consumer_connection_file.as_deref(),
+        );
+        let agents: Vec<_> = shown.agents.iter().map(String::as_str).collect();
+        let labels: Vec<_> = catalog_consumer::card_fleet_labels(&fleet, &agents)
+            .await
+            .into_values()
+            .collect();
+        let summary = change_summary(&shown.name, &shown.entry, &labels, agents.len());
+        if !self
+            .confirm(Method::AcceptMcpChange, &connection_id, &[], &summary)
+            .await?
+        {
+            return Ok(json!({"outcome":"declined"}));
+        }
+        // The settings can change while the person answers.
+        self.present_program(state, &connection_id, &server_digest)
+            .await?;
+        let id = connection_id.clone();
+        let accepted = self
+            .write(
+                state.store(),
+                Method::AcceptMcpChange,
+                move |store, actor| {
+                    store
+                        .accept_local_server_change(OPERATOR_OWNER, &id, &server_digest, actor)
+                        .map_err(|error| store_failure(&error))
+                },
+            )
+            .await?;
+        match accepted {
+            AcceptLocalChange::Missing => Err(unknown_connection()),
+            AcceptLocalChange::ServerChanged => {
+                Err(local_refusal(crate::local_mcp::SERVER_CHANGED))
+            }
+            AcceptLocalChange::Unchanged => Ok(json!({"outcome":"unchanged"})),
+            AcceptLocalChange::Accepted => {
+                blocking_section(|| refresh_tools(state, vec![connection_id.clone()], true));
+                after_add(state, connection_id, false);
+                Ok(json!({"outcome":"accepted"}))
+            }
+        }
     }
 
     async fn add_mcp(&self, state: &Arc<ModuleState>, params: Add) -> Result<Value, ErrorBody> {

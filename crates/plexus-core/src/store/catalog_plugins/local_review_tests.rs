@@ -559,7 +559,7 @@ fn a_server_from_an_older_version_shows_what_is_known() {
     assert_eq!(server.row()["change"]["differs"], json!(["command"]));
 }
 
-/// The version before this one refuses a record with members it doesn't know.
+/// Versions before migration 111 refuse a record with members they don't know.
 #[test]
 fn the_connections_record_keeps_its_members_and_an_older_version_opens_the_store() {
     let server = Server::listed(&[tool("same")]);

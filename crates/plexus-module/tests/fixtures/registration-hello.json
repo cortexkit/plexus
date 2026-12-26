@@ -3462,6 +3462,11 @@
             "name": "connections.remove_mcp"
           },
           {
+            "description": "Accept the changed program of a local MCP server after you verify it's you",
+            "kind": "mutate",
+            "name": "connections.accept_mcp_change"
+          },
+          {
             "description": "Choose whether Fonsos may ask for more access at a plugin's service",
             "kind": "mutate",
             "name": "connections.ask_for_access.set"

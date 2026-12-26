@@ -25,6 +25,7 @@ const OPERATOR_OWNER: &str = "direct";
 const POLICY_LIST_BYTES: usize = 64 * 1024;
 pub(super) const ADD_MCP: &str = "connections.add_mcp";
 pub(super) const REMOVE_MCP: &str = "connections.remove_mcp";
+pub(super) const ACCEPT_MCP_CHANGE: &str = "connections.accept_mcp_change";
 
 #[path = "connections_app/added_mcp.rs"]
 mod added_mcp;
@@ -45,6 +46,7 @@ pub(super) enum Method {
     SetTool,
     AddMcp,
     RemoveMcp,
+    AcceptMcpChange,
     SetAskForAccess,
 }
 
@@ -61,6 +63,7 @@ impl Method {
             Self::SetTool => "connections.tools.set",
             Self::AddMcp => ADD_MCP,
             Self::RemoveMcp => REMOVE_MCP,
+            Self::AcceptMcpChange => ACCEPT_MCP_CHANGE,
             Self::SetAskForAccess => "connections.ask_for_access.set",
         }
     }
@@ -77,6 +80,7 @@ impl Method {
             Self::SetTool,
             Self::AddMcp,
             Self::RemoveMcp,
+            Self::AcceptMcpChange,
             Self::SetAskForAccess,
         ]
         .into_iter()
@@ -96,12 +100,18 @@ impl Method {
                 | Self::ApproveTools
                 | Self::SetTool
                 | Self::SetAskForAccess => plugin_access::phone_has_production_proof(binding),
-                Self::AddMcp | Self::RemoveMcp => false,
+                Self::AddMcp | Self::RemoveMcp | Self::AcceptMcpChange => false,
             }
     }
 }
 
-pub(super) fn unadmitted() -> ErrorBody {
+pub(super) fn unadmitted(method: Method) -> ErrorBody {
+    // Every caller but the app on the server's own computer gets the same
+    // answer about a changed program, whether its route has other operations
+    // or not.
+    if matches!(method, Method::AcceptMcpChange) {
+        return tools::local_change_elsewhere();
+    }
     ErrorBody::new(
         "caller_not_allowed",
         "this operation requires an admitted operator app route",
@@ -262,6 +272,10 @@ impl Request {
             }
             Method::AddMcp => self.add_mcp_form(state, decode(envelope.params)?).await,
             Method::RemoveMcp => self.remove_mcp(state, decode(envelope.params)?).await,
+            Method::AcceptMcpChange => {
+                self.accept_mcp_change(state, decode(envelope.params)?)
+                    .await
+            }
             Method::SetAskForAccess => {
                 self.set_ask_for_access(state, decode(envelope.params)?)
                     .await

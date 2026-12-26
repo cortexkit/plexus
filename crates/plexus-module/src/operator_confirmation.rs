@@ -111,6 +111,7 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | plexus_core::permissions::REVOKE_METHOD
         | crate::app_ops::ADD_MCP
         | crate::app_ops::REMOVE_MCP
+        | crate::app_ops::ACCEPT_MCP_CHANGE
         | manifest::ADMIN_REMOVE_POLICY_OP
         | manifest::ADMIN_REPIN_ACTION_OP => true,
         // Asking first can replace a block, and a restriction with an end one
@@ -223,6 +224,7 @@ fn is_composite(method: &str) -> bool {
             | plexus_core::permissions::REVOKE_METHOD
             | crate::app_ops::ADD_MCP
             | crate::app_ops::REMOVE_MCP
+            | crate::app_ops::ACCEPT_MCP_CHANGE
     )
 }
 

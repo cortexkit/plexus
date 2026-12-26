@@ -1,6 +1,7 @@
 //! Local MCP servers: the adopt form of `connections.add_mcp`, the settings
 //! digest that ties each connection to the program the person reviewed, the
-//! overview row, removal, and how the adapter's start failures show.
+//! overview row, removal, and how the adapter's start failures show. Accepting
+//! a changed program is in `accept_change.rs`.
 
 use super::{
     added_mcp::{connection_row, fleet_with},
@@ -17,6 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
+#[path = "local_mcp/accept_change.rs"]
+mod accept_change;
+
 const ADD: &str = "connections.add_mcp";
 const REMOVE: &str = "connections.remove_mcp";
 const TOOLS: &str = "connections.tools";
@@ -30,6 +34,9 @@ const ADA: &str = "local-picks-ada";
 const BO: &str = "local-picks-bo";
 /// A second server in the adapter's settings, which no connection uses.
 const NOTES: &str = "acme-notes";
+
+/// The store's file in a rig's scratch directory.
+const STORE: &str = "store.db";
 
 /// The adapter's settings entry for the fixture server. `FILES_MODE` is a
 /// plain value and `FILES_TOKEN` a vault reference; neither may reach an
@@ -261,7 +268,9 @@ fn stale_refusal() -> McpRouteFrame {
 /// server starts no discovery, so the test runs discovery itself.
 fn local_rig(adapter: &Arc<FakeAdapter>, discover: bool) -> (Scratch, Rig) {
     let scratch = Scratch::directory("local-mcp-app");
-    let mut rig = Rig::new();
+    let path = scratch.join(STORE).to_string_lossy().into_owned();
+    let descriptor = plexus_core::storage::plexus_store_descriptor(path);
+    let mut rig = Rig::with_store(plexus_core::test_scratch::open_store(&descriptor).unwrap());
     let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
     if !discover {
         runtime.offline_added_discovery = true;
@@ -331,10 +340,30 @@ async fn added_and_listed(adapter: &Arc<FakeAdapter>) -> (Scratch, Rig, Frame) {
     (scratch, rig, reply)
 }
 
+/// Remove every `env_names`: a row's `change` lists the variables' names.
+fn without_env_names(mut value: Value) -> Value {
+    match &mut value {
+        Value::Object(members) => {
+            members.remove("env_names");
+            for member in members.values_mut() {
+                *member = without_env_names(member.take());
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                *item = without_env_names(item.take());
+            }
+        }
+        _ => {}
+    }
+    value
+}
+
 /// No plain value or vault reference from the entry's environment, and no
-/// variable name except the one a credential failure names.
+/// variable name except the one a credential failure names and those in
+/// `env_names`.
 fn assert_no_env(value: &Value) {
-    let text = value.to_string();
+    let text = without_env_names(value.clone()).to_string();
     for secret in [PLAIN_VALUE, TOKEN_REF, "FILES_MODE", "credential_ref"] {
         assert!(!text.contains(secret), "{secret} leaked into {text}");
     }
@@ -932,6 +961,7 @@ async fn local_mcp_samples() {
     let (id, check, wire) = begin_check(&mut two, REMOVE, remove.clone()).await;
     let removed = answer_check(&mut two, id, &check, None).await;
     assert_eq!(body(&removed), json!({"outcome":"removed"}));
+    let accept_change = accept_change::samples().await;
     let after_remove = overview(&mut two).await;
     assert!(connection_row(&after_remove, &json!(CONNECTION)).is_null());
     drop(scratch);
@@ -949,10 +979,10 @@ async fn local_mcp_samples() {
             json!({"request":{"method":REMOVE,"params":remove},"check":wire,"reply":sample_frame(&removed)}),
         ),
         ("grant.json", grant_samples),
+        ("accept-change.json", accept_change),
     ];
-    for (name, sample) in &samples {
+    for (_, sample) in &samples {
         assert_no_env(sample);
-        assert!(!sample.to_string().contains("FILES_MODE"), "{name}");
     }
     crate::test_fixtures::check_captured_samples(
         "connections-local-mcp-v1",
@@ -1236,7 +1266,14 @@ async fn adapter_text_and_tool_errors_never_reach_the_log() {
         assert!(output.status.success(), "{stderr}");
         assert!(stderr.contains("spawn_failed"), "{stderr}");
         assert!(stderr.contains("unlogged_result_bytes="), "{stderr}");
-        for secret in [PLAIN_VALUE, TOKEN_REF] {
+        assert!(stderr.contains("connections.accept_mcp_change"), "{stderr}");
+        let later = format!("{PLAIN_VALUE}-later");
+        let digests = [PLAIN_VALUE, &later, TOKEN_REF]
+            .map(|value| plexus_core::jcs::sha256_hex(value.as_bytes()));
+        for secret in [PLAIN_VALUE, TOKEN_REF]
+            .into_iter()
+            .chain(digests.iter().map(String::as_str))
+        {
             assert!(
                 !stderr.contains(secret),
                 "{secret} reached the log: {stderr}"
@@ -1246,7 +1283,7 @@ async fn adapter_text_and_tool_errors_never_reach_the_log() {
     }
     crate::test_logging::init_child();
     let adapter = FakeAdapter::with_entry(SERVER, first_entry());
-    let (_scratch, rig, _) = added_and_listed(&adapter).await;
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
     let leak = format!("FILES_MODE={PLAIN_VALUE} FILES_TOKEN={TOKEN_REF}");
     adapter.refuse_list(Some((
         "spawn_failed",
@@ -1258,6 +1295,13 @@ async fn adapter_text_and_tool_errors_never_reach_the_log() {
     *adapter.call_result.lock().unwrap() =
         Some(json!({"isError":true,"content":[{"type":"text","text":leak}]}));
     let _ = dispatch(&rig.state.runtime.local_mcp);
+    // The person accepts an entry in which only a variable's value changed.
+    let mut entry = first_entry();
+    entry["env"]["FILES_MODE"]["value"] = json!(format!("{PLAIN_VALUE}-later"));
+    adapter.set_entry(SERVER, entry.clone());
+    assert!(probe(&rig).is_err());
+    accept_change::accepted(&mut rig, &entry).await;
+    probe(&rig).unwrap();
 }
 
 /// The settings change after the entry is read and before the tools are
