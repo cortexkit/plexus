@@ -125,7 +125,7 @@ fn a_job_that_got_lost_before_the_first_poll_is_read_by_it() {
     assert_eq!(poll_at(&f, 10), (2, 0));
 }
 
-/// While the connection that polls GitHub Actions doesn't work, webhooks go to
+/// While the connection that polls GitHub Actions has no key, webhooks go to
 /// the watch of CortexKit's GitHub app. Nobody polls that one. The poll of the
 /// same repository has to look for its runs as well.
 #[test]
@@ -148,7 +148,7 @@ fn a_run_or_a_job_that_came_through_the_app_counts_as_well() {
         f
     };
     let works = |f: &Fixture, works: bool| {
-        let status = if works { "active" } else { "degraded" };
+        let status = if works { "active" } else { "auth_required" };
         f.sql(&format!("UPDATE connections SET status='{status}'"));
     };
     let watches = |f: &Fixture| -> Vec<String> {

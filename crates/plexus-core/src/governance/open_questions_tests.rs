@@ -300,7 +300,7 @@ impl Rig {
     }
 
     fn chat(&self, name: &str, what: &str) -> Result<DispatchOutcome, Denial> {
-        let request = call(&[what]).with_scope_attribution_only(session(name));
+        let request = call(&[what]).with_scope(session(name));
         self.engine.invoke_held(request, soon())
     }
 
