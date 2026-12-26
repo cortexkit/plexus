@@ -2348,7 +2348,7 @@
     "icon": "plug",
     "module_id": "plexus",
     "module_name": "Plexus",
-    "module_version": "0.1.0",
+    "module_version": "0.1.1",
     "operation_delivery": {
       "connections.watch": "watch"
     },
