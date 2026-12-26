@@ -8,8 +8,8 @@ use crate::{
     events_get_tests::{basal_flow_scope, execute_tool_call, seed_agent_binding},
     health::HealthState,
     hub_events::{
-        commit, connect_failed, consume, note_round_end, publish_batch, publish_pending,
-        requeue_unreturned, send_event, subscribe,
+        commit, connect_failed, consume, note_round_end, publish_batch, publish_pending, replay,
+        requeue_unreturned, send_event, subscribe, subscribe_with_position,
     },
     Principal,
 };
@@ -57,6 +57,139 @@ async fn get(store: &Arc<PlexusStore>, agent: &str, key: &str, version: u8) -> V
         json!({"event_key":key,"event_name":KIND,"version":version}),
     )
     .await
+}
+
+#[tokio::test]
+async fn replay_restores_acknowledged_bodies_without_notices_or_blocking_live_deliveries() {
+    use std::sync::atomic::Ordering;
+
+    let _serial = LIVE.lock().await;
+    let scratch = Scratch::directory("hub-event-replay");
+    let bus = BusFixture::start(scratch.join("nats")).await;
+    hub_stream(&bus.admin).await;
+    let id = BoxId::parse("0123456789abcdef0123456789abcdef").unwrap();
+    let wait = Duration::from_secs(30);
+    let (_writer_path, writer) = test_store("hub-replay-writer");
+    let (reader_path, reader) = test_store("hub-replay-reader");
+    seed_agent_binding(&reader_path, "cedar", REPO);
+    let sub = seed_connection_and_subscription(&writer, "conn-github");
+    let (mut original, floor, last) = subscribe_with_position(&bus.admin, &id, wait)
+        .await
+        .unwrap();
+    assert_eq!(replay::prepare(&reader, floor, last).await.unwrap(), None);
+
+    let key = |number| format!("{number:064x}");
+    poll(&writer, &sub, &key(1), json!({"number":1}));
+    assert_eq!(publish_pending(&bus.admin, &writer).await, Ok(1));
+    let first = next(&mut original).await;
+    commit(&reader, &first).await.unwrap();
+    first.double_ack().await.unwrap();
+    drop(original);
+    let (mut original, floor, last) = subscribe_with_position(&bus.admin, &id, wait)
+        .await
+        .unwrap();
+    assert_eq!((floor, last), (1, 1));
+    assert_eq!(replay::prepare(&reader, floor, last).await.unwrap(), None);
+    let sink = MockPublisher::default();
+    let account = AccountNames::derive(ACCOUNT).unwrap();
+    assert_eq!(drain_pass(&reader, &account, &sink, 10).await.unwrap(), 2);
+    let backup = scratch.join("restored.db");
+    rusqlite::Connection::open(reader_path.path())
+        .unwrap()
+        .execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
+        .unwrap();
+
+    // Thirty-three missing events span more than one replay page.
+    for number in 2..=34 {
+        poll(&writer, &sub, &key(number), json!({"number":number}));
+    }
+    while publish_pending(&bus.admin, &writer).await.unwrap() != 0 {}
+    for _ in 2..=34 {
+        let accepted = next(&mut original).await;
+        commit(&reader, &accepted).await.unwrap();
+        accepted.double_ack().await.unwrap();
+    }
+    drop(original);
+
+    let restored = open_test_store(&backup);
+    let (mut live, floor, last) = subscribe_with_position(&bus.admin, &id, wait)
+        .await
+        .unwrap();
+    assert_eq!((floor, last), (34, 34));
+    let replay_range = replay::prepare(&restored, floor, last)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((replay_range.next, replay_range.through), (2, 34));
+    let runtime = crate::runtime_for_test(restored.clone());
+    runtime
+        .hub_event_recovery_pending
+        .store(true, Ordering::Release);
+    let state = Arc::new(crate::ModuleState {
+        runtime,
+        health: Arc::new(HealthState::new()),
+    });
+    let get_as = |agent: &str, number| {
+        crate::test_support::send_tool_call(
+            &state,
+            Principal::Reserved {
+                module_id: "basal".into(),
+            },
+            Some(basal_flow_scope(Some(agent))),
+            None,
+            crate::manifest::EVENTS_GET_TOOL,
+            json!({"event_key":key(number),"event_name":KIND}),
+        )
+    };
+    assert_eq!(
+        get_as("cedar", 2).await["error"],
+        json!({
+            "code":"event_not_yet_available",
+            "message":"could not check whether the hub has this event yet; try again later",
+            "retryable":true
+        })
+    );
+    let invisible =
+        json!({"code":"event_not_visible","message":"event not visible","retryable":false});
+    assert_eq!(get_as("birch", 1).await["error"], invisible);
+
+    poll(&writer, &sub, &key(35), json!({"number":35}));
+    assert_eq!(publish_pending(&bus.admin, &writer).await, Ok(1));
+    let new = next(&mut live).await;
+    assert_eq!(new.info().unwrap().stream_sequence, 35);
+    commit(&restored, &new).await.unwrap();
+    new.double_ack().await.unwrap();
+    assert_eq!(drain_pass(&restored, &account, &sink, 10).await.unwrap(), 2);
+
+    let remaining = replay::replay_page(&bus.admin, &id, &restored, replay_range)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((remaining.next, remaining.through), (34, 34));
+    assert_eq!(
+        replay::prepare(&restored, 35, 35).await.unwrap(),
+        Some(remaining)
+    );
+    assert_eq!(
+        replay::replay_page(&bus.admin, &id, &restored, remaining)
+            .await
+            .unwrap(),
+        None
+    );
+    state
+        .runtime
+        .hub_event_recovery_pending
+        .store(false, Ordering::Release);
+    assert_eq!(drain_pass(&restored, &account, &sink, 10).await.unwrap(), 0);
+    assert_eq!(
+        get_as("cedar", 34).await["result"]["body"],
+        r#"{"number":34}"#
+    );
+    assert_eq!(get_as("birch", 34).await["error"], invisible);
+    assert_eq!(get_as("cedar", 36).await["error"], invisible);
+    assert_eq!(replay::prepare(&restored, 35, 35).await.unwrap(), None);
+    let (_old_path, old) = test_store("hub-replay-pre-upgrade-reader");
+    assert_eq!(replay::prepare(&old, 35, 35).await.unwrap(), None);
 }
 
 #[tokio::test(start_paused = true)]

@@ -703,6 +703,16 @@ pub(super) fn event_get_reply(
             "public_check_pending",
             "could not confirm this watch's repository is still public; try again later",
         ),
+        Ok(EventLookupOutcome::NotFound)
+            if runtime
+                .hub_event_recovery_pending
+                .load(std::sync::atomic::Ordering::Acquire) =>
+        {
+            tool_error(
+                "event_not_yet_available",
+                "could not check whether the hub has this event yet; try again later",
+            )
+        }
         Ok(
             EventLookupOutcome::NotFound
             | EventLookupOutcome::NotVisible

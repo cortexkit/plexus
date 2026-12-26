@@ -29,6 +29,9 @@ use tokio::sync::mpsc;
 
 use crate::{bus::reconnect_backoff, health::HealthState, ModuleState};
 
+#[path = "hub_event_replay.rs"]
+pub(super) mod replay;
+
 const HEARTBEAT: Duration = Duration::from_secs(5);
 const IDLE: Duration = Duration::from_secs(30);
 const PUBLISH_BATCH: u32 = 16;
@@ -222,11 +225,22 @@ fn consumer_config(box_id: &BoxId, ack_wait: Duration) -> jetstream::consumer::p
     }
 }
 
+#[cfg(test)]
 pub(super) async fn subscribe(
     js: &jetstream::Context,
     box_id: &BoxId,
     ack_wait: Duration,
 ) -> Result<jetstream::consumer::push::Messages, &'static str> {
+    subscribe_with_position(js, box_id, ack_wait)
+        .await
+        .map(|(messages, _, _)| messages)
+}
+
+pub(super) async fn subscribe_with_position(
+    js: &jetstream::Context,
+    box_id: &BoxId,
+    ack_wait: Duration,
+) -> Result<(jetstream::consumer::push::Messages, u64, u64), &'static str> {
     let stream = js
         .get_stream(HUB_PLEXUS_EVENTS_STREAM)
         .await
@@ -243,21 +257,27 @@ pub(super) async fn subscribe(
         .map_err(because("subscribe_event_consumer"))?;
     // A Core NATS subscribe queues a command, so its return does not prove
     // that the server accepted the delivery subject and sees interest in it.
-    tokio::time::timeout(HEARTBEAT, async {
+    let ack_floor = tokio::time::timeout(HEARTBEAT, async {
         loop {
-            if consumer
+            let info = consumer
                 .info()
                 .await
-                .map_err(because("event_consumer_info"))?
-                .push_bound
-            {
-                return Ok(messages);
+                .map_err(because("event_consumer_info"))?;
+            if info.push_bound {
+                return Ok(info.ack_floor.stream_sequence);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     })
     .await
-    .map_err(|_| "event_consumer_not_bound")?
+    .map_err(|_| "event_consumer_not_bound")??;
+    let last = stream
+        .get_info()
+        .await
+        .map_err(because("event_stream_info"))?
+        .state
+        .last_sequence;
+    Ok((messages, ack_floor, last))
 }
 
 #[derive(Debug)]
@@ -272,6 +292,14 @@ pub(super) enum CommitOutcome {
 pub(super) async fn commit(
     db: &Arc<PlexusStore>,
     message: &jetstream::Message,
+) -> Result<CommitOutcome, &'static str> {
+    commit_delivery(db, message, false).await
+}
+
+async fn commit_delivery(
+    db: &Arc<PlexusStore>,
+    message: &jetstream::Message,
+    restoring: bool,
 ) -> Result<CommitOutcome, &'static str> {
     let event: HubEvent = match serde_json::from_slice(&message.payload) {
         Ok(event) => event,
@@ -294,23 +322,29 @@ pub(super) async fn commit(
             code: "event_subject_mismatch",
         });
     }
-    let published_at_ms = message
-        .info()
-        .ok()
-        .and_then(|info| i64::try_from(info.published.unix_timestamp_nanos() / 1_000_000).ok());
+    let info = message.info().map_err(|_| "event_delivery_metadata")?;
+    let sequence = info.stream_sequence;
+    let published_at_ms = i64::try_from(info.published.unix_timestamp_nanos() / 1_000_000)
+        .map_err(|_| "event_delivery_metadata")?;
     let store = db.clone();
-    tokio::task::spawn_blocking(move || match store.consume_hub_event(&event) {
-        Ok(HubConsumeOutcome::Committed) => {
-            if let Some(at) = published_at_ms {
-                store.note_hub_delivery(at);
+    tokio::task::spawn_blocking(move || {
+        match if restoring {
+            store.restore_hub_event(&event, published_at_ms)
+        } else {
+            store.consume_hub_event_at(&event, sequence)
+        } {
+            Ok(HubConsumeOutcome::Committed) => {
+                if !restoring {
+                    store.note_hub_delivery(published_at_ms);
+                }
+                Ok(CommitOutcome::Committed)
             }
-            Ok(CommitOutcome::Committed)
+            Ok(HubConsumeOutcome::InvalidIdentity) => Ok(CommitOutcome::Rejected {
+                key: Some(event.event_key),
+                code: "invalid_event_identity",
+            }),
+            Err(_) => Err(COMMIT_EVENT),
         }
-        Ok(HubConsumeOutcome::InvalidIdentity) => Ok(CommitOutcome::Rejected {
-            key: Some(event.event_key),
-            code: "invalid_event_identity",
-        }),
-        Err(_) => Err(COMMIT_EVENT),
     })
     .await
     .map_err(|_| "commit_event_join")?
@@ -476,6 +510,12 @@ async fn run(path: &std::path::Path, state: &ModuleState) {
             Ok(hub) => run_connection(&hub, state, &mut failures, &outage_logged).await,
             Err(code) => code,
         };
+        if code == NO_HUB {
+            state
+                .runtime
+                .hub_event_recovery_pending
+                .store(false, Ordering::Release);
+        }
         note_round_end(health, &outage_logged, code);
         failures = failures.saturating_add(1);
         tokio::time::sleep(reconnect_backoff(failures)).await;
@@ -535,16 +575,24 @@ async fn run_connection(
             return code;
         }
     }
-    let messages = match subscribe(&js, &box_id, Duration::from_secs(30)).await {
-        Ok(messages) => messages,
+    let (messages, floor, last) =
+        match subscribe_with_position(&js, &box_id, Duration::from_secs(30)).await {
+            Ok(subscription) => subscription,
+            Err(code) => return code,
+        };
+    let initial_replay = match replay::prepare(store, floor, last).await {
+        Ok(replay) => replay,
         Err(code) => return code,
     };
+    let recovery_pending = &state.runtime.hub_event_recovery_pending;
+    recovery_pending.store(initial_replay.is_some(), Ordering::Release);
     let mut transport = hub.connection_state();
     health.note_github_hub_consumer(true);
     *failures = 0;
     outage_logged.store(false, Ordering::Relaxed);
     tokio::select! {
         code = consume(messages, store, health, COMMIT_RETRY) => code,
+        _ = replay::run(&js, &box_id, store, recovery_pending, initial_replay) => "hub_event_recovery_stopped",
         _ = publish_loop(&js, store, outage_logged) => "hub_publisher_stopped",
         _ = crate::fleet_watches::run(&js, &box_id, state) => "hub_watch_sync_stopped",
         _ = changes.changed() => "hub_connection_replaced",

@@ -391,8 +391,9 @@ first and which comments existing enrichment could identify.
 `events_get` and `events op:get` accept only `event_key`, `event_name`, and the
 optional integer `version` (`1` or `2`). Omitting it selects v1. Visibility is
 checked exactly as before. A v2 request for an old row without an envelope
-refuses `event_not_visible`, just like an unknown or inaccessible key; there is
-no fallback to v1.
+refuses `event_not_visible`, as does an inaccessible key; there is no fallback
+to v1. Unknown keys are also `event_not_visible` once hub recovery is done, or
+immediately on a computer without a hub.
 
 Every `events_get` refusal includes a boolean `error.retryable`. The legacy
 `events op:get` surface carries the same field. This is additive: existing error
@@ -402,7 +403,7 @@ the event because a transient read failed.
 
 | `retryable` | Refusal codes |
 | --- | --- |
-| `true` | `flow_audience_unavailable`, `agent_projects_unavailable`, `store_failure`, `resource_exhausted`, `route_not_bound`, `request_deadline_exceeded`, `internal_error` |
+| `true` | `flow_audience_unavailable`, `agent_projects_unavailable`, `event_not_yet_available`, `public_check_pending`, `store_failure`, `resource_exhausted`, `route_not_bound`, `request_deadline_exceeded`, `internal_error` |
 | `false` | `invalid_request`, `argument_undeclared`, `secret_input_rejected`, `events_get_carrier_refused`, `event_not_visible`, `event_name_mismatch`, `flow_audience_mismatch`, `flow_unknown`, `flow_not_approved`, `flow_audience_conflict`, `call_mode_unsupported`, `flow_carrier_not_admitted`, `flow_scope_required` |
 
 `flow_audience_unavailable` includes an unreachable core, a malformed audience
@@ -410,6 +411,9 @@ reply, and an unknown refusal from core. `agent_projects_unavailable` means that
 Entorhinal could not say which projects a flow's Fonso belongs to, which decides
 whether the flow may read the event. `route_not_bound` is retryable because
 the route can be stale after a Plexus restart; the next attempt opens a new one.
+`event_not_yet_available` means the key is unknown and Plexus is still checking
+or replaying acknowledged events from the hub. An event stored for another
+flow or Fonso still returns `event_not_visible` during recovery.
 All other refusals default to `false`, so a newly introduced code still carries
 the field and needs an explicit transient classification to enable retries.
 

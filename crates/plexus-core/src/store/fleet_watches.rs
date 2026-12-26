@@ -337,6 +337,7 @@ impl PlexusStore {
             if known.is_none() {
                 return Ok((false, 0));
             }
+            conn.execute("DELETE FROM hub_event_progress", [])?;
             reset_hub_revisions(conn, now)
         })
     }

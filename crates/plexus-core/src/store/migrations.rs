@@ -2355,6 +2355,17 @@ BEGIN
 END;
 ",
     },
+    Migration {
+        version: 124,
+        statements: "
+CREATE TABLE hub_event_progress (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    consumed_sequence INTEGER NOT NULL,
+    replay_next INTEGER,
+    replay_through INTEGER
+);
+",
+    },
 ];
 
 const OPEN_QUESTIONS: &str = include_str!("migrations/open_questions.sql");
