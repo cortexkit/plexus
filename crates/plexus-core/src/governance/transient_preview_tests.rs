@@ -4,13 +4,13 @@
 
 use super::*;
 use crate::consent_card::{
-    ElicitationCallError, ElicitationRoute, CONSENT_AWAIT, CONSENT_DETACH, CONSENT_GET,
+    Declared, ElicitationCallError, ElicitationRoute, CONSENT_AWAIT, CONSENT_DETACH, CONSENT_GET,
     CONSENT_REPORT_EXECUTION, CONSENT_REQUEST, CONSENT_WITHDRAW,
 };
 use crate::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
 use crate::test_scratch::Scratch;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -710,21 +710,47 @@ fn a_repeated_call_keeps_the_refiling_that_was_used() {
 }
 
 /// Approvals as the daemon's catalog shows it: one answer has everything that
-/// it declares.
+/// it declares, `always` and what its stand-in advertises now.
 struct Declaring {
     approvals: Arc<Approvals>,
-    readings: std::sync::atomic::AtomicUsize,
+    always: &'static [&'static str],
+    readings: AtomicUsize,
+    /// The first so many readings get no answer.
+    unanswered: usize,
+}
+
+impl Declaring {
+    /// Put this in front of the plugin's stand-in.
+    fn before(
+        plugin: &mut Plugin,
+        always: &'static [&'static str],
+        unanswered: usize,
+    ) -> Arc<Self> {
+        let route = Arc::new(Self {
+            approvals: plugin.approvals.clone(),
+            always,
+            readings: 0.into(),
+            unanswered,
+        });
+        plugin.engine = plugin
+            .engine
+            .clone()
+            .with_consent_cards(Arc::new(ConsentCards::new(route.clone())));
+        route
+    }
 }
 
 impl ElicitationRoute for Declaring {
-    fn declared_by(&self, module_id: &str) -> Option<Vec<String>> {
+    fn declared_by(&self, module_id: &str) -> Declared {
         assert_eq!(module_id, "cingulate");
-        self.readings.fetch_add(1, Ordering::SeqCst);
-        let mut declared = vec!["card-check-setting/v1".to_owned()];
+        if self.readings.fetch_add(1, Ordering::SeqCst) < self.unanswered {
+            return Declared::Unread;
+        }
+        let mut declared: Vec<_> = self.always.iter().map(|&known| known.to_owned()).collect();
         if self.approvals.advertised.load(Ordering::SeqCst) {
             declared.push("transient-preview/v1".into());
         }
-        Some(declared)
+        Declared::Read(declared)
     }
 
     fn module_provides(&self, _: &str, capability: &str) -> bool {
@@ -748,14 +774,7 @@ impl ElicitationRoute for Declaring {
 #[test]
 fn a_card_is_filed_after_one_reading_of_what_approvals_declares() {
     let mut plugin = plugin();
-    let route = Arc::new(Declaring {
-        approvals: plugin.approvals.clone(),
-        readings: 0.into(),
-    });
-    plugin.engine = plugin
-        .engine
-        .clone()
-        .with_consent_cards(Arc::new(ConsentCards::new(route.clone())));
+    let route = Declaring::before(&mut plugin, &["card-check-setting/v1"], 0);
     held(&plugin.engine, send("hello"));
     let card = &plugin.approvals.filed()[0];
     assert!(card.get("transient_preview").is_some(), "{card}");
@@ -770,6 +789,51 @@ fn a_card_is_filed_after_one_reading_of_what_approvals_declares() {
         })
     );
     assert_eq!(plugin.approvals.filed().len(), 1);
+    assert_eq!(route.readings.load(Ordering::SeqCst), 2);
+}
+
+/// The person may have chosen that each approval needs a check. When nobody can
+/// say what Approvals does with that choice, the card must not leave the check
+/// out. Only an Approvals that really declares nothing gets such a card.
+#[test]
+fn an_ordinary_card_asks_for_a_check_when_approvals_could_not_be_read() {
+    const EVERYDAY: &[&str] = &["card-check-setting/v1"];
+    const NOTHING: &[&str] = &[];
+    for (always, unanswered, readings, everyday, check) in [
+        (EVERYDAY, 1, 2, true, false),
+        (EVERYDAY, 2, 2, false, true),
+        (NOTHING, 1, 2, false, false),
+        (NOTHING, 0, 1, false, false),
+    ] {
+        let case = format!("{always:?}, {unanswered} without an answer");
+        // A reviewed connector's card has no temporary preview.
+        let mut plugin = plugin_with(false, None);
+        let route = Declaring::before(&mut plugin, always, unanswered);
+        held(&plugin.engine, send("hello"));
+        let card = &plugin.approvals.filed()[0];
+        assert_eq!(card.get("everyday").is_some(), everyday, "{case}: {card}");
+        assert_eq!(
+            card.get("require_presence").is_some(),
+            check,
+            "{case}: {card}"
+        );
+        assert_eq!(route.readings.load(Ordering::SeqCst), readings, "{case}");
+    }
+}
+
+/// Approvals would store the call's text if it can't show it for a while only,
+/// so without an answer the call is refused, as it is without the capability.
+#[test]
+fn a_temporary_preview_is_refused_when_approvals_could_not_be_read() {
+    let mut plugin = plugin();
+    let route = Declaring::before(&mut plugin, &["card-check-setting/v1"], 2);
+    assert_eq!(
+        plugin.engine.authorize(send("hello")),
+        Err(Denial::ConsentUnavailable {
+            action: "write_item".into()
+        })
+    );
+    assert!(plugin.approvals.filed().is_empty());
     assert_eq!(route.readings.load(Ordering::SeqCst), 2);
 }
 

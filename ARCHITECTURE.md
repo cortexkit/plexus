@@ -33,7 +33,9 @@ A card says how its approved call ended only once nothing can send it any more. 
 **Approvals owns the device-check setting.** Plexus reads the running Approvals
 module's capabilities when it files a local or paired consent card. It sends
 `everyday: true` with `card-check-setting/v1`, or `require_presence: true` with
-only `consent-card-picks/v1`. Sign-in cards send neither. An everyday approval
+only `consent-card-picks/v1`. When Approvals can't be read, also not at a second
+try, the card asks for the check: "couldn't be read" is never taken for "can't do
+that". Sign-in cards send neither. An everyday approval
 can be answered without a presence check; saving a standing email rule still
 requires verified presence on that option.
 
