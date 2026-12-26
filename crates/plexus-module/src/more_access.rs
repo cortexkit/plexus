@@ -809,7 +809,7 @@ impl Follow {
         }
         if request.unanswered_filing && request.card_id.is_none() {
             // The card of the earlier filing can be there, and even answered.
-            match cards.find_sign_in_card(&request.request_id, key, Some(request.created_at_ms)) {
+            match cards.find_sign_in_card(&request.request_id, key, request.created_at_ms) {
                 Ok(Some(card_id)) => {
                     store.access_card_found(request, &card_id, now)?;
                     let requests = store.access_requests()?;

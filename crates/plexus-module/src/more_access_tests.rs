@@ -967,10 +967,7 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
         json!({"kind": "service", "label": "Cloudflare", "id": "@cortexkit/plugin-cloudflare"})
     );
     let requests = rig.state.store().access_requests().unwrap();
-    assert_eq!(
-        card["params"]["dedup_key"],
-        format!("access:connection:{CONNECTION}")
-    );
+    assert_eq!(card["params"]["dedup_key"], format!("access:{CONNECTION}"));
     assert_eq!(
         card["params"]["scope"]["request_id"],
         requests[0].request_id
@@ -1125,6 +1122,27 @@ async fn an_open_card_whose_filing_reply_was_lost_is_followed() {
     let scopes = &rig.approvals.cards()[0]["sign_in"]["scopes"];
     assert!(scopes.to_string().contains("dns:read"), "{scopes}");
     assert_eq!(rig.overview_row()["needs_access"]["card_id"], "el_1");
+}
+
+/// Version 0.1.0 filed cards under the same key, without the request's id in the scope.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_card_of_the_first_release_is_followed_and_then_replaced() {
+    let mut rig = Rig::new("more_access_added");
+    rig.needs("execute", &["workers:write"]);
+    rig.needs("search", &["dns:read"]);
+    rig.refused(CEDAR, EXECUTE).await;
+    rig.pass(false, 0).await;
+    let scope = &mut rig.approvals.0.lock().unwrap().cards[0]["scope"];
+    scope.as_object_mut().unwrap().remove("request_id").unwrap();
+
+    rig.restart();
+    rig.pass(true, 0).await;
+    assert_eq!(rig.approvals.states(), ["pending"], "it isn't filed again");
+    rig.refused(BIRCH, SEARCH).await;
+    rig.pass(false, 0).await;
+    assert_eq!(rig.approvals.states(), ["withdrawn", "pending"]);
+    let request = rig.state.store().access_requests().unwrap().remove(0);
+    assert_eq!(request.card_id.as_deref(), Some("el_2"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

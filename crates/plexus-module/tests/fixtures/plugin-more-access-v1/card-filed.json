@@ -4,7 +4,7 @@
     "asked_by": {
       "agent_id": "agent-cedar"
     },
-    "dedup_key": "access:connection:plugin-cortexkit__cloudflare",
+    "dedup_key": "access:plugin-cortexkit__cloudflare",
     "default": "not_now",
     "facts": [
       {

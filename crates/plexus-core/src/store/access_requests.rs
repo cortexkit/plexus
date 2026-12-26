@@ -214,7 +214,7 @@ pub struct AccessCardClosing {
 pub struct UnansweredFiling {
     pub request_id: String,
     pub connection_id: String,
-    pub request_created_at_ms: Option<i64>,
+    pub request_created_at_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

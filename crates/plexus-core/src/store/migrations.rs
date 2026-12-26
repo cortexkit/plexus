@@ -2248,13 +2248,14 @@ ALTER TABLE access_requests ADD COLUMN filing TEXT;
 CREATE TABLE access_unanswered_filings (
     request_id TEXT PRIMARY KEY NOT NULL,
     connection_id TEXT NOT NULL,
-    created_at_ms INTEGER NOT NULL
+    created_at_ms INTEGER NOT NULL,
+    request_created_at_ms INTEGER NOT NULL
 );
 CREATE TRIGGER access_request_deleted_while_filing AFTER DELETE ON access_requests
 WHEN OLD.filing IS NOT NULL
 BEGIN
-    INSERT INTO access_unanswered_filings(request_id, connection_id, created_at_ms)
-    VALUES (OLD.request_id, OLD.connection_id, unixepoch() * 1000)
+    INSERT INTO access_unanswered_filings(request_id, connection_id, created_at_ms, request_created_at_ms)
+    VALUES (OLD.request_id, OLD.connection_id, unixepoch() * 1000, OLD.created_at_ms)
     ON CONFLICT DO NOTHING;
 END;
 ",
@@ -2339,24 +2340,8 @@ UPDATE web_search_auto_connections AS a SET ended_reason = COALESCE((
 WHERE a.revoked_at_ms IS NOT NULL;
 ",
     },
-    // A connection can have several requests in succession. Keep the creation
-    // time of the request whose unfinished filing needs to be looked up.
     Migration {
         version: 123,
-        statements: "
-ALTER TABLE access_unanswered_filings ADD COLUMN request_created_at_ms INTEGER;
-DROP TRIGGER access_request_deleted_while_filing;
-CREATE TRIGGER access_request_deleted_while_filing AFTER DELETE ON access_requests
-WHEN OLD.filing IS NOT NULL
-BEGIN
-    INSERT INTO access_unanswered_filings(request_id, connection_id, created_at_ms, request_created_at_ms)
-    VALUES (OLD.request_id, OLD.connection_id, unixepoch() * 1000, OLD.created_at_ms)
-    ON CONFLICT DO NOTHING;
-END;
-",
-    },
-    Migration {
-        version: 124,
         statements: "
 CREATE TABLE hub_event_progress (
     id INTEGER PRIMARY KEY CHECK(id=1),
