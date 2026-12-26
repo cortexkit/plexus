@@ -65,6 +65,7 @@ impl PlexusStore {
                 ON c.principal=s.principal AND c.connection_id=s.connection_id
                 WHERE c.app_key IN ('github','github_actions','github_rest')
                 AND s.status <> 'retired'
+                AND s.outside_github_watch = 0
                 AND s.project_source = 'entorhinal' AND s.project_id IS NOT NULL
                 AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1 || '/' || ?2)",
             )?;
@@ -91,11 +92,10 @@ impl PlexusStore {
                         SELECT s.*, lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo')) AS repo_name
                         FROM trigger_subscriptions s JOIN connections c
                         ON c.principal=s.principal AND c.connection_id=s.connection_id
-                        WHERE s.principal='direct' AND c.status='active' AND (
+                        WHERE s.principal='direct' AND c.status='active' AND s.outside_github_watch=0 AND (
                             (s.connection_id='conn-github' AND c.app_key='github' AND s.action='list_issues') OR
                             (s.connection_id='conn-github-prs' AND c.app_key='github' AND s.action='list_pull_requests') OR
-                            (s.connection_id='conn-github-releases' AND c.app_key='github' AND s.action='get_latest_release'
-                                AND s.outside_github_watch=0) OR
+                            (s.connection_id='conn-github-releases' AND c.app_key='github' AND s.action='get_latest_release') OR
                             (s.connection_id=?1 AND c.app_key='github_actions' AND s.action='list_workflow_runs'))
                     ), replaced AS (
                         SELECT repo_name FROM eligible WHERE status='active' AND action<>'get_latest_release'
@@ -288,13 +288,16 @@ impl PlexusStore {
         }
     }
 
+    /// The issue, pull request and release watches of whole repositories. A
+    /// watch that a flow asked for isn't one: it reports only the items that
+    /// the flow named, so nothing else that happens there would be noticed.
     pub(crate) fn repository_watches(&self) -> Result<Vec<RepositoryWatch>, StoreError> {
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(&format!(
                 "SELECT s.principal, s.subscription_id, s.fixed_args, s.project_id, s.project_source, s.action
                  FROM trigger_subscriptions s JOIN connections c
                  ON c.principal = s.principal AND c.connection_id = s.connection_id
-                 WHERE {WATCH_EXISTS_SQL} AND c.app_key = 'github'
+                 WHERE {WATCH_EXISTS_SQL} AND c.app_key = 'github' AND s.outside_github_watch = 0
                  AND s.action IN ('list_issues','list_pull_requests','get_latest_release','list_releases')
                  ORDER BY s.subscription_id"))?;
             let rows = statement.query_map([], |row| {
@@ -690,6 +693,7 @@ const MISSING_ELSEWHERE_MS: i64 = 3 * 86_400_000;
 /// Few releases happen, and none needs an answer within minutes.
 const RELEASE_CADENCE_S: i64 = 1800;
 
+/// Like [`PlexusStore::repository_watches`], for one repository and action.
 fn repository_watch_exists(
     conn: &rusqlite::Connection,
     action: &str,
@@ -699,7 +703,7 @@ fn repository_watch_exists(
         &format!(
             "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions s JOIN connections c
              ON c.principal=s.principal AND c.connection_id=s.connection_id
-             WHERE {WATCH_EXISTS_SQL} AND c.app_key='github' AND s.action=?1
+             WHERE {WATCH_EXISTS_SQL} AND c.app_key='github' AND s.outside_github_watch=0 AND s.action=?1
               AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?2 || '/' || ?3))"
         ),
         [action, owner, repo],
@@ -776,7 +780,7 @@ fn insert_ci_repository_watch(
          AND c.app_key='github' AND s.action='list_issues'
          AND EXISTS(SELECT 1 FROM trigger_subscriptions p JOIN connections pc
          ON pc.principal=p.principal AND pc.connection_id=p.connection_id
-         WHERE p.status='active' AND pc.app_key='github' AND p.action='list_pull_requests'
+         WHERE p.status='active' AND pc.app_key='github' AND p.outside_github_watch=0 AND p.action='list_pull_requests'
           AND lower(json_extract(p.fixed_args,'$.owner') || '/' || json_extract(p.fixed_args,'$.repo'))=lower(?3 || '/' || ?4))",
             rusqlite::params![issue.principal, issue.id, issue.owner, issue.repo],
             |row| {
@@ -1404,6 +1408,39 @@ mod tests {
                 assert_eq!(stored_cursor(&store, &id), cursor_bytes);
             }
         }
+    }
+
+    /// A flow can follow single items of a public repository before a project
+    /// has a clone of it.
+    #[test]
+    fn what_a_flow_follows_does_not_stand_in_for_the_repositorys_watches() {
+        let store = fixture(true);
+        bind(&store);
+        let followed = [
+            ("conn-github", "list_issues"),
+            ("conn-github-prs", "list_pull_requests"),
+        ]
+        .map(|(connection, action)| watch(&store, connection, action, "owner", "repo", 300));
+        store
+            .inner
+            .with_conn_fenced(|conn| {
+                conn.execute(
+                    "UPDATE trigger_subscriptions SET outside_github_watch=1",
+                    [],
+                )
+            })
+            .unwrap();
+        let registry = Registry::owned();
+        assert_eq!(reconcile(&store, &registry, 1000).unwrap().created, 3);
+        for watch in followed {
+            assert_eq!(all_watch_ids(&store, &watch.action).len(), 2);
+            let row = store
+                .subscription("direct", &watch.subscription_id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(row.project_id, None, "it belongs to the flow");
+        }
+        assert_eq!(reconcile(&store, &registry, 2000).unwrap().created, 0);
     }
 
     #[test]
