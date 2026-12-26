@@ -192,7 +192,9 @@ fn rig(choice: &'static str, replies: Vec<Value>) -> Rig {
     }
 
     let transport = McpRemoteTransport::default();
-    transport.register_connection(McpConnection::from_manifest(CONNECTION, &manifest.manifest));
+    let mut connection = McpConnection::from_manifest(CONNECTION, &manifest.manifest);
+    connection.config.approval_challenge = manifest.manifest.transport.approval_challenge.clone();
+    transport.register_connection(connection);
     let cards = Arc::new(Cards {
         choice,
         filed: Mutex::default(),

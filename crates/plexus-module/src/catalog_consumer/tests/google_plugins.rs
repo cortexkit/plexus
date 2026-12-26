@@ -83,9 +83,11 @@ async fn only_the_listed_addresses_of_signed_plugins_may_answer_googles_question
             &None,
         ),
     ] {
-        let manifest = manifest(&shipped(slug)).await;
+        let folder = shipped(slug);
+        let manifest = manifest(&folder).await;
         assert_eq!(manifest.transport.url, url, "{slug}");
-        assert_eq!(&manifest.transport.approval_challenge, expected, "{slug}");
+        assert!(manifest.transport.approval_challenge.is_none(), "{slug}");
+        assert_eq!(&registered_challenge(folder).await, expected, "{slug}");
     }
     for url in [
         "https://gmailmcp.googleapis.com/mcp/v1self",
@@ -107,14 +109,31 @@ async fn only_the_listed_addresses_of_signed_plugins_may_answer_googles_question
             )),
             |_| {},
         );
-        let manifest = manifest(&folder).await;
-        assert_eq!(manifest.transport.approval_challenge, None, "{url}");
+        assert_eq!(registered_challenge(folder).await, None, "{url}");
     }
+}
+
+async fn registered_challenge(folder: SignedFolder) -> Option<ApprovalChallenge> {
+    use plexus_core::storage::catalog_plugins::OWNER;
+    let store = Arc::new(crate::test_support::open_memory_store(
+        "catalog-approval-policy",
+    ));
+    apply_pins_for_test(&store, &Folders(&[&folder]), vec![folder.pin.clone()]).await;
+    let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+    let transport = Arc::new(McpRemoteTransport::default());
+    CatalogReconciler::new(store, transport.clone(), Default::default())
+        .register_connection_transport(OWNER, &install.connection_id, None)
+        .unwrap();
+    transport.approval_challenge_for_test(&install.connection_id)
 }
 
 #[test]
 fn a_server_added_by_hand_never_answers_even_at_googles_address() {
-    let store = crate::test_support::open_memory_store("added-google-address");
+    let store = Arc::new(crate::test_support::open_memory_store(
+        "added-google-address",
+    ));
+    let transport = Arc::new(McpRemoteTransport::default());
+    let reconciler = CatalogReconciler::new(store.clone(), transport.clone(), Default::default());
     for (name, url) in [("Mail", GMAIL), ("Dates", CALENDAR)] {
         let added = store
             .add_mcp(
@@ -132,6 +151,17 @@ fn a_server_added_by_hand_never_answers_even_at_googles_address() {
     let installs = store.catalog_plugin_installs().unwrap();
     assert_eq!(installs.len(), 2);
     for install in installs {
+        reconciler
+            .register_connection_transport(
+                plexus_core::storage::catalog_plugins::OWNER,
+                &install.connection_id,
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            transport.approval_challenge_for_test(&install.connection_id),
+            None
+        );
         let manifest = store.cached_manifest(&install.key).unwrap();
         assert!([GMAIL, CALENDAR].contains(&manifest.transport.url.as_str()));
         assert_eq!(manifest.transport.approval_challenge, None);

@@ -918,6 +918,12 @@ impl CatalogReconciler {
                     mcp_connection.config = McpRemoteConfig::new(endpoint.to_string())
                         .with_bindings(manifest.credential_bindings.clone())
                         .with_app_key(manifest.key.clone());
+                } else if self
+                    .store
+                    .is_cortexkit_catalog_connection(principal, connection_id, &manifest.key)
+                    .map_err(CatalogError::from)?
+                {
+                    mcp_connection.config.use_catalog_approval_policy();
                 }
                 self.register_checked(principal, connection_id, || {
                     self.transport.register_connection(mcp_connection.clone());
