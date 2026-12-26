@@ -1,9 +1,10 @@
 {
   "reply": {
     "capabilities": {
-      "call_key": true
+      "call_key": true,
+      "late_results": true
     },
-    "catalog_digest": "sha256:c70c14221f9747428c7a94719f99aeac46e084bbd097d59e8013b49db252d229",
+    "catalog_digest": "sha256:bfa90004aa480f4e2defe315d42bc3aae0b0e8c298b774190e0bad8213486bba",
     "generation": "sha256:e47148d2fc61a8b12da60e724674aacff1b25c8f95a2c6d936cdca74f41a4aa2",
     "presets": [
       "head",

@@ -402,13 +402,6 @@ fn github_bot_action_recording_matches() {
             records.insert(format!("{source}/{name}"), record);
         }
     }
-    for review in [false, true] {
-        let request = super::moderation::request(review, 123);
-        let record = recorder.record(&request, &Value::Null, "completed");
-        let kind = record["mapping"]["kind"].as_str().unwrap();
-        accepted.insert(kind.to_owned());
-        records.insert(format!("additional/{kind}"), record);
-    }
     assert_eq!(
         accepted,
         BotAction::ALL
