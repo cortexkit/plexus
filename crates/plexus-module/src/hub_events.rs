@@ -264,7 +264,7 @@ pub(super) async fn subscribe_with_position(
                 .await
                 .map_err(because("event_consumer_info"))?;
             if info.push_bound {
-                return Ok(info.ack_floor.stream_sequence);
+                return Ok::<u64, &'static str>(info.ack_floor.stream_sequence);
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
