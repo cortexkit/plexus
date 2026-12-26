@@ -18,7 +18,9 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::actor_attribution::{served_actor_fields, ActorAttribution, ActorUnknown};
+use crate::actor_attribution::ActorAttribution;
+#[cfg(any(test, feature = "test-support"))]
+use crate::actor_attribution::{served_actor_fields, ActorUnknown};
 use crate::manifest::{AppManifest, CursorKind, PollShape, Risk};
 use crate::scope::CallScope;
 use crate::withdraw::{
@@ -142,17 +144,6 @@ pub(crate) fn reconciliation_retry_delay_ms(attempts: i64) -> i64 {
 const SUBSCRIPTION_EVENTS_PREDICATE: &str = "principal = ?1 AND subscription_id = ?2";
 const BINDING_TICKET_TTL_MS: i64 = 60_000;
 const MAX_DIAGNOSTIC_ACTION_CHARS: usize = 80;
-/// Maximum ids processed under one acknowledgement transaction, not a request cap.
-pub const MAX_EVENT_ACK_IDS: usize = 500;
-const EVENT_ACK_AUTHORITY: &str = "(principal=?1 OR EXISTS (
-    SELECT 1 FROM call_grants g JOIN trigger_subscriptions s
-    ON s.subscription_id=trigger_events.subscription_id
-    AND s.principal=trigger_events.principal AND s.connection_id=trigger_events.connection_id
-    JOIN json_each(g.action_selectors) selector
-    WHERE g.principal=trigger_events.principal AND g.connection_id=trigger_events.connection_id
-    AND g.grantee_principal=?1 AND g.grantee_principal<>'*' AND g.authority_kind='events_consume'
-    AND (g.expires_at IS NULL OR g.expires_at>?3)
-    AND (selector.value=s.action OR selector.value='*')))";
 
 /// True for a `catalog_actions` row whose connection's app is retired from the
 /// reviewed catalog. Written for a query that reads `catalog_actions` without
@@ -174,8 +165,6 @@ const APP_RETIRED_PREDICATE: &str = app_retired_predicate!();
 #[path = "store/migrations.rs"]
 mod migrations_store;
 pub use migrations_store::MIGRATIONS;
-pub(crate) use migrations_store::PLUGIN_CARRIER_MOVE;
-pub(crate) use migrations_store::PREFRONTAL_GRANT_BACKFILL;
 use migrations_store::PREFRONTAL_GRANT_COPY_ID;
 
 #[path = "store/types.rs"]
@@ -191,7 +180,7 @@ use connections_store::{
 };
 #[cfg(test)]
 use connections_store::{decode_connection_binding, CONNECTION_KEYED_TABLES};
-pub(crate) use connections_store::{is_reference_binding, removed_binding_error};
+use connections_store::{is_reference_binding, removed_binding_error};
 
 #[path = "store/ceremony.rs"]
 mod ceremony_store;
@@ -315,6 +304,9 @@ mod allowlist_upgrade_tests;
 #[path = "store/recipients.rs"]
 mod recipients_store;
 
+#[cfg(test)]
+#[path = "store/grant_journal_tests.rs"]
+mod grant_journal_tests;
 #[cfg(test)]
 #[path = "store/rule_journal_tests.rs"]
 mod rule_journal_tests;

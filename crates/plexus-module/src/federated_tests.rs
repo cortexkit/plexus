@@ -35,13 +35,11 @@ fn stamp() -> ScopeStamp {
     )
 }
 
-fn state(enabled: bool) -> Arc<ModuleState> {
+fn state() -> Arc<ModuleState> {
     let store = Arc::new(test_support::open_memory_store("federated-admission"));
-    let mut runtime = runtime_for_test(store);
-    runtime.set_federated_callers_enabled_for_test(enabled);
     Arc::new(ModuleState {
         health: Arc::new(health::HealthState::new()),
-        runtime,
+        runtime: runtime_for_test(store),
     })
 }
 
@@ -106,8 +104,8 @@ async fn bind_wire_accepted(state: &Arc<ModuleState>, body: Value) -> Arc<RouteB
     routes
 }
 
-async fn assert_bind_denied(body: Value, enabled: bool) {
-    let state = state(enabled);
+async fn assert_bind_denied(body: Value) {
+    let state = state();
     let routes = Arc::new(RouteBindings::new());
     let principal: Option<Principal> = serde_json::from_value(body["principal"].clone()).unwrap();
     let reply = bind(&state, &routes, body).await;
@@ -155,7 +153,7 @@ fn reply(frame: Frame) -> Value {
 }
 
 fn metadata_state() -> Arc<ModuleState> {
-    let state = state(true);
+    let state = state();
     let store = state.store();
     let mut manifest: Value = serde_json::from_str(
         &subc_jsonc::jsonc_to_json(include_str!("../../../catalog/searxng_rest.jsonc")).unwrap(),
@@ -398,105 +396,85 @@ async fn metadata_catalog_inspect_projects_exact_keys_and_authorization_severity
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn metadata_local_replies_keep_complete_legacy_bytes_with_admission_on_or_off() {
-    for enabled in [false, true] {
-        let mut state = metadata_state();
-        Arc::get_mut(&mut state)
+async fn metadata_local_replies_keep_complete_legacy_bytes() {
+    let state = metadata_state();
+    for principal in [Principal::Direct, reserved("prefrontal")] {
+        let owner = principal::principal_key(&principal);
+        let routes = Arc::new(RouteBindings::new());
+        assert_eq!(
+            bind(
+                &state,
+                &routes,
+                bind_body(principal, None, CallMode::Classic)
+            )
+            .await
+            .header
+            .ty,
+            FrameType::Response
+        );
+        let connections = state.store().list_connections(&owner).unwrap();
+        let apps: Vec<_> = state
+            .store()
+            .list_manifest_summaries(&owner)
             .unwrap()
-            .runtime
-            .set_federated_callers_enabled_for_test(enabled);
-        for principal in [Principal::Direct, reserved("prefrontal")] {
-            let owner = principal::principal_key(&principal);
-            let routes = Arc::new(RouteBindings::new());
-            assert_eq!(
-                bind(
-                    &state,
-                    &routes,
-                    bind_body(principal, None, CallMode::Classic)
-                )
-                .await
-                .header
-                .ty,
-                FrameType::Response
+            .into_iter()
+            .map(|app| {
+                let takes_instance_url =
+                    state.store().manifest_takes_instance_url(&app.key).unwrap();
+                let mut value = json!(app);
+                value["takes_instance_url"] = json!(takes_instance_url);
+                value
+            })
+            .collect();
+        // Each owner lists its own connection; they no longer share an id.
+        let connection = if owner == "direct" {
+            "shared"
+        } else {
+            "prefrontal-pending"
+        };
+        let actions = state
+            .store()
+            .list_catalog_actions(&owner, connection)
+            .unwrap();
+        assert_eq!(actions[0].severity, "S1");
+        for (name, arguments, result) in [
+            (
+                "connections",
+                json!({"op":"list"}),
+                json!({"connections":connections}),
+            ),
+            ("catalog", json!({"op":"apps"}), json!({"apps":apps})),
+            (
+                "catalog",
+                json!({"op":"list","connection":connection}),
+                json!({"actions":actions}),
+            ),
+            (
+                "catalog",
+                json!({"op":"inspect","connection":connection,"action":"meta.write"}),
+                json!({"actions":actions.iter().filter(|action| action.name == "meta.write").collect::<Vec<_>>()}),
+            ),
+        ] {
+            let expected = with_call_tool_result_for_route(
+                Some(name),
+                json!({"result":result}),
+                None,
+                false,
+                false,
             );
-            let connections = state.store().list_connections(&owner).unwrap();
-            let apps: Vec<_> = state
-                .store()
-                .list_manifest_summaries(&owner)
-                .unwrap()
-                .into_iter()
-                .map(|app| {
-                    let takes_instance_url =
-                        state.store().manifest_takes_instance_url(&app.key).unwrap();
-                    let mut value = json!(app);
-                    value["takes_instance_url"] = json!(takes_instance_url);
-                    value
-                })
-                .collect();
-            // Each owner lists its own connection; they no longer share an id.
-            let connection = if owner == "direct" {
-                "shared"
-            } else {
-                "prefrontal-pending"
-            };
-            let actions = state
-                .store()
-                .list_catalog_actions(&owner, connection)
-                .unwrap();
-            assert_eq!(actions[0].severity, "S1");
-            for (name, arguments, result) in [
-                (
-                    "connections",
-                    json!({"op":"list"}),
-                    json!({"connections":connections}),
-                ),
-                ("catalog", json!({"op":"apps"}), json!({"apps":apps})),
-                (
-                    "catalog",
-                    json!({"op":"list","connection":connection}),
-                    json!({"actions":actions}),
-                ),
-                (
-                    "catalog",
-                    json!({"op":"inspect","connection":connection,"action":"meta.write"}),
-                    json!({"actions":actions.iter().filter(|action| action.name == "meta.write").collect::<Vec<_>>()}),
-                ),
-            ] {
-                let expected = with_call_tool_result_for_route(
-                    Some(name),
-                    json!({"result":result}),
-                    None,
-                    false,
-                    false,
-                );
-                let actual =
-                    call(&state, &routes, json!({"name":name,"arguments":arguments})).await;
-                assert_eq!(
-                    actual.body,
-                    serde_json::to_vec(&expected).unwrap(),
-                    "{owner} {name}"
-                );
-            }
+            let actual = call(&state, &routes, json!({"name":name,"arguments":arguments})).await;
+            assert_eq!(
+                actual.body,
+                serde_json::to_vec(&expected).unwrap(),
+                "{owner} {name}"
+            );
         }
     }
 }
 
 #[tokio::test]
-async fn fully_stamped_callosum_is_refused_with_hook_off_even_after_declaration() {
-    assert_bind_denied(
-        bind_body(reserved("callosum"), Some(stamp()), CallMode::Classic),
-        false,
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn unstamped_callosum_is_refused() {
-    assert_bind_denied(
-        bind_body(reserved("callosum"), None, CallMode::Classic),
-        true,
-    )
-    .await;
+    assert_bind_denied(bind_body(reserved("callosum"), None, CallMode::Classic)).await;
 }
 
 macro_rules! local_stamp_refused {
@@ -505,10 +483,11 @@ macro_rules! local_stamp_refused {
         async fn $test() {
             let mut scope = stamp();
             scope.kind = ScopeKind::$kind;
-            assert_bind_denied(
-                bind_body(reserved("callosum"), Some(scope), CallMode::Classic),
-                true,
-            )
+            assert_bind_denied(bind_body(
+                reserved("callosum"),
+                Some(scope),
+                CallMode::Classic,
+            ))
             .await;
         }
     };
@@ -520,7 +499,7 @@ local_stamp_refused!(callosum_ephemeral_is_refused, Ephemeral);
 #[tokio::test]
 async fn first_party_principal_on_callosum_federated_stamp_is_refused() {
     for principal in [Principal::Direct, reserved("prefrontal"), reserved("basal")] {
-        assert_bind_denied(bind_body(principal, Some(stamp()), CallMode::Classic), true).await;
+        assert_bind_denied(bind_body(principal, Some(stamp()), CallMode::Classic)).await;
     }
 }
 
@@ -528,10 +507,11 @@ async fn first_party_principal_on_callosum_federated_stamp_is_refused() {
 async fn federated_stamp_with_another_owner_is_refused() {
     let mut scope = stamp();
     scope.owner = reserved("prefrontal");
-    assert_bind_denied(
-        bind_body(reserved("callosum"), Some(scope), CallMode::Classic),
-        true,
-    )
+    assert_bind_denied(bind_body(
+        reserved("callosum"),
+        Some(scope),
+        CallMode::Classic,
+    ))
     .await;
 }
 
@@ -539,24 +519,22 @@ async fn federated_stamp_with_another_owner_is_refused() {
 async fn federated_stamp_without_attributes_is_refused() {
     let mut scope = stamp();
     scope.attributes.federated = None;
-    assert_bind_denied(
-        bind_body(reserved("callosum"), Some(scope), CallMode::Classic),
-        true,
-    )
+    assert_bind_denied(bind_body(
+        reserved("callosum"),
+        Some(scope),
+        CallMode::Classic,
+    ))
     .await;
 }
 
 #[tokio::test]
 async fn nonlinked_parent_is_refused() {
     for parent in [ParentState::Pending, ParentState::Ended] {
-        assert_bind_denied(
-            bind_body(
-                reserved("callosum"),
-                Some(stamp().with_parent_state(Some(parent))),
-                CallMode::Classic,
-            ),
-            true,
-        )
+        assert_bind_denied(bind_body(
+            reserved("callosum"),
+            Some(stamp().with_parent_state(Some(parent))),
+            CallMode::Classic,
+        ))
         .await;
     }
 }
@@ -570,10 +548,11 @@ async fn noncomputer_peer_is_refused() {
     ] {
         let mut scope = stamp();
         scope.attributes.federated.as_mut().unwrap().peer_class = class;
-        assert_bind_denied(
-            bind_body(reserved("callosum"), Some(scope), CallMode::Classic),
-            true,
-        )
+        assert_bind_denied(bind_body(
+            reserved("callosum"),
+            Some(scope),
+            CallMode::Classic,
+        ))
         .await;
     }
 }
@@ -582,7 +561,7 @@ async fn noncomputer_peer_is_refused() {
 async fn app_peer_without_an_app_harness_is_refused_at_bind() {
     let mut body = bind_body(reserved("callosum"), Some(stamp()), CallMode::Classic);
     body["scope"]["attributes"]["federated"]["peer_class"] = json!("app");
-    assert_bind_denied(body, true).await;
+    assert_bind_denied(body).await;
 }
 
 #[tokio::test]
@@ -590,11 +569,11 @@ async fn unknown_remote_claim_is_denied_at_bind_never_claimless() {
     let mut body = bind_body(reserved("callosum"), Some(stamp()), CallMode::Classic);
     body["scope"]["attributes"]["federated"]["remote_claim"] =
         json!({"kind":"future_claim", "agent_id":"local-agent"});
-    assert_bind_denied(body, true).await;
+    assert_bind_denied(body).await;
 }
 
 #[tokio::test]
-async fn enabled_admission_accepts_only_federated_identity_not_first_party_standing() {
+async fn admission_accepts_only_federated_identity_not_first_party_standing() {
     assert!(!principal::trust_for_principal(&Some(reserved("callosum"))).is_first_party());
     for claim in [
         None,
@@ -606,7 +585,7 @@ async fn enabled_admission_accepts_only_federated_identity_not_first_party_stand
         for parent in [None, Some(ParentState::Linked)] {
             let mut scope = stamp().with_parent_state(parent);
             scope.attributes.federated.as_mut().unwrap().remote_claim = claim.clone();
-            bind_accepted(&state(true), scope, CallMode::Classic).await;
+            bind_accepted(&state(), scope, CallMode::Classic).await;
         }
     }
 }
@@ -688,7 +667,7 @@ async fn new_federated_stamp_members_decode_without_changing_tool_admission() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn frame_gate_walks_every_advertised_tool_and_management_operation_by_name() {
-    let state = state(true);
+    let state = state();
     let routes = bind_accepted(&state, stamp(), CallMode::Classic).await;
     let mut denied = Vec::new();
     for role in manifest::build(DEFAULT_MODULE_ID).provides {
@@ -785,7 +764,7 @@ async fn frame_gate_walks_every_advertised_tool_and_management_operation_by_name
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn method_refusal_precedes_retired_identity_validation_in_both_fields() {
-    let state = state(true);
+    let state = state();
     let routes = bind_accepted(&state, stamp(), CallMode::Classic).await;
     for method in [
         "permissions.revoke",
@@ -802,7 +781,7 @@ async fn method_refusal_precedes_retired_identity_validation_in_both_fields() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn oversized_and_nonobject_frames_are_denied_by_entry_gate() {
-    let state = state(true);
+    let state = state();
     let routes = bind_accepted(&state, stamp(), CallMode::Classic).await;
     for body in [
         Value::Null,
@@ -818,7 +797,7 @@ async fn oversized_and_nonobject_frames_are_denied_by_entry_gate() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mixed_method_of_any_type_with_allowed_name_reaches_no_handler() {
-    let state = state(true);
+    let state = state();
     let routes = bind_accepted(&state, stamp(), CallMode::Classic).await;
     for method in [
         json!("permissions.revoke"),
@@ -861,7 +840,6 @@ async fn search_rows_replace_the_placeholder_only_after_backing_gates_pass() {
         let (mut state, store, transport, scratch) =
             super::github_read_frame_tests::imported_runtime();
         let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-        runtime.set_federated_callers_enabled_for_test(true);
         runtime.engine = runtime
             .engine
             .clone()
@@ -1032,7 +1010,7 @@ async fn search_rows_replace_the_placeholder_only_after_backing_gates_pass() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn federated_flow_skips_local_carrier_and_scope_checks_but_keeps_modes() {
-    let state = state(true);
+    let state = state();
     for top_level_flow in [None, Some("remote-flow".to_string())] {
         let mut scope = stamp();
         scope.attributes.flow_id = top_level_flow;
@@ -1083,7 +1061,7 @@ async fn federated_flow_skips_local_carrier_and_scope_checks_but_keeps_modes() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn role_metadata_returns_identical_bytes_to_local_including_federated_flow() {
-    let state = state(true);
+    let state = state();
     let local = Arc::new(RouteBindings::new());
     assert_eq!(
         bind(

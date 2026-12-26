@@ -67,7 +67,6 @@ mod shared_deny_journal;
 /// Flush directory metadata through a Windows directory handle and `FlushFileBuffers`.
 #[cfg(windows)]
 pub use cortexkit_lease::sync_dir as sync_directory;
-pub mod import_store;
 pub mod instance_url;
 pub mod jcs;
 pub mod logging;
@@ -188,20 +187,19 @@ pub use storage::event_outbox::{
     RepoIdCacheEntry, RepoIdUpdate, RepoResolutionAdmission,
 };
 pub use storage::now_ms;
-#[cfg(any(test, feature = "test-support"))]
-pub use storage::AuditRow;
 pub use storage::{
     ActionRequestRecord, ActorSource, AuditRecord, BindingTicket, CatalogAction,
     CatalogActionInput, CatalogActionReview, Ceiling, CeremonyRefusal, ConfigureOutcome,
     ConnectionAdminRevokeOutcome, ConnectionRecord, ConnectionSummary, ConsentSettlement,
-    DeleteConnectionOutcome, EventsConsumeAuthority, EventsIncludingGranted, GrantInput,
-    GrantMintRequest, GrantRecord, ManifestSummary, ManifestWriteOutcome, PlexusStore, PolicyInput,
-    PolicyRecord, PollEventInput, ProbeRegistration, ProbeSubscription, RelayOrigin,
-    RepinActionRefusal, ReservationRecord, SnapshotGenerations, SubscriptionRefusal,
-    SubscriptionResumeRefusal, TriggerEvent, TriggerEventInsertOutcome, TriggerSubscription,
-    CATALOG_PRINCIPAL, CIRCUIT_BREAKER_SUSPENSION_REASON, MIGRATIONS, NO_CREDENTIAL_REF_ROLE,
-    PROBE_SUBSCRIPTION_ACTION,
+    DeleteConnectionOutcome, GrantInput, GrantMintRequest, GrantRecord, ManifestSummary,
+    ManifestWriteOutcome, PlexusStore, PolicyInput, PolicyRecord, PollEventInput,
+    ProbeRegistration, ProbeSubscription, RelayOrigin, RepinActionRefusal, ReservationRecord,
+    SnapshotGenerations, SubscriptionRefusal, SubscriptionResumeRefusal, TriggerEventInsertOutcome,
+    TriggerSubscription, CATALOG_PRINCIPAL, CIRCUIT_BREAKER_SUSPENSION_REASON, MIGRATIONS,
+    NO_CREDENTIAL_REF_ROLE, PROBE_SUBSCRIPTION_ACTION,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use storage::{AuditRow, TriggerEvent};
 #[cfg(any(test, feature = "test-support"))]
 pub use transport::{MockResponse, MockTransport};
 pub use transport::{

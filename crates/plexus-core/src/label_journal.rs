@@ -69,13 +69,6 @@ pub(crate) fn append(path: &Path, entries: &[Narrowing]) -> rusqlite::Result<()>
 }
 
 impl Narrowing {
-    pub(crate) fn table(&self) -> &'static str {
-        match self {
-            Self::RevokeGrant { .. } => "label_grants",
-            Self::RemoveLabel { .. } => "connection_labels",
-        }
-    }
-
     pub(crate) fn apply(&self, conn: &Connection) -> rusqlite::Result<usize> {
         match self {
             Self::RevokeGrant {

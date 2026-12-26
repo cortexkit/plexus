@@ -336,12 +336,6 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             (Some("withdrawn"), _) => Answer::Withdrawn,
             _ => return Err(unavailable()),
         };
-        if !email
-            && reply["state"] == "answered"
-            && reply["answered_choice_id"] != answer.choice_id()
-        {
-            return Err(unavailable());
-        }
         // An approval counts only for the exact preview built from this call's
         // arguments; Approvals records its digest, never the text.
         if let Some(expected) = preview_digest {

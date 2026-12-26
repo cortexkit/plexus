@@ -843,36 +843,9 @@ impl std::fmt::Display for SubscriptionRefusal {
     }
 }
 
-/// One stored `events_consume` grant the caller may exercise.
-///
-/// This is deliberately grant-scoped rather than collapsed to one caller-wide
-/// state. A consumer can be live on one connection while expired on another,
-/// and reducing those facts to one scalar would recreate the ambiguity this
-/// projection exists to remove.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct EventsConsumeAuthority {
-    pub principal: String,
-    pub connection_id: String,
-    /// The grant deadline, retained after lapse so `expired` is actionable.
-    pub authority_expires_at_ms: Option<i64>,
-    /// Uses the subscription authority vocabulary: `live` or `expired` here.
-    /// `absent` is represented by no record in the complete authority list.
-    pub authority_state: String,
-}
-
-/// Events visible to a caller together with the grants that made widening
-/// possible. Keeping both in one result ensures the authority projection comes
-/// from the same grant rows used to select events.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct EventsIncludingGranted {
-    pub events: Vec<TriggerEvent>,
-    /// Every `events_consume` grant this caller can exercise. A principal and
-    /// connection absent from this complete list has no such grant.
-    pub consume_authority: Vec<EventsConsumeAuthority>,
-}
-
 /// An event, or a marker recording that polling was suspended or otherwise
 /// missed part of the vendor history, in the durable log.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TriggerEvent {
     pub event_id: String,
@@ -887,6 +860,8 @@ pub struct TriggerEvent {
     pub gap_to_ms: Option<i64>,
     pub gap_reason: Option<String>,
     pub observed_at_ms: i64,
+    /// When a consumer of an older version acknowledged the event. Nothing sets
+    /// it any more.
     pub acked_at_ms: Option<i64>,
     pub created_at_ms: i64,
     /// What the vendor's reviewed manifest says this action yields: `issue`,

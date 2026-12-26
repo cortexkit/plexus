@@ -2271,17 +2271,7 @@ fn revoked_grant_refuses_connection_admin() {
 #[test]
 fn revoked_grant_refuses_events_consume() {
     let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let subscription = read_subscription(&store);
-    store
-        .insert_event(
-            "direct",
-            "connection",
-            &subscription.subscription_id,
-            "vendor-1",
-            &serde_json::json!({"value": "private"}),
-            now_ms(),
-        )
-        .unwrap();
+    read_subscription(&store);
     store
         .insert_grant(&GrantInput {
             grant_id: "consume".into(),
@@ -2296,14 +2286,14 @@ fn revoked_grant_refuses_events_consume() {
         .unwrap();
     assert_eq!(
         store
-            .list_events_including_granted("reader", None, None, now_ms())
+            .list_subscriptions_including_granted("reader", None, None, now_ms())
             .unwrap()
             .len(),
         1
     );
     store.revoke_grant("direct", "consume").unwrap();
     assert!(store
-        .list_events_including_granted("reader", None, None, now_ms())
+        .list_subscriptions_including_granted("reader", None, None, now_ms())
         .unwrap()
         .is_empty());
 }
@@ -4898,43 +4888,25 @@ fn audit_retention_never_prunes_grant_revocations() {
     );
 }
 
-/// A consumer with NO grant sees nothing, and one with a grant sees the
-/// owner's events.
+/// A consumer with NO grant sees no watch, and one with a grant sees the
+/// owner's.
 ///
 /// Both legs in one test because the pair is the whole property: the empty
 /// answer must be the DEFAULT rather than an accident of an empty store, and
 /// the granted answer must prove the empty one was really scoping. A test of
 /// either half alone passes against an implementation that always returns
 /// nothing, or against one that ignores grants entirely.
-///
-/// Mutation proved: dropping the expiry filter in
-/// `events_consume_connections` fails the lapsed leg; ignoring
-/// `action_selectors` fails the selector leg; returning owned rows only fails
-/// the granted leg.
 #[test]
-fn events_are_visible_to_a_named_consumer_and_to_nobody_else() {
+fn watches_are_listed_to_a_named_consumer_and_to_nobody_else() {
     let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let subscription = store
-        .subscribe("direct", "connection", "read_action", 30)
-        .expect("subscribe")
-        .expect("subscription");
-    store
-        .insert_event(
-            "direct",
-            "connection",
-            &subscription.subscription_id,
-            "vendor-1",
-            &serde_json::json!({"id": "vendor-1"}),
-            100,
-        )
-        .expect("insert event");
+    read_subscription(&store);
 
     let now = now_ms();
     // Before any grant: the consumer's lane is empty, and this is the
     // DEFAULT rather than a special case.
     assert!(
         store
-            .list_events_including_granted("reserved:consumer", None, None, now)
+            .list_subscriptions_including_granted("reserved:consumer", None, None, now)
             .expect("list")
             .is_empty(),
         "an ungranted consumer must see nothing"
@@ -4943,11 +4915,11 @@ fn events_are_visible_to_a_named_consumer_and_to_nobody_else() {
     // than an empty store.
     assert_eq!(
         store
-            .list_events_including_granted("direct", None, None, now)
+            .list_subscriptions_including_granted("direct", None, None, now)
             .expect("list")
             .len(),
         1,
-        "the owner must see its own event without any grant"
+        "the owner must see its own watch without any grant"
     );
 
     store
@@ -4965,18 +4937,18 @@ fn events_are_visible_to_a_named_consumer_and_to_nobody_else() {
 
     assert_eq!(
         store
-            .list_events_including_granted("reserved:consumer", None, None, now)
+            .list_subscriptions_including_granted("reserved:consumer", None, None, now)
             .expect("list")
             .len(),
         1,
-        "a named consumer must see the owner's event"
+        "a named consumer must see the owner's watch"
     );
     // A DIFFERENT principal must still see nothing: the grant names one
     // grantee, and a test that only proved the granted case would pass
     // against an implementation that opened the lane to everyone.
     assert!(
         store
-            .list_events_including_granted("reserved:other", None, None, now)
+            .list_subscriptions_including_granted("reserved:other", None, None, now)
             .expect("list")
             .is_empty(),
         "the grant must admit only the principal it names"
@@ -4986,7 +4958,7 @@ fn events_are_visible_to_a_named_consumer_and_to_nobody_else() {
     // thing under test.
     assert!(
         store
-            .list_events_including_granted("reserved:consumer", None, None, now + 60_001)
+            .list_subscriptions_including_granted("reserved:consumer", None, None, now + 60_001)
             .expect("list")
             .is_empty(),
         "a lapsed consume grant must stop serving"
@@ -5008,66 +4980,20 @@ fn consume_grant(store: &PlexusStore, grant_id: &str, selectors: &[&str]) {
         .expect("mint consume grant");
 }
 
-/// Two overlapping consume grants from one owner deliver each event and
-/// list each watch once, and an event the consumer acked through its grant
-/// is not reported back to it as unacked.
+/// Two overlapping consume grants from one owner list each watch once.
 #[test]
-fn overlapping_consume_grants_deliver_once_and_granted_acks_count() {
+fn overlapping_consume_grants_list_a_watch_once() {
     let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let subscription = store
-        .subscribe("direct", "connection", "read_action", 30)
-        .expect("subscribe")
-        .expect("subscription");
-    let TriggerEventInsertOutcome::Inserted { event_id } = store
-        .insert_event(
-            "direct",
-            "connection",
-            &subscription.subscription_id,
-            "vendor-1",
-            &serde_json::json!({"id": "vendor-1"}),
-            100,
-        )
-        .expect("insert event")
-    else {
-        panic!("expected insertion");
-    };
+    read_subscription(&store);
     consume_grant(&store, "grant-consume-named", &["read_action"]);
     consume_grant(&store, "grant-consume-all", &["*"]);
-    let now = now_ms();
     assert_eq!(
         store
-            .list_events_including_granted("reserved:consumer", None, None, now)
-            .expect("list")
-            .len(),
-        1,
-        "one event, however many grants cover it"
-    );
-    assert_eq!(
-        store
-            .list_subscriptions_including_granted("reserved:consumer", None, None, now)
+            .list_subscriptions_including_granted("reserved:consumer", None, None, now_ms())
             .expect("list")
             .len(),
         1,
         "one watch, however many grants cover it"
-    );
-    let ids = vec![event_id.clone(), "event_unknown".to_string()];
-    assert_eq!(
-        store
-            .ack_events_including_granted("reserved:consumer", &ids, now)
-            .expect("ack"),
-        1
-    );
-    assert_eq!(
-        store
-            .unacked_of("reserved:consumer", &ids)
-            .expect("unacked"),
-        vec!["event_unknown".to_string()],
-        "the granted ack took effect; only the unknown id is pending"
-    );
-    assert_eq!(
-        store.unacked_of("reserved:other", &ids).expect("unacked"),
-        ids,
-        "a principal without the grant learns nothing about the event"
     );
 }
 
@@ -5172,184 +5098,6 @@ fn an_invoke_lookup_shared_by_two_owners_is_ambiguous() {
             .as_deref(),
         Some("owner-a"),
         "an owner still finds its own connection"
-    );
-}
-
-/// A granted consumer can ACK what it can read, and acking is bounded by the
-/// same grant.
-///
-/// Ack is part of the consume grant because `list_events` returns unacked
-/// rows only: a consumer that could read but not acknowledge would receive
-/// the same rows on every pass forever. That makes the ack surface a real
-/// authority question rather than a convenience.
-///
-/// THE SHARED CONSEQUENCE IS ASSERTED, not just the success: acking clears
-/// the payload, so a grantee draining a lane removes those rows from the
-/// OWNER's view too. That is the designed reading -- minting the grant
-/// designates who drains -- and it is surprising enough that a test should
-/// state it rather than leave a future reader to discover it in production.
-///
-/// Mutation proved: acking under the grantee's own principal instead of the
-/// owner's fails the drain leg (the row stays unacked); dropping the
-/// visibility filter lets an ungranted principal ack a foreign row.
-#[test]
-fn a_granted_consumer_can_ack_and_the_owner_sees_the_drain() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let subscription = store
-        .subscribe("direct", "connection", "read_action", 30)
-        .expect("subscribe")
-        .expect("subscription");
-    let outcome = store
-        .insert_event(
-            "direct",
-            "connection",
-            &subscription.subscription_id,
-            "vendor-1",
-            &serde_json::json!({"id": "vendor-1"}),
-            100,
-        )
-        .expect("insert event");
-    let event_id = match outcome {
-        TriggerEventInsertOutcome::Inserted { event_id } => event_id,
-        other => panic!("expected insertion, got {other:?}"),
-    };
-
-    let now = now_ms();
-    // An UNGRANTED principal must not be able to ack a foreign row. Asserted
-    // before the grant exists, so the refusal cannot be confused with a
-    // grant that simply had not been minted yet.
-    assert_eq!(
-        store
-            .ack_events_including_granted("reserved:consumer", std::slice::from_ref(&event_id), now)
-            .expect("ack attempt"),
-        0,
-        "an ungranted principal must not ack another principal's event"
-    );
-    assert_eq!(
-        store
-            .list_events("direct", None, None)
-            .expect("owner list")
-            .len(),
-        1,
-        "the refused ack must leave the owner's row untouched"
-    );
-
-    store
-        .insert_grant(&GrantInput {
-            grant_id: "grant-consume-ack".to_string(),
-            principal: "direct".to_string(),
-            connection_id: "connection".to_string(),
-            grantee_principal: "reserved:consumer".to_string(),
-            risk_ceiling: "read".to_string(),
-            action_selectors: vec!["read_action".to_string()],
-            authority_kind: crate::governance::AUTHORITY_EVENTS_CONSUME.to_string(),
-            expires_at: Some(now + 60_000),
-        })
-        .expect("mint consume grant");
-
-    assert_eq!(
-        store
-            .ack_events_including_granted("reserved:consumer", std::slice::from_ref(&event_id), now)
-            .expect("granted ack"),
-        1,
-        "a granted consumer must be able to ack what it can read"
-    );
-    // The drain is SHARED: the owner no longer sees the row either.
-    assert!(
-        store
-            .list_events("direct", None, None)
-            .expect("owner list")
-            .is_empty(),
-        "acking by the grantee must drain the owner's lane too"
-    );
-    // And the consumer does not receive it again.
-    assert!(
-        store
-            .list_events_including_granted("reserved:consumer", None, None, now)
-            .expect("consumer list")
-            .is_empty(),
-        "an acked row must not be redelivered to the consumer"
-    );
-}
-
-/// THE ACK SURFACE IS NEVER WIDER THAN THE READ SURFACE: a grantee holding a
-/// grant for a different action cannot ack what that grant does not let it
-/// see.
-///
-/// Separated from the test above after a mutation SURVIVED it. Deleting the
-/// visibility filter in `ack_events_including_granted` left that test green,
-/// because its ungranted arm is refused earlier -- the grant lookup returns
-/// nothing, so the loop body never runs and the filter is never reached. The
-/// ungranted case therefore proves the grant gate and says nothing about the
-/// filter beside it.
-///
-/// This is the case that reaches it: a REAL grant on the right connection,
-/// whose selectors exclude the event being acked. Without the filter, the
-/// grantee acks under the owner's principal and drains a lane it was never
-/// permitted to read.
-#[test]
-fn a_consumer_cannot_ack_an_event_its_grant_excludes() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let subscription = store
-        .subscribe("direct", "connection", "read_action", 30)
-        .expect("subscribe")
-        .expect("subscription");
-    let outcome = store
-        .insert_event(
-            "direct",
-            "connection",
-            &subscription.subscription_id,
-            "vendor-1",
-            &serde_json::json!({"id": "vendor-1"}),
-            100,
-        )
-        .expect("insert event");
-    let event_id = match outcome {
-        TriggerEventInsertOutcome::Inserted { event_id } => event_id,
-        other => panic!("expected insertion, got {other:?}"),
-    };
-
-    let now = now_ms();
-    // A live consume grant on the RIGHT connection, naming a DIFFERENT
-    // action. This is what makes the lookup succeed and the filter the only
-    // thing standing between the grantee and the row.
-    store
-        .insert_grant(&GrantInput {
-            grant_id: "grant-consume-wrong-action".to_string(),
-            principal: "direct".to_string(),
-            connection_id: "connection".to_string(),
-            grantee_principal: "reserved:consumer".to_string(),
-            risk_ceiling: "read".to_string(),
-            action_selectors: vec!["write_action".to_string()],
-            authority_kind: crate::governance::AUTHORITY_EVENTS_CONSUME.to_string(),
-            expires_at: Some(now + 60_000),
-        })
-        .expect("mint mismatched consume grant");
-
-    // Precondition: the grantee cannot SEE the row. If this ever fails the
-    // ack assertion below becomes vacuous, so it is asserted rather than
-    // assumed.
-    assert!(
-        store
-            .list_events_including_granted("reserved:consumer", None, None, now)
-            .expect("consumer list")
-            .is_empty(),
-        "precondition: a mismatched grant must not expose the event"
-    );
-    assert_eq!(
-        store
-            .ack_events_including_granted("reserved:consumer", &[event_id], now)
-            .expect("ack attempt"),
-        0,
-        "a grantee must not ack an event its selectors exclude"
-    );
-    assert_eq!(
-        store
-            .list_events("direct", None, None)
-            .expect("owner list")
-            .len(),
-        1,
-        "the owner's row must survive an unpermitted ack"
     );
 }
 
@@ -5666,90 +5414,30 @@ fn a_consume_grant_admits_only_the_actions_it_names() {
             })
             .expect("mint consume grant");
     };
-    let seed = |store: &PlexusStore| {
-        let subscription = store
-            .subscribe("direct", "connection", "read_action", 30)
-            .expect("subscribe")
-            .expect("subscription");
-        store
-            .insert_event(
-                "direct",
-                "connection",
-                &subscription.subscription_id,
-                "vendor-1",
-                &serde_json::json!({"id": "vendor-1"}),
-                100,
-            )
-            .expect("insert event");
-    };
-
     // ARM A: the grant names the subscription's action.
     let matching = trigger_store(crate::governance::AUTHORITY_POLL);
-    seed(&matching);
+    read_subscription(&matching);
     let now = now_ms();
     mint(&matching, "read_action", now);
     assert_eq!(
         matching
-            .list_events_including_granted("reserved:consumer", None, None, now)
+            .list_subscriptions_including_granted("reserved:consumer", None, None, now)
             .expect("list")
             .len(),
         1,
-        "a grant naming the action must admit its events"
+        "a grant naming the action must admit its watch"
     );
 
     // ARM B: identical in every respect except the selector.
     let mismatched = trigger_store(crate::governance::AUTHORITY_POLL);
-    seed(&mismatched);
+    read_subscription(&mismatched);
     mint(&mismatched, "write_action", now);
     assert!(
         mismatched
-            .list_events_including_granted("reserved:consumer", None, None, now)
+            .list_subscriptions_including_granted("reserved:consumer", None, None, now)
             .expect("list")
             .is_empty(),
         "a grant naming a different action must admit nothing"
-    );
-}
-
-#[test]
-fn an_empty_consume_grant_exposes_no_events_but_a_matching_grant_does() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let subscription = read_subscription(&store);
-    store
-        .insert_event(
-            "direct",
-            "connection",
-            &subscription.subscription_id,
-            "vendor-empty-selector",
-            &serde_json::json!({"private": true}),
-            now_ms(),
-        )
-        .expect("insert event");
-    let now = now_ms();
-    insert_grant_with_selectors_for_test(
-        &store,
-        "grant-consume-empty",
-        "reserved:consumer",
-        &[],
-        crate::governance::AUTHORITY_EVENTS_CONSUME,
-    );
-    assert!(store
-        .list_events_including_granted("reserved:consumer", None, None, now)
-        .expect("empty-selector event list")
-        .is_empty());
-
-    insert_grant_with_selectors_for_test(
-        &store,
-        "grant-consume-matching",
-        "reserved:consumer",
-        &["read_action"],
-        crate::governance::AUTHORITY_EVENTS_CONSUME,
-    );
-    assert_eq!(
-        store
-            .list_events_including_granted("reserved:consumer", None, None, now)
-            .expect("matching-selector event list")
-            .len(),
-        1
     );
 }
 
@@ -5784,14 +5472,10 @@ fn an_empty_consume_grant_exposes_no_subscriptions_but_a_matching_grant_does() {
     assert_eq!(listed[0].subscription_id, subscription.subscription_id);
 }
 
-/// Acknowledging an edited delivery retains its body and content hash, so
-/// replaying that exact version remains a duplicate.
-///
-/// Clearing `payload_hash` on acknowledgement would let the same version
-/// insert again. Writing a coverage gap instead of an edited event would
-/// leave no edited delivery to acknowledge.
+/// An edited delivery keeps its own body and content hash, so replaying that
+/// exact version remains a duplicate.
 #[test]
-fn acked_edited_delivery_retains_payload_and_preserves_version_dedupe() {
+fn an_edited_delivery_keeps_its_payload_and_is_stored_once() {
     let store = trigger_store(crate::governance::AUTHORITY_POLL);
     let subscription = store
         .subscribe("direct", "connection", "read_action", 30)
@@ -5825,12 +5509,6 @@ fn acked_edited_delivery_retains_payload_and_preserves_version_dedupe() {
     };
     let edited_hash = crate::jcs::jcs_sha256(&edited).expect("test payload is JCS-compatible");
 
-    assert_eq!(
-        store
-            .ack_events("direct", std::slice::from_ref(&edited_event_id))
-            .expect("ack edit"),
-        1
-    );
     let stored: (String, String) = store
         .inner
         .with_conn(|conn| {
@@ -5840,15 +5518,15 @@ fn acked_edited_delivery_retains_payload_and_preserves_version_dedupe() {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
         })
-        .expect("read acked edited row");
+        .expect("read edited row");
     assert_eq!(
         stored.0,
         serde_json::to_string(&edited).unwrap(),
-        "ack retains an edited event payload"
+        "an edited event keeps its own payload"
     );
     assert_eq!(
         stored.1, edited_hash,
-        "ack retains the content hash used by versioned dedupe"
+        "the row has the content hash used by versioned dedupe"
     );
 
     match store
@@ -5869,7 +5547,7 @@ fn acked_edited_delivery_retains_payload_and_preserves_version_dedupe() {
             assert_eq!(event_id, edited_event_id);
             assert_eq!(payload_hash, edited_hash);
         }
-        outcome => panic!("acked identical edit must dedupe, got {outcome:?}"),
+        outcome => panic!("an identical edit must dedupe, got {outcome:?}"),
     }
 }
 

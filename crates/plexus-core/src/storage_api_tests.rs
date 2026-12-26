@@ -330,69 +330,6 @@ fn invalid_stored_manifest_is_a_subscription_domain_refusal() {
 }
 
 #[test]
-fn two_consumers_and_the_owner_share_one_acknowledgement_queue() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let sub = read_subscription(&store);
-    for consumer in ["first", "second"] {
-        insert_grant_with_selectors_for_test(
-            &store,
-            consumer,
-            consumer,
-            &["read_action"],
-            crate::governance::AUTHORITY_EVENTS_CONSUME,
-        );
-    }
-    store
-        .insert_event(
-            "direct",
-            "connection",
-            &sub.subscription_id,
-            "shared",
-            &serde_json::json!({"id": "shared"}),
-            now_ms(),
-        )
-        .unwrap();
-    let now = now_ms();
-    let events = store
-        .list_events_including_granted("first", None, None, now)
-        .unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(
-        store
-            .list_events_including_granted("second", None, None, now)
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        store
-            .ack_events_including_granted("first", &[events[0].event_id.clone()], now)
-            .unwrap(),
-        1
-    );
-    for principal in ["direct", "first", "second"] {
-        assert!(store
-            .list_events_including_granted(principal, None, None, now)
-            .unwrap()
-            .is_empty());
-    }
-    let body: String = store
-        .inner
-        .with_read(|conn| {
-            conn.query_row(
-                "SELECT payload FROM trigger_events WHERE event_id=?1",
-                [&events[0].event_id],
-                |row| row.get(0),
-            )
-        })
-        .unwrap();
-    assert!(
-        body.contains("shared"),
-        "shared acks retain the durable event body"
-    );
-}
-
-#[test]
 fn credential_rebind_records_only_the_reference_fingerprint() {
     let store = trigger_store(crate::governance::AUTHORITY_POLL);
     let generation = store
@@ -412,57 +349,6 @@ fn credential_rebind_records_only_the_reference_fingerprint() {
         row.credential_fingerprint.as_deref(),
         Some(crate::fingerprint::fingerprint(b"vault:new-reference").as_str())
     );
-}
-
-#[test]
-fn event_ack_chunks_commit_before_a_later_chunk_fails_and_retry_safely() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let sub = read_subscription(&store);
-    let mut ids = Vec::new();
-    for index in 0..501 {
-        let outcome = store
-            .insert_event(
-                "direct",
-                "connection",
-                &sub.subscription_id,
-                &index.to_string(),
-                &serde_json::json!({"id": index}),
-                now_ms(),
-            )
-            .unwrap();
-        let TriggerEventInsertOutcome::Inserted { event_id } = outcome else {
-            panic!("expected event");
-        };
-        ids.push(event_id);
-    }
-    store
-        .inner
-        .with_conn_fenced(|conn| {
-            conn.execute_batch(
-                "CREATE TRIGGER reject_last_ack BEFORE UPDATE OF acked_at_ms ON trigger_events
-         WHEN OLD.vendor_event_id='500' BEGIN SELECT RAISE(ABORT,'last chunk rejected'); END;",
-            )
-        })
-        .unwrap();
-    let now = now_ms();
-    assert!(store
-        .ack_events_including_granted("direct", &ids, now)
-        .is_err());
-    assert!(
-        store.unacked_of("direct", &ids[..500]).unwrap().is_empty(),
-        "earlier ack chunks must have committed"
-    );
-    store
-        .inner
-        .with_conn_fenced(|conn| conn.execute_batch("DROP TRIGGER reject_last_ack"))
-        .unwrap();
-    assert_eq!(
-        store
-            .ack_events_including_granted("direct", &ids, now)
-            .unwrap(),
-        1
-    );
-    assert!(store.unacked_of("direct", &ids).unwrap().is_empty());
 }
 
 #[test]
@@ -678,53 +564,6 @@ fn batched_subscription_visibility_matches_per_lane_reads_for_multiple_owners() 
         .list_subscriptions_including_granted("stranger", None, None, now_ms())
         .unwrap()
         .is_empty());
-}
-
-#[test]
-fn unacked_results_reuse_the_ack_authority_timestamp() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let sub = read_subscription(&store);
-    let now = now_ms();
-    store
-        .insert_grant(&GrantInput {
-            grant_id: "short-consumer".into(),
-            principal: "direct".into(),
-            connection_id: "connection".into(),
-            grantee_principal: "consumer".into(),
-            risk_ceiling: "read".into(),
-            action_selectors: vec!["read_action".into()],
-            authority_kind: "events_consume".into(),
-            expires_at: Some(now + 10),
-        })
-        .unwrap();
-    let TriggerEventInsertOutcome::Inserted { event_id } = store
-        .insert_event(
-            "direct",
-            "connection",
-            &sub.subscription_id,
-            "short",
-            &serde_json::json!({}),
-            now,
-        )
-        .unwrap()
-    else {
-        panic!("expected event");
-    };
-    let ids = [event_id];
-    assert_eq!(
-        store
-            .ack_events_including_granted("consumer", &ids, now)
-            .unwrap(),
-        1
-    );
-    assert!(store
-        .unacked_of_at("consumer", &ids, now)
-        .unwrap()
-        .is_empty());
-    assert_eq!(
-        store.unacked_of_at("consumer", &ids, now + 10).unwrap(),
-        ids
-    );
 }
 
 #[test]

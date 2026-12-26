@@ -1262,52 +1262,6 @@ fn the_oldest_unused_offer_of_a_digest_goes_when_there_are_too_many() {
     assert_eq!(rows, 32);
 }
 
-#[test]
-fn store_transfer_preserves_capability_offer_retired_names_and_grant_sources() {
-    let f = Fixture::new();
-    f.apply("install", "v1", false, &["A"]);
-    f.apply("narrow", "v2", true, &[]);
-    let offer = pick_offer("next-digest", &[("alfonsos", &[(PACKAGE, "v3")])], now_ms());
-    f.store.save_catalog_plugin_pick_offer(&offer).unwrap();
-    drop(f.store);
-    let dest = Scratch::database("plugin-access-transfer");
-    let tables = crate::import_store::import_store(&f.path, &dest).unwrap();
-    for (name, count) in [
-        ("catalog_plugin_installs", 1),
-        ("catalog_plugin_pick_offer_packages", 1),
-        ("catalog_plugin_retired_tool_names", 1),
-        ("plugin_grant_sources", 4),
-    ] {
-        assert_eq!(
-            tables
-                .iter()
-                .find(|table| table.table == name)
-                .unwrap()
-                .carried,
-            count
-        );
-    }
-    let store = PlexusStore::open(&plexus_store_descriptor(dest.to_str().unwrap())).unwrap();
-    assert_eq!(
-        store.catalog_plugin_pick_offers("next-digest").unwrap(),
-        [offer]
-    );
-    let install = &store.catalog_plugin_installs().unwrap()[0];
-    assert_eq!(install.capability_guide.as_deref(), Some("Guide"));
-    assert_eq!(
-        install.capability_summary.as_deref(),
-        Some("Finds pages in a workspace.")
-    );
-    assert_eq!(
-        store.catalog_plugin_access_state("A", PACKAGE).unwrap(),
-        PluginAccessState::Granted
-    );
-    assert_eq!(
-        store.catalog_plugin_retired_tool_names().unwrap(),
-        BTreeMap::from([("alpha_update".into(), PACKAGE.into())])
-    );
-}
-
 /// Each connection's `enabled_for` in the connections overview, or `None`
 /// when the row has no such member.
 fn enabled_for(f: &Fixture) -> BTreeMap<String, Option<u64>> {

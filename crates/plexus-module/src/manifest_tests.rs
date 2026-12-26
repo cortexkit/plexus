@@ -362,12 +362,11 @@ fn advertised_code_search_schema_matches_parser_acceptance() {
     assert_eq!(properties["query"]["minLength"], 1);
     assert_eq!(properties["query"]["maxLength"], 500);
     assert!(properties["query"].get("pattern").is_none());
-    for length in 1..=500 {
-        for query in ["x".repeat(length), "é".repeat(length)] {
-            let args = json!({"query":query});
-            let parsed = CodeSearchQuery::parse(args.as_object().unwrap()).unwrap();
-            assert_eq!(parsed.vendor_args()["query"], args["query"]);
-        }
+    // The limits count characters, not bytes.
+    for query in ["x".to_owned(), "x".repeat(500), "xé".repeat(250)] {
+        let args = json!({"query":query});
+        let parsed = CodeSearchQuery::parse(args.as_object().unwrap()).unwrap();
+        assert_eq!(parsed.vendor_args()["query"], args["query"]);
     }
     for field in [
         "regex",

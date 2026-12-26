@@ -18,8 +18,6 @@ pub const MIGRATIONS: &[Migration] = &[
     // `policies.rate_limit_json` and `policies.trust_rule_json` below are
     // reserved columns: no policy write sets them, policy evaluation never
     // reads them, and plexus enforces no per-policy rate limit or trust rule.
-    // The store importer still copies them so an older store's values survive
-    // an import unchanged.
     Migration {
         version: 23,
         statements: r#"
@@ -2201,17 +2199,30 @@ CREATE TABLE local_server_reviews (
 );
 ",
     },
+    // The history page of one Fonso. Without this index the page of a Fonso with few decisions, or
+    // none, reads every decision of the owner. Calls from paired computers are on no Fonso's page.
+    // The two indexes on events served pages of events for consumers, which are gone.
+    Migration {
+        version: 112,
+        statements: "
+CREATE INDEX idx_audit_agent_decisions ON audit_journal(principal, agent_id, journal_id)
+    WHERE outcome IS NULL AND gate IS NOT NULL AND agent_id IS NOT NULL
+      AND peer_fingerprint IS NULL AND pairing_id IS NULL;
+DROP INDEX idx_trigger_events_delivery;
+DROP INDEX idx_trigger_events_unacked;
+",
+    },
 ];
 
-pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
+const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
 
 #[cfg(test)]
 #[path = "migrations/plugin_carrier_tests.rs"]
 mod plugin_carrier_tests;
 
-/// Shared with offline store import, whose destination is migrated before
-/// source rows are copied. Existing aliases and their metadata stay untouched.
-pub(crate) const PREFRONTAL_GRANT_BACKFILL: &str = r#"
+/// Copies each grant of prefrontal's old module name to its new one. Existing
+/// copies and their metadata stay untouched.
+const PREFRONTAL_GRANT_BACKFILL: &str = r#"
 INSERT OR IGNORE INTO grants (grant_id, principal, connection_id, grantee_principal,
                     risk_ceiling, action_selectors, authority_kind, expires_at,
                     generation, created_at_ms, agent_id)

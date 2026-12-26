@@ -15,16 +15,16 @@ TEST_SUPPORT = ("--features", "plexus-module/test-support")
 RUNNER = Path(__file__).resolve().with_name("lib") / "skip-library-tests.py"
 
 
-def commands_for(shard):
+def command_for(shard):
     unit = {
         "core-lib": ["-p", "plexus-core", "--features", "plexus-core/test-support", "--lib"],
         "module-lib": ["-p", "plexus-module", *TEST_SUPPORT, "--lib"],
     }
     if shard in unit:
-        return [["cargo", "test", "--locked", *unit[shard], "--no-fail-fast"]]
+        return ["cargo", "test", "--locked", *unit[shard], "--no-fail-fast"]
     if shard == "workspace":
         # Release keeps its original single native Windows gate.
-        return [["cargo", "test", "--locked", "--workspace", *TEST_SUPPORT, "--no-fail-fast"]]
+        return ["cargo", "test", "--locked", "--workspace", *TEST_SUPPORT, "--no-fail-fast"]
     if shard != "workspace-rest":
         raise ValueError(f"unknown test shard: {shard}")
 
@@ -36,28 +36,24 @@ def commands_for(shard):
     # The command also builds every example and runs the documentation tests.
     runner = [sys.executable, str(RUNNER), *SHARDED_PACKAGES, "--"]
     # A list of JSON strings is also a list in TOML.
-    return [["cargo", "--config", f"target.'cfg(all())'.runner={json.dumps(runner)}",
-             "test", "--locked", "--workspace", *TEST_SUPPORT, "--no-fail-fast"]]
+    return ["cargo", "--config", f"target.'cfg(all())'.runner={json.dumps(runner)}",
+            "test", "--locked", "--workspace", *TEST_SUPPORT, "--no-fail-fast"]
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("shard", choices=("core-lib", "module-lib", "workspace-rest", "workspace"))
     parser.add_argument("--list", action="store_true", help="list tests instead of running them")
-    parser.add_argument("--print-commands", action="store_true", help="print the expanded Cargo commands without running them")
+    parser.add_argument("--print-commands", action="store_true", help="print the expanded Cargo command without running it")
     args = parser.parse_args(argv)
 
-    failed = False
-    for command in commands_for(args.shard):
-        if args.list:
-            command = [*command, "--", "--list"]
-        print(f"+ {shlex.join(command)}", flush=True)
-        if args.print_commands:
-            continue
-        result = subprocess.run(command)
-        # Like cargo's --no-fail-fast: one red command doesn't hide the others.
-        failed = failed or result.returncode != 0
-    return int(failed)
+    command = command_for(args.shard)
+    if args.list:
+        command = [*command, "--", "--list"]
+    print(f"+ {shlex.join(command)}", flush=True)
+    if args.print_commands:
+        return 0
+    return int(subprocess.run(command).returncode != 0)
 
 
 if __name__ == "__main__":

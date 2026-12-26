@@ -6,9 +6,7 @@
 //! live on the module's ManagementSurface role instead, and this is the client
 //! that drives it.
 //!
-//! Ceremony commands use the running module's management surface. The offline
-//! `import-store` exception acquires the source store's exclusive lease, so the
-//! module must be stopped before durable state can cross to a fresh store.
+//! Every command uses the running module's management surface.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -136,66 +134,21 @@ impl Failure {
     }
 }
 
-const USAGE: &str = "\
+/// The head of the help. The list of commands follows, from [`COMMANDS`].
+const USAGE_HEAD: &str = "\
 ck plexus-admin — manage Service Connections from the terminal
 
 usage: ck plexus-admin <command> [--subc <connection file>] [flags]
 
 commands:
-  label-add          add a label to a connection after you verify it's you (or --dry-run)
-  label-remove       remove a connection label without asking you to verify it's you
-  grant-label        grant a module named actions for a label after you verify it's you (or --dry-run)
-  import-store   offline cutover to a new store (no --subc required)
-  issue-ticket   place a vault credential reference and issue a binding ticket
-  rebind-credential replace a connection's credential reference (preview by default)
-  grant          mint authority for a connection, bounded by its ceiling
-  widen-ceiling  add reviewed actions to a connection ceiling (preview by default)
-  revoke-grant   remove a grant at once after you verify it's you (if found)
-  list-grants    show every grant held, with its vendor and state
-  set-policy     create or update a policy for matching actions
-  list-policies  show policies with their vendor and derived state
-  remove-policy  remove a policy (idempotent)
-  review-action  show the pinned and current schema, with property-level diff
-  repin-action   re-pin one action after reviewing its current schema
-  handle-grant   add write abilities, poll reads, or Fonso bot reads to imported
-                 GitHub handles
-  handle-unbind  remove one repository from a GitHub handle
-  handle-bind    bind more repositories to one imported GitHub handle
-  delete-connection
-                 delete a connection that has no live grants left
-  set-web-search-limit
-                  set a web search backend's calls per minute
-  set-web-search-allowance set a provider's monthly search limit
-  add-web-search-provider
-                 connect a web search provider and grant its callers after you
-                 verify it's you once (preview by default)
-  add-write-connection
-                 enroll a write-capable connection and the authority its Fonsos
-                 use after you verify it's you once (preview by default)
-  add-poll-connection
-                 enroll a polled connection and its event consumers after you
-                 verify it's you once (preview by default)
-  widen-and-grant
-                 widen a connection ceiling and grant the added actions in one
-                 transaction after you verify it's you once (preview by default)
-  onboard-github-bot
-                 import, prove, bind and grant one GitHub App handle after you
-                 verify it's you once (preview by default)
-  github-watch export
-                 print a versioned plan for mirrored GitHub watches, without secrets
-  github-watch provision --plan <file> [--apply]
-                 preview local watch provisioning; --apply verifies it's you once
+";
 
+/// What follows the list of commands.
+const USAGE: &str = "
 Composite commands ask you to verify it's you once for the whole change.
 The single-step commands they combine stay available as the manual fallback.
 
-import-store --from <old.db> --to <new.db>
-    Stop the module first; the source lease enforces this. The destination must
-    not exist. Carries durable authority and undelivered work, rehashes under JCS,
-    and scrubs spent authority and audit history. Keep the old store as archive.
-    Vault references are carried unchanged; revoked legacy bindings are scrubbed.
-
-common flags (online commands):
+common flags:
   --subc <path>      daemon connection file (optional; discovered when omitted)
   --module <id>      plexus module id (default: plexus)
 
@@ -242,7 +195,7 @@ grant --connection <id> --actions a,b,c|'*' [--grantee <principal>]
     lapse on its own, and remember that a lapse stops the work SILENTLY -- the
     watches simply stop collecting, with no error anywhere. Revoking is the
     normal way to end a grant; use revoke-grant, or the grants list in the app.
-  --kind events_consume lets another principal read and ack the events this
+  --kind events_consume lets another principal read the events this
    connection already collected; --grantee is required (e.g. a supervised
   module as reserved:<module-id>). It grants no polling and no invoking.
 
@@ -450,11 +403,11 @@ onboard-github-bot --inventory <file> --actions a,b --carrier <principal>
 
 fn run(arguments: &[String]) -> Result<(), Failure> {
     let Some(command) = arguments.first() else {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         return Err(Failure::usage("a command is required"));
     };
     if command == "--help" || command == "-h" || command == "help" {
-        println!("{USAGE}");
+        println!("{}", usage());
         return Ok(());
     }
     if command_spec(command).is_none()
@@ -462,7 +415,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             .iter()
             .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
     {
-        println!("{USAGE}");
+        println!("{}", usage());
         return Ok(());
     }
     if command == "--version" {
@@ -506,7 +459,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             if !argument.starts_with('-') {
                 break;
             }
-            index += if matches!(argument.as_str(), "--help" | "-h" | "--all" | "--apply") {
+            index += if matches!(argument.as_str(), "--all" | "--apply") {
                 1
             } else {
                 2
@@ -546,49 +499,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     } else {
         Flags::parse(&flag_arguments)?
     };
-    if command == "import-store" {
-        if let Some(flag) = flags.bare.first() {
-            return Err(Failure::usage(format!("unknown import-store flag {flag}")));
-        }
-        for (flag, _) in &flags.values {
-            if !matches!(flag.as_str(), "--from" | "--to") {
-                return Err(Failure::usage(format!("unknown import-store flag {flag}")));
-            }
-            if flags.values.iter().filter(|(name, _)| name == flag).count() != 1 {
-                return Err(Failure::usage(format!(
-                    "duplicate import-store flag {flag}"
-                )));
-            }
-        }
-        let summary = plexus_core::import_store::import_store(
-            Path::new(flags.required("--from")?),
-            Path::new(flags.required("--to")?),
-        )
-        .map_err(Failure::refused)?;
-        println!("table\tread\tcarried\tscrubbed\trecomputed (carried rows)");
-        let mut totals = [0_u64; 4];
-        for row in summary {
-            println!(
-                "{}\t{}\t{}\t{}\t{}",
-                row.table, row.read, row.carried, row.scrubbed, row.recomputed
-            );
-            for (total, count) in
-                totals
-                    .iter_mut()
-                    .zip([row.read, row.carried, row.scrubbed, row.recomputed])
-            {
-                *total += count;
-            }
-        }
-        println!(
-            "TOTAL\t{}\t{}\t{}\t{}",
-            totals[0], totals[1], totals[2], totals[3]
-        );
-        return Ok(());
-    }
-    if let Some(accepted) = accepted_flags(command) {
-        flags.refuse_unknown(accepted, repeatable_flags(command))?;
-    }
+    flags.refuse_unknown(spec.flags, repeatable_flags(command))?;
     if command == "issue-ticket" {
         validate_ticket_flags(&flags)?;
         let connection_file = resolve_connection_file(&flags)?;
@@ -625,7 +536,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         "widen-and-grant" => widen_and_grant_request(&flags)?,
         "onboard-github-bot" => onboard_github_bot_request(&flags)?,
         other => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             return Err(Failure::usage(format!("unknown command '{other}'")));
         }
     };
@@ -741,7 +652,7 @@ fn label_request(command: &str, flags: &Flags) -> Result<(&'static str, Value), 
     ))
 }
 
-/// Flags every online command accepts: the daemon connection file and the
+/// Flags every command accepts: the daemon connection file and the
 /// module to call.
 const COMMON_FLAGS: &[&str] = &["--subc", "--module"];
 
@@ -816,6 +727,7 @@ mod github_watch_cli_tests {
 
 struct CommandSpec {
     name: &'static str,
+    /// What it does, for the list of commands and, as a sentence, for its own help.
     description: &'static str,
     flags: &'static [&'static str],
     subcommands: &'static [(&'static str, &'static str)],
@@ -831,15 +743,32 @@ macro_rules! command {
 }
 
 const COMMANDS: &[CommandSpec] = &[
-    command!("github-watch", "Provision another computer for mirrored GitHub watches", ["--plan", "--apply"], ["export" => "Print a secret-free JSON plan", "provision" => "Preview or apply a GitHub watch plan"]),
     command!(
-        "import-store",
-        "Import an old store offline",
-        ["--from", "--to"]
+        "label-add",
+        "add a label to a connection after you verify it's you (or --dry-run)",
+        ["--connection", "--label", "--dry-run"]
+    ),
+    command!(
+        "label-remove",
+        "remove a connection label without asking you to verify it's you",
+        ["--connection", "--label"]
+    ),
+    command!(
+        "grant-label",
+        "grant a module named actions for a label after you verify it's you (or --dry-run)",
+        [
+            "--grantee",
+            "--label",
+            "--kind",
+            "--actions",
+            "--label-connections",
+            "--widen",
+            "--dry-run"
+        ]
     ),
     command!(
         "issue-ticket",
-        "Issue a connection binding ticket",
+        "place a vault credential reference and issue a binding ticket",
         [
             "--app",
             "--actions",
@@ -852,31 +781,13 @@ const COMMANDS: &[CommandSpec] = &[
         ]
     ),
     command!(
-        "label-add",
-        "Add a label to a connection",
-        ["--connection", "--label", "--dry-run"]
-    ),
-    command!(
-        "label-remove",
-        "Remove a connection label",
-        ["--connection", "--label"]
-    ),
-    command!(
-        "grant-label",
-        "Grant authority for a label",
-        [
-            "--grantee",
-            "--label",
-            "--kind",
-            "--actions",
-            "--label-connections",
-            "--widen",
-            "--dry-run"
-        ]
+        "rebind-credential",
+        "replace a connection's credential reference (preview by default)",
+        ["--connection", "--credential-id", "--apply"]
     ),
     command!(
         "grant",
-        "Mint authority for a connection",
+        "mint authority for a connection, bounded by its ceiling",
         [
             "--connection",
             "--actions",
@@ -887,36 +798,44 @@ const COMMANDS: &[CommandSpec] = &[
         ]
     ),
     command!(
+        "widen-ceiling",
+        "add reviewed actions to a connection ceiling (preview by default)",
+        ["--connection", "--actions", "--apply"]
+    ),
+    command!(
         "revoke-grant",
-        "Remove a grant after you verify it's you",
+        "remove a grant at once after you verify it's you (if found)",
         ["--grant"]
     ),
     command!(
-        "widen-ceiling",
-        "Add actions to a connection ceiling",
-        ["--connection", "--actions", "--apply"]
+        "list-grants",
+        "show every grant held, with its vendor and state",
+        ["--connection", "--all"]
     ),
-    command!("list-grants", "List grants", ["--connection", "--all"]),
     command!(
         "set-policy",
-        "Create or update a policy",
+        "create or update a policy for matching actions",
         ["--connection", "--action", "--effect", "--expires-ms"]
     ),
-    command!("list-policies", "List policies", ["--connection", "--all"]),
-    command!("remove-policy", "Remove a policy", ["--policy"]),
+    command!(
+        "list-policies",
+        "show policies with their vendor and derived state",
+        ["--connection", "--all"]
+    ),
+    command!("remove-policy", "remove a policy (idempotent)", ["--policy"]),
     command!(
         "review-action",
-        "Review an action schema",
+        "show the pinned and current schema, with property-level diff",
         ["--connection", "--action"]
     ),
     command!(
         "repin-action",
-        "Repin a reviewed action schema",
+        "re-pin one action after reviewing its current schema",
         ["--connection", "--action", "--expected-hash"]
     ),
     command!(
         "handle-grant",
-        "Grant authority to GitHub handles",
+        "add write abilities, poll reads, or Fonso bot reads to imported GitHub handles",
         [
             "--handle",
             "--all-handles",
@@ -928,43 +847,38 @@ const COMMANDS: &[CommandSpec] = &[
         ]
     ),
     command!(
-        "handle-bind",
-        "Bind repositories to a GitHub handle",
-        ["--handle", "--repositories", "--apply"]
-    ),
-    command!(
         "handle-unbind",
-        "Unbind a repository from a GitHub handle",
+        "remove one repository from a GitHub handle",
         ["--handle", "--repo", "--apply"]
     ),
     command!(
+        "handle-bind",
+        "bind more repositories to one imported GitHub handle",
+        ["--handle", "--repositories", "--apply"]
+    ),
+    command!(
         "delete-connection",
-        "Delete a connection",
+        "delete a connection that has no live grants left",
         ["--connection", "--apply"]
     ),
     command!(
-        "rebind-credential",
-        "Replace a connection credential",
-        ["--connection", "--credential-id", "--apply"]
-    ),
-    command!(
         "set-web-search-limit",
-        "Set web search call limits",
+        "set a web search backend's calls per minute",
         ["--backend", "--per-caller", "--per-backend", "--apply"]
     ),
     command!(
         "set-web-search-allowance",
-        "Set a web search provider allowance",
+        "set a provider's monthly search limit",
         ["--clear", "--apply"]
     ),
     command!(
         "add-web-search-provider",
-        "Connect a web search provider",
+        "connect a web search provider and grant its callers after you verify it's you once (preview by default)",
         ["--grantee", "--instance-url", "--with-key", "--apply"]
     ),
     command!(
         "add-write-connection",
-        "Enroll a write-capable connection",
+        "enroll a write-capable connection and the authority its Fonsos use after you verify it's you once (preview by default)",
         [
             "--app",
             "--actions",
@@ -980,7 +894,7 @@ const COMMANDS: &[CommandSpec] = &[
     ),
     command!(
         "add-poll-connection",
-        "Enroll a polled connection",
+        "enroll a polled connection and its event consumers after you verify it's you once (preview by default)",
         [
             "--app",
             "--actions",
@@ -993,7 +907,7 @@ const COMMANDS: &[CommandSpec] = &[
     ),
     command!(
         "widen-and-grant",
-        "Widen a ceiling and grant its actions",
+        "widen a connection ceiling and grant the added actions in one transaction after you verify it's you once (preview by default)",
         [
             "--connection",
             "--actions",
@@ -1005,7 +919,7 @@ const COMMANDS: &[CommandSpec] = &[
     ),
     command!(
         "onboard-github-bot",
-        "Import and grant a GitHub bot handle",
+        "import, prove, bind and grant one GitHub App handle after you verify it's you once (preview by default)",
         [
             "--inventory",
             "--actions",
@@ -1018,12 +932,58 @@ const COMMANDS: &[CommandSpec] = &[
             "--apply"
         ]
     ),
+    command!(
+        "github-watch",
+        "provision another computer for mirrored GitHub watches",
+        ["--plan", "--apply"],
+        [
+            "export" => "print a versioned plan for mirrored GitHub watches, without secrets",
+            "provision" => "preview local watch provisioning from the file --plan names; --apply verifies it's you once"
+        ]
+    ),
 ];
+
+/// The top-level help.
+fn usage() -> String {
+    let mut commands = String::new();
+    for spec in COMMANDS {
+        if spec.subcommands.is_empty() {
+            push_command(&mut commands, spec.name, spec.description);
+        }
+        for (name, description) in spec.subcommands {
+            push_command(&mut commands, &format!("{} {name}", spec.name), description);
+        }
+    }
+    format!("{USAGE_HEAD}{commands}{USAGE}")
+}
+
+/// One command of the list: its name, then its text in a column of its own that
+/// is wrapped at 80 characters. A long name stands on a line alone.
+fn push_command(list: &mut String, name: &str, description: &str) {
+    let mut line = format!("  {name:<15}");
+    let indent = " ".repeat(17);
+    if name.len() > 14 {
+        list.push_str(&format!("  {name}\n"));
+        line = indent.clone();
+    }
+    for word in description.split_whitespace() {
+        if line.len() + word.len() > 80 {
+            list.push_str(line.trim_end());
+            list.push('\n');
+            line = indent.clone();
+        }
+        line.push_str(word);
+        line.push(' ');
+    }
+    list.push_str(line.trim_end());
+    list.push('\n');
+}
 
 fn command_spec(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|spec| spec.name == name)
 }
 
+#[cfg(test)]
 fn accepted_flags(command: &str) -> Option<&'static [&'static str]> {
     command_spec(command).map(|spec| spec.flags)
 }
@@ -1032,8 +992,6 @@ fn option_description(flag: &str) -> &'static str {
     match flag {
         "--subc" => "Daemon connection file (optional; discovered when omitted)",
         "--module" => "Plexus module id (default: plexus)",
-        "--from" => "Source store path",
-        "--to" => "Destination store path",
         "--app" => "Catalog app key",
         "--actions" => "Comma-separated action selectors",
         "--action" => "Action selector",
@@ -1093,26 +1051,21 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
     println!(
         "usage: ck plexus-admin {}{child_name}{positional} [options]\n\n{}",
         spec.name,
-        child.map_or(spec.description, |(_, description)| description)
+        as_sentence(child.map_or(spec.description, |(_, description)| description))
     );
     if child.is_none() && !spec.subcommands.is_empty() {
         println!("\nsubcommands:");
         for (name, description) in spec.subcommands {
-            println!("  {name:<20} {description}");
+            println!("  {name:<20} {}", as_sentence(description));
         }
     }
     println!("\noptions:\n  -h, --help           Show this help");
-    let common = if spec.name == "import-store" {
-        &[][..]
-    } else {
-        COMMON_FLAGS
-    };
     let flags = if spec.name == "github-watch" && child.is_some_and(|(name, _)| name == "export") {
         &[][..]
     } else {
         spec.flags
     };
-    for flag in flags.iter().chain(common) {
+    for flag in flags.iter().chain(COMMON_FLAGS) {
         let value = if BARE_FLAGS.contains(flag) {
             ""
         } else {
@@ -1122,7 +1075,6 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
     }
 }
 
-/// Parsed command line: flags with values, plus bare `--help`.
 /// Flags that take no value. An allowlist, so a mistyped value-taking flag
 /// still refuses rather than being read as a boolean.
 const BARE_FLAGS: &[&str] = &[
@@ -1144,6 +1096,8 @@ fn repeatable_flags(command: &str) -> &'static [&'static str] {
     }
 }
 
+/// Parsed command line, without the command and its subcommand. A request for
+/// help was answered before.
 struct Flags {
     values: Vec<(String, String)>,
     bare: Vec<String>,
@@ -1162,10 +1116,6 @@ impl Flags {
         let mut index = 0;
         while index < arguments.len() {
             let argument = &arguments[index];
-            if argument == "--help" || argument == "-h" {
-                index += 1;
-                continue;
-            }
             if !argument.starts_with("--") {
                 if allow_positionals {
                     positionals.push(argument.clone());
@@ -1433,9 +1383,9 @@ fn validate_ticket_flags(flags: &Flags) -> Result<(), Failure> {
 ///   through the MCP gateway, so an agent cannot grant itself a standing
 ///   background loop. The expiry is optional; a grant without one lasts
 ///   until it is revoked.
-/// - `events_consume` lets a NAMED OTHER principal read and acknowledge the
-///   events that a connection's subscriptions already collected. Every read
-///   in the store is limited to the principal that owns the row, so without
+/// - `events_consume` lets a NAMED OTHER principal read the events that a
+///   connection's subscriptions already collected. Every read in the store is
+///   limited to the principal that owns the row, so without
 ///   this grant a supervising consumer correctly sees no events, and its only
 ///   alternative is to set up its own subscription that polls the same vendor
 ///   a second time. It is less authority than the other three kinds (no
@@ -2240,8 +2190,9 @@ fn grants_summary(shown: usize, hidden: usize) -> String {
 /// an operator can tell a request the module refused on its merits (for
 /// example `risk_above_ceiling`, a grant asking for more risk than the
 /// connection allows) from a store that could not be reached.
-/// The core's sentences start in lower case and have no full stop, so that a
-/// prefix can stand before them. Printed alone, they need both.
+/// The core's sentences and the texts of the commands start in lower case and
+/// have no full stop, so that something can stand before them. Printed alone,
+/// they need both.
 fn as_sentence(text: &str) -> String {
     let mut rest = text.chars();
     let first = rest.next().map(char::to_uppercase);
@@ -2492,14 +2443,9 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
     Ok(())
 }
 
-/// The lines the `grant` command prints, built rather than printed.
-///
-/// Extracted so the mint-time drain notice can be ASSERTED. A bare `println!`
-/// is invisible to every test, so a warning that exists only as a print can be
-/// deleted in a refactor with the whole suite green -- and this particular
-/// warning is the only place an operator learns what the grant actually does.
+/// The lines the `grant` command prints.
 fn grant_lines(grant: &Value) -> Vec<String> {
-    let mut lines = vec![
+    vec![
         format!("grant_id:      {}", text(&grant["grant_id"])),
         format!("connection_id: {}", text(&grant["connection_id"])),
         format!("grantee:       {}", text(&grant["grantee_principal"])),
@@ -2509,30 +2455,7 @@ fn grant_lines(grant: &Value) -> Vec<String> {
             text(&grant["risk_ceiling"]),
             list(&grant["action_selectors"])
         ),
-    ];
-    // The drain consequence is INVISIBLE IN THE FLAG SYNTAX, so it is stated at
-    // the moment of minting rather than left to documentation.
-    // `--kind events_consume` reads like a read capability; what it actually
-    // does is hand acknowledgement of this connection's events to another
-    // principal, and because ack clears the payload, rows the grantee drains
-    // leave the OWNER's view too.
-    //
-    // An operator who did not intend to designate a drainer needs to learn that
-    // here, while the decision is still in front of them, rather than from a
-    // surprised reader wondering where the events went.
-    if text(&grant["authority_kind"]) == plexus_core::AUTHORITY_EVENTS_CONSUME {
-        lines.push(String::new());
-        lines.push(format!(
-            "  NOTE: this designates {} as the DRAINER of {} events.",
-            text(&grant["grantee_principal"]),
-            text(&grant["connection_id"])
-        ));
-        lines.push(
-            "  Acknowledging clears an event's payload, so rows it acks leave this".to_string(),
-        );
-        lines.push("  connection's own view as well. Mint it for one consumer.".to_string());
-    }
-    lines
+    ]
 }
 
 /// The lines `handle-grant` prints for a plan, applied or not.
@@ -2859,24 +2782,6 @@ mod tests {
     }
 
     #[test]
-    fn import_store_refuses_unconsumed_bare_flags_before_opening_a_store() {
-        for bare in ["--all", "--apply"] {
-            let args = [
-                "import-store",
-                "--from",
-                "/absent/from",
-                "--to",
-                "/absent/to",
-                bare,
-            ]
-            .map(str::to_owned);
-            let error = super::run(&args).unwrap_err();
-            assert_eq!(error.code, super::EXIT_USAGE);
-            assert!(error.message.contains(bare), "{}", error.message);
-        }
-    }
-
-    #[test]
     fn consume_grants_require_an_explicit_grantee() {
         let error = super::grant_request(&flags(&[
             "--connection",
@@ -2947,23 +2852,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn command_table_and_top_level_usage_list_the_same_commands() {
-        let listing = USAGE
-            .split_once("commands:\n")
-            .unwrap()
-            .1
-            .split("\n\n")
-            .next()
-            .unwrap();
-        let listed: BTreeSet<_> = listing
-            .lines()
-            .filter_map(|line| line.strip_prefix("  "))
-            .filter(|line| !line.starts_with(' '))
-            .filter_map(|line| line.split_whitespace().next())
-            .collect();
-        let registered: BTreeSet<_> = COMMANDS.iter().map(|spec| spec.name).collect();
-        assert_eq!(listed, registered);
-        assert_eq!(registered.len(), COMMANDS.len(), "duplicate command name");
+    fn each_command_is_in_the_table_once_and_every_option_is_described() {
+        let names: BTreeSet<_> = COMMANDS.iter().map(|spec| spec.name).collect();
+        assert_eq!(names.len(), COMMANDS.len(), "duplicate command name");
         for spec in COMMANDS {
             for flag in spec.flags {
                 assert!(
@@ -2972,6 +2863,20 @@ mod tests {
                     spec.name
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_help_lists_a_command_in_two_columns_and_wraps_its_text() {
+        let help = usage();
+        for lines in [
+            "\ncommands:\n  label-add      add a label",
+            "\n  handle-grant   add write abilities, poll reads, or Fonso bot reads to imported\n                 GitHub handles\n",
+            "\n  delete-connection\n                 delete a connection that has no live grants left\n",
+            "\n  github-watch export\n                 print a versioned plan",
+            " once\n\nComposite commands ask you",
+        ] {
+            assert!(help.contains(lines), "{lines}\n{help}");
         }
     }
 
@@ -2991,84 +2896,6 @@ mod tests {
         assert!(parsed.has("--apply"));
     }
 
-    #[test]
-    fn import_store_is_offline_and_requires_distinct_path_flags() {
-        let args = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
-        let missing = run(&args(&["import-store"])).unwrap_err();
-        assert_eq!(missing.code, EXIT_USAGE);
-        assert!(missing.message.contains("--from"));
-        let missing = run(&args(&["import-store", "--from", "old.db"])).unwrap_err();
-        assert!(missing.message.contains("--to"));
-        let refused = run(&args(&[
-            "import-store",
-            "--from",
-            "nonexistent-import-source.db",
-            "--to",
-            "new.db",
-        ]))
-        .unwrap_err();
-        assert_eq!(refused.code, EXIT_REFUSED);
-        assert!(refused.message.contains("source"));
-        assert!(!refused.message.contains("--subc"));
-        let duplicate = run(&args(&[
-            "import-store",
-            "--from",
-            "a",
-            "--from",
-            "b",
-            "--to",
-            "c",
-        ]))
-        .unwrap_err();
-        assert!(duplicate.message.contains("duplicate"));
-        let online = run(&args(&["import-store", "--subc", "daemon"])).unwrap_err();
-        assert!(online.message.contains("unknown import-store flag"));
-    }
-
-    #[test]
-    fn import_store_shares_the_subc_writer_lease_and_owner() {
-        use plexus_core::{storage::plexus_store_descriptor, test_scratch::Scratch, PlexusStore};
-        use subc_daemon::daemon_config::StorageConfig;
-
-        let data = Scratch::directory("admin-import-owner");
-        let target = Scratch::database("admin-import-target");
-        let descriptor: cortexkit_store_types::StorageDescriptor = serde_json::from_value(
-            StorageConfig::Sqlite {
-                data_home: data.path().to_owned(),
-            }
-            .descriptor_for("plexus"),
-        )
-        .unwrap();
-        let cortexkit_store_types::StorageBackend::Sqlite { path } = &descriptor.backend else {
-            panic!("SUBC must provide SQLite storage");
-        };
-        let target_path = target.to_str().unwrap();
-        let args = ["import-store", "--from", path, "--to", target_path].map(str::to_owned);
-        let daemon_writer = PlexusStore::open(&descriptor).unwrap();
-        assert!(daemon_writer
-            .observe_role_generation("watch.github", 7)
-            .unwrap());
-        let error = run(&args).unwrap_err();
-        assert_eq!(error.code, EXIT_REFUSED);
-        assert!(
-            error.message.to_lowercase().contains("lease")
-                && error.message.contains("stop the plexus module"),
-            "{}",
-            error.message
-        );
-        assert!(!target.path().exists());
-
-        drop(daemon_writer);
-        run(&args).unwrap_or_else(|error| panic!("offline store import: {}", error.message));
-        let destination = PlexusStore::open(&plexus_store_descriptor(target_path)).unwrap();
-        assert!(!destination
-            .observe_role_generation("watch.github", 6)
-            .unwrap());
-        assert!(destination
-            .observe_role_generation("watch.github", 8)
-            .unwrap());
-    }
-
     fn flags(pairs: &[&str]) -> Flags {
         Flags::parse(
             &pairs
@@ -3077,55 +2904,6 @@ mod tests {
                 .collect::<Vec<_>>(),
         )
         .expect("flags parse")
-    }
-
-    /// The drain notice appears for `events_consume` and for no other kind.
-    ///
-    /// Both arms, because the notice's value is that it is SPECIFIC. One arm
-    /// would pass against a renderer that prints it unconditionally, and a
-    /// warning shown on every grant is one an operator learns to skip -- which
-    /// costs more than never having printed it, since it also dilutes the
-    /// warnings that are load-bearing.
-    ///
-    /// Asserted on the substance rather than on exact wording: the grantee, the
-    /// connection, and that acking removes rows from this connection's own view.
-    /// Pinning the sentence would make every copy edit a test failure while
-    /// proving nothing more.
-    #[test]
-    fn the_drain_notice_is_shown_only_for_a_consume_grant() {
-        let grant = |kind: &str| {
-            serde_json::json!({
-                "grant_id": "grant-1",
-                "connection_id": "conn-github",
-                "grantee_principal": "reserved:prefrontal",
-                "authority_kind": kind,
-                "risk_ceiling": "read",
-                "action_selectors": ["list_issues"],
-            })
-        };
-
-        let consume = grant_lines(&grant("events_consume")).join("\n");
-        assert!(
-            consume.contains("DRAINER"),
-            "a consume grant must state that it designates a drainer: {consume}"
-        );
-        assert!(
-            consume.contains("reserved:prefrontal") && consume.contains("conn-github"),
-            "the notice must name WHO drains WHAT: {consume}"
-        );
-        assert!(
-            consume.contains("leave this"),
-            "the notice must say the rows leave this connection's own view: {consume}"
-        );
-
-        // Every other kind must stay quiet.
-        for kind in ["invoke", "connection_admin", "poll"] {
-            let other = grant_lines(&grant(kind)).join("\n");
-            assert!(
-                !other.contains("DRAINER"),
-                "{kind} must not carry the drain notice: {other}"
-            );
-        }
     }
 
     /// `--actions` has no default on `grant` or `issue-ticket`. A missing
@@ -4253,7 +4031,7 @@ mod web_search_chain_cli_tests {
             .unwrap_err()
             .message
             .contains("unknown flag --clear"));
-        assert!(!USAGE.contains("set-web-search-order"));
+        assert!(!usage().contains("set-web-search-order"));
         assert!(USAGE.contains("set-web-search-allowance <name> --clear"));
     }
 

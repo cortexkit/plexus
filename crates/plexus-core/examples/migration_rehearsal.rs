@@ -333,11 +333,9 @@ fn run_with(path: &str, seed: bool) {
     let after = counts(path);
     let version_after = version(path);
     for (table, (columns, rows)) in &snapshots {
-        assert_eq!(
-            row_snapshot(path, table, Some(columns)).1,
-            *rows,
-            "migration changed existing values in {table}"
-        );
+        if let Some(difference) = difference(rows, &row_snapshot(path, table, Some(columns)).1) {
+            panic!("migration changed existing values in {table}: {difference}");
+        }
     }
 
     let conn = open_existing(path).expect("reopen the copy");
@@ -677,6 +675,23 @@ fn rehearse_default_grants(descriptor: &cortexkit_store::StorageDescriptor, path
     }
 }
 
+/// How two snapshots of one table differ, without a value from either: the rows
+/// of a real store hold people's messages, and this text ends up in a terminal.
+fn difference(
+    before: &[Vec<rusqlite::types::Value>],
+    after: &[Vec<rusqlite::types::Value>],
+) -> Option<String> {
+    let same = before.iter().zip(after).take_while(|(b, a)| b == a).count();
+    (same != before.len() || same != after.len()).then(|| {
+        format!(
+            "{} rows before and {} after, and they differ from row {} on, sorted by all columns",
+            before.len(),
+            after.len(),
+            same + 1
+        )
+    })
+}
+
 fn row_snapshot(
     path: &str,
     table: &str,
@@ -826,6 +841,64 @@ mod tests {
             before,
             "snapshot ordering must use every selected column"
         );
+    }
+
+    #[test]
+    fn a_difference_names_the_place_and_never_a_value() {
+        let row = |text: &str| vec![rusqlite::types::Value::Text(text.into())];
+        let before = [row("a"), row("private one")];
+        assert_eq!(difference(&before, &before), None);
+        assert_eq!(
+            difference(&before, &[row("a"), row("private two")]).unwrap(),
+            "2 rows before and 2 after, and they differ from row 2 on, sorted by all columns"
+        );
+        assert_eq!(
+            difference(&before, &before[..1]).unwrap(),
+            "2 rows before and 1 after, and they differ from row 2 on, sorted by all columns"
+        );
+    }
+
+    /// Runs a whole rehearsal over a store whose events a trigger changes when
+    /// it is opened, and reads everything that the failed run printed.
+    #[test]
+    fn a_failed_rehearsal_prints_no_row() {
+        const NAME: &str = "tests::a_failed_rehearsal_prints_no_row";
+        const ENV: &str = "PLEXUS_REHEARSE_CHANGED_ROW";
+        if let Ok(path) = std::env::var(ENV) {
+            run(&path);
+            return;
+        }
+        let scratch = Scratch::database("rehearsal-changed-row");
+        let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
+        let inner = cortexkit_store::open_sqlite(&descriptor).unwrap();
+        let migrations = plexus_core::MIGRATIONS;
+        inner
+            .migrate("plexus", &migrations[..migrations.len() - 1])
+            .unwrap();
+        inner
+            .with_conn_fenced(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO trigger_events(event_id,principal,connection_id,subscription_id,vendor_event_id,payload_hash,payload,kind,observed_at_ms,created_at_ms)
+                     VALUES ('event','direct','c','s','1','hash','{\"body\":\"private words\"}','event',1,1);
+                     CREATE TRIGGER change_row AFTER INSERT ON cortexkit_schema_version
+                     BEGIN UPDATE trigger_events SET payload='{\"body\":\"other private words\"}'; END;",
+                )
+            })
+            .unwrap();
+        drop(inner);
+        let output = bounded_output(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(ENV, scratch.path()),
+        );
+        assert!(!output.status.success());
+        let printed = [output.stdout, output.stderr].concat();
+        let printed = String::from_utf8_lossy(&printed);
+        assert!(
+            printed.contains("migration changed existing values in trigger_events: 1 rows before"),
+            "{printed}"
+        );
+        assert!(!printed.contains("private words"), "{printed}");
     }
 
     #[test]
@@ -1230,7 +1303,7 @@ mod seeded_rehearsal_tests {
     }
 
     #[test]
-    fn seeded_allowlist_upgrade_rehearses_open_and_import_on_copies() {
+    fn seeded_allowlist_upgrade_rehearses_on_a_copy() {
         use plexus_core::test_scratch::Scratch;
         let source = Scratch::database("rehearsal-allowlist-source");
         let legacy =
@@ -1277,51 +1350,38 @@ mod seeded_rehearsal_tests {
         let copy = private_source_copy(source_path);
         let copy_descriptor = plexus_store_descriptor(copy.to_str().unwrap());
         drop(plexus_core::PlexusStore::open(&copy_descriptor).unwrap());
-        let imported = Scratch::database("rehearsal-allowlist-import");
-        plexus_core::import_store::import_store(source.path(), imported.path()).unwrap();
-
-        for (path, expired, withdrawals) in [(copy.path(), 2, 2), (imported.path(), 0, 0)] {
-            let conn = open_existing(path.to_str().unwrap()).unwrap();
-            assert_eq!(
-                count(
-                    &conn,
-                    "SELECT count(*) FROM sqlite_master WHERE name='recipient_allowlist'"
-                ),
-                0
-            );
-            let rules = count(
+        let conn = open_existing(copy.to_str().unwrap()).unwrap();
+        assert_eq!(
+            count(
                 &conn,
-                "SELECT count(*) FROM target_rules WHERE made_by='migration'",
-            );
-            let retired = count(
-                &conn,
-                "SELECT count(*) FROM federated_card_records WHERE state='retired'",
-            );
-            let expired_found = count(
-                &conn,
-                "SELECT count(*) FROM action_requests WHERE status='expired'",
-            );
-            let withdrawals_found = count(&conn, "SELECT count(*) FROM upgrade_card_withdrawals");
-            assert_eq!(
-                (rules, retired, expired_found, withdrawals_found),
-                (2, 1, expired, withdrawals)
-            );
-            assert_eq!(
-                count(&conn, "SELECT count(*) FROM action_requests"),
-                expired
-            );
-            assert_eq!(count(&conn, "SELECT count(*) FROM audit_journal WHERE reason_code='legacy_recipient_unparseable'"), 1);
-            let integrity: String = conn
-                .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-                .unwrap();
-            assert_eq!(integrity, "ok");
-            let route = if expired > 0 {
-                "in-place upgrade of copy"
-            } else {
-                "offline import from original"
-            };
-            println!("{route}: {legacy_recipients} recipients -> {rules} rules; {legacy_local} open local -> {expired_found} expired, {withdrawals_found} withdrawals; {legacy_paired} open paired -> {retired} retired; integrity: {integrity}");
-        }
+                "SELECT count(*) FROM sqlite_master WHERE name='recipient_allowlist'"
+            ),
+            0
+        );
+        let rules = count(
+            &conn,
+            "SELECT count(*) FROM target_rules WHERE made_by='migration'",
+        );
+        let retired = count(
+            &conn,
+            "SELECT count(*) FROM federated_card_records WHERE state='retired'",
+        );
+        let expired_found = count(
+            &conn,
+            "SELECT count(*) FROM action_requests WHERE status='expired'",
+        );
+        let withdrawals_found = count(&conn, "SELECT count(*) FROM upgrade_card_withdrawals");
+        assert_eq!(
+            (rules, retired, expired_found, withdrawals_found),
+            (2, 1, 2, 2)
+        );
+        assert_eq!(count(&conn, "SELECT count(*) FROM action_requests"), 2);
+        assert_eq!(count(&conn, "SELECT count(*) FROM audit_journal WHERE reason_code='legacy_recipient_unparseable'"), 1);
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        println!("{legacy_recipients} recipients -> {rules} rules; {legacy_local} open local -> {expired_found} expired, {withdrawals_found} withdrawals; {legacy_paired} open paired -> {retired} retired; integrity: {integrity}");
         assert_eq!(std::fs::read(source.path()).unwrap(), source_bytes);
     }
 

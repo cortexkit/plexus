@@ -69,9 +69,7 @@ Under the fleet spec's rule 6, polling, health probes, the retired Fonso sweep a
 
 Every Fonso-requested connector action passes through `GovernanceEngine` before credentialed dispatch. Connector metadata discovery, periodic health probes, and operator-authorized GitHub handle import/probe/bind validation are setup and maintenance exceptions: they may contact vendors with credentials outside the action-governance pipeline. These exceptions do not authorize ordinary Fonso actions, and their setup/health/control checks and available audit records are separate from invocation decision/dispatch audit pairs.
 
-## Pull event acknowledgements and retention
-
-The events list/ack pull surface is a shared work queue. The connection owner and all overlapping `events_consume` grantees see the same unacknowledged rows; an acknowledgement by any one of them drains those rows for all of them. This is not independent per-consumer broadcast delivery. `events op:list` returns one page at a time: at most 500 events when `limit` is omitted, or at most `limit` events (1 to 1000) when given, with a `next_after` cursor while more remain; pass it back as `after` to read the next page. Acknowledgement retains event payloads and does not affect event-outbox publication. Large acknowledgement requests are processed in idempotent transactions of at most 500 ids; a caller may safely retry the whole request after an ambiguous or partial failure.
+## Audit retention
 
 Runtime audit rows are immutable, and ordinary retention cannot delete rows within the seven-day SQL floor; the default retention window is thirty days. Migration 40 was a one-time historical exception: for eligible revoked connections it temporarily removed the deletion triggers, purged associated audit and grant-revocation rows, and restored the triggers. Runtime connection deletion leaves both audit evidence and revocation snapshots intact; audit retention removes only sufficiently old audit rows, while revocation snapshots are otherwise retained indefinitely.
 

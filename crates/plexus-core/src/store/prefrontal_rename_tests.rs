@@ -93,44 +93,6 @@ fn prefrontal_rename_migration_63_is_additive_and_idempotent() {
 }
 
 #[test]
-fn prefrontal_rename_pre63_store_import_backfills_both_id_shapes() {
-    let directory = crate::test_scratch::Scratch::directory("prefrontal-old-store-move");
-    let from = directory.join("old.db");
-    let to = directory.join("new.db");
-    let descriptor = crate::storage::plexus_store_descriptor(from.to_string_lossy().into_owned());
-    let source = cortexkit_store::open_sqlite(&descriptor).unwrap();
-    let boundary = MIGRATIONS.iter().position(|m| m.version == 63).unwrap();
-    source.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
-    source.with_conn_fenced(|conn| {
-        seed(conn)?;
-        conn.execute("INSERT INTO app_manifests(principal,key,schema_version,content_hash,manifest_json,ingested_at_ms,status) VALUES ('system','github_rest',1,'hash','{}',1,'retired')", [])?;
-        Ok(())
-    }).unwrap();
-    drop(source);
-    let report = crate::import_store::import_store(&from, &to).unwrap();
-    let carried = report.iter().find(|row| row.table == "grants").unwrap();
-    assert_eq!((carried.read, carried.carried, carried.scrubbed), (6, 9, 0));
-    let conn = rusqlite::Connection::open(to).unwrap();
-    let rows = grants(&conn).unwrap();
-    assert_eq!(rows.len(), 9);
-    for id in [
-        "github-import:bot:reserved-prefrontal",
-        "grant_0123456789abcdef01234567-reserved-prefrontal",
-        "grant_abcdef0123456789abcdef01-reserved-prefrontal",
-    ] {
-        assert!(rows
-            .iter()
-            .any(|row| row["grant_id"] == id && row["grantee_principal"] == "reserved:prefrontal"));
-    }
-    assert_eq!(
-        rows.iter()
-            .filter(|row| row["grantee_principal"] == "reserved:prefrontal-core")
-            .count(),
-        4
-    );
-}
-
-#[test]
 fn prefrontal_rename_revoked_copies_stay_revoked_after_pre63_restore() {
     let directory = crate::test_scratch::Scratch::directory("prefrontal-restore");
     let path = directory.join("store.db");
@@ -162,7 +124,7 @@ fn prefrontal_rename_revoked_copies_stay_revoked_after_pre63_restore() {
         .unwrap()
         .execute("VACUUM INTO ?1", [path.to_str().unwrap()])
         .unwrap();
-    let restored = PlexusStore::open(&descriptor).unwrap();
+    drop(PlexusStore::open(&descriptor).unwrap());
     let rows = grants(&rusqlite::Connection::open(&path).unwrap()).unwrap();
     for id in ids {
         assert!(
@@ -177,25 +139,6 @@ fn prefrontal_rename_revoked_copies_stay_revoked_after_pre63_restore() {
         assert!(
             rows.iter().any(|row| row["grant_id"] == id),
             "original lost: {id}"
-        );
-    }
-    assert!(restored
-        .revoke_grant("direct", "grant_abcdef0123456789abcdef01")
-        .unwrap());
-    drop(restored);
-    let moved = directory.join("moved.db");
-    let report = crate::import_store::import_store(&backup, &moved).unwrap();
-    let carried = report.iter().find(|row| row.table == "grants").unwrap();
-    assert_eq!((carried.read, carried.carried, carried.scrubbed), (6, 5, 3));
-    let rows = grants(&rusqlite::Connection::open(moved).unwrap()).unwrap();
-    assert_eq!(rows.len(), 5);
-    for id in ids.into_iter().chain([
-        "grant_abcdef0123456789abcdef01",
-        "grant_abcdef0123456789abcdef01-reserved-prefrontal",
-    ]) {
-        assert!(
-            !rows.iter().any(|row| row["grant_id"] == id),
-            "revoked authority returned on import: {id}"
         );
     }
 }
@@ -349,14 +292,11 @@ fn prefrontal_rename_migration_63_forward_rollback_reforward_serves_grants() {
 }
 
 #[test]
-fn prefrontal_rename_migration_63_copies_survive_store_move_and_connection_delete() {
-    let directory = crate::test_scratch::Scratch::directory("prefrontal-store-move");
-    let from = directory.join("old.db");
-    let to = directory.join("new.db");
-    let descriptor = |path: &std::path::Path| {
-        crate::storage::plexus_store_descriptor(path.to_string_lossy().into_owned())
-    };
-    let source = cortexkit_store::open_sqlite(&descriptor(&from)).unwrap();
+fn prefrontal_rename_migration_63_copies_go_with_their_connection() {
+    let directory = crate::test_scratch::Scratch::directory("prefrontal-connection-delete");
+    let path = directory.join("store.db");
+    let descriptor = crate::storage::plexus_store_descriptor(path.to_string_lossy().into_owned());
+    let source = cortexkit_store::open_sqlite(&descriptor).unwrap();
     let boundary = MIGRATIONS.iter().position(|m| m.version == 63).unwrap();
     source.migrate("plexus", &MIGRATIONS[..boundary]).unwrap();
     source.with_conn_fenced(|conn| {
@@ -364,16 +304,10 @@ fn prefrontal_rename_migration_63_copies_survive_store_move_and_connection_delet
         conn.execute("INSERT INTO app_manifests(principal,key,schema_version,content_hash,manifest_json,ingested_at_ms,status) VALUES ('system','github_rest',1,'hash','{}',1,'retired')", [])?;
         Ok(())
     }).unwrap();
-    source.migrate("plexus", MIGRATIONS).unwrap();
-    let expected = source.with_read(grants).unwrap();
-    assert_eq!(expected.len(), 9);
     drop(source);
-    let report = crate::import_store::import_store(&from, &to).unwrap();
-    let carried = report.iter().find(|row| row.table == "grants").unwrap();
-    assert_eq!((carried.read, carried.carried, carried.scrubbed), (9, 9, 0));
-    let conn = rusqlite::Connection::open(&to).unwrap();
-    assert_eq!(grants(&conn).unwrap(), expected);
-    let store = PlexusStore::open(&descriptor(&to)).unwrap();
+    let store = PlexusStore::open(&descriptor).unwrap();
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    assert_eq!(grants(&conn).unwrap().len(), 9);
     assert_eq!(
         store.delete_connection("direct", "events", true).unwrap(),
         DeleteConnectionOutcome::HasLiveGrants { count: 2 }

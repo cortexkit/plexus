@@ -833,27 +833,3 @@ fn a_malformed_whole_line_refuses_the_start_and_a_torn_tail_does_not() {
     computer.restore(&before);
     assert_eq!(computer.call(LOOK), "policy_blocked");
 }
-
-#[test]
-fn an_import_carries_the_restrictions_to_the_new_store() {
-    for kind in KINDS {
-        let mut computer = Computer::new();
-        let before = computer.copy_store();
-        (kind.set)(&computer).unwrap();
-        let recorded = computer.journal();
-        computer.store = None;
-        fs::copy(before.path(), computer.database.path()).unwrap();
-        for name in ["store.db-wal", "store.db-shm"] {
-            let _ = fs::remove_file(computer.path(name));
-        }
-        let destination = Scratch::database("restrictions-import");
-        crate::import_store::import_store(computer.database.path(), destination.path()).unwrap();
-        let journal = destination.with_file_name(journal::NAME);
-        assert_eq!(fs::read_to_string(&journal).unwrap(), recorded);
-
-        computer.database = destination;
-        computer.restart();
-        assert_eq!(computer.count(kind.rows), 1, "{}", kind.name);
-        assert_eq!(computer.journal(), recorded, "{}", kind.name);
-    }
-}

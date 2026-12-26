@@ -183,19 +183,9 @@ fn only_explicit_standing_choices_mint_and_default_outcomes_do_nothing() {
         Answer::AllowOnce,
         Answer::DenyOnce,
         Answer::Expired,
-        Answer::TimedOut,
         Answer::Withdrawn,
-        Answer::Dismissed,
     ] {
         assert_eq!(answer.standing_effect(), None);
-        assert_eq!(
-            answer.choice_id(),
-            if answer == Answer::AllowOnce {
-                "allow_once"
-            } else {
-                "deny_once"
-            }
-        );
         assert_eq!(
             commit(&store, Some(&reader), &caller, &r, answer, 1).unwrap(),
             CommitOutcome::PerCall(answer)

@@ -858,13 +858,13 @@ fn events_tool() -> Tool {
     Tool {
         name: EVENTS_TOOL.to_string(),
         description: Some(
-            "Configure polling subscriptions with fixed_args for the watched vendor container, and pull durable connector events.".to_string(),
+            "Configure polling subscriptions with fixed_args for the watched vendor container, and list them. op list returns the watches, each with its subscription_id and state, not their events.".to_string(),
         ),
         execution_mode: ExecutionMode::Mutating,
         schema: json!({
             "type": "object",
             "properties": {
-                "op": {"type": "string", "enum": ["subscribe", "resume", "list", "ack", "unsubscribe", "set_project", "set_deliver_to", "set_actor_source", "register_probe", "get"]},
+                "op": {"type": "string", "enum": ["subscribe", "resume", "list", "unsubscribe", "set_project", "set_deliver_to", "set_actor_source", "register_probe", "get"]},
                 "connection": {"type": "string"},
                 "action": {"type": "string"},
                 "cadence_s": {"type": "integer", "minimum": 1},
@@ -872,11 +872,6 @@ fn events_tool() -> Tool {
                 "fixed_args": {"type": "object"},
                 "subscription_id": {"type": "string"},
                 "subscription": {"type": "string"},
-                "event_ids": {"type": "array", "items": {"type": "string"}},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "op list: page size, default 500. The reply carries next_after while more events remain; pass it back as after to read the next page."},
-                "after": {"type": "object", "properties": {
-                    "created_at_ms": {"type": "integer"}, "event_id": {"type": "string", "minLength": 1}
-                }, "required": ["created_at_ms", "event_id"], "additionalProperties": false},
                 "event_key": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                 "event_name": {"type": "string"},
                 "version": {"type": "integer", "enum": [1, 2]},

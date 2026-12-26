@@ -692,14 +692,6 @@ async fn oversized_body_is_refused_before_json_decoding() {
 }
 
 #[tokio::test]
-async fn large_ack_batch_remains_compatible_with_unpaged_consumers() {
-    let ids: Vec<String> = (0..1001).map(|id| format!("unknown-{id}")).collect();
-    let reply = reply_to(json!({"name":"events", "arguments":{"op":"ack", "event_ids":ids}})).await;
-    assert_eq!(reply["result"]["acked"], 0);
-    assert_eq!(reply["result"]["unacked"].as_array().unwrap().len(), 1001);
-}
-
-#[tokio::test]
 async fn oversized_probe_script_is_refused_before_registration() {
     let reply = reply_to(json!({"name":"events", "arguments":{"op":"register_probe", "connection":"missing", "name":"probe", "cadence_s":30,"actions":[],"script_source":"x".repeat(64 * 1024 + 1),"rearm":"once","return_schema":{}}})).await;
     assert_eq!(reply["error"]["code"], "invalid_request");
@@ -952,13 +944,10 @@ fn request_identifiers_do_not_repeat_across_calls() {
 
 #[test]
 fn large_listings_avoid_duplicate_payloads_but_preserve_the_result() {
-    for (tool, key) in [
-        (manifest::EVENTS_TOOL, "events"),
-        (manifest::CATALOG_TOOL, "actions"),
-    ] {
+    for key in ["actions", "apps"] {
         let mut envelope = json!({"result":{}});
         envelope["result"][key] = json!(["x".repeat(128 * 1024)]);
-        let rendered = with_call_tool_result(Some(tool), envelope.clone());
+        let rendered = with_call_tool_result(Some(manifest::CATALOG_TOOL), envelope.clone());
         assert_eq!(rendered["result"], envelope["result"]);
         assert!(rendered.get("structuredContent").is_none());
         assert!(rendered["content"][0]["text"].as_str().unwrap().len() < 1024);

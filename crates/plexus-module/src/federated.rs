@@ -7,9 +7,6 @@ use subc_protocol::{
     Principal,
 };
 
-/// Federated admission ships together with the scope-federated/v1 declaration.
-pub const FEDERATED_CALLERS_ENABLED: bool = true;
-
 const PHONE_HARNESS_PREFIX: &str = "fed-phone:";
 const APP_HARNESS_PREFIX: &str = "fed-app:";
 
@@ -30,77 +27,56 @@ fn has_peer_harness(harness: &str, prefix: &str) -> bool {
     })
 }
 
-/// The module runtime owns one switch; only Rust test code may override it.
-pub(crate) struct Admission {
-    enabled: bool,
-}
-
-impl Default for Admission {
-    fn default() -> Self {
-        Self {
-            enabled: FEDERATED_CALLERS_ENABLED,
-        }
+/// Whether a route with this principal, stamp and harness may be opened at all.
+pub(crate) fn admits_scope(
+    principal: &Option<Principal>,
+    stamp: Option<&ScopeStamp>,
+    harness: &str,
+) -> bool {
+    // Callosum never inherits first-party authority, even with a local stamp.
+    if is_callosum(principal.as_ref())
+        || stamp.is_some_and(|stamp| stamp.kind == ScopeKind::Federated)
+    {
+        return is_callosum(principal.as_ref())
+            && stamp.is_some_and(|stamp| {
+                stamp.kind == ScopeKind::Federated
+                    && is_callosum(Some(&stamp.owner))
+                    && matches!(stamp.parent_state, None | Some(ParentState::Linked))
+                    && stamp
+                        .attributes
+                        .federated
+                        .as_ref()
+                        .is_some_and(|attributes| {
+                            let peer_matches = match attributes.peer_class {
+                                FederatedPeerClass::Phone => is_phone_harness(harness),
+                                FederatedPeerClass::App => is_app_harness(harness),
+                                // App and phone harnesses cannot open computer consent,
+                                // even if the scope claims to be a computer.
+                                FederatedPeerClass::Computer => {
+                                    !harness.starts_with(PHONE_HARNESS_PREFIX)
+                                        && !harness.starts_with(APP_HARNESS_PREFIX)
+                                }
+                                _ => false,
+                            };
+                            peer_matches
+                                && attributes.remote_claim.as_ref().is_none_or(|claim| {
+                                    matches!(
+                                        claim,
+                                        RemoteClaim::Agent { .. }
+                                            | RemoteClaim::Worker { .. }
+                                            | RemoteClaim::Flow { .. }
+                                            | RemoteClaim::Run { .. }
+                                    )
+                                })
+                        })
+            });
     }
-}
-
-impl Admission {
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn set_for_test(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-
-    pub(crate) fn admits_scope(
-        &self,
-        principal: &Option<Principal>,
-        stamp: Option<&ScopeStamp>,
-        harness: &str,
-    ) -> bool {
-        // Callosum never inherits first-party authority, even with a local stamp.
-        if is_callosum(principal.as_ref())
-            || stamp.is_some_and(|stamp| stamp.kind == ScopeKind::Federated)
-        {
-            return self.enabled
-                && is_callosum(principal.as_ref())
-                && stamp.is_some_and(|stamp| {
-                    stamp.kind == ScopeKind::Federated
-                        && is_callosum(Some(&stamp.owner))
-                        && matches!(stamp.parent_state, None | Some(ParentState::Linked))
-                        && stamp
-                            .attributes
-                            .federated
-                            .as_ref()
-                            .is_some_and(|attributes| {
-                                let peer_matches = match attributes.peer_class {
-                                    FederatedPeerClass::Phone => is_phone_harness(harness),
-                                    FederatedPeerClass::App => is_app_harness(harness),
-                                    // App and phone harnesses cannot open computer consent,
-                                    // even if the scope claims to be a computer.
-                                    FederatedPeerClass::Computer => {
-                                        !harness.starts_with(PHONE_HARNESS_PREFIX)
-                                            && !harness.starts_with(APP_HARNESS_PREFIX)
-                                    }
-                                    _ => false,
-                                };
-                                peer_matches
-                                    && attributes.remote_claim.as_ref().is_none_or(|claim| {
-                                        matches!(
-                                            claim,
-                                            RemoteClaim::Agent { .. }
-                                                | RemoteClaim::Worker { .. }
-                                                | RemoteClaim::Flow { .. }
-                                                | RemoteClaim::Run { .. }
-                                        )
-                                    })
-                            })
-                });
-        }
-        stamp.is_none_or(|stamp| {
-            matches!(
-                stamp.kind,
-                ScopeKind::Head | ScopeKind::Worker | ScopeKind::Ephemeral
-            )
-        })
-    }
+    stamp.is_none_or(|stamp| {
+        matches!(
+            stamp.kind,
+            ScopeKind::Head | ScopeKind::Worker | ScopeKind::Ephemeral
+        )
+    })
 }
 
 pub(crate) fn is_callosum(principal: Option<&Principal>) -> bool {

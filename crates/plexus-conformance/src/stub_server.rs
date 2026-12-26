@@ -54,11 +54,17 @@ impl StubTool {
     }
 }
 
+/// What the stub was asked.
+#[derive(Default)]
+struct Asked {
+    calls: Mutex<Vec<(String, Value)>>,
+    list_reads: AtomicUsize,
+}
+
 /// Long-lived local MCP stub with a fixed HTTP worker pool.
 pub struct StubMcpServer {
     server: crate::http_wire::StubHttpServer,
-    calls: Arc<Mutex<Vec<(String, Value)>>>,
-    list_reads: Arc<AtomicUsize>,
+    asked: Arc<Asked>,
 }
 
 impl StubMcpServer {
@@ -70,10 +76,8 @@ impl StubMcpServer {
         tools: Vec<StubTool>,
         credential: Option<ExpectedCredential>,
     ) -> Result<Self, String> {
-        let calls = Arc::new(Mutex::new(Vec::new()));
-        let recorded = Arc::clone(&calls);
-        let list_reads = Arc::new(AtomicUsize::new(0));
-        let counted = Arc::clone(&list_reads);
+        let asked = Arc::new(Asked::default());
+        let noted = Arc::clone(&asked);
         let server = crate::http_wire::StubHttpServer::start("/mcp", move |request| {
             if let Some(expected) = &credential {
                 if credential_header(request, &expected.header).as_deref()
@@ -82,34 +86,19 @@ impl StubMcpServer {
                     return http_json(401, r#"{"error":"unauthorized"}"#);
                 }
             }
-            if let Some(body) = request.split_once("\r\n\r\n").map(|(_, body)| body) {
-                if let Ok(message) = serde_json::from_str::<Value>(body) {
-                    if message["method"] == "tools/call" {
-                        recorded.lock().unwrap().push((
-                            message["params"]["name"].as_str().unwrap_or("").into(),
-                            message["params"]["arguments"].clone(),
-                        ));
-                    } else if message["method"] == "tools/list" {
-                        counted.fetch_add(1, Ordering::Relaxed);
-                    }
-                }
-            }
-            response_for_request(request, &tools)
+            answer(request, &tools, &noted)
         })?;
-        Ok(Self {
-            server,
-            calls,
-            list_reads,
-        })
+        Ok(Self { server, asked })
     }
 
     /// How often the tool list was asked for.
     pub fn list_reads(&self) -> usize {
-        self.list_reads.load(Ordering::Relaxed)
+        self.asked.list_reads.load(Ordering::Relaxed)
     }
 
     pub fn verify_last_call(&self, name: &str, arguments: &Value) -> Result<(), String> {
         let calls = self
+            .asked
             .calls
             .lock()
             .map_err(|_| "stub call recording poisoned".to_string())?;
@@ -124,23 +113,35 @@ impl StubMcpServer {
     }
 }
 
-/// Answer one JSON-RPC request. The method and id are read from the parsed
-/// body, never by searching the raw request text: a `tools/call` whose
-/// arguments carry their own `"method":"initialize"` field is still a
-/// `tools/call`, and a client that formats `"method": "initialize"` with a
-/// space is still initializing. Each response carries the id of the request
-/// it answers, so a client that checks the pairing sees a correct one.
-fn response_for_request(request: &str, tools: &[StubTool]) -> String {
-    let body = request
-        .find("\r\n\r\n")
-        .map(|index| &request[index + 4..])
-        .unwrap_or("");
+/// Read one HTTP request, note the tool call it makes and answer it. A call is
+/// noted before the tool is looked up, so a call to a tool that the stub doesn't
+/// have is noted, too.
+fn answer(request: &str, tools: &[StubTool], asked: &Asked) -> String {
+    let body = request.split_once("\r\n\r\n").map_or("", |(_, body)| body);
     let Ok(message) = serde_json::from_str::<Value>(body) else {
         return http_json(
             400,
             r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}"#,
         );
     };
+    if message["method"] == "tools/call" {
+        asked.calls.lock().unwrap().push((
+            message["params"]["name"].as_str().unwrap_or("").into(),
+            message["params"]["arguments"].clone(),
+        ));
+    } else if message["method"] == "tools/list" {
+        asked.list_reads.fetch_add(1, Ordering::Relaxed);
+    }
+    response_to(&message, tools)
+}
+
+/// Answer one JSON-RPC message. The method and id are read from the parsed
+/// message, never by searching the raw request text: a `tools/call` whose
+/// arguments carry their own `"method":"initialize"` field is still a
+/// `tools/call`, and a client that formats `"method": "initialize"` with a
+/// space is still initializing. Each response carries the id of the request
+/// it answers, so a client that checks the pairing sees a correct one.
+fn response_to(message: &Value, tools: &[StubTool]) -> String {
     let id = message.get("id").cloned().unwrap_or(Value::Null);
     match message.get("method").and_then(Value::as_str) {
         Some("initialize") => rpc_result(
@@ -220,14 +221,38 @@ mod tests {
         serde_json::from_str(body).expect("JSON response")
     }
 
+    fn respond(request: &str, tools: &[StubTool]) -> String {
+        answer(request, tools, &Asked::default())
+    }
+
+    #[test]
+    fn every_tool_call_is_noted_and_nothing_else_is() {
+        let asked = Asked::default();
+        let tools = [StubTool::simple("search")];
+        let broken = answer(&post(r#"{"method":"tools/call""#), &tools, &asked);
+        assert!(broken.starts_with("HTTP/1.1 400"), "{broken}");
+        assert_eq!(response_body(&broken)["error"]["code"], -32700);
+        for body in [
+            r#"{"id":1,"method":"initialize"}"#,
+            r#"{"id":2,"method":"tools/call","params":{"name":"search","arguments":{"q":"a"}}}"#,
+            r#"{"id":3,"method":"tools/call","params":{"name":"wrong-tool","arguments":{}}}"#,
+        ] {
+            answer(&post(body), &tools, &asked);
+        }
+        assert_eq!(
+            *asked.calls.lock().unwrap(),
+            [
+                ("search".to_string(), json!({"q":"a"})),
+                ("wrong-tool".to_string(), json!({})),
+            ]
+        );
+    }
+
     #[test]
     fn an_unknown_tool_is_not_a_successful_call() {
         let request =
             post(r#"{"id":7,"method":"tools/call","params":{"name":"wrong-tool","arguments":{}}}"#);
-        let reply = response_body(&response_for_request(
-            &request,
-            &[StubTool::simple("search")],
-        ));
+        let reply = response_body(&respond(&request, &[StubTool::simple("search")]));
         assert!(
             reply.get("error").is_some(),
             "unknown tools must be refused: {reply}"
@@ -240,7 +265,7 @@ mod tests {
         let call = post(
             r#"{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"search","arguments":{"method":"initialize"}}}"#,
         );
-        let reply = response_body(&response_for_request(&call, &tools));
+        let reply = response_body(&respond(&call, &tools));
         assert_eq!(
             reply["result"]["content"][0]["text"], "stub-ok:search",
             "{reply}"
@@ -248,7 +273,7 @@ mod tests {
         assert_eq!(reply["id"], 41, "the reply must carry the request's id");
 
         let spaced = post(r#"{"jsonrpc": "2.0", "id": "a", "method": "initialize"}"#);
-        let reply = response_body(&response_for_request(&spaced, &tools));
+        let reply = response_body(&respond(&spaced, &tools));
         assert_eq!(
             reply["result"]["serverInfo"]["name"], "plexus-stub",
             "{reply}"
@@ -256,6 +281,6 @@ mod tests {
         assert_eq!(reply["id"], "a");
 
         let notification = post(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
-        assert!(response_for_request(&notification, &tools).starts_with("HTTP/1.1 202"));
+        assert!(respond(&notification, &tools).starts_with("HTTP/1.1 202"));
     }
 }

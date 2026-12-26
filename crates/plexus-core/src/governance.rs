@@ -272,7 +272,7 @@ pub(crate) fn per_call_approval_unsupported(effect: &str, supports_per_call: boo
 pub const AUTHORITY_POLL: &str = "poll";
 
 /// Authority to CONSUME the events another principal's subscriptions already
-/// collected: read them, and acknowledge them.
+/// collected: read one by its key, and see the watches that collect them.
 ///
 /// Every other read in this store is scoped to the principal that owns the row,
 /// which is correct and is also why a consumer could not exist. The operator
@@ -287,16 +287,6 @@ pub const AUTHORITY_POLL: &str = "poll";
 /// subscribe, or reach a credential; the vendor call already happened and was
 /// already paid for under someone else's authority. What it grants is sight of
 /// the result.
-///
-/// IT INCLUDES ACK, and the naming says so, because a consumer that cannot
-/// acknowledge is not a consumer. `list_events` returns unacked rows only, so a
-/// read-only grantee would re-read the same rows on every pass forever and would
-/// have to rebuild a cursor that this store already keeps. The cost is real and
-/// worth stating: ack clears the payload, so a grantee draining a lane removes
-/// those rows from the OWNER's view too. That is the correct reading of the
-/// grant -- minting it designates who drains the lane -- but it means the grant
-/// is not a passive observer's capability, and two independent consumers of one
-/// subscription would need per-consumer cursors rather than a second grant.
 ///
 /// Kept as its OWN kind rather than folded into `poll` for the same reason poll
 /// is not folded into invoke: a distinct kind cannot be satisfied by authority

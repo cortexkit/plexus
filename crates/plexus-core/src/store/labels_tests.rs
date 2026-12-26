@@ -156,34 +156,16 @@ fn poll_and_event_consumption_share_current_label_bounds() {
         (subscription_id,principal,connection_id,action,cadence_s,cursor_kind,cursor_state,fixed_args,schema_hash,status,created_at_ms)
         VALUES ('named-sub','direct','lane','named',60,'ordered_timestamp','{}','{}','hash','active',0),
                ('other-sub','direct','lane','other',60,'ordered_timestamp','{}','{}','hash','active',0)"));
-    for sub in ["named-sub", "other-sub"] {
-        store
-            .insert_event(
-                OWNER,
-                "lane",
-                sub,
-                "event",
-                &serde_json::json!({"sub":sub}),
-                now_ms(),
-            )
-            .unwrap();
-    }
     let visible = store
-        .list_events_including_granted(MODULE, None, None, now_ms())
+        .list_subscriptions_including_granted(MODULE, None, None, now_ms())
         .unwrap();
     assert_eq!(visible.len(), 1);
     assert_eq!(visible[0].subscription_id, "named-sub");
     store
         .remove_connection_label(OWNER, "lane", "github")
         .unwrap();
-    assert_eq!(
-        store
-            .ack_events_including_granted(MODULE, &[visible[0].event_id.clone()], now_ms())
-            .unwrap(),
-        0
-    );
     assert!(store
-        .list_events_including_granted(MODULE, None, None, now_ms())
+        .list_subscriptions_including_granted(MODULE, None, None, now_ms())
         .unwrap()
         .is_empty());
     assert!(store.poll_connections(MODULE, now_ms()).unwrap().is_empty());

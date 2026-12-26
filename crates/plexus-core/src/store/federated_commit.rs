@@ -25,11 +25,7 @@ pub(crate) enum Answer {
     DenyOnce,
     DenyAlways,
     Expired,
-    #[allow(dead_code)] // Timed-out requests are currently reported as expired.
-    TimedOut,
     Withdrawn,
-    #[allow(dead_code)] // Kept distinct for callers that can report dismissal explicitly.
-    Dismissed,
 }
 
 impl Answer {
@@ -53,17 +49,6 @@ impl Answer {
             Self::AllowAlways => Some(Effect::Allow),
             Self::DenyAlways => Some(Effect::Deny),
             _ => None,
-        }
-    }
-
-    pub(crate) fn choice_id(self) -> &'static str {
-        match self {
-            Self::AllowOnce => "allow_once",
-            Self::AllowAlways => "allow_always",
-            Self::AlwaysExact => ALWAYS_EXACT,
-            Self::AlwaysScope => ALWAYS_SCOPE,
-            Self::DenyAlways => "deny_always",
-            _ => "deny_once",
         }
     }
 }

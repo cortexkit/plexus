@@ -115,7 +115,6 @@ impl Fixture {
                 }
             }),
         );
-        runtime.set_federated_callers_enabled_for_test(true);
         Self {
             state,
             transport,
