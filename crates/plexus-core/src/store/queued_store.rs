@@ -196,6 +196,24 @@ impl SqliteStore {
         });
     }
 
+    /// Like `with_overview_write`, for a write that changes only search limits.
+    pub(super) fn with_search_limit_write<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<T>,
+    ) -> Result<T, StoreError> {
+        let (value, changed) = self.with_conn_fenced(|conn| {
+            let before = conn.total_changes();
+            let value = work(conn)?;
+            Ok((value, conn.total_changes() != before))
+        })?;
+        if changed {
+            self.overview_changes.send_modify(|signal| {
+                signal.limits = signal.limits.wrapping_add(1);
+            });
+        }
+        Ok(value)
+    }
+
     pub(super) fn wake_overview_counts(&self) {
         self.overview_changes.send_modify(|signal| {
             signal.counts = signal.counts.wrapping_add(1);

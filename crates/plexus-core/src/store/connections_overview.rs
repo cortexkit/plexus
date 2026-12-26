@@ -18,6 +18,9 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct OverviewChanges {
     pub structure: u64,
+    /// Monthly search limits. They change the overview and its digest, but
+    /// never which tools Plexus offers, so only the connections page follows them.
+    pub limits: u64,
     pub counts: u64,
 }
 

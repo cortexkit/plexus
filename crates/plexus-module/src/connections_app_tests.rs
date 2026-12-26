@@ -1125,6 +1125,56 @@ async fn the_watch_reports_a_change_in_how_many_fonsos_a_plugin_is_enabled_for()
     assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
 }
 
+/// A changed limit is on the page at once, but nothing that only cares which
+/// tools and connections there are has to look again.
+#[tokio::test]
+async fn the_watch_reports_a_changed_search_limit_without_a_structural_change() {
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    seed(&store);
+    rig.bind(Some("alfonso-desktop")).await;
+    let overview = body(&rig.call(OVERVIEW, json!({})).await);
+    let first = rig
+        .request(
+            17,
+            3,
+            json!({"method":WATCH,"params":{"digest":overview["digest"]}}),
+        )
+        .await;
+    let structure = store.subscribe_connections_overview().borrow().structure;
+    let mut previous = overview["digest"].clone();
+    let mut digests = Vec::new();
+    for limit in [5, 7] {
+        store.set_web_search_allowance("brave", limit).unwrap();
+        let frame = rig.frame(first).await;
+        assert_eq!(frame.header.ty, FrameType::StreamData);
+        let current = body(&rig.call(OVERVIEW, json!({})).await);
+        assert_ne!(current["digest"], previous, "limit {limit}");
+        assert_eq!(body(&frame), json!({"digest":current["digest"]}));
+        previous = current["digest"].clone();
+        digests.push(previous.clone());
+    }
+    // A page that opens right after a change must not be told the digest from
+    // before it, so only the older watch gets a notice.
+    store.set_web_search_allowance("brave", 5).unwrap();
+    let previous = digests.swap_remove(0);
+    let second = rig
+        .request(17, 3, json!({"method":WATCH,"params":{"digest":previous}}))
+        .await;
+    assert_eq!(body(&rig.frame(first).await), json!({"digest":previous}));
+    assert_eq!(rig.cancel(second).await.header.ty, FrameType::StreamEnd);
+    // A counted search repeats the digest, which includes the last limit.
+    store
+        .reserve_web_search_allowance("exa", "reserved:prefrontal", NOW_MS)
+        .unwrap();
+    assert_eq!(body(&rig.frame(first).await), json!({"digest":previous}));
+    assert_eq!(
+        store.subscribe_connections_overview().borrow().structure,
+        structure
+    );
+    assert_eq!(rig.cancel(first).await.header.ty, FrameType::StreamEnd);
+}
+
 async fn capture_limits() -> Value {
     let scratch = Scratch::database("connections-app-limit-fixture");
     let mut rig = Rig::with_store(crate::test_fixtures::open_file_store(&scratch));
