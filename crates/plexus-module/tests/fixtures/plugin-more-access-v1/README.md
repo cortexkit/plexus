@@ -52,6 +52,10 @@ code program gets. Fixed values replace what each run draws anew: `request_id`,
 `dedup_key`, `grant_instance`, `reservation_id`, `asked_at_ms`, `month_starts_again_ms` and
 the overview's `digest` (all zeros here, so it isn't the hash of the sample).
 
+A card's `dedup_key` names the connection, so there is at most one open card for each. Its
+`scope` also has the `request_id`: a store that was restored from a backup can have
+forgotten its request, and then its new card takes the place of the old one.
+
 To write the samples again, run this, then update `SHA256SUMS`:
 
 ```sh

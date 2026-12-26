@@ -307,6 +307,17 @@ async fn held_calls_are_recorded_for_automations() {
     );
     assert_eq!(rig.sent(), 1);
     let cursor = yes["reply"]["cursor"].clone();
+    // Automations asks over the program's own route, and names its scope in a withdrawal.
+    let request = json!({"name": "late_results", "arguments": {"limit": 10}});
+    let same = rig.on("program-1", request).await;
+    assert_eq!(same["reply"], yes["reply"]);
+    let stamp = program("program-1");
+    let scope = json!({"owner": stamp.owner, "ref": stamp.scope_ref,
+        "scope_epoch": stamp.scope_epoch});
+    let request = json!({"name": manifest::WITHDRAW_TOOL,
+        "arguments": {"call_key": "run-1/save", "scope": scope}});
+    let named = rig.on("program-1", request).await;
+    assert_eq!(named["reply"]["answer"], "already_started", "{named}");
     record(HELD, "yes.json", yes);
 
     let after = rig
@@ -322,6 +333,9 @@ async fn held_calls_are_recorded_for_automations() {
         .own("late_results.ack", json!({"through": cursor}))
         .await;
     assert_eq!(ack["reply"], json!({}), "{ack}");
+    let request = json!({"name": "late_results.ack", "arguments": {"through": cursor}});
+    let again = rig.on("program-1", request).await;
+    assert_eq!(again["reply"], json!({}), "{again}");
     record(HELD, "acknowledgement.json", ack);
     assert!(rig.late().is_empty());
 
