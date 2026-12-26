@@ -639,21 +639,26 @@ pub(super) fn event_get_reply(
             Err(refusal) => return refusal,
         };
     }
+    let repo = match &outcome {
+        Ok(EventLookupOutcome::Found(event)) => Some(event.headers.repo.as_str()),
+        Ok(EventLookupOutcome::PublicCheckPending { repo, .. }) => Some(repo.as_str()),
+        _ => None,
+    };
+    if let (Some(audience), Some(repo)) = (audience, repo) {
+        match flow_audience::try_repository_allowed(store, audience, repo) {
+            Ok(true) => {}
+            Ok(false) => return tool_error("event_not_visible", "event not visible"),
+            Err(error) => {
+                return crate::wire::store_failure(
+                    "check event repository audience",
+                    "event could not be read",
+                    &error,
+                );
+            }
+        }
+    }
     match outcome {
         Ok(EventLookupOutcome::Found(event)) => {
-            if let Some(audience) = audience {
-                match flow_audience::try_repository_allowed(store, audience, &event.headers.repo) {
-                    Ok(true) => {}
-                    Ok(false) => return tool_error("event_not_visible", "event not visible"),
-                    Err(error) => {
-                        return crate::wire::store_failure(
-                            "check event repository audience",
-                            "event could not be read",
-                            &error,
-                        );
-                    }
-                }
-            }
             if event.event_name != event_name {
                 tool_error(
                     "event_name_mismatch",
@@ -691,10 +696,18 @@ pub(super) fn event_get_reply(
                 })
             }
         }
+        Ok(EventLookupOutcome::PublicCheckPending {
+            event_name: stored_name,
+            ..
+        }) if stored_name == event_name => tool_error(
+            "public_check_pending",
+            "could not confirm this watch's repository is still public; try again later",
+        ),
         Ok(
             EventLookupOutcome::NotFound
             | EventLookupOutcome::NotVisible
-            | EventLookupOutcome::ProjectsNeeded,
+            | EventLookupOutcome::ProjectsNeeded
+            | EventLookupOutcome::PublicCheckPending { .. },
         ) => tool_error("event_not_visible", "event not visible"),
         Err(error) => crate::wire::store_failure("read event", "event could not be read", &error),
     }

@@ -147,8 +147,11 @@ ordinary one found meanwhile, but a change has one key and therefore one notice.
 CortexKit's GitHub app doesn't replace the poll. Its watch has no poll that could
 make up for events the relay lost.
 
-The hourly question whether the repository is still public goes on in any case,
-because the flow may read only while the answer is fresh. Without an answer, for
+The question whether the repository is still public goes on in any case. It is
+due again after 50 minutes, before the answer stops counting at one hour. If the
+only thing blocking an event read is the fresh answer, `events_get` returns
+`public_check_pending` with `retryable: true`. Unknown events and events the flow
+isn't entitled to read still return `event_not_visible`. Without an answer, for
 example because the computer was off, the watch only pauses. It ends early when
 GitHub says that the repository is private or that the name belongs to another
 one. The relay delivers to
