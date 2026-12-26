@@ -915,19 +915,21 @@ impl PlexusStore {
                 for event in events {
                     // A flow's watch of single items belongs to no project. But
                     // the first copy of a change makes its only notice, so the
-                    // notice names the project that watches the whole
-                    // repository. Its own poll may come later.
+                    // notice names the projects that watch the whole
+                    // repository. Their own poll may come later.
                     let headers;
                     let labelled;
                     let stored = match (&outside_action, &event.identity) {
                         (Some(action), Some(identity)) => {
+                            let (project, other_projects) = relay::watching_projects(
+                                conn,
+                                &identity.headers.repo,
+                                identity.repo_id,
+                                action,
+                            )?;
                             headers = EventHeaders {
-                                project: relay::watching_project(
-                                    conn,
-                                    &identity.headers.repo,
-                                    identity.repo_id,
-                                    action,
-                                )?,
+                                project,
+                                other_projects,
                                 ..identity.headers.clone()
                             };
                             labelled = KeyedPollEventInput {

@@ -117,8 +117,8 @@ GitHub. The checks run in this order:
    has one notice, so an automation that waits for the former name would miss it.
    `current_name` says the present one if the repository belongs to the Fonso.
 3. Everything else gets an outside watch, which is a watch of single items for
-   one flow. That includes a repository of another project of the same person,
-   whose events only that project's Fonsos see. An outside watch needs a GitHub
+   one flow. That includes a repository that only other projects of the same
+   person have, whose events only the Fonsos of those projects see. An outside watch needs a GitHub
    key on the computer that is asked, a public repository and an item that
    exists, and there can be 5 of them per Fonso and 25 overall. It lasts at most
    30 days. A private repository is refused at once.
@@ -154,6 +154,43 @@ GitHub says that the repository is private or that the name belongs to another
 one. The relay delivers to
 the ordinary watch and never to an outside one. An outside watch never tells of
 what happened before it was made.
+
+## A repository in several projects
+
+A person can have folders of one repository in several projects, on the same
+computer or on different ones. The Fonsos of each hear about it. Nobody chooses
+among the projects, and none of them is asked.
+
+- A watch has one project as its label, `project_id`, and the others beside it in
+  `other_projects`, a sorted list. A new watch takes the first in alphabetical
+  order as its label, or the label that the repository's other watches have. A
+  label stays as long as its project has the repository. Then another one takes
+  its place, and the watch goes on where it was.
+- A project joins at once. It leaves at once when its folder on this computer has
+  another `origin` or is gone, after three days when only another computer had the
+  repository, and not at all while one of its folders can't be read. Only when the
+  last one leaves does the watch end, or lose its label if it doesn't rest on the
+  key alone.
+- A label that a person set with `events op=set_project` stands alone while
+  several projects have the repository.
+- The shared record of a polled watch has `other_projects` as an optional member.
+  An older computer that watches GitHub leaves it out, and it takes a second
+  project for a reason to end the watch. The next pass of a newer computer puts
+  both right.
+- The watch for builds follows the watch for issues. CortexKit's GitHub app has
+  watches of its own, which every computer makes by itself by the same rules.
+- What a repository was called before counts too, as far as the app's list knows
+  it. When one project has the old address and another one the new address, the
+  app has one watch for both. With a key each address is polled, and both watches
+  belong to both projects.
+
+An event keeps the projects that its watch had when it was stored, and it carries
+them to the other computers in `headers.other_projects`. It never changes later: a
+project that joins hears about the next event. The
+[event page](github-event-envelope-v2.md) says how it is announced to each.
+
+Writing is different. A repository has at most one bot, so one that several
+projects have is offered to none of their bots by itself.
 
 ## Taking the role
 

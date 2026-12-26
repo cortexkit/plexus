@@ -697,6 +697,7 @@ pub(crate) fn insert_poll_event_at(
         pr: Some("42".to_string()),
         branch: Some("main".to_string()),
         conclusion: Some("failure".to_string()),
+        ..Default::default()
     };
     let identity = KeyedEventIdentity {
         event_key: key,
@@ -1736,6 +1737,7 @@ fn regression_notice_headers_refuse_all_control_characters() {
         pr: None,
         branch: None,
         conclusion: None,
+        ..Default::default()
     };
     for control in ['\r', '\n', '\0', '\t', '\u{7f}', '\u{85}'] {
         headers.project = Some(format!("project{control}injected"));
@@ -1969,6 +1971,7 @@ fn issue_notice_carries_only_its_declared_labels() {
             pr: Some("42".to_string()),
             branch: Some("main".to_string()),
             conclusion: Some("failure".to_string()),
+            ..Default::default()
         },
         None,
     )

@@ -56,10 +56,23 @@ const OVERLAPPING_KEY_ROWS: &str = "SELECT COUNT(*) FROM event_outbox o
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventHeaders {
     pub repo: String,
+    /// The project on the label of the watch that brought the event.
     pub project: Option<String>,
+    /// The projects that had the repository beside that one when the event was
+    /// stored, sorted. A computer with an older version doesn't send the member,
+    /// and ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_projects: Vec<String>,
     pub pr: Option<String>,
     pub branch: Option<String>,
     pub conclusion: Option<String>,
+}
+
+impl EventHeaders {
+    /// Every project of the event, the one on the label first.
+    pub fn projects(&self) -> impl Iterator<Item = &String> {
+        self.project.iter().chain(&self.other_projects)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -173,7 +186,8 @@ pub enum EventLookupOutcome {
 /// channel and epoch: only `reserved:basal` may relay flow calls, and its route
 /// must carry a flow scope. An agent-owned flow may read an event whose
 /// repository name is bound to the agent's live, enabled bot, an item the flow
-/// itself watches, and an event stored under one of the agent's `projects`.
+/// itself watches, and an event of which one of the agent's `projects` had the
+/// repository when it was stored.
 /// The repository-id cache decides none of these.
 pub enum EventReader<'a> {
     Agent {
@@ -275,13 +289,14 @@ pub(super) fn insert_marker(
     // marker keeps its own copy only when it differs, or once that row goes (see
     // `preserve_overlapping_markers`), because published digests must stay valid.
     conn.execute("INSERT INTO event_outbox
-        (event_key, event_id, event_name, repo_id, change, repo, project, pr, branch, conclusion, created_at_ms, envelope_v2, digest_v2, body_v1, digest_v1, agent)
+        (event_key, event_id, event_name, repo_id, change, repo, project, pr, branch, conclusion, created_at_ms, envelope_v2, digest_v2, body_v1, digest_v1, agent, other_projects)
          VALUES (?1, ?2, ?3, ?4, ?5, lower(?6), ?7, ?8, ?9, ?10, ?11, ?12, ?13,
             CASE WHEN EXISTS (SELECT 1 FROM trigger_events WHERE event_id=?2 AND payload=?14)
-                THEN NULL ELSE ?14 END, ?15, ?16)
+                THEN NULL ELSE ?14 END, ?15, ?16, ?17)
         ON CONFLICT(event_key) DO NOTHING", rusqlite::params![identity.event_key, event_id,
         identity.event_name, identity.repo_id, identity.change, h.repo, h.project, h.pr, h.branch, h.conclusion, now,
-        envelope, envelope.map(|body| crate::jcs::sha256_hex(body.as_bytes())),body_v1,crate::jcs::sha256_hex(body_v1.as_bytes()), agent])?;
+        envelope, envelope.map(|body| crate::jcs::sha256_hex(body.as_bytes())),body_v1,crate::jcs::sha256_hex(body_v1.as_bytes()), agent,
+        watch_projects::to_column(&h.other_projects)])?;
     if identity.event_name.starts_with("github_ci_") {
         conn.execute(
             "INSERT INTO github_repo_id_cache (repo, repo_id, last_attempt_at_ms, resolved_at_ms)
@@ -425,14 +440,14 @@ pub(super) fn count_dropped(
 const CANONICAL_SELECT: &str = "SELECT o.event_key, o.event_id, o.event_name, o.repo_id, o.change,
     o.repo, o.project, o.pr, o.branch, o.conclusion, o.published_at_ms,
     CASE WHEN o.digest_v1='' OR (o.hub_omitted_bodies&1)!=0 THEN NULL WHEN typeof(COALESCE(o.body_v1,e.payload))='text' THEN COALESCE(o.body_v1,e.payload) ELSE NULL END,
-    e.principal, e.connection_id, e.subscription_id, o.envelope_v2, o.digest_v2, o.published_v2_at_ms,o.digest_v1, o.agent, o.hub_omitted_bodies
+    e.principal, e.connection_id, e.subscription_id, o.envelope_v2, o.digest_v2, o.published_v2_at_ms,o.digest_v1, o.agent, o.hub_omitted_bodies, o.other_projects
     FROM event_outbox o JOIN trigger_events e ON e.event_id = o.event_id";
 
 // Select only metadata so denied lookups never read the stored body. Unknown
 // and invisible keys should do the same lookup work; otherwise response time
 // can reveal that an event exists.
 const LOOKUP_METADATA: &str =
-    "SELECT o.repo, e.principal, e.connection_id, e.subscription_id, o.project, o.event_name
+    "SELECT o.repo, e.principal, e.connection_id, e.subscription_id, o.project, o.event_name, o.other_projects
     FROM event_outbox o JOIN trigger_events e ON e.event_id = o.event_id
     WHERE o.event_key = ?1";
 
@@ -451,16 +466,17 @@ pub(super) fn bot_covers(conn: &Connection, repo: &str, agent_id: &str) -> rusql
     })
 }
 
-/// Whether a Fonso sees events stored under `project`. The answer of
+/// Whether a Fonso sees events of `event_projects`: one of its own among them is
+/// enough. The answer of
 /// `events_get` and the one about a repository's coverage both come from here,
 /// so that a Fonso is never promised notices it then can't read.
 ///
 /// `without_projects` says that something other than a project allows it, such
 /// as the Fonso's bot. `None` means that its projects decide and the caller
 /// hasn't looked them up.
-pub(super) fn agent_sees(
+pub(super) fn agent_sees<'a>(
     without_projects: bool,
-    project: Option<&str>,
+    event_projects: impl IntoIterator<Item = &'a String>,
     projects: Option<&std::collections::BTreeSet<String>>,
 ) -> Option<bool> {
     if without_projects {
@@ -468,7 +484,9 @@ pub(super) fn agent_sees(
     }
     // A blank project is no project, so it matches nothing.
     projects.map(|projects| {
-        project.is_some_and(|project| !project.trim().is_empty() && projects.contains(project))
+        event_projects
+            .into_iter()
+            .any(|project| !project.trim().is_empty() && projects.contains(project))
     })
 }
 
@@ -495,6 +513,7 @@ fn canonical_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanonicalEvent> {
         row.get::<_, Option<String>>(18)?
             .unwrap_or_else(|| crate::jcs::sha256_hex(body.as_bytes()))
     };
+    let project: Option<String> = row.get(6)?;
     Ok(CanonicalEvent {
         event_key: row.get(0)?,
         event_id: row.get(1)?,
@@ -503,7 +522,11 @@ fn canonical_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanonicalEvent> {
         change: row.get(4)?,
         headers: EventHeaders {
             repo: row.get(5)?,
-            project: row.get(6)?,
+            other_projects: watch_projects::from_column(
+                project.as_deref(),
+                row.get("other_projects")?,
+            ),
+            project,
             pr: row.get(7)?,
             branch: row.get(8)?,
             conclusion: row.get(9)?,
@@ -583,19 +606,20 @@ impl PlexusStore {
             let metadata = conn.query_row(LOOKUP_METADATA, [key], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, Option<String>>(4)?,
-                    r.get::<_, String>(5)?))
+                    r.get::<_, String>(5)?, r.get::<_, Option<String>>(6)?))
             }).optional()?;
             // Run the visibility query even for a missing key, using empty metadata.
             // Returning early would make missing keys faster than invisible ones,
             // revealing which events exist through response time.
-            let (repo, owner, connection, subscription, project, event_name) = metadata.clone().unwrap_or_default();
+            let (repo, owner, connection, subscription, project, event_name, others) = metadata.clone().unwrap_or_default();
             let visible = match reader {
                 EventReader::Agent { agent_id } => bot_covers(conn, &repo, agent_id)?,
                 EventReader::AgentFlow { agent_id, flow_id, projects } => {
                     let bot_bound = bot_covers(conn, &repo, agent_id)?;
                     let watching = conn.query_row(OUTSIDE_FLOW_EVENT_VISIBILITY_SQL,
                         (key, flow_id, agent_id, now, now.saturating_sub(crate::github_watch::HOUR_MS)), |r| r.get::<_, bool>(0))?;
-                    match agent_sees(bot_bound || watching, project.as_deref(), projects) {
+                    let others = watch_projects::from_column(project.as_deref(), others);
+                    match agent_sees(bot_bound || watching, project.iter().chain(&others), projects) {
                         Some(visible) => visible,
                         None => return Ok(EventLookupOutcome::ProjectsNeeded),
                     }
@@ -1187,6 +1211,10 @@ mod health_tests;
 #[cfg(test)]
 #[path = "event_outbox_hub_tests.rs"]
 mod hub_tests;
+
+#[cfg(test)]
+#[path = "several_projects_tests.rs"]
+mod several_projects_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2233,6 +2261,7 @@ mod tests {
             pr: Some("7".into()),
             branch: None,
             conclusion: None,
+            ..Default::default()
         }
     }
 

@@ -51,6 +51,7 @@ pub(super) fn seed_test_events_with_issue_payload(
         pr: None,
         branch: None,
         conclusion: None,
+        ..Default::default()
     };
     let actor = ActorAttribution::NotEnriched;
     let issue_input = KeyedPollEventInput {
@@ -93,6 +94,7 @@ pub(super) fn seed_test_events_with_issue_payload(
         pr: None,
         branch: Some("main".to_string()),
         conclusion: Some("failure".to_string()),
+        ..Default::default()
     };
     let ci_input = KeyedPollEventInput {
         event: PollEventInput {

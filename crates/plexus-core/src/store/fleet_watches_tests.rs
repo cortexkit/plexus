@@ -204,3 +204,127 @@ fn a_first_relay_position_that_was_lost_goes_out_again() {
     accept(8);
     assert!(on_hub(2));
 }
+
+/// The projects of the only watch, the label first.
+fn projects(store: &PlexusStore) -> Vec<String> {
+    let watches = store.repository_watches().unwrap();
+    assert_eq!(watches.len(), 1);
+    watches[0].projects().cloned().collect()
+}
+
+/// What an ownership pass does that found these projects.
+fn give(store: &PlexusStore, projects: &[&str]) -> bool {
+    let watch = store.repository_watches().unwrap().remove(0);
+    let projects = projects.iter().map(|project| project.to_string()).collect();
+    let projects = WatchProjects::with_label(watch.project_id.as_deref(), &projects);
+    let source = projects.as_ref().map(|_| "entorhinal");
+    store
+        .reconcile_watch_projects(&watch, projects.as_ref(), source)
+        .unwrap()
+}
+
+/// Two computers that both watch in turn agree after one write, and none of
+/// them writes a watch again whose projects are the same.
+#[test]
+fn the_other_projects_of_a_watch_go_to_the_hub_and_come_back() {
+    let first_db = Scratch::database("fleet-projects-first");
+    let (first, id) = with_key(&first_db);
+    accept_edits(&first, 1);
+    assert!(give(&first, &["cedar"]));
+    assert!(give(&first, &["birch", "cedar"]));
+    let edit = first.pending_fleet_watch_edits(9).unwrap().pop().unwrap();
+    assert_eq!(edit.revision, 1, "it replaces the record it was made from");
+    let body: Value = serde_json::from_str(&edit.body).unwrap();
+    assert_eq!(body["project_id"], "cedar");
+    assert_eq!(body["other_projects"], json!(["birch"]));
+    accept_edits(&first, 2);
+    assert_eq!(projects(&first), ["cedar", "birch"]);
+    assert!(!give(&first, &["birch", "cedar"]));
+    assert!(queued(&first).is_empty());
+
+    let second_db = Scratch::database("fleet-projects-second");
+    let (second, _) = with_key(&second_db);
+    second.sql_for_test(|conn| {
+        conn.execute("UPDATE fleet_watch_sync SET applying=1", [])?;
+        conn.execute("DELETE FROM trigger_subscriptions", [])?;
+        conn.execute("DELETE FROM fleet_watch_edits", [])?;
+        conn.execute("UPDATE fleet_watch_sync SET applying=0", [])
+    });
+    second
+        .observe_fleet_watch(&format!("s.{id}"), 2, &edit.body)
+        .unwrap();
+    assert_eq!(projects(&second), ["cedar", "birch"]);
+    assert!(!give(&second, &["birch", "cedar"]));
+    assert!(queued(&second).is_empty(), "nothing to say to the hub");
+
+    // An older version watches for a while and leaves the member out.
+    let mut without: Value = body.clone();
+    without.as_object_mut().unwrap().remove("other_projects");
+    second
+        .observe_fleet_watch(&format!("s.{id}"), 3, &without.to_string())
+        .unwrap();
+    assert_eq!(projects(&second), ["cedar"]);
+    assert!(give(&second, &["birch", "cedar"]));
+    assert_eq!(queued(&second), [format!("s.{id}")]);
+}
+
+/// Somebody else changed the watch after a pass had read it.
+#[test]
+fn a_pass_doesnt_overwrite_projects_that_changed_meanwhile() {
+    let db = Scratch::database("fleet-projects-race");
+    let (store, id) = with_key(&db);
+    assert!(give(&store, &["birch", "cedar"]));
+    let read = store.repository_watches().unwrap().remove(0);
+    assert!(give(&store, &["birch", "elm"]));
+    assert!(!store
+        .reconcile_watch_projects(&read, Some(&"birch".into()), Some("entorhinal"))
+        .unwrap());
+    assert_eq!(projects(&store), ["birch", "elm"]);
+
+    // A person's label takes the others away, also when an older version of
+    // this program writes it.
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE trigger_subscriptions SET project_id='alder', project_source='hand'
+             WHERE subscription_id=?1",
+            [&id],
+        )
+    });
+    let others: i64 = store.sql_for_test(|conn| {
+        conn.query_row(
+            "SELECT count(*) FROM trigger_subscriptions WHERE other_projects IS NOT NULL",
+            [],
+            |row| row.get(0),
+        )
+    });
+    assert_eq!(others, 0);
+    assert_eq!(projects(&store), ["alder"]);
+}
+
+/// Watches and events from the version before have the one project they had.
+#[test]
+fn migration_119_starts_with_no_other_projects() {
+    use crate::storage::MIGRATIONS;
+    let scratch = Scratch::database("several-projects-migration");
+    let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
+    let index = MIGRATIONS
+        .iter()
+        .position(|migration| migration.version == 119)
+        .unwrap();
+    let before = cortexkit_store::open_sqlite(&descriptor).unwrap();
+    before.migrate("plexus", &MIGRATIONS[..index]).unwrap();
+    before
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(
+                "INSERT INTO github_app_repositories VALUES (7,'example/app',42);
+                 INSERT INTO github_app_watches
+                     VALUES (7,'example/app','cedar','github-app:7',1,NULL);",
+            )
+        })
+        .unwrap();
+    drop(before);
+    let store = PlexusStore::open(&descriptor).unwrap();
+    let watch = store.github_app_watches().unwrap().remove(0);
+    assert_eq!(watch.project_id, "cedar");
+    assert!(watch.other_projects.is_empty());
+}

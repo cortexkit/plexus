@@ -3,7 +3,7 @@
 //! key, so nothing here loads one without need.
 
 use super::event_outbox::{waiting_notices, EventHeaders, OutboxCursor, OutboxVersion};
-use super::{PlexusStore, StoreError};
+use super::{watch_projects, PlexusStore, StoreError};
 use rusqlite::OptionalExtension;
 use std::collections::BTreeSet;
 
@@ -42,12 +42,17 @@ fn notice_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(EventNotice, OutboxC
         created_at_ms: row.get("created_at_ms")?,
         event_key: event_key.clone(),
     };
+    let project: Option<String> = row.get("project")?;
     let notice = EventNotice {
         event_key,
         event_name: row.get("event_name")?,
         headers: EventHeaders {
             repo: row.get("repo")?,
-            project: row.get("project")?,
+            other_projects: watch_projects::from_column(
+                project.as_deref(),
+                row.get("other_projects")?,
+            ),
+            project,
             pr: row.get("pr")?,
             branch: row.get("branch")?,
             conclusion: row.get("conclusion")?,
@@ -96,7 +101,7 @@ impl PlexusStore {
         });
         self.inner.with_read(|conn| {
             conn.prepare(&format!(
-                "SELECT o.event_key,o.event_name,o.repo,o.project,o.pr,o.branch,o.conclusion,
+                "SELECT o.event_key,o.event_name,o.repo,o.project,o.other_projects,o.pr,o.branch,o.conclusion,
                     o.agent,o.created_at_ms,{digest} {}",
                 waiting_notices(version)
             ))?

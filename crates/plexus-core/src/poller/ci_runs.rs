@@ -698,7 +698,7 @@ where
                         false,
                         floor,
                         repo_name,
-                        sub.project_id.clone(),
+                        sub,
                     ) {
                         Ok(CiItem::Event(event)) => events.push(*event),
                         Ok(CiItem::BelowAgeFloor(id)) => {
@@ -720,15 +720,7 @@ where
                     });
                 }
                 examined += 1;
-                match ci_event(
-                    run,
-                    &meta,
-                    None,
-                    true,
-                    floor,
-                    repo_name,
-                    sub.project_id.clone(),
-                ) {
+                match ci_event(run, &meta, None, true, floor, repo_name, sub) {
                     Ok(CiItem::Event(event)) => events.push(*event),
                     Ok(CiItem::BelowAgeFloor(id)) => {
                         dropped.push((id, DropReason::OlderThanWatermark))
@@ -1078,7 +1070,7 @@ fn ci_event(
     is_run: bool,
     floor: i64,
     repo: &str,
-    project: Option<String>,
+    sub: &TriggerSubscription,
 ) -> Result<CiItem, ()> {
     let conclusion = completed_conclusion(&body).ok_or(())?.to_owned();
     let activity_at_ms =
@@ -1127,7 +1119,8 @@ fn ci_event(
         ci_run: run_attribution.cloned(),
         headers: EventHeaders {
             repo: repo.into(),
-            project,
+            project: sub.project_id.clone(),
+            other_projects: sub.other_projects.clone(),
             branch: meta.head_branch.clone(),
             conclusion: Some(conclusion),
             pr: (meta.pull_requests.len() == 1)
@@ -3486,7 +3479,10 @@ mod tests {
                     "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms) VALUES ('owner/repo',{id},1,2)"
                 ));
             }
-            f.sql("UPDATE trigger_subscriptions SET project_id='project-ci',project_source='hand'");
+            f.sql(
+                "UPDATE trigger_subscriptions SET project_id='project-ci',
+                 project_source='entorhinal',other_projects='[\"project-two\"]'",
+            );
             f.add(
                 run(1, 2, f.now, "completed", Some("failure")),
                 vec![job(5, f.now, Some("failure"))],
@@ -3506,6 +3502,7 @@ mod tests {
             for m in &markers {
                 assert_eq!(m.headers.repo, "owner/repo");
                 assert_eq!(m.headers.project.as_deref(), Some("project-ci"));
+                assert_eq!(m.headers.other_projects, ["project-two"]);
                 assert_eq!(m.headers.branch.as_deref(), Some("feature"));
                 assert_eq!(m.headers.pr.as_deref(), Some("42"));
                 assert_eq!(m.headers.conclusion.as_deref(), Some("failure"));

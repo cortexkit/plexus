@@ -20,7 +20,6 @@ const NAMED: usize = 5;
 
 /// Read what the sentences are made from into the cached health metrics.
 pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
-    metrics["contestedRepositories"] = json!(store.contested_repositories());
     let mut put = |name: &str, value: Result<Value, String>| match value {
         Ok(value) => metrics[name] = value,
         Err(error) => {
@@ -175,12 +174,6 @@ pub(crate) fn notes(metrics: &Value) -> Vec<String> {
              it again"
         ));
     }
-    if let Some(names) = names(&metrics["contestedRepositories"]) {
-        notes.push(format!(
-            "more than one project has a folder of {names}, so no Fonso hears about it; keep the \
-             folder in one project"
-        ));
-    }
     notes.extend(failing_watches(&metrics["failingWatches"]));
     notes.extend(held_tools(&metrics["heldTools"]));
     notes.extend(connection_problems(&metrics["connectionProblems"]));
@@ -327,15 +320,10 @@ mod tests {
     }
 
     #[test]
-    fn contested_repositories_and_the_bots_own_sentences_are_shown() {
+    fn the_bots_own_sentences_are_shown() {
         assert_eq!(
-            notes(&json!({"contestedRepositories":["owner/repo"],
-                "botPermissions":{"notes":["a sentence about a bot"]}})),
-            [
-                "more than one project has a folder of owner/repo, so no Fonso hears about it; \
-                 keep the folder in one project",
-                "a sentence about a bot",
-            ]
+            notes(&json!({"botPermissions":{"notes":["a sentence about a bot"]}})),
+            ["a sentence about a bot"]
         );
     }
 

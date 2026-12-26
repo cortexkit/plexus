@@ -1,5 +1,8 @@
-//! Keep GitHub watches and their project labels aligned with repository
+//! Keep GitHub watches and their projects aligned with repository
 //! ownership reported by the entorhinal project registry.
+//!
+//! A repository can be in several projects of the person. All of them hear about
+//! it, so a second project neither ends a watch nor keeps one from being made.
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,7 +18,7 @@ use serde_json::Value;
 
 use crate::github_identity::PrefrontalRoutePeer;
 use crate::storage::github_app::FormerNames;
-use crate::storage::{PlexusStore, WatchConsent};
+use crate::storage::{PlexusStore, WatchConsent, WatchProjects};
 
 pub const RECONCILE_INTERVAL_MS: i64 = 3_600_000;
 /// How long after a pass that ran out of time the next one goes on.
@@ -45,7 +48,8 @@ pub(crate) const WATCHING_CONNECTIONS: [&str; 4] = [
 pub enum RemoteResolution {
     Found(String),
     None,
-    Ambiguous,
+    /// Folders of several projects have it.
+    Several(BTreeSet<String>),
     Unavailable,
 }
 
@@ -88,7 +92,13 @@ impl RepositoryRegistry for EntorhinalRepositoryRegistry {
                 RemoteResolution::Found(found.project_id)
             }
             ResolveRemoteStatus::None => RemoteResolution::None,
-            ResolveRemoteStatus::Ambiguous(_) => RemoteResolution::Ambiguous,
+            ResolveRemoteStatus::Ambiguous(ambiguous) => {
+                let named: BTreeSet<String> = ambiguous.project_ids.into_iter().collect();
+                if named.is_empty() || named.iter().any(|project| project.trim().is_empty()) {
+                    return RemoteResolution::Unavailable;
+                }
+                RemoteResolution::Several(named)
+            }
             ResolveRemoteStatus::Other(_) => RemoteResolution::Unavailable,
             _ => RemoteResolution::Unavailable,
         }
@@ -127,7 +137,22 @@ pub(crate) struct RepositoryWatch {
     pub owner: String,
     pub repo: String,
     pub project_id: Option<String>,
+    /// The projects that have the repository beside that one, sorted.
+    pub other_projects: Vec<String>,
     pub source: Option<String>,
+}
+
+impl RepositoryWatch {
+    /// Whether the registry's answers decide about its projects. A label that a
+    /// person set is theirs.
+    fn by_registry(&self) -> bool {
+        self.source.as_deref() == Some("entorhinal")
+    }
+
+    /// The project on its label and the others.
+    pub(crate) fn projects(&self) -> impl Iterator<Item = &String> {
+        self.project_id.iter().chain(&self.other_projects)
+    }
 }
 
 #[derive(Default, Debug)]
@@ -143,9 +168,6 @@ pub struct OwnershipReport {
     pub deferred_hand: Vec<String>,
     pub unbound_owned_remotes: Vec<String>,
     pub ci_connection_absent: bool,
-    /// Repositories that more than one project claims. None of them gets the
-    /// notices.
-    pub contested: Vec<String>,
 }
 
 /// Why a pass ended before it had asked about every repository.
@@ -403,9 +425,14 @@ fn reconcile_with_budget(
 ) -> Result<OwnershipReport, StoreError> {
     let mut watches = store.repository_watches()?;
     watches.extend(store.key_made_ci_watches()?);
+    let former = store.github_app_former_names()?;
+    progress.go_by(&former);
     let mut pass = Pass {
         store,
-        projects: Projects::new(registry, progress.take_answers(now_ms)),
+        projects: Projects {
+            former,
+            ..Projects::new(registry, progress.take_answers(now_ms))
+        },
         now_ms,
         elapsed,
         hand: watches
@@ -443,10 +470,14 @@ fn reconcile_with_budget(
                 None => report.ci_connection_absent = true,
             }
         } else {
+            let projects = WatchProjects::with_label(
+                issue.project_id.as_deref(),
+                &issue.projects().cloned().collect(),
+            );
             for watch in existing {
-                report.changed += store.reconcile_watch_project(
+                report.changed += store.reconcile_watch_projects(
                     watch,
-                    issue.project_id.as_deref(),
+                    projects.as_ref(),
                     issue.source.as_deref(),
                 )? as usize;
             }
@@ -484,8 +515,8 @@ struct Pass<'a, E> {
 }
 
 impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
-    /// Give each of `watches` the label of the project that owns its repository
-    /// now, or end it when nothing is left that it rests on.
+    /// Give each of `watches` the projects that have its repository now, or end
+    /// it when nothing is left that it rests on.
     fn update_watches(
         &mut self,
         watches: &[RepositoryWatch],
@@ -495,53 +526,27 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
         resume_order(&mut repos, after);
         for ((owner, repo), watches) in repos {
             let repository = format!("{owner}/{repo}");
-            let (resolution, elsewhere) = self.projects.resolve(&owner, &repo);
-            if let RemoteResolution::Found(project) = &resolution {
-                self.store
-                    .note_repository_place(&repository, project, elsewhere)?;
-            }
-            if resolution == RemoteResolution::Unavailable {
+            let Some(owners) = self.projects.resolve(&owner, &repo) else {
                 return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
-            }
+            };
+            self.note_places(&repository, &owners)?;
+            let named = watches
+                .iter()
+                .filter(|watch| watch.by_registry())
+                .flat_map(|watch| watch.projects())
+                .cloned()
+                .collect();
+            let members = Members::of(
+                self.store,
+                &mut self.projects,
+                &repository,
+                &named,
+                &owners,
+                self.now_ms,
+            )?;
+            let label = common_label(&watches, &members.now);
             for watch in watches {
-                if self.hand.remove(&watch.id)
-                    && matches!(
-                        resolution,
-                        RemoteResolution::None | RemoteResolution::Ambiguous
-                    )
-                {
-                    self.report.unconfirmed_hand.push(watch.id.clone());
-                }
-                let Some(Standing { unlabelled, gone }) = standing(
-                    self.store,
-                    &mut self.projects,
-                    &repository,
-                    watch
-                        .project_id
-                        .as_deref()
-                        .filter(|_| watch.source.as_deref() == Some("entorhinal")),
-                    &resolution,
-                    self.now_ms,
-                )?
-                else {
-                    continue;
-                };
-                if gone && self.store.end_key_made_watch(watch)? {
-                    self.report.changed += 1;
-                    continue;
-                }
-                let target = match &resolution {
-                    RemoteResolution::Found(project) => Some(Some(project.as_str())),
-                    _ if unlabelled => Some(None),
-                    _ => None,
-                };
-                if let Some(target) = target {
-                    self.report.changed += self.store.reconcile_watch_project(
-                        watch,
-                        target,
-                        target.map(|_| "entorhinal"),
-                    )? as usize;
-                }
+                self.update_watch(watch, &owners, &members, label)?;
             }
             let stopped =
                 Stopped::when_out_of_time(&mut self.projects, (self.elapsed)(), (owner, repo));
@@ -550,6 +555,56 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
             }
         }
         Ok(None)
+    }
+
+    fn update_watch(
+        &mut self,
+        watch: &RepositoryWatch,
+        owners: &Owners,
+        members: &Members,
+        label: Option<&str>,
+    ) -> Result<(), StoreError> {
+        if self.hand.remove(&watch.id) && owners.len() != 1 {
+            self.report.unconfirmed_hand.push(watch.id.clone());
+        }
+        let projects = if watch.by_registry() && members.now.is_empty() {
+            if self.store.end_key_made_watch(watch)? {
+                self.report.changed += 1;
+                return Ok(());
+            }
+            // Watches are shared between computers. A project without a folder
+            // here was set on another computer, which may know a repository of
+            // it that this one doesn't, so it stays on the watch.
+            let elsewhere = watch
+                .projects()
+                .filter(|project| members.lost_elsewhere.contains(*project))
+                .cloned()
+                .collect();
+            WatchProjects::with_label(watch.project_id.as_deref(), &elsewhere)
+        } else if watch.by_registry()
+            || owners.len() == 1
+            || (!owners.is_empty() && watch.source.is_none())
+        {
+            WatchProjects::with_label(label, &members.now)
+        } else {
+            // A label that a person set stays alone while several projects have
+            // the repository, or none. Without an owner, a watch without a label
+            // gets none either.
+            return Ok(());
+        };
+        let source = projects.as_ref().map(|_| "entorhinal");
+        self.report.changed +=
+            self.store
+                .reconcile_watch_projects(watch, projects.as_ref(), source)? as usize;
+        Ok(())
+    }
+
+    fn note_places(&self, repository: &str, owners: &Owners) -> Result<(), StoreError> {
+        for (project, elsewhere) in owners {
+            self.store
+                .note_repository_place(repository, project, *elsewhere)?;
+        }
+        Ok(())
     }
 
     /// Make the missing watches of the repositories that the projects claim.
@@ -576,27 +631,20 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
                     .push(format!("{owner}/{repo}"));
                 continue;
             };
-            match sole_owner(&mut self.projects, &owner, &repo, &claimants) {
-                Ownership::Contested => {
-                    self.report.contested.push(format!("{owner}/{repo}"));
-                    continue;
-                }
-                Ownership::Sole { project, elsewhere } => {
-                    let (store, now_ms) = (self.store, self.now_ms);
-                    store.note_repository_place(&format!("{owner}/{repo}"), &project, elsewhere)?;
-                    self.report.created += store
-                        .create_repository_watches(&owner, &repo, &project, consent, now_ms)?;
+            let Some(owners) = self.projects.resolve(&owner, &repo) else {
+                return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
+            };
+            if let Some(projects) = confirmed(&owners, &claimants) {
+                self.note_places(&format!("{owner}/{repo}"), &owners)?;
+                let (store, now_ms) = (self.store, self.now_ms);
+                self.report.created +=
+                    store.create_repository_watches(&owner, &repo, &projects, consent, now_ms)?;
+                self.report.created +=
+                    store.create_release_watch(&owner, &repo, &projects, now_ms)?;
+                if consent == WatchConsent::Key {
                     self.report.created +=
-                        store.create_release_watch(&owner, &repo, &project, now_ms)?;
-                    if consent == WatchConsent::Key {
-                        self.report.created +=
-                            store.create_key_ci_watch(&owner, &repo, &project, now_ms)?;
-                    }
+                        store.create_key_ci_watch(&owner, &repo, &projects, now_ms)?;
                 }
-                Ownership::Unanswered => {
-                    return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
-                }
-                Ownership::Unconfirmed => {}
             }
             let stopped =
                 Stopped::when_out_of_time(&mut self.projects, (self.elapsed)(), (owner, repo));
@@ -608,114 +656,9 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
     }
 }
 
-/// What the registry says about the project of an existing watch.
-struct Standing {
-    /// The watch's label doesn't hold any more.
-    unlabelled: bool,
-    /// The project lost the repository for good, so nothing is left that a
-    /// watch made without anyone asking for it rests on.
-    gone: bool,
-}
-
-/// Whether the watch of `repository` for `project` still has its ground.
-/// `resolution` says whose repository it is now, and `project` is empty for a
-/// watch whose label the registry didn't set. `None` means that a folder of the
-/// project couldn't be read, so nothing about its watches may change.
-fn standing(
-    store: &PlexusStore,
-    projects: &mut Projects,
-    repository: &str,
-    project: Option<&str>,
-    resolution: &RemoteResolution,
-    now_ms: i64,
-) -> Result<Option<Standing>, StoreError> {
-    let Some(project) = project.filter(
-        |project| !matches!(resolution, RemoteResolution::Found(found) if found == project),
-    ) else {
-        return Ok(Some(Standing {
-            unlabelled: false,
-            gone: false,
-        }));
-    };
-    let folder = projects
-        .listed()
-        .map(|reply| project_folder(reply, project));
-    // A folder on a disk that is off looks like one with another `origin`. It
-    // says nothing about the watches of its project.
-    if folder == Some(ProjectFolder::Unread) {
-        return Ok(None);
-    }
-    let unowned = matches!(
-        resolution,
-        RemoteResolution::None | RemoteResolution::Ambiguous
-    );
-    // The project still has the repository, but so does another one.
-    let contested = *resolution == RemoteResolution::Ambiguous
-        && repository
-            .split_once('/')
-            .is_some_and(|(owner, repo)| projects.claimants(owner, repo).contains(project));
-    // Without a project, nothing is left that a watch made for the person's key
-    // or for CortexKit's GitHub app rests on. A second claim, or a folder that
-    // was here, decides that at once. What another computer had, or a project
-    // that this one never saw, is only gone when nobody has reported it for
-    // days.
-    let gone = match (unowned, folder) {
-        _ if contested => true,
-        (true, Some(folder))
-            if folder
-                != (ProjectFolder::Elsewhere {
-                    shares_listed: false,
-                }) =>
-        {
-            store.repository_is_gone(repository, project, folder == ProjectFolder::Here, now_ms)?
-        }
-        _ => false,
-    };
-    // Watches are shared between computers. A label naming a project without a
-    // folder here was set on another computer, which may know a repository of
-    // it that this one doesn't, so it stays.
-    let unlabelled = contested || (gone && folder == Some(ProjectFolder::Here));
-    Ok(Some(Standing { unlabelled, gone }))
-}
-
-/// Who a repository without a watch belongs to.
-enum Ownership {
-    Sole {
-        project: String,
-        elsewhere: bool,
-    },
-    Contested,
-    /// The registry gave no answer.
-    Unanswered,
-    /// The registry names nobody, or somebody else than its own project list.
-    Unconfirmed,
-}
-
-/// Two projects claiming the same remote must not get competing watches, so
-/// there has to be exactly one. Its ownership is confirmed with
-/// `resolve_remote` before anything is made from the project list.
-fn sole_owner(
-    projects: &mut Projects,
-    owner: &str,
-    repo: &str,
-    claimants: &BTreeSet<String>,
-) -> Ownership {
-    if claimants.len() != 1 {
-        return Ownership::Contested;
-    }
-    match projects.resolve(owner, repo) {
-        (RemoteResolution::Found(project), elsewhere) if claimants.contains(&project) => {
-            Ownership::Sole { project, elsewhere }
-        }
-        (RemoteResolution::Unavailable, _) => Ownership::Unanswered,
-        _ => Ownership::Unconfirmed,
-    }
-}
-
-/// Whose each repository is, by its lowercase `(owner, name)`, and whether only
-/// another computer has a checkout of it. An answer that also covers former names
-/// is kept under the present one.
-type Answers = BTreeMap<(String, String), (RemoteResolution, bool)>;
+/// Whose each repository is, by its lowercase `(owner, name)`. An answer that
+/// also covers former names is kept under the present one.
+type Answers = BTreeMap<(String, String), Owners>;
 
 /// The projects that claim each repository, by its lowercase `(owner, name)`.
 type Claims = BTreeMap<(String, String), BTreeSet<String>>;
@@ -726,14 +669,17 @@ type Claims = BTreeMap<(String, String), BTreeSet<String>>;
 struct Projects<'a> {
     registry: &'a dyn RepositoryRegistry,
     listed: Option<Option<EnumerateReply>>,
-    claimed: Option<Claims>,
     resolved: Answers,
     /// The registry was asked about a repository since the budget was looked at.
     asked: bool,
-    /// The former names that count as the present ones. Empty in the pass for
-    /// polled watches: such a watch asks GitHub by the name in the folder's
-    /// address, and GitHub redirects it.
+    /// The names of the repositories that have or had several. A folder with one
+    /// of them counts for the others.
     former: FormerNames,
+    /// Somebody must have a folder with the very name that is asked about, or
+    /// else nobody has the repository. This is for polled watches: one asks
+    /// GitHub by the name in the folder's address, so it ends when the last
+    /// folder has another address.
+    by_own_name: bool,
 }
 
 impl<'a> Projects<'a> {
@@ -742,10 +688,10 @@ impl<'a> Projects<'a> {
         Self {
             registry,
             listed: None,
-            claimed: None,
             resolved: known,
             asked: false,
             former: FormerNames::default(),
+            by_own_name: true,
         }
     }
 
@@ -756,7 +702,6 @@ impl<'a> Projects<'a> {
         if matches!(self.listed, Some(None)) {
             answers.clear();
         }
-        answers.retain(|_, (resolution, _)| *resolution != RemoteResolution::Unavailable);
         answers
     }
 
@@ -773,83 +718,52 @@ impl<'a> Projects<'a> {
         Some(under_present_names(claimed, &self.former))
     }
 
-    /// The projects that have a checkout of a repository, on this computer or
-    /// another one. Empty when the project list didn't come.
-    fn claimants(&mut self, owner: &str, repo: &str) -> BTreeSet<String> {
-        if self.claimed.is_none() {
-            self.claimed = self.claims();
-        }
-        self.claimed
-            .as_ref()
-            .and_then(|claimed| claimed.get(&(owner.to_owned(), repo.to_owned())))
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    /// The project a repository belongs to, and whether only another computer
-    /// has a checkout of it. `resolve_remote` answers only for the folders on
-    /// this computer, so the project list has to say whose checkout another
-    /// computer has. With one project here and another one there, the
-    /// repository belongs to neither, as with two folders here. It is asked by the
-    /// present name, and a folder with a former one counts just the same.
-    fn resolve(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
+    /// Every project that has a repository. `None` when the registry gives no
+    /// answer. `resolve_remote` answers only for the folders on this computer, so
+    /// the project list has to say whose checkout another computer has.
+    ///
+    /// A folder with another name of the same repository counts as well. A change
+    /// has one notice, so when two projects have the repository under two names,
+    /// the watch that finds it first has to speak to both.
+    fn resolve(&mut self, owner: &str, repo: &str) -> Option<Owners> {
         let name = (owner.to_owned(), repo.to_owned());
         if let Some(known) = self.resolved.get(&name) {
-            return known.clone();
+            return Some(known.clone());
         }
         self.asked = true;
-        let answer = self.ask(owner, repo);
+        let answer = self.ask(owner, repo)?;
         self.resolved.insert(name, answer.clone());
-        answer
+        Some(answer)
     }
 
-    fn ask(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
-        let present = format!("{owner}/{repo}");
-        let mut names = vec![(owner.to_owned(), repo.to_owned())];
-        names.extend(
-            self.former
-                .of(&present)
-                .filter_map(|former| former.split_once('/'))
-                .map(|(owner, repo)| (owner.to_owned(), repo.to_owned())),
-        );
-        let mut here = BTreeSet::new();
-        for (owner, repo) in &names {
+    fn ask(&mut self, owner: &str, repo: &str) -> Option<Owners> {
+        let names = self.former.names_of(&format!("{owner}/{repo}"));
+        let mut owners = Owners::new();
+        for (position, name) in names.iter().enumerate() {
+            if position > 0 && owners.is_empty() && self.by_own_name {
+                break;
+            }
+            let Some((owner, repo)) = name.split_once('/') else {
+                continue;
+            };
             match self.registry.resolve_remote(owner, repo) {
                 RemoteResolution::None => {}
                 RemoteResolution::Found(project) => {
-                    here.insert(project);
+                    owners.insert(project, false);
                 }
-                unclear => return (unclear, false),
+                RemoteResolution::Several(projects) => {
+                    owners.extend(projects.into_iter().map(|project| (project, false)));
+                }
+                RemoteResolution::Unavailable => return None,
+            }
+            let listed = self.listed().map(|listed| listed.projects.as_slice());
+            for project in listed.unwrap_or_default() {
+                if shared_repositories(project).any(|shared| shared == (owner, repo)) {
+                    owners.entry(project.project_id.clone()).or_insert(true);
+                }
             }
         }
-        if let Some(project) = here.pop_first() {
-            let several = !here.is_empty() || self.claimants(owner, repo).len() > 1;
-            let resolution = if several {
-                RemoteResolution::Ambiguous
-            } else {
-                RemoteResolution::Found(project)
-            };
-            return (resolution, false);
-        }
-        let Some(listed) = self.listed() else {
-            return (RemoteResolution::None, false);
-        };
-        let is_it = |shared: (&str, &str)| {
-            names
-                .iter()
-                .any(|(owner, repo)| shared == (owner.as_str(), repo.as_str()))
-        };
-        let mut owners = listed
-            .projects
-            .iter()
-            .filter(|project| shared_repositories(project).any(is_it))
-            .map(|project| &project.project_id);
-        let resolution = match (owners.next(), owners.next()) {
-            (Some(project), None) => RemoteResolution::Found(project.clone()),
-            (Some(_), Some(_)) => RemoteResolution::Ambiguous,
-            (None, _) => RemoteResolution::None,
-        };
-        (resolution, true)
+        Some(owners)
     }
 }
 
@@ -953,7 +867,9 @@ fn under_present_names(claims: Claims, former: &FormerNames) -> Claims {
 }
 
 /// Which of the repositories in `among` (lowercase `owner/name`) belong to one
-/// of `projects` and to no other project, by one reply of the registry. `None`
+/// of `projects` and to no other project, by one reply of the registry. This is
+/// for the one bot that may write to a repository, so it is stricter than what
+/// decides who hears about one. `None`
 /// means that the registry couldn't read a folder of these projects. That must
 /// not look like "they have no repositories".
 pub fn repositories_of(
@@ -977,12 +893,9 @@ pub fn repositories_of(
 /// Whose a repository is, seen from some projects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Claim {
-    /// It belongs to one of them.
+    /// One of them has it. Other projects can have it as well.
     Theirs,
-    /// One of them claims it, and so does another project. Then it belongs to
-    /// none.
-    Several,
-    /// None of them claims it.
+    /// None of them has it.
     NotTheirs,
 }
 
@@ -1037,11 +950,7 @@ impl RepositoryClaims {
     pub fn seen_from(&self, projects: &BTreeSet<String>, repository: &str) -> Option<Claim> {
         let claimants = self.known(repository);
         if !claimants.is_disjoint(projects) {
-            return Some(if claimants.len() == 1 {
-                Claim::Theirs
-            } else {
-                Claim::Several
-            });
+            return Some(Claim::Theirs);
         }
         self.unread
             .is_disjoint(projects)
@@ -1089,9 +998,6 @@ fn run_with_budget(
         .map(|_| now_ms);
     match result {
         Ok(report) => {
-            if report.stopped.is_none() {
-                store.note_contested_repositories(report.contested);
-            }
             tracing::info!(
                 target: "scheduler",
                 changed_count = report.changed,
@@ -1129,6 +1035,9 @@ fn run_with_budget(
     }
 }
 
+#[path = "repository_members.rs"]
+mod members;
+use members::{common_label, confirmed, Members, Owners};
 #[path = "app_repository_ownership.rs"]
 mod app;
 pub use app::run_app_and_report;

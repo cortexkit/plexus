@@ -49,7 +49,7 @@ recorded frames, not additional fields on the wire.
   with a sign-in for CortexKit's GitHub app. `github_app.status` is `connected`,
   or `needs_sign_in` when CortexKit's server refused the sign-in and the person
   has to connect the app again. `repositories` counts what the app may see and
-  `watched` how many of them belong to exactly one project here. Both are absent
+  `watched` how many of them belong to at least one project here. Both are absent
   until this computer has read the list completely for the first time. Every
   computer with the sign-in reads it, so two computers can differ for up to about
   an hour. The whole member is absent without a sign-in; a client must read an

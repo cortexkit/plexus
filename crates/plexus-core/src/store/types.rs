@@ -492,6 +492,10 @@ pub struct TriggerSubscription {
     /// -- so a derived value routes confidently to the WRONG place, which is
     /// worse than refusing to route at all.
     pub project_id: Option<String>,
+    /// The projects that have the watch's repository beside `project_id`,
+    /// sorted. The agents of all of them get its events.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub other_projects: Vec<String>,
     /// The registry agent selected to receive this watch's events.
     ///
     /// `deliver_to` is delivery metadata rather than authority. A consumer reads

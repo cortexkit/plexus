@@ -305,6 +305,9 @@ mod repository_ownership_store;
 pub(crate) use repository_ownership_store::WatchConsent;
 #[path = "store/repository_coverage.rs"]
 pub mod repository_coverage;
+#[path = "store/watch_projects.rs"]
+mod watch_projects;
+pub(crate) use watch_projects::WatchProjects;
 
 #[path = "store/allowlist_upgrade.rs"]
 pub(crate) mod allowlist_upgrade;

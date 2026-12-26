@@ -333,7 +333,8 @@ fn keyed_poll_markers_keep_change_out_of_bodies_and_pr_branch_out_of_headers() {
     let f = Fixture::new(true);
     let watch = f.watch("list_issues");
     f.sql(
-        "UPDATE trigger_subscriptions SET project_id = 'project-p', project_source = 'entorhinal'",
+        "UPDATE trigger_subscriptions SET project_id = 'project-p', project_source = 'entorhinal',
+         other_projects = '[\"project-q\"]'",
     );
     f.mock.set_response_for_method(
         "list_issues",
@@ -365,6 +366,7 @@ fn keyed_poll_markers_keep_change_out_of_bodies_and_pr_branch_out_of_headers() {
         assert_eq!(marker.headers.repo, "owner/repo");
         assert_eq!(marker.event_name, "github_issue_changed");
         assert_eq!(marker.headers.project.as_deref(), Some("project-p"));
+        assert_eq!(marker.headers.other_projects, ["project-q"]);
         assert!(serde_json::from_str::<Value>(&marker.body)
             .unwrap()
             .get("change")

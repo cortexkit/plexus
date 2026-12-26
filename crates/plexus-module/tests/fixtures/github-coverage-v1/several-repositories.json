@@ -12,12 +12,11 @@
           "repository": "example-org/beta"
         },
         {
-          "covered": false,
+          "covered": true,
           "projects": [
             "project-1",
             "project-2"
           ],
-          "reason": "several_projects",
           "repository": "Example-Org/Shared"
         },
         {

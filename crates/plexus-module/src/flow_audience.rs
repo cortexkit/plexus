@@ -252,7 +252,8 @@ pub fn repository_allowed(store: &PlexusStore, audience: &Audience, repository: 
     }
 }
 
-/// Event readers must distinguish a failed lookup from a real exclusion so a
+/// A workspace may read a repository if at least one of the repository's projects
+/// is in it. Event readers must distinguish a failed lookup from a real exclusion so a
 /// transient store error does not cause the consumer to discard the event.
 pub(crate) fn try_repository_allowed(
     store: &PlexusStore,
@@ -263,8 +264,8 @@ pub(crate) fn try_repository_allowed(
         return Ok(true);
     };
     store
-        .entorhinal_repository_project(repository)
-        .map(|project| project.is_some_and(|project| project_ids.contains(&project)))
+        .entorhinal_repository_projects(repository)
+        .map(|projects| project_ids.iter().any(|id| projects.contains(id)))
 }
 
 fn excludes(repository: &str) -> Value {
@@ -478,13 +479,30 @@ mod repository_lookup_tests {
             assert_eq!(excluded["error"]["retryable"], false);
             assert_eq!(excluded, unknown);
         }
-        db.execute("UPDATE trigger_subscriptions SET project_id='project-a' WHERE subscription_id='issue-sub-1'", []).unwrap();
-        for version in [1, 2] {
-            assert!(fetch(&state, &key, version).await.get("result").is_some());
+        let set = |values: &str| {
+            db.execute(
+                &format!(
+                    "UPDATE trigger_subscriptions SET {values} WHERE subscription_id='issue-sub-1'"
+                ),
+                [],
+            )
+            .unwrap();
+        };
+        // One of the repository's projects is enough, on the label or beside it.
+        for (values, allowed) in [
+            ("other_projects='[\"project-a\"]'", true),
+            ("other_projects='[\"project-b\"]'", false),
+            ("other_projects=NULL, project_id='project-a'", true),
+        ] {
+            set(values);
+            for version in [1, 2] {
+                let reply = fetch(&state, &key, version).await;
+                assert_eq!(reply.get("result").is_some(), allowed, "{values}");
+            }
         }
         db.execute_batch("ALTER TABLE connections RENAME COLUMN app_key TO unavailable_app_key")
             .unwrap();
-        assert!(store.entorhinal_repository_project("owner/repo").is_err());
+        assert!(store.entorhinal_repository_projects("owner/repo").is_err());
         for version in [1, 2] {
             assert!(matches!(
                 store

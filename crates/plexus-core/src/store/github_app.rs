@@ -9,7 +9,7 @@
 //! the computer that receives the events uses them, but any of them can become
 //! that one, and all of them show them to the person.
 
-use super::repository_ownership_store::ownership_audit;
+use super::repository_ownership_store::{ownership_audit, with_other_projects};
 use super::*;
 use crate::github_watch::OWNER;
 use std::collections::BTreeMap;
@@ -34,10 +34,19 @@ pub struct AppWatch {
     /// `owner/name` in the spelling of the app's list.
     pub repository: String,
     pub project_id: String,
+    /// The projects that have the repository beside that one, sorted.
+    pub other_projects: Vec<String>,
     pub subscription_id: String,
     pub since_ms: i64,
     /// Changes since then may be missing, and no event has said so yet.
     pub gap_since_ms: Option<i64>,
+}
+
+impl AppWatch {
+    /// The project on its label and the others.
+    pub(crate) fn projects(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.project_id).chain(&self.other_projects)
+    }
 }
 
 /// Whether the relay's sign-in in the vault works.
@@ -138,14 +147,16 @@ fn read_watches(
     params: impl rusqlite::Params,
 ) -> rusqlite::Result<Vec<AppWatch>> {
     conn.prepare(&format!(
-        "SELECT repo_id,repository,project_id,subscription_id,since_ms,gap_since_ms
+        "SELECT repo_id,repository,project_id,subscription_id,since_ms,gap_since_ms,other_projects
          FROM github_app_watches w WHERE {condition} ORDER BY lower(repository),repo_id"
     ))?
     .query_map(params, |row| {
+        let project_id: String = row.get(2)?;
         Ok(AppWatch {
             repository_id: row.get(0)?,
             repository: row.get(1)?,
-            project_id: row.get(2)?,
+            other_projects: watch_projects::from_column(Some(&project_id), row.get(6)?),
+            project_id,
             subscription_id: row.get(3)?,
             since_ms: row.get(4)?,
             gap_since_ms: row.get(5)?,
@@ -221,12 +232,16 @@ impl FormerNames {
         self.current(name).unwrap_or(name)
     }
 
-    /// The former names of the repository that is called `present` now.
-    pub(crate) fn of<'a>(&'a self, present: &'a str) -> impl Iterator<Item = &'a str> {
-        self.0
-            .iter()
-            .filter(move |(_, now)| *now == present)
-            .map(|(former, _)| former.as_str())
+    /// Every name that leads to the repository `name`: that one first, then the
+    /// present one and the other former ones.
+    pub(crate) fn names_of(&self, name: &str) -> Vec<String> {
+        let present = self.present(name);
+        let former = self.0.iter().filter(|(_, now)| *now == present);
+        let others = std::iter::once(present).chain(former.map(|(former, _)| former.as_str()));
+        std::iter::once(name)
+            .chain(others.filter(|other| *other != name))
+            .map(str::to_owned)
+            .collect()
     }
 }
 
@@ -265,8 +280,8 @@ pub(super) struct AppReach {
     /// The list was read, so a repository that isn't in it wasn't chosen.
     list_read: bool,
     /// Every repository of the list as a lowercase `owner/name`, with the
-    /// project of the watch that rests on it.
-    listed: BTreeMap<String, Option<String>>,
+    /// projects of the watch that rests on it. None without a watch.
+    listed: BTreeMap<String, Vec<String>>,
     pub(super) former: FormerNames,
 }
 
@@ -277,9 +292,12 @@ impl AppReach {
         !self.list_read || self.listed.contains_key(self.former.present(repository))
     }
 
-    /// The project of the repository's watch.
-    pub(super) fn project(&self, repository: &str) -> Option<&str> {
-        self.listed.get(self.former.present(repository))?.as_deref()
+    /// The projects of the repository's watch. None without a watch.
+    pub(super) fn projects(&self, repository: &str) -> &[String] {
+        self.listed
+            .get(self.former.present(repository))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 }
 
@@ -295,10 +313,14 @@ pub(super) fn reach(
     }
     let listed = conn
         .prepare(
-            "SELECT lower(r.full_name),w.project_id FROM github_app_repositories r
+            "SELECT lower(r.full_name),w.project_id,w.other_projects FROM github_app_repositories r
              LEFT JOIN github_app_watches w USING(repo_id)",
         )?
-        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([], |row| {
+            let label: Option<String> = row.get(1)?;
+            let others = watch_projects::from_column(label.as_deref(), row.get(2)?);
+            Ok((row.get(0)?, label.into_iter().chain(others).collect()))
+        })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(Some(AppReach {
         list_read: state.read_at_ms.is_some(),
@@ -356,20 +378,28 @@ fn end(conn: &Connection, watch: &AppWatch, reason: &str) -> rusqlite::Result<bo
         (watch.repository_id, &watch.project_id),
     )?;
     if ended != 0 {
-        forget_unused_place(conn, &watch.repository, &watch.project_id)?;
+        for project in watch.projects() {
+            forget_unused_place(conn, &watch.repository, project)?;
+        }
+        let mut detail = serde_json::json!({"reason":reason,"oldProject":watch.project_id});
+        if !watch.other_projects.is_empty() {
+            detail["oldOtherProjects"] = serde_json::json!(watch.other_projects);
+        }
         ownership_audit(
             conn,
             OWNER,
             &watch.subscription_id,
             "retire",
-            &serde_json::json!({"reason":reason,"oldProject":watch.project_id}).to_string(),
+            &detail.to_string(),
         )?;
     }
     Ok(ended != 0)
 }
 
-/// Forget where a project had a repository once no watch rests on that any
-/// more, neither one of the person's key nor one of the app.
+/// Forget where a project had a repository once no watch names it for that any
+/// more, neither a polled one nor one of the app. A suspended watch keeps its
+/// projects. If the place were forgotten before, that one would look like a
+/// project never seen here, and would count for some more days.
 pub(super) fn forget_unused_place(
     conn: &Connection,
     repository: &str,
@@ -379,30 +409,35 @@ pub(super) fn forget_unused_place(
         "DELETE FROM watched_repository_places
          WHERE repository=lower(?1) AND project_id=?2
            AND NOT EXISTS (SELECT 1 FROM trigger_subscriptions s
-               WHERE s.made_for_key=1 AND s.status<>'retired' AND s.project_id=?2
+               WHERE (s.project_source='entorhinal' OR s.made_for_key=1) AND s.status<>'retired'
+                 AND (s.project_id=?2 OR ?2 IN (SELECT value FROM json_each(s.other_projects)))
                  AND lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))=lower(?1))
            AND NOT EXISTS (SELECT 1 FROM github_app_watches w
-               WHERE w.project_id=?2 AND lower(w.repository)=lower(?1))",
+               WHERE (w.project_id=?2 OR ?2 IN (SELECT value FROM json_each(w.other_projects)))
+                 AND lower(w.repository)=lower(?1))",
         (repository, project),
     )?;
     Ok(())
 }
 
-/// Give a watch the name that its repository has now. Where its project has the
+/// Give a watch the name that its repository has now. Where its projects have the
 /// repository is known under the name, so that goes along.
 fn rename(conn: &Connection, watch: &AppWatch, name: &str) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE github_app_watches SET repository=?2 WHERE repo_id=?1",
         (watch.repository_id, name),
     )?;
-    conn.execute(
-        "INSERT INTO watched_repository_places(repository,project_id,elsewhere,missing_since_ms)
-         SELECT lower(?2),project_id,elsewhere,missing_since_ms FROM watched_repository_places
-         WHERE repository=lower(?1) AND project_id=?3
-         ON CONFLICT(repository,project_id) DO NOTHING",
-        (&watch.repository, name, &watch.project_id),
-    )?;
-    forget_unused_place(conn, &watch.repository, &watch.project_id)
+    for project in watch.projects() {
+        conn.execute(
+            "INSERT INTO watched_repository_places(repository,project_id,elsewhere,missing_since_ms)
+             SELECT lower(?2),project_id,elsewhere,missing_since_ms FROM watched_repository_places
+             WHERE repository=lower(?1) AND project_id=?3
+             ON CONFLICT(repository,project_id) DO NOTHING",
+            (&watch.repository, name, project),
+        )?;
+        forget_unused_place(conn, &watch.repository, project)?;
+    }
+    Ok(())
 }
 
 /// The relay lost events, or left out what one of them said. A repository that
@@ -742,14 +777,15 @@ impl PlexusStore {
         })
     }
 
-    /// Watch a listed repository that `project` alone owns. The number of
-    /// watches made: zero when it isn't listed any more or is watched already.
+    /// Watch a listed repository that `projects` have. The number of watches
+    /// made: zero when it isn't listed any more or is watched already.
     pub(crate) fn create_github_app_watch(
         &self,
         repository: &str,
-        project: &str,
+        projects: impl Into<WatchProjects>,
         now: i64,
     ) -> Result<usize, StoreError> {
+        let projects = projects.into();
         self.inner.with_overview_write_if(|conn| {
             let listed: Option<(i64, String)> = conn
                 .query_row(
@@ -768,44 +804,73 @@ impl PlexusStore {
             let subscription = format!("{CONNECTION}:{id}");
             conn.execute(
                 "INSERT INTO github_app_watches
-                    (repo_id,repository,project_id,subscription_id,since_ms)
-                 VALUES (?1,?2,?3,?4,?5)",
-                (id, &name, project, &subscription, now),
+                    (repo_id,repository,project_id,subscription_id,since_ms,other_projects)
+                 VALUES (?1,?2,?3,?4,?5,?6)",
+                (
+                    id,
+                    &name,
+                    projects.label(),
+                    &subscription,
+                    now,
+                    watch_projects::to_column(projects.others()),
+                ),
             )?;
             ownership_audit(
                 conn,
                 OWNER,
                 &subscription,
                 "subscribe",
-                &serde_json::json!({"repository":name,"project":project,"connection":CONNECTION})
-                    .to_string(),
+                &with_other_projects(
+                    serde_json::json!({"repository":name,"project":projects.label(),"connection":CONNECTION}),
+                    projects.others(),
+                )
+                .to_string(),
             )?;
             Ok((1, true))
         })
     }
 
-    pub(crate) fn move_github_app_watch(
+    /// Give the watch these projects. Returns whether they are others than
+    /// before.
+    pub(crate) fn set_github_app_watch_projects(
         &self,
         watch: &AppWatch,
-        project: &str,
+        projects: &WatchProjects,
     ) -> Result<bool, StoreError> {
+        if projects.label() == watch.project_id && projects.others() == watch.other_projects {
+            return Ok(false);
+        }
         self.inner.with_conn_fenced(|conn| {
-            let moved = conn.execute(
-                "UPDATE github_app_watches SET project_id=?3 WHERE repo_id=?1 AND project_id=?2",
-                (watch.repository_id, &watch.project_id, project),
+            let changed = conn.execute(
+                "UPDATE github_app_watches SET project_id=?3,other_projects=?4
+                 WHERE repo_id=?1 AND project_id=?2",
+                (
+                    watch.repository_id,
+                    &watch.project_id,
+                    projects.label(),
+                    watch_projects::to_column(projects.others()),
+                ),
             )?;
-            if moved != 0 {
-                forget_unused_place(conn, &watch.repository, &watch.project_id)?;
+            if changed != 0 {
+                let now = projects.all();
+                for gone in watch.projects().filter(|project| !now.contains(*project)) {
+                    forget_unused_place(conn, &watch.repository, gone)?;
+                }
+                let mut detail =
+                    serde_json::json!({"oldProject":watch.project_id,"project":projects.label()});
+                if !watch.other_projects.is_empty() || !projects.others().is_empty() {
+                    detail["oldOtherProjects"] = serde_json::json!(watch.other_projects);
+                    detail["otherProjects"] = serde_json::json!(projects.others());
+                }
                 ownership_audit(
                     conn,
                     OWNER,
                     &watch.subscription_id,
                     "set_project",
-                    &serde_json::json!({"oldProject":watch.project_id,"project":project})
-                        .to_string(),
+                    &detail.to_string(),
                 )?;
             }
-            Ok(moved != 0)
+            Ok(changed != 0)
         })
     }
 

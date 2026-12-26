@@ -54,6 +54,13 @@ fn pass_from(
     .unwrap()
 }
 
+/// The projects of the only watch, the one on its label first.
+fn projects_of_the_watch(store: &PlexusStore) -> Vec<String> {
+    let watches = store.github_app_watches().unwrap();
+    assert_eq!(watches.len(), 1);
+    watches[0].projects().cloned().collect()
+}
+
 fn watched(store: &PlexusStore) -> Vec<(String, String)> {
     store
         .github_app_watches()
@@ -71,10 +78,9 @@ fn pair(name: &str, project: &str) -> (String, String) {
     (name.into(), project.into())
 }
 
-/// Only what the person chose for the app and what exactly one project has is
-/// heard.
+/// Only what the person chose for the app and what a project has is heard.
 #[test]
-fn a_chosen_repository_of_exactly_one_project_gets_a_watch() {
+fn a_chosen_repository_gets_a_watch_for_all_its_projects() {
     let (store, _, _) = fixture();
     store
         .replace_github_app_repositories(
@@ -95,30 +101,29 @@ fn a_chosen_repository_of_exactly_one_project_gets_a_watch() {
         ],
     );
     registry.answer("org", "mine", found("one"));
-    registry.answer("org", "shared", RemoteResolution::Ambiguous);
+    registry.answer("org", "shared", several(&["two", "one"]));
     registry.answer("org", "not-chosen", found("one"));
 
     let report = pass(&store, &registry, 5);
-    assert_eq!(report.created, 1);
-    assert_eq!(report.contested, ["org/shared"]);
+    assert_eq!(report.created, 2);
     let watches = store.github_app_watches().unwrap();
-    assert_eq!(watches.len(), 1);
+    assert_eq!(watches.len(), 2);
     assert_eq!(watches[0].repository, "Org/Mine");
     assert_eq!(watches[0].project_id, "one");
+    assert!(watches[0].other_projects.is_empty());
     assert_eq!(watches[0].subscription_id, "github-app:1");
     assert_eq!(watches[0].since_ms, 5);
+    assert_eq!(watches[1].repository, "org/shared");
+    assert_eq!(watches[1].project_id, "one");
+    assert_eq!(watches[1].other_projects, ["two"]);
 
     // The next pass finds everything in order.
     let report = pass(&store, &registry, 6);
     assert_eq!((report.created, report.changed), (0, 0));
-
-    let resume = OwnershipResume::default();
-    assert_eq!(run_app_and_report(&store, &registry, 7, &resume), None);
-    assert_eq!(store.contested_repositories(), ["org/shared"]);
 }
 
 #[test]
-fn another_project_takes_the_watch_over_and_a_second_claim_ends_it() {
+fn another_project_takes_the_watch_over_and_the_first_one_joins_it() {
     let (store, _, _) = fixture();
     store
         .replace_github_app_repositories(&[listed(1, "org/repo")], 1)
@@ -141,10 +146,10 @@ fn another_project_takes_the_watch_over_and_a_second_claim_ends_it() {
         &registry,
         vec![project("one", &["org/repo"]), project("two", &["org/repo"])],
     );
-    registry.answer("org", "repo", RemoteResolution::Ambiguous);
-    let report = pass(&store, &registry, 3);
-    assert_eq!(report.contested, ["org/repo"]);
-    assert_eq!(watched(&store), []);
+    registry.answer("org", "repo", several(&["one", "two"]));
+    assert_eq!(pass(&store, &registry, 3).changed, 1);
+    assert_eq!(projects_of_the_watch(&store), ["two", "one"]);
+    assert_eq!(pass(&store, &registry, 4).changed, 0);
 }
 
 /// A project without a folder on this computer, whose folders on another one
@@ -158,9 +163,9 @@ fn project_elsewhere(id: &str, repositories: &[&str]) -> Value {
 }
 
 /// `resolve_remote` knows only the folder on this computer, so it goes on
-/// naming that project.
+/// naming that project. The label stays with the project that was there first.
 #[test]
-fn a_second_claim_from_another_computer_ends_the_watch() {
+fn a_second_project_on_another_computer_joins_the_watch() {
     for owner_is_here in [true, false] {
         let (store, _, _) = fixture();
         store
@@ -169,30 +174,20 @@ fn a_second_claim_from_another_computer_ends_the_watch() {
         let registry = Registry::empty();
         let here = project("here", &["org/repo"]);
         let there = project_elsewhere("there", &["org/repo"]);
-        let (first, answer) = if owner_is_here {
-            (&here, found("here"))
+        let (first, answer, expected) = if owner_is_here {
+            (&here, found("here"), ["here", "there"])
         } else {
-            (&there, RemoteResolution::None)
+            (&there, RemoteResolution::None, ["there", "here"])
         };
         set(&registry, vec![first.clone()]);
         registry.answer("org", "repo", answer);
         pass(&store, &registry, 1);
-        assert_eq!(store.github_app_watches().unwrap().len(), 1);
+        assert_eq!(projects_of_the_watch(&store), expected[..1]);
 
-        // The folder of the first project is on a disk that is off.
         registry.answer("org", "repo", found("here"));
-        if owner_is_here {
-            let mut off = project("here", &["org/repo"]);
-            off["rootRecords"][0]["identity"] = json!("unverifiable");
-            set(&registry, vec![off, there.clone()]);
-            assert_eq!(pass(&store, &registry, 2).changed, 0);
-        }
-
         set(&registry, vec![here, there]);
-        let report = pass(&store, &registry, 3);
-        assert_eq!(report.changed, 1, "owner is here: {owner_is_here}");
-        assert_eq!(report.contested, ["org/repo"]);
-        assert_eq!(watched(&store), []);
+        assert_eq!(pass(&store, &registry, 2).changed, 1);
+        assert_eq!(projects_of_the_watch(&store), expected);
     }
 }
 
@@ -346,35 +341,6 @@ fn slow_answers_are_asked_for_once_and_the_match_ends() {
     assert_eq!(watched(&store).len(), 3);
 }
 
-/// After a stop the claims are gone through before the watches, so the watch of
-/// a repository with two claims ends only after them.
-#[test]
-fn a_second_claim_is_named_also_when_the_claims_come_first() {
-    let (store, _, _) = fixture();
-    store
-        .replace_github_app_repositories(&[listed(1, "org/repo")], 1)
-        .unwrap();
-    let registry = Registry::empty();
-    set(&registry, vec![project("one", &["org/repo"])]);
-    registry.answer("org", "repo", found("one"));
-    pass(&store, &registry, 1);
-
-    let mut progress = Progress::default();
-    registry.answer("org", "repo", RemoteResolution::Unavailable);
-    assert!(pass_from(&store, &registry, 2, &mut progress, 0)
-        .stopped
-        .is_some());
-    set(
-        &registry,
-        vec![project("one", &["org/repo"]), project("two", &["org/repo"])],
-    );
-    registry.answer("org", "repo", RemoteResolution::Ambiguous);
-    let report = pass_from(&store, &registry, 3, &mut progress, 0);
-    assert_eq!(report.stopped, None);
-    assert_eq!(report.contested, ["org/repo"]);
-    assert_eq!(watched(&store), []);
-}
-
 fn list(store: &PlexusStore, repositories: &[(i64, &str)], now: i64) {
     let repositories: Vec<_> = repositories
         .iter()
@@ -407,7 +373,6 @@ fn a_watch_goes_on_after_a_rename_and_a_transfer() {
         list(&store, &[(1, name)], now);
         let report = pass(&store, &registry, now);
         assert_eq!((report.changed, report.created), (0, 0), "{name}");
-        assert!(report.contested.is_empty(), "{name}");
         let mut watch = store.github_app_watches().unwrap().remove(0);
         assert_eq!(watch.repository, name);
         watch.repository.clone_from(&made.repository);
@@ -459,7 +424,7 @@ fn a_renamed_repository_gets_a_watch_where_its_former_name_is_known() {
 }
 
 #[test]
-fn the_old_and_the_new_address_are_two_claims_on_one_repository() {
+fn the_old_and_the_new_address_are_one_repository_of_two_projects() {
     let here = |id: &str, name: &str| (project(id, &[name]), found(id));
     let there = |id: &str, name: &str| (project_elsewhere(id, &[name]), RemoteResolution::None);
     for second in [
@@ -481,8 +446,8 @@ fn the_old_and_the_new_address_are_two_claims_on_one_repository() {
         set(&registry, vec![one, second.0]);
         let report = pass(&store, &registry, 2);
         assert_eq!((report.changed, report.created), (1, 0));
-        assert_eq!(report.contested, ["jonas/store"]);
-        assert_eq!(watched(&store), []);
+        assert_eq!(watched(&store), [pair("jonas/store", "one")]);
+        assert_eq!(projects_of_the_watch(&store), ["one", "two"]);
     }
 
     // One project with a folder of each address has the repository alone.
@@ -552,5 +517,6 @@ fn an_answer_from_before_a_rename_is_asked_for_again() {
     list(&store, &[(1, "jonas/store"), listed[1]], 2);
     list(&store, &listed, 3);
     pass_from(&store, &registry, 3, &mut progress, 2);
-    assert_eq!(watched(&store), []);
+    assert_eq!(watched(&store), [pair("jonas/shop", "one")]);
+    assert_eq!(projects_of_the_watch(&store), ["one", "two"]);
 }

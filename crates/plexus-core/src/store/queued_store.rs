@@ -16,12 +16,8 @@ pub(super) struct SqliteStore {
     fleet_work_queued: Arc<AtomicBool>,
     pub(super) fleet_work: tokio::sync::Notify,
     pub(super) local_only_watches: AtomicUsize,
-    pub(super) contested_repositories: Mutex<Vec<String>>,
     /// See [`super::granted_scopes`].
     pub(super) granted_scopes: Mutex<BTreeMap<String, super::granted_scopes::Scopes>>,
-    /// The same for the repositories of CortexKit's GitHub app, which every
-    /// computer looks at by itself.
-    pub(super) contested_app_repositories: Mutex<Vec<String>>,
     pub(super) github_app_sign_in: Mutex<Option<super::github_app::AppSignIn>>,
     /// See [`super::catalog_store::CompleteListing`].
     pub(super) catalog_listings: super::catalog_store::CompleteListings,
@@ -36,9 +32,7 @@ pub(super) fn open_sqlite(descriptor: &StorageDescriptor) -> Result<SqliteStore,
         fleet_work_queued: Default::default(),
         fleet_work: Default::default(),
         local_only_watches: Default::default(),
-        contested_repositories: Default::default(),
         granted_scopes: Default::default(),
-        contested_app_repositories: Default::default(),
         github_app_sign_in: Default::default(),
         catalog_listings: Default::default(),
     })

@@ -932,7 +932,34 @@ struct Watch {
     connection: String,
     subscription: String,
     project: Option<String>,
+    other_projects: Vec<String>,
 }
+
+impl Watch {
+    /// A row of principal, connection, subscription, label and other projects.
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        let (project, other_projects) = event_projects(row, 3)?;
+        Ok(Self {
+            principal: row.get(0)?,
+            connection: row.get(1)?,
+            subscription: row.get(2)?,
+            project,
+            other_projects,
+        })
+    }
+}
+
+/// The project on a watch's label, and the others beside it. An event of the
+/// watch gets both.
+type EventProjects = (Option<String>, Vec<String>);
+
+/// From the column `label` and the one after it.
+fn event_projects(row: &rusqlite::Row<'_>, label: usize) -> rusqlite::Result<EventProjects> {
+    let project: Option<String> = row.get(label)?;
+    let others = watch_projects::from_column(project.as_deref(), row.get(label + 1)?);
+    Ok((project, others))
+}
+
 fn watch(conn: &rusqlite::Connection, repo: &str, action: &str) -> rusqlite::Result<Option<Watch>> {
     // A paused poller can still receive webhooks on its existing CI or release
     // watch. Reuse ownership's rule so stale or retired watches stay excluded.
@@ -943,29 +970,28 @@ fn watch(conn: &rusqlite::Connection, repo: &str, action: &str) -> rusqlite::Res
     } else {
         "s.status='active'"
     };
-    conn.query_row(&format!("SELECT s.principal,s.connection_id,s.subscription_id,s.project_id
+    conn.query_row(&format!("SELECT s.principal,s.connection_id,s.subscription_id,s.project_id,s.other_projects
         FROM trigger_subscriptions s JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
         WHERE {exists} AND s.outside_github_watch=0 AND c.status='active'
         AND c.app_key IN ('github','github_actions') AND s.action=?2
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
-        ORDER BY s.subscription_id LIMIT 1"), (repo, action), |r| Ok(Watch {
-            principal:r.get(0)?, connection:r.get(1)?, subscription:r.get(2)?, project:r.get(3)? })).optional()
+        ORDER BY s.subscription_id LIMIT 1"), (repo, action), Watch::from_row).optional()
 }
 
-/// The project that hears of everything `action` reads in this repository: the
-/// one of the polled watch of the whole repository, or of the app's. Whether
+/// The projects that hear of everything `action` reads in this repository: the
+/// ones of the polled watch of the whole repository, or of the app's. Whether
 /// that watch works at the moment doesn't matter. It only says whose the
 /// repository is, and a connection in trouble is still polled.
-pub(super) fn watching_project(
+pub(super) fn watching_projects(
     conn: &Connection,
     repo: &str,
     repo_id: i64,
     action: &str,
-) -> rusqlite::Result<Option<String>> {
+) -> rusqlite::Result<EventProjects> {
     let polled = conn
         .query_row(
             &format!(
-                "SELECT s.project_id FROM trigger_subscriptions s
+                "SELECT s.project_id,s.other_projects FROM trigger_subscriptions s
                  JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
                  WHERE {} AND s.outside_github_watch=0 AND s.project_id IS NOT NULL
                  AND c.status IN ('active','degraded') AND c.app_key IN ('github','github_actions')
@@ -975,12 +1001,14 @@ pub(super) fn watching_project(
                 super::repository_ownership_store::WATCH_EXISTS_SQL
             ),
             (repo, action),
-            |row| row.get(0),
+            |row| event_projects(row, 0),
         )
         .optional()?;
     Ok(match polled {
-        Some(project) => Some(project),
-        None => github_app::watch_of(conn, repo_id)?.map(|watch| watch.project_id),
+        Some(projects) => projects,
+        None => github_app::watch_of(conn, repo_id)?
+            .map(|watch| (Some(watch.project_id), watch.other_projects))
+            .unwrap_or_default(),
     })
 }
 
@@ -1002,12 +1030,11 @@ const PAIRED_WATCHES: &str = "
                 = lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo')))";
 
 fn paired_watches(conn: &Connection, repo: &str, action: &str) -> rusqlite::Result<Vec<Watch>> {
-    conn.prepare(&format!("SELECT s.principal,s.connection_id,s.subscription_id,s.project_id
+    conn.prepare(&format!("SELECT s.principal,s.connection_id,s.subscription_id,s.project_id,s.other_projects
         {PAIRED_WATCHES} AND s.action=?2
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
         ORDER BY s.subscription_id"))?
-        .query_map((repo, action), |r| Ok(Watch {
-            principal:r.get(0)?, connection:r.get(1)?, subscription:r.get(2)?, project:r.get(3)? }))?.collect()
+        .query_map((repo, action), Watch::from_row)?.collect()
 }
 
 impl PlexusStore {
@@ -1176,11 +1203,13 @@ fn event_shape<I>(event: &Event<I>) -> Result<EventShape, DropReason> {
     })
 }
 
-fn relay_headers(repo: &str, project: Option<String>, kind: &str, payload: &Value) -> EventHeaders {
+/// The headers that a delivery fills. The projects follow from each watch.
+fn relay_headers(repo: &str, kind: &str, payload: &Value) -> EventHeaders {
     let prs = payload.get("pull_requests").and_then(Value::as_array);
     EventHeaders {
         repo: repo.into(),
-        project,
+        project: None,
+        other_projects: Vec::new(),
         pr: if matches!(
             kind,
             crate::event_key::GITHUB_PR_CHANGED | crate::event_key::GITHUB_PR_DEQUEUED
@@ -1202,26 +1231,27 @@ fn relay_headers(repo: &str, project: Option<String>, kind: &str, payload: &Valu
     }
 }
 
-fn relay_project(
+fn relay_projects(
     conn: &Connection,
     repo: &str,
     target: &Watch,
     action: &str,
-) -> rusqlite::Result<Option<String>> {
+) -> rusqlite::Result<EventProjects> {
+    let own = || (target.project.clone(), target.other_projects.clone());
     if target.connection == github_app::CONNECTION
         || matches!(action, "list_issues" | "list_pull_requests")
     {
-        return Ok(target.project.clone());
+        return Ok(own());
     }
     // CI and release watches inherit the repository's issue-watch annotation,
     // but another principal's annotation must not replace their own routing.
-    let issue_project = conn.query_row("SELECT s.project_id FROM trigger_subscriptions s
+    let of_issues = conn.query_row("SELECT s.project_id,s.other_projects FROM trigger_subscriptions s
         JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
         WHERE s.principal=?2 AND s.status='active' AND s.action='list_issues' AND s.outside_github_watch=0
         AND c.status='active' AND c.app_key='github'
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
-        ORDER BY s.subscription_id LIMIT 1", (repo, &target.principal), |row| row.get::<_,Option<String>>(0)).optional()?;
-    Ok(issue_project.unwrap_or_else(|| target.project.clone()))
+        ORDER BY s.subscription_id LIMIT 1", (repo, &target.principal), |row| event_projects(row, 0)).optional()?;
+    Ok(of_issues.unwrap_or_else(own))
 }
 
 /// Whether text from the network is an `owner/name` and nothing else, such as
@@ -1489,6 +1519,7 @@ fn admit<I>(
             connection: github_app::CONNECTION.into(),
             subscription: watch.subscription_id.clone(),
             project: Some(watch.project_id.clone()),
+            other_projects: watch.other_projects.clone(),
         }));
     }
     if targets.is_empty() {
@@ -1501,7 +1532,7 @@ fn admit<I>(
             "updated"
         }
     });
-    let headers = relay_headers(&repo, targets[0].project.clone(), kind, payload);
+    let headers = relay_headers(&repo, kind, payload);
     let identity = KeyedEventIdentity {
         event_key: &key,
         event_name: kind,
@@ -1553,8 +1584,10 @@ fn admit<I>(
         .as_ref()
         .is_some_and(|watch| watch.gap_since_ms.is_some());
     for target in &targets {
+        let (project, other_projects) = relay_projects(conn, &repo, target, action)?;
         let headers = EventHeaders {
-            project: relay_project(conn, &repo, target, action)?,
+            project,
+            other_projects,
             ..headers.clone()
         };
         let identity = KeyedEventIdentity {
@@ -1659,6 +1692,7 @@ fn admit_security_report<I>(
         let headers = EventHeaders {
             repo: repo.to_owned(),
             project: target.project.clone(),
+            other_projects: target.other_projects.clone(),
             pr: None,
             branch: None,
             conclusion: None,
@@ -1740,6 +1774,7 @@ fn insert_review_notice<I>(
         let headers = EventHeaders {
             repo: repo.to_owned(),
             project: target.project.clone(),
+            other_projects: target.other_projects.clone(),
             pr: payload["pr"].as_u64().map(|pr| pr.to_string()),
             ..Default::default()
         };
@@ -1825,6 +1860,11 @@ mod tests {
             // must not be taken for the project's own watches.
             conn.execute("UPDATE trigger_subscriptions SET outside_github_watch=1
                 WHERE subscription_id IN ('0-item','0-flow')", [])?;
+            // The issue watch has several projects. The CI watch doesn't have
+            // them yet: the ownership pass copies them there last.
+            conn.execute("UPDATE trigger_subscriptions
+                SET project_source='entorhinal', other_projects='[\"second-project\"]'
+                WHERE subscription_id='9-own'", [])?;
             Ok(())
         }).unwrap();
         let run = ci_webhook(
@@ -1846,9 +1886,10 @@ mod tests {
         let events = store.drain_event_outbox(10).unwrap();
         assert_eq!(events.len(), 2);
         assert!(
-            events
-                .iter()
-                .all(|event| event.headers.project.as_deref() == Some("own-project")),
+            events.iter().all(
+                |event| event.headers.project.as_deref() == Some("own-project")
+                    && event.headers.other_projects == ["second-project"]
+            ),
             "CI/release routing inherits only the target principal's issue annotation"
         );
     }

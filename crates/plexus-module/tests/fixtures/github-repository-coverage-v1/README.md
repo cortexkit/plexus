@@ -13,7 +13,7 @@ real handler. All names are synthetic.
 | `covered.json` | an active watch exists, and `events_get` shows this Fonso its events |
 | `renamed.json` | covered, but the repository has another name on GitHub now: `current_name` |
 | `not-your-project.json` | the repository is in none of the Fonso's projects and not bound to its bot. The name in this sample was typed with a full stop at the end |
-| `several-projects.json` | the Fonso's project has a folder of it, and so does another project; then it belongs to neither, and nobody gets notices |
+| `several-projects.json` | covered: the Fonso's project has a folder of it, and so does another project. The Fonsos of both get notices |
 | `no-github-sign-in.json` | it is the Fonso's, but neither a GitHub key nor CortexKit's GitHub app can be used; watching starts by itself once the person connects the app or stores a key |
 | `repository-not-chosen.json` | it is the Fonso's, but only CortexKit's GitHub app is connected and the person didn't choose the repository for it on GitHub; watching starts by itself once they do |
 | `repository-not-readable.json` | GitHub refuses the repository to the sign-in |
@@ -28,6 +28,9 @@ result also has `current_name`, the name that the repository has now, in lower
 case. The events that the app brings carry that name, so a filter has to use it.
 `current_name` can also stand beside a `reason`, but not beside `not_your_project`.
 Without it, no other name is known.
+
+Older versions gave the reason `several_projects` when more than one project had a
+folder of the repository. Nobody got notices then.
 
 The reasons are checked in the order of this table, without the covered ones. What comes
 through the app counts as covered whatever the key can read. On a computer that

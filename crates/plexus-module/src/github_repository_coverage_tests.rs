@@ -157,9 +157,24 @@ impl Fixture {
         };
         let project = project.map_or("NULL".into(), |project| format!("'{project}'"));
         self.run(&format!(
-            "UPDATE trigger_subscriptions SET project_id={project}, project_source={source};
-             UPDATE event_outbox SET project={project}"
+            "UPDATE trigger_subscriptions SET project_id={project}, project_source={source},
+                other_projects=NULL;
+             UPDATE event_outbox SET project={project}, other_projects=NULL"
         ));
+    }
+
+    /// `project-2` joins the watches of `project-1`, and the event is one from
+    /// after that.
+    fn project_2_joins(&self) {
+        for table in [
+            "trigger_subscriptions",
+            "github_app_watches",
+            "event_outbox",
+        ] {
+            self.run(&format!(
+                "UPDATE {table} SET other_projects='[\"project-2\"]'"
+            ));
+        }
     }
 
     /// GitHub refused the repository five times, as `retry_stopped_watches`
@@ -191,7 +206,7 @@ impl Fixture {
             if let Some(project) = project {
                 self.run(&format!(
                     "INSERT INTO github_app_watches
-                         VALUES ({id},'{name}','{project}','github-app:{id}',1,NULL)"
+                         VALUES ({id},'{name}','{project}','github-app:{id}',1,NULL,NULL)"
                 ));
             }
         }
@@ -313,6 +328,15 @@ async fn covered_means_that_the_same_route_reads_the_repositorys_events() {
     }
 }
 
+/// The project on the watches' label, and whether `project-2` stands beside it.
+const LABELS: [(Option<&str>, bool); 5] = [
+    (None, false),
+    (Some(""), false),
+    (Some("project-1"), false),
+    (Some("project-1"), true),
+    (Some("project-2"), false),
+];
+
 /// The promise holds exactly when `events_get` shows an event of the watch,
 /// whatever project the watch has and whoever's bot is bound.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -324,13 +348,19 @@ async fn coverage_never_disagrees_with_events_get() {
         if let Some(agent) = bot {
             seed_agent_binding(f.scratch.path(), agent, ALPHA);
         }
-        for project in [None, Some(""), Some("project-1"), Some("project-2")] {
+        for (project, joined) in LABELS {
             f.watch_under(project);
+            if joined {
+                f.project_2_joins();
+            }
             for agent in ["ada", "lin", "boss", "ivy"] {
                 let reply = f.ask(agent, ALPHA).await;
                 let promised = reply["result"]["covered"].as_bool().unwrap();
                 let read = f.event(agent).await.get("result").is_some();
-                assert_eq!(promised, read, "{agent} {project:?} {bot:?}: {reply}");
+                assert_eq!(
+                    promised, read,
+                    "{agent} {project:?} {joined} {bot:?}: {reply}"
+                );
                 seen.insert(promised);
             }
         }
@@ -346,23 +376,31 @@ async fn a_name_nobody_has_is_not_your_project() {
     }
 }
 
-/// Two projects with a folder of the same repository get no notices, also while
-/// the watches from before are still there.
+/// The Fonsos of both projects hear about a repository that both have. The ones
+/// of a project that has just got it wait until the watches know it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_repository_of_several_projects_is_named_as_such() {
+async fn a_repository_of_several_projects_is_covered_for_each() {
     let f = Fixture::new();
     f.claim("project-2", "example-org", "alpha");
+    assert_eq!(f.ask("ada", ALPHA).await, covered());
+    assert_eq!(f.ask("lin", ALPHA).await, not_covered("not_watched_yet"));
+    assert_eq!(f.row(ALPHA).await["projects"], json!(["project-1"]));
+
+    f.project_2_joins();
     for agent in ["ada", "lin", "boss"] {
-        assert_eq!(f.ask(agent, ALPHA).await, not_covered("several_projects"));
+        assert_eq!(f.ask(agent, ALPHA).await, covered(), "{agent}");
+        assert_eq!(f.event(agent).await["result"]["repo"], ALPHA, "{agent}");
     }
+    assert_eq!(
+        f.row(ALPHA).await,
+        json!({"repository": ALPHA, "covered": true, "projects": ["project-1", "project-2"]})
+    );
     assert_eq!(f.ask("ivy", ALPHA).await, not_covered("not_your_project"));
     f.run("UPDATE connections SET status='auth_required'");
-    assert_eq!(f.ask("ada", ALPHA).await, not_covered("several_projects"));
-    f.run("UPDATE connections SET status='active'");
-    // Its own bot is enough for a Fonso, whoever else has a folder.
-    seed_agent_binding(f.scratch.path(), "ada", ALPHA);
-    assert_eq!(f.ask("ada", ALPHA).await, covered());
-    assert_eq!(f.ask("lin", ALPHA).await, not_covered("several_projects"));
+    for agent in ["ada", "lin"] {
+        assert_eq!(f.ask(agent, ALPHA).await, not_covered("no_github_sign_in"));
+    }
+    assert!(f.row(ALPHA).await.get("projects").is_none());
 }
 
 /// The reasons are checked in this order, so each one hides the later ones.
@@ -520,10 +558,12 @@ async fn a_former_name_is_answered_like_the_present_one() {
     // Another project has a folder with the new address.
     f.rename_alpha(Some("project-1"));
     f.claim("project-2", "example-org", "omega");
-    let several = not_covered("several_projects");
+    assert_eq!(f.ask("ada", ALPHA).await, renamed(covered()));
+    assert_eq!(f.ask("lin", omega).await, not_covered("not_watched_yet"));
+    f.project_2_joins();
     for agent in ["ada", "lin"] {
-        assert_eq!(f.ask(agent, ALPHA).await, renamed(several.clone()));
-        assert_eq!(f.ask(agent, omega).await, several);
+        assert_eq!(f.ask(agent, ALPHA).await, renamed(covered()));
+        assert_eq!(f.ask(agent, omega).await, covered());
     }
     for row in f.rows(&[ALPHA, omega]).await {
         assert_eq!(row["projects"], json!(["project-1", "project-2"]));
@@ -745,8 +785,11 @@ async fn the_app_and_a_fonso_are_told_the_same() {
                 _ => {}
             }
             f.run(&format!("UPDATE connections SET status='{sign_in}'"));
-            for label in [None, Some(""), Some("project-1"), Some("project-2")] {
+            for (label, joined) in LABELS {
                 f.watch_under(label);
+                if joined {
+                    f.project_2_joins();
+                }
                 for claimants in [&[][..], &["project-1"], &["project-1", "project-2"]] {
                     f.folders(|folders| folders.remotes.clear());
                     for project in claimants {
@@ -755,7 +798,8 @@ async fn the_app_and_a_fonso_are_told_the_same() {
                     let ada = verdict(&f.ask("ada", ALPHA).await["result"]);
                     let lin = verdict(&f.ask("lin", ALPHA).await["result"]);
                     let row = f.row(ALPHA).await;
-                    let case = format!("{sign_in} {watches} {label:?} {claimants:?}: {row}");
+                    let case =
+                        format!("{sign_in} {watches} {label:?} {joined} {claimants:?}: {row}");
                     let app = verdict(&row);
                     let stranger = (Some(false), Some("not_your_project".to_owned()));
                     match claimants.len() {
@@ -763,20 +807,34 @@ async fn the_app_and_a_fonso_are_told_the_same() {
                             assert_eq!((&ada, &lin), (&stranger, &stranger), "{case}");
                         }
                         // Nobody claims it now, but the watch still has the
-                        // project from before.
+                        // projects from before.
                         0 => {
                             let told = [ada, lin];
                             let told: Vec<_> =
                                 told.iter().filter(|told| **told != stranger).collect();
-                            assert_eq!(told, [&app], "{case}");
+                            assert_eq!(told.len(), if joined { 2 } else { 1 }, "{case}");
+                            assert!(told.iter().all(|told| **told == app), "{case}");
                         }
                         1 => assert_eq!(app, ada, "{case}"),
                         _ => {
-                            assert_eq!((&app, &app), (&ada, &lin), "{case}");
-                            assert_eq!(row["projects"], json!(claimants), "{case}");
+                            let hearing: Vec<_> = [(&ada, "project-1"), (&lin, "project-2")]
+                                .into_iter()
+                                .filter(|(told, _)| told.0 == Some(true))
+                                .map(|(_, project)| project)
+                                .collect();
+                            if hearing.is_empty() {
+                                assert_eq!((&app, &app), (&ada, &lin), "{case}");
+                            } else {
+                                assert_eq!(app.0, Some(true), "{case}");
+                                assert_eq!(row["projects"], json!(hearing), "{case}");
+                            }
                         }
                     }
-                    assert_eq!(row.get("projects").is_some(), claimants.len() > 1);
+                    assert_eq!(
+                        row.get("projects").is_some(),
+                        claimants.len() > 1 && app.0 == Some(true),
+                        "{case}"
+                    );
                     seen.insert(app.1);
                 }
             }
@@ -791,7 +849,6 @@ async fn the_app_and_a_fonso_are_told_the_same() {
             Some("no_project"),
             Some("not_watched_yet"),
             Some("repository_not_readable"),
-            Some("several_projects"),
         ]
     );
 }
@@ -863,13 +920,13 @@ async fn the_app_gets_one_row_per_name_in_its_order_from_one_look() {
         "no_project",
         "covered",
         "invalid_name",
-        "several_projects",
+        "not_watched_yet",
         "invalid_name",
         "covered",
         "no_project",
     ];
     assert_eq!(answered, asked.into_iter().zip(reasons).collect::<Vec<_>>());
-    assert_eq!(rows[3]["projects"], json!(["project-1", "project-2"]));
+    assert!(rows[3].get("projects").is_none(), "nobody hears about it");
     assert_eq!(f.folders.0.lock().unwrap().asked, 1);
     // Whose Fonsos work in the projects isn't the app's question, and a read
     // leaves no trace.
@@ -913,6 +970,9 @@ async fn app_samples_match_the_handlers_replies() {
     ] {
         watched.claim(project, "example-org", repo);
     }
+    // The app brings the notices of the repository that two projects have.
+    watched.connect_app(&[("example-org/shared", Some("project-1"))]);
+    watched.run("UPDATE github_app_watches SET other_projects='[\"project-2\"]'");
     let signed_out = Fixture::new();
     signed_out.run("UPDATE connections SET status='auth_required'");
     let refused = Fixture::new();
@@ -943,7 +1003,7 @@ async fn app_samples_match_the_handlers_replies() {
             &[
                 "covered",
                 "not_watched_yet",
-                "several_projects",
+                "covered",
                 "no_project",
                 "invalid_name",
                 "covered",
@@ -1017,8 +1077,9 @@ async fn samples_match_the_handlers_replies() {
     let app_alone = Fixture::new();
     app_alone.run("DELETE FROM connections");
     app_alone.connect_app(&[]);
-    let contested = Fixture::new();
-    contested.claim("project-2", "example-org", "alpha");
+    let shared = Fixture::new();
+    shared.claim("project-2", "example-org", "alpha");
+    shared.project_2_joins();
     let renamed = Fixture::new();
     renamed.run("DELETE FROM connections");
     renamed.rename_alpha(Some("project-1"));
@@ -1078,13 +1139,7 @@ async fn samples_match_the_handlers_replies() {
             ALPHA,
             "repository_not_readable",
         ),
-        (
-            "several-projects",
-            &contested,
-            Some("ada"),
-            ALPHA,
-            "several_projects",
-        ),
+        ("several-projects", &shared, Some("lin"), ALPHA, "true"),
     ] {
         let scope = basal_flow_scope(agent);
         let arguments = json!({"action": ACTION, "repository": repository});

@@ -8,11 +8,11 @@
 //! `github_watch`, when a flow wants to follow one item: with `existing` it
 //! promises that the flow needs no watch of its own ([`hears`]).
 //!
-//! A repository can be asked for by a former name that the list of CortexKit's
-//! GitHub app knows, because a folder's address keeps it after a rename. Two
-//! projects with the old and the new address then count as several, also while
-//! watches with the person's key go on under both names: each change is announced
-//! once, to the project whose watch finds it first.
+//! A repository can be in several projects of the person, and the Fonsos of each
+//! hear about it. It can be asked for by a former name that the list of
+//! CortexKit's GitHub app knows, because a folder's address keeps it after a
+//! rename. Projects with the old and the new address have it together, also while
+//! watches with the person's key go on under both names.
 
 use super::*;
 use cortexkit_store::StoreError;
@@ -204,12 +204,10 @@ fn for_fonso(
     let watching = store.github_watching().map_err(NoVerdict::Store)?;
     let shown_to_them = |watches: &[Option<String>]| shown_to(watches, own_bot, projects.as_ref());
     let shown = shown_to_them(&watching.projects(repository, kind));
-    let mut several_projects = false;
     if let Some(projects) = &projects {
         match claim(runtime, &watching, projects, repository) {
-            Ok(Claim::Several) => several_projects = true,
             Ok(Claim::Theirs) => {}
-            // `events_get` goes by the watch's project, which follows the
+            // `events_get` goes by the watch's projects, which follow the
             // registry an hour later. What it shows now is covered now, also
             // while a folder can't be looked into.
             _ if shown => {}
@@ -224,16 +222,9 @@ fn for_fonso(
         }
     }
     let elsewhere = runtime.watch_github.held_elsewhere();
-    let verdict = watched(
-        &watching,
-        repository,
-        kind,
-        several_projects,
-        shown_to_them,
-        elsewhere,
-    );
+    let verdict = watched(&watching, repository, kind, shown_to_them, elsewhere);
     Ok(Answer {
-        verdict: verdict.map_err(Unwatched::code),
+        verdict: verdict.map(|_| ()).map_err(Unwatched::code),
         current_name: watching.current_name(repository).map(str::to_owned),
     })
 }
@@ -242,21 +233,23 @@ fn not_covered(reason: &str) -> Value {
     json!({"result": {"covered": false, "reason": reason}})
 }
 
-/// Whether notices for the repository reach the Fonsos in question. `shown_to_them`
-/// says whether `events_get` shows them the events of one of these watches.
+/// Whether notices for the repository reach the Fonsos in question: the projects
+/// of the watches that bring them. `shown_to_them` says whether `events_get` shows
+/// them the events of a watch with one of these projects.
 fn watched(
     watching: &GithubWatching,
     repository: &str,
     kind: Option<WatchKind>,
-    several_projects: bool,
     shown_to_them: impl Fn(&[Option<String>]) -> bool,
     watched_elsewhere: bool,
-) -> Result<(), Unwatched> {
-    let working = watching.check(repository, kind, several_projects, watched_elsewhere)?;
-    // A watch that isn't shown to them still has another project's label.
-    shown_to_them(&working)
-        .then_some(())
-        .ok_or(Unwatched::NotYet)
+) -> Result<Vec<Option<String>>, Unwatched> {
+    let working = watching.check(repository, kind, watched_elsewhere)?;
+    // A watch that isn't shown to them still has only other projects.
+    if shown_to_them(&working) {
+        Ok(working)
+    } else {
+        Err(Unwatched::NotYet)
+    }
 }
 
 /// The most repositories in one `github.coverage` call.
@@ -302,10 +295,19 @@ pub(super) fn for_app(runtime: &ModuleRuntime, asked: &[String]) -> Result<Value
         };
         let claimants = claims.as_ref().and_then(|claims| claims.of(name));
         let verdict = app_verdict(&watching, name, claimants.as_ref(), elsewhere);
-        let several = matches!(verdict, Err(Reason::Unwatched(Unwatched::SeveralProjects)));
-        let mut row = app_row(asked, verdict);
-        if several {
-            row["projects"] = json!(claimants);
+        // The Fonsos of a project that has just joined can still have to wait.
+        let hearing = match (&verdict, claimants) {
+            (Ok(watched_for), Some(claimants)) if claimants.len() > 1 => Some(
+                claimants
+                    .into_iter()
+                    .filter(|project| watched_for.iter().flatten().any(|other| other == project))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        };
+        let mut row = app_row(asked, verdict.map(|_| ()));
+        if let Some(projects) = hearing {
+            row["projects"] = json!(projects);
         }
         add_current_name(&mut row, watching.current_name(name));
         row
@@ -324,20 +326,20 @@ fn app_row(asked: &str, verdict: Result<(), Reason>) -> Value {
     }
 }
 
-/// Whether the Fonsos of the project that has `repository` get its notices.
-/// `claimants` are the projects that claim it, or `None` when that isn't known.
+/// Whether the Fonsos of a project that has `repository` get its notices: the
+/// projects of the watches that bring them. `claimants` are the projects that
+/// claim it, or `None` when that isn't known.
 fn app_verdict(
     watching: &GithubWatching,
     repository: &str,
     claimants: Option<&BTreeSet<String>>,
     elsewhere: bool,
-) -> Result<(), Reason> {
+) -> Result<Vec<Option<String>>, Reason> {
     let watches = watching.projects(repository, None);
-    let several = claimants.is_some_and(|projects| projects.len() > 1);
     let projects = match claimants {
         Some(projects) if !projects.is_empty() => projects.clone(),
-        // `events_get` goes by the watch's project, which follows the registry
-        // an hour later. So the Fonsos of that project still hear of it.
+        // `events_get` goes by the watch's projects, which follow the registry
+        // an hour later. So the Fonsos of those projects still hear of it.
         _ => watches.iter().flatten().cloned().collect(),
     };
     let shown_to_them = |watches: &[Option<String>]| shown_to(watches, false, Some(&projects));
@@ -347,15 +349,7 @@ fn app_verdict(
         Some(projects) if projects.is_empty() && !shown => return Err(Reason::NoProject),
         _ => {}
     }
-    watched(
-        watching,
-        repository,
-        None,
-        several,
-        shown_to_them,
-        elsewhere,
-    )
-    .map_err(Reason::Unwatched)
+    watched(watching, repository, None, shown_to_them, elsewhere).map_err(Reason::Unwatched)
 }
 
 /// Whose the repository is, as the registry lists it now.

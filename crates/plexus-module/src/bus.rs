@@ -28,6 +28,8 @@ use tracing_subscriber::layer::SubscriberExt;
 
 use crate::{health::HealthState, ModuleState};
 
+mod notices;
+
 const OUTBOX_BATCH: usize = 50;
 const OUTBOX_IDLE: Duration = Duration::from_secs(30);
 
@@ -477,7 +479,8 @@ async fn outbox_has_pending(store: &Arc<PlexusStore>) -> Result<bool, String> {
     .map_err(|_| "outbox_read_failed".into())
 }
 
-/// The keys whose notices the bus acknowledged and that aren't stamped yet.
+/// The keys whose notices the bus acknowledged, for all projects of the event,
+/// and that aren't stamped yet.
 #[derive(Default)]
 struct Acknowledged {
     v1: Vec<String>,
@@ -608,12 +611,12 @@ async fn drain_version_pass(
     let mut published = 0;
     let mut refused = Vec::new();
     let mut first_error = None;
-    for (event, cursor) in &events {
+    'events: for (event, cursor) in &events {
         if unpublishable.contains(version, &event.event_key) {
             unpublishable.advance(version, cursor.clone());
             continue;
         }
-        let (subject, digest, mut headers) = match prepare_notice(account, event, version) {
+        let (subject, digest, headers) = match prepare_notice(account, event, version) {
             Ok(notice) => notice,
             Err(reason) => {
                 tracing::error!(
@@ -640,54 +643,46 @@ async fn drain_version_pass(
                 continue;
             }
         };
-        // JetStream deduplicates ids across the whole stream, not per subject.
-        // Keep v1's wire id intact and carry v2's fetch key separately.
-        let notice_id = if version == 2 {
-            format!("{}.v2", event.event_key)
-        } else {
-            event.event_key.clone()
-        };
-        if version == 2 {
-            headers.insert(
-                plexus_core::event_key::V2_EVENT_KEY_HEADER.into(),
-                event.event_key.clone(),
-            );
-        }
-
-        let receipt = match publisher
-            .publish(&subject, &notice_id, digest, headers)
-            .await
-        {
-            Ok(receipt) => receipt,
-            Err(error) if error == "nats_publish_refused" => {
-                tracing::warn!(
+        let others = &event.headers.other_projects;
+        for notice in notices::notices_of(&event.event_key, version, headers, others) {
+            let receipt = match publisher
+                .publish(&subject, &notice.id, digest, notice.headers)
+                .await
+            {
+                Ok(receipt) => receipt,
+                // Without a stamp, all notices of the event go out again later
+                // under the same ids.
+                Err(error) if error == "nats_publish_refused" => {
+                    tracing::warn!(
+                        target: "bus",
+                        event_key = %event.event_key,
+                        version,
+                        code = "nats_publish_refused",
+                        "outbox publish refused"
+                    );
+                    refused.push(event.event_key.clone());
+                    unpublishable.advance(version, cursor.clone());
+                    first_error.get_or_insert(error);
+                    continue 'events;
+                }
+                Err(error) => {
+                    first_error = Some(error);
+                    break 'events;
+                }
+            };
+            if receipt.duplicate() {
+                // The ids of a stored event never change. A duplicate
+                // acknowledges that same notice after a publish-before-stamp
+                // crash.
+                tracing::debug!(
                     target: "bus",
+                    %subject,
+                    notice_id = %notice.id,
                     event_key = %event.event_key,
-                    version,
-                    code = "nats_publish_refused",
-                    "outbox publish refused"
+                    stream_sequence = receipt.stream_sequence(),
+                    "outbox notice retry acknowledged"
                 );
-                refused.push(event.event_key.clone());
-                unpublishable.advance(version, cursor.clone());
-                first_error.get_or_insert(error);
-                continue;
             }
-            Err(error) => {
-                first_error = Some(error);
-                break;
-            }
-        };
-        if receipt.duplicate() {
-            // A stored event has one immutable notice id per version. A duplicate
-            // acknowledges that same notice after a publish-before-stamp crash.
-            tracing::debug!(
-                target: "bus",
-                %subject,
-                %notice_id,
-                event_key = %event.event_key,
-                stream_sequence = receipt.stream_sequence(),
-                "outbox notice retry acknowledged"
-            );
         }
 
         let keys = if version == 2 {
@@ -1138,6 +1133,9 @@ fn classify_pass_error(client: Option<&BusClient>, error: String) -> OutboxPassE
         OutboxPassError::Work(error)
     }
 }
+
+#[cfg(test)]
+mod several_projects_tests;
 
 #[cfg(test)]
 #[path = "bus_tests.rs"]

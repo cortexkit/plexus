@@ -2317,6 +2317,13 @@ ALTER TABLE built_in_connections ADD COLUMN finished INTEGER NOT NULL DEFAULT 0 
         version: 120,
         statements: OPEN_QUESTIONS,
     },
+    // The other projects of a watch and of an event, because a repository can be in several projects
+    // of the person (`watch_projects.rs`). They start empty: the next look at the projects adds them
+    // to the watches, and events that are stored already keep the one project they had.
+    Migration {
+        version: 121,
+        statements: include_str!("migrations/several_projects.sql"),
+    },
 ];
 
 const OPEN_QUESTIONS: &str = include_str!("migrations/open_questions.sql");

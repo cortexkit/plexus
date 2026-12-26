@@ -259,13 +259,13 @@ fn a_key_that_leaves_while_a_watch_is_prepared_makes_none() {
     assert_eq!(consent, WatchConsent::Key);
     store.revoke_connection(OWNER, ISSUES).unwrap();
     store
-        .create_repository_watches("owner", "repo", "project", consent, now_ms())
+        .create_repository_watches("owner", "repo", &"project".into(), consent, now_ms())
         .unwrap();
     assert_eq!(watches(&store), [watch("list_pull_requests", "repo", true)]);
     store.remove_github_key().unwrap();
     assert_eq!(
         store
-            .create_key_ci_watch("owner", "repo", "project", now_ms())
+            .create_key_ci_watch("owner", "repo", &"project".into(), now_ms())
             .unwrap(),
         0
     );
@@ -928,14 +928,14 @@ fn a_folder_that_cant_be_read_ends_and_relabels_nothing() {
     assert!(watches().iter().all(|watch| watch.status == "retired"));
 }
 
-/// Neither of two projects with a folder of the same repository gets its
-/// notices. The person has to hear about that.
+/// Two projects with a folder of the same repository have all its watches
+/// together, also the one for builds.
 #[test]
-fn a_repository_of_two_projects_is_named() {
+fn a_repository_of_two_projects_is_watched_for_both() {
     struct Both;
     impl RepositoryRegistry for Both {
         fn resolve_remote(&self, _: &str, _: &str) -> RemoteResolution {
-            RemoteResolution::Ambiguous
+            RemoteResolution::Several(["cedar".to_owned(), "birch".to_owned()].into())
         }
         fn enumerate(&self) -> Option<EnumerateReply> {
             let project = |id: &str| {
@@ -944,21 +944,29 @@ fn a_repository_of_two_projects_is_named() {
                     "approval":{"state":"unapproved"},
                     "remotes":[{"name":"origin","owner":"Owner","repo":"repo","owned":true}]}]})
             };
-            let reply = json!({"projects":[project("one"),project("two")],"workspaces":[],
+            let reply = json!({"projects":[project("cedar"),project("birch")],"workspaces":[],
                 "generation":0,"incarnation":"t"});
             Some(serde_json::from_value(reply).unwrap())
         }
     }
-    let db = Scratch::database("github-key-contested");
+    let db = Scratch::database("github-key-two-projects");
     let store = set_up(&db);
-    let resume = crate::repository_ownership::OwnershipResume::default();
-    let run = |registry: &dyn RepositoryRegistry| {
-        crate::repository_ownership::run_and_report(&store, registry, now_ms(), &resume);
-        store.contested_repositories()
-    };
-    assert_eq!(run(&Both), ["owner/repo"]);
-    assert!(watches(&store).is_empty());
-    assert!(run(&owned("owner", "repo")).is_empty());
+    assert_eq!(
+        reconcile(&store, &Both, now_ms()).unwrap().created,
+        4,
+        "issues, pull requests, releases and builds"
+    );
+    for watch in store.list_subscriptions(OWNER, None, None).unwrap() {
+        assert_eq!(
+            watch.project_id.as_deref(),
+            Some("birch"),
+            "{}",
+            watch.action
+        );
+        assert_eq!(watch.other_projects, ["cedar"], "{}", watch.action);
+    }
+    let report = reconcile(&store, &Both, now_ms()).unwrap();
+    assert_eq!((report.created, report.changed), (0, 0));
 }
 
 /// Nobody is asked before the connections are made again, so a lost database must

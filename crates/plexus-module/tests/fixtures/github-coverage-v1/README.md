@@ -10,7 +10,7 @@ them from the real handler. All names are synthetic.
 
 | File | What it shows |
 |---|---|
-| `several-repositories.json` | one call with a covered repository, one that isn't watched yet, one that two projects have, one that no project has, a badly formed name, and the first one again |
+| `several-repositories.json` | one call with a covered repository, one that isn't watched yet, one that two projects have and hear about, one that no project has, a badly formed name, and the first one again |
 | `no-github-sign-in.json` | neither a GitHub key nor CortexKit's GitHub app can be used; watching starts by itself once the app is connected, or a key is stored or works again |
 | `repository-not-chosen.json` | only CortexKit's GitHub app is connected; it brings the notices of the first repository, and the second one wasn't chosen for it on GitHub |
 | `renamed.json` | the repository has another name on GitHub now. It is asked for by the old one, which a project's folder still has, and by the new one |
@@ -19,7 +19,10 @@ them from the real handler. All names are synthetic.
 | `refused-empty-list.json` | a call without a repository; more than 100 are refused in the same way |
 
 The reply has one row for each name, in the order asked, also for a name that is
-asked twice. `repository` is the name exactly as it was asked. `current_name` is
+asked twice. `repository` is the name exactly as it was asked. `projects` is there
+only in a covered row, and only if more than one project has a folder of the
+repository: the ids of the projects whose Fonsos get its notices, sorted. One that
+has just got a folder can still be missing for a moment. `current_name` is
 there only if CortexKit's GitHub app knows that the repository has another name on
 GitHub now; it is that name, in lower case. `reason` is there whenever `covered`
 isn't `true`:
@@ -27,13 +30,16 @@ isn't `true`:
 | `reason` | `covered` | Meaning |
 |---|---|---|
 | `invalid_name` | `false` | not of the form `owner/name` |
-| `several_projects` | `false` | more than one project has a folder of it, so it belongs to none; `projects` has the ids of all of them, sorted |
 | `no_project` | `false` | no project has a folder of it |
 | `no_github_sign_in` | `false` | see above |
 | `repository_not_chosen` | `false` | see above; the person can choose it on GitHub, and it starts within seconds |
 | `repository_not_readable` | `false` | see above |
 | `not_watched_yet` | `false` | a project has it, but no active watch exists for that project now; Plexus looks for new ones every hour |
 | `unknown` | `null` | Agents and Projects didn't answer, or couldn't read a folder the repository may be in; ask again later |
+
+Older versions also give `several_projects` with `false`: more than one project has
+a folder of it, and there it belongs to none. `projects` then has the ids of all of
+them, sorted.
 
 The first reason that applies is given. There will be more reasons, so show an
 unfamiliar one as "not covered" without an explanation. What comes through the
@@ -42,7 +48,7 @@ GitHub itself, `no_github_sign_in` and `repository_not_readable` can't be told
 apart from `not_watched_yet`, which is the answer then. The same goes for
 `repository_not_chosen` while another computer has a key.
 
-`covered` is about the Fonsos of the project that has the repository. A Fonso
+`covered` is about the Fonsos of the projects that have the repository. A Fonso
 whose own GitHub bot may write in it gets notices of an active watch in any case.
 
 `SHA256SUMS` covers every other file. To record the samples again, run the test
