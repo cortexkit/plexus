@@ -165,7 +165,6 @@ commands:
                  delete a connection that has no live grants left
   set-web-search-limit
                   set a web search backend's calls per minute
-  set-web-search-order set the web search provider order
   set-web-search-allowance set a provider's monthly search limit
   add-web-search-provider
                  connect a web search provider and grant its callers after you
@@ -355,11 +354,6 @@ set-web-search-limit --backend <name> --per-caller <n> --per-backend <n> [--appl
     Without --apply this is a dry run that prints the current and proposed
     limits and writes nothing.
 
-set-web-search-order <name>... [--apply]
-set-web-search-order --clear [--apply]
-    Sets a nonempty order of distinct provider names. --clear takes no names
-    and restores Exa compatibility mode. Without --apply, previews only.
-
 set-web-search-allowance <name> <count> [--apply]
 set-web-search-allowance <name> --clear [--apply]
     Sets the maximum searches for one provider per month (1 to 10,000,000).
@@ -383,7 +377,7 @@ add-web-search-provider <name> [--grantee <principal>]... [--instance-url <url>]
     are minted together only after the connection is active and discovery
     completed; rerunning reuses a matching connection and skips grants that
     already exist, and refuses a connection bound to another app, credential
-    or instance. It never sets the order or allowances.
+    or instance. It never sets allowances.
 
 add-write-connection --app <key> --actions a,b --grantee <principal>...
                      [--connection <id>] [--credential-id <id>]
@@ -546,7 +540,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         .collect();
     let flags = if matches!(
         command.as_str(),
-        "set-web-search-order" | "set-web-search-allowance" | "add-web-search-provider"
+        "set-web-search-allowance" | "add-web-search-provider"
     ) {
         Flags::parse_positionals(&flag_arguments, true)?
     } else {
@@ -624,7 +618,6 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         "delete-connection" => delete_connection_request(&flags)?,
         "rebind-credential" => rebind_credential_request(&flags)?,
         "set-web-search-limit" => set_web_search_limit_request(&flags)?,
-        "set-web-search-order" => set_web_search_order_request(&flags)?,
         "set-web-search-allowance" => set_web_search_allowance_request(&flags)?,
         "add-web-search-provider" => add_web_search_provider_request(&flags)?,
         "add-write-connection" => add_write_connection_request(&flags)?,
@@ -960,11 +953,6 @@ const COMMANDS: &[CommandSpec] = &[
         ["--backend", "--per-caller", "--per-backend", "--apply"]
     ),
     command!(
-        "set-web-search-order",
-        "Set web search provider order",
-        ["--clear", "--apply"]
-    ),
-    command!(
         "set-web-search-allowance",
         "Set a web search provider allowance",
         ["--clear", "--apply"]
@@ -1097,7 +1085,6 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
         .map(|(name, _)| format!(" {name}"))
         .unwrap_or_default();
     let positional = match spec.name {
-        "set-web-search-order" => " <name>...",
         "set-web-search-allowance" => " <name> [count]",
         "add-web-search-provider" => " <name>",
         _ if !spec.subcommands.is_empty() && child.is_none() => " <subcommand>",
@@ -1742,22 +1729,6 @@ fn set_web_search_limit_request(flags: &Flags) -> Result<(&'static str, Value), 
             "per_backend_per_minute": per_minute("--per-backend")?,
             "dry_run": !flags.has("--apply"),
         }),
-    ))
-}
-
-fn set_web_search_order_request(flags: &Flags) -> Result<(&'static str, Value), Failure> {
-    let clear = flags.has("--clear");
-    if clear && !flags.positionals.is_empty() {
-        return Err(Failure::usage("--clear takes no provider names"));
-    }
-    if !clear && flags.positionals.is_empty() {
-        return Err(Failure::usage(
-            "set-web-search-order requires at least one name",
-        ));
-    }
-    Ok((
-        plexus_module::manifest::ADMIN_SET_WEB_SEARCH_ORDER_OP,
-        json!({"providers": flags.positionals, "clear": clear, "dry_run": !flags.has("--apply")}),
     ))
 }
 
@@ -2476,7 +2447,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
                 println!("{line}");
             }
         }
-        "set-web-search-order" | "set-web-search-allowance" => {
+        "set-web-search-allowance" => {
             for line in web_search_change_lines(result) {
                 println!("{line}");
             }
@@ -2712,10 +2683,7 @@ fn web_search_change_lines(result: &Value) -> Vec<String> {
             } else {
                 "applied:"
             },
-            result
-                .get("provider")
-                .and_then(Value::as_str)
-                .unwrap_or("provider order")
+            text(&result["provider"])
         ),
         format!("previous: {}", result["previous"]),
         format!("new:      {}", result["new"]),
@@ -4206,56 +4174,6 @@ mod web_search_chain_cli_tests {
     }
 
     #[test]
-    fn order_cli_sends_positional_names_or_clear_and_previews_unless_applied() {
-        for apply in [false, true] {
-            for clear in [false, true] {
-                let mut items = if clear {
-                    vec!["--clear"]
-                } else {
-                    vec!["exa", "tavily"]
-                };
-                items.extend(["--subc", "operator.json", "--module", "plexus"]);
-                if apply {
-                    items.push("--apply");
-                }
-                let flags = parsed(&items);
-                flags
-                    .refuse_unknown(accepted_flags("set-web-search-order").unwrap(), &[])
-                    .unwrap();
-                let (method, params) = set_web_search_order_request(&flags).unwrap();
-                assert_eq!(
-                    method,
-                    plexus_module::manifest::ADMIN_SET_WEB_SEARCH_ORDER_OP
-                );
-                assert_eq!(
-                    params,
-                    json!({"providers": if clear { json!([]) } else { json!(["exa", "tavily"]) }, "clear": clear, "dry_run": !apply})
-                );
-            }
-        }
-        for items in [
-            vec![],
-            vec!["--apply"],
-            vec!["exa", "--clear"],
-            vec!["--clear", "tavily"],
-        ] {
-            assert!(
-                set_web_search_order_request(&parsed(&items)).is_err(),
-                "{items:?}"
-            );
-            let mut command = vec!["set-web-search-order"];
-            command.extend(items);
-            assert_eq!(run(&args(&command)).unwrap_err().code, EXIT_USAGE);
-        }
-        let lines =
-            web_search_change_lines(&json!({"previous": ["exa"], "new": null, "dry_run": true}))
-                .join("\n");
-        assert!(lines.contains("nothing written"));
-        assert!(lines.contains("previous: [\"exa\"]"));
-        assert!(lines.contains("new:      null"));
-    }
-
-    #[test]
     fn allowance_cli_requires_one_provider_and_count_or_clear_with_bounded_integer() {
         assert!(USAGE.contains("Sets the maximum searches for one provider per month"));
         assert!(USAGE.contains("This limit does not make searches free or change their price."));
@@ -4315,25 +4233,27 @@ mod web_search_chain_cli_tests {
 
     #[test]
     fn positional_commands_keep_flag_allowlists_and_other_commands_stay_flag_only() {
-        for command in ["set-web-search-order", "set-web-search-allowance"] {
-            for items in [
-                vec!["--clear", "--clear"],
-                vec!["--apply", "--apply"],
-                vec!["--typo", "exa"],
-                vec!["--all"],
-            ] {
-                let flags = parsed(&items);
-                assert!(flags
-                    .refuse_unknown(accepted_flags(command).unwrap(), &[])
-                    .is_err());
-            }
+        for items in [
+            vec!["--clear", "--clear"],
+            vec!["--apply", "--apply"],
+            vec!["--typo", "exa"],
+            vec!["--all"],
+        ] {
+            let flags = parsed(&items);
+            assert!(flags
+                .refuse_unknown(accepted_flags("set-web-search-allowance").unwrap(), &[])
+                .is_err());
         }
+        assert!(run(&args(&["set-web-search-order"]))
+            .unwrap_err()
+            .message
+            .contains("unknown command"));
         assert!(Flags::parse(&args(&["exa"])).is_err());
         assert!(run(&args(&["set-web-search-limit", "--clear"]))
             .unwrap_err()
             .message
             .contains("unknown flag --clear"));
-        assert!(USAGE.contains("set-web-search-order <name>..."));
+        assert!(!USAGE.contains("set-web-search-order"));
         assert!(USAGE.contains("set-web-search-allowance <name> --clear"));
     }
 

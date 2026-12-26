@@ -1406,21 +1406,6 @@ fn web_search_change_result(
     json!({"result": change})
 }
 
-/// Retired: routing now chooses each web search's provider, so a stored
-/// order would change nothing. The command is refused by name, before any
-/// argument is read, and the stored order row is left untouched so an older
-/// plexus can still read it after a rollback.
-pub(crate) fn set_web_search_order(
-    _state: &Arc<ModuleState>,
-    _principal_key: &str,
-    _params: &Value,
-) -> Value {
-    json!({"error": {
-        "code": "web_search_order_retired",
-        "message": "set_web_search_order is retired: routing now chooses the provider for each web search. Monthly allowances still apply; use set_web_search_allowance.",
-    }})
-}
-
 /// Set or clear a provider's monthly search count. Raising or clearing it
 /// lifts the person's own limit on what a paid key may spend, so they confirm
 /// it. The per-minute limits of [`set_web_search_limit`] need no confirmation:

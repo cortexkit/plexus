@@ -38,7 +38,6 @@ pub(super) async fn handle_management_request(
             | manifest::ADMIN_DELETE_CONNECTION_OP
             | manifest::ADMIN_REBIND_CREDENTIAL_OP
             | manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP
-            | manifest::ADMIN_SET_WEB_SEARCH_ORDER_OP
             | manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP
             | manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP
             | manifest::ADMIN_ADD_WRITE_CONNECTION_OP
@@ -377,9 +376,6 @@ pub(super) async fn handle_management_request(
         }
         manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP => {
             ceremony::set_web_search_limit(state, &principal_key, params)
-        }
-        manifest::ADMIN_SET_WEB_SEARCH_ORDER_OP => {
-            ceremony::set_web_search_order(state, &principal_key, params)
         }
         manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP => {
             ceremony::set_web_search_allowance(state, &principal_key, params, &confirm).await?

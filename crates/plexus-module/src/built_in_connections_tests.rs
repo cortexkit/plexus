@@ -144,7 +144,6 @@ async fn an_empty_store_serves_code_search_without_an_operator_call() {
         crate::operator_confirmation::test_confirmation_calls(),
         confirmations
     );
-    assert_eq!(state.store().web_search_order().unwrap(), None);
     assert!(all_rows(db.path(), "web_search_allowance_counts").is_empty());
 }
 

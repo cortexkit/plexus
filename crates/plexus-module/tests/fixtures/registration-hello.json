@@ -3602,11 +3602,6 @@
             "name": "plexus.admin.set_web_search_limit"
           },
           {
-            "description": "Retired: refuses by name, since routing now chooses each web search's provider",
-            "kind": "mutate",
-            "name": "plexus.admin.set_web_search_order"
-          },
-          {
             "description": "Preview or apply one provider's monthly web search allowance, or clear it",
             "kind": "mutate",
             "name": "plexus.admin.set_web_search_allowance"

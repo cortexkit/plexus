@@ -163,8 +163,7 @@ The health report's `webSearch` section shows:
 
 ## Order and compatibility mode
 
-The stored `web_search_order` is no longer read and the no-order Exa
-compatibility path is gone: every search takes the routed walk above. The
-table is kept so an older plexus can still read it after a rollback.
-`set_web_search_order` is refused by name as `web_search_order_retired`;
-allowance and limit commands work as before.
+There is no provider order and no Exa compatibility path: every search takes
+the routed walk above. The table `web_search_order` of earlier versions is
+still in the database, but nothing reads or writes it. Allowance and limit
+commands work as before.
