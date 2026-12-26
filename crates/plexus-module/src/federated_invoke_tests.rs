@@ -54,7 +54,6 @@ async fn standing_federated_invoke_keeps_local_dispatch_failure_transmission() {
             let (mut state, store, transport, scratch) =
                 super::super::github_read_frame_tests::imported_runtime();
             let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-            runtime.set_federated_callers_enabled_for_test(true);
             runtime.engine = runtime
                 .engine
                 .clone()
@@ -165,7 +164,6 @@ async fn synthetic_bind_held_reply_declaration_controls_federated_card_filing() 
         let (mut state, store, transport, scratch) =
             super::super::github_read_frame_tests::imported_runtime();
         let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
-        runtime.set_federated_callers_enabled_for_test(true);
         runtime.engine = runtime
             .engine
             .clone()
@@ -256,12 +254,8 @@ async fn synthetic_bind_held_reply_declaration_controls_federated_card_filing() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bot_metadata_is_hidden_only_from_federated_callers() {
-    let (mut state, store, transport, scratch) =
+    let (state, store, transport, scratch) =
         super::super::github_read_frame_tests::imported_runtime();
-    Arc::get_mut(&mut state)
-        .unwrap()
-        .runtime
-        .set_federated_callers_enabled_for_test(true);
     for connection in ["ordinary-looking", "github-handle-not-a-bot"] {
         store
             .insert_connection("direct", connection, "github_rest", "active", &json!({}))
@@ -379,12 +373,8 @@ async fn bot_metadata_is_hidden_only_from_federated_callers() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bot_handle_connection_is_local_only_even_without_a_handle_name_prefix() {
-    let (mut state, store, transport, scratch) =
+    let (state, store, transport, scratch) =
         super::super::github_read_frame_tests::imported_runtime();
-    Arc::get_mut(&mut state)
-        .unwrap()
-        .runtime
-        .set_federated_callers_enabled_for_test(true);
     store
         .insert_connection(
             "direct",
@@ -433,12 +423,8 @@ async fn bot_handle_connection_is_local_only_even_without_a_handle_name_prefix()
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn all_kept_gates_pass_but_invoke_still_files_nothing() {
-    let (mut state, store, transport, scratch) =
+    let (state, store, transport, scratch) =
         super::super::github_read_frame_tests::imported_runtime();
-    Arc::get_mut(&mut state)
-        .unwrap()
-        .runtime
-        .set_federated_callers_enabled_for_test(true);
     let mut manifest: Value = serde_json::from_str(
         &subc_jsonc::jsonc_to_json(include_str!("../../../catalog/searxng_rest.jsonc")).unwrap(),
     )

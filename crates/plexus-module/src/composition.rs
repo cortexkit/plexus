@@ -220,7 +220,6 @@ impl Transport for VendorTransportRouter {
 pub struct ModuleRuntime {
     pub(crate) machine_id: Option<String>,
     pub(crate) fleet_guard: Arc<crate::fleet_guard::Shared>,
-    pub(crate) federated_admission: crate::federated::Admission,
     pub(crate) catalog_consumer_connection_file: Option<std::path::PathBuf>,
     pub(crate) catalog_plugin_wakes: crate::catalog_consumer::activation::Wakes,
     pub(crate) probe_waits: Arc<crate::health_probes::ProbeWaits>,
@@ -297,12 +296,6 @@ pub struct ModuleRuntime {
 }
 
 impl ModuleRuntime {
-    /// Override dormant admission only in Rust tests, never through the wire.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn set_federated_callers_enabled_for_test(&mut self, enabled: bool) {
-        self.federated_admission.set_for_test(enabled);
-    }
-
     /// Leave this computer without the `watch.github` role, with the guard
     /// production uses, for tests of what works without any role.
     #[cfg(test)]
@@ -392,7 +385,6 @@ impl ModuleRuntime {
             tracing::warn!(target: "wire", %error, "could not recover unsettled search cards");
         }
         Self {
-            federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: Some(connection_file.to_owned()),
             catalog_plugin_wakes,
             #[cfg(test)]
@@ -487,7 +479,6 @@ impl ModuleRuntime {
         .with_route_transport(Arc::clone(&local_mcp));
         let (plugin_tools, catalog_plugin_wakes) = compose_plugin_tools(&store);
         Self {
-            federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: None,
             catalog_plugin_wakes,
             #[cfg(test)]
@@ -581,7 +572,6 @@ impl ModuleRuntime {
         .with_route_transport(Arc::clone(&local_mcp));
         let (plugin_tools, catalog_plugin_wakes) = compose_plugin_tools(&store);
         Self {
-            federated_admission: crate::federated::Admission::default(),
             catalog_consumer_connection_file: None,
             catalog_plugin_wakes,
             #[cfg(test)]

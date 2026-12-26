@@ -342,11 +342,7 @@ pub(super) async fn handle_control_request(
                 && !federated::is_phone_harness(&identity.harness)
                 && !federated::is_app_harness(&identity.harness);
             if !fleet_guard
-                && !state.runtime.federated_admission.admits_scope(
-                    &principal,
-                    scope.as_ref(),
-                    &identity.harness,
-                )
+                && !federated::admits_scope(&principal, scope.as_ref(), &identity.harness)
             {
                 return send_principal_denied(
                     writer,
