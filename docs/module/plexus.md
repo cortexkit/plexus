@@ -168,5 +168,4 @@ Service Connections commands run through `ck plexus-admin`. Run `ck plexus-admin
 - **Service types:** REST APIs and remote MCP servers, each described by a reviewed catalog file or a signed plugin, and local MCP servers that you add.
 - **Services without a plugin:** the catalog also has services with a plain API. `ck plexus-admin add-write-connection` connects one for actions that change things, `add-poll-connection` for watching events.
 - **GitHub bots:** each request uses a key narrowed to one repository and one permission set.
-- **Probes:** small author-written scripts that check a service for a condition, in a sandbox without network access. A probe can read the services it declares.
 - **On the Permissions page,** built-in search is one `web-search` row per module and covers providers you add later. Automations has three `github` rows (polling, reading build details, receiving events), plus one row per bot for reading issues and comments and for reactions.

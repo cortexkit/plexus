@@ -115,8 +115,7 @@
   <div class="nav-link" data-go="surface"><span class="ix">4</span> Tool surface</div>
   <div class="nav-link" data-go="governance"><span class="ix">5</span> Every call, gated</div>
   <div class="nav-link" data-go="triggers"><span class="ix">6</span> Watches</div>
-  <div class="nav-link" data-go="probes"><span class="ix">7</span> Probes</div>
-  <div class="nav-link" data-go="status"><span class="ix">8</span> Built &amp; limits</div>
+  <div class="nav-link" data-go="status"><span class="ix">7</span> Built &amp; limits</div>
 </nav>
 
 <main>
@@ -155,12 +154,11 @@
     <li><b>Fail closed.</b> Missing grant, unknown action, unverified principal, unreachable decision plane — all refuse.</li>
   </ul>
 
-  <h2>Four crates</h2>
+  <h2>Three crates</h2>
   <table>
     <tr><th class="mono">crate</th><th>role</th><th class="mono">size</th></tr>
     <tr><td class="mono">plexus-core</td><td>Domain, storage, governance, transports, poller. No wire protocol.</td><td class="mono">25.7k</td></tr>
     <tr><td class="mono">plexus-module</td><td>The <code>ck-plexus</code> daemon and <code>ck-plexus-admin</code> operator CLI.</td><td class="mono">7.3k</td></tr>
-    <tr><td class="mono">plexus-probe</td><td>QuickJS-in-WASM sandbox for untrusted author-supplied scripts.</td><td class="mono">1.3k</td></tr>
     <tr><td class="mono">plexus-conformance</td><td>Connector conformance harness and live vendor drift checker.</td><td class="mono">5.1k</td></tr>
   </table>
 </section>
@@ -290,7 +288,7 @@
     <tr><td class="mono">connections</td><td class="mono">connect · list · check · inspect · configure · revoke</td><td>Connection lifecycle and resource filters.</td></tr>
     <tr><td class="mono">invoke</td><td class="mono">call</td><td>Execute one governed vendor action.</td></tr>
     <tr><td class="mono">requests</td><td class="mono">list · inspect · approve · deny</td><td>The ask-first queue for actions that need a human decision.</td></tr>
-    <tr><td class="mono">events</td><td class="mono">subscribe · list · ack · unsubscribe · set_project · register_probe</td><td>Watches, their collected events, and probe registration.</td></tr>
+    <tr><td class="mono">events</td><td class="mono">subscribe · list · ack · unsubscribe · set_project</td><td>Watches and their events.</td></tr>
   </table>
 
   <h2>Operator ceremony <span class="chip hot">ManagementSurface</span></h2>
@@ -356,14 +354,13 @@
   <p>Webhooks would mean a public listener and an unauthenticated POST vector behind NAT. Outbound polling costs
   latency and buys the absence of an attack surface.</p>
 
-  <h2>Five cursor strategies</h2>
+  <h2>Four cursor strategies</h2>
   <table>
     <tr><th class="mono">strategy</th><th>how it advances</th><th>used for</th></tr>
     <tr><td class="mono">sync_token</td><td>Vendor returns an opaque token naming everything since last time.</td><td class="dim">Highest fidelity; few vendors offer it.</td></tr>
     <tr><td class="mono">ordered_timestamp</td><td>Ascending by update time with a <code>since</code> bound and an overlap window.</td><td class="dim">GitHub issues.</td></tr>
     <tr><td class="mono">sorted_head</td><td>Descending head page, filtered against a stored watermark.</td><td class="dim">GitHub pull requests, which offer no <code>since</code>.</td></tr>
     <tr><td class="mono">scalar_diff</td><td>Stores one value, fires on change, silent on first observation.</td><td class="dim">Release tags.</td></tr>
-    <tr><td class="mono">probe</td><td>Runs an author-supplied script and diffs its return.</td><td class="dim">Conditions no vendor field expresses.</td></tr>
   </table>
 
   <h2>Events, and what a gap means</h2>
@@ -386,51 +383,6 @@
   </ul>
 </section>
 
-<!-- ─────────────────────────── PROBES ─────────────────────────── -->
-<section class="page" id="probes">
-  <div class="eyebrow">Untrusted code, next to every credential</div>
-  <h1>Probes</h1>
-  <p class="lead">A small author-written script, run on a schedule, to answer questions no vendor field answers.</p>
-
-  <p>A watch can say "this issue changed". A probe can say "the open-issue count crossed ten" — the computation
-  between the vendor's answer and the verdict is what the script supplies. The scripts are written by a language
-  model from a user's prose, so they are <b>code nobody reviewed, running inside the process that holds every
-  vendor credential</b>. Every decision below follows from that sentence.</p>
-
-  <div class="grid g3">
-    <div class="stat"><b>1</b><span>HOST CAPABILITY</span></div>
-    <div class="stat"><b>5s</b><span>WALL TIMEOUT</span></div>
-    <div class="stat"><b>32<span style="font-size:14px">MiB</span></b><span>MEMORY CEILING</span></div>
-  </div>
-
-  <div class="callout hot">
-    <b>A WASM guest is not import-free by construction.</b> An earlier draft claimed it was. The compiled guest
-    imports WASI functions including <code>fd_*</code> and <code>environ_*</code>; its isolation depends on the
-    <i>host</i> supplying a context with no preopened directories and no inherited environment. So the conformance
-    test asserts the host configuration — adding a preopen fails a test rather than silently widening the sandbox.
-  </div>
-
-  <h2>The rules</h2>
-  <ul>
-    <li><b>One host function.</b> Invoke a declared action on this probe's connection. No filesystem, no fetch, no
-      spawn, no clock beyond the poll's timestamp. A test enumerates the global surface and fails if it grows.</li>
-    <li><b>The reachable action set is fixed at registration</b> and refused again at runtime, so reading a
-      registration tells you everything a probe can touch without reading its script.</li>
-    <li><b>A probe returns a value, never a message.</b> The return is a declared scalar or flat struct, validated on
-      <i>every run</i>. This closes an injection path: a probe's output flows into another Fonso's instruction
-      channel, and free prose there would let an authored script write instructions.</li>
-    <li><b>A malformed return never retires the watch.</b> It reports a reason code and leaves the subscription
-      active, because a buggy script silently killing the watch it serves is the failure the feature exists to prevent.</li>
-  </ul>
-
-  <div class="callout warn">
-    <b>The timeout does not bound the vendor call.</b> Epoch interruption preempts <i>guest</i> execution, so while
-    the host callback is dispatching a request nothing interrupts it. A hanging vendor request stalls the pass while
-    the 5s budget reports nothing wrong. Whatever wires a dispatch must carry its own deadline — this is documented
-    on the trait an implementer has to read.
-  </div>
-</section>
-
 <!-- ─────────────────────────── STATUS ─────────────────────────── -->
 <section class="page" id="status">
   <div class="eyebrow">Honest inventory</div>
@@ -443,8 +395,7 @@
     <li><b>Four-link authority chain</b> with expanded wildcards and permanent connection ceilings.</li>
     <li><b>18 reviewed manifests</b>, two transports, live drift checking.</li>
     <li><b>Operator ceremony</b> — tickets, grants, revocation, and a grants listing for the app to render.</li>
-    <li><b>Trigger fleet</b> — five cursor strategies and cross-principal event consumption.</li>
-    <li><b>Probe sandbox and registration</b> — QuickJS-in-WASM, proven end to end against a live vendor.</li>
+    <li><b>Trigger fleet</b> — four cursor strategies and cross-principal event consumption.</li>
     <li><b>Fonso identity seam</b> — resolves an asserted Fonso to a GitHub identity, refusing rather than substituting.</li>
     <li><b>Conformance harness</b> — per-connector fixtures, wire traces, live drift, shipped-manifest ingest tests.</li>
   </ul>
@@ -452,7 +403,6 @@
   <h2>Known limits, stated plainly</h2>
   <ul>
     <li><code>Principal::Direct</code> is provenance, not authorization — see <a data-jump="authority">Authority chain</a>.</li>
-    <li>The probe sandbox timeout does not bound a hanging vendor call.</li>
     <li>Plexus holds no signing material and verifies no tokens; adding either is a gated decision, not a refactor.</li>
   </ul>
 

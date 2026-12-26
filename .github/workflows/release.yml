@@ -466,7 +466,6 @@ jobs:
           for program in ./ck-plexus programs/ck-plexus-admin; do
             "$program" --version | grep -F "$RELEASE_REVISION"
           done
-          ./ck-plexus --smoke-probe
           ./ck-plexus --check-catalog "$(dirname "$(find "$PWD/programs" -name github.jsonc)")"
 
   publish:

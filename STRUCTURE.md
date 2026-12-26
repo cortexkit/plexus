@@ -11,7 +11,6 @@ crates/
     src/bin/             ck-plexus-admin
     examples/            facade_call.rs, vault_call.rs (live diagnostic clients)
     tests/fixtures/      Pinned wire samples, including person-action-rules-v1/
-  plexus-probe/          QuickJS/WASI probe sandbox and its embedded guest
   plexus-conformance/    Conformance checklist, stub vendors, live drift checker
 docs/design/             Current contracts: wire formats, governance, concurrency
 docs/rollout/            Operator rollout guides

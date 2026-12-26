@@ -109,10 +109,9 @@ if [ -z "$checks" ]; then
 fi
 
 # A green workflow summary is not enough: for every check that
-# scripts/ci-test-checks.json names (the tests on Ubuntu, Windows and macOS, and
-# the rebuild of the WebAssembly guest that runs probe scripts), the newest
-# result under that name must be successful. Missing, superseded, pending and
-# skipped checks therefore all fail closed.
+# scripts/ci-test-checks.json names (the tests on Ubuntu, Windows and macOS),
+# the newest result under that name must be successful. Missing, superseded,
+# pending and skipped checks therefore all fail closed.
 if ! required_check_names="$(python3 -c 'import json,sys; print("\n".join(json.load(sys.stdin)))' < "$repo_root/scripts/ci-test-checks.json")" ||
     [ -z "$required_check_names" ]; then
     echo "pre-push: refusing — could not read the required CI test check names." >&2
@@ -126,7 +125,7 @@ while IFS= read -r required; do
     fi
 done <<<"$required_check_names"
 if [ -n "$missing_required" ]; then
-    echo "pre-push: refusing — Test (ubuntu), the probe guest or a required native test shard did not succeed on $sha." >&2
+    echo "pre-push: refusing — Test (ubuntu) or a required native test shard did not succeed on $sha." >&2
     echo "  Missing or non-successful required checks: $missing_required" >&2
     exit 1
 fi
