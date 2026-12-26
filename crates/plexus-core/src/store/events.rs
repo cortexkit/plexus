@@ -185,8 +185,8 @@ pub(super) fn insert_keyed_event_row(
         activity_at_ms,
         actor,
     } = keyed.event;
-    // Only normalized notices get a stamped v1 body. Legacy v1 vendor objects
-    // stay untouched; the first committed outbox snapshot owns the timestamp.
+    // Only normalized notices get a stamped v1 body, never GitHub's own objects;
+    // the first committed outbox snapshot owns the timestamp.
     let notice;
     let payload = if keyed
         .identity
@@ -195,6 +195,19 @@ pub(super) fn insert_keyed_event_row(
     {
         notice = crate::event_envelope::observed_notice(payload, observed_at_ms);
         &notice
+    } else {
+        payload
+    };
+    // The envelope and the duplicate check below still use the whole object, so
+    // that a poll recognizes what an earlier version stored whole.
+    let trimmed;
+    let stored = if keyed
+        .identity
+        .as_ref()
+        .is_some_and(|identity| !crate::event_key::is_normalized_notice(identity.event_name))
+    {
+        trimmed = crate::stored_vendor_object::trimmed(payload);
+        &trimmed
     } else {
         payload
     };
@@ -209,7 +222,7 @@ pub(super) fn insert_keyed_event_row(
         .map(serde_json::to_string)
         .transpose()
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-    let payload_json = serde_json::to_string(payload)
+    let payload_json = serde_json::to_string(stored)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     let payload_hash = jcs_sqlite_hash(payload)?;
     let created_at_ms = now_ms();

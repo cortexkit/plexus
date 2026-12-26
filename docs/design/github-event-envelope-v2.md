@@ -24,6 +24,12 @@ V1 subjects, previously stored bodies, list responses, and the default fetch rem
 unchanged. Legacy v1 vendor objects are not enriched; normalized v1 notices have
 the observation timestamp described below.
 
+A v1 body that is GitHub's own object is stored without the parts that nobody
+reads: a job's `steps`, `_links`, and everything about an account or a repository
+except its identity (`id`, `login`, `type`; `id`, `name`, `full_name`, `private`,
+`fork`). Every member that the v1 schema names stays. The v2 envelope is built
+from the whole object. Bodies stored before this change keep all members.
+
 ## Publish receipts and retries
 
 The bus 0.3.0 publisher returns a `PublishReceipt` with `stream_sequence()` and
