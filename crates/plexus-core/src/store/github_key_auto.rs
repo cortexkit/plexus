@@ -202,12 +202,13 @@ fn recorded_state(conn: &Connection, id: &str) -> rusqlite::Result<Option<State>
     Ok(None)
 }
 
-/// The incarnation of the key that was handled last, also after it left.
+/// The incarnation of the key that was handled last, also after it left. That's
+/// the row added last, because its time can be wrong.
 fn last_key(conn: &Connection) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT incarnation FROM github_key_setups
          WHERE credential_id=?1 AND outcome='connected'
-         ORDER BY handled_at_ms DESC, rowid DESC LIMIT 1",
+         ORDER BY rowid DESC LIMIT 1",
         [CREDENTIAL_ID],
         |row| row.get(0),
     )

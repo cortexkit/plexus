@@ -590,6 +590,25 @@ fn a_removal_is_journaled_with_the_removal() {
     assert!(!journal.contains("conn-github-comments"));
 }
 
+/// Catches a connection that a new key brings back and that is gone again after
+/// the next look, because the old key was stored while the clock was a day ahead.
+#[test]
+fn the_newest_key_counts_after_an_older_one_from_the_future() {
+    let db = Scratch::database("github-key-clock");
+    let store = set_up(&db);
+    store.revoke_connection(OWNER, PRS).unwrap();
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE github_key_setups SET handled_at_ms=handled_at_ms+86400000",
+            [],
+        )
+    });
+    apply(&store, &key("second", 1));
+    assert_eq!(status(&store, PRS).as_deref(), Some("active"));
+    store.end_github_key_watches(true).unwrap();
+    assert_eq!(status(&store, PRS).as_deref(), Some("active"));
+}
+
 /// An outage, or a key without the permission for pull requests, stops a watch
 /// although the repository itself can be read. That gets another look too.
 #[test]

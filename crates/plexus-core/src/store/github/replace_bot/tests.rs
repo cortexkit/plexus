@@ -512,6 +512,31 @@ fn a_module_permission_that_a_move_revoked_comes_with_the_new_app() {
     assert_eq!(live_grants(&store, FIRST).len(), 4);
 }
 
+/// Catches a permission that a new bot gets although the person took it away,
+/// because the old bot went while the clock was a day ahead.
+#[test]
+fn the_persons_removal_counts_after_an_older_one_from_the_future() {
+    let (_dir, store) = store("replace-bot-clock");
+    import(&store, "first", 1);
+    replace(&store, "first", 2);
+    let grant: String = store.sql_for_test(|conn| {
+        conn.execute_batch(
+            "DROP TRIGGER grant_revocations_no_update;
+             UPDATE grant_revocations SET revoked_at_ms=revoked_at_ms+86400000;",
+        )?;
+        conn.query_row(
+            "SELECT grant_id FROM grants WHERE connection_id=?1 AND agent_id IS NULL
+               AND grantee_principal='reserved:basal' AND authority_kind='invoke'",
+            [FIRST],
+            |row| row.get(0),
+        )
+    });
+    assert!(store.revoke_grant("direct", &grant).unwrap());
+    replace(&store, "first", 3);
+    assert!(!holds(&store, FIRST, "reserved:basal", "invoke"));
+    assert!(holds(&store, FIRST, "reserved:aft", "invoke"));
+}
+
 #[test]
 fn a_slug_can_come_back_and_no_generation_is_used_twice() {
     let (_dir, store) = store("replace-bot-slug");

@@ -77,6 +77,7 @@ fn module_off(
     if held {
         return Ok(false);
     }
+    // The row added last, because its time can be wrong.
     let last: Option<(String, bool)> = conn
         .query_row(
             "SELECT revoked_by, EXISTS(SELECT 1 FROM grant_revocations other
@@ -84,7 +85,7 @@ fn module_off(
                    AND other.revoked_at_ms=r.revoked_at_ms AND other.grant_id<>r.grant_id)
              FROM grant_revocations r WHERE principal=?1 AND connection_id=?2
                AND grantee_principal=?3 AND authority_kind=?4 AND agent_id IS NULL
-             ORDER BY revoked_at_ms DESC, rowid DESC LIMIT 1",
+             ORDER BY rowid DESC LIMIT 1",
             params![owner, connection, module, kind],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
