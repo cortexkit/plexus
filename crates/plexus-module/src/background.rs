@@ -26,29 +26,72 @@ const POOL_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(
 /// How long shutdown waits for a probe. Nothing it does has to finish.
 const PROBE_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
 
-pub(super) struct BackgroundTasks {
-    shutdown: Vec<mpsc::Sender<()>>,
-    tasks: Vec<(
-        &'static str,
-        tokio::task::JoinHandle<()>,
-        std::time::Duration,
-    )>,
-    /// The vendor leg that a task is waiting on, if any, consulted when that
-    /// task overruns its shutdown grace.
-    legs: [(&'static str, plexus_core::poller::VendorLegWatch); 2],
+/// A spawned task, and its view of the vendor leg it is waiting on.
+type SpawnedTask = (
+    tokio::task::JoinHandle<()>,
+    Option<plexus_core::poller::VendorLegWatch>,
+);
+
+struct BackgroundTask {
+    name: &'static str,
+    /// Dropping it tells the task to stop.
+    stop: mpsc::Sender<()>,
+    handle: tokio::task::JoinHandle<()>,
+    /// How long the task may take to stop before it is aborted.
+    grace: std::time::Duration,
+    /// The vendor leg that the task is waiting on, if any, consulted when it
+    /// overruns its grace.
+    legs: Option<plexus_core::poller::VendorLegWatch>,
 }
 
-/// The trigger scheduler's task name in shutdown logs.
-const SCHEDULER_TASK: &str = "trigger scheduler";
-const PROBE_TASK: &str = "health probes";
+#[derive(Default)]
+pub(super) struct BackgroundTasks(Vec<BackgroundTask>);
 
 impl BackgroundTasks {
+    fn start(
+        &mut self,
+        name: &'static str,
+        grace: std::time::Duration,
+        spawn: impl FnOnce(mpsc::Receiver<()>) -> tokio::task::JoinHandle<()>,
+    ) {
+        self.start_with_legs(name, grace, |stop| (spawn(stop), None));
+    }
+
+    /// [`Self::start`] for a task that may tell which vendor call it waits for.
+    fn start_with_legs(
+        &mut self,
+        name: &'static str,
+        grace: std::time::Duration,
+        spawn: impl FnOnce(mpsc::Receiver<()>) -> SpawnedTask,
+    ) {
+        let (stop, stopped) = mpsc::channel(1);
+        let (handle, legs) = spawn(stopped);
+        self.0.push(BackgroundTask {
+            name,
+            stop,
+            handle,
+            grace,
+            legs,
+        });
+    }
+
+    /// Tell every task to stop, then wait for all of them at the same time.
+    ///
+    /// Each grace counts from the signal, so this takes as long as the longest
+    /// one at most, however many tasks hang.
     pub(super) async fn stop(self) {
-        drop(self.shutdown);
-        for (name, task, grace) in self.tasks {
-            let legs = self.legs.iter().find(|(watched, _)| *watched == name);
-            stop_task_watching(name, task, grace, legs.map(|(_, legs)| legs)).await;
-        }
+        let (signals, tasks): (Vec<_>, Vec<_>) = self
+            .0
+            .into_iter()
+            .map(|task| (task.stop, (task.name, task.handle, task.grace, task.legs)))
+            .unzip();
+        drop(signals);
+        futures_util::future::join_all(tasks.into_iter().map(
+            |(name, handle, grace, legs)| async move {
+                stop_task_watching(name, handle, grace, legs.as_ref()).await;
+            },
+        ))
+        .await;
     }
 }
 
@@ -57,51 +100,125 @@ pub(super) fn spawn_background_tasks(
     connection_file: &Path,
     audit_retention: settings::AuditRetention,
 ) -> BackgroundTasks {
-    // Drive trigger polling on a dedicated task rather than from the dispatch
-    // loop below (see `spawn_trigger_scheduler`). The shutdown sender is held
-    // here: when the loop exits on ANY path the sender is dropped, the task
-    // observes the closed channel and stops. Shutdown waits a bounded time for
-    // that (`stop_task`), then aborts the task, so one wedged pass cannot hold
-    // the module open after its route has closed. A poll in flight at shutdown
-    // is left to finish or abandoned; `commit_keyed_poll_success` is a single fenced
-    // transaction, so an abandoned poll leaves the cursor unadvanced and the
-    // events unwritten, which is the correct outcome.
-    let (watch_lease_shutdown, watch_lease_stop) = mpsc::channel::<()>(1);
-    let watch_state = Arc::clone(&state);
-    let watch_connection_file = connection_file.to_owned();
-    let watch_lease_task = tokio::spawn(async move {
-        let Some(ready) = &watch_state.runtime.fleet_watch_ready else {
-            return;
-        };
-        crate::role_lease::client::run_github_watch(
-            watch_state.runtime.watch_github.clone(),
-            watch_state.runtime.store.clone(),
-            &watch_connection_file,
-            watch_lease_stop,
-            watch_state.runtime.credential_source().clone(),
-            ready.subscribe(),
-        )
-        .await;
+    // Each task gets a stop signal of its own, held by `tasks`: when the dispatch
+    // loop exits on ANY path, `BackgroundTasks::stop` drops them all, every task
+    // observes its closed channel and stops. Shutdown waits a bounded time for
+    // that, then aborts the task, so one wedged pass cannot hold the module open
+    // after its route has closed. A poll in flight at shutdown is left to finish
+    // or abandoned; `commit_keyed_poll_success` is a single fenced transaction,
+    // so an abandoned poll leaves the cursor unadvanced and the events
+    // unwritten, which is the correct outcome.
+    let mut tasks = BackgroundTasks::default();
+    tasks.start("watch.github lease", TASK_SHUTDOWN_GRACE, |stop| {
+        let state = Arc::clone(&state);
+        let connection_file = connection_file.to_owned();
+        tokio::spawn(async move {
+            let Some(ready) = &state.runtime.fleet_watch_ready else {
+                return;
+            };
+            crate::role_lease::client::run_github_watch(
+                state.runtime.watch_github.clone(),
+                state.runtime.store.clone(),
+                &connection_file,
+                stop,
+                state.runtime.credential_source().clone(),
+                ready.subscribe(),
+            )
+            .await;
+        })
     });
-    let (claim_shutdown, mut claim_stop) = mpsc::channel::<()>(1);
-    let claim_state = Arc::clone(&state);
-    let bots_wakes = Arc::clone(&state.health.bot_permissions_wakes);
-    let bots_maintenance = Arc::clone(&bots_wakes);
-    let claim_task = tokio::spawn(async move {
+    tasks.start("role refresh", TASK_SHUTDOWN_GRACE, |stop| {
+        spawn_role_refresh(Arc::clone(&state), stop)
+    });
+    tasks.start("probe warm-up", TASK_SHUTDOWN_GRACE, |stop| {
+        probe_warm_up::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start_with_legs("trigger scheduler", TASK_SHUTDOWN_GRACE, |stop| {
+        let (task, legs) = spawn_watched_trigger_scheduler(
+            SCHEDULER_TICK,
+            Arc::clone(&state),
+            stop,
+            audit_retention,
+        );
+        (task, Some(legs))
+    });
+    tasks.start_with_legs("health probes", PROBE_SHUTDOWN_GRACE, |stop| {
+        let (task, legs) = health_probes::spawn(Arc::clone(&state), stop);
+        (task, Some(legs))
+    });
+    tasks.start("outbox drain", BUS_SHUTDOWN_GRACE, |stop| {
+        crate::bus::spawn_outbox_drain(
+            Arc::clone(&state),
+            stop,
+            crate::bus::session_factory(Some(connection_file.to_path_buf())),
+        )
+    });
+    tasks.start("GitHub hub events", BUS_SHUTDOWN_GRACE, |stop| {
+        crate::hub_events::spawn(Arc::clone(&state), connection_file.to_path_buf(), stop)
+    });
+    tasks.start("relay", BUS_SHUTDOWN_GRACE, |stop| {
+        relay::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("GitHub app repositories", BUS_SHUTDOWN_GRACE, |stop| {
+        crate::github_app::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("search key watch", TASK_SHUTDOWN_GRACE, |stop| {
+        web_search_auto::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("built-in connections", TASK_SHUTDOWN_GRACE, |stop| {
+        built_in_connections::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("plugin activation", TASK_SHUTDOWN_GRACE, |stop| {
+        catalog_consumer::activation::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("plugin use reports", TASK_SHUTDOWN_GRACE, |stop| {
+        catalog_consumer::uses::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("plugin offer notices", BUS_SHUTDOWN_GRACE, |stop| {
+        crate::tool_provider::offer_watch::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("manifest binding", TASK_SHUTDOWN_GRACE, |stop| {
+        manifest_binding::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("access requests", BUS_SHUTDOWN_GRACE, |stop| {
+        more_access::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("permissions to keep", TASK_SHUTDOWN_GRACE, |stop| {
+        keep_permissions::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("bot permissions watch", TASK_SHUTDOWN_GRACE, |stop| {
+        let wakes = Arc::clone(&state.health.bot_permissions_wakes);
+        bot_permissions::spawn(Arc::clone(&state), stop, wakes)
+    });
+    tasks.start("GitHub bot package", TASK_SHUTDOWN_GRACE, |stop| {
+        crate::github_bot_package::spawn(Arc::clone(&state), stop)
+    });
+    tasks.start("shared permissions", TASK_SHUTDOWN_GRACE, |stop| {
+        crate::fleet_guard::carrier::spawn(Arc::clone(&state), connection_file.to_path_buf(), stop)
+    });
+    tasks
+}
+
+fn spawn_role_refresh(
+    state: Arc<ModuleState>,
+    mut stop: mpsc::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    let bots_maintenance = Arc::clone(&state.health.bot_permissions_wakes);
+    tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_bots_backstop = tokio::time::Instant::now();
         let mut last_refresh_error: Option<String> = None;
         loop {
             tokio::select! {
-                _ = claim_stop.recv() => break,
+                _ = stop.recv() => break,
                 _ = tick.tick() => {
                     // The refresh logs ownership transitions itself; a failed
                     // read keeps the last state by design. The failure is
                     // logged when its code changes (not every 30 seconds), so
                     // a role route that never answers is visible without
                     // flooding the log.
-                    let outcome = blocking_section(|| claim_state.runtime.watch_github.refresh());
+                    let outcome = blocking_section(|| state.runtime.watch_github.refresh());
                     let code = outcome.as_ref().err().map(|error| error.code.clone());
                     if code != last_refresh_error {
                         log_watch_role_refresh(outcome.as_ref().err());
@@ -109,7 +226,7 @@ pub(super) fn spawn_background_tasks(
                     }
                     // Search runs on every computer, so its spending-card
                     // withdrawals are retried with or without the lease.
-                    if let Err(error) = blocking_section(|| claim_state.runtime.web_search.retry_spending_withdrawals(claim_state.store())) {
+                    if let Err(error) = blocking_section(|| state.runtime.web_search.retry_spending_withdrawals(state.store())) {
                         log_withdrawal_retry_failed(&error);
                     }
                     // A Fonso's bot runs on the computer where the Fonso
@@ -126,135 +243,12 @@ pub(super) fn spawn_background_tasks(
                 }
             }
         }
-    });
-    let (warm_up_shutdown, warm_up_stop) = mpsc::channel::<()>(1);
-    let warm_up_task = probe_warm_up::spawn(Arc::clone(&state), warm_up_stop);
-    let (scheduler_shutdown, scheduler_stop) = mpsc::channel::<()>(1);
-    let (scheduler_task, scheduler_legs) = spawn_watched_trigger_scheduler(
-        SCHEDULER_TICK,
-        Arc::clone(&state),
-        scheduler_stop,
-        audit_retention,
-    );
-
-    let (probe_shutdown, probe_stop) = mpsc::channel::<()>(1);
-    let (probe_task, probe_legs) = health_probes::spawn(Arc::clone(&state), probe_stop);
-
-    let (outbox_shutdown, outbox_stop) = mpsc::channel::<()>(1);
-    let outbox_task = crate::bus::spawn_outbox_drain(
-        Arc::clone(&state),
-        outbox_stop,
-        crate::bus::session_factory(Some(connection_file.to_path_buf())),
-    );
-
-    let (hub_shutdown, hub_stop) = mpsc::channel::<()>(1);
-    let hub_task =
-        crate::hub_events::spawn(Arc::clone(&state), connection_file.to_path_buf(), hub_stop);
-
-    let (relay_shutdown, relay_stop) = mpsc::channel::<()>(1);
-    let relay_task = relay::spawn(Arc::clone(&state), relay_stop);
-
-    let (github_app_shutdown, github_app_stop) = mpsc::channel::<()>(1);
-    let github_app_task = crate::github_app::spawn(Arc::clone(&state), github_app_stop);
-
-    let (search_shutdown, search_stop) = mpsc::channel::<()>(1);
-    let search_task = web_search_auto::spawn(Arc::clone(&state), search_stop);
-
-    let (built_in_shutdown, built_in_stop) = mpsc::channel::<()>(1);
-    let built_in_task = built_in_connections::spawn(Arc::clone(&state), built_in_stop);
-
-    let (plugin_shutdown, plugin_stop) = mpsc::channel::<()>(1);
-    let plugin_task = catalog_consumer::activation::spawn(Arc::clone(&state), plugin_stop);
-
-    let (plugin_uses_shutdown, plugin_uses_stop) = mpsc::channel::<()>(1);
-    let plugin_uses_task = catalog_consumer::uses::spawn(Arc::clone(&state), plugin_uses_stop);
-
-    let (plugin_offers_shutdown, plugin_offers_stop) = mpsc::channel::<()>(1);
-    let plugin_offers_task =
-        crate::tool_provider::offer_watch::spawn(Arc::clone(&state), plugin_offers_stop);
-
-    let (manifest_shutdown, manifest_stop) = mpsc::channel::<()>(1);
-    let manifest_task = manifest_binding::spawn(Arc::clone(&state), manifest_stop);
-
-    let (access_shutdown, access_stop) = mpsc::channel::<()>(1);
-    let access_task = more_access::spawn(Arc::clone(&state), access_stop);
-
-    let (keep_shutdown, keep_stop) = mpsc::channel::<()>(1);
-    let keep_task = keep_permissions::spawn(Arc::clone(&state), keep_stop);
-
-    let (bots_shutdown, bots_stop) = mpsc::channel::<()>(1);
-    let bots_task = bot_permissions::spawn(Arc::clone(&state), bots_stop, bots_wakes);
-
-    let (bot_package_shutdown, bot_package_stop) = mpsc::channel::<()>(1);
-    let bot_package_task = crate::github_bot_package::spawn(Arc::clone(&state), bot_package_stop);
-
-    let (fleet_guard_shutdown, fleet_guard_stop) = mpsc::channel::<()>(1);
-    let fleet_guard_task = crate::fleet_guard::carrier::spawn(
-        Arc::clone(&state),
-        connection_file.to_path_buf(),
-        fleet_guard_stop,
-    );
-
-    BackgroundTasks {
-        shutdown: vec![
-            watch_lease_shutdown,
-            claim_shutdown,
-            warm_up_shutdown,
-            scheduler_shutdown,
-            probe_shutdown,
-            outbox_shutdown,
-            hub_shutdown,
-            relay_shutdown,
-            github_app_shutdown,
-            search_shutdown,
-            built_in_shutdown,
-            plugin_shutdown,
-            plugin_uses_shutdown,
-            plugin_offers_shutdown,
-            manifest_shutdown,
-            access_shutdown,
-            keep_shutdown,
-            bots_shutdown,
-            bot_package_shutdown,
-            fleet_guard_shutdown,
-        ],
-        tasks: vec![
-            ("watch.github lease", watch_lease_task, TASK_SHUTDOWN_GRACE),
-            ("role refresh", claim_task, TASK_SHUTDOWN_GRACE),
-            ("probe warm-up", warm_up_task, TASK_SHUTDOWN_GRACE),
-            (SCHEDULER_TASK, scheduler_task, TASK_SHUTDOWN_GRACE),
-            (PROBE_TASK, probe_task, PROBE_SHUTDOWN_GRACE),
-            ("outbox drain", outbox_task, BUS_SHUTDOWN_GRACE),
-            ("GitHub hub events", hub_task, BUS_SHUTDOWN_GRACE),
-            ("relay", relay_task, BUS_SHUTDOWN_GRACE),
-            (
-                "GitHub app repositories",
-                github_app_task,
-                BUS_SHUTDOWN_GRACE,
-            ),
-            ("search key watch", search_task, TASK_SHUTDOWN_GRACE),
-            ("built-in connections", built_in_task, TASK_SHUTDOWN_GRACE),
-            ("plugin activation", plugin_task, TASK_SHUTDOWN_GRACE),
-            ("plugin use reports", plugin_uses_task, TASK_SHUTDOWN_GRACE),
-            (
-                "plugin offer notices",
-                plugin_offers_task,
-                BUS_SHUTDOWN_GRACE,
-            ),
-            ("manifest binding", manifest_task, TASK_SHUTDOWN_GRACE),
-            ("access requests", access_task, BUS_SHUTDOWN_GRACE),
-            ("permissions to keep", keep_task, TASK_SHUTDOWN_GRACE),
-            ("bot permissions watch", bots_task, TASK_SHUTDOWN_GRACE),
-            ("GitHub bot package", bot_package_task, TASK_SHUTDOWN_GRACE),
-            ("shared permissions", fleet_guard_task, TASK_SHUTDOWN_GRACE),
-        ],
-        legs: [(SCHEDULER_TASK, scheduler_legs), (PROBE_TASK, probe_legs)],
-    }
+    })
 }
 
-/// How long shutdown waits for the role refresh, scheduler and
-/// scheduler tasks after signalling them. Their slowest step is one vendor or
-/// route call, each with its own timeout of a few seconds.
+/// How long a task may take after the stop signal when its slowest step is one
+/// vendor or route call, each with its own timeout of a few seconds. No task may
+/// take longer, so this also bounds [`BackgroundTasks::stop`].
 const TASK_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long shutdown waits for the outbox drain and the relay.
 const BUS_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
@@ -911,6 +905,68 @@ pub(super) fn health_probe_principals(state: &ModuleState) -> Vec<String> {
 mod tests {
     use super::*;
     use cortexkit_log::ParsedLevel::{Debug, Warn};
+    use std::time::Duration;
+
+    /// Notes when a task ended, also when it was aborted.
+    struct Ending {
+        name: &'static str,
+        signalled: tokio::time::Instant,
+        ended: Arc<std::sync::Mutex<Vec<(&'static str, u64)>>>,
+    }
+
+    impl Drop for Ending {
+        fn drop(&mut self) {
+            let after = self.signalled.elapsed().as_secs();
+            self.ended.lock().unwrap().push((self.name, after));
+        }
+    }
+
+    /// A task that hangs must not give the ones behind it more time.
+    #[tokio::test(start_paused = true)]
+    async fn a_stop_waits_for_all_tasks_at_the_same_time() {
+        let ended = Arc::default();
+        let signalled = tokio::time::Instant::now();
+        let mut tasks = BackgroundTasks::default();
+        for (name, grace, hangs) in [
+            ("first stuck", TASK_SHUTDOWN_GRACE, true),
+            ("second stuck", TASK_SHUTDOWN_GRACE, true),
+            ("stuck bus", BUS_SHUTDOWN_GRACE, true),
+            ("stuck probe", PROBE_SHUTDOWN_GRACE, true),
+            ("obedient", TASK_SHUTDOWN_GRACE, false),
+        ] {
+            let ending = Ending {
+                name,
+                signalled,
+                ended: Arc::clone(&ended),
+            };
+            tasks.start(name, grace, move |mut stop| {
+                tokio::spawn(async move {
+                    let _ending = ending;
+                    stop.recv().await;
+                    if hangs {
+                        std::future::pending::<()>().await;
+                    }
+                })
+            });
+        }
+        tasks.stop().await;
+        let took = signalled.elapsed();
+        // An aborted task ends when the runtime comes to it next.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert!(took < Duration::from_secs(6), "{took:?}");
+        let mut ended = ended.lock().unwrap().clone();
+        ended.sort_unstable();
+        assert_eq!(
+            ended,
+            [
+                ("first stuck", 5),
+                ("obedient", 0),
+                ("second stuck", 5),
+                ("stuck bus", 3),
+                ("stuck probe", 1),
+            ]
+        );
+    }
 
     #[test]
     fn all_failed_poll_passes_warn_on_new_reasons_or_after_completion() {
