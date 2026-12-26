@@ -106,6 +106,9 @@ pub enum WebSearchRefusal {
     },
     SpendApprovalPending(Box<cortexkit_role_budget::SpendApprovalPending>),
     SpendCheckUnavailable,
+    /// The last answer for this Fonso and key was a limit or a card, and now
+    /// the Spending Tracker doesn't answer.
+    SpendLimitUnconfirmed,
     /// An approved search wasn't sent because of something temporary, such as
     /// a rate limit. Its resume id still runs it, without asking the person
     /// again.
@@ -181,7 +184,7 @@ impl WebSearchRefusal {
             Self::BackendUnavailable { .. } | Self::RoutingUnavailable => "backend_unavailable",
             Self::SpendLimitReached { .. } => cortexkit_role_budget::SPEND_LIMIT_REACHED,
             Self::SpendApprovalPending(_) => cortexkit_role_budget::SPEND_APPROVAL_PENDING,
-            Self::SpendCheckUnavailable => "spend_check_unavailable",
+            Self::SpendCheckUnavailable | Self::SpendLimitUnconfirmed => "spend_check_unavailable",
             Self::ApprovalKept { refusal, .. } => refusal.code(),
             Self::InvalidArguments | Self::ResumeUnavailable => "invalid_request",
             // For the daemon's route protocol (subc), tool-provider §4.4 says:
@@ -219,6 +222,7 @@ impl WebSearchRefusal {
             Self::SpendLimitReached { .. } => "the spending limit for web search was reached",
             Self::SpendApprovalPending(_) => "The person was asked to approve this search's spending.",
             Self::SpendCheckUnavailable => "the spending check is unavailable; retry with the same resume_id",
+            Self::SpendLimitUnconfirmed => "A spending limit stopped or paused the last search, and the Spending Tracker isn't answering right now. Nothing was sent. Try again in a minute.",
             Self::ApprovalKept { .. } => "The approved search wasn't sent.",
             Self::InvalidArguments => "web_search requires a query and optional search filters, or resume_id alone",
             Self::ResumeUnavailable => "This resume_id can't be used: it is unknown, expired, already used, or not yours. If you still need the results, search again with query.",
@@ -356,7 +360,7 @@ impl WebSearchRefusal {
                 error["retryable"] = json!(true);
                 error["transmission"] = json!("not_sent");
             }
-            Self::SpendCheckUnavailable => {
+            Self::SpendCheckUnavailable | Self::SpendLimitUnconfirmed => {
                 error["retryable"] = json!(true);
                 error["transmission"] = json!("not_sent");
             }

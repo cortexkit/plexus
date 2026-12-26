@@ -1,6 +1,6 @@
 //! Spending Tracker checks for paid web-search attempts.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -29,7 +29,14 @@ pub struct CatalogBudgetPeer {
     outage: AtomicBool,
     credits: Arc<Credits>,
     unknown_limits: Mutex<HashSet<(&'static str, String)>>,
+    /// Whose last answer was a limit or a card, for which key, and when that
+    /// limit starts anew. Without an answer a search goes on, but not after a
+    /// "no" or a "wait".
+    stopped: Mutex<HashMap<Payer, i64>>,
 }
+
+/// The Fonso, the project and the key that a limit can count for.
+type Payer = (Option<String>, Option<String>, Option<String>);
 
 enum Endpoint {
     Catalog {
@@ -65,6 +72,7 @@ impl CatalogBudgetPeer {
             outage: AtomicBool::new(false),
             credits: Credits::new(credits::FRESH_FOR),
             unknown_limits: Mutex::default(),
+            stopped: Mutex::default(),
         }
     }
 
@@ -90,6 +98,7 @@ impl CatalogBudgetPeer {
             // its answer between two of them.
             credits: Credits::new(Duration::ZERO),
             unknown_limits: Mutex::default(),
+            stopped: Mutex::default(),
         }
     }
 
@@ -179,6 +188,10 @@ impl CatalogBudgetPeer {
                         "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict"
                     );
                 }
+                let stopped = self.stopped().get(&request.payer()).copied();
+                if !expected && stopped.is_some_and(|until| crate::storage::now_ms() < until) {
+                    return Err(WebSearchRefusal::SpendLimitUnconfirmed);
+                }
                 return Ok(Check::Allow(None));
             }
         };
@@ -202,6 +215,12 @@ impl CatalogBudgetPeer {
                 card_id,
             }))),
         }
+    }
+
+    fn stopped(&self) -> std::sync::MutexGuard<'_, HashMap<Payer, i64>> {
+        self.stopped
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub(super) fn recheck(&self, card: &SpendingCard) -> Result<Check<'_>, RecheckFailure> {
@@ -317,6 +336,18 @@ impl CatalogBudgetPeer {
             },
         )
         .ok_or(VerdictFailure::Decode)?;
+        let limit = match &decision {
+            Decision::Allow(_) => {
+                self.stopped().remove(&request.payer());
+                return Ok((owner, decision));
+            }
+            Decision::Refuse(detail) => detail.as_ref().map(|detail| &detail.limit),
+            Decision::Pending { limit, .. } => Some(limit),
+        };
+        let until = limit.map_or(i64::MAX, |limit| {
+            i64::try_from(limit.resets_at_ms).unwrap_or(i64::MAX)
+        });
+        self.stopped().insert(request.payer(), until);
         Ok((owner, decision))
     }
 }
@@ -419,6 +450,18 @@ impl SearchVerdictRequest {
             Self::Priced(request) => &request.request_id,
             Self::Unpriced(request) => &request.request_id,
         }
+    }
+
+    fn payer(&self) -> Payer {
+        let Attribution {
+            agent_id,
+            project_id,
+        } = self.attribution();
+        let credential_id = match self {
+            Self::Priced(request) => &request.credential_id,
+            Self::Unpriced(request) => &request.credential_id,
+        };
+        (agent_id, project_id, credential_id.clone())
     }
 
     pub(super) fn attribution(&self) -> Attribution {

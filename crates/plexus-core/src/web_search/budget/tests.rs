@@ -246,6 +246,7 @@ fn cached_peer(cache: super::route::RouteCache) -> CatalogBudgetPeer {
         outage: Default::default(),
         credits: super::Credits::new(super::credits::FRESH_FOR),
         unknown_limits: Default::default(),
+        stopped: Default::default(),
     }
 }
 
@@ -386,4 +387,63 @@ fn catalog_change_without_tracker_keeps_checking_but_does_not_warn() {
         assert!(!cache.tracker_absent());
         assert!(!cache.tracker_last_read_absent());
     });
+}
+
+/// The Tracker answers with `answers`, one after the other. `None` is silence.
+fn peer_answering(answers: Vec<Option<serde_json::Value>>) -> CatalogBudgetPeer {
+    let answers = std::sync::Mutex::new(answers.into_iter());
+    CatalogBudgetPeer::stand_in_for_test(
+        true,
+        Arc::new(move |_| {
+            let answer = answers.lock().unwrap().next().expect("one more question");
+            answer.map(|result| serde_json::to_vec(&json!({"result": result})).unwrap())
+        }),
+    )
+}
+
+/// Silence lets a search go on, because nobody shall miss a search while the
+/// Spending Tracker is away. After a "no" or a "wait" it would undo that answer,
+/// so it doesn't count as a yes until the limit starts anew.
+#[test]
+fn silence_after_a_limit_or_a_card_is_no_yes() {
+    let now = crate::storage::now_ms();
+    let no = |resets_at_ms: i64| {
+        json!({"decision": "refuse", "limit": {"scope": "overall", "period": "day",
+            "limit_nanos": 1000, "spent_nanos": 1000, "resets_at_ms": resets_at_ms}})
+    };
+    let mut wait = no(now + 3_600_000);
+    wait["decision"] = json!("pending");
+    wait["card_id"] = json!("example-card");
+    let ask = |peer: &CatalogBudgetPeer, key: &str| {
+        let answer = peer.check(
+            "attempt",
+            Some(1),
+            None,
+            Some(key.into()),
+            true,
+            crate::usage::ChargeBasis::MeteredApi,
+        );
+        match answer {
+            Ok(super::Check::Allow(_)) => "goes on".to_owned(),
+            Ok(super::Check::Pending(_)) => "waits".to_owned(),
+            Err(refusal) => refusal.code().to_owned(),
+        }
+    };
+
+    let peer = peer_answering(vec![None]);
+    assert_eq!(ask(&peer, "exa"), "goes on", "nobody has said no");
+
+    for stop in [no(now + 3_600_000), wait] {
+        let allow = json!({"decision": "allow"});
+        let peer = peer_answering(vec![Some(stop.clone()), None, None, Some(allow), None]);
+        assert_ne!(ask(&peer, "exa"), "goes on", "{stop}");
+        assert_eq!(ask(&peer, "exa"), "spend_check_unavailable", "{stop}");
+        assert_eq!(ask(&peer, "brave"), "goes on", "another key, {stop}");
+        assert_eq!(ask(&peer, "exa"), "goes on", "allowed again, {stop}");
+        assert_eq!(ask(&peer, "exa"), "goes on", "{stop}");
+    }
+
+    let peer = peer_answering(vec![Some(no(now - 1)), None]);
+    assert_eq!(ask(&peer, "exa"), "spend_limit_reached");
+    assert_eq!(ask(&peer, "exa"), "goes on", "the limit has started anew");
 }
