@@ -556,6 +556,9 @@ fn relay_stored_revisions_skip_actor_reads_before_poll_dedup() {
         };
         f.store.relay_hello("github", &hello).unwrap();
         for (i, payload) in items.iter().enumerate() {
+            // A webhook describes an item in more detail than a list does.
+            let mut payload = payload.clone();
+            payload["body"] = json!("the text");
             let event = Event {
                 seq: i as u64 + 1,
                 delivery_id: format!("webhook-delivery-{i}"),
