@@ -1653,14 +1653,15 @@ impl PlexusStore {
         })
     }
 
-    /// Set each of the watch's starts that is later than `latest` to `now`, and
-    /// its position to `cursor` if there is one. A watch of single items has a
-    /// start for each item as well.
+    /// Set the watch's start to `start` if it is later than `latest`, and its
+    /// position to `cursor` if there is one. A watch of single items has a start
+    /// for each item as well, which goes to `now`.
     pub(crate) fn move_watch_back(
         &self,
         watch: &TriggerSubscription,
         cursor: Option<&Value>,
         latest: i64,
+        start: i64,
         now: i64,
     ) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
@@ -1678,7 +1679,7 @@ impl PlexusStore {
                     watch.subscription_id,
                     watch.principal,
                     latest,
-                    now,
+                    start,
                     cursor.map(Value::to_string),
                 ],
             )?;
