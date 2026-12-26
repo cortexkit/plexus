@@ -44,7 +44,7 @@ There are two ways, and you can use both together.
 | A Fonso reads the log of a failed build | no | yes |
 | Runs out | no | after a year at the latest |
 
-If more than 7 days were missed, the next notice from that repository says that earlier changes may be missing. The app only brings notices: a Fonso can't write on GitHub with it. To stop it, run `ck account relay disconnect github`.
+If more than 7 days were missed, the next notice from that repository says that earlier changes may be missing. The app only brings notices: a Fonso can't write on GitHub with it. To stop it, uninstall the app: open [your apps on GitHub](https://github.com/settings/installations), press "Configure" beside CortexKit and choose "Uninstall". `ck account relay disconnect github` ends it only on this computer: GitHub goes on sending the texts to CortexKit's server, where they wait for at most 7 days.
 
 **With your own key:**
 
@@ -59,13 +59,14 @@ Good to know:
 - **One key** covers one person or one organization.
 - **Builds:** you hear about GitHub Actions. Such a key can't see other build services.
 - **After a year the key ends.** "Sign-ins & keys" then says that GitHub needs a new sign-in. Make a new key and replace the old one; everything continues by itself. Until then, notices still come through the app if you connected it.
-- **Several computers:** one of them watches GitHub for all of them, also for projects whose folder is only on another one.
+- **Several computers:** one of them watches GitHub for all of them, also for projects whose folder is only on another one. If you remove the computer on which you connected the app, connect it again on another one.
+- **You renamed or moved a repository on GitHub:** give the project's folder the new address with `git remote set-url origin https://github.com/owner/new-name.git`. Without that, the app's notices for it end.
 - **To stop polling with the key,** remove it. If you removed only one of the GitHub connections and want it back, remove the key and add it again.
 
 If a repository is missing, run `ck health plexus` in a terminal. It names the cause:
 
 - **Your key can't read it:** open the key on GitHub, add the repository under "Repository access" and save. Service Connections notices it within the hour, without a new key. The same goes for a permission that the key lacks, for example "Pull requests".
-- **It isn't named there at all:** with the app, it may not be chosen on GitHub yet; `ck account relay connect github --add-repositories` opens that page. Otherwise the folder's address may be in a form that isn't recognized yet, such as `https://name@github.com/owner/repo.git` or a name from your `~/.ssh/config`. Change it with `git remote set-url origin https://github.com/owner/repo.git`.
+- **It isn't named there at all:** with the app, it may not be chosen on GitHub yet. Open [your apps on GitHub](https://github.com/settings/installations), press "Configure" beside CortexKit and add it under "Repository access". For a repository of an organization, one of its administrators installs the app there and then runs `ck account relay connect github --add-repositories`; if that person stops being an administrator, the connection ends. Otherwise the folder's address may be in a form that isn't recognized yet, such as `https://name@github.com/owner/repo.git` or a name from your `~/.ssh/config`. Change it with `git remote set-url origin https://github.com/owner/repo.git`.
 
 ## Security
 
