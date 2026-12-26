@@ -1272,7 +1272,10 @@ pub(crate) fn is_repository_name(text: &str) -> bool {
 /// for every change, so the list is also read again from time to time.
 pub fn changes_app_repositories<I>(event: &Event<I>) -> bool {
     match event.event.as_str() {
-        "installation" | "installation_repositories" | "cortexkit_installation_bound" => true,
+        "installation"
+        | "installation_repositories"
+        | "cortexkit_installation_bound"
+        | "cortexkit_installation_released" => true,
         "repository" => matches!(
             event.action.as_deref(),
             Some("created" | "renamed" | "transferred" | "deleted")
@@ -1363,7 +1366,7 @@ fn admit<I>(
 ) -> rusqlite::Result<Result<(), DropReason>> {
     if matches!(
         event.event.as_str(),
-        "installation" | "installation_repositories"
+        "installation" | "installation_repositories" | "cortexkit_installation_released"
     ) {
         // These name what the app may see now. They aren't about one repository.
         return Ok(Err(DropReason::UnsupportedEvent));

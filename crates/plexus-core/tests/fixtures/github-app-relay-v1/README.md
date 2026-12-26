@@ -15,5 +15,7 @@ CLOUD, 24 December 2026. All names and ids are invented.
    with another set of repositories. `repositories: null` means that the list was too long: ask the route.
 2. Whether GitHub sends `installation_repositories` for a new repository when "All repositories" is chosen, we haven't
    tested. So don't rely on the events alone; the hourly list is the truth.
-3. **When an installation is disconnected at CortexKit** (by its owner, or because he's no longer an administrator of the
-   organization), the relay sends **no** event. Only the list shows it.
+3. **When an installation is disconnected at CortexKit** (by its owner, because he's no longer an administrator of the
+   organization, because the App is gone at GitHub, or because another account connected it), the relay sends
+   `cortexkit_installation_released`, since 26 December 2026. `reason` is `disconnected`, `admin_left`, `app_removed`,
+   `moved` or null, and more may come. An event can get lost, so the list stays the truth here, too.

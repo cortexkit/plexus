@@ -1459,7 +1459,7 @@ fn the_relays_events_about_the_list_ask_for_a_new_reading() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 8);
+    assert_eq!(seen, 9);
     for (action, expected) in [("renamed", true), ("deleted", true), ("edited", false)] {
         assert_eq!(
             changes_app_repositories(&event(1, "repository", action, json!({}))),
