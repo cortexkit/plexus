@@ -1152,14 +1152,23 @@ pub struct LiftedRestriction {
     pub after_end: bool,
 }
 
+/// What ends with a connection that is deleted or revoked. The set holds the ids
+/// of everything that lets somebody use it now: grants, the grants of its
+/// labels, "allow" policies and standing allow rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionEnding {
+    pub(super) created_at_ms: i64,
+    pub permissions: std::collections::BTreeSet<String>,
+}
+
 /// The outcome of a write that needs the person's confirmation when it loosens
-/// what is stored. The store decides that inside the write's own transaction,
+/// what is stored or takes a permission away. The store decides that inside the write's own transaction,
 /// so a state read earlier can never let a loosening write through unasked.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LooseningWrite<T, S> {
     Written(T),
-    /// Nothing was written: the write would loosen this stored state. Ask the
-    /// person, then repeat the write naming the state they confirmed.
+    /// Nothing was written: the write would loosen this stored state, or end the
+    /// permissions in it. Ask the person, then repeat the write naming the state they confirmed.
     NeedsCheck(S),
     /// Nothing was written: the stored state is no longer the one the person
     /// confirmed.
@@ -1169,10 +1178,10 @@ pub enum LooseningWrite<T, S> {
 impl<T, S: PartialEq> LooseningWrite<T, S> {
     /// Why the write must stop before changing `stored`, or `None` when it may
     /// go ahead. `confirmed` is the state the person was asked about, if any.
-    pub(super) fn refusal(stored: Option<S>, confirmed: Option<&S>, loosens: bool) -> Option<Self> {
+    pub(super) fn refusal(stored: Option<S>, confirmed: Option<&S>, asks: bool) -> Option<Self> {
         match confirmed {
             Some(_) if stored.as_ref() != confirmed => Some(Self::Changed),
-            None if loosens => Some(stored.map_or(Self::Changed, Self::NeedsCheck)),
+            None if asks => Some(stored.map_or(Self::Changed, Self::NeedsCheck)),
             _ => None,
         }
     }

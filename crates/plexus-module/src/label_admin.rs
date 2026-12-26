@@ -5,13 +5,14 @@ use std::sync::Arc;
 
 use plexus_core::instance_url::InstanceUrl;
 use plexus_core::storage::labels::{
-    BindingLabels, LabelChange, LabelGrant, LabelGrantSpec, LabelPlan, LabelRefusal,
+    BindingLabels, LabelChange, LabelGrant, LabelGrantSpec, LabelPlan, LabelRefusal, LabelRemoval,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::composite_admin::{self, prompt_host, prompt_label, refusal, Caller, Composite};
-use crate::{ceremony, manifest, ModuleError, ModuleState};
+use crate::operator_confirmation::ConfirmRoute;
+use crate::{ceremony, loosening, manifest, ModuleError, ModuleState};
 
 fn store_failure(error: &impl std::fmt::Display) -> Value {
     crate::wire::store_failure(
@@ -242,15 +243,39 @@ pub(crate) async fn change(
     .await
 }
 
-pub(crate) fn remove(state: &Arc<ModuleState>, owner: &str, params: &Value) -> Value {
+/// Take a label off a connection. The person confirms it when a module may use
+/// the connection only through that label.
+pub(crate) async fn remove(
+    state: &Arc<ModuleState>,
+    owner: &str,
+    params: &Value,
+    route: &ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
     let (Some(id), Some(label)) = (params["connection_id"].as_str(), params["label"].as_str())
     else {
-        return refusal("invalid_request", "connection_id and label are required");
+        return Ok(refusal(
+            "invalid_request",
+            "connection_id and label are required",
+        ));
     };
-    match state.store().remove_connection_label(owner, id, label) {
-        Ok(removed) => json!({"result":{"connection_id":id,"label":label,"removed":removed}}),
-        Err(error) => store_failure(&error),
-    }
+    let store = state.store();
+    loosening::ask_if_loosening(
+        state,
+        route,
+        manifest::ADMIN_LABEL_REMOVE_OP,
+        |removal: &LabelRemoval| {
+            let modules: Vec<_> = modules(&removal.grants).into_iter().collect();
+            loosening::remove_label_summary(store, id, label, &modules)
+        },
+        |confirmed| {
+            loosening::answer(
+                store.remove_connection_label_checked(owner, id, label, confirmed),
+                |removed| json!({"result":{"connection_id":id,"label":label,"removed":removed}}),
+                store_failure,
+            )
+        },
+    )
+    .await
 }
 
 pub(crate) fn binding_labels(

@@ -136,6 +136,10 @@ recorded frames, not additional fields on the wire.
   its own confirmation.
 - `tools-set.json`: switch a tool off or label it write or destructive without a
   revision or Verify it's you. Turning it back on or marking it read requires both.
+  Labelling a tool write whose label is destructive asks for Verify it's you, too,
+  because such a tool asks each time and can't be allowed. There the revision is
+  optional; one that is sent has to be current. A declined check answers
+  `{"outcome":"declined"}`, as with the other changes.
 - `tools-stale-revision.json`: discovery changes the requested tool while
   Verify it's you is open, so the approval refuses with `tool_revision_changed`.
 - `mcp-add.json`: add an OAuth, API-key, or anonymous MCP server. The first

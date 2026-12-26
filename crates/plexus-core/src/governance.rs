@@ -1106,6 +1106,8 @@ pub struct DispatchOutcome {
     pub error_signal: Option<crate::manifest::ErrorSignal>,
     /// See [`crate::transport::TransportResponse::rejected_query`].
     pub(crate) rejected_query: Option<crate::transport::RejectedQuery>,
+    /// See [`crate::transport::TransportResponse::service_message`].
+    pub service_message: Option<crate::service_message::ServiceMessage>,
     /// See [`crate::transport::TransportResponse::scope_challenge`].
     pub scope_challenge: Option<crate::scope_challenge::ScopeChallenge>,
     /// Why the outcome is unknown, for a program on this computer.
@@ -1147,6 +1149,7 @@ impl DispatchOutcome {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            service_message: None,
             scope_challenge: None,
             unknown_cause: None,
             reconciliation: None,
@@ -2974,6 +2977,7 @@ where
                         retry_after_ms: response.retry_after_ms,
                         error_signal: response.error_signal,
                         rejected_query: response.rejected_query.clone(),
+                        service_message: response.service_message.clone(),
                         scope_challenge: response.scope_challenge.clone(),
                         unknown_cause: None,
                         reconciliation: None,
@@ -3029,6 +3033,7 @@ where
             retry_after_ms: response.retry_after_ms,
             error_signal: response.error_signal,
             rejected_query: response.rejected_query.clone(),
+            service_message: response.service_message.clone(),
             scope_challenge: response.scope_challenge.clone(),
             unknown_cause: response
                 .error_code
@@ -3109,6 +3114,7 @@ where
                 retry_after_ms: None,
                 error_signal: None,
                 rejected_query: None,
+                service_message: None,
                 scope_challenge: None,
                 unknown_cause: None,
                 outcome: TransportOutcome::NotSent {

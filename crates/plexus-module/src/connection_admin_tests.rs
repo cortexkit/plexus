@@ -182,7 +182,7 @@ async fn configure_and_revoke_take_effect_on_the_named_connection() {
         "configuring one connection changed another"
     );
 
-    handle_tool_request(
+    handle_tool_request_with_confirmed_test_peer(
         tool_frame(41, json!({"op": "revoke", "connection": "conn-target"})),
         &writer,
         &state,

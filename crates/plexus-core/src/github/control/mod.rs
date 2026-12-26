@@ -896,8 +896,8 @@ pub fn bind_after_import_preview(
     }))
 }
 
-/// Unbinding narrows authority and requires no credential or additional
-/// proof of authorization beyond the direct operator principal.
+/// Unbinding takes authority away and requires no credential. The management
+/// operation asks the person before it applies one.
 /// Grants and policies remain attached to the handle.
 pub fn unbind(
     store: &PlexusStore,

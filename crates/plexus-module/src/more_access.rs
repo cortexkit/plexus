@@ -16,6 +16,10 @@
 //! them, no call to its tools can work, and none leaves this program or asks the
 //! person to approve it.
 //!
+//! When the person doesn't want to be asked any more, the tools that lack access
+//! leave the lists of the Fonsos (`refused_tools.rs`). A call that names one
+//! anyway, for example from an older list, is still answered here.
+//!
 //! Nothing of this is sent to a program that doesn't declare that it can take
 //! it: without such an Approvals nobody is asked, and notices wait for an
 //! Agent Coordination that knows them.
@@ -35,6 +39,7 @@ use plexus_core::storage::access_requests::{
 };
 use plexus_core::storage::catalog_plugins::OWNER;
 use plexus_core::storage::granted_scopes::{split_scopes, Scopes};
+use plexus_core::storage::refused_tools::RefusedSignIn;
 use plexus_core::storage::service_tool_lists::PersonSignIn;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -57,6 +62,18 @@ struct SignInRow {
     scopes: Option<Scopes>,
     /// When a person's sign-in was saved. A token renewal doesn't change it.
     signed_in_at_ms: Option<i64>,
+}
+
+impl SignInRow {
+    /// This sign-in, as the store keeps it beside a tool that it was too narrow
+    /// for.
+    fn refused(&self, credential_id: &str) -> RefusedSignIn {
+        RefusedSignIn {
+            credential_id: credential_id.to_owned(),
+            signed_in_at_ms: self.signed_in_at_ms,
+            granted: self.scopes.clone(),
+        }
+    }
 }
 
 /// The permissions of one row of the vault's listing; `None` when it has none
@@ -156,6 +173,17 @@ pub(crate) fn refused(
         ));
         return refusal;
     }
+    // A key can't be widened, so nobody is ever asked for more access there.
+    let widened = sign_in.credential_id.as_deref();
+    if let (Some(id), Some(row)) = (widened.filter(|id| CardSignIn::of(id).is_some()), &row) {
+        let refused = row.refused(id);
+        if let Err(error) = state
+            .store()
+            .note_refused_tool(connection_id, &tool.action, &refused)
+        {
+            log_store_failure(&error);
+        }
+    }
     let need = Need {
         missing: &missing,
         challenged: needed,
@@ -169,6 +197,18 @@ pub(crate) fn refused(
         });
     let transmission = refusal["result"]["transmission"].take();
     needs_more_access(state, tool, &sign_in, &missing, answer, transmission)
+}
+
+/// A call to `tool` worked. If the service refused it before with the same
+/// sign-in, the tool does more than what it was refused for, so it stays in the
+/// lists.
+pub(crate) fn worked(state: &ModuleState, tool: &tool_provider::PluginTool) {
+    let noted = state
+        .store()
+        .note_working_tool(&tool.connection, &tool.action);
+    if let Err(error) = noted {
+        log_store_failure(&error);
+    }
 }
 
 /// A plugin's sign-in that has none of the permissions that the plugin
@@ -466,9 +506,17 @@ fn log_store_failure(error: &cortexkit_store::StoreError) {
 /// The vault listed its sign-ins completely: look whether the person signed in
 /// for an open request, or whether its sign-in is gone. A renewed token is no
 /// new sign-in. A vault that doesn't say when a person signed in leaves the
-/// request open, except at Google and Slack, where a new grant says it.
+/// request open, except at Google and Slack, where a new grant says it. What an
+/// earlier sign-in was refused is forgotten.
 pub(crate) fn sign_ins_listed(state: &ModuleState, listing: &Value) {
     let store = state.store();
+    let forgotten = store.forget_refusals_of_earlier_sign_ins(|id| {
+        let row = sign_in_row(listing, id).filter(|row| !row.retired)?;
+        Some(row.refused(id))
+    });
+    if let Err(error) = forgotten {
+        log_store_failure(&error);
+    }
     let now = plexus_core::storage::now_ms();
     let looked = store.access_requests().and_then(|requests| {
         for request in requests {

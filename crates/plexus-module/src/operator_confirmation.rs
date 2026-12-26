@@ -120,6 +120,7 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | crate::app_ops::REMOVE_MCP
         | crate::app_ops::ACCEPT_MCP_CHANGE
         | manifest::ADMIN_REMOVE_POLICY_OP
+        | manifest::ADMIN_LABEL_REMOVE_OP
         | manifest::ADMIN_REPIN_ACTION_OP => true,
         // Asking first can replace a block, and a restriction with an end one
         // that lasts longer.
@@ -128,7 +129,9 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         }
         manifest::ADMIN_REBIND_CREDENTIAL_OP => params["apply"] == true,
         manifest::ADMIN_WIDEN_CEILING_OP
+        | manifest::ADMIN_DELETE_CONNECTION_OP
         | manifest::GITHUB_BIND_OP
+        | manifest::GITHUB_UNBIND_OP
         | manifest::GITHUB_GRANT_OP
         | manifest::GITHUB_IMPORT_OP
         | manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP
@@ -226,6 +229,9 @@ fn is_composite(method: &str) -> bool {
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
             | manifest::ADMIN_REVOKE_GRANT_OP
             | manifest::ADMIN_REMOVE_POLICY_OP
+            | manifest::ADMIN_LABEL_REMOVE_OP
+            | manifest::ADMIN_DELETE_CONNECTION_OP
+            | manifest::GITHUB_UNBIND_OP
             | manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP
             | crate::plugin_access::REVOKE
             | plexus_core::permissions::REVOKE_METHOD

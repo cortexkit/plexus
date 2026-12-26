@@ -327,7 +327,7 @@ pub(super) async fn handle_management_request(
         manifest::GITHUB_GRANT_OP => github_handle_grant(state, &principal_key, params),
         manifest::GITHUB_BIND_OP => github_handle_bind(state, &principal_key, params),
         manifest::GITHUB_UNBIND_OP => {
-            github_handle_unbind(state, &principal_key, params, &fresh_request_id())
+            github_handle_unbind(state, &principal_key, params, &confirm).await?
         }
         manifest::ADMIN_ISSUE_TICKET_OP
         | manifest::ADMIN_LABEL_ADD_OP
@@ -349,7 +349,9 @@ pub(super) async fn handle_management_request(
                 label_admin::change(caller, &principal_key, params).await?
             }
         }
-        manifest::ADMIN_LABEL_REMOVE_OP => label_admin::remove(state, &principal_key, params),
+        manifest::ADMIN_LABEL_REMOVE_OP => {
+            label_admin::remove(state, &principal_key, params, &confirm).await?
+        }
         manifest::ADMIN_REBIND_CREDENTIAL_OP => {
             ceremony::rebind_credential(state, &principal_key, params)
         }
@@ -374,7 +376,7 @@ pub(super) async fn handle_management_request(
             ceremony::confirm_revoke_grant(state, &principal_key, params, &confirm).await?
         }
         manifest::ADMIN_DELETE_CONNECTION_OP => {
-            ceremony::delete_connection(state, &principal_key, params)
+            ceremony::delete_connection(state, &principal_key, params, &confirm).await?
         }
         manifest::ADMIN_SET_WEB_SEARCH_LIMIT_OP => {
             ceremony::set_web_search_limit(state, &principal_key, params)
@@ -475,37 +477,82 @@ pub(super) async fn handle_management_request(
     send_tool_response(writer, version, channel, epoch, correlation, response).await
 }
 
-fn github_handle_unbind(
+/// Take a repository away from a bot. Applying it asks the person, and removes
+/// the repository only if the bots' repositories are still the ones it was
+/// planned with.
+async fn github_handle_unbind(
     state: &ModuleState,
     principal_key: &str,
     params: &Value,
-    request_id: &str,
-) -> Value {
+    confirm: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
     let (Some(handle), Some(repository)) = (
         params.get("app_handle_id").and_then(Value::as_str),
         params.get("repository").and_then(Value::as_str),
     ) else {
-        return json!({"error":{"code":"invalid_request"}});
+        return Ok(json!({"error":{"code":"invalid_request"}}));
     };
+    let store = state.store();
+    let request_id = fresh_request_id();
     let dry_run = params
         .get("dry_run")
         .and_then(Value::as_bool)
         .unwrap_or(true);
-    // Applied unbinds record their audit in the deletion transaction so an
-    // audit failure cannot leave an unaudited removal behind.
-    match blocking_section(|| {
+    let planned = blocking_section(|| {
         plexus_core::github::control::unbind(
-            state.store(),
+            store,
             principal_key,
             handle,
             repository,
-            request_id,
-            dry_run,
+            &request_id,
+            true,
         )
-    }) {
-        Ok(plan) => json!({"result":plan}),
-        Err(code) => github_handle_refusal(&code, handle),
+    });
+    let plan = match planned {
+        Ok(plan) => plan,
+        Err(code) => return Ok(github_handle_refusal(&code, handle)),
+    };
+    if dry_run {
+        return Ok(json!({"result":plan}));
     }
+    let failed = |error: cortexkit_store::StoreError| {
+        github_handle_refusal(&format!("unbind_failed: {error}"), handle)
+    };
+    let bot = match blocking_section(|| store.github_handle_and_bindings(handle)) {
+        Ok(bot) => bot,
+        Err(error) => return Ok(failed(error)),
+    };
+    let (Some((bot, _)), Some(generation)) =
+        (bot, plan["repo_binding_generation"]["before"].as_i64())
+    else {
+        return Ok(loosening::changed_while_asking());
+    };
+    let agent = operator_confirmation::agent_name(state, &bot.agent_id).await;
+    let repository = plan["repository"].as_str().unwrap_or(repository);
+    let summary = loosening::unbind_summary(&agent, repository);
+    if let Some(refusal) = confirm
+        .check(state, manifest::GITHUB_UNBIND_OP, &summary)
+        .await?
+    {
+        return Ok(refusal);
+    }
+    // The store records the audit row in the deletion's transaction, so an
+    // audit failure cannot leave an unaudited removal behind.
+    let applied = blocking_section(|| {
+        store.unbind_github_handle_repo_confirmed(
+            principal_key,
+            handle,
+            repository,
+            &request_id,
+            generation,
+        )
+    });
+    Ok(match applied {
+        Ok(Ok(plan)) => json!({"result":plan}),
+        Ok(Err(code)) if code == "stale_plan" => loosening::changed_while_asking(),
+        Ok(Err(code)) => github_handle_refusal(&code, handle),
+        Err(error) => failed(error),
+    })
 }
 
 pub(super) fn github_control_reader(

@@ -457,7 +457,7 @@ pub fn build_with_launch_nonce_source(
                 ManagementOperation {
                     name: ADMIN_LABEL_REMOVE_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
-                    description: Some("Remove a connection label immediately, without asking you to verify it's you".to_string()),
+                    description: Some("Remove a connection label, after you verify it's you if a module may use the connection only through it".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_GRANT_LABEL_OP.to_string(),

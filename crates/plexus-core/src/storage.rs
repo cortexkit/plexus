@@ -261,6 +261,8 @@ mod connections_overview;
 pub mod granted_scopes;
 #[path = "store/queued_store.rs"]
 mod queued_store;
+#[path = "store/refused_tools.rs"]
+pub mod refused_tools;
 #[path = "store/service_tool_lists.rs"]
 pub mod service_tool_lists;
 #[path = "store/sign_in_words.rs"]

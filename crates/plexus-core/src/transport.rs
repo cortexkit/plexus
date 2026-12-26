@@ -18,6 +18,7 @@ use crate::credentials::ResolvedCredential;
 #[cfg(test)]
 use crate::fingerprint;
 use crate::scope_challenge::ScopeChallenge;
+use crate::service_message::ServiceMessage;
 
 type LeaseAdmission = Option<(Box<dyn Send>, Duration)>;
 type AdmitLeg = dyn Fn(&str) -> Result<LeaseAdmission, String> + Send + Sync;
@@ -324,6 +325,10 @@ pub struct TransportResponse {
     /// Only `github_code_search` reads this. `error_message` stays the fixed
     /// phrase, so no other caller is shown vendor text.
     pub(crate) rejected_query: Option<RejectedQuery>,
+    /// What the service itself says about its tool's error, for the caller of
+    /// this call only. `error_message` stays the fixed phrase, so whoever keeps
+    /// or logs an outcome never keeps a service's text.
+    pub service_message: Option<ServiceMessage>,
     /// The permissions the service says this call needs, when that is why it
     /// refused.
     pub scope_challenge: Option<ScopeChallenge>,
@@ -404,6 +409,7 @@ impl TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            service_message: None,
             scope_challenge: None,
         }
     }
@@ -439,9 +445,10 @@ impl TransportResponse {
         response
     }
 
-    /// A vendor refusal carrying `code`. Its caller-facing message is always
-    /// the fixed [`OPERATOR_DIAGNOSTIC_MESSAGE`]: vendor text never crosses to
-    /// the caller, so a cause worth keeping belongs in the operator log.
+    /// A vendor refusal carrying `code`. Its message is always the fixed
+    /// [`OPERATOR_DIAGNOSTIC_MESSAGE`], so a cause worth keeping belongs in the
+    /// operator log. The one text of a service that a caller reads is
+    /// [`Self::service_message`].
     pub fn vendor_error(code: &str) -> Self {
         Self {
             transmission: TransmissionState::Sent,
@@ -455,6 +462,7 @@ impl TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            service_message: None,
             scope_challenge: None,
         }
     }
@@ -478,6 +486,7 @@ impl TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            service_message: None,
             scope_challenge: None,
         }
     }
@@ -497,6 +506,7 @@ impl TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            service_message: None,
             scope_challenge: None,
         }
     }
@@ -590,6 +600,12 @@ pub enum MockResponse {
     },
     /// The vendor's tool ran and answered that it rejects the query.
     QueryRejected {
+        text: String,
+    },
+    /// A tool of `service` reports an error and says `text` about it, at a
+    /// connection whose tools come from the server.
+    ToolError {
+        service: String,
         text: String,
     },
     OutcomeUnknown,
@@ -824,6 +840,7 @@ impl Transport for MockTransport {
                 retry_after_ms: None,
                 error_signal: None,
                 rejected_query: None,
+                service_message: None,
                 scope_challenge: None,
             },
             MockResponse::VendorError { code, .. } => TransportResponse::vendor_error(&code),
@@ -842,10 +859,15 @@ impl Transport for MockTransport {
                 retry_after_ms: retry_after_ms.filter(|delay| *delay != 0),
                 error_signal: None,
                 rejected_query: None,
+                service_message: None,
                 scope_challenge: None,
             },
             MockResponse::QueryRejected { text } => TransportResponse {
                 rejected_query: Some(RejectedQuery::new(text)),
+                ..TransportResponse::vendor_error("mcp_tool_error")
+            },
+            MockResponse::ToolError { service, text } => TransportResponse {
+                service_message: ServiceMessage::new(&service, &text, credential),
                 ..TransportResponse::vendor_error("mcp_tool_error")
             },
             MockResponse::OutcomeUnknown => TransportResponse::unknown(),
@@ -860,18 +882,25 @@ impl Transport for MockTransport {
 /// code, so no call site can write an explanation that would silently reach
 /// nobody.
 ///
-/// The substitution is correct: this reply crosses the facade to an AGENT, and a
-/// vendor error body is attacker-influenced text that can carry payload content
-/// or provider-side secrets. Deciding per-vendor which bodies are safe to relay
-/// is the guessing that rots.
+/// This reply crosses the facade to an AGENT, and a vendor error body is
+/// attacker-influenced text that can carry instructions, payload content or
+/// provider-side secrets. So the detail belongs on the OPERATOR path instead,
+/// the daemon log: `rest_api::log_rest_error` and the MCP vendor error logging
+/// are that path. A transport that discards detail on BOTH paths leaves an
+/// operator with a status code and nothing else, and a bare 403 fits half a
+/// dozen causes equally well.
 ///
-/// So the detail belongs on the OPERATOR path instead, written to stderr where
-/// the daemon log captures it — `rest_api::log_rest_error` and the MCP vendor
-/// error logging are that path. A transport that discards detail on BOTH paths
-/// leaves an operator with a status code and nothing else, and a bare 403
-/// fits half a dozen causes equally well.
+/// There are two exceptions. Where a plugin or an added server at a web address
+/// lists its own tools, the service's text about a tool's error reaches the
+/// caller in [`TransportResponse::service_message`]. The successful answers of
+/// the same tools are passed on as they are, so holding back only the text that
+/// says which argument was wrong protected nobody. `service_message.rs` cuts
+/// and cleans it, removes the credential and marks whose words they are. The
+/// other one is [`RejectedQuery`], for the code search. HTTP and transport
+/// failures, built-in connections and local programs have no such exception.
 ///
-/// If a call site has something an operator needs, LOG IT; do not route it here.
+/// If any other call site has something an operator needs, LOG IT; do not route
+/// it here.
 pub(crate) const OPERATOR_DIAGNOSTIC_MESSAGE: &str =
     "vendor request failed; plexus logged the full diagnostic (see `ck module logs plexus`)";
 
@@ -955,6 +984,7 @@ mod tests {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            service_message: None,
             scope_challenge: None,
         };
         assert_eq!(response.provider_auth_status(), Some(401));
@@ -972,6 +1002,7 @@ mod tests {
                 retry_after_ms: None,
                 error_signal: None,
                 rejected_query: None,
+                service_message: None,
                 scope_challenge: None,
             };
             assert_eq!(response.provider_auth_status(), None);

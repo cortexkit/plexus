@@ -243,6 +243,7 @@ where
                                 retry_after_ms: None,
                                 error_signal: None,
                                 rejected_query: None,
+                                service_message: None,
                                 scope_challenge: None,
                                 unknown_cause: None,
                                 reconciliation: None,

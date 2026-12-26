@@ -599,6 +599,57 @@ async fn a_persons_no_at_google_holds_as_elsewhere() {
     assert_eq!(rig.called(), [] as [&str; 0]);
 }
 
+/// While nobody is asked, a plugin whose sign-in has none of its permissions
+/// shows no tools. The other plugin with the same sign-in keeps its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plugin_without_any_permission_shows_no_tools_while_nobody_is_asked() {
+    async fn listed(rig: &Rig, plugin: &str) -> Vec<String> {
+        let request = json!({"name":"tool.catalog","arguments":{}});
+        let run = run_of(CEDAR);
+        let catalog = rig.request_on(run, CallMode::Codemode, &request).await;
+        let tools = catalog["tools"].as_array().unwrap().iter();
+        tools
+            .map(|tool| tool["name"].as_str().unwrap().to_owned())
+            .filter(|name| name.starts_with(plugin))
+            .collect()
+    }
+    let rig = Rig::google(&[CALENDARS, EVENTS]);
+    let switch = |on: bool| {
+        let store = rig.state.store();
+        assert!(store.set_ask_for_access(GMAIL, on, now_ms()).unwrap());
+    };
+    let both = [FIND, SEND];
+    assert_eq!(listed(&rig, "google_gmail_").await, both);
+    switch(false);
+    assert_eq!(listed(&rig, "google_gmail_").await, [] as [&str; 0]);
+    assert_eq!(listed(&rig, "google_calendar_").await.len(), 2);
+    let off = rig.call(CEDAR, FIND).await;
+    assert_eq!(off["structuredContent"]["detail"]["card"], "off", "{off}");
+    switch(true);
+    assert_eq!(listed(&rig, "google_gmail_").await, both);
+    switch(false);
+
+    // One of the permissions is enough to try, and then each tool counts alone.
+    // This vault doesn't say when the person signed in.
+    let mut listing = google_listing(&[SETTINGS]);
+    listing["result"]["credentials"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("signed_in_at_ms");
+    rig.set_vault(listing);
+    rig.list();
+    assert_eq!(listed(&rig, "google_gmail_").await, both);
+    rig.needs("search_threads", &[MODIFY]);
+    rig.service.lock().unwrap().challenge = Some(google_challenge(&GOOGLE_NAMES));
+    assert_eq!(rig.refused(CEDAR, FIND).await, "off");
+    assert_eq!(listed(&rig, "google_gmail_").await, [SEND]);
+    rig.list();
+    assert_eq!(listed(&rig, "google_gmail_").await, [SEND]);
+    // Another permission can only come from a new sign-in.
+    rig.grant(&[SETTINGS, LABELS]);
+    assert_eq!(listed(&rig, "google_gmail_").await, both);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn slack_gets_the_same_card_with_its_own_name() {
     let mut listing = google_listing(&[]);

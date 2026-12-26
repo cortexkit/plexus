@@ -31,7 +31,7 @@
         "label": "Not now"
       },
       {
-        "detail": "A call that needs it is then refused without asking you.",
+        "detail": "\"Don't ask again\" counts for every Fonso. Tools that need this then leave their lists until you turn asking on again on the plugin's page.",
         "effect": "decline",
         "id": "dont_ask",
         "label": "Don't ask again"

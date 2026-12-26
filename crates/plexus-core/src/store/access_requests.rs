@@ -313,7 +313,7 @@ fn set_asks_on_conn(conn: &Connection, connection_id: &str, on: bool) -> rusqlit
     Ok(changed != 0)
 }
 
-fn sign_in_on_conn(
+pub(super) fn sign_in_on_conn(
     conn: &Connection,
     connection_id: &str,
 ) -> rusqlite::Result<Option<PluginSignIn>> {

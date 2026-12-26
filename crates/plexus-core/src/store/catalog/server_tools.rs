@@ -1212,6 +1212,9 @@ impl PlexusStore {
         Ok(())
     }
 
+    /// Store the person's choices for one tool. A choice that lets Fonsos do more
+    /// with it (switching it on, or a label that is less strict) needs the
+    /// `revision` that the person verified, so pass one only after they did.
     pub fn set_server_tool(
         &self,
         principal: &str,
@@ -1228,7 +1231,11 @@ impl PlexusStore {
             else {
                 return Ok(Err(ToolRefusal::UnknownTool(choice.name.into())));
             };
-            if (choice.label == Some(ToolChoiceLabel::Read) || choice.off == Some(false))
+            // A destructive tool asks each time and can't be allowed. Calling it
+            // less than that lets a standing "allow" cover it.
+            let lowers =
+                choice.label == Some(ToolChoiceLabel::Write) && current.label == "destructive";
+            if (choice.label == Some(ToolChoiceLabel::Read) || choice.off == Some(false) || lowers)
                 && choice.revision != Some(current.revision.as_str())
             {
                 return Ok(Err(ToolRefusal::RevisionChanged(choice.name.into())));
@@ -1290,6 +1297,8 @@ pub(in crate::storage) fn write_tool_choice(
 
 struct CurrentTool {
     revision: String,
+    /// The label in force: the person's own, or else the service's.
+    label: String,
     held: bool,
     reason: Option<String>,
 }
@@ -1302,7 +1311,8 @@ fn current_tool(
     url: &str,
 ) -> rusqlite::Result<Option<CurrentTool>> {
     conn.query_row(
-        "SELECT schema_hash, tool_annotations_hash, status, quarantine_reason FROM catalog_actions
+        "SELECT schema_hash, tool_annotations_hash, status, quarantine_reason,
+                COALESCE(tool_label,'') FROM catalog_actions
          WHERE principal=?1 AND connection_id=?2 AND name=?3
            AND status<>'disabled' AND tool_annotations_hash IS NOT NULL",
         (principal, connection, name),
@@ -1311,6 +1321,7 @@ fn current_tool(
                 revision: revision(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?, url)?,
                 held: row.get::<_, String>(2)? == "quarantined",
                 reason: row.get(3)?,
+                label: row.get(4)?,
             })
         },
     )

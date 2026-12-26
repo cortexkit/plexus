@@ -593,6 +593,63 @@ async fn the_switch_takes_the_rows_away_and_brings_them_back() {
     task.await.unwrap();
 }
 
+/// A tool that the service lists and refuses. Once the person doesn't want to be
+/// asked, it leaves every list, and one that worked with this sign-in stays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_tool_leaves_the_lists_while_nobody_is_asked() {
+    const REFUSED: &str = "sentry_search_issues";
+    const WORKED: &str = "sentry_get_issue_details";
+    let mut rig = Rig::sentry();
+    assert_eq!(rig.call(CEDAR, WORKED).await["isError"], false);
+    rig.needs("search_issues", &["team:read"]);
+    rig.needs("get_issue_details", &["team:read"]);
+    let before = rig.generation().await;
+    assert_eq!(rig.refused(CEDAR, REFUSED).await, "filed");
+    assert_eq!(rig.refused(CEDAR, WORKED).await, "filed");
+    assert_eq!(rig.generation().await, before, "the person is asked");
+
+    rig.switch(false);
+    let off = rig.generation().await;
+    let preset = |scope, mode, preset: &str| {
+        let arguments = if preset == "head" {
+            json!({"preset":"head","params":{"tools":["plugin:cortexkit.sentry/v1"]}})
+        } else {
+            json!({"preset":preset})
+        };
+        rig.catalog_with(scope, mode, arguments)
+    };
+    for catalog in [
+        rig.catalog(CEDAR).await,
+        preset(run_of(CEDAR), CallMode::Codemode, "head").await,
+        preset(flow_of(CEDAR), CallMode::Flow, "flow").await,
+    ] {
+        assert_eq!(row(&catalog, REFUSED), None, "{catalog}");
+        assert!(row(&catalog, WORKED).is_some(), "{catalog}");
+    }
+    // A program that still has the older list gets the same answer as ever, and
+    // that moves nothing.
+    let refusal = rig.call(CEDAR, REFUSED).await;
+    assert_eq!(refusal["structuredContent"]["detail"]["card"], "off");
+    assert_eq!(refusal["structuredContent"]["message"], "Sentry needs more access for this: team:read. The person doesn't want to be asked for more access there. Don't repeat the call; go on without it.");
+    rig.list();
+    assert_eq!(rig.generation().await, off);
+    rig.restart();
+    assert_eq!(rig.generation().await, off);
+
+    rig.switch(true);
+    assert_eq!(rig.generation().await, before);
+    rig.switch(false);
+    // Signed in anew, still without the permission: nothing is known yet.
+    rig.sign_in(&["event:read", "org:read"]);
+    assert!(row(&rig.catalog(CEDAR).await, REFUSED).is_some());
+    assert_eq!(rig.refused(CEDAR, REFUSED).await, "off");
+    assert_eq!(row(&rig.catalog(CEDAR).await, REFUSED), None);
+    // It works for something else.
+    rig.needs("search_issues", &[]);
+    assert_eq!(rig.call(CEDAR, REFUSED).await["isError"], false);
+    assert!(row(&rig.catalog(CEDAR).await, REFUSED).is_some());
+}
+
 /// "Not now" counts for the tool, not for everything behind the same choice.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn not_now_holds_a_day_for_the_wanted_tool() {

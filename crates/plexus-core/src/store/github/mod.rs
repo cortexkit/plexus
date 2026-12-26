@@ -2799,6 +2799,46 @@ impl PlexusStore {
         request_id: &str,
         dry_run: bool,
     ) -> Result<Result<Value, String>, StoreError> {
+        self.unbind_repo_at(
+            principal,
+            app_handle_id,
+            repository,
+            request_id,
+            dry_run,
+            None,
+        )
+    }
+
+    /// Apply the removal of a dry run that the person confirmed. It is refused
+    /// with `stale_plan` if any bot's repositories changed after the dry run
+    /// read `generation`.
+    pub fn unbind_github_handle_repo_confirmed(
+        &self,
+        principal: &str,
+        app_handle_id: &str,
+        repository: &str,
+        request_id: &str,
+        generation: i64,
+    ) -> Result<Result<Value, String>, StoreError> {
+        self.unbind_repo_at(
+            principal,
+            app_handle_id,
+            repository,
+            request_id,
+            false,
+            Some(generation),
+        )
+    }
+
+    fn unbind_repo_at(
+        &self,
+        principal: &str,
+        app_handle_id: &str,
+        repository: &str,
+        request_id: &str,
+        dry_run: bool,
+        generation: Option<i64>,
+    ) -> Result<Result<Value, String>, StoreError> {
         let repository = &crate::github::canonical_repository(repository);
         let refusal = std::sync::Mutex::new(None::<String>);
         let result = self.inner.with_overview_write(|tx| {
@@ -2831,6 +2871,9 @@ impl PlexusStore {
                 "SELECT generation FROM github_repo_binding_generation WHERE singleton=1",
                 [], |row| row.get(0),
             )?;
+            if generation.is_some_and(|confirmed| confirmed != before) {
+                return refuse("stale_plan".into());
+            }
             if !dry_run {
                 tx.execute("DELETE FROM github_repo_binding WHERE repository=?1 AND app_handle_id=?2", params![repository, app_handle_id])?;
                 rewrite_filters(tx, app_handle_id)?;

@@ -267,49 +267,71 @@ pub(super) fn configure_failure(error: &cortexkit_store::StoreError) -> Value {
     )
 }
 
+/// Revoke for a module that holds the connection's administration grant. A
+/// `direct` tool call goes through [`LooseningCall::Revoke`] instead.
 pub(super) fn facade_connections_revoke(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {
-    let state = call.state;
-    let arguments = call.arguments;
-    let principal_key = call.principal_key;
-    Ok({
-        let Some(connection_id) = arguments.get("connection").and_then(Value::as_str) else {
-            return Ok(
-                json!({"error": {"code": "invalid_request", "message": "revoke requires connection"}}),
-            );
-        };
-        // The admin check and the revocation share one fenced transaction.
-        // Transports are unregistered only once `Revoked` reports the commit.
-        match state
+    let (state, principal_key) = (call.state, call.principal_key);
+    let connection_id = match revoke_arguments(call.arguments) {
+        Ok(connection_id) => connection_id,
+        Err(refusal) => return Ok(refusal),
+    };
+    // The admin check and the revocation share one fenced transaction.
+    let outcome =
+        state
             .store()
-            .revoke_connection_if_admin(principal_key, connection_id, principal_key)
-        {
-            Ok(ConnectionAdminRevokeOutcome::AgentMoving) => crate::facade::bot_move_refusal(
-                &plexus_core::storage::github_store::agent_move::BotMoveGate::Moving,
-            ),
-            Ok(ConnectionAdminRevokeOutcome::AdminRequired) => {
-                json!({"error": {"code": "connection_admin_required", "message": "connection administration grant required"}})
-            }
-            Ok(ConnectionAdminRevokeOutcome::Revoked) => {
-                state
-                    .runtime
-                    .mcp_transport
-                    .unregister_connection(connection_id);
-                state
-                    .runtime
-                    .rest_transport
-                    .unregister_connection(connection_id);
-                json!({"result": {"revoked": true}})
-            }
-            Ok(ConnectionAdminRevokeOutcome::ConnectionNotFound) => {
-                json!({"error": {"code": "connection_not_found", "message": "connection was not found"}})
-            }
-            Err(error) => crate::wire::store_failure(
-                "connection revoked",
-                "connection could not be revoked",
-                &error,
-            ),
-        }
+            .revoke_connection_if_admin(principal_key, connection_id, principal_key);
+    Ok(match outcome {
+        Ok(outcome) => revoke_outcome_response(state, connection_id, &outcome),
+        Err(error) => revoke_failure(&error),
     })
+}
+
+pub(super) fn revoke_arguments(arguments: &serde_json::Map<String, Value>) -> Result<&str, Value> {
+    arguments
+        .get("connection")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            json!({"error": {"code": "invalid_request", "message": "revoke requires connection"}})
+        })
+}
+
+/// The reply for a revocation. Transports are unregistered only once `Revoked`
+/// reports the commit.
+pub(super) fn revoke_outcome_response(
+    state: &ModuleState,
+    connection_id: &str,
+    outcome: &ConnectionAdminRevokeOutcome,
+) -> Value {
+    match outcome {
+        ConnectionAdminRevokeOutcome::AgentMoving => crate::facade::bot_move_refusal(
+            &plexus_core::storage::github_store::agent_move::BotMoveGate::Moving,
+        ),
+        ConnectionAdminRevokeOutcome::AdminRequired => {
+            json!({"error": {"code": "connection_admin_required", "message": "connection administration grant required"}})
+        }
+        ConnectionAdminRevokeOutcome::Revoked => {
+            state
+                .runtime
+                .mcp_transport
+                .unregister_connection(connection_id);
+            state
+                .runtime
+                .rest_transport
+                .unregister_connection(connection_id);
+            json!({"result": {"revoked": true}})
+        }
+        ConnectionAdminRevokeOutcome::ConnectionNotFound => {
+            json!({"error": {"code": "connection_not_found", "message": "connection was not found"}})
+        }
+    }
+}
+
+pub(super) fn revoke_failure(error: &cortexkit_store::StoreError) -> Value {
+    crate::wire::store_failure(
+        "connection revoked",
+        "connection could not be revoked",
+        error,
+    )
 }
 
 pub(super) fn facade_connections_check(call: &FacadeArguments<'_>) -> Result<Value, ModuleError> {

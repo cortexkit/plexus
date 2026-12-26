@@ -35,6 +35,7 @@ use crate::mcp_payload::{
     tools_call_params, ToolPage, ToolPagesError, TOOL_LIST_LIMIT,
 };
 use crate::scope_challenge::ScopeChallenge;
+use crate::service_message::ToolErrorWords;
 use crate::transport::{
     BeforeSend, RejectedQuery, Retryability, TransmissionState, Transport, TransportRequest,
     TransportResponse,
@@ -203,6 +204,9 @@ pub struct McpRemoteConfig {
     /// connection may answer for a consented call. `None` for every server
     /// that did not declare one; see `manifest::ApprovalChallenge`.
     pub approval_challenge: Option<crate::manifest::ApprovalChallenge>,
+    /// Set where the tools come from the server: which of their errors reach
+    /// the caller in the service's own words.
+    pub tool_error_words: Option<ToolErrorWords>,
 }
 
 impl McpRemoteConfig {
@@ -217,6 +221,7 @@ impl McpRemoteConfig {
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             pooled_connection_idle_limit: POOLED_CONNECTION_IDLE_LIMIT,
             approval_challenge: None,
+            tool_error_words: None,
         }
     }
 
@@ -236,6 +241,7 @@ impl McpRemoteConfig {
             .with_app_key(manifest.key.clone());
         config.error_signals = crate::error_signals::from_manifest(manifest);
         config.approval_challenge = manifest.transport.approval_challenge.clone();
+        config.tool_error_words = ToolErrorWords::of(manifest);
         config
     }
 }
@@ -261,6 +267,7 @@ impl fmt::Debug for McpRemoteConfig {
                 &self.pooled_connection_idle_limit,
             )
             .field("approval_challenge", &self.approval_challenge)
+            .field("tool_error_words", &self.tool_error_words)
             .finish()
     }
 }
@@ -1295,9 +1302,9 @@ impl Transport for McpRemoteTransport {
                         }
                         None => {}
                     }
-                    // MCP tool failures carry vendor-specific details in content blocks. Keep
-                    // those details in the operator log, but return a fixed caller-facing
-                    // error so callers can match `mcp_tool_error` without vendor prose.
+                    // MCP tool failures carry vendor-specific details in content blocks. The
+                    // operator log keeps them. The error itself has only a code and our fixed
+                    // message; the service's words go beside it, where they may be passed on.
                     if mirrored {
                         tracing::warn!(
                             target: "transport",
@@ -1326,10 +1333,17 @@ impl Transport for McpRemoteTransport {
                     let mut response =
                         TransportResponse::vendor_error("mcp_tool_error").with_error_signal(signal);
                     response.rejected_query = rejected_query;
-                    return match ScopeChallenge::from_tool_result(&result) {
-                        Some(challenge) => response.with_scope_challenge(challenge),
-                        None => response,
-                    };
+                    // A refusal that names permissions has a reply of its own.
+                    if let Some(challenge) = ScopeChallenge::from_tool_result(&result) {
+                        return response.with_scope_challenge(challenge);
+                    }
+                    if !mirrored {
+                        response.service_message = config
+                            .tool_error_words
+                            .as_ref()
+                            .and_then(|words| words.message(&request.action, &result, credential));
+                    }
+                    return response;
                 }
                 // Delivered verbatim. This body previously passed through
                 // `redact_value`, which fingerprints any field whose NAME
@@ -1414,6 +1428,7 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
                 retry_after_ms: None,
                 error_signal: None,
                 rejected_query: None,
+                service_message: None,
                 scope_challenge: None,
             },
             McpRemoteError::VendorStatus(status) if status >= 500 => {
@@ -2231,6 +2246,7 @@ pub(crate) fn poisoned_lock_response() -> TransportResponse {
         retry_after_ms: None,
         error_signal: None,
         rejected_query: None,
+        service_message: None,
         scope_challenge: None,
     }
 }
@@ -2251,6 +2267,7 @@ fn local_error_response(error: McpRemoteError) -> TransportResponse {
             retry_after_ms: None,
             error_signal: None,
             rejected_query: None,
+            service_message: None,
             scope_challenge: None,
         },
     }
@@ -2271,6 +2288,10 @@ mod approval_tests;
 #[cfg(test)]
 #[path = "mcp_remote/modern_tests.rs"]
 mod modern_tests;
+
+#[cfg(test)]
+#[path = "mcp_remote/service_message_tests.rs"]
+mod service_message_tests;
 
 #[cfg(test)]
 #[path = "mcp_remote_transport_integration_tests.rs"]

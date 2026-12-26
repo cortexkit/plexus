@@ -218,6 +218,30 @@ fn lifted_restrictions(
     lifted
 }
 
+/// [`lifted_restrictions`] for the rows that are stored now.
+fn lifted_on_conn(
+    conn: &Connection,
+    (principal, connection_id, action_selector): (&str, &str, &str),
+    effect: &str,
+    expires_at: Option<i64>,
+) -> rusqlite::Result<Vec<LiftedRestriction>> {
+    let row =
+        |selector: &str| policy_for_selector_on_conn(conn, principal, connection_id, selector);
+    let exact = row(action_selector)?;
+    let all = if action_selector == "*" {
+        None
+    } else {
+        row("*")?
+    };
+    Ok(lifted_restrictions(
+        exact.as_ref(),
+        all.as_ref(),
+        effect,
+        expires_at,
+        now_ms(),
+    ))
+}
+
 fn policy_summary_on_conn(
     conn: &Connection,
     principal: &str,
@@ -697,17 +721,12 @@ impl PlexusStore {
             {
                 return Ok(Err(unknown));
             }
-            let row = |selector: &str| {
-                policy_for_selector_on_conn(conn, principal, connection_id, selector)
-            };
-            let exact = row(action_selector)?;
-            let all = if action_selector == "*" {
-                None
-            } else {
-                row("*")?
-            };
-            let lifted =
-                lifted_restrictions(exact.as_ref(), all.as_ref(), effect, expires_at, now_ms());
+            let lifted = lifted_on_conn(
+                conn,
+                (principal, connection_id, action_selector),
+                effect,
+                expires_at,
+            )?;
             let loosens = !lifted.is_empty();
             if let Some(refusal) = LooseningWrite::refusal(Some(lifted), confirmed, loosens) {
                 return Ok(Ok(refusal));
@@ -728,21 +747,29 @@ impl PlexusStore {
 
     /// Set a standing policy on a connection the app's route owns. Never leave
     /// a new policy behind if the connection disappeared during confirmation.
+    ///
+    /// An `ask_first` or `block` that holds back less than the stored settings
+    /// needs the restrictions the person `confirmed` lifting, as in
+    /// [`Self::set_restriction_audited`]. The caller asks before every `allow`.
     pub fn set_owned_policy_audited(
         &self,
         principal: &str,
         connection_id: &str,
         action_selector: &str,
         effect: &str,
+        confirmed: Option<&Vec<LiftedRestriction>>,
         audit: &dyn Fn(&PolicyRecord) -> AuditRecord,
-    ) -> Result<OwnedPolicyOutcome, StoreError> {
+    ) -> Result<LooseningWrite<OwnedPolicyOutcome, Vec<LiftedRestriction>>, StoreError> {
+        use LooseningWrite::Written;
         let journal = self.restriction_journal();
         self.inner.with_conn_fenced(|conn| {
             match unknown_policy_target_on_conn(conn, principal, connection_id, action_selector)? {
                 Some(UnknownPolicyTarget::Connection) => {
-                    return Ok(OwnedPolicyOutcome::ConnectionNotFound)
+                    return Ok(Written(OwnedPolicyOutcome::ConnectionNotFound))
                 }
-                Some(UnknownPolicyTarget::Action) => return Ok(OwnedPolicyOutcome::ActionNotFound),
+                Some(UnknownPolicyTarget::Action) => {
+                    return Ok(Written(OwnedPolicyOutcome::ActionNotFound))
+                }
                 None => {}
             }
             let unchanged = conn.query_row(
@@ -766,7 +793,19 @@ impl PlexusStore {
                         )?],
                     )?;
                 }
-                return Ok(OwnedPolicyOutcome::Unchanged);
+                return Ok(Written(OwnedPolicyOutcome::Unchanged));
+            }
+            if effect != "allow" {
+                let lifted = lifted_on_conn(
+                    conn,
+                    (principal, connection_id, action_selector),
+                    effect,
+                    None,
+                )?;
+                let loosens = !lifted.is_empty();
+                if let Some(refusal) = LooseningWrite::refusal(Some(lifted), confirmed, loosens) {
+                    return Ok(refusal);
+                }
             }
             Self::set_policy_on_conn(
                 conn,
@@ -778,7 +817,7 @@ impl PlexusStore {
                 None,
                 Some(audit),
             )?;
-            Ok(OwnedPolicyOutcome::Set)
+            Ok(Written(OwnedPolicyOutcome::Set))
         })
     }
 
@@ -851,8 +890,9 @@ impl PlexusStore {
     /// stood just before the delete, appended in the delete's own fenced
     /// transaction. An absent policy removes nothing and writes no row.
     ///
-    /// Removing anything but an `allow` lifts a restriction, so it needs the
-    /// stored row the person `confirmed`.
+    /// Removing an `ask_first` or `block` lifts a restriction, and removing an
+    /// `allow` takes a permission away, so both need the stored row the person
+    /// `confirmed`. An `allow` that has ended permits nothing any more.
     pub fn remove_policy_audited(
         &self,
         principal: &str,
@@ -865,8 +905,9 @@ impl PlexusStore {
             let Some(stored) = policy_on_conn(conn, principal, policy_id)? else {
                 return Ok(LooseningWrite::Written(false));
             };
-            let loosens = stored.effect != "allow";
-            if let Some(refusal) = LooseningWrite::refusal(Some(stored), confirmed, loosens) {
+            let asks =
+                stored.effect != "allow" || stored.expires_at.is_none_or(|end| end > now_ms());
+            if let Some(refusal) = LooseningWrite::refusal(Some(stored), confirmed, asks) {
                 return Ok(refusal);
             }
             Self::remove_policy_on_conn(conn, journal.as_deref(), principal, policy_id, Some(audit))

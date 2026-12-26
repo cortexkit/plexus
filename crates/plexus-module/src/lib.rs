@@ -339,7 +339,10 @@ async fn handle_tool_request_with_confirmed_test_peer(
                     request["arguments"]["op"].as_str()
                 ),
                 (Some(manifest::REQUESTS_TOOL), Some("approve"))
-                    | (Some(manifest::CONNECTIONS_TOOL), Some("configure"))
+                    | (
+                        Some(manifest::CONNECTIONS_TOOL),
+                        Some("configure" | "revoke")
+                    )
                     | (Some(manifest::EVENTS_TOOL), Some("set_project"))
             )
         });

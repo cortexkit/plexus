@@ -2317,6 +2317,18 @@ mod tests {
             .unwrap();
             assert_eq!(inventory()[0].label, expected);
         }
+        // A less strict label than "destructive" needs the revision that the
+        // person verified.
+        assert_eq!(
+            set(ToolChoice {
+                name: "read_tool",
+                off: None,
+                label: Some(ToolChoiceLabel::Write),
+                revision: None,
+            }),
+            Err(ToolRefusal::RevisionChanged("read_tool".into()))
+        );
+        assert_eq!(inventory()[0].label, "destructive");
         set(ToolChoice {
             name: "read_tool",
             off: Some(false),

@@ -5,6 +5,8 @@ use plexus_core::storage::{
 };
 
 const MAX_APPROVAL_TOOLS: usize = 1024;
+/// How a question ends that lowers a tool's label from "destructive" to "write".
+const LOWERED: &str = " as one that changes data, no longer as destructive";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -321,33 +323,53 @@ impl Request {
             return Err(invalid("off or label is required"));
         }
         let read = params.label == Some(ToolChoiceLabel::Read);
+        let write = params.label == Some(ToolChoiceLabel::Write);
         let enabling = params.off == Some(false);
-        if read || enabling {
+        if read || write || enabling {
             let (params, summary) = self
                 .store_work(state.store(), move |store| {
-                    let revision = params
-                        .revision
-                        .as_deref()
-                        .ok_or_else(|| invalid("revision is required"))?;
+                    let mut params = params;
                     let row = rows(store, &params.connection_id)?
                         .into_iter()
                         .find(|row| row.name == params.tool)
                         .ok_or_else(|| refuse(ToolRefusal::UnknownTool(params.tool.clone())))?;
-                    if row.revision != revision {
+                    // A destructive tool asks each time and can't be allowed, so
+                    // the label "write" lifts something only there.
+                    let lowers = write && row.label == "destructive";
+                    if !(read || enabling || lowers) {
+                        // The store takes a revision as the person's agreement.
+                        params.revision = None;
+                        return Ok((params, None));
+                    }
+                    let revision = match &params.revision {
+                        Some(revision) => revision,
+                        None if read || enabling => {
+                            return Err(invalid("revision is required"));
+                        }
+                        // Apps may send this label without a revision.
+                        None => &row.revision,
+                    };
+                    if row.revision != *revision {
                         return Err(refuse(ToolRefusal::RevisionChanged(params.tool.clone())));
                     }
-                    let verb = match (read, enabling) {
-                        (true, true) => "Re-enable and mark as read",
-                        (false, true) => "Re-enable",
-                        _ => "Mark as read",
+                    params.revision = Some(row.revision.clone());
+                    let (verb, tail) = match (read, enabling, lowers) {
+                        (true, true, _) => ("Re-enable and mark as read", ""),
+                        (true, false, _) => ("Mark as read", ""),
+                        (false, true, false) => ("Re-enable", ""),
+                        (false, true, true) => ("Re-enable", LOWERED),
+                        (false, false, _) => ("Treat", LOWERED),
                     };
                     let summary = format!(
-                        "{verb} tool {:?} on {:?}",
+                        "{verb} tool {:?} on {:?}{tail}",
                         params.tool, params.connection_id
                     );
-                    Ok((params, summary))
+                    Ok((params, Some(summary)))
                 })
                 .await?;
+            let Some(summary) = summary else {
+                return self.write_tool(state, params).await;
+            };
             if !self
                 .confirm(
                     Method::SetTool,

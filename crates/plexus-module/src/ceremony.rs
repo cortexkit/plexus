@@ -1170,7 +1170,8 @@ pub(crate) fn list_policies(
 }
 
 /// Remove a policy. Retrying an already-completed removal is safe. Removing
-/// an `ask_first` or `block` lifts a restriction, so the person confirms it.
+/// an `ask_first` or `block` lifts a restriction, and removing an `allow` takes
+/// a permission away, so the person confirms each of them.
 pub(crate) async fn remove_policy(
     state: &Arc<ModuleState>,
     principal_key: &str,
@@ -1181,13 +1182,13 @@ pub(crate) async fn remove_policy(
         state,
         route,
         manifest::ADMIN_REMOVE_POLICY_OP,
-        |stored| crate::loosening::remove_restriction_summary(state.store(), stored),
+        |stored| crate::loosening::remove_policy_summary(state.store(), stored),
         |confirmed| delete_policy(state, principal_key, params, confirmed),
     )
     .await
 }
 
-/// Delete the policy, or answer with the stored restriction the person must
+/// Delete the policy, or answer with the stored one, which the person must
 /// confirm losing first.
 fn delete_policy(
     state: &Arc<ModuleState>,
@@ -1231,40 +1232,72 @@ fn delete_policy(
 /// Delete a connection, with every row keyed by it except its audit rows and
 /// grant revocation snapshots, which age out through audit retention.
 ///
-/// It only takes away, so nobody has to verify it. It refuses while a grant made
-/// for this connection is live: revoking those grants is the explicit act that
-/// cuts a consumer off. Permissions that modules hold through a label, such as
-/// the built-in search users' on a search provider, don't stop it and end with
-/// the connection. It also refuses a connection that backs a GitHub App handle,
-/// whose lifecycle belongs to the handle. Dry run unless `dry_run` is
-/// exactly `false`, matching the handle ops. The store writes the audit row
-/// in the delete's own transaction. Deleting a connection that is already
-/// gone reports `connection_not_found` and writes nothing, so a retry is safe.
-pub(crate) fn delete_connection(
+/// It refuses while a grant made for this connection is live: revoking those
+/// grants is the explicit act that cuts a consumer off. Permissions that modules
+/// hold through a label, such as the built-in search users' on a search
+/// provider, don't stop it and end with the connection, like its "allow"
+/// policies and rules. So the person confirms the deletion, unless the
+/// connection is revoked already and nothing can use it.
+///
+/// It also refuses a connection that backs a GitHub App handle, whose lifecycle
+/// belongs to the handle. Dry run unless `dry_run` is exactly `false`, matching
+/// the handle ops. The store writes the audit row in the delete's own
+/// transaction. Deleting a connection that is already gone reports
+/// `connection_not_found` and writes nothing, so a retry is safe.
+pub(crate) async fn delete_connection(
     state: &Arc<ModuleState>,
     principal_key: &str,
     params: &Value,
-) -> Value {
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
     let Some(connection_id) = params.get("connection_id").and_then(Value::as_str) else {
-        return json!({"error": {"code": "invalid_request", "message": "delete_connection requires connection_id"}});
+        return Ok(
+            json!({"error": {"code": "invalid_request", "message": "delete_connection requires connection_id"}}),
+        );
     };
     let dry_run = match boolean_flag(params, "dry_run", true) {
         Ok(value) => value,
-        Err(error) => return error,
+        Err(error) => return Ok(error),
     };
-    let outcome = match state
-        .store()
-        .delete_connection(principal_key, connection_id, !dry_run)
-    {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            return crate::wire::store_failure(
-                "connection deleted",
-                "connection could not be deleted",
-                &error,
+    let store = state.store();
+    let failed = |error: &cortexkit_store::StoreError| {
+        crate::wire::store_failure(
+            "connection deleted",
+            "connection could not be deleted",
+            error,
+        )
+    };
+    if dry_run {
+        return Ok(blocking_section(|| {
+            match store.delete_connection(principal_key, connection_id, false) {
+                Ok(outcome) => delete_outcome_response(state, connection_id, outcome),
+                Err(error) => failed(&error),
+            }
+        }));
+    }
+    crate::loosening::ask_if_loosening(
+        state,
+        route,
+        manifest::ADMIN_DELETE_CONNECTION_OP,
+        |ending| {
+            crate::loosening::connection_ending_summary(store, "Delete", connection_id, ending)
+        },
+        |confirmed| {
+            crate::loosening::answer(
+                store.delete_connection_checked(principal_key, connection_id, confirmed),
+                |outcome| delete_outcome_response(state, connection_id, outcome),
+                failed,
             )
-        }
-    };
+        },
+    )
+    .await
+}
+
+fn delete_outcome_response(
+    state: &ModuleState,
+    connection_id: &str,
+    outcome: DeleteConnectionOutcome,
+) -> Value {
     let rows_json = |rows: &[(&str, i64)]| -> Value {
         rows.iter()
             .map(|(table, count)| ((*table).to_string(), Value::from(*count)))

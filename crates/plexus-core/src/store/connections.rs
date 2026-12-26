@@ -195,6 +195,49 @@ pub(super) fn revoke_connection_on_conn(
     Ok(changed != 0)
 }
 
+/// What would end with this connection, or `None` when it doesn't exist or is
+/// revoked already, so that nobody can use it.
+fn connection_ending_on_conn(
+    conn: &Connection,
+    owner: &str,
+    connection_id: &str,
+    now: i64,
+) -> rusqlite::Result<Option<ConnectionEnding>> {
+    let created_at_ms: Option<i64> = conn
+        .query_row(
+            "SELECT created_at_ms FROM connections
+                 WHERE principal=?1 AND connection_id=?2 AND status<>'revoked'",
+            (owner, connection_id),
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(created_at_ms) = created_at_ms else {
+        return Ok(None);
+    };
+    let mut permissions: std::collections::BTreeSet<String> = conn
+        .prepare(
+            "SELECT grant_id FROM grants WHERE principal=?1 AND connection_id=?2
+                 AND (expires_at IS NULL OR expires_at>?3)
+             UNION ALL
+             SELECT policy_id FROM policies WHERE principal=?1 AND connection_id=?2
+                 AND effect='allow' AND (expires_at IS NULL OR expires_at>?3)
+             UNION ALL
+             SELECT rule_id FROM target_rules WHERE owner=?1 AND connection_id=?2
+                 AND effect='allow' AND revoked_at_ms IS NULL
+             UNION ALL
+             SELECT rule_id FROM email_rules WHERE owner=?1 AND connection_id=?2
+                 AND effect='allow' AND revoked_at_ms IS NULL",
+        )?
+        .query_map((owner, connection_id, now), |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let through_labels = labels::live_grants_through_labels(conn, owner, connection_id, now)?;
+    permissions.extend(through_labels.into_iter().map(|grant| grant.grant_id));
+    Ok(Some(ConnectionEnding {
+        created_at_ms,
+        permissions,
+    }))
+}
+
 fn frozen_connection(conn: &Connection, owner: &str, connection: &str) -> rusqlite::Result<bool> {
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_move_frozen_connection
@@ -837,25 +880,66 @@ impl PlexusStore {
         connection_id: &str,
         caller: &str,
     ) -> Result<ConnectionAdminRevokeOutcome, StoreError> {
+        match self.revoke_connection_with(owner, connection_id, caller, |_, _| Ok(None))? {
+            LooseningWrite::Written(outcome) => Ok(outcome),
+            LooseningWrite::NeedsCheck(()) | LooseningWrite::Changed => {
+                unreachable!("this gate never refuses")
+            }
+        }
+    }
+
+    /// [`Self::revoke_connection_if_admin`], except that a connection that isn't
+    /// revoked yet needs what the person `confirmed` would end with it.
+    pub fn revoke_connection_checked(
+        &self,
+        owner: &str,
+        connection_id: &str,
+        caller: &str,
+        confirmed: Option<&ConnectionEnding>,
+    ) -> Result<LooseningWrite<ConnectionAdminRevokeOutcome, ConnectionEnding>, StoreError> {
+        self.revoke_connection_with(owner, connection_id, caller, |conn, now| {
+            let ending = connection_ending_on_conn(conn, owner, connection_id, now)?;
+            let ends = ending.is_some();
+            Ok(LooseningWrite::refusal(ending, confirmed, ends))
+        })
+    }
+
+    /// `gate` runs inside the revoking transaction, and stops the revocation by
+    /// returning a refusal.
+    fn revoke_connection_with<S>(
+        &self,
+        owner: &str,
+        connection_id: &str,
+        caller: &str,
+        gate: impl FnOnce(
+            &Connection,
+            i64,
+        )
+            -> rusqlite::Result<Option<LooseningWrite<ConnectionAdminRevokeOutcome, S>>>,
+    ) -> Result<LooseningWrite<ConnectionAdminRevokeOutcome, S>, StoreError> {
+        use LooseningWrite::Written;
         if !self.has_connection_admin_grant(owner, connection_id, caller)? {
-            return Ok(ConnectionAdminRevokeOutcome::AdminRequired);
+            return Ok(Written(ConnectionAdminRevokeOutcome::AdminRequired));
         }
         race_point("connection_admin_revoke");
         let now = now_ms();
         self.inner.with_overview_write(|conn| {
             if !connection_admin_grant_on_conn(conn, owner, connection_id, caller, now)? {
-                return Ok(ConnectionAdminRevokeOutcome::AdminRequired);
+                return Ok(Written(ConnectionAdminRevokeOutcome::AdminRequired));
             }
             if frozen_connection(conn, owner, connection_id)? {
-                return Ok(ConnectionAdminRevokeOutcome::AgentMoving);
+                return Ok(Written(ConnectionAdminRevokeOutcome::AgentMoving));
+            }
+            if let Some(refusal) = gate(conn, now)? {
+                return Ok(refusal);
             }
             let revoked = revoke_connection_on_conn(conn, owner, connection_id, now)?;
             self.note_github_key_removal(conn, owner, connection_id, now)?;
-            Ok(if revoked {
+            Ok(Written(if revoked {
                 ConnectionAdminRevokeOutcome::Revoked
             } else {
                 ConnectionAdminRevokeOutcome::ConnectionNotFound
-            })
+            }))
         })
     }
 
@@ -890,6 +974,31 @@ impl PlexusStore {
         let now = now_ms();
         self.inner.with_overview_write(|conn| {
             self.delete_connection_on_conn(conn, principal, connection_id, apply, now)
+        })
+    }
+
+    /// [`Self::delete_connection`] applied, except that a connection that isn't
+    /// revoked yet needs what the person `confirmed` would end with it.
+    pub fn delete_connection_checked(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        confirmed: Option<&ConnectionEnding>,
+    ) -> Result<LooseningWrite<DeleteConnectionOutcome, ConnectionEnding>, StoreError> {
+        let now = now_ms();
+        self.inner.with_overview_write(|conn| {
+            let delete =
+                |apply| self.delete_connection_on_conn(conn, principal, connection_id, apply, now);
+            let planned = delete(false)?;
+            if !matches!(planned, DeleteConnectionOutcome::WouldDelete { .. }) {
+                return Ok(LooseningWrite::Written(planned));
+            }
+            let ending = connection_ending_on_conn(conn, principal, connection_id, now)?;
+            let ends = ending.is_some();
+            if let Some(refusal) = LooseningWrite::refusal(ending, confirmed, ends) {
+                return Ok(refusal);
+            }
+            delete(true).map(LooseningWrite::Written)
         })
     }
 

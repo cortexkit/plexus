@@ -233,9 +233,9 @@ list-policies [--connection <id>] [--all]
     Expired policies are hidden and counted by default; --all includes them.
 
 remove-policy --policy <id>
-    Removing an ask_first or block policy lifts a restriction, so it asks you to
-    verify it's you once. Removing an allow policy, or one that is already gone,
-    needs no check.
+    Asks you to verify it's you once: removing an ask_first or block policy lifts
+    a restriction, and removing an allow policy takes a permission away. An allow
+    that has ended, or a policy that is already gone, needs no check.
 
 review-action --connection <id> --action <name>
     Shows the prior pinned hash, current hash, and added, removed, or type-changed
@@ -278,6 +278,7 @@ handle-grant (--handle <app_handle_id> | --all-handles) --kind read
 
 handle-unbind --handle <app_handle_id> --repo <owner/name> [--apply]
   Preview by default; removing the last repository is allowed. Grants and policies stay.
+  --apply asks you to verify it's you once and names the bot and the repository.
 
 handle-bind --handle <app_handle_id> --repositories owner/a,owner/b [--apply]
     Binds the listed repositories to the handle, so its Fonso's writes reach
@@ -298,6 +299,8 @@ delete-connection --connection <id> [--apply]
     revoke those first (list-grants --connection <id>, then revoke-grant).
     Refused for a GitHub App handle's connection (github-handle-*), which
     ends with its handle. Any status may be deleted, a revoked one included.
+    --apply asks you to verify it's you once and says how many permissions end
+    with the connection. A revoked one needs no check, because nobody can use it.
     Without --apply this is a dry run that prints the row counts it would
     delete and writes nothing.
 
@@ -368,8 +371,8 @@ label-add --connection <id> --label <label> [--dry-run]
     access to it, so this asks you to verify it's you once and names them.
 
 label-remove --connection <id> --label <label>
-    Removes a label at once, without asking you to verify it's you, like every
-    narrowing.
+    Removes a label. If a module may use the connection only through the label,
+    this asks you to verify it's you once and names the module.
 
 grant-label --grantee <module> --label <label> --kind <invoke|poll|events_consume>
   --actions a,b,c [--label-connections c1,c2] [--widen c:action,...] [--dry-run]
@@ -2141,6 +2144,8 @@ fn call_module(
         })?;
         if request["method"] == plexus_module::manifest::ADMIN_REVOKE_GRANT_OP && confirmation {
             eprintln!("If the grant exists, verify it's you on this computer to remove it.");
+        } else if confirmation && asks_only_to_remove(&request) {
+            eprintln!("If this takes something away, verify it's you on this computer to do it.");
         } else if confirmation && asks_only_to_loosen(&request) {
             eprintln!(
                 "If this loosens what is set now, verify it's you on this computer to apply it."
@@ -2162,14 +2167,29 @@ fn call_module(
     })
 }
 
+/// Whether the module asks the person only when there is something to remove,
+/// which this command cannot know.
+fn asks_only_to_remove(request: &Value) -> bool {
+    use plexus_module::manifest::{
+        ADMIN_DELETE_CONNECTION_OP, ADMIN_LABEL_REMOVE_OP, ADMIN_REMOVE_POLICY_OP, GITHUB_UNBIND_OP,
+    };
+    matches!(
+        request["method"].as_str(),
+        Some(
+            ADMIN_REMOVE_POLICY_OP
+                | ADMIN_LABEL_REMOVE_OP
+                | ADMIN_DELETE_CONNECTION_OP
+                | GITHUB_UNBIND_OP
+        )
+    )
+}
+
 /// Whether the module asks the person only when the stored state makes this
 /// change a loosening one, which this command cannot know.
 fn asks_only_to_loosen(request: &Value) -> bool {
-    use plexus_module::manifest::{
-        ADMIN_REMOVE_POLICY_OP, ADMIN_SET_POLICY_OP, ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP,
-    };
+    use plexus_module::manifest::{ADMIN_SET_POLICY_OP, ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP};
     match request["method"].as_str() {
-        Some(ADMIN_REMOVE_POLICY_OP | ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP) => true,
+        Some(ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP) => true,
         Some(ADMIN_SET_POLICY_OP) => request["params"]["effect"] != "allow",
         _ => false,
     }

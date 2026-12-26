@@ -289,6 +289,14 @@ const REVOKES: &[&str] = &[
     crate::app_ops::REMOVE_MCP,
 ];
 
+/// What takes a permission away in a terminal. The daemon never confirms these
+/// silently, unlike the revokes that the trusted app offers.
+const TAKING_AWAY: &[&str] = &[
+    manifest::ADMIN_LABEL_REMOVE_OP,
+    manifest::ADMIN_DELETE_CONNECTION_OP,
+    manifest::GITHUB_UNBIND_OP,
+];
+
 #[test]
 fn only_removing_an_mcp_server_allows_silent_desktop_confirmation() {
     let manifest = manifest::build("plexus");
@@ -346,6 +354,7 @@ fn manifest_declares_routine_operations_and_revokes_and_all_widening_ones_confir
         widening
             .union(&revokes)
             .copied()
+            .chain(TAKING_AWAY.iter().copied())
             .chain([crate::app_ops::ADD_MCP, crate::app_ops::ACCEPT_MCP_CHANGE])
             .collect()
     );
@@ -1093,11 +1102,6 @@ async fn ungated_ceremonies_never_request_confirmation() {
             .is_some());
     }
     let mut case = Case::new(manifest::ADMIN_GRANT_OP);
-    let policy = ceremony::set_policy(
-        &case.state,
-        "direct",
-        &json!({"connection_id":CONNECTION,"action_selector":"search","effect":"allow"}),
-    );
     for (method, params) in [
         (
             manifest::ADMIN_LIST_GRANTS_OP,
@@ -1110,10 +1114,6 @@ async fn ungated_ceremonies_never_request_confirmation() {
         (
             manifest::ADMIN_REVIEW_ACTION_OP,
             json!({"connection_id":CONNECTION,"action":"search"}),
-        ),
-        (
-            manifest::ADMIN_REMOVE_POLICY_OP,
-            json!({"policy_id":policy["result"]["policy"]["policy_id"]}),
         ),
         // Calls per minute protect a provider from bursts. They limit no
         // spending, so raising them asks nobody, unlike the monthly count.
@@ -1137,7 +1137,7 @@ async fn ungated_ceremonies_never_request_confirmation() {
         (relay::STATUS_OP, json!({})),
         (
             manifest::ADMIN_DELETE_CONNECTION_OP,
-            json!({"connection_id":CONNECTION,"dry_run":false}),
+            json!({"connection_id":CONNECTION}),
         ),
     ] {
         case.method = method;
@@ -1150,7 +1150,7 @@ async fn ungated_ceremonies_never_request_confirmation() {
         (manifest::GITHUB_PROBE_OP, json!({"app_handle_id":HANDLE})),
         (
             manifest::GITHUB_UNBIND_OP,
-            json!({"app_handle_id":HANDLE,"repository":"org/one","dry_run":false}),
+            json!({"app_handle_id":HANDLE,"repository":"org/one"}),
         ),
     ] {
         case.method = method;
@@ -1158,6 +1158,62 @@ async fn ungated_ceremonies_never_request_confirmation() {
         let response = ceremony_with_peer(&case, Err("operator_declined"), false).await;
         assert!(response.get("result").is_some(), "{method}: {response}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn taking_a_repository_from_a_bot_asks_and_names_both() {
+    let mut case = Case::new(manifest::GITHUB_BIND_OP);
+    case.method = manifest::GITHUB_UNBIND_OP;
+    case.params = json!({"app_handle_id":HANDLE,"repository":"org/one","dry_run":false});
+    let bound = || {
+        let (_, repositories) = case
+            .state
+            .store()
+            .github_handle_and_bindings(HANDLE)
+            .unwrap()
+            .unwrap();
+        repositories
+    };
+    let asks = |request: &OperatorConfirmRequest| {
+        assert_eq!(
+            request.summary,
+            "Stop the GitHub bot of agent-confirm from working in org/one"
+        );
+    };
+    let before = case.snapshot(false);
+    for (reason, code) in [
+        ("operator_declined", "operator_confirmation_declined"),
+        (
+            "operator_presence_unavailable",
+            "operator_confirmation_unavailable",
+        ),
+    ] {
+        let refused = ceremony_with_peer_edit(&case, Err(reason), true, asks).await;
+        assert_eq!(refused["error"]["code"], code, "{refused}");
+        assert_eq!(case.snapshot(false), before);
+    }
+    // The bot's repositories change while the person answers.
+    let late = ceremony_with_peer_edit(&case, Ok(()), true, |_| {
+        let bind = plexus_core::github::control::bind(
+            case.state.store(),
+            "direct",
+            HANDLE,
+            &["org/two".to_owned()],
+            &Installation,
+            false,
+        );
+        bind.unwrap();
+    })
+    .await;
+    assert_eq!(late["error"]["code"], "stale_plan", "{late}");
+    assert_eq!(bound(), ["org/one", "org/two"]);
+
+    let applied = ceremony_with_peer_edit(&case, Ok(()), true, asks).await;
+    assert_eq!(applied["result"]["remove"], json!(["org/one"]), "{applied}");
+    assert_eq!(bound(), ["org/two"]);
+    let gone = ceremony_with_peer(&case, Err("operator_declined"), false).await;
+    let code = gone["error"]["code"].as_str().unwrap();
+    assert!(code.starts_with("repo_not_bound_to_handle"), "{gone}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

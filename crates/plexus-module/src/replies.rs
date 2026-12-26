@@ -216,11 +216,18 @@ pub(super) fn dispatch_response(outcome: DispatchOutcome) -> Value {
     #[cfg(test)]
     let outcome = remaining_tool_guard_tests::stable_dispatch_identity(outcome);
     let saved_email_rule = outcome.saved_email_rule_note();
+    let service_message = outcome.service_message;
     let (transmission, result, message) = match outcome.outcome {
         TransportOutcome::Completed { response } => ("completed", response, None),
-        TransportOutcome::VendorFailed { code, message } => {
-            ("failed", Some(json!({"code": code})), Some(message))
-        }
+        TransportOutcome::VendorFailed { code, message } => (
+            "failed",
+            Some(json!({"code": code})),
+            Some(
+                service_message
+                    .as_ref()
+                    .map_or(message, |words| words.sentence()),
+            ),
+        ),
         TransportOutcome::OutcomeUnknown => (
             "outcome_unknown",
             None,
@@ -255,6 +262,12 @@ pub(super) fn dispatch_response(outcome: DispatchOutcome) -> Value {
             Some(note) => format!("{note}: {message}"),
             None => message,
         });
+    }
+    if let Some(words) = service_message {
+        body["result"]["service_message"] = json!(words.text());
+        if words.is_cut() {
+            body["result"]["service_message_cut"] = json!(true);
+        }
     }
     body
 }
