@@ -876,6 +876,57 @@ async fn release_watch_ignores_tags_published_before_creation() {
     assert!(reply.get("result").is_some(), "{reply}");
 }
 
+/// Older programs labelled a flow's watch with the repository's project. Only
+/// that label goes: a person may have set another one by hand.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flows_watch_loses_a_project_that_nobody_chose() {
+    let f = Fixture::new();
+    let now = plexus_core::now_ms();
+    let ensure_watch = || {
+        f.watch(
+            ensure("outside/repo", 7, now + DAY),
+            "flow-a",
+            Some("agent-x"),
+        )
+    };
+    let label = |source: &str| {
+        let db = rusqlite::Connection::open(f.scratch.as_ref() as &Path).unwrap();
+        db.execute(
+            "UPDATE trigger_subscriptions SET project_id='old',project_source=?1",
+            [source],
+        )
+        .unwrap();
+    };
+    let project = || {
+        let mut watches = f.store.list_subscriptions(OWNER, None, None).unwrap();
+        assert_eq!(watches.len(), 1);
+        watches.pop().unwrap().project_id
+    };
+    let housekeep = || {
+        plexus_core::github_watch::housekeeping_at_for_test(&f.runtime.runtime.engine, now).unwrap()
+    };
+
+    ensure_watch().await;
+    label("hand");
+    housekeep();
+    assert_eq!(project().as_deref(), Some("old"));
+    label("entorhinal");
+    housekeep();
+    assert_eq!(project(), None);
+
+    // The flow ends its watch and makes it again later. It is the same row.
+    label("entorhinal");
+    f.watch(
+        json!({"action":"end","repository":"outside/repo","kind":"issue","number":7}),
+        "flow-a",
+        Some("agent-x"),
+    )
+    .await;
+    let again = ensure_watch().await;
+    assert_eq!(again["result"]["watch"], "outside", "{again}");
+    assert_eq!(project(), None);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn inconclusive_public_check_pauses_then_resumes_or_retires() {
     let f = Fixture::new();
