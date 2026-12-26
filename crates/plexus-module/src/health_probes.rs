@@ -50,8 +50,8 @@ pub(crate) struct ProbeWaits {
 #[derive(Default)]
 struct Waits {
     failing: BTreeMap<Key, Failing>,
-    /// When the last complete list of a remote server was read.
-    listed: BTreeMap<Key, Instant>,
+    /// The last complete list of each remote server.
+    listed: BTreeMap<Key, Listed>,
     asked: BTreeSet<Key>,
     /// How often [`ProbeWaits::forget`] was called for a connection.
     changes: BTreeMap<Key, u64>,
@@ -63,6 +63,12 @@ struct Reading {
     started: Instant,
     /// The connection's count in [`Waits::changes`] at the start.
     changes: u64,
+}
+
+struct Listed {
+    read_at: Instant,
+    /// How long after that a pass reads it again.
+    wait: Duration,
 }
 
 struct Failing {
@@ -139,16 +145,24 @@ impl ProbeWaits {
     /// An app shows this server's tools, so read them again unless that
     /// happened within the last minute.
     pub(crate) fn shown(&self, principal: &str, connection_id: &str) {
-        self.read_again_at(principal, connection_id, Instant::now());
+        self.shown_at(principal, connection_id, Instant::now());
     }
 
-    fn read_again_at(&self, principal: &str, connection_id: &str, now: Instant) {
+    fn shown_at(&self, principal: &str, connection_id: &str, now: Instant) {
+        self.read_again(principal, connection_id, now, REMOTE_LIST_INTERVAL);
+    }
+
+    /// Read a list again at once if it is older than a minute. A younger one
+    /// is read again after `wait`, counted from its last reading.
+    fn read_again(&self, principal: &str, connection_id: &str, now: Instant, wait: Duration) {
         let key = (principal.to_owned(), connection_id.to_owned());
         let mut waits = self.lock();
-        let long_ago = waits.listed.get(&key).is_some_and(|read_at| {
-            now.saturating_duration_since(*read_at) >= HEALTH_PROBE_INTERVAL
-        });
-        if long_ago && waits.asked.insert(key) {
+        let Some(listed) = waits.listed.get_mut(&key) else {
+            return;
+        };
+        if now.saturating_duration_since(listed.read_at) < HEALTH_PROBE_INTERVAL {
+            listed.wait = listed.wait.min(wait);
+        } else if waits.asked.insert(key) {
             drop(waits);
             self.asked.notify_one();
         }
@@ -161,15 +175,16 @@ impl ProbeWaits {
     /// every pass, because a probe is also what registers a connection's
     /// address again. Where they succeed, a call without an answer has the
     /// server probed at once, so that a broken one is shown as broken. All of
-    /// this counts at most once a minute: a server may answer calls and still
-    /// fail its probes, or the other way round.
+    /// this costs at most one probe a minute: a server may answer calls and
+    /// still fail its probes, or the other way round. So a call that fails
+    /// right after a good probe has the next pass look again.
     pub(crate) fn call_ended(&self, principal: &str, connection_id: &str, end: CallEnd) {
         self.call_ended_at(principal, connection_id, end, Instant::now());
     }
 
     fn call_ended_at(&self, principal: &str, connection_id: &str, end: CallEnd, now: Instant) {
         if end != CallEnd::Answered {
-            self.read_again_at(principal, connection_id, now);
+            self.read_again(principal, connection_id, now, HEALTH_PROBE_INTERVAL);
         }
         if end == CallEnd::Other {
             return;
@@ -202,7 +217,7 @@ impl ProbeWaits {
                 };
                 match (waits.failing.get(key), waits.listed.get(key)) {
                     (Some(failing), _) => over(failing.probed_at, wait_after(failing.failures)),
-                    (None, Some(read_at)) => over(*read_at, REMOTE_LIST_INTERVAL),
+                    (None, Some(listed)) => over(listed.read_at, listed.wait),
                     (None, None) => true,
                 }
             }
@@ -259,7 +274,11 @@ impl ProbeWaits {
                 );
             }
             Probed::RemoteList => {
-                waits.listed.insert(key, started);
+                let listed = Listed {
+                    read_at: started,
+                    wait: REMOTE_LIST_INTERVAL,
+                };
+                waits.listed.insert(key, listed);
             }
             Probed::WithoutTraffic | Probed::NotAsked => {}
         }

@@ -95,7 +95,7 @@ fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so()
         let waits = listed();
         let again = |now| match end {
             Some(end) => waits.call_ended_at("direct", "conn", end, now),
-            None => waits.read_again_at("direct", "conn", now),
+            None => waits.shown_at("direct", "conn", now),
         };
         again(at + Duration::from_secs(30));
         assert!(waits.take_asked().is_empty(), "{end:?}: just read");
@@ -103,6 +103,24 @@ fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so()
         let asked = waits.take_asked();
         assert!(waits.due(&key(), Some(&asked), at + 2 * MINUTE), "{end:?}");
     }
+
+    // The same right after a reading, and then nobody calls again. A call that
+    // failed has the next pass look; showing a list that is new changes nothing.
+    for end in [CallEnd::NotSent, CallEnd::Other] {
+        let waits = listed();
+        for seconds in [10, 30] {
+            waits.call_ended_at("direct", "conn", end, at + Duration::from_secs(seconds));
+        }
+        waits.shown_at("direct", "conn", at + Duration::from_secs(31));
+        assert!(!waits.due(&key(), None, at + Duration::from_secs(31)));
+        assert!(waits.due(&key(), None, at + MINUTE), "{end:?}");
+        // It counts for one reading.
+        finished(&waits, at + MINUTE, Probed::RemoteList);
+        assert!(!waits.due(&key(), None, at + 2 * MINUTE), "{end:?}");
+    }
+    let waits = listed();
+    waits.shown_at("direct", "conn", at + Duration::from_secs(30));
+    assert!(!waits.due(&key(), None, at + 14 * MINUTE));
     let waits = listed();
     waits.call_ended_at("direct", "conn", CallEnd::Answered, at + 2 * MINUTE);
     assert!(waits.take_asked().is_empty(), "an answer changes nothing");
