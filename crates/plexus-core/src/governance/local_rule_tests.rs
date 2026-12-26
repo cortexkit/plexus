@@ -887,14 +887,15 @@ fn approve(engine: &Engine, id: &str) {
         .unwrap());
 }
 
-/// Undo the end of a question, with its card.
-pub(super) fn reopen(engine: &Engine, id: &str) {
+/// Undo the end of the question `asked`, with its card and its arguments, which
+/// the end has cleared.
+pub(super) fn reopen(engine: &Engine, asked: &ActionRequestRecord) {
     engine.store().sql_for_test(|conn| {
         conn.execute("DELETE FROM cards_to_close", [])?;
         conn.execute(
-            "UPDATE action_requests SET status='pending', scope_outcome=NULL
+            "UPDATE action_requests SET status='pending', scope_outcome=NULL, args_snapshot=?2
              WHERE request_id=?1 AND status='cancelled'",
-            [id],
+            (&asked.request_id, asked.args_snapshot.to_string()),
         )
     });
 }
@@ -997,7 +998,7 @@ fn answering_a_card_rechecks_the_filed_holder_not_the_decider() {
     );
     // The rule has ended the question. Open it again: the answer is judged by
     // itself as well.
-    reopen(&engine, &id);
+    reopen(&engine, &row);
     let engine = engine.with_consent_cards(Arc::new(ConsentCards::new(Arc::new(ExecutionReport))));
     assert_eq!(
         engine

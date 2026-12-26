@@ -266,7 +266,7 @@ fn a_search_card_whose_preview_was_lost_is_filed_once_more() {
         requester.answer(index, "withdrawn", None);
         let mut cards = requester.cards.lock().unwrap();
         cards[index]["withdrawn_reason"] = json!("preview_unavailable");
-        cards[index]["expires_at_ms"] = json!(i64::MAX);
+        cards[index]["expires_at_ms"] = json!(crate::storage::now_ms() + 60_000);
     };
     let again = || {
         let deadline = Instant::now() + Duration::from_secs(1);

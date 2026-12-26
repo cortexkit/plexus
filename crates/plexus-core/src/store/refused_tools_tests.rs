@@ -83,6 +83,9 @@ fn a_refused_tool_is_left_out_only_while_nobody_is_asked() {
     assert_eq!(store.unasked_tools(ID).unwrap(), UnaskedTools::default());
     // The person can have another account by now.
     store.set_ask_for_access(ID, false, 1).unwrap();
+    store.sql_for_test(|conn| {
+        conn.execute("UPDATE catalog_plugin_installs SET credential_id=NULL", [])
+    });
     bind(&store, "oauth:mcp:work");
     assert_eq!(store.unasked_tools(ID).unwrap(), UnaskedTools::default());
     // A connection that doesn't exist has nothing to remember.

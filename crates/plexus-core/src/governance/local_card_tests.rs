@@ -359,6 +359,7 @@ fn refresh_replays_only_the_exact_targets_offered_at_filing() {
 fn deny_fence_checks_live_rules_before_inserting_exact_allows() {
     let (engine, _) = setup(true);
     let id = held(&engine, agent_call(&["bob@example.com"]));
+    let asked = request_row(&engine, &id);
     let rule_id = add(
         &engine,
         RuleHolder::Agent("agent-a".into()),
@@ -368,7 +369,7 @@ fn deny_fence_checks_live_rules_before_inserting_exact_allows() {
     // The rule has ended the question. Open it again, as if the answer had
     // been faster, because the fence has to hold by itself.
     assert_eq!(request_row(&engine, &id).status, "cancelled");
-    reopen(&engine, &id);
+    reopen(&engine, &asked);
     let before = generation(&engine);
     let refusal = answer(&engine, request_row(&engine, &id), "always_exact").unwrap_err();
     assert_eq!(refusal.reason_code(), "target_denied");
@@ -701,6 +702,10 @@ fn corrupt_offer_is_a_store_failure_on_refresh_and_answer() {
 struct Forgetful(&'static str, Cards);
 
 impl ElicitationRoute for Forgetful {
+    fn supports_transient_preview(&self) -> bool {
+        true
+    }
+
     fn call_scoped(
         &self,
         _: &CallScope,

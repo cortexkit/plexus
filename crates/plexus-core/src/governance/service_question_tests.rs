@@ -12,7 +12,7 @@ use crate::storage::target_rules::ALWAYS_ACTION;
 use crate::transport::{
     DispatchConsent, Transport, TransportRequest, TransportResponse, VendorApprovalEvent,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 const REFUSED: &str = "server_input_required_unsupported";
@@ -71,6 +71,13 @@ impl Approvals {
 
     fn filed(&self) -> Vec<Value> {
         self.filed.lock().unwrap().clone()
+    }
+
+    /// How many cards the person sees: one filed again under its key is the same one.
+    fn cards(&self) -> usize {
+        let filed = self.filed();
+        let keys = filed.iter().map(|card| card["dedup_key"].as_str().unwrap());
+        keys.collect::<BTreeSet<_>>().len()
     }
 }
 
@@ -451,7 +458,7 @@ fn a_retry_joins_the_open_card_without_asking_the_service_again() {
             "access_pending"
         );
         assert_eq!(rig.seen(), [DispatchConsent::None], "{key}");
-        assert_eq!(rig.cards.filed().len(), 1, "{key}");
+        assert_eq!(rig.cards.cards(), 1, "{key}");
     }
     rig.cards.set(OPTION_APPROVE);
     assert_done(rig.call(agent_call(&[]).with_call_key("last")));
@@ -459,7 +466,7 @@ fn a_retry_joins_the_open_card_without_asking_the_service_again() {
         rig.seen(),
         [DispatchConsent::None, DispatchConsent::ApprovedCard]
     );
-    assert_eq!(rig.cards.filed().len(), 1);
+    assert_eq!(rig.cards.cards(), 1);
 }
 
 #[test]
@@ -472,7 +479,7 @@ fn an_identical_call_during_the_question_shares_one_card() {
     });
     let reply = rig.call(agent_call(&[]).with_call_key("outer"));
     assert_eq!(code(reply), "access_pending");
-    assert_eq!(rig.cards.filed().len(), 1);
+    assert_eq!(rig.cards.cards(), 1);
 }
 
 #[test]

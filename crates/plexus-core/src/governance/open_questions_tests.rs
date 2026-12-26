@@ -5,6 +5,7 @@ use crate::consent_card::{
     OPTION_APPROVE,
 };
 use crate::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
+use crate::storage::catalog_plugins::PLUGIN_CARRIER;
 use crate::storage::held_calls::LateRow;
 use crate::withdraw::{WithdrawAnswer, WithdrawCall};
 use std::collections::BTreeSet;
@@ -13,6 +14,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const OWN_CARDS: &str = "consent-own-cards/v1";
+const PLUGIN: &str = "@cortexkit/plugin-mock";
 const TAKE_OVER: &str = "consent-take-over/v1";
 const CEDAR: &str = "agent-a";
 
@@ -248,10 +250,35 @@ fn rig(declares: &[&'static str]) -> Rig {
             expires_at: None,
         })
         .unwrap();
+    // A program only calls plugins, so the connection is one that Cedar may use.
+    for grant_id in ["plugin", "cedars-plugin"] {
+        engine
+            .store()
+            .insert_grant(&GrantInput {
+                grant_id: grant_id.into(),
+                principal: "direct".into(),
+                connection_id: "connection".into(),
+                grantee_principal: PLUGIN_CARRIER.into(),
+                risk_ceiling: "write".into(),
+                action_selectors: vec!["write_item".into()],
+                authority_kind: AUTHORITY_INVOKE.into(),
+                expires_at: None,
+            })
+            .unwrap();
+    }
     engine.store().sql_for_test(|conn| {
         conn.execute(
-            "UPDATE grants SET agent_id=?1 WHERE grant_id='cedar'",
+            "UPDATE grants SET agent_id=?1 WHERE grant_id IN ('cedar','cedars-plugin')",
             [CEDAR],
+        )?;
+        conn.execute(
+            "UPDATE app_manifests SET plugin_package=?1 WHERE key='mock'",
+            [PLUGIN],
+        )?;
+        conn.execute(
+            "INSERT INTO catalog_plugin_installs (package,version,manifest_sha256,archive_sha256,
+                key,connection_id,generation_id) VALUES (?1,'1','m','a','mock','connection','g')",
+            [PLUGIN],
         )
     });
     Rig { engine, desk }

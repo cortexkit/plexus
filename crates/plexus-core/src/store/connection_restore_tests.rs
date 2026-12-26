@@ -80,7 +80,9 @@ impl Computer {
     }
 
     fn grants(&self, id: &str) -> usize {
-        self.store().list_grants(OWNER, id).unwrap().len()
+        let grants = self.store().list_grants(OWNER, id).unwrap();
+        let live = grants.iter().filter(|grant| grant.revoked_at_ms.is_none());
+        live.count()
     }
 
     fn delete(&self, id: &str) {
