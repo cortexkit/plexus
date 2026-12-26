@@ -46,21 +46,24 @@ impl PlexusStore {
         self.inner
             .with_read(|conn| ci_schedule(conn).map(|(_, cadence)| cadence))
     }
-    /// Resolve a repository's project from watch rows populated by entorhinal's
-    /// project registry. Operator-set project labels are annotations, not proof
+    /// The projects of a repository, from the watch rows that entorhinal's
+    /// project registry populates. A project that only some of its watches name
+    /// isn't among them: a suspended watch keeps its projects when the others
+    /// change, and the one that lost the repository must not read it any more.
+    /// Operator-set project labels are annotations, not proof
     /// that a workspace owns the repository, so they cannot grant access.
     /// Retired rows preserve obsolete ownership; suspended rows still describe
     /// the repository's current watches and must continue to participate.
-    pub fn entorhinal_repository_project(
+    pub fn entorhinal_repository_projects(
         &self,
         repository: &str,
-    ) -> Result<Option<String>, StoreError> {
+    ) -> Result<BTreeSet<String>, StoreError> {
         let Ok((owner, repo)) = crate::github::resolver::split_repository(repository) else {
-            return Ok(None);
+            return Ok(BTreeSet::new());
         };
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(
-                "SELECT DISTINCT s.project_id
+                "SELECT DISTINCT s.project_id, s.other_projects
                 FROM trigger_subscriptions s JOIN connections c
                 ON c.principal=s.principal AND c.connection_id=s.connection_id
                 WHERE c.app_key IN ('github','github_actions','github_rest')
@@ -69,14 +72,18 @@ impl PlexusStore {
                 AND s.project_source = 'entorhinal' AND s.project_id IS NOT NULL
                 AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1 || '/' || ?2)",
             )?;
-            let projects = statement
-                .query_map([owner, repo], |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(if projects.len() == 1 {
-                projects.into_iter().next()
-            } else {
-                None
-            })
+            let mut of_all: Option<BTreeSet<String>> = None;
+            let mut rows = statement.query([owner, repo])?;
+            while let Some(row) = rows.next()? {
+                let label: String = row.get(0)?;
+                let others = watch_projects::from_column(Some(&label), row.get(1)?);
+                let named: BTreeSet<String> = others.into_iter().chain([label]).collect();
+                of_all = Some(match of_all {
+                    Some(projects) => projects.intersection(&named).cloned().collect(),
+                    None => named,
+                });
+            }
+            Ok(of_all.unwrap_or_default())
         })
     }
 
@@ -121,41 +128,6 @@ impl PlexusStore {
         })
     }
 
-    /// What the last complete ownership pass found, for health.
-    pub(crate) fn note_contested_repositories(&self, repositories: Vec<String>) {
-        *self
-            .inner
-            .contested_repositories
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = repositories;
-    }
-
-    /// The same for the repositories CortexKit's GitHub app may see.
-    pub(crate) fn note_contested_app_repositories(&self, repositories: Vec<String>) {
-        *self
-            .inner
-            .contested_app_repositories
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = repositories;
-    }
-
-    /// Repositories that could be watched, but that more than one project claims.
-    pub fn contested_repositories(&self) -> Vec<String> {
-        let mut contested = BTreeSet::new();
-        for list in [
-            &self.inner.contested_repositories,
-            &self.inner.contested_app_repositories,
-        ] {
-            contested.extend(
-                list.lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .iter()
-                    .cloned(),
-            );
-        }
-        contested.into_iter().collect()
-    }
-
     /// Why `owner/repo` may be watched on any of `connections` without anyone
     /// asking for it, or `None` when it may not.
     pub(crate) fn automatic_watch_consent(
@@ -184,24 +156,22 @@ impl PlexusStore {
         Ok(watches)
     }
 
-    /// End a watch that rests on the key alone, once no project owns its
-    /// repository, whichever computer made it. Other watches, and a repository that has a bot by now, are
-    /// left to the ordinary label update.
+    /// End a watch that rests on the key alone, once no project has its
+    /// repository any more, whichever computer made it. Other watches, and a
+    /// repository that has a bot by now, are left to the ordinary label update.
     pub(crate) fn end_key_made_watch(&self, watch: &RepositoryWatch) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            if bot_bound_on_conn(conn, &watch.owner, &watch.repo)? {
+            if bot_bound_on_conn(conn, &watch.owner, &watch.repo)? || !unchanged(conn, watch)? {
                 return Ok(false);
             }
             let ended = conn.execute(
                 "UPDATE trigger_subscriptions SET status='retired', generation=generation+1
-                 WHERE principal=?1 AND subscription_id=?2 AND status<>'retired'
-                   AND project_id IS ?3 AND project_source IS ?4
-                   AND made_for_key=1",
-                rusqlite::params![watch.principal, watch.id, watch.project_id, watch.source],
+                 WHERE principal=?1 AND subscription_id=?2 AND status<>'retired' AND made_for_key=1",
+                (&watch.principal, &watch.id),
             )?;
             if ended != 0 {
-                if let Some(project) = &watch.project_id {
-                    let repository = format!("{}/{}", watch.owner, watch.repo);
+                let repository = format!("{}/{}", watch.owner, watch.repo);
+                for project in watch.projects() {
                     github_app::forget_unused_place(conn, &repository, project)?;
                 }
                 ownership_audit(
@@ -294,7 +264,8 @@ impl PlexusStore {
     pub(crate) fn repository_watches(&self) -> Result<Vec<RepositoryWatch>, StoreError> {
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(&format!(
-                "SELECT s.principal, s.subscription_id, s.fixed_args, s.project_id, s.project_source, s.action
+                "SELECT s.principal, s.subscription_id, s.fixed_args, s.project_id, s.project_source, s.action,
+                        s.other_projects
                  FROM trigger_subscriptions s JOIN connections c
                  ON c.principal = s.principal AND c.connection_id = s.connection_id
                  WHERE {WATCH_EXISTS_SQL} AND c.app_key = 'github' AND s.outside_github_watch = 0
@@ -302,11 +273,13 @@ impl PlexusStore {
                  ORDER BY s.subscription_id"))?;
             let rows = statement.query_map([], |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, String>(5)?))
+                    row.get::<_, Option<String>>(3)?, row.get::<_, Option<String>>(4)?, row.get::<_, String>(5)?,
+                    row.get::<_, Option<String>>(6)?))
             })?.collect::<Result<Vec<_>, _>>()?;
-            rows.into_iter().map(|(principal, id, args, project_id, source, action)| {
+            rows.into_iter().map(|(principal, id, args, project_id, source, action, others)| {
                 let (owner, repo) = repository_arguments(&id, &args)?;
-                Ok(RepositoryWatch { principal, id, action, owner, repo, project_id, source })
+                let other_projects = watch_projects::from_column(project_id.as_deref(), others);
+                Ok(RepositoryWatch { principal, id, action, owner, repo, project_id, other_projects, source })
             }).collect()
         })
     }
@@ -314,7 +287,8 @@ impl PlexusStore {
     pub(crate) fn ci_repository_watches(&self) -> Result<Vec<RepositoryWatch>, StoreError> {
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(&format!(
-                "SELECT s.principal, s.subscription_id, s.fixed_args, s.project_id, s.project_source
+                "SELECT s.principal, s.subscription_id, s.fixed_args, s.project_id, s.project_source,
+                        s.other_projects
                  FROM trigger_subscriptions s JOIN connections c
                  ON c.principal = s.principal AND c.connection_id = s.connection_id
                  WHERE {WATCH_EXISTS_SQL} AND c.app_key = 'github_actions'
@@ -328,12 +302,15 @@ impl PlexusStore {
                         row.get::<_, String>(2)?,
                         row.get::<_, Option<String>>(3)?,
                         row.get::<_, Option<String>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
                     ))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
             rows.into_iter()
-                .map(|(principal, id, args, project_id, source)| {
+                .map(|(principal, id, args, project_id, source, others)| {
                     let (owner, repo) = repository_arguments(&id, &args)?;
+                    let other_projects =
+                        watch_projects::from_column(project_id.as_deref(), others);
                     Ok(RepositoryWatch {
                         principal,
                         id,
@@ -341,6 +318,7 @@ impl PlexusStore {
                         owner,
                         repo,
                         project_id,
+                        other_projects,
                         source,
                     })
                 })
@@ -373,13 +351,13 @@ impl PlexusStore {
         })
     }
 
-    /// Watch the CI of a repository that a project owns, on the key alone. The
+    /// Watch the CI of a repository that `projects` have, on the key alone. The
     /// number of watches made; zero while CI can't be watched.
     pub(crate) fn create_key_ci_watch(
         &self,
         owner: &str,
         repo: &str,
-        project: &str,
+        projects: &WatchProjects,
         now: i64,
     ) -> Result<usize, StoreError> {
         let plan = self.prepare_subscription(
@@ -403,7 +381,8 @@ impl PlexusStore {
                 {
                     return Ok(0);
                 }
-                let stamp = (Some(project.to_owned()), Some("entorhinal".to_owned()));
+                let projects = projects_beside(conn, (owner, repo), projects)?;
+                let stamp = (Some(projects), Some("entorhinal".to_owned()));
                 let created = insert_ci_watch(conn, (owner, repo), stamp, &plan, now)?;
                 if created == Some(1) {
                     remember_key_watch(conn, &plan.subscription_id)?;
@@ -437,37 +416,53 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn reconcile_watch_project(
+    /// Give the watch these projects, or none. Nothing happens when somebody
+    /// changed them since `watch` was read, or when they are the same already.
+    /// So a shared watch isn't written to the hub again without a change.
+    pub(crate) fn reconcile_watch_projects(
         &self,
         watch: &RepositoryWatch,
-        project: Option<&str>,
+        projects: Option<&WatchProjects>,
         source: Option<&str>,
     ) -> Result<bool, StoreError> {
+        let label = projects.map(WatchProjects::label);
+        let others = projects.map(WatchProjects::others).unwrap_or_default();
+        if label == watch.project_id.as_deref()
+            && others == watch.other_projects
+            && source == watch.source.as_deref()
+        {
+            return Ok(false);
+        }
         self.inner.with_conn_fenced(|conn| {
             atomic(conn, || {
+                if !unchanged(conn, watch)? {
+                    return Ok(false);
+                }
                 let changed = conn.execute(
-                    "UPDATE trigger_subscriptions SET project_id = ?1, project_source = ?2
-                 WHERE principal = ?3 AND subscription_id = ?4 AND status = 'active'
-                 AND project_id IS ?5 AND project_source IS ?6
-                 AND (project_id IS NOT ?1 OR project_source IS NOT ?2)",
+                    "UPDATE trigger_subscriptions
+                     SET project_id=?1, project_source=?2, other_projects=?3
+                     WHERE principal=?4 AND subscription_id=?5 AND status='active'",
                     rusqlite::params![
-                        project,
+                        label,
                         source,
+                        watch_projects::to_column(others),
                         watch.principal,
-                        watch.id,
-                        watch.project_id,
-                        watch.source
+                        watch.id
                     ],
                 )?;
                 if changed > 0 {
+                    let mut detail = serde_json::json!({"oldProject":watch.project_id,
+                        "oldSource":watch.source,"project":label,"source":source});
+                    if !watch.other_projects.is_empty() || !others.is_empty() {
+                        detail["oldOtherProjects"] = serde_json::json!(watch.other_projects);
+                        detail["otherProjects"] = serde_json::json!(others);
+                    }
                     ownership_audit(
                         conn,
                         &watch.principal,
                         &watch.id,
                         "set_project",
-                        &serde_json::json!({"oldProject":watch.project_id,"oldSource":watch.source,
-                        "project":project,"source":source})
-                        .to_string(),
+                        &detail.to_string(),
                     )?;
                 }
                 Ok(changed > 0)
@@ -476,14 +471,14 @@ impl PlexusStore {
     }
 
     /// Create the missing issue and pull-request watches of a repository that
-    /// `project` owns. For a bound bot both are made together or neither; on the
+    /// `projects` have. For a bound bot both are made together or neither; on the
     /// person's key alone, each is made that its connections can serve, because
     /// the person may have removed some of them.
     pub(crate) fn create_repository_watches(
         &self,
         owner: &str,
         repo: &str,
-        project: &str,
+        projects: &WatchProjects,
         consent: WatchConsent,
         now: i64,
     ) -> Result<usize, StoreError> {
@@ -624,21 +619,21 @@ impl PlexusStore {
                         continue;
                     };
                     created +=
-                        insert_repository_watch(conn, plan, (owner, repo), project, consent, now)?;
+                        insert_repository_watch(conn, plan, (owner, repo), projects, consent, now)?;
                 }
                 Ok(created)
             })
         })
     }
 
-    /// Watch the releases of a repository that `project` owns. The number of
+    /// Watch the releases of a repository that `projects` have. The number of
     /// watches made; zero while releases can't be watched. A setup without the
     /// connection for releases still watches everything else.
     pub(crate) fn create_release_watch(
         &self,
         owner: &str,
         repo: &str,
-        project: &str,
+        projects: &WatchProjects,
         now: i64,
     ) -> Result<usize, StoreError> {
         let (connection, action) = crate::github_watch::WatchKind::Release.poll();
@@ -673,7 +668,7 @@ impl PlexusStore {
             atomic(conn, || {
                 match watch_consent_on_conn(conn, owner, repo, &[connection])? {
                     Some(consent) => {
-                        insert_repository_watch(conn, &plan, (owner, repo), project, consent, now)
+                        insert_repository_watch(conn, &plan, (owner, repo), projects, consent, now)
                     }
                     None => Ok(0),
                 }
@@ -713,25 +708,80 @@ fn repository_watch_exists_sql() -> String {
     )
 }
 
+/// Whether the watch still has the projects it was read with.
+fn unchanged(conn: &rusqlite::Connection, watch: &RepositoryWatch) -> rusqlite::Result<bool> {
+    let stored: Option<(Option<String>, Option<String>, Option<String>)> = conn
+        .query_row(
+            "SELECT project_id, project_source, other_projects FROM trigger_subscriptions
+             WHERE principal=?1 AND subscription_id=?2",
+            [&watch.principal, &watch.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    Ok(stored.is_some_and(|(label, source, others)| {
+        watch_projects::from_column(label.as_deref(), others) == watch.other_projects
+            && label == watch.project_id
+            && source == watch.source
+    }))
+}
+
+/// The projects for a new watch of a repository that `projects` have. If it has
+/// other watches already, the new one gets the same label, because the relay
+/// brings an issue or a pull request only to a pair with one label. It also gets
+/// the projects that these keep for some days although nobody reports them now.
+fn projects_beside(
+    conn: &rusqlite::Connection,
+    (owner, repo): (&str, &str),
+    projects: &WatchProjects,
+) -> rusqlite::Result<WatchProjects> {
+    let beside: Option<(String, Option<String>)> = conn
+        .query_row(
+            &format!(
+                "SELECT s.project_id, s.other_projects FROM trigger_subscriptions s JOIN connections c
+                 ON c.principal=s.principal AND c.connection_id=s.connection_id
+                 WHERE {WATCH_EXISTS_SQL} AND c.app_key IN ('github','github_actions')
+                  AND s.outside_github_watch=0 AND s.project_source='entorhinal'
+                  AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1 || '/' || ?2)
+                 ORDER BY s.action<>'list_issues', s.subscription_id LIMIT 1"
+            ),
+            [owner, repo],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((label, others)) = beside else {
+        return Ok(projects.clone());
+    };
+    let mut all = projects.all();
+    let others = watch_projects::from_column(Some(&label), others);
+    // They have nothing in common, so what the others say is out of date.
+    if !all.contains(&label) && others.iter().all(|other| !all.contains(other)) {
+        return Ok(projects.clone());
+    }
+    all.extend(others);
+    all.insert(label.clone());
+    Ok(WatchProjects::with_label(Some(&label), &all).unwrap_or_else(|| projects.clone()))
+}
+
 /// Existence is read again in the insertion transaction, so a concurrent pass
 /// cannot duplicate an active or operationally suspended watch.
 fn insert_repository_watch(
     conn: &rusqlite::Connection,
     plan: &TriggerSubscription,
     (owner, repo): (&str, &str),
-    project: &str,
+    projects: &WatchProjects,
     consent: WatchConsent,
     now: i64,
 ) -> rusqlite::Result<usize> {
     if repository_watch_exists(conn, &plan.action, (owner, repo))? {
         return Ok(0);
     }
+    let projects = projects_beside(conn, (owner, repo), projects)?;
     conn.execute(
         "INSERT INTO trigger_subscriptions
          (subscription_id, principal, connection_id, action, cadence_s, cursor_kind,
           cursor_state, fixed_args, schema_hash, status, generation, created_at_ms,
-          project_id, project_source, actor_source_json)
-         VALUES (?1,'direct',?2,?3,?11,?4,?5,?6,?7,'active',0,?8,?9,'entorhinal',?10)",
+          project_id, project_source, actor_source_json, other_projects)
+         VALUES (?1,'direct',?2,?3,?11,?4,?5,?6,?7,'active',0,?8,?9,'entorhinal',?10,?12)",
         rusqlite::params![
             plan.subscription_id,
             plan.connection_id,
@@ -741,11 +791,12 @@ fn insert_repository_watch(
             plan.fixed_args.to_string(),
             plan.schema_hash,
             now,
-            project,
+            projects.label(),
             plan.actor_source
                 .as_ref()
                 .map(|source| serde_json::to_string(source).unwrap()),
-            plan.cadence_s
+            plan.cadence_s,
+            watch_projects::to_column(projects.others())
         ],
     )?;
     if consent == WatchConsent::Key {
@@ -756,8 +807,11 @@ fn insert_repository_watch(
         "direct",
         &plan.subscription_id,
         "subscribe",
-        &serde_json::json!({"owner":owner,"repo":repo,"project":project,
-            "connection":plan.connection_id,"action":plan.action})
+        &with_other_projects(
+            serde_json::json!({"owner":owner,"repo":repo,"project":projects.label(),
+            "connection":plan.connection_id,"action":plan.action}),
+            projects.others(),
+        )
         .to_string(),
     )?;
     Ok(1)
@@ -776,7 +830,7 @@ fn insert_ci_repository_watch(
     }
     let stamp = conn
         .query_row(
-            "SELECT s.project_id, s.project_source FROM trigger_subscriptions s JOIN connections c
+            "SELECT s.project_id, s.project_source, s.other_projects FROM trigger_subscriptions s JOIN connections c
          ON c.principal=s.principal AND c.connection_id=s.connection_id
          WHERE s.principal=?1 AND s.subscription_id=?2 AND s.status='active'
          AND c.app_key='github' AND s.action='list_issues'
@@ -786,10 +840,10 @@ fn insert_ci_repository_watch(
           AND lower(json_extract(p.fixed_args,'$.owner') || '/' || json_extract(p.fixed_args,'$.repo'))=lower(?3 || '/' || ?4))",
             rusqlite::params![issue.principal, issue.id, issue.owner, issue.repo],
             |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ))
+                let label: Option<String> = row.get(0)?;
+                let others = watch_projects::from_column(label.as_deref(), row.get(2)?);
+                let projects = label.map(|label| WatchProjects::new(label, others));
+                Ok((projects, row.get::<_, Option<String>>(1)?))
             },
         )
         .optional()?;
@@ -812,12 +866,12 @@ fn ci_watch_exists(conn: &rusqlite::Connection, owner: &str, repo: &str) -> rusq
     )
 }
 
-/// `None` when CI can't be polled now; see [`ci_action_hashes`]. `stamp` is the
-/// watch's project and who set it.
+/// `None` when CI can't be polled now; see [`ci_action_hashes`]. The pair of
+/// projects and source says whose the watch is and who set that.
 fn insert_ci_watch(
     conn: &rusqlite::Connection,
     (owner, repo): (&str, &str),
-    (project, source): (Option<String>, Option<String>),
+    (projects, source): (Option<WatchProjects>, Option<String>),
     plan: &TriggerSubscription,
     now: i64,
 ) -> rusqlite::Result<Option<usize>> {
@@ -832,21 +886,29 @@ fn insert_ci_watch(
     let seed = serde_json::json!({"scanned_through_ms":now,"open":{},"pinned":{
         "get_workflow_run":hashes["get_workflow_run"],
         "list_jobs_for_workflow_run_attempt":hashes["list_jobs_for_workflow_run_attempt"]}});
+    let label = projects.as_ref().map(WatchProjects::label);
+    let others = projects
+        .as_ref()
+        .map(WatchProjects::others)
+        .unwrap_or_default();
     conn.execute(
         "INSERT INTO trigger_subscriptions
          (subscription_id, principal, connection_id, action, cadence_s, cursor_kind,
-          cursor_state, fixed_args, schema_hash, status, generation, created_at_ms, project_id, project_source)
-          VALUES (?1,'direct',?8,'list_workflow_runs',300,'ci_runs',?2,?3,?4,'active',0,?5,?6,?7)",
+          cursor_state, fixed_args, schema_hash, status, generation, created_at_ms, project_id, project_source, other_projects)
+          VALUES (?1,'direct',?8,'list_workflow_runs',300,'ci_runs',?2,?3,?4,'active',0,?5,?6,?7,?9)",
         rusqlite::params![plan.subscription_id, seed.to_string(), plan.fixed_args.to_string(),
-            plan.schema_hash, now, project, source, GITHUB_ACTIONS_CONNECTION],
+            plan.schema_hash, now, label, source, GITHUB_ACTIONS_CONNECTION, watch_projects::to_column(others)],
     )?;
     ownership_audit(
         conn,
         "direct",
         &plan.subscription_id,
         "subscribe",
-        &serde_json::json!({"owner":owner,"repo":repo,"project":project,"source":source,
-            "connection":GITHUB_ACTIONS_CONNECTION,"action":"list_workflow_runs"})
+        &with_other_projects(
+            serde_json::json!({"owner":owner,"repo":repo,"project":label,"source":source,
+            "connection":GITHUB_ACTIONS_CONNECTION,"action":"list_workflow_runs"}),
+            others,
+        )
         .to_string(),
     )?;
     Ok(Some(1))
@@ -929,6 +991,14 @@ pub(super) fn ownership_audit(
         VALUES (?1,?2,'plexus',?2,?3,'allow','repository_ownership','entorhinal_reconcile',?4,'recorded')",
         rusqlite::params![now_ms(), principal, action, format!("subscription {id}: {detail}")])?;
     Ok(())
+}
+
+/// Name the other projects in the detail of an audit row, if there are any.
+pub(super) fn with_other_projects(mut detail: Value, others: &[String]) -> Value {
+    if !others.is_empty() {
+        detail["otherProjects"] = serde_json::json!(others);
+    }
+    detail
 }
 
 /// Why a repository that a project owns is watched although nobody asked for
@@ -1072,7 +1142,9 @@ mod tests {
     impl Registry {
         fn hand() -> Self {
             Self {
-                resolution: Mutex::new(RemoteResolution::Ambiguous),
+                resolution: Mutex::new(RemoteResolution::Several(
+                    ["P".to_owned(), "Q".to_owned()].into(),
+                )),
                 owned: false,
             }
         }
@@ -1989,7 +2061,7 @@ mod tests {
             .commit_relay_event("github", "stream", &webhook(2, 202))
             .unwrap();
         store
-            .create_repository_watches("owner", "repo", "P", WatchConsent::Bot, 3000)
+            .create_repository_watches("owner", "repo", &"P".into(), WatchConsent::Bot, 3000)
             .unwrap();
         assert_eq!(
             store.retire_replaced_repository_watches().unwrap(),

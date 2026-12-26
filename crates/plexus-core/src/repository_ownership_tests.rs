@@ -218,6 +218,11 @@ fn project_without_remotes(project: &str) -> Value {
     json!({"projectId":project,"name":"test","roots":["/test"],"implicit":false,"refKind":"local"})
 }
 
+/// Folders of these projects have the repository.
+fn several(projects: &[&str]) -> RemoteResolution {
+    RemoteResolution::Several(projects.iter().map(|project| project.to_string()).collect())
+}
+
 fn stamps(store: &PlexusStore) -> Vec<(String, Option<String>, Option<String>)> {
     store
         .repository_watches()
@@ -233,20 +238,6 @@ fn audit_count(store: &PlexusStore) -> usize {
         .iter()
         .filter(|row| row.reason_code == "repository_ownership")
         .count()
-}
-
-#[test]
-fn ambiguous_owner_clears_only_automatically_sourced_project_labels() {
-    let (store, _, _) = fixture();
-    watch(&store, "owner", "repo");
-    let registry = Registry::empty();
-    registry.lists("project", true);
-    registry.answer("owner", "repo", RemoteResolution::Found("project".into()));
-    reconcile(&store, &registry, crate::now_ms()).unwrap();
-    registry.answer("owner", "repo", RemoteResolution::Ambiguous);
-    reconcile(&store, &registry, crate::now_ms()).unwrap();
-    assert_eq!(stamps(&store)[0].1, None);
-    assert_eq!(stamps(&store)[0].2, None);
 }
 
 #[test]
@@ -419,38 +410,36 @@ fn none_clears_only_entorhinal_and_reports_hand() {
 /// this repository" says nothing about their labels.
 #[test]
 fn a_label_naming_a_project_without_a_folder_here_stays() {
-    for unowned in [RemoteResolution::None, RemoteResolution::Ambiguous] {
-        let (store, _, _) = fixture();
-        watch(&store, "owner", "repo");
-        let other_computer = Registry::empty();
-        other_computer.answer("owner", "repo", RemoteResolution::Found("theirs".into()));
-        reconcile(&store, &other_computer, crate::now_ms()).unwrap();
-        let labelled = stamps(&store);
+    let (store, _, _) = fixture();
+    watch(&store, "owner", "repo");
+    let other_computer = Registry::empty();
+    other_computer.answer("owner", "repo", RemoteResolution::Found("theirs".into()));
+    reconcile(&store, &other_computer, crate::now_ms()).unwrap();
+    let labelled = stamps(&store);
 
-        let here = Registry::empty();
-        here.lists("ours", true);
-        here.answer("owner", "repo", unowned.clone());
-        for listed in [false, true] {
-            if listed {
-                here.lists("theirs", false);
-            }
-            assert_eq!(
-                reconcile(&store, &here, crate::now_ms()).unwrap().changed,
-                0,
-                "{unowned:?}, listed {listed}"
-            );
-            assert_eq!(stamps(&store), labelled, "{unowned:?}, listed {listed}");
+    let here = Registry::empty();
+    here.lists("ours", true);
+    here.answer("owner", "repo", RemoteResolution::None);
+    for listed in [false, true] {
+        if listed {
+            here.lists("theirs", false);
         }
-
-        // With a folder of the project here, this registry's answer counts.
-        here.lists("theirs", true);
-        reconcile(&store, &here, crate::now_ms()).unwrap();
-        assert_eq!(stamps(&store)[0].1, None, "{unowned:?}");
+        assert_eq!(
+            reconcile(&store, &here, crate::now_ms()).unwrap().changed,
+            0,
+            "listed {listed}"
+        );
+        assert_eq!(stamps(&store), labelled, "listed {listed}");
     }
+
+    // With a folder of the project here, this registry's answer counts.
+    here.lists("theirs", true);
+    reconcile(&store, &here, crate::now_ms()).unwrap();
+    assert_eq!(stamps(&store)[0].1, None);
 }
 
 #[test]
-fn ambiguous_and_no_answer_leave_every_stamp_unchanged() {
+fn several_projects_and_no_answer_leave_a_label_set_by_hand_unchanged() {
     let (store, _, _) = fixture();
     let w = watch(&store, "owner", "repo");
     store
@@ -458,9 +447,12 @@ fn ambiguous_and_no_answer_leave_every_stamp_unchanged() {
         .unwrap();
     let before = stamps(&store);
     let registry = Registry::empty();
-    registry.answer("owner", "repo", RemoteResolution::Ambiguous);
+    registry.answer("owner", "repo", several(&["birch", "cedar"]));
     reconcile(&store, &registry, crate::now_ms()).unwrap();
     assert_eq!(stamps(&store), before);
+    assert!(store.repository_watches().unwrap()[0]
+        .other_projects
+        .is_empty());
     registry.answer("owner", "repo", RemoteResolution::Unavailable);
     assert!(reconcile(&store, &registry, crate::now_ms())
         .unwrap()
@@ -947,8 +939,13 @@ fn owned_enumeration(owner: &str, repo: &str) -> Value {
 }
 
 fn assert_wire_resolution(reply: WireReply, expected: RemoteResolution, message: &str) {
+    let label = match &expected {
+        RemoteResolution::Found(project) => Some(project.clone()),
+        RemoteResolution::Several(projects) => projects.first().cloned(),
+        RemoteResolution::None | RemoteResolution::Unavailable => None,
+    };
     let mut enumeration = owned_enumeration("owner", "repo");
-    if let RemoteResolution::Found(project) = &expected {
+    if let Some(project) = &label {
         enumeration["projects"][0]["projectId"] = json!(project);
     }
     enumeration["projects"]
@@ -968,11 +965,11 @@ fn assert_wire_resolution(reply: WireReply, expected: RemoteResolution, message:
     seed.answer("owner", "repo", RemoteResolution::Found("old".into()));
     reconcile(&store, &seed, crate::now_ms()).unwrap();
     let report = reconcile(&store, &adapter, crate::now_ms()).unwrap();
-    let (project, source) = match &expected {
-        RemoteResolution::Found(project) => (Some(project.clone()), Some("entorhinal".into())),
-        RemoteResolution::None | RemoteResolution::Ambiguous => (None, None),
-        RemoteResolution::Unavailable => (Some("old".into()), Some("entorhinal".into())),
+    let project = match &expected {
+        RemoteResolution::Unavailable => Some("old".into()),
+        _ => label.clone(),
     };
+    let source = project.as_ref().map(|_| "entorhinal".into());
     assert_eq!(
         stamps(&store),
         vec![(watch.subscription_id, project, source)],
@@ -987,7 +984,7 @@ fn assert_wire_resolution(reply: WireReply, expected: RemoteResolution, message:
     let (store, _, _) = fixture();
     bind(&store, "owner/repo");
     let report = reconcile(&store, &adapter, crate::now_ms()).unwrap();
-    let creates_pair = matches!(expected, RemoteResolution::Found(_));
+    let creates_pair = label.is_some();
     assert_eq!(
         report.created,
         if creates_pair { 2 } else { 0 },
@@ -1331,7 +1328,7 @@ fn entorhinal_vendored_samples_replay_through_the_registry() {
         ),
         (
             json!({"owner":"example-org","repo":"shared"}),
-            RemoteResolution::Ambiguous,
+            several(&["pj-shared-one", "pj-shared-two"]),
         ),
         (
             json!({"owner":"EXAMPLE-ORG","repo":"WiDgEtS"}),
@@ -1473,36 +1470,6 @@ fn a_checkout_on_another_computer_counts_as_the_projects_own() {
     }
 }
 
-/// `resolve_remote` goes on naming the project with the folder here. A new
-/// watch wouldn't be made then, so an old one must not keep its label.
-#[test]
-fn a_second_project_on_another_computer_takes_the_label_away() {
-    let (store, _, _) = fixture();
-    bind(&store, "owner/repo");
-    let registry = Registry::empty();
-    registry.own("owner", "repo");
-    assert_eq!(
-        reconcile(&store, &registry, crate::now_ms())
-            .unwrap()
-            .created,
-        2
-    );
-    let mut other = project_without_remotes("other");
-    other["roots"] = json!([]);
-    other["rootRecords"] = json!([]);
-    other["sharedRepositories"] = json!(["owner/repo"]);
-    registry.projects.lock().unwrap()["projects"]
-        .as_array_mut()
-        .unwrap()
-        .push(other);
-    let report = reconcile(&store, &registry, crate::now_ms()).unwrap();
-    assert_eq!(report.changed, 2);
-    assert_eq!(report.contested, ["owner/repo"]);
-    let labels = stamps(&store);
-    assert_eq!(labels.len(), 2, "the bot still watches it");
-    assert!(labels.iter().all(|(_, project, _)| project.is_none()));
-}
-
 #[test]
 fn owned_but_unbound_remote_creates_nothing_and_is_summarized_once() {
     let (store, _, _) = fixture();
@@ -1547,7 +1514,7 @@ fn unconfirmed_hand_watches_exclude_unanswered_and_unqueried_watches() {
     let before = stamps(&store);
     let registry = Registry::empty();
     registry.answer("owner", "a", RemoteResolution::None);
-    registry.answer("owner", "b", RemoteResolution::Ambiguous);
+    registry.answer("owner", "b", several(&["birch", "cedar"]));
     registry.answer("owner", "c", RemoteResolution::Unavailable);
     registry.answer("owner", "d", RemoteResolution::Found("not-queried".into()));
     let report = reconcile(&store, &registry, crate::now_ms()).unwrap();
@@ -1576,3 +1543,5 @@ fn unconfirmed_hand_watches_exclude_unanswered_and_unqueried_watches() {
 
 #[path = "app_repository_ownership_tests.rs"]
 mod app;
+#[path = "repository_members_tests.rs"]
+mod members;

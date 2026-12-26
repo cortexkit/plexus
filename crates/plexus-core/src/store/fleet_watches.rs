@@ -672,17 +672,20 @@ fn project(conn: &Connection, key: &str, body: &str) -> rusqlite::Result<()> {
                     subscription_id, principal, connection_id, action, cadence_s, cursor_kind,
                     cursor_state, fixed_args, schema_hash, status, suspended_reason, created_at_ms,
                     project_id, project_source, actor_source_json, deliver_to, outside_github_watch,
-                    last_success_at_ms, last_polled_at_ms, made_for_key)
+                    last_success_at_ms, last_polled_at_ms, made_for_key, other_projects)
                  SELECT ?1,b->>'principal',b->>'connection_id',b->>'action',b->>'cadence_s',b->>'cursor_kind',
                     b->'cursor_state',b->'fixed_args',b->>'schema_hash',b->>'status',b->>'suspended_reason',b->>'created_at_ms',
                     b->>'project_id',b->>'project_source',b->>'actor_source_json',b->>'deliver_to',b->>'outside',
-                    b->>'last_success_at_ms',b->>'last_success_at_ms',COALESCE(b->>'made_for_key',0)
+                    b->>'last_success_at_ms',b->>'last_success_at_ms',COALESCE(b->>'made_for_key',0),
+                    -- An older program leaves this member out as well.
+                    iif(json_type(b,'$.other_projects')='array',b->'other_projects',NULL)
                  FROM r WHERE b->>'kind'='subscription' AND b->>'subscription_id'=?1
                  ON CONFLICT(subscription_id) DO UPDATE SET
                     connection_id=excluded.connection_id,action=excluded.action,cadence_s=excluded.cadence_s,
                     cursor_kind=excluded.cursor_kind,cursor_state=excluded.cursor_state,fixed_args=excluded.fixed_args,
                     schema_hash=excluded.schema_hash,status=excluded.status,suspended_reason=excluded.suspended_reason,
-                    project_id=excluded.project_id,project_source=excluded.project_source,actor_source_json=excluded.actor_source_json,
+                    project_id=excluded.project_id,project_source=excluded.project_source,
+                    other_projects=excluded.other_projects,actor_source_json=excluded.actor_source_json,
                     deliver_to=excluded.deliver_to,outside_github_watch=excluded.outside_github_watch,
                     last_success_at_ms=excluded.last_success_at_ms,
                     -- A poll made here counts even if another computer's record

@@ -2302,6 +2302,13 @@ CREATE TABLE access_refused_tools (
 );
 ",
     },
+    // The other projects of a watch and of an event, because a repository can be in several projects
+    // of the person (`watch_projects.rs`). They start empty: the next look at the projects adds them
+    // to the watches, and events that are stored already keep the one project they had.
+    Migration {
+        version: 119,
+        statements: include_str!("migrations/several_projects.sql"),
+    },
 ];
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

@@ -2,7 +2,7 @@
 //! to.
 //!
 //! It decides by the same functions as the pass for polled watches, so the two
-//! can't disagree about an owner. It runs by itself because it runs on every
+//! can't disagree about the owners. It runs by itself because it runs on every
 //! computer: these watches aren't shared, and each computer makes its own.
 //!
 //! Only this pass knows what a repository was called before. A project claims a
@@ -20,8 +20,6 @@ pub(super) struct AppOwnershipReport {
     pub created: usize,
     /// Set when the pass didn't get through.
     pub stopped: Option<Stopped>,
-    /// Only known after a pass that got through.
-    pub contested: Vec<String>,
 }
 
 fn key(repository: &str) -> Option<(String, String)> {
@@ -63,16 +61,13 @@ pub(super) fn reconcile_app(
             resume_order(&mut claimed, after);
             for ((owner, repo), claimants) in claimed {
                 let repository = format!("{owner}/{repo}");
-                match sole_owner(&mut projects, &owner, &repo, &claimants) {
-                    Ownership::Sole { project, elsewhere } => {
-                        store.note_repository_place(&repository, &project, elsewhere)?;
-                        report.created +=
-                            store.create_github_app_watch(&repository, &project, now_ms)?;
-                    }
-                    Ownership::Unanswered => {
-                        return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
-                    }
-                    Ownership::Contested | Ownership::Unconfirmed => {}
+                let Some(owners) = projects.resolve(&owner, &repo) else {
+                    return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
+                };
+                if let Some(projects) = confirmed(&owners, &claimants) {
+                    note_places(store, &repository, &owners)?;
+                    report.created +=
+                        store.create_github_app_watch(&repository, projects, now_ms)?;
                 }
                 let stopped = Stopped::when_out_of_time(&mut projects, elapsed(), (owner, repo));
                 if stopped.is_some() {
@@ -82,21 +77,18 @@ pub(super) fn reconcile_app(
             Ok(None)
         }
     })?;
-    if report.stopped.is_none() {
-        // Asked at the end, because a second claim can have ended a watch only
-        // after the claims were gone through.
-        report.contested = without_watch(store, &mut projects, &listed)?
-            .into_iter()
-            .flatten()
-            .filter(|(_, claimants)| claimants.len() > 1)
-            .map(|((owner, repo), _)| format!("{owner}/{repo}"))
-            .collect();
-    }
     progress.keep_answers(projects.into_answers(), report.stopped.as_ref(), now_ms);
     Ok(report)
 }
 
-/// Move each watch to the project that owns its repository now, or end it when
+fn note_places(store: &PlexusStore, repository: &str, owners: &Owners) -> Result<(), StoreError> {
+    for (project, elsewhere) in owners {
+        store.note_repository_place(repository, project, *elsewhere)?;
+    }
+    Ok(())
+}
+
+/// Give each watch the projects that have its repository now, or end it when
 /// nothing is left that it rests on.
 fn update_watches(
     store: &PlexusStore,
@@ -115,32 +107,17 @@ fn update_watches(
     resume_order(&mut watches, after);
     for ((owner, repo), watch) in watches {
         let repository = format!("{owner}/{repo}");
-        let (resolution, elsewhere) = projects.resolve(&owner, &repo);
-        if resolution == RemoteResolution::Unavailable {
+        let Some(owners) = projects.resolve(&owner, &repo) else {
             return Ok(Some(Stopped::unanswered(Some((owner, repo)))));
-        }
-        if let RemoteResolution::Found(project) = &resolution {
-            store.note_repository_place(&repository, project, elsewhere)?;
-        }
-        let standing = standing(
-            store,
-            projects,
-            &repository,
-            Some(&watch.project_id),
-            &resolution,
-            now_ms,
-        )?;
-        match (standing, &resolution) {
-            // A folder of its project couldn't be read. Nothing changes.
-            (None, _) => {}
-            (Some(Standing { gone: true, .. }), _) => {
-                report.changed += store.end_github_app_watch(&watch)? as usize;
-            }
-            (Some(_), RemoteResolution::Found(project)) if *project != watch.project_id => {
-                report.changed += store.move_github_app_watch(&watch, project)? as usize;
-            }
-            (Some(_), _) => {}
-        }
+        };
+        note_places(store, &repository, &owners)?;
+        let named = watch.projects().cloned().collect();
+        let members = Members::of(store, projects, &repository, &named, &owners, now_ms)?;
+        let changed = match WatchProjects::with_label(Some(&watch.project_id), &members.now) {
+            Some(projects) => store.set_github_app_watch_projects(&watch, &projects)?,
+            None => store.end_github_app_watch(&watch)?,
+        };
+        report.changed += changed as usize;
         let stopped = Stopped::when_out_of_time(projects, elapsed(), (owner, repo));
         if stopped.is_some() {
             return Ok(stopped);
@@ -181,9 +158,6 @@ pub fn run_app_and_report(
     match reconcile_app(store, registry, now_ms, &mut progress, || started.elapsed()) {
         Ok(report) => {
             let stopped = report.stopped.map(|stopped| stopped.reason);
-            if stopped.is_none() {
-                store.note_contested_app_repositories(report.contested);
-            }
             if report.changed + report.created > 0 {
                 tracing::info!(
                     target: "scheduler",

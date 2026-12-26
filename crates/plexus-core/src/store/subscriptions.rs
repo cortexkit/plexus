@@ -9,7 +9,8 @@ macro_rules! trigger_subscription_columns {
         "subscription_id, principal, connection_id, action, cadence_s,
          cursor_kind, cursor_state, fixed_args, schema_hash, status, suspended_reason,
          last_polled_at_ms, last_success_at_ms, consecutive_vendor_failures, generation,
-         created_at_ms, project_id, deliver_to, actor_source_json, relay_poll_retry_s"
+         created_at_ms, project_id, deliver_to, actor_source_json, relay_poll_retry_s,
+         other_projects"
     };
 }
 const TRIGGER_SUBSCRIPTION_COLUMNS: &str = trigger_subscription_columns!();
@@ -220,6 +221,7 @@ fn map_trigger_subscription_row(
     let fixed_args: String = row.get(7)?;
     let last_success_at_ms: Option<i64> = row.get(12)?;
     let actor_source_json: Option<String> = row.get(18)?;
+    let project_id: Option<String> = row.get(16)?;
     Ok(TriggerSubscription {
         subscription_id: row.get(0)?,
         principal: row.get(1)?,
@@ -239,7 +241,8 @@ fn map_trigger_subscription_row(
         consecutive_vendor_failures: row.get(13)?,
         generation: row.get(14)?,
         created_at_ms: row.get(15)?,
-        project_id: row.get(16)?,
+        other_projects: watch_projects::from_column(project_id.as_deref(), row.get(20)?),
+        project_id,
         deliver_to: row.get(17)?,
         actor_source: actor_source_json
             .as_deref()
@@ -708,6 +711,7 @@ impl PlexusStore {
             // would force unsubscribe-and-resubscribe to bind them -- discarding
             // every cursor and re-backfilling each repo against the vendor.
             project_id: None,
+            other_projects: Vec::new(),
             deliver_to: None,
             actor_source: None,
             name: None,
@@ -924,6 +928,7 @@ impl PlexusStore {
             authority_expires_at_ms: None,
             authority_state: "live".to_string(),
             project_id: None,
+            other_projects: Vec::new(),
             deliver_to: None,
             actor_source: None,
             name: Some(name.to_string()),
