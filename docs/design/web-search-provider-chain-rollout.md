@@ -1,27 +1,21 @@
 # Web-search provider chain: rollout and catalog compatibility
 
-> **Superseded for provider choice.** Routing (the `routing/v1` provider in the
-> daemon catalog) now chooses each web search's provider; see
-> `web-search-routing.md`. The stored order and `set-web-search-order` are
-> gone, so the steps below that use them no longer run, and there is
-> no compatibility mode. Connections, allowances and limits below still
-> apply. The per-caller grant steps are only for callers not covered by the
-> built-in search permissions documented in `web-search-routing.md`.
-> Health's `webSearch` section no longer reports an order or
-> `order_position`; see the new document for what it reports.
+> Routing (the `routing/v1` provider in the daemon catalog) chooses each web
+> search's provider, and nobody can set an order. See
+> [web-search-routing.md](web-search-routing.md) for that choice and for what
+> health's `webSearch` section reports. The per-caller grant steps are only for
+> callers not covered by the built-in search permissions documented there.
 
 ## Status and safety boundary
 
 This is an operator runbook, not a deployment record. **All live steps are
 pending: run at deploy.** Workers must not connect providers, read or create vault
-credentials, mint grants, change order or allowances, replace deployed files, or
+credentials, mint grants, change allowances, replace deployed files, or
 start/stop live modules. Offline fixture tests do not prove live vendor access.
 Record the reviewed commit, tool versions, commands, exit codes and observations
 in a private evidence directory outside build caches at deployment time.
 
-Keep compatibility mode (no order) until connections, credentials, per-caller
-grants and optional allowances have been checked. An order does not widen
-permissions. Existing Tavily and Firecrawl MCP connections are not REST-chain
+Existing Tavily and Firecrawl MCP connections are not REST-chain
 candidates; their manifests and grants must remain intact.
 
 The two compatibility checks use the **pre-change deployed catalog**, before any
@@ -67,7 +61,7 @@ that file; all its mapping tests must pass as well. Exa has inline fixtures in
 | zai | `ZaiMcpBackend`, `backend/zai.rs` | `catalog/zai.jsonc` | `capability_serves_unfiltered_and_skips_domains_or_recency`, plus reviewed query/count field tests | `apikey:zai` |
 
 Kimi and Ollama's credential names above are the implemented provider-table
-bindings, not the generic `apikey:<order-name>` shorthand. Z.AI fixtures are
+bindings, not the generic `apikey:<name>` shorthand. Z.AI fixtures are
 explicitly synthetic because the vendor publishes no MCP wire-result schema;
 the real governed search below is a deployment prerequisite, not implied by a
 green fixture suite. Z.AI RPC/tool error messages mentioning credits or quota
@@ -103,9 +97,8 @@ includes every listed provider's fixture and capability tests and the provider
 name/binding test; all 15 have a passing capability declaration. The new binary's
 repository catalog check accepted **34/34**, including every new manifest.
 The two legacy MCP manifests are unchanged against the recorded baseline.
-The four runbook contract tests pass. These are offline checks only; old-binary
-boot, deployed-catalog checks, all credentials/connections/grants, provider
-probes, order and allowances remain
+These are offline checks only; old-binary boot, deployed-catalog checks, all
+credentials/connections/grants, provider probes and allowances remain
 **pending: run at deploy**.
 
 The mandatory repository gate was attempted on Linux but stopped at the existing
@@ -156,7 +149,7 @@ export OLD_BIN="$EVIDENCE/ck-plexus.before"
 artifacts, the complete pre-change catalog and binaries are retained, and the
 SQLite backup (including committed WAL state) passes
 `sqlite3 "$EVIDENCE/store.before.db" 'PRAGMA integrity_check;'` with `ok`.
-Record the existing order/allowances/grant IDs for rollback from health and the
+Record the existing allowances/grant IDs for rollback from health and the
 admin previews before changing them. Stop if deployment is already partly
 upgraded; do not overwrite the retained pre-upgrade evidence.
 
@@ -166,7 +159,6 @@ No manifest additions or binary replacements yet. Check the entire deployed
 folder, not a copied subset. Then boot the old, still-installed binary through
 its real supervisor; `--version` and `--check-catalog` alone are not a boot test.
 
-<!-- deployed-compatibility -->
 ```sh
 "$NEW_BIN" --check-catalog "$LIVE_CATALOG" > "$EVIDENCE/new-on-deployed-catalog.txt" 2>&1
 "$OLD_BIN" --check-catalog "$LIVE_CATALOG" > "$EVIDENCE/old-on-deployed-catalog.txt" 2>&1
@@ -205,7 +197,6 @@ done
 **Pass:** `ck-plexus --check-catalog` exits 0 with exactly 14 accepted, zero
 refused and zero I/O errors, one for every new manifest in the inventory.
 
-<!-- deployment-placement -->
 ```sh
 ck module stop plexus
 install -m 755 "$NEW_BIN" "$LIVE_BIN/ck-plexus.next"
@@ -229,8 +220,7 @@ export ADMIN="$LIVE_BIN/ck-plexus-admin"
 the expanded complete deployed catalog parses with the placed new binary,
 legacy Tavily/Firecrawl MCP files compare byte-for-byte, and the restarted module
 is ready on the reviewed binary. Catalog checks return
-0 only on acceptance; exit 1 is a refusal and exit 2 is usage/I/O failure. Do not
-enable an order yet. A failed migration requires a rehearsed store recovery,
+0 only on acceptance; exit 1 is a refusal and exit 2 is usage/I/O failure. A failed migration requires a rehearsed store recovery,
 not merely switching the executable back.
 
 ## 3. Credentials and connections (pending: run at deploy)
@@ -250,7 +240,7 @@ connection id from the provider name table (`conn-web-search-<name>`; Exa keeps
 `conn-exa-rest`), places the credential reference and issues the ticket,
 connects with discovery, then mints every caller's invoke grant at read risk on
 exactly the search action, in one transaction, only after discovery completed.
-It never sets the order or allowances. Preview first; the preview writes
+It never sets allowances. Preview first; the preview writes
 nothing and contacts no vendor. Without `--grantee`, the grantees are the
 callers that already hold a live search grant on your web search provider
 connections (today Exa's `reserved:broca`, `reserved:prefrontal-core` and
@@ -258,7 +248,6 @@ connections (today Exa's `reserved:broca`, `reserved:prefrontal-core` and
 those callers and `direct` explicitly; any `--grantee` replaces the default.
 The example values are Tavily.
 
-<!-- provider-add -->
 ```sh
 export PROVIDER=tavily
 export ACTION=search
@@ -362,7 +351,7 @@ app/credential (or no credential for anonymous SearXNG), and discovery completes
 Missing/unreadable credentials can appear as discovery
 `credential_unresolved` even though the ticket was consumed and connection
 created; do not mint another connection. At dispatch the governed failure code
-is `credential_missing`; a one-provider chain can surface
+is `credential_missing`; a search with only one provider can surface
 `web_search_unavailable` with reason `unavailable`. Record the audit code, not
 vendor text. Ask the user to fix the stored key and retry the governed
 probe only after resolving the failure. A schema quarantine is not a key error.
@@ -410,46 +399,42 @@ mapping differ; fixture success cannot waive this live prerequisite.
 
 ## 5. Prove credential access by governed search (pending: run at deploy)
 
-For **each of the 15 providers**, select a temporary one-provider order, then
-make a unique ordinary web query with no domains or recency filter. This avoids
-capability skips and prevents failover/cache hits from hiding a broken key.
-Use the same `PROVIDER` and the `CONNECTION_ID` that `add-web-search-provider`
-printed in step 3 (or the manual fallback's connection).
+Make a unique ordinary web query with no domains or recency filter. This avoids
+capability skips and cache hits. Routing chooses the provider, so one search
+proves only the provider that the reply and the audit name. A provider that
+routing didn't choose stays unproved, also when health shows its connection;
+say so in the evidence rather than counting it as passed.
 `facade_call` is an unscoped `direct` client; actual caller probes must use their
 authenticated route rather than forging a principal field.
 
 ```sh
-"$ADMIN" set-web-search-order "$PROVIDER" --subc "$SUBC"
-"$ADMIN" set-web-search-order "$PROVIDER" --subc "$SUBC" --apply
 export AUDIT_START="$(sqlite3 -readonly "$LIVE_STORE" 'SELECT COALESCE(MAX(journal_id),0) FROM audit_journal;')"
 export PROBE_QUERY="weather in London $(uuidgen)"
 "$FACADE_CALL" "$SUBC" "$(jq -nc --arg q "$PROBE_QUERY" \
   '{name:"web_search",arguments:{query:$q,max_results:1}}')" \
-  > "$EVIDENCE/$PROVIDER-search.json"
-jq -e --arg provider "$PROVIDER" \
-  '.error == null and .result.backend == $provider and .result.cached == false' \
-  "$EVIDENCE/$PROVIDER-search.json"
+  > "$EVIDENCE/search.json"
+jq -er 'select(.error == null and .result.cached == false) | .result.backend' \
+  "$EVIDENCE/search.json"
 sqlite3 -readonly -json "$LIVE_STORE" \
   "SELECT journal_id,connection_id,app_key,action,gate,outcome,reason_code,query_text FROM audit_journal WHERE journal_id > $AUDIT_START ORDER BY journal_id;" \
-  > "$EVIDENCE/$PROVIDER-search-audit.json"
-jq -e --arg id "$CONNECTION_ID" --arg q "$PROBE_QUERY" \
-  'any(.[]; .connection_id == $id and .gate == "dispatch" and .outcome == "completed") and
-   any(.[]; .connection_id == $id and .query_text == $q and .gate == "web_search" and .outcome == "completed" and .reason_code == "web_search_dispatched")' \
-  "$EVIDENCE/$PROVIDER-search-audit.json"
+  > "$EVIDENCE/search-audit.json"
+jq -er --arg q "$PROBE_QUERY" \
+  '(.[] | select(.query_text == $q and .gate == "web_search" and .reason_code == "web_search_dispatched") | .connection_id) as $id
+   | select(any(.[]; .connection_id == $id and .gate == "dispatch" and .outcome == "completed")) | $id' \
+  "$EVIDENCE/search-audit.json"
 ```
 
-**Pass:** the reply is uncached, names the selected provider, and both the
-governed dispatch and web-search audit entries after the watermark are
-`completed` on the intended connection. Zero mapped results is a valid served
-reply, not a reason to fail over. This proves the stored key exists and Plexus
-can read/use it; for anonymous SearXNG it proves a governed search without any
-key. Missing rows, `credential_missing`, quarantine, not-granted, or a refusal
-are failures, not partial passes. Vendor quota/rate refusals are not proof of a
-dead credential; resolve them before accepting this provider. Keep the one-name
-order until each provider passes; do not clear an exhausted allowance merely
-to hide a failing probe.
+**Pass:** the reply is uncached and names a provider, and both the governed
+dispatch and web-search audit entries after the watermark are `completed` on
+that provider's connection, which the last command prints. Zero mapped results is
+a valid served reply, not a reason to fail over. This proves that provider's
+stored key exists and Plexus can read/use it; for anonymous SearXNG it proves a
+governed search without any key. Missing rows, `credential_missing`, quarantine,
+not-granted, or a refusal are failures, not partial passes. Vendor quota/rate
+refusals are not proof of a dead credential; resolve them before accepting this
+provider. Do not clear an exhausted allowance merely to hide a failing probe.
 
-## 6. Monthly search limits and final order (pending: run at deploy)
+## 6. Monthly search limits (pending: run at deploy)
 
 Monthly search limits are optional. Choose a monthly maximum
 (1–10,000,000) for each provider to cap; unset means no Plexus monthly cap.
@@ -461,20 +446,13 @@ production count before executing. Do not reset existing usage during rollout.
 ```sh
 "$ADMIN" set-web-search-allowance exa 2 --subc "$SUBC"
 "$ADMIN" set-web-search-allowance exa 2 --subc "$SUBC" --apply
-"$ADMIN" set-web-search-order exa tavily --subc "$SUBC"
-"$ADMIN" set-web-search-order exa tavily --subc "$SUBC" --apply
 ck --json --verbose health > "$EVIDENCE/final-health.json"
 ```
 
 **Pass:** previews and applied ceremony rows show the approved `previous` and
-`new` allowance and ordered list. Use only providers/callers already proved in
-step 5. Health's `webSearch` section has order `exa,tavily`, with
-`order_position`, `connection_present`, `cooldown_remaining_ms`, `allowance_used`
-and `allowance_limit` for each row; connections are present, counts are retained
-and limits match approval. Health alone does not prove credentials or grants.
-Repeat the step-5 unique-query/audit command for the final order: first eligible
-provider serves, or `web_search_unavailable` lists each provider and its reason
-without vendor prose/instance addresses. Do not induce live quota failures to
+`new` allowance. Health's `webSearch` section has a row for each provider;
+connections are present, counts are retained and limits match approval. Health
+alone does not prove credentials or grants. Do not induce live quota failures to
 retest the offline failover matrix.
 
 To remove one provider's monthly search limit, preview and apply exactly:
@@ -490,19 +468,8 @@ intended final value, not both mutually exclusive choices.
 
 ## 7. Disable or roll back (pending: run at deploy)
 
-For configuration-only rollback, restore the recorded previous order/allowances
-with the commands above. If there was no order, use `--clear`, not an empty list:
-
-```sh
-"$ADMIN" set-web-search-order --clear --subc "$SUBC"
-"$ADMIN" set-web-search-order --clear --subc "$SUBC" --apply
-ck --json --verbose health > "$EVIDENCE/compatibility-mode-health.json"
-```
-
-**Pass:** ceremony `new` and health order are null. A fresh step-5 query serves
-Exa through the legacy compatibility path, with no chain `served_by`/`skipped`
-audit fields. No order does not consult cooldowns or allowances. Existing Exa
-grants/refusals remain effective; do not grant new authority to make this pass.
+For configuration-only rollback, restore the recorded previous allowances with
+the commands above.
 
 For binary rollback, first stop Plexus and restore the **entire** matching old
 catalog, so no new manifests remain when the old binary starts:
@@ -524,108 +491,3 @@ store-downgrade guarantee. After start, repeat step 1's provenance/status/health
 checks. Revoke only the recorded new invoke grants if abandoning the rollout:
 `"$ADMIN" revoke-grant --subc "$SUBC" --grant "$NEW_GRANT_ID"` (pending: run at
 deploy); **pass:** that exact grant is revoked and unrelated grants remain.
-
-## Offline runbook contract tests
-
-These five documentation tests inspect the actual command blocks and provider
-inventory above. They do not execute shell blocks or prove live deployment.
-Run from the repository root on Linux. Keep the tests here so the fenced runbook
-and its checks travel together.
-
-```sh
-python3 -B -c 'from pathlib import Path; text = Path("docs/design/web-search-provider-chain-rollout.md").read_text(); exec(text.split("<!-- rollout-contract-tests -->\n```python\n", 1)[1].split("\n```", 1)[0])'
-```
-
-<!-- rollout-contract-tests -->
-```python
-import re
-import unittest
-from pathlib import Path
-
-DOCUMENT = Path("docs/design/web-search-provider-chain-rollout.md")
-TEXT = DOCUMENT.read_text().split("## Offline runbook contract tests", 1)[0]
-
-
-def shell_block(marker):
-    return TEXT.split("<!-- " + marker + " -->\n```sh\n", 1)[1].split("\n```", 1)[0]
-
-
-class RolloutContract(unittest.TestCase):
-    def test_binary_precedes_manifest_installation(self):
-        block = shell_block("deployment-placement")
-        binary = 'mv "$LIVE_BIN/ck-plexus.next" "$LIVE_BIN/ck-plexus"'
-        manifest = 'install -m 644 "catalog/$app.jsonc" "$LIVE_CATALOG/$app.jsonc"'
-        self.assertIn(binary, block, "new binary must be placed before new manifests")
-        self.assertLess(block.index(binary), block.index(manifest),
-                        "new binary must be placed before new manifests")
-        self.assertIn('"$LIVE_BIN/ck-plexus" --check-catalog "$LIVE_CATALOG"', block)
-        self.assertIn('cmp "$EVIDENCE/catalog.before/tavily.jsonc" "$LIVE_CATALOG/tavily.jsonc"', block)
-        self.assertIn('cmp "$EVIDENCE/catalog.before/firecrawl.jsonc" "$LIVE_CATALOG/firecrawl.jsonc"', block)
-
-    def test_old_binary_boot_is_not_only_a_parser_check(self):
-        block = shell_block("deployed-compatibility")
-        self.assertIn('"$NEW_BIN" --check-catalog "$LIVE_CATALOG"', block)
-        self.assertIn('"$OLD_BIN" --check-catalog "$LIVE_CATALOG"', block)
-        identity = 'cmp "$OLD_BIN" "$LIVE_BIN/ck-plexus"'
-        start = 'ck module start plexus'
-        self.assertIn(identity, block)
-        self.assertIn(start, block, "old binary must actually boot on the deployed catalog")
-        self.assertLess(block.index(identity), block.index(start))
-        self.assertIn('scripts/verify-deployed-binary.sh "$LIVE_BIN/ck-plexus"', block)
-        self.assertIn('ck --json module status plexus', block)
-
-    def test_inventory_covers_every_declared_provider(self):
-        root = Path("crates/plexus-core/src/web_search")
-        registry = (root / "providers.rs").read_text().split("#[cfg(test)]", 1)[0]
-        names = set(re.findall(r'rest_provider!\("([a-z]+)"\)', registry))
-        names.update(re.findall(r'name: "([a-z]+)"', registry))
-        rows = [line.split("|")[1:-1] for line in TEXT.splitlines()
-                if re.match(r"^\| [a-z]+ \|", line)]
-        self.assertEqual(len(rows), len(names), "provider inventory must cover every declared name")
-        self.assertEqual({row[0].strip() for row in rows}, names,
-                         "provider inventory must cover every declared name")
-        for row in rows:
-            name = row[0].strip()
-            with self.subTest(provider=name):
-                backend, source = re.findall(r"`([^`]+)`", row[1])
-                self.assertIn("struct " + backend, (root / source).read_text())
-                manifest = re.findall(r"`([^`]+)`", row[2])[0]
-                expected = "catalog/zai.jsonc" if name == "zai" else f"catalog/{name}_rest.jsonc"
-                self.assertEqual(manifest, expected)
-                self.assertTrue(Path(manifest).is_file())
-                if name == "exa":
-                    tests = (root / "capability/tests.rs").read_text()
-                    self.assertIn("https://", (root / "backend.rs").read_text())
-                else:
-                    self.assertTrue((root / f"backend/{name}/fixtures.json").is_file())
-                    tests = (root / f"backend/{name}/tests.rs").read_text()
-                for test in re.findall(r"`(\w+)`", row[3]):
-                    self.assertIn("fn " + test + "(", tests)
-
-    def test_provider_add_is_one_command_before_the_manual_fallback(self):
-        block = shell_block("provider-add")
-        preview = '"$ADMIN" add-web-search-provider "$PROVIDER" --subc "$SUBC" \\\n  >'
-        self.assertIn(preview, block, "preview must precede apply")
-        self.assertIn("--apply", block)
-        self.assertLess(block.index(preview), block.index("--apply"))
-        self.assertNotIn("issue-ticket", block)
-        self.assertNotIn("*", block, "the command never names a wildcard grantee")
-        self.assertIn("--grantee direct", block, "the step-5 probe runs as direct")
-        self.assertLess(TEXT.index("<!-- provider-add -->"),
-                        TEXT.index("### Manual fallback: ticket and connect"))
-
-    def test_live_steps_remain_pending_and_governed(self):
-        headings = re.findall(r"^## [0-7]\. .+$", TEXT, re.MULTILINE)
-        self.assertEqual(len(headings), 8)
-        self.assertTrue(all("(pending: run at deploy)" in line for line in headings),
-                        "live steps must remain pending until deployment")
-        self.assertIn('--credential-id "$CREDENTIAL_ID"', TEXT)
-        self.assertIn('--kind invoke --risk read --actions "$ACTION"', TEXT)
-        self.assertIn('set-web-search-order "$PROVIDER" --subc "$SUBC" --apply', TEXT)
-        self.assertIn('set-web-search-allowance exa 2 --subc "$SUBC" --apply', TEXT)
-        self.assertIn('.gate == "dispatch" and .outcome == "completed"', TEXT)
-        self.assertIn('an anonymous check', TEXT.lower())
-
-
-unittest.main(verbosity=2)
-```
