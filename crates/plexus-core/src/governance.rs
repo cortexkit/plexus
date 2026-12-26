@@ -3249,11 +3249,6 @@ where
             let waited = RetriedApproval::of(&request);
             let principal = request.principal.clone();
             let request_id = request.request_id.clone();
-            if self.check_recorded_card(&request).is_err() {
-                // An unreadable card stays in the retry queue. A used one has
-                // just been marked consumed, without reporting a new outcome.
-                continue;
-            }
             if request.is_over(self.now_ms()) {
                 // The approval lapsed while held: nothing will ever send it.
                 self.retire_waiting_approval(&waited, SCOPE_UNVERIFIABLE);
@@ -3289,6 +3284,11 @@ where
                         continue;
                     }
                 }
+            }
+            if self.check_recorded_card(&request).is_err() {
+                // While the card can't be read, the approval keeps waiting. One
+                // whose card says that the call was sent is consumed by now.
+                continue;
             }
             let dispatched = self.dispatch_approved(request, &decider);
             if let (Ok(outcome), true) = (&dispatched.result, dispatched.ended) {

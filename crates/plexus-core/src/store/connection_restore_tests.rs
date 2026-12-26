@@ -199,19 +199,28 @@ fn restored_limits_use_the_latest_journal_entries_without_widening_the_store() {
         live,
         "a healthy start doesn't write filters"
     );
+    let filters = |computer: &Computer| {
+        let connection = computer.store().connection(OWNER, "mine").unwrap();
+        connection.unwrap().resource_filters
+    };
+    // As a plugin's update does, which leaves no line in the journal.
+    let updated = json!({"required":[],"write_enabling":[],"values":{"owner":["cedar","elm"]}});
+    assert!(computer
+        .store()
+        .set_connection_filters(OWNER, "mine", &updated)
+        .unwrap());
+    computer.start();
+    assert_eq!(filters(&computer), updated, "an older line doesn't undo it");
     assert_eq!(
         computer.store().web_search_allowance("tavily").unwrap(),
         None
     );
 
     computer.restore(&backup);
-    let filters = computer
-        .store()
-        .connection(OWNER, "mine")
-        .unwrap()
-        .unwrap()
-        .resource_filters;
-    assert_eq!(filters["values"], json!({"owner":["cedar"],"repo":"first"}));
+    assert_eq!(
+        filters(&computer)["values"],
+        json!({"owner":["cedar"],"repo":"first"})
+    );
     assert_eq!(
         computer.store().web_search_allowance("exa").unwrap(),
         Some(20)

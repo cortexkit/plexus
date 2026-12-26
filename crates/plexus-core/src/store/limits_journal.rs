@@ -19,6 +19,9 @@ pub(super) enum Entry {
         principal: String,
         connection_id: String,
         created_at_ms: i64,
+        /// The connection's generation after this change. Only a database from
+        /// before the change has a lower one.
+        generation: i64,
         filters: Value,
     },
 }
@@ -81,7 +84,7 @@ impl PlexusStore {
 #[derive(Default)]
 pub(super) struct LastWords {
     allowances: BTreeMap<String, Option<u32>>,
-    filters: BTreeMap<(String, String, i64), Value>,
+    filters: BTreeMap<(String, String, i64), (i64, Value)>,
 }
 
 impl LastWords {
@@ -99,10 +102,13 @@ impl LastWords {
                     principal,
                     connection_id,
                     created_at_ms,
+                    generation,
                     filters,
                 } => {
-                    last.filters
-                        .insert((principal, connection_id, created_at_ms), filters);
+                    last.filters.insert(
+                        (principal, connection_id, created_at_ms),
+                        (generation, filters),
+                    );
                 }
             }
             Ok(())
@@ -162,13 +168,17 @@ impl LastWords {
                 }
             }
         }
-        for ((principal, connection_id, created_at_ms), saved) in &self.filters {
+        // A plugin's update and a bot's new repositories change filters, too, and
+        // aren't written here. A database that has the person's change already
+        // is therefore left alone, whatever its filters are by now.
+        for ((principal, connection_id, created_at_ms), (generation, saved)) in &self.filters {
             let current = conn.query_row(
                 "SELECT c.app_key,c.resource_filters,
                         EXISTS (SELECT 1 FROM catalog_actions a WHERE a.principal=c.principal
                                 AND a.connection_id=c.connection_id AND a.tool_label IS NOT NULL)
-                 FROM connections c WHERE c.principal=?1 AND c.connection_id=?2 AND c.created_at_ms=?3",
-                (principal, connection_id, created_at_ms),
+                 FROM connections c WHERE c.principal=?1 AND c.connection_id=?2 AND c.created_at_ms=?3
+                   AND c.generation<?4",
+                (principal, connection_id, created_at_ms, generation),
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, bool>(2)?)),
             ).optional()?;
             if let Some((app, current, server_tools)) = current {
@@ -179,6 +189,7 @@ impl LastWords {
                         principal: principal.clone(),
                         connection_id: connection_id.clone(),
                         created_at_ms: *created_at_ms,
+                        generation: *generation,
                         filters,
                     });
                 }

@@ -721,15 +721,17 @@ impl PlexusStore {
             }
             let written = set_connection_filters_on_conn(conn, owner, connection_id, &stored, now)?;
             if written {
-                let created_at_ms = conn.query_row(
-                    "SELECT created_at_ms FROM connections WHERE principal=?1 AND connection_id=?2",
+                let (created_at_ms, generation) = conn.query_row(
+                    "SELECT created_at_ms,generation FROM connections
+                     WHERE principal=?1 AND connection_id=?2",
                     (owner, connection_id),
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )?;
                 self.record_limit(super::limits_journal::Entry::ConnectionFilters {
                     principal: owner.into(),
                     connection_id: connection_id.into(),
                     created_at_ms,
+                    generation,
                     filters: filters.clone(),
                 })?;
             }
