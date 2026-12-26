@@ -226,7 +226,8 @@ fn hosted_parts(
     }
 }
 
-/// One card for each connection. A restored store can have forgotten the request, but not that.
+/// One card for each connection. A store restored from a backup can have forgotten the request
+/// that a card was filed for, but it still knows the connection.
 fn card_key(connection_id: &str) -> String {
     format!("access:{connection_id}")
 }

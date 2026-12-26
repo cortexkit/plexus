@@ -123,7 +123,7 @@ impl LastWords {
             return Ok(());
         }
         if store.with_read(|conn| self.writes(conn))?.is_empty() {
-            // A healthy start should not take the writer fence just to compare limits.
+            // A healthy start compares only, and leaves the store's one writer alone.
             return Ok(());
         }
         store.with_conn_fenced(|conn| {

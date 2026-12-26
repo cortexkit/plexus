@@ -190,7 +190,8 @@ fn address_locally(
     })
 }
 
-/// SQLite has no unsigned integers. A stream never comes near the end of the signed ones.
+/// SQLite has no unsigned integers. The sequence numbers of the hub's event stream count from
+/// one, so they never come near the end of the signed ones.
 fn column(sequence: u64) -> rusqlite::Result<i64> {
     i64::try_from(sequence)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))

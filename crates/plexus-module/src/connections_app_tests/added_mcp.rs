@@ -466,7 +466,7 @@ pub(super) async fn fleet_with(
         daemon_ver: "0.41.0".into(),
     };
     connection_file::write_atomic(&path, &connection).unwrap();
-    // What an earlier call started in the background can hold the state for a moment.
+    // Adding the server started work in the background, which can hold the state for a moment.
     tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         while Arc::strong_count(&rig.state) > 1 {
             tokio::time::sleep(std::time::Duration::from_millis(2)).await;

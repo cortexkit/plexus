@@ -14,7 +14,8 @@ pub(crate) fn search_key_refused(connection: &super::ConnectionRecord) -> bool {
         && connection.health_state["reason"] == "search_key_rejected"
 }
 
-// A tombstone for a grant that never existed, like the GitHub key's marker.
+// A removed key is written down as the revocation of a grant that never existed, as
+// `github_key_auto.rs` does for the GitHub key.
 const REMOVED_SEARCH_KEY: &str = "lg_search-key:";
 
 fn removal_id(provider: &str, incarnation: &str) -> String {
