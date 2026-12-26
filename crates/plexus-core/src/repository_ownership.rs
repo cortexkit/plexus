@@ -702,13 +702,16 @@ fn sole_owner(
 /// another computer has a checkout of it.
 type Answers = BTreeMap<(String, String), (RemoteResolution, bool)>;
 
+/// The projects that claim each repository, by its lowercase `(owner, name)`.
+type Claims = BTreeMap<(String, String), BTreeSet<String>>;
+
 /// The registry's answers during one pass. It is asked about each repository at
 /// most once. Its project list is read at most once, too, and only when
 /// something depends on it.
 struct Projects<'a> {
     registry: &'a dyn RepositoryRegistry,
     listed: Option<Option<EnumerateReply>>,
-    claimed: Option<BTreeMap<(String, String), BTreeSet<String>>>,
+    claimed: Option<Claims>,
     resolved: Answers,
     /// The registry was asked about a repository since the budget was looked at.
     asked: bool,
@@ -854,7 +857,7 @@ fn unread(project: &Project) -> bool {
 
 /// Every repository that a project has a checkout of, on this computer or
 /// another one, with the projects that claim it.
-fn claimed_repositories(reply: &EnumerateReply) -> BTreeMap<(String, String), BTreeSet<String>> {
+fn claimed_repositories(reply: &EnumerateReply) -> Claims {
     let mut claimed = BTreeMap::<_, BTreeSet<String>>::new();
     let mut claim = |owner: &str, repo: &str, project: &str| {
         claimed
@@ -919,7 +922,7 @@ pub enum Claim {
 /// that a caller with several repositories asks it once.
 pub struct RepositoryClaims {
     /// Lowercase `(owner, name)`, with at least one project each.
-    claimants: BTreeMap<(String, String), BTreeSet<String>>,
+    claimants: Claims,
     /// Projects with a folder that the registry couldn't look into. They may
     /// have more repositories than it says.
     unread: BTreeSet<String>,

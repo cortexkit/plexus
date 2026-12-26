@@ -19,9 +19,7 @@ use crate::mcp_route::{
 use crate::rest_api::{RestConnection, RestTransport};
 use crate::storage::catalog_plugins::{LocalServer, LocalServerRecord};
 use crate::storage::service_tool_lists::{ListAccess, ListRead, PersonSignIn};
-use crate::storage::{
-    CatalogAction, CatalogActionInput, PlexusStore, ServerObservation, CATALOG_PRINCIPAL,
-};
+use crate::storage::{CatalogAction, CatalogActionInput, PlexusStore, ServerObservation};
 use crate::ResolvedCredential;
 use cortexkit_store::StoreError;
 

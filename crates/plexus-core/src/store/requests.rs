@@ -1516,7 +1516,7 @@ impl PlexusStore {
         const NEXT: &str = "SELECT min(request_id) FROM upgrade_card_withdrawals";
         let next =
             |conn: &Connection| conn.query_row(NEXT, [], |row| row.get::<_, Option<String>>(0));
-        if self.inner.with_read(|conn| next(conn))?.is_none() {
+        if self.inner.with_read(next)?.is_none() {
             return Ok(None);
         }
         self.inner.with_conn_fenced(|conn| {
