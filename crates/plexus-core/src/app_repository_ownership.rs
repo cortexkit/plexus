@@ -144,7 +144,7 @@ fn without_watch(
     store: &PlexusStore,
     projects: &mut Projects,
     listed: &BTreeSet<(String, String)>,
-) -> Result<Option<BTreeMap<(String, String), BTreeSet<String>>>, StoreError> {
+) -> Result<Option<Claims>, StoreError> {
     let watched: BTreeSet<(String, String)> = store
         .github_app_watches()?
         .iter()
