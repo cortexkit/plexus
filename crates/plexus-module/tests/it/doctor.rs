@@ -237,6 +237,23 @@ fn doctor_uses_the_configured_catalog_and_bounds_file_evidence() {
     }
 }
 
+/// The module refuses to start on such a folder.
+#[test]
+fn doctor_reports_a_catalog_folder_without_manifests() {
+    let homes = Homes::new();
+    let catalog = data_dir(&homes.data).join("catalog");
+    fs::rename(
+        catalog.join("github_rest.jsonc"),
+        catalog.join("github_rest.json"),
+    )
+    .unwrap();
+    let output = homes.check(Mode::Quick);
+    let finding = expect_finding(&output, "catalog.unreadable");
+    expect_path(finding, "catalog_dir", &catalog);
+    expect_count(finding, "refused_count", 0);
+    assert_eq!(finding.evidence().len(), 2);
+}
+
 #[test]
 fn doctor_reports_malformed_journal_lines_without_replaying() {
     let homes = Homes::new();

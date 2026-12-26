@@ -159,7 +159,7 @@ fn check_settings_and_catalog(
         return Ok(());
     };
     let directory = &boot.catalog_dir;
-    let paths = catalog_loader::catalog_paths(directory);
+    let files = catalog_loader::read_catalog(directory);
     let mut evidence = vec![path_evidence(
         "catalog_dir",
         if directory.starts_with(data_dir) {
@@ -170,11 +170,11 @@ fn check_settings_and_catalog(
         directory,
     )?];
     let mut refused = 0;
-    if let Ok(paths) = paths {
-        for path in paths {
-            if std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file())
-                && catalog_loader::validate_catalog_file(&path).is_ok()
-            {
+    // A folder that can't be read, or holds no manifest, stops the start as
+    // well. The evidence names it, and `--check-catalog` says what is wrong.
+    if let Ok(files) = files {
+        for catalog_loader::CatalogFile { path, manifest } in files {
+            if manifest.is_ok() {
                 continue;
             }
             refused += 1;

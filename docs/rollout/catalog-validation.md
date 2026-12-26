@@ -11,6 +11,7 @@ catalog. There is no legacy fail-open ingest mode.
 2. Copy every changed catalog file.
 3. Before restarting, run the new binary's `--check-catalog` on the staged catalog
    folder. Require a successful check of the complete folder, not a subset.
+   A folder without any `.jsonc` file fails the check, as it would fail the start.
 4. Restart once.
 5. Roll back by restoring the old catalog files and the old binary together,
    before the next restart. Before that restart, run the old binary's

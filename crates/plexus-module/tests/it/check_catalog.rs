@@ -69,6 +69,30 @@ fn unknown_field_is_refused_by_real_binary() {
     assert!(stdout.contains("catalog: 1 ok, 1 refused, 0 I/O errors"));
 }
 
+/// The module refuses to start on such a folder, so the check must not pass it.
+#[test]
+fn a_folder_without_manifests_is_refused_with_the_reason_of_the_start() {
+    let empty = Scratch::directory("check-catalog-empty");
+    let others = Scratch::directory("check-catalog-no-manifest");
+    fs::write(others.path().join("README.md"), "not a manifest").unwrap();
+    for folder in [empty.path(), others.path()] {
+        let output = check(folder);
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "catalog: 0 ok, 0 refused, 0 I/O errors\n"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(&format!(
+                "catalog directory {} holds no .jsonc manifests; refusing to boot",
+                folder.display()
+            )),
+            "{stderr}"
+        );
+    }
+}
+
 #[test]
 fn missing_directory_and_usage_exit_two() {
     let scratch = Scratch::directory("check-catalog-missing");
