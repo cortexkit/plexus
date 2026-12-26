@@ -271,28 +271,6 @@ pub fn read_scoped<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     )
 }
 
-/// Read on a codemode route. The run's stamped agent is audit attribution,
-/// never an additional source of authority or an agent-grant requirement.
-pub fn read_codemode<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
-    engine: &GovernanceEngine<C, T>,
-    principal: &str,
-    action: &str,
-    repository: &Value,
-    args: &Value,
-    scope: Option<&crate::scope::CallScope>,
-) -> Result<Value, ReadError> {
-    read_with_attribution(
-        engine,
-        principal,
-        action,
-        repository,
-        args,
-        scope,
-        scope.and_then(|scope| scope.agent_id.as_deref()),
-        &|_| None,
-    )
-}
-
 /// A facade read through a repository-bound bot checks the residence of the
 /// actual handle owner, not the caller's audit attribution.
 #[allow(clippy::too_many_arguments)]
