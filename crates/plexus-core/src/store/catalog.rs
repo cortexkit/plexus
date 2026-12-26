@@ -1432,15 +1432,7 @@ impl PlexusStore {
         principal: &str,
         key: &str,
     ) -> Result<Option<Result<std::sync::Arc<AppManifest>, String>>, StoreError> {
-        let hash: Option<String> = self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT content_hash FROM app_manifests WHERE principal=?1 AND key=?2",
-                (principal, key),
-                |row| row.get(0),
-            )
-            .optional()
-        })?;
-        let Some(hash) = hash else {
+        let Some(hash) = self.manifest_hash(principal, key)? else {
             return Ok(None);
         };
         let mut cache = self
@@ -1448,9 +1440,9 @@ impl PlexusStore {
             .lock()
             .map_err(|_| StoreError::Backend("manifest cache poisoned".into()))?;
         let cache_key = (principal.to_owned(), key.to_owned());
-        if let Some((cached_hash, manifest)) = cache.get(&cache_key) {
-            if cached_hash == &hash {
-                return Ok(Some(Ok(manifest.clone())));
+        if let Some(cached) = cache.get(&cache_key) {
+            if cached.content_hash == hash {
+                return Ok(Some(Ok(cached.manifest.clone())));
             }
         }
         // Re-read hash and document together on a miss; the row may have changed
@@ -1466,7 +1458,96 @@ impl PlexusStore {
             Ok(manifest) => std::sync::Arc::new(manifest),
             Err(error) => return Ok(Some(Err(error.to_string()))),
         };
-        cache.insert(cache_key, (hash, manifest.clone()));
+        cache.insert(
+            cache_key,
+            CachedManifest {
+                content_hash: hash,
+                manifest: manifest.clone(),
+                valid_from: None,
+            },
+        );
+        Ok(Some(Ok(manifest)))
+    }
+
+    fn manifest_hash(&self, principal: &str, key: &str) -> Result<Option<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT content_hash FROM app_manifests WHERE principal=?1 AND key=?2",
+                (principal, key),
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
+    /// The reviewed catalog manifest, if its document passes all rules. They
+    /// are checked once for each document, because this is asked for every
+    /// request that goes out; the hash of the stored document is read each
+    /// time. A document that doesn't pass is checked again every time.
+    ///
+    /// Only a local server that the person added may name the `mcp_stdio`
+    /// transport. `is_added_local` says whether this is one, and it's asked
+    /// only for a document that names that transport.
+    pub(crate) fn validated_manifest(
+        &self,
+        app_key: &str,
+        is_added_local: impl Fn() -> Result<bool, StoreError>,
+    ) -> Result<
+        Option<Result<std::sync::Arc<AppManifest>, crate::manifest::ManifestError>>,
+        StoreError,
+    > {
+        use crate::manifest::{validated_manifest_from, ManifestSource, TransportKind};
+
+        let source = |names_program: bool| {
+            Ok::<_, StoreError>(if names_program && is_added_local()? {
+                ManifestSource::AddedLocalServer
+            } else {
+                ManifestSource::Reviewed
+            })
+        };
+        let Some(hash) = self.manifest_hash(CATALOG_PRINCIPAL, app_key)? else {
+            return Ok(None);
+        };
+        let cache = || {
+            self.manifest_cache
+                .lock()
+                .map_err(|_| StoreError::Backend("manifest cache poisoned".into()))
+        };
+        let cache_key = (CATALOG_PRINCIPAL.to_owned(), app_key.to_owned());
+        let known = cache()?
+            .get(&cache_key)
+            .filter(|cached| cached.content_hash == hash)
+            .and_then(|cached| Some((cached.manifest.clone(), cached.valid_from?)));
+        if let Some((manifest, valid_from)) = known {
+            if source(manifest.transport.kind == TransportKind::McpStdio)? == valid_from {
+                return Ok(Some(Ok(manifest)));
+            }
+        }
+        // Read both together: the row may have changed since the hash was read.
+        let row: Option<(String, Value)> = self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT content_hash, manifest_json FROM app_manifests WHERE principal=?1 AND key=?2",
+                (CATALOG_PRINCIPAL, app_key),
+                |row| Ok((row.get(0)?, parse_json_column(&row.get::<_, String>(1)?)?)),
+            )
+            .optional()
+        })?;
+        let Some((content_hash, document)) = row else {
+            return Ok(None);
+        };
+        let source = source(document["transport"]["kind"] == "mcp_stdio")?;
+        let manifest = match validated_manifest_from(&document, source) {
+            Ok(manifest) => std::sync::Arc::new(manifest),
+            Err(error) => return Ok(Some(Err(error))),
+        };
+        cache()?.insert(
+            cache_key,
+            CachedManifest {
+                content_hash,
+                manifest: manifest.clone(),
+                valid_from: Some(source),
+            },
+        );
         Ok(Some(Ok(manifest)))
     }
 

@@ -492,6 +492,71 @@ fn typed_manifest_cache_reuses_current_content_and_reloads_new_hashes() {
     assert!(!std::sync::Arc::ptr_eq(&first, &next));
 }
 
+/// The rules are checked once for each document. A document that breaks one is
+/// refused also when the cache has it already for readers that check nothing.
+#[test]
+fn a_stored_manifest_is_validated_once_and_again_when_its_document_changes() {
+    let store = trigger_store(crate::governance::AUTHORITY_POLL);
+    let validated = || {
+        store
+            .validated_manifest("trigger_fixture", || panic!("it names no program"))
+            .unwrap()
+            .unwrap()
+    };
+    let write = |document: &Value, hash: &str| {
+        store.sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE app_manifests SET manifest_json=?1, content_hash=?2 WHERE key='trigger_fixture'",
+                (document.to_string(), hash),
+            )
+        });
+    };
+    let parsed = store.cached_manifest("trigger_fixture").unwrap();
+    let first = validated().unwrap();
+    assert_eq!(first, parsed);
+    assert!(std::sync::Arc::ptr_eq(&first, &validated().unwrap()));
+    // The other readers get the same one.
+    let same = store.cached_manifest("trigger_fixture").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &same));
+
+    let good = store
+        .manifest_json(CATALOG_PRINCIPAL, "trigger_fixture")
+        .unwrap()
+        .unwrap();
+    let mut broken = good.clone();
+    broken["schema_version"] = serde_json::json!(99);
+    assert!(crate::manifest::validated_manifest(&broken).is_err());
+    write(&broken, "broken");
+    assert!(store.cached_manifest("trigger_fixture").is_ok());
+    for _ in 0..2 {
+        assert!(validated().is_err());
+    }
+    write(&good, "good again");
+    assert_eq!(validated().unwrap(), first);
+
+    let program = serde_json::json!({
+        "schema_version": 1, "key": "trigger_fixture", "name": "Files",
+        "description": "local server", "reuse_path": "mcp_direct",
+        "reuse_rationale": "fixture", "tier": "S2",
+        "transport": {"kind": "mcp_stdio", "server": "acme-files"},
+        "auth": {"mode": "none"}, "credential_bindings": [], "tools": "from_server",
+        "actions_baseline": [],
+        "resource_filters": {"required": [], "optional": [], "write_enabling": []},
+        "defaults": {"ask_first_risk": ["write", "destructive"]}, "availability": "ga"
+    });
+    write(&program, "program");
+    let source = |added| {
+        store
+            .validated_manifest("trigger_fixture", || Ok(added))
+            .unwrap()
+            .unwrap()
+    };
+    for _ in 0..2 {
+        assert!(source(true).is_ok(), "{:?}", source(true));
+        assert!(source(false).is_err(), "only an added server may name one");
+    }
+}
+
 #[test]
 fn unsubscribe_event_queries_use_the_owner_subscription_index() {
     let store = trigger_store(crate::governance::AUTHORITY_POLL);

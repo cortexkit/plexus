@@ -37,10 +37,7 @@ pub fn facade_only_from_stored_manifest(store: &PlexusStore, action: &CatalogAct
     let Ok(Some(connection)) = store.connection(&action.principal, &action.connection_id) else {
         return true;
     };
-    let Ok(Some(value)) = store.manifest_json(CATALOG_PRINCIPAL, &connection.app_key) else {
-        return true;
-    };
-    let Ok(manifest) = crate::manifest::validated_manifest(&value) else {
+    let Ok(Some(Ok(manifest))) = store.validated_manifest(&connection.app_key, || Ok(false)) else {
         return true;
     };
     match manifest
@@ -714,7 +711,7 @@ impl CatalogReconciler {
         endpoint_override: Option<&str>,
     ) -> Result<
         (
-            AppManifest,
+            Arc<AppManifest>,
             PreparedConnection,
             ResolvedCredential,
             Option<ConnectionCredentialBinding>,
@@ -763,7 +760,7 @@ impl CatalogReconciler {
         principal: &str,
         connection_id: &str,
         endpoint_override: Option<&str>,
-    ) -> Result<(AppManifest, PreparedConnection), CatalogError> {
+    ) -> Result<(Arc<AppManifest>, PreparedConnection), CatalogError> {
         self.load_connection_inner(principal, connection_id, endpoint_override, false)
     }
 
@@ -773,7 +770,7 @@ impl CatalogReconciler {
         connection_id: &str,
         endpoint_override: Option<&str>,
         discovery: bool,
-    ) -> Result<(AppManifest, PreparedConnection), CatalogError> {
+    ) -> Result<(Arc<AppManifest>, PreparedConnection), CatalogError> {
         #[cfg(not(any(test, feature = "test-support")))]
         if endpoint_override.is_some() {
             return Err(CatalogError::Manifest);
@@ -797,26 +794,19 @@ impl CatalogReconciler {
             .connection(principal, connection_id)
             .map_err(CatalogError::from)?
             .ok_or_else(|| CatalogError::Store("connection row not found".to_string()))?;
-        let manifest_value = self
-            .store
-            .manifest_json(CATALOG_PRINCIPAL, &connection.app_key)
-            .map_err(CatalogError::from)?
-            .ok_or(CatalogError::Manifest)?;
         // Only a connection that records a local server's adapter entry may
         // carry the `mcp_stdio` transport; every other stored manifest is
         // held to the catalog rule that refuses it.
-        let local = manifest_value["transport"]["kind"] == "mcp_stdio"
-            && matches!(
-                self.store.local_server(principal, connection_id)?,
-                LocalServer::Record(_)
-            );
-        let source = if local {
-            crate::manifest::ManifestSource::AddedLocalServer
-        } else {
-            crate::manifest::ManifestSource::Reviewed
+        let is_added_local = || {
+            let server = self.store.local_server(principal, connection_id)?;
+            Ok::<_, StoreError>(matches!(server, LocalServer::Record(_)))
         };
-        let manifest: AppManifest =
-            crate::manifest::validated_manifest_from(&manifest_value, source).map_err(|error| {
+        let manifest = self
+            .store
+            .validated_manifest(&connection.app_key, is_added_local)
+            .map_err(CatalogError::from)?
+            .ok_or(CatalogError::Manifest)?
+            .map_err(|error| {
                 let class = match error {
                     crate::manifest::ManifestError::InvalidJson(_) => "invalid_json",
                     crate::manifest::ManifestError::InvalidField(_) => "invalid_field",
