@@ -321,7 +321,7 @@ async fn held_calls_are_recorded_for_automations() {
     let request = json!({"name": "late_results", "arguments": {"limit": 10}});
     let same = rig.on("program-1", request).await;
     assert_eq!(same["reply"], yes["reply"]);
-    let stamp = program("program-1");
+    let stamp = CallScope::from_stamp(&program("program-1"));
     let scope = json!({"owner": stamp.owner, "ref": stamp.scope_ref,
         "scope_epoch": stamp.scope_epoch});
     let request = json!({"name": manifest::WITHDRAW_TOOL,

@@ -128,13 +128,16 @@ fn restored_limits_use_the_latest_journal_entries_without_widening_the_store() {
     use serde_json::json;
 
     let mut computer = Computer::new();
+    let schema =
+        json!({"type":"object","properties":{"owner":{"type":"string"},"repo":{"type":"string"}}});
     let manifest = crate::manifest::ingest_value(json!({
         "schema_version":1,"key":"mock","name":"Fixture","description":"Storage regression fixture",
         "reuse_path":"mcp_direct","reuse_rationale":"tests","tier":"S1","availability":"ga",
         "transport":{"kind":"mcp_remote","url":"https://example.invalid/mcp"},"auth":{"mode":"api_key"},
         "credential_bindings":[{"ref_role":"api_key","placement":"header","key":"Authorization","prefix":"Bearer ","required":true}],
         "resource_filters":{"required":[],"optional":["owner","repo"],"write_enabling":[]},
-        "actions_baseline":[{"name":"read","risk":"read"},{"name":"write","risk":"write"}],
+        "actions_baseline":[{"name":"read","risk":"read","input_schema":schema},
+            {"name":"write","risk":"write","input_schema":schema}],
         "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":30}}
     })).unwrap();
     computer

@@ -101,8 +101,8 @@ pub struct WithdrawCall<'a> {
 ///
 /// Who may withdraw: the carrier that raised the call, or the owner of the
 /// scope the call was raised under, and in both cases only from a route
-/// stamped with that same scope (owner, ref and epoch; or no scope at all for
-/// a call raised without one).
+/// stamped with that same scope (owner and ref, and the call's epoch or a later
+/// one; or no scope at all for a call raised without one).
 ///
 /// - A carrier withdraws its own call. It may name itself as `carrier`, but
 ///   naming any other carrier is refused.
@@ -124,7 +124,7 @@ pub fn withdraw_call(
         }
         None => call.caller,
     };
-    let permitted = |held: &RequestScope| may_withdraw_held(held, call.scope);
+    let permitted = |held: &RequestScope| is_same_scope(held, call.scope);
     if let Some(found) = store.withdraw_held_call(carrier, call.call_key, permitted)? {
         return if permitted(&found.scope) {
             Ok(held_answer(found.state))
@@ -150,13 +150,8 @@ pub fn withdraw_call(
         return Ok(WithdrawAnswer::UnknownCall);
     };
     let same_scope = match (request.scope.as_ref(), call.scope) {
-        (None, None) => true,
-        (Some(held), Some(route)) => {
-            held.owner == route.owner
-                && held.scope_ref == route.scope_ref
-                && held.scope_epoch == route.scope_epoch
-        }
-        _ => false,
+        (None, route) => route.is_none(),
+        (Some(held), route) => is_same_scope(held, route),
     };
     if !same_scope {
         return Err(WithdrawRefusal::NotPermitted(
@@ -166,9 +161,9 @@ pub fn withdraw_call(
     Ok(store.withdraw_keyed_request(carrier, call.call_key)?)
 }
 
-/// A held call may be taken back from a route of its own scope. The scope can have a later epoch
-/// by then, because the daemon opens no route under one that has ended.
-fn may_withdraw_held(held: &RequestScope, route: Option<&CallScope>) -> bool {
+/// The scope can have a later epoch than when the call was raised, because the daemon opens no
+/// route under one that has ended.
+fn is_same_scope(held: &RequestScope, route: Option<&CallScope>) -> bool {
     route.is_some_and(|route| {
         held.owner == route.owner
             && held.scope_ref == route.scope_ref

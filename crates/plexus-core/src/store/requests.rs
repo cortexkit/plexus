@@ -861,7 +861,7 @@ impl PlexusStore {
     }
 
     /// Whether any carrier holds a request keyed `call_key` raised under the
-    /// scope `(owner, scope_ref, scope_epoch)`.
+    /// scope `(owner, scope_ref)`, at `scope_epoch` or an earlier one.
     pub(crate) fn call_key_held_in_scope(
         &self,
         call_key: &str,
@@ -873,7 +873,7 @@ impl PlexusStore {
             conn.query_row(
                 "SELECT EXISTS (SELECT 1 FROM action_requests
                  WHERE (call_key = ?1 OR request_id IN (SELECT request_id FROM consent_call_keys WHERE call_key = ?1)) AND scope_owner = ?2 AND scope_ref = ?3
-                   AND scope_epoch = ?4)",
+                   AND scope_epoch <= ?4)",
                 rusqlite::params![call_key, owner, scope_ref, epoch_to_sql(scope_epoch)],
                 |row| row.get(0),
             )

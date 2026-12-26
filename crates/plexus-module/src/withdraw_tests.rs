@@ -599,20 +599,21 @@ async fn a_call_without_a_key_still_works_but_cannot_be_withdrawn() {
 }
 
 /// The scope comes from the route's stamp. A withdrawal from a route stamped
-/// with another scope, or with none, is refused, and so is one stating a
-/// scope that is not the stamp's. Stating the stamp's own scope is accepted.
+/// with another scope or an earlier epoch, or with none, is refused, and so is
+/// one stating a scope that is not the stamp's. The call's own scope is
+/// accepted, also with the later epoch that it has after its session went on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_withdrawal_under_another_scope_is_refused() {
     let fixture = Fixture::new("other-scope");
     let request_id = fixture.park(aft(), "q", Some("k")).await;
 
-    let later_epoch = fixture
-        .withdraw(aft(), Some(stamp_at(5)), json!({"call_key": "k"}))
+    let earlier_epoch = fixture
+        .withdraw(aft(), Some(stamp_at(3)), json!({"call_key": "k"}))
         .await;
     assert_eq!(
-        code(&later_epoch),
+        code(&earlier_epoch),
         "withdraw_not_permitted",
-        "{later_epoch}"
+        "{earlier_epoch}"
     );
     let unscoped = fixture
         .withdraw(aft(), None, json!({"call_key": "k"}))
@@ -633,9 +634,9 @@ async fn a_withdrawal_under_another_scope_is_refused() {
     let matching = fixture
         .withdraw(
             aft(),
-            Some(stamp()),
+            Some(stamp_at(5)),
             json!({"call_key": "k", "scope": {
-                "owner": "reserved:prefrontal", "ref": "worker-7", "scope_epoch": 4
+                "owner": "reserved:prefrontal", "ref": "worker-7", "scope_epoch": 5
             }}),
         )
         .await;

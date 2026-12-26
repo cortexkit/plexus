@@ -1141,8 +1141,10 @@ async fn a_request_lost_from_the_store_leaves_only_one_open_sign_in_card() {
 
         // The restored store predates the request; Approvals kept its card.
         let db = rusqlite::Connection::open(rig._scratch.path()).unwrap();
-        db.execute_batch("PRAGMA foreign_keys=ON; DELETE FROM access_requests;")
-            .unwrap();
+        db.execute_batch(
+            "PRAGMA foreign_keys=ON; DELETE FROM access_requests; DELETE FROM access_card_closings;",
+        )
+        .unwrap();
         rig.restart();
         rig.refused(BIRCH, EXECUTE).await;
         rig.pass(false, 0).await;
