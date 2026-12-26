@@ -61,6 +61,7 @@ pub mod github_watch;
 pub mod governance;
 mod grant_journal;
 mod label_journal;
+mod paired_deny_journal;
 mod restriction_journal;
 mod rule_journal;
 pub mod safety_settings;

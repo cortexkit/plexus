@@ -73,6 +73,14 @@ const CATALOG_BYTES: &[u8] = br#"{
       "capture": "after_databases"
     },
     {
+      "entry_id": "plexus/paired-denies",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "paired-denies.jsonl",
+      "writer_interaction": "none",
+      "capture": "after_databases"
+    },
+    {
       "entry_id": "plexus/logs",
       "class": "excluded",
       "reason": "Diagnostics can name repositories and queries.",
@@ -237,6 +245,7 @@ mod tests {
                 "plexus/rule-revocations",
                 "plexus/restrictions",
                 "plexus/shared-denies",
+                "plexus/paired-denies",
                 "plexus/logs",
                 "plexus/store-leases",
             ]
@@ -342,6 +351,22 @@ mod tests {
                 "class": "portable",
                 "mechanism": "filetree",
                 "path": "shared-denies.jsonl",
+                "writer_interaction": "none",
+                "capture": "after_databases"
+            })
+        );
+
+        let paired_denies = entries
+            .iter()
+            .find(|entry| entry["entry_id"] == "plexus/paired-denies")
+            .unwrap();
+        assert_eq!(
+            paired_denies,
+            &serde_json::json!({
+                "entry_id": "plexus/paired-denies",
+                "class": "portable",
+                "mechanism": "filetree",
+                "path": "paired-denies.jsonl",
                 "writer_interaction": "none",
                 "capture": "after_databases"
             })

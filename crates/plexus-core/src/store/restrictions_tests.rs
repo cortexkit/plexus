@@ -796,7 +796,14 @@ fn the_previous_program_can_read_every_journal_it_knows() {
         };
         assert!(ok, "{name}");
     }
-    assert_eq!(new, [journal::NAME, crate::shared_deny_journal::NAME]);
+    assert_eq!(
+        new,
+        [
+            crate::paired_deny_journal::NAME,
+            journal::NAME,
+            crate::shared_deny_journal::NAME
+        ]
+    );
 }
 
 #[test]

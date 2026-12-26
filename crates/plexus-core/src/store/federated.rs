@@ -373,6 +373,15 @@ impl PlexusStore {
                 federated_journal::append(&path.with_file_name(federated_journal::NAME), &entry)?;
             }
         }
+        if let Some(row_id) = &entry.row_id {
+            super::paired_denies::record_on_conn(
+                conn,
+                self.paired_deny_journal().as_deref(),
+                row_id,
+                false,
+                deleted_at_ms,
+            )?;
+        }
         for (id, _) in cards {
             conn.execute(
                 "UPDATE federated_card_records SET state='retired' WHERE id=?1",

@@ -53,8 +53,8 @@ pub struct JournalIssue {
 /// Run the startup parsers without applying records or creating sidecars.
 pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
     use crate::{
-        federated_journal, grant_journal, label_journal, restriction_journal, rule_journal,
-        shared_deny_journal,
+        federated_journal, grant_journal, label_journal, paired_deny_journal, restriction_journal,
+        rule_journal, shared_deny_journal,
     };
 
     fn check<T>(
@@ -97,6 +97,11 @@ pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
             directory,
             shared_deny_journal::NAME,
             shared_deny_journal::parse,
+        ),
+        check(
+            directory,
+            paired_deny_journal::NAME,
+            paired_deny_journal::parse,
         ),
     ]
     .into_iter()
@@ -322,6 +327,9 @@ pub mod target_rules;
 #[path = "store/restrictions.rs"]
 mod restrictions;
 
+#[path = "store/paired_denies.rs"]
+mod paired_denies;
+
 #[path = "store/ceiling.rs"]
 mod ceiling_store;
 
@@ -521,6 +529,15 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
+        let paired_deny_journal = grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(crate::paired_deny_journal::NAME));
+        let paired_denies = paired_deny_journal
+            .as_deref()
+            .map(crate::paired_deny_journal::read)
+            .transpose()
+            .map_err(StoreError::Backend)?
+            .unwrap_or_default();
         let store = open_sqlite(descriptor)?;
         #[cfg(any(test, feature = "test-support"))]
         if crate::test_scratch::opening_test_store() {
@@ -542,6 +559,9 @@ impl PlexusStore {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         if let Some(path) = &shared_deny_journal {
+            crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
+        }
+        if let Some(path) = &paired_deny_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         // Migration 63 copies every legacy prefrontal grant to the renamed
@@ -684,6 +704,9 @@ impl PlexusStore {
         }
         if let Some(path) = &shared_deny_journal {
             fleet_denies::restore(&store, path, &shared_denies)?;
+        }
+        if let Some(path) = &paired_deny_journal {
+            paired_denies::restore(&store, path, &paired_denies)?;
         }
         let invalid = store.with_read(|conn| {
             let mut query = conn.prepare("SELECT connection_id, credential_binding FROM connections WHERE status != 'revoked' AND credential_binding IS NOT NULL ORDER BY connection_id")?;

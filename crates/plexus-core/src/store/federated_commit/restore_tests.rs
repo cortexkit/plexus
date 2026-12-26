@@ -366,3 +366,150 @@ fn a_flip_journal_survives_sql_rollback_without_processing_its_own_answer() {
         "old journal id cannot delete replacement row"
     );
 }
+
+fn fonso(id: &str) -> FederatedCaller {
+    caller(Some(json!({"kind":"agent","agent_id":id})))
+}
+
+fn read_call<'a>(caller: &'a FederatedCaller, subject: &'a str) -> Call<'a> {
+    Call {
+        peer_fingerprint: &caller.attributes.peer_fingerprint,
+        pairing_id: &caller.attributes.pairing_id,
+        peer_class: "computer",
+        claim: caller.attributes.remote_claim.as_ref(),
+        owner_principal: "direct",
+        subject,
+        scope: "read",
+    }
+}
+
+/// Whether the setting for paired reads lets this Fonso read without a question.
+fn reads_unasked(store: &PlexusStore, id: &str, connection: &str) -> bool {
+    let caller = fonso(id);
+    store
+        .allows_federated_read_setting(&read_call(&caller, connection), 9)
+        .unwrap()
+}
+
+fn refused(store: &PlexusStore, id: &str) -> Option<String> {
+    let caller = fonso(id);
+    store
+        .matching_federated_row(&read_call(&caller, "conn"), 9)
+        .unwrap()
+        .filter(|row| row.effect == Effect::Deny)
+        .map(|row| row.id)
+}
+
+fn connect(store: &PlexusStore) {
+    store
+        .inner
+        .with_conn_fenced(|db| {
+            db.execute(
+                "INSERT INTO connections
+                    (principal,connection_id,app_key,status,created_at_ms,updated_at_ms)
+                 VALUES ('direct','conn','mock','active',1,1)",
+                [],
+            )
+        })
+        .unwrap();
+}
+
+fn refuse(store: &PlexusStore, caller: &FederatedCaller, record: &Record) -> String {
+    committed(
+        commit(store, Some(&live()), caller, record, Answer::DenyAlways, 1),
+        Effect::Deny,
+    )
+}
+
+/// The backup can be from before the question, or from while it was open.
+#[test]
+fn a_refusal_is_back_before_the_first_call_after_a_restore() {
+    for question_was_open in [false, true] {
+        let (scratch, descriptor, store) = fixture();
+        connect(&store);
+        let cedar = fonso("cedar");
+        let before =
+            (!question_was_open).then(|| snapshot(&store, &scratch, &descriptor, &[], &[]));
+        let record = card(&store, &cedar, "no");
+        let older =
+            before.unwrap_or_else(|| snapshot(&store, &scratch, &descriptor, &[], &[&record.id]));
+        let id = refuse(&store, &cedar, &record);
+        drop(store);
+
+        let restored = PlexusStore::open(&older).unwrap();
+        assert_eq!(refused(&restored, "cedar"), Some(id.clone()));
+        assert!(!reads_unasked(&restored, "cedar", "conn"));
+        assert_eq!(row(&restored, &id)["card_refs"], json!(["el_no"]));
+        // The answer to the old card can't be used a second time.
+        assert_eq!(processed(&restored), ["el_no"]);
+        // It says nothing about another Fonso, or about another connection.
+        assert!(reads_unasked(&restored, "birch", "conn"));
+        assert!(reads_unasked(&restored, "cedar", "other"));
+
+        // It can be lifted like any other, also for the next restore.
+        assert!(restored.delete_federated_row(&id).unwrap());
+        assert!(!reads_unasked(&restored, "cedar", "conn"));
+        assert!(reads_unasked(&restored, "birch", "conn"));
+        drop(restored);
+        let restored = PlexusStore::open(&older).unwrap();
+        assert_eq!(count(&restored, "federated_rows"), 0);
+    }
+}
+
+#[test]
+fn a_refusal_doesnt_come_back_once_it_was_lifted_or_for_another_connection() {
+    for ended in ["lifted", "allowed", "lifted_by_an_older_version", "another"] {
+        let (scratch, descriptor, store) = fixture();
+        connect(&store);
+        let cedar = fonso("cedar");
+        let before = snapshot(&store, &scratch, &descriptor, &[], &[]);
+        let id = refuse(&store, &cedar, &card(&store, &cedar, "no"));
+        match ended {
+            "lifted" => assert!(store.delete_federated_row(&id).unwrap()),
+            "allowed" => {
+                let yes = card(&store, &cedar, "yes");
+                let answer = Answer::AllowAlways;
+                committed(
+                    commit(&store, Some(&live()), &cedar, &yes, answer, 2),
+                    Effect::Allow,
+                );
+            }
+            // It knows the deletions, but not the file with the refusals.
+            "lifted_by_an_older_version" => federated_journal::append(
+                &scratch.join(federated_journal::NAME),
+                &Deletion {
+                    row_id: Some(id),
+                    card_refs: vec!["el_no".into()],
+                    deleted_at_ms: 2,
+                },
+            )
+            .unwrap(),
+            _ => {
+                let db = rusqlite::Connection::open(scratch.join("snapshot.db")).unwrap();
+                db.execute("UPDATE connections SET created_at_ms=2", [])
+                    .unwrap();
+            }
+        }
+        drop(store);
+        let restored = PlexusStore::open(&before).unwrap();
+        assert_eq!(refused(&restored, "cedar"), None, "{ended}");
+        assert_eq!(count(&restored, "federated_rows"), 0, "{ended}");
+    }
+}
+
+#[test]
+fn a_refusal_from_before_the_journal_is_recorded_at_the_next_start() {
+    let (scratch, descriptor, store) = fixture();
+    let cedar = fonso("cedar");
+    let id = refuse(&store, &cedar, &card(&store, &cedar, "no"));
+    drop(store);
+    let path = scratch.join(crate::paired_deny_journal::NAME);
+    let recorded = std::fs::read(&path).unwrap();
+    assert!(String::from_utf8(recorded).unwrap().contains(&id));
+    std::fs::write(&path, b"").unwrap();
+    drop(PlexusStore::open(&descriptor).unwrap());
+    let caught_up = std::fs::read_to_string(&path).unwrap();
+    assert!(caught_up.contains(&id), "{caught_up}");
+    drop(PlexusStore::open(&descriptor).unwrap());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), caught_up);
+}
