@@ -1,6 +1,6 @@
 //! Limits kept beside SQLite so an older database cannot relax them.
 
-use super::{connections_store, now_ms, web_search, PlexusStore, SqliteStore, StoreError};
+use super::{connections_store, now_ms, web_search_store, PlexusStore, SqliteStore, StoreError};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,8 +33,9 @@ fn valid(entry: &Entry) -> bool {
             allowance,
         } => {
             crate::web_search::providers::provider_named(provider).is_some()
-                && allowance
-                    .is_none_or(|value| (1..=web_search::MAX_WEB_SEARCH_ALLOWANCE).contains(&value))
+                && allowance.is_none_or(|value| {
+                    (1..=web_search_store::MAX_WEB_SEARCH_ALLOWANCE).contains(&value)
+                })
         }
         Entry::ConnectionFilters {
             principal,
@@ -132,7 +133,9 @@ impl LastWords {
                         provider,
                         allowance,
                     } => {
-                        web_search::write_allowance_on_conn(conn, &provider, allowance, None)?;
+                        web_search_store::write_allowance_on_conn(
+                            conn, &provider, allowance, None,
+                        )?;
                     }
                     Entry::ConnectionFilters {
                         principal,
@@ -158,7 +161,7 @@ impl LastWords {
         let mut writes = Vec::new();
         for (provider, allowance) in &self.allowances {
             if let Some(cap) = allowance {
-                if web_search::allowance_on_conn(conn, provider)?
+                if web_search_store::allowance_on_conn(conn, provider)?
                     .is_none_or(|current| current > *cap)
                 {
                     writes.push(Entry::SearchAllowance {

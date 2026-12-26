@@ -190,6 +190,20 @@ fn address_locally(
     })
 }
 
+/// SQLite has no unsigned integers. A stream never comes near the end of the signed ones.
+fn column(sequence: u64) -> rusqlite::Result<i64> {
+    i64::try_from(sequence)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+}
+
+fn sequence(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Option<u64>> {
+    row.get::<_, Option<i64>>(index)?
+        .map(|value| {
+            u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+        })
+        .transpose()
+}
+
 fn finish_hub_return(
     conn: &Connection,
     identity: &KeyedEventIdentity<'_>,
@@ -241,7 +255,7 @@ impl PlexusStore {
             let current = conn.query_row(
                 "SELECT consumed_sequence,replay_next,replay_through FROM hub_event_progress WHERE id=1",
                 [],
-                |row| Ok((row.get::<_, u64>(0)?, row.get::<_, Option<u64>>(1)?, row.get::<_, Option<u64>>(2)?)),
+                |row| Ok((sequence(row, 0)?.unwrap_or(0), sequence(row, 1)?, sequence(row, 2)?)),
             ).optional()?;
             let ack_floor = ack_floor.min(stream_last);
             let (last, next, through) = match current {
@@ -259,7 +273,8 @@ impl PlexusStore {
                 "INSERT INTO hub_event_progress VALUES(1,?1,?2,?3)
                  ON CONFLICT(id) DO UPDATE SET consumed_sequence=excluded.consumed_sequence,
                     replay_next=excluded.replay_next,replay_through=excluded.replay_through",
-                params![last, replay.map(|r| r.next), replay.map(|r| r.through)],
+                params![column(last)?, replay.map(|r| column(r.next)).transpose()?,
+                    replay.map(|r| column(r.through)).transpose()?],
             )?;
             Ok(replay)
         })
@@ -284,7 +299,11 @@ impl PlexusStore {
             conn.execute(
                 "UPDATE hub_event_progress SET consumed_sequence=max(consumed_sequence,?1),
                     replay_next=?2,replay_through=?3 WHERE id=1",
-                params![through, next.map(|r| r.next), next.map(|r| r.through)],
+                params![
+                    column(through)?,
+                    next.map(|r| column(r.next)).transpose()?,
+                    next.map(|r| column(r.through)).transpose()?
+                ],
             )?;
             Ok(next)
         })
@@ -443,7 +462,7 @@ impl PlexusStore {
                 conn.execute(
                     "INSERT INTO hub_event_progress(id,consumed_sequence) VALUES(1,?1)
                      ON CONFLICT(id) DO UPDATE SET consumed_sequence=max(consumed_sequence,excluded.consumed_sequence)",
-                    [sequence],
+                    [column(sequence)?],
                 )?;
             }
             let known: Option<(i64, bool)> = conn.query_row(
