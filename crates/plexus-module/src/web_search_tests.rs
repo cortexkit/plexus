@@ -78,6 +78,46 @@ async fn code_lookup_refusals_are_audited_without_spending_rate_budget() {
     assert_eq!(fixture.requests(), 1);
 }
 
+/// Searches can stop for days, so freeing old results can't wait for the next one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_housekeeping_tick_frees_results_that_are_too_old_to_serve() {
+    let mut fixture = Fixture::new("expired-results");
+    let now = Arc::new(std::sync::atomic::AtomicI64::new(NOW_MS));
+    let clock = Arc::clone(&now);
+    fixture.web_search = Arc::new(
+        WebSearchService::with_clock(
+            Arc::new(ExaRestBackend),
+            Arc::new(move || clock.load(std::sync::atomic::Ordering::SeqCst)),
+        )
+        .with_router(plexus_core::web_search::routing::fake::FakeRouter::preferring(&["exa"])),
+    );
+    for query in ["rust async book", "tokio release notes"] {
+        let reply = fixture
+            .search(Principal::Direct, json!({"query": query}))
+            .await;
+        assert!(reply.get("result").is_some(), "{reply}");
+    }
+    assert_eq!(fixture.web_search.cached_searches_for_test(), 2);
+    now.fetch_add(
+        plexus_core::web_search::CACHE_TTL_MS,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+
+    let state = Arc::new(ModuleState {
+        health: Arc::new(health::HealthState::new()),
+        runtime: fixture.runtime(),
+    });
+    let (shutdown, stop) = mpsc::channel::<()>(1);
+    let task = crate::test_support::spawn_test_scheduler(Arc::clone(&state), stop);
+    assert!(
+        crate::test_support::scheduler_passes(&state.health, 2).await,
+        "the scheduler must run a pass"
+    );
+    assert_eq!(fixture.web_search.cached_searches_for_test(), 0);
+    drop(shutdown);
+    task.await.expect("scheduler task joins");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn code_lookup_guard_preserves_argument_validation() {
     let fixture = Fixture::new("code-lookup-invalid");

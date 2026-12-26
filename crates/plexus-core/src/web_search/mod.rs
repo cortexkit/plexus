@@ -621,6 +621,16 @@ impl WebSearchService {
         (self.clock)()
     }
 
+    /// Free the cached results that are too old to be served.
+    pub fn drop_expired_results(&self) {
+        self.cache.drop_expired((self.clock)());
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn cached_searches_for_test(&self) -> usize {
+        self.cache.len()
+    }
+
     /// How long searches still skip `connection_id` after a failure
     /// cooled it down, in milliseconds; 0 when it is not cooling. Cooldowns
     /// live only in this process, so a restarted module reports 0.
