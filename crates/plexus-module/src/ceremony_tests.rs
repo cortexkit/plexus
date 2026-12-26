@@ -29,26 +29,16 @@ async fn delete_unasked(state: &Arc<ModuleState>, params: &Value) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn deleting_connection_unregisters_transports_only_after_commit() {
+async fn deleting_connection_removes_its_route_only_after_commit() {
     let (state, store) = grant_test_state("delete-unregister");
     state
         .runtime
-        .mcp_transport
-        .register_connection(plexus_core::McpConnection::new(
-            TEST_CONNECTION,
-            "http://127.0.0.1:1",
-        ));
-    state
-        .runtime
-        .rest_transport
-        .register_connection(plexus_core::RestConnection::new(
-            TEST_CONNECTION,
-            "http://127.0.0.1:1",
-        ));
+        .reconciler
+        .register_connection_transport("direct", TEST_CONNECTION, None)
+        .unwrap();
     let preview = delete_unasked(&state, &json!({"connection_id":TEST_CONNECTION})).await;
     assert_eq!(preview["result"]["outcome"], "would_delete");
-    assert!(state.runtime.mcp_transport.has_connection(TEST_CONNECTION));
-    assert!(state.runtime.rest_transport.has_connection(TEST_CONNECTION));
+    assert!(state.runtime.routes.knows(TEST_CONNECTION));
     // Nobody can use a revoked connection, so deleting it asks nothing.
     store.revoke_connection("direct", TEST_CONNECTION).unwrap();
     let deleted = delete_unasked(
@@ -57,8 +47,7 @@ async fn deleting_connection_unregisters_transports_only_after_commit() {
     )
     .await;
     assert_eq!(deleted["result"]["outcome"], "deleted");
-    assert!(!state.runtime.mcp_transport.has_connection(TEST_CONNECTION));
-    assert!(!state.runtime.rest_transport.has_connection(TEST_CONNECTION));
+    assert!(!state.runtime.routes.knows(TEST_CONNECTION));
 }
 
 fn grant_test_state(label: &str) -> (Arc<ModuleState>, Arc<PlexusStore>) {

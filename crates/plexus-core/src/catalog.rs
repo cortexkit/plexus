@@ -488,7 +488,7 @@ impl CatalogReconciler {
         let listed = {
             let _watched =
                 crate::poller::enter_watched_call(&connection.connection_id, DISCOVERY_CALL);
-            self.routes.mcp.discover_registered(connection, credential)
+            self.routes.mcp.discover(connection, credential)
         };
         let discovered = match listed {
             Ok(discovered) => discovered,
@@ -687,14 +687,6 @@ impl CatalogReconciler {
     ) -> Result<(), CatalogError> {
         self.load_connection(principal, connection_id, endpoint_override)
             .map(|_| ())
-    }
-
-    /// Remove an endpoint while holding the same fence as registration. A
-    /// worker that loaded the old row must check its status again before it
-    /// can change the router.
-    pub fn unregister_connection_transport(&self, connection_id: &str) -> Result<(), CatalogError> {
-        self.routes.remove(connection_id);
-        Ok(())
     }
 
     /// Health-probe refresh for one stored connection.

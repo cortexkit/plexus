@@ -354,7 +354,7 @@ fn reconcile_app(
         return match app.reprobe(state.store(), reader.as_ref(), clock(), &lives_here) {
             Ok(true) => {
                 let connection_id = control::handle_connection_id(app.slug);
-                if !state.runtime.rest_transport.has_connection(&connection_id) {
+                if !state.runtime.routes.is_rest(&connection_id) {
                     crate::register_handle_connection_transports(state, OWNER, &[connection_id]);
                 }
                 wake_binders(state);
@@ -381,7 +381,7 @@ fn reconcile_app(
                     new_app_id = app.app_id,
                     "a new GitHub App replaced the bot whose App was deleted"
                 );
-                drop_transport(state, &old.connection_id);
+                state.runtime.routes.remove(&old.connection_id);
             }
             crate::register_handle_connection_transports(state, OWNER, &[connection_id]);
             if proven {
@@ -402,23 +402,6 @@ fn reconcile_app(
             "write_in_flight" => retry("write_in_flight"),
             _ => retry("import_store_failed"),
         },
-    }
-}
-
-/// Take a replaced bot's endpoint out of the router. Its connection is disabled
-/// already, so a failure lets nothing through; a restart doesn't load it again.
-fn drop_transport(state: &ModuleState, connection_id: &str) {
-    if let Err(error) = state
-        .runtime
-        .reconciler
-        .unregister_connection_transport(connection_id)
-    {
-        tracing::warn!(
-            target: "catalog",
-            %connection_id,
-            %error,
-            "a replaced bot's transport could not be removed"
-        );
     }
 }
 

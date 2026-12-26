@@ -140,8 +140,7 @@ impl Reconciler {
                 // then it couldn't end the shared watches any more.
                 let watched_github = state.runtime.watch_github.held();
                 for id in store.remove_github_key()? {
-                    state.runtime.mcp_transport.unregister_connection(&id);
-                    state.runtime.rest_transport.unregister_connection(&id);
+                    state.runtime.routes.remove(&id);
                     plexus_core::poller::forget_credential_repair(OWNER, &id);
                 }
                 self.discovered.clear();

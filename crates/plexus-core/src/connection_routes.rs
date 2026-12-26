@@ -41,6 +41,12 @@ struct Route {
     current: Arc<AtomicBool>,
 }
 
+impl Route {
+    fn is_rest(&self) -> bool {
+        self.kind == Kind::Rest
+    }
+}
+
 struct Registered {
     route: Route,
     principal: String,
@@ -71,6 +77,11 @@ impl ConnectionRoutes {
 
     pub fn knows(&self, connection_id: &str) -> bool {
         self.lookup(connection_id).is_some()
+    }
+
+    pub fn is_rest(&self, connection_id: &str) -> bool {
+        self.lookup(connection_id)
+            .is_some_and(|route| route.is_rest())
     }
 
     pub fn remove(&self, connection_id: &str) {
@@ -220,9 +231,11 @@ impl Transport for ConnectionRoutes {
                     .dispatch_after_check(request, credential, false, before_send)
             };
         };
+        if github_facade && !route.is_rest() {
+            return not_registered();
+        }
         let transport: &dyn Transport = match route.kind {
             Kind::Rest => self.rest.as_ref(),
-            _ if github_facade => return not_registered(),
             Kind::McpRemote => self.mcp.as_ref(),
             Kind::Local => match &self.local {
                 Some(local) => local.as_ref(),

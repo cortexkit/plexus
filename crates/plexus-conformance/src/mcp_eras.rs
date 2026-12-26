@@ -15,6 +15,10 @@ use crate::http_wire::{http_empty, http_json, StubHttpServer};
 const MODERN: &str = "2026-07-28";
 const LEGACY: &str = "2025-03-26";
 
+fn register_fixture(transport: &McpRemoteTransport, connection: McpConnection) {
+    transport.register_config(connection.connection_id, connection.config);
+}
+
 struct Request {
     line: String,
     headers: BTreeMap<String, String>,
@@ -273,7 +277,7 @@ fn modern_mirrors_a_string_from_the_listed_schema_without_changing_arguments() {
 fn modern_mirrors_nested_and_encoded_arguments_at_the_exact_path() {
     let vendor = Vendor::start(|_, request| modern_reply(request));
     let transport = McpRemoteTransport::default();
-    transport.register_connection(vendor.connection());
+    register_fixture(&transport, vendor.connection());
     let schema = json!({"type":"object","properties":{
         "scope/region":{"type":"object","properties":{
             "~region":{"type":"string","x-mcp-header":"Region"},
@@ -362,7 +366,7 @@ fn modern_header_mismatch_is_sanitized_without_refresh_or_replay() {
         _ => modern_reply(request),
     });
     let transport = McpRemoteTransport::default();
-    transport.register_connection(vendor.connection());
+    register_fixture(&transport, vendor.connection());
     let reply = call_with_schema(
         &transport,
         "search",
@@ -451,7 +455,7 @@ fn session_legacy_wire_is_unchanged_after_the_probe() {
 fn stateless_legacy_method_not_found_never_probes_with_a_tool_call() {
     let vendor = Vendor::start(|_, request| legacy_reply(request, false));
     let transport = McpRemoteTransport::default();
-    transport.register_connection(vendor.connection());
+    register_fixture(&transport, vendor.connection());
     assert_eq!(
         call(&transport, "search").response,
         Some(json!({"ok":true}))
@@ -474,7 +478,7 @@ fn dual_era_stays_modern_and_encodes_names_that_cannot_round_trip_in_headers() {
         _ => legacy_reply(request, true),
     });
     let transport = McpRemoteTransport::default();
-    transport.register_connection(vendor.connection());
+    register_fixture(&transport, vendor.connection());
     for name in [
         "Hello, 世界",
         "=?base64?literal?=",
@@ -542,7 +546,7 @@ fn version_error_can_retry_discovery_once_with_the_listed_modern_version() {
         }
     });
     let transport = McpRemoteTransport::default();
-    transport.register_connection(vendor.connection());
+    register_fixture(&transport, vendor.connection());
     assert_eq!(
         call(&transport, "search").response,
         Some(json!({"ok":true}))
@@ -567,7 +571,7 @@ fn version_error_can_select_an_advertised_initialization_based_version() {
         }
     });
     let transport = McpRemoteTransport::default();
-    transport.register_connection(vendor.connection());
+    register_fixture(&transport, vendor.connection());
     assert_eq!(
         call(&transport, "search").response,
         Some(json!({"ok":true}))
@@ -597,7 +601,7 @@ fn input_required_is_terminal_not_sent_and_never_resubmitted() {
     }
     });
     let transport = McpRemoteTransport::default();
-    transport.register_connection(vendor.connection());
+    register_fixture(&transport, vendor.connection());
     let outcome = call(&transport, "search");
     assert_eq!(
         outcome.error_code.as_deref(),
@@ -617,13 +621,13 @@ fn era_cache_outlives_the_http_pool_but_not_an_endpoint_change() {
     let mut connection = first.connection();
     connection.config.idle_timeout = Duration::ZERO;
     let transport = McpRemoteTransport::default();
-    transport.register_connection(connection);
+    register_fixture(&transport, connection);
     assert!(call(&transport, "search").response.is_some());
     assert_eq!(transport.sweep_idle(), 1);
     assert!(call(&transport.clone(), "search").response.is_some());
     first.assert_methods(&["server/discover", "tools/call", "tools/call"]);
 
-    transport.register_connection(second.connection());
+    register_fixture(&transport, second.connection());
     assert!(call(&transport, "search").response.is_some());
     second.assert_methods(&[
         "server/discover",
@@ -642,7 +646,7 @@ fn legacy_refusal_reprobes_without_replaying_the_original_tool_call() {
         _ => legacy_reply(request, true),
     });
     let transport = McpRemoteTransport::default();
-    transport.register_connection(vendor.connection());
+    register_fixture(&transport, vendor.connection());
     assert!(call(&transport, "search").response.is_some());
     let failed = call(&transport, "ambiguous-write");
     assert_eq!(failed.error_code.as_deref(), Some("http_400"));
@@ -670,7 +674,7 @@ fn modern_discovery_errors_do_not_start_a_legacy_session() {
     for code in [-32020, -32021] {
         let vendor = Vendor::start(move |_, request| request.error(400, code, Value::Null));
         let transport = McpRemoteTransport::default();
-        transport.register_connection(vendor.connection());
+        register_fixture(&transport, vendor.connection());
         let failed = call(&transport, "search");
         assert_eq!(failed.error_code.as_deref(), Some("mcp_protocol_error"));
         assert_eq!(failed.transmission, TransmissionState::NotSent);
@@ -686,7 +690,7 @@ fn authentication_and_forbidden_statuses_do_not_trigger_fallback() {
             _ => http_empty(status),
         });
         let transport = McpRemoteTransport::default();
-        transport.register_connection(vendor.connection());
+        register_fixture(&transport, vendor.connection());
         let failed = call(&transport, "search");
         assert_eq!(failed.error_code, Some(format!("http_{status}")));
         assert_eq!(failed.provider_auth_status().is_some(), status == 401);

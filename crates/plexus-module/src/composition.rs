@@ -242,6 +242,7 @@ impl McpRoutePeer for LocalAdapterPeer {
 struct LocalServers {
     store: Arc<PlexusStore>,
     route: std::sync::Weak<LocalMcpTransport>,
+    routes: std::sync::Weak<ConnectionRoutes>,
 }
 
 impl LocalRouteObserver for LocalServers {
@@ -259,7 +260,9 @@ impl LocalRouteObserver for LocalServers {
         if let Err(error) =
             check_local_server_entry(&self.store, &route, LOCAL_SERVER_OWNER, connection_id)
         {
-            route.unregister_connection(connection_id);
+            if let Some(routes) = self.routes.upgrade() {
+                routes.remove(connection_id);
+            }
             tracing::warn!(
                 target: "catalog",
                 %connection_id,
@@ -270,9 +273,6 @@ impl LocalRouteObserver for LocalServers {
     }
 
     fn server_changed(&self, connection_id: &str) {
-        if let Some(route) = self.route.upgrade() {
-            route.unregister_connection(connection_id);
-        }
         if let Err(error) =
             self.store
                 .hold_local_server(LOCAL_SERVER_OWNER, connection_id, "server_changed")
@@ -284,21 +284,38 @@ impl LocalRouteObserver for LocalServers {
                 "local MCP server could not be held"
             );
         }
+        if let Some(routes) = self.routes.upgrade() {
+            routes.remove(connection_id);
+        }
     }
 }
 
 /// The local MCP adapter's transport over a swappable peer, owned by
 /// [`LocalServers`].
-fn compose_local_mcp(store: &Arc<PlexusStore>) -> (Arc<LocalAdapterPeer>, Arc<LocalMcpTransport>) {
+fn compose_routes(
+    store: &Arc<PlexusStore>,
+    mcp: &Arc<McpRemoteTransport>,
+    rest: &Arc<RestTransport>,
+) -> (
+    Arc<LocalAdapterPeer>,
+    Arc<LocalMcpTransport>,
+    Arc<ConnectionRoutes>,
+) {
     let peer = Arc::new(LocalAdapterPeer::default());
     let transport: Arc<LocalMcpTransport> = Arc::new(McpRouteTransport::new(
         Arc::clone(&peer) as Arc<dyn McpRoutePeer>
     ));
+    let routes = Arc::new(ConnectionRoutes::new(
+        mcp.clone(),
+        rest.clone(),
+        Some(transport.clone()),
+    ));
     transport.set_observer(Arc::new(LocalServers {
         store: Arc::clone(store),
         route: Arc::downgrade(&transport),
+        routes: Arc::downgrade(&routes),
     }));
-    (peer, transport)
+    (peer, transport, routes)
 }
 
 /// Added servers, local ones included, belong to the operator.
@@ -438,15 +455,11 @@ impl ModuleRuntime {
                 .with_vendor_leg_gate(leg_gate)
                 .with_connect_diagnostics(connect_diagnostics),
         );
-        let (local_adapter, local_mcp) = compose_local_mcp(&store);
+        let (local_adapter, local_mcp, routes) =
+            compose_routes(&store, &mcp_transport, &rest_transport);
         if let Some(peer) = peers.local_adapter {
             local_adapter.set(peer);
         }
-        let routes = Arc::new(ConnectionRoutes::new(
-            mcp_transport.clone(),
-            rest_transport.clone(),
-            Some(local_mcp.clone()),
-        ));
         let reconciler = Arc::new(CatalogReconciler::with_routes(
             store.clone(),
             routes.clone(),
@@ -560,12 +573,8 @@ impl ModuleRuntime {
         let mcp_transport = Arc::new(McpRemoteTransport::default());
         let rest_transport = Arc::new(RestTransport::default());
         #[cfg_attr(not(test), allow(unused_variables))]
-        let (local_adapter, local_mcp) = compose_local_mcp(&store);
-        let routes = Arc::new(ConnectionRoutes::new(
-            mcp_transport.clone(),
-            rest_transport.clone(),
-            Some(local_mcp.clone()),
-        ));
+        let (local_adapter, local_mcp, routes) =
+            compose_routes(&store, &mcp_transport, &rest_transport);
         let reconciler = Arc::new(CatalogReconciler::with_routes(
             store.clone(),
             routes.clone(),
@@ -656,12 +665,8 @@ impl ModuleRuntime {
     ) -> Self {
         let rest_transport = Arc::new(RestTransport::default());
         #[cfg_attr(not(test), allow(unused_variables))]
-        let (local_adapter, local_mcp) = compose_local_mcp(&store);
-        let routes = Arc::new(ConnectionRoutes::new(
-            mcp_transport.clone(),
-            rest_transport.clone(),
-            Some(local_mcp.clone()),
-        ));
+        let (local_adapter, local_mcp, routes) =
+            compose_routes(&store, &mcp_transport, &rest_transport);
         let reconciler = Arc::new(CatalogReconciler::with_routes(
             store.clone(),
             routes.clone(),
@@ -1000,62 +1005,10 @@ mod tests {
         );
     }
 
-    /// A connection registered on the local adapter's route is sent there,
-    /// naming the adapter's server, not to the remote MCP fallback.
     #[test]
-    fn registered_local_connections_dispatch_through_the_adapter_route() {
-        #[derive(Default)]
-        struct Adapter(std::sync::Mutex<Vec<serde_json::Value>>);
-        impl McpRoutePeer for Adapter {
-            fn call(&self, request: serde_json::Value) -> Result<McpRouteFrame, McpRouteError> {
-                self.0.lock().unwrap().push(request);
-                Ok(McpRouteFrame::Success {
-                    served_from: plexus_core::McpRouteServedFrom::Live,
-                    observed_at_ms: 1,
-                    spawn_elapsed_ms: None,
-                    payload: json!({"content":[{"type":"text","text":"{\"ok\":true}"}]}),
-                })
-            }
-        }
-        let adapter = Arc::new(Adapter::default());
-        let local: Arc<LocalMcpTransport> = Arc::new(McpRouteTransport::new(
-            Arc::clone(&adapter) as Arc<dyn McpRoutePeer>
-        ));
-        local.register_connection(plexus_core::McpRouteConnection::new("local", "acme-files"));
-        let router = VendorTransportRouter {
-            mcp: Arc::new(McpRemoteTransport::default()),
-            rest: Arc::new(RestTransport::default()),
-            local,
-        };
-        let response = router.dispatch(
-            TransportRequest {
-                request_id: "request".to_string(),
-                connection_id: "local".to_string(),
-                action: "read_note".to_string(),
-                args: json!({}),
-                input_schema: None,
-                credential_fingerprint: "unused".to_string(),
-                consent: plexus_core::transport::DispatchConsent::None,
-                vendor_approval: Default::default(),
-            },
-            &plexus_core::ResolvedCredential::anonymous(),
-        );
-        assert_eq!(response.response, Some(json!({"ok":true})));
-        let sent = adapter.0.lock().unwrap();
-        assert_eq!(sent[0]["server"], "acme-files");
-        assert_eq!(sent[0]["op"], "tools/call");
-    }
-
-    #[test]
-    fn unregistered_connections_fail_closed_in_the_remote_transport() {
-        let router = VendorTransportRouter {
-            mcp: Arc::new(McpRemoteTransport::default()),
-            rest: Arc::new(RestTransport::default()),
-            local: Arc::new(McpRouteTransport::new(
-                Arc::new(LocalAdapterPeer::default()) as Arc<dyn McpRoutePeer>,
-            )),
-        };
-        let response = router.dispatch(
+    fn github_facade_does_not_fall_back_for_unregistered_connections() {
+        let routes = ConnectionRoutes::new(Arc::default(), Arc::default(), None);
+        let response = routes.dispatch_github_facade(
             TransportRequest {
                 request_id: "request".to_string(),
                 connection_id: "local".to_string(),
@@ -1068,7 +1021,10 @@ mod tests {
             },
             &plexus_core::ResolvedCredential::anonymous(),
         );
-        assert!(response.response.is_none());
+        assert_eq!(
+            response.error_code.as_deref(),
+            Some("connection_not_registered")
+        );
     }
 }
 

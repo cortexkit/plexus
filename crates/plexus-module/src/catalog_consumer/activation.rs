@@ -785,15 +785,7 @@ async fn run<P: CatalogPeer>(
 }
 
 fn unregister(state: &ModuleState, connection_id: &str) {
-    state
-        .runtime
-        .mcp_transport
-        .unregister_connection(connection_id);
-    state
-        .runtime
-        .rest_transport
-        .unregister_connection(connection_id);
-    state.runtime.local_mcp.unregister_connection(connection_id);
+    state.runtime.routes.remove(connection_id);
 }
 
 fn refresh_connection(state: &ModuleState, connection_id: &str) {

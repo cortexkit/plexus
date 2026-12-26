@@ -593,7 +593,7 @@ impl McpRemoteTransport {
         true
     }
 
-    pub fn register_connection(&self, connection: McpConnection) {
+    pub(crate) fn register_connection(&self, connection: McpConnection) {
         if let Ok(mut configs) = self.configs.lock() {
             configs.insert(connection.connection_id, connection.config);
         }
@@ -605,7 +605,7 @@ impl McpRemoteTransport {
             .is_ok_and(|configs| configs.get(&connection.connection_id) == Some(&connection.config))
     }
 
-    pub fn unregister_connection(&self, connection_id: &str) {
+    pub(crate) fn unregister_connection(&self, connection_id: &str) {
         if let Ok(mut configs) = self.configs.lock() {
             configs.remove(connection_id);
         }
@@ -624,11 +624,8 @@ impl McpRemoteTransport {
 
     /// Whether a connection's endpoint is registered on this transport.
     ///
-    /// Mirrors `RestTransport::has_connection`, which the module's router already
-    /// uses to decide transport ownership. Distinct from `connection_count`,
-    /// which counts POOLED entries: a connection can be registered (its endpoint
-    /// known) with no entry yet, and that is exactly the state a boot-time
-    /// registration sweep produces and needs to be able to assert.
+    /// A known endpoint need not have an entry in the client pool yet.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn has_connection(&self, connection_id: &str) -> bool {
         self.configs
             .lock()
@@ -731,15 +728,6 @@ impl McpRemoteTransport {
 
     /// Discover the vendor's current MCP tool catalog.
     pub fn discover(
-        &self,
-        connection: &McpConnection,
-        credential: &ResolvedCredential,
-    ) -> Result<Vec<DiscoveredAction>, McpRemoteError> {
-        self.register_connection(connection.clone());
-        self.discover_registered(connection, credential)
-    }
-
-    pub(crate) fn discover_registered(
         &self,
         connection: &McpConnection,
         credential: &ResolvedCredential,

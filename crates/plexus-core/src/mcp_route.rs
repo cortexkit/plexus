@@ -394,7 +394,7 @@ impl<P: ?Sized> McpRouteTransport<P> {
         }
     }
 
-    pub fn register_connection(&self, connection: McpRouteConnection) {
+    pub(crate) fn register_connection(&self, connection: McpRouteConnection) {
         if let Ok(mut connections) = self.connections.lock() {
             connections.insert(connection.connection_id, connection.server);
         }
@@ -406,12 +406,13 @@ impl<P: ?Sized> McpRouteTransport<P> {
         })
     }
 
-    pub fn unregister_connection(&self, connection_id: &str) {
+    pub(crate) fn unregister_connection(&self, connection_id: &str) {
         if let Ok(mut connections) = self.connections.lock() {
             connections.remove(connection_id);
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn has_connection(&self, connection_id: &str) -> bool {
         self.connections
             .lock()

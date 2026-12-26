@@ -110,10 +110,7 @@ async fn the_spawned_scheduler_sweeps_the_transport_pools() {
     let mut config =
         plexus_core::McpRemoteConfig::new(crate::test_support::closed_loopback_url("/mcp"));
     config.idle_timeout = std::time::Duration::from_millis(1);
-    mcp_transport.register_connection(plexus_core::McpConnection {
-        connection_id: "pooled".to_string(),
-        config,
-    });
+    mcp_transport.register_config("pooled", config);
     // Wrapped exactly as production wraps every transport call: this is
     // `reqwest::blocking`, and dropping its runtime on an async worker
     // panics. Without the wrapper this test panics in its own setup, which

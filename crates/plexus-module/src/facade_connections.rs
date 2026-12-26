@@ -310,14 +310,7 @@ pub(super) fn revoke_outcome_response(
             json!({"error": {"code": "connection_admin_required", "message": "connection administration grant required"}})
         }
         ConnectionAdminRevokeOutcome::Revoked => {
-            state
-                .runtime
-                .mcp_transport
-                .unregister_connection(connection_id);
-            state
-                .runtime
-                .rest_transport
-                .unregister_connection(connection_id);
+            state.runtime.routes.remove(connection_id);
             json!({"result": {"revoked": true}})
         }
         ConnectionAdminRevokeOutcome::ConnectionNotFound => {

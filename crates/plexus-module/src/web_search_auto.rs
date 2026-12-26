@@ -323,8 +323,7 @@ impl Reconciler {
                     &row.key,
                     removed && !person_revoked,
                 )? {
-                    state.runtime.mcp_transport.unregister_connection(&id);
-                    state.runtime.rest_transport.unregister_connection(&id);
+                    state.runtime.routes.remove(&id);
                 }
             } else if let Some(connection) = &connection {
                 // Nearly always the state is right already, and then nothing has
