@@ -110,7 +110,7 @@ fn revision(schema: &str, annotations: &str, url: &str) -> rusqlite::Result<Stri
     jcs_sqlite_hash(&serde_json::json!([schema, annotations, url]))
 }
 
-pub(in crate::storage) fn server_url(
+fn server_url(
     conn: &rusqlite::Connection,
     principal: &str,
     connection: &str,
@@ -134,6 +134,86 @@ pub(in crate::storage) fn server_url(
         Some(None) => Err(ToolRefusal::NotServerListed),
         Some(Some(url)) => Ok(url),
     })
+}
+
+/// What an answer to a tool list belongs to: [`server_url`] and, for a local
+/// server, also the digest of the reviewed entry. A list that was asked for
+/// before the person accepted a changed program is refused or held by then, and
+/// must not count as the first answer of the accepted one.
+pub(in crate::storage) fn listing_address(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+) -> rusqlite::Result<Result<String, ToolRefusal>> {
+    let url = match server_url(conn, principal, connection)? {
+        Ok(url) => url,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let reviewed: Option<String> = conn.query_row(
+        "SELECT CASE WHEN json_valid(transport_config)
+                THEN json_extract(transport_config,'$.reviewed_digest') END
+         FROM connections WHERE principal=?1 AND connection_id=?2",
+        (principal, connection),
+        |row| row.get(0),
+    )?;
+    Ok(Ok(match reviewed {
+        Some(reviewed) => format!("{url}@{reviewed}"),
+        None => url,
+    }))
+}
+
+/// Make active again each tool that [`hold_tools_for_url_change`] held and
+/// whose schema and annotations are the approved ones. A tool that was never
+/// approved, or is defined differently now, stays held. One that the server
+/// doesn't offer stays absent, but is no longer held when it reappears.
+pub(in crate::storage) fn release_tools_held_for_change(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+) -> rusqlite::Result<()> {
+    let tools: Vec<(String, bool)> = conn
+        .prepare(
+            "SELECT name, status='quarantined' FROM catalog_actions
+             WHERE principal=?1 AND connection_id=?2 AND status IN ('quarantined','disabled')
+               AND quarantine_reason=?3 AND tool_pinned_schema_hash=schema_hash
+               AND tool_pinned_annotations_hash=tool_annotations_hash",
+        )?
+        .query_map((principal, connection, CHANGED_TOOL), |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (name, offered) in tools {
+        if crate::manifest::credential_returning_tool(&name) {
+            continue;
+        }
+        if offered {
+            activate_held_tool(conn, principal, connection, &name)?;
+        } else {
+            conn.execute(
+                "UPDATE catalog_actions SET quarantine_reason=NULL, generation=generation+1
+                 WHERE principal=?1 AND connection_id=?2 AND name=?3",
+                (principal, connection, &name),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Make a held tool active in the form last seen, which becomes the approved
+/// one.
+fn activate_held_tool(
+    conn: &rusqlite::Connection,
+    principal: &str,
+    connection: &str,
+    name: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE catalog_actions SET status='active', quarantine_reason=NULL,
+            tool_pinned_schema_hash=schema_hash, tool_pinned_annotations_hash=tool_annotations_hash,
+            generation=generation+1 WHERE principal=?1 AND connection_id=?2 AND name=?3",
+        (principal, connection, name),
+    )?;
+    invalidate(conn, principal, connection, name)
 }
 
 pub(in crate::storage) fn hold_tools_for_url_change(
@@ -463,7 +543,7 @@ impl PlexusStore {
         health: &Value,
     ) -> Result<(), StoreError> {
         self.inner.with_overview_write(|conn| {
-            if server_url(conn, principal, connection)?.as_deref() != Ok(address) {
+            if listing_address(conn, principal, connection)?.as_deref() != Ok(address) {
                 return Ok(());
             }
             conn.execute(
@@ -487,7 +567,7 @@ impl PlexusStore {
     ) -> Result<(), StoreError> {
         let accepted = self.inner.with_overview_write(|conn| {
             // A response from the previous address cannot finish the new listing.
-            if server_url(conn, principal, connection)?.as_deref() != Ok(address) {
+            if listing_address(conn, principal, connection)?.as_deref() != Ok(address) {
                 return Ok(None);
             }
             let mut query = conn.prepare(
@@ -807,7 +887,8 @@ impl PlexusStore {
             // transaction as the repin. Discovery can change while a card is open.
             let mut activate = Vec::new();
             for tool in tools {
-                let Some(current) = current_tool(conn, principal, connection, &tool.name, &url)? else {
+                let Some(current) = current_tool(conn, principal, connection, &tool.name, &url)?
+                else {
                     return Ok(Err(ToolRefusal::UnknownTool(tool.name.clone())));
                 };
                 if current.reason.as_deref() == Some(CREDENTIAL_TOOL)
@@ -846,29 +927,48 @@ impl PlexusStore {
             }
             let accepts_change = local_changed && !activate.is_empty();
             for name in activate {
-                conn.execute(
-                    "UPDATE catalog_actions SET status='active', quarantine_reason=NULL,
-                        tool_pinned_schema_hash=schema_hash, tool_pinned_annotations_hash=tool_annotations_hash,
-                        generation=generation+1 WHERE principal=?1 AND connection_id=?2 AND name=?3",
-                    (principal, connection, name),
-                )?;
-                invalidate(conn, principal, connection, name)?;
+                activate_held_tool(conn, principal, connection, name)?;
             }
             // Each revision covers a local server's current settings digest,
             // so activating a held revision is the person's review of that
             // program.
             if accepts_change {
-                conn.execute(
-                    "UPDATE connections SET transport_config=json_set(transport_config,
-                        '$.reviewed_digest', json_extract(transport_config,'$.server_digest'))
-                     WHERE principal=?1 AND connection_id=?2 AND json_valid(transport_config)
-                       AND json_type(transport_config,'$.server_digest')='text'
-                       AND json_type(transport_config,'$.reviewed_digest')='text'",
+                crate::storage::catalog_plugins::accept_recorded_entry(
+                    conn,
                     (principal, connection),
                 )?;
+                self.withdraw_permissions_for_accepted_program(conn, principal, connection)?;
             }
             Ok(Ok(()))
         })
+    }
+
+    /// Withdraw what let a Fonso use one of this server's tools without asking,
+    /// and its open requests, because the person accepted another program than
+    /// the one they allowed it for. As after any change of a tool, what holds
+    /// for all tools (`*`) stays, and so does everything that restricts one.
+    /// Call it last in the transaction: each withdrawal is journaled outside
+    /// the database.
+    pub(in crate::storage) fn withdraw_permissions_for_accepted_program(
+        &self,
+        conn: &rusqlite::Transaction<'_>,
+        principal: &str,
+        connection: &str,
+    ) -> rusqlite::Result<()> {
+        let names: Vec<String> = conn
+            .prepare(
+                "SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2
+                   AND tool_annotations_hash IS NOT NULL ORDER BY name",
+            )?
+            .query_map((principal, connection), |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for name in names {
+            crate::storage::requests_store::withdraw_requests_for_changed_tool(
+                conn, principal, connection, &name,
+            )?;
+            self.withdraw_allows_for_changed_tool(conn, principal, connection, &name)?;
+        }
+        Ok(())
     }
 
     pub fn set_server_tool(

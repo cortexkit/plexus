@@ -2179,6 +2179,28 @@ CREATE TABLE fleet_keep_records (
 );
 ",
     },
+    // The settings entries of the local MCP servers, so that the overview can say what differs from
+    // the entry that the person reviewed (`catalog_plugins/local_reviews.rs`). `entry` is the entry
+    // without `env`, and `env_names` the names of its variables: their values are never kept, also
+    // not as a digest. `env_names` is NULL when only the program and its arguments are known.
+    // `differs` lists the members that aren't the reviewed ones, on the row of an entry that nobody
+    // has accepted yet. The table starts empty; the connection's own record keeps its form, because
+    // an older version refuses one with other members.
+    Migration {
+        version: 111,
+        statements: "
+CREATE TABLE local_server_reviews (
+    principal TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    server_digest TEXT NOT NULL,
+    entry TEXT NOT NULL,
+    env_names TEXT,
+    differs TEXT,
+    PRIMARY KEY (principal, connection_id, server_digest),
+    FOREIGN KEY (principal, connection_id) REFERENCES connections (principal, connection_id) ON DELETE CASCADE
+);
+",
+    },
 ];
 
 pub(crate) const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

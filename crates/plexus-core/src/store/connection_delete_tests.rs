@@ -54,6 +54,10 @@ const CASCADED_KEYED_TABLES: &[(&str, &str)] = &[
         "connection_tool_changes",
         "principal = ?1 AND connection_id = ?2",
     ),
+    (
+        "local_server_reviews",
+        "principal = ?1 AND connection_id = ?2",
+    ),
 ];
 
 // Migration 40 deleted from the tables that existed at that schema version.
@@ -616,7 +620,10 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
                           ('direct', 'conn-sibling', 'mock.read', 0, 'read', 1, 'desktop');
                    INSERT INTO connection_tool_changes (principal, connection_id, changed_at_ms, added, changed, removed)
                    VALUES ('direct', 'conn-target', 1, '[\"mock.read\"]', '[]', '[]'),
-                          ('direct', 'conn-sibling', 1, '[]', '[]', '[\"mock.old\"]');",
+                          ('direct', 'conn-sibling', 1, '[]', '[]', '[\"mock.old\"]');
+                   INSERT INTO local_server_reviews (principal, connection_id, server_digest, entry)
+                   VALUES ('direct', 'conn-target', 'digest', '{}'),
+                          ('direct', 'conn-sibling', 'digest', '{}');",
             )
         })
         .unwrap();
@@ -632,6 +639,8 @@ fn delete_connection_deletes_every_keyed_row_and_keeps_the_audit_trail() {
     assert_eq!(sibling_before["connection_tool_choices"], 1);
     assert_eq!(target_before["connection_tool_changes"], 1);
     assert_eq!(sibling_before["connection_tool_changes"], 1);
+    assert_eq!(target_before["local_server_reviews"], 1);
+    assert_eq!(sibling_before["local_server_reviews"], 1);
 
     assert_eq!(
         store

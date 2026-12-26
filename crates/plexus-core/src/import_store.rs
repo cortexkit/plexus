@@ -58,6 +58,9 @@ const TABLES: &[&str] = &[
     "catalog_actions",
     "connection_tool_choices",
     "connection_tool_changes",
+    // What the person reviewed of a local server's program. Without it a page couldn't say what
+    // changed.
+    "local_server_reviews",
     "probe_subscriptions",
     "trigger_subscriptions",
     "github_outside_watches",
@@ -682,6 +685,7 @@ fn identity(table: &str, row: &Record) -> String {
         "catalog_plugin_installs" => vec!["package"],
         "catalog_actions" => vec!["principal", "connection_id", "name"],
         "connection_tool_choices" => vec!["principal", "connection_id", "action"],
+        "local_server_reviews" => vec!["principal", "connection_id", "server_digest"],
         "connections" | "connection_tool_changes" => vec!["principal", "connection_id"],
         "web_search_auto_connections" => {
             vec!["principal", "provider", "credential_id", "incarnation"]

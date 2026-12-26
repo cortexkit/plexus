@@ -1,6 +1,7 @@
 use super::*;
 use crate::manifest::{ingest_added_local_value, ingest_value, transport_url_is_acceptable};
-use crate::mcp_route::LocalServerEntry;
+use crate::mcp_route::{LocalServerEntry, LocalServerSettings};
+use crate::storage::catalog_store::release_tools_held_for_change;
 use serde_json::json;
 
 pub fn is_local_plugin(package: &str) -> bool {
@@ -156,7 +157,7 @@ pub struct LocalServerRecord {
     /// The digest of the adapter's entry when it was last read.
     pub server_digest: String,
     /// The digest the person last reviewed: the one they added the server
-    /// at, then the one shown when they last approved one of its tools.
+    /// at, then the one of each changed program that they accepted.
     pub reviewed_digest: String,
 }
 
@@ -167,7 +168,10 @@ impl LocalServerRecord {
     }
 
     pub(crate) fn tool_listing_address(&self) -> String {
-        format!("mcp_stdio:{}#{}", self.server, self.server_digest)
+        format!(
+            "mcp_stdio:{}#{}@{}",
+            self.server, self.server_digest, self.reviewed_digest
+        )
     }
 }
 
@@ -191,6 +195,9 @@ pub enum LocalEntryObservation {
     Unchanged,
     /// The digest changed: every tool is held again for review.
     Changed,
+    /// The digest changed back to the reviewed one: each tool that was held
+    /// only for the change is active again.
+    Restored,
 }
 
 pub struct AddedMcpTarget {
@@ -481,7 +488,7 @@ impl PlexusStore {
                 return Ok(false);
             }
             if failed_listing_address.is_some()
-                && crate::storage::catalog_store::server_url(conn, principal, connection_id)?
+                && crate::storage::catalog_store::listing_address(conn, principal, connection_id)?
                     .as_deref().ok() != failed_listing_address
             {
                 return Ok(false);
@@ -503,25 +510,29 @@ impl PlexusStore {
     /// Record the adapter's current entry for a local connection. When its
     /// digest differs from the recorded one, the program the person reviewed
     /// has changed: every tool is held again, open reservations are dropped,
-    /// and tool approvals for the old digest no longer match.
+    /// and tool approvals for the old digest no longer match. When the entry
+    /// is the reviewed one again, the tools held only for the change are
+    /// active again.
     pub fn observe_local_server_entry(
         &self,
         principal: &str,
         connection_id: &str,
-        entry: &LocalServerEntry,
+        settings: &LocalServerSettings,
     ) -> Result<LocalEntryObservation, StoreError> {
+        let entry = settings.entry();
         self.inner.with_overview_write(|conn| {
             let LocalServer::Record(recorded) =
                 local_server_on_conn(conn, principal, connection_id)?
             else {
                 return Ok(LocalEntryObservation::Missing);
             };
-            let next = record_for(entry, &recorded.reviewed_digest);
-            if recorded == next {
-                return Ok(LocalEntryObservation::Unchanged);
-            }
             if recorded.server != entry.server {
                 return Ok(LocalEntryObservation::Missing);
+            }
+            let next = record_for(entry, &recorded.reviewed_digest);
+            local_reviews::follow_entry(conn, (principal, connection_id), &recorded, settings)?;
+            if recorded == next {
+                return Ok(LocalEntryObservation::Unchanged);
             }
             let now = now_ms();
             conn.execute(
@@ -538,21 +549,28 @@ impl PlexusStore {
             )?;
             hold_tools_for_url_change(conn, principal, connection_id, now)?;
             super::invalidate_plugin_reservations(conn, connection_id)?;
+            if next.reviewed() {
+                // Only in this step: a list of the reviewed program that comes
+                // later must not release a tool that the person left held.
+                release_tools_held_for_change(conn, principal, connection_id)?;
+                return Ok(LocalEntryObservation::Restored);
+            }
             Ok(LocalEntryObservation::Changed)
         })
     }
 
     /// Add a local server at `reviewed_digest`, the digest the person
-    /// reviewed. `entry` is the adapter's entry as the caller last read it;
+    /// reviewed. `settings` is the adapter's entry as the caller last read it;
     /// it must have that digest, checked in the same write that adds it.
     pub fn add_local_mcp(
         &self,
         manifest: AddedLocalMcpManifest,
-        entry: &LocalServerEntry,
+        settings: &LocalServerSettings,
         reviewed_digest: &str,
         picks: InstallPicks,
         tag_for_package: impl Fn(&str) -> Option<String>,
     ) -> Result<AddLocalMcpOutcome, StoreError> {
+        let entry = settings.entry();
         if entry.server != manifest.server() {
             return Err(StoreError::Backend(
                 "local server entry names another server".into(),
@@ -596,6 +614,7 @@ impl PlexusStore {
                 "UPDATE connections SET transport_config=?1 WHERE principal=?2 AND connection_id=?3",
                 (&encoded, OWNER, &id),
             )?;
+            local_reviews::remember_added(conn, (OWNER, &id), settings)?;
             let key = &local.manifest.manifest.key;
             let now = now_ms();
             if !picks.agent_ids.is_empty() {
