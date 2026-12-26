@@ -8,7 +8,7 @@ use crate::{
     health::HealthState,
     hub_events::{
         commit, connect_failed, consume, note_round_end, publish_batch, publish_pending,
-        send_event, subscribe,
+        requeue_unreturned, send_event, subscribe,
     },
     Principal,
 };
@@ -480,6 +480,79 @@ async fn two_boxes_receive_same_bytes_and_redelivery_after_commit_does_not_repea
         0
     );
     assert_eq!(local.info().await.unwrap().state.messages, 2);
+}
+
+/// A backup was made after the hub took an event and before its copy came back.
+/// The original store took the copy later, so the hub doesn't deliver it to the
+/// restored one. The event is sent again, and its notice goes out.
+#[tokio::test]
+async fn a_restored_store_sends_an_event_again_that_the_hub_already_gave_back() {
+    let _serial = LIVE.lock().await;
+    let data = Scratch::directory("hub-restore-nats");
+    let bus = BusFixture::start(data.join("nats")).await;
+    let mut hub = hub_stream(&bus.admin).await;
+    let box_id = BoxId::parse("0123456789abcdef0123456789abcdef").unwrap();
+    let wait = Duration::from_secs(30);
+    let account = AccountNames::derive(ACCOUNT).unwrap();
+    let sink = MockPublisher::default();
+    let (path, watcher) = test_store("hub-restore");
+    let sub = seed_connection_and_subscription(&watcher, "conn-github");
+    let key = "a".repeat(64);
+    poll(&watcher, &sub, &key, json!({"number":7}));
+    let frozen = watcher.canonical_event_by_key(&key).unwrap().unwrap();
+
+    // Without a message id, because a week later the hub has forgotten it.
+    let event = watcher.pending_hub_events(1).unwrap().remove(0);
+    let taken = bus
+        .admin
+        .publish(
+            "ck.fleet.plexus.events.github.github_issue_changed",
+            serde_json::to_vec(&event).unwrap().into(),
+        )
+        .await
+        .unwrap();
+    taken.await.unwrap();
+    watcher.mark_hub_published(&[key.clone()]).unwrap();
+    let backup = data.join("restored.db");
+    rusqlite::Connection::open(path.path())
+        .unwrap()
+        .execute("VACUUM INTO ?1", [backup.to_str().unwrap()])
+        .unwrap();
+
+    let mut messages = subscribe(&bus.admin, &box_id, wait).await.unwrap();
+    let copy = next(&mut messages).await;
+    commit(&watcher, &copy).await.unwrap();
+    copy.double_ack().await.unwrap();
+    drop(messages);
+    drop(watcher);
+
+    let restored = open_test_store(&backup);
+    let now = plexus_core::now_ms();
+    requeue_unreturned(&restored, now + 9 * 60_000)
+        .await
+        .unwrap();
+    assert_eq!(publish_pending(&bus.admin, &restored).await, Ok(0));
+    requeue_unreturned(&restored, now + 11 * 60_000)
+        .await
+        .unwrap();
+    assert_eq!(publish_pending(&bus.admin, &restored).await, Ok(1));
+    assert_eq!(hub.info().await.unwrap().state.messages, 2);
+    assert_eq!(
+        drain_pass(&restored, &account, &sink, 10).await.unwrap(),
+        0,
+        "the hub's copy comes first"
+    );
+
+    let mut messages = subscribe(&bus.admin, &box_id, wait).await.unwrap();
+    let copy = next(&mut messages).await;
+    assert_eq!(copy.info().unwrap().stream_sequence, 2);
+    commit(&restored, &copy).await.unwrap();
+    copy.double_ack().await.unwrap();
+    assert_eq!(drain_pass(&restored, &account, &sink, 10).await.unwrap(), 2);
+    assert_eq!(restored.event_outbox_health().unwrap().depth, 0);
+    let told = restored.canonical_event_by_key(&key).unwrap().unwrap();
+    assert_eq!(told.body, frozen.body);
+    assert_eq!(told.envelope_v2, frozen.envelope_v2);
 }
 
 #[tokio::test]

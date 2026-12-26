@@ -489,3 +489,52 @@ fn bodies_too_large_to_travel_leave_the_decision_to_the_login_in_v2() {
         );
     }
 }
+
+#[test]
+fn an_event_is_sent_again_ten_minutes_after_the_hub_took_it() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let keys: Vec<String> = (1..=4).map(|number| format!("{number:064x}")).collect();
+    for (number, key) in keys.iter().enumerate() {
+        commit(
+            &store,
+            "a",
+            &[input(&json!({"number": number}), key, &headers("p"))],
+        );
+    }
+    let sent = store.pending_hub_events(10).unwrap();
+    store.mark_hub_published(&keys).unwrap();
+    store.consume_hub_event(&sent[1]).unwrap();
+    let minutes = |minutes: i64| 1_000_000_000 + minutes * 60_000;
+    store
+        .inner
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(&format!(
+                "UPDATE event_outbox SET created_at_ms=1, hub_sent_at_ms={0};
+                 -- An older version doesn't say when it sent an event.
+                 UPDATE event_outbox SET created_at_ms={0}, hub_sent_at_ms=NULL
+                     WHERE event_key='{1}';
+                 -- Without its event, it could never go out and would hold up
+                 -- the positions of all watches.
+                 DELETE FROM trigger_events WHERE event_key='{2}';",
+                minutes(0),
+                keys[2],
+                keys[3]
+            ))
+        })
+        .unwrap();
+    let pending = || -> Vec<String> {
+        let events = store.pending_hub_events(10).unwrap();
+        events.into_iter().map(|event| event.event_key).collect()
+    };
+    assert_eq!(store.requeue_unreturned_hub_events(minutes(10)).unwrap(), 0);
+    assert!(pending().is_empty());
+    assert_eq!(store.requeue_unreturned_hub_events(minutes(11)).unwrap(), 2);
+    assert_eq!(pending(), [keys[0].clone(), keys[2].clone()]);
+
+    // The new sending starts the ten minutes anew.
+    let now = crate::now_ms();
+    store.mark_hub_published(&pending()).unwrap();
+    let soon = store.requeue_unreturned_hub_events(now + 5 * 60_000);
+    assert_eq!(soon.unwrap(), 0);
+}

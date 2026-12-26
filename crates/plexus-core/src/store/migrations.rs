@@ -2212,6 +2212,16 @@ DROP INDEX idx_trigger_events_delivery;
 DROP INDEX idx_trigger_events_unacked;
 ",
     },
+    // When the hub took an event that hasn't come back from there. It is NULL for what an older
+    // version sent, which leaves the time the event was stored.
+    Migration {
+        version: 116,
+        statements: "
+ALTER TABLE event_outbox ADD COLUMN hub_sent_at_ms INTEGER;
+CREATE INDEX idx_event_outbox_unreturned
+    ON event_outbox(COALESCE(hub_sent_at_ms, created_at_ms)) WHERE hub_phase=1;
+",
+    },
 ];
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");
