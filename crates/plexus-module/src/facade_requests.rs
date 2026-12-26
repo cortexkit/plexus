@@ -17,9 +17,10 @@ pub(super) fn facade_requests_inspect(call: &FacadeArguments<'_>) -> Result<Valu
                 "requests inspect requires request_id",
             ));
         };
-        match state.store().list_action_requests(principal_key) {
-            Ok(requests) => {
-                json!({"result":{"requests":requests.into_iter().filter(|request| request.request_id == id).collect::<Vec<_>>(),"reconciliations":[]}})
+        match state.store().action_request(principal_key, id) {
+            Ok(request) => {
+                let requests: Vec<_> = request.into_iter().collect();
+                json!({"result": {"requests": requests, "reconciliations": []}})
             }
             Err(error) => {
                 wire::store_failure("request inspected", "request could not be read", &error)

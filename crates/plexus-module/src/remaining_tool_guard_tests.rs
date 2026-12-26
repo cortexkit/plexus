@@ -360,6 +360,43 @@ fn single_copy_event_case() -> (Fixture, Value, Value) {
     (fixture, request, result)
 }
 
+/// The history keeps weeks of requests with all their arguments. A look at one
+/// of them reads no other, which shows here because the other can't be read.
+#[tokio::test]
+async fn inspecting_one_request_reads_no_other() {
+    let fixture = Fixture::new();
+    fixture.connection("conn-sample");
+    for (id, args) in [("wanted", r#"{"data":"small"}"#), ("other", "not JSON")] {
+        fixture
+            .sql()
+            .execute(
+                "INSERT INTO action_requests(request_id,principal,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms)
+                 VALUES (?1,'direct','conn-sample','sample',?2,'hash','direct','pending',9223372036854775807,1)",
+                [id, args],
+            )
+            .unwrap();
+    }
+    let inspect = |id: &str| {
+        call(
+            manifest::REQUESTS_TOOL,
+            json!({"op":"inspect","request_id":id}),
+        )
+    };
+    let reply = parsed(&fixture.send(inspect("wanted"), false, true).await);
+    let requests = reply["result"]["requests"].as_array().unwrap();
+    assert_eq!(requests.len(), 1, "{reply}");
+    assert_eq!(requests[0]["request_id"], "wanted");
+    assert_eq!(requests[0]["args_snapshot"]["data"], "small");
+    assert_eq!(reply["result"]["reconciliations"], json!([]));
+
+    let reply = parsed(&fixture.send(inspect("unknown"), false, true).await);
+    assert_eq!(
+        reply["result"],
+        json!({"requests":[],"reconciliations":[]}),
+        "{reply}"
+    );
+}
+
 #[tokio::test]
 async fn events_get_keeps_a_large_v1_body_as_one_copy() {
     let (fixture, request, expected) = single_copy_event_case();

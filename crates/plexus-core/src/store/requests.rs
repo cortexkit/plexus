@@ -951,7 +951,7 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn action_request(
+    pub fn action_request(
         &self,
         principal: &str,
         request_id: &str,
