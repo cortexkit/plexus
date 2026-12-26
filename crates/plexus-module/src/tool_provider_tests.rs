@@ -101,15 +101,15 @@ fn only_search_tools_declare_a_version_wherever_the_catalog_serves_them() {
     let plugins = PluginSnapshot {
         tools: BTreeMap::from([(
             plugin_tool.to_owned(),
-            PluginTool {
-                flow: Some(Row::new(flow_row(&definition, "Read Zeta"))),
+            Arc::new(PluginTool {
+                flow: Some(FlowForm::new(&definition, "Read Zeta".into())),
                 definition: Row::new(definition),
                 connection: "zeta".to_owned(),
                 action: "read".to_owned(),
                 advertised: true,
                 learning: AnswerLearning::Off,
                 hidden: None,
-            },
+            }),
         )]),
         ..PluginSnapshot::default()
     };
@@ -781,7 +781,7 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
         let schema = json!({"type":"object", "additionalProperties":false});
         snapshot.tools.insert(
             name.clone(),
-            PluginTool {
+            Arc::new(PluginTool {
                 definition: Row::new(
                     CatalogTool::new(&name, schema_digest(&schema).unwrap(), 1, schema)
                         .with_capabilities(vec![tag.clone()]),
@@ -792,7 +792,7 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
                 advertised: true,
                 learning: AnswerLearning::Off,
                 hidden: None,
-            },
+            }),
         );
         snapshot.guides.insert(
             tag.clone(),
@@ -855,7 +855,7 @@ fn catalog_with_the_most_guides_and_tools_can_be_delivered() {
                     .with_modes(vec![CallMode::Codemode]);
             snapshot.tools.insert(
                 name,
-                PluginTool {
+                Arc::new(PluginTool {
                     definition: Row::new(definition),
                     flow: None,
                     connection: format!("workspace{i:02}"),
@@ -863,7 +863,7 @@ fn catalog_with_the_most_guides_and_tools_can_be_delivered() {
                     advertised: true,
                     learning: AnswerLearning::Off,
                     hidden: None,
-                },
+                }),
             );
         }
         let mut guide = CapabilityGuide::titled("Workspace", "Finds documents.");
@@ -1313,15 +1313,15 @@ fn catalog_omit_preserves_plugin_selectors_on_head_and_flow() {
     let plugins = PluginSnapshot {
         tools: BTreeMap::from([(
             name.to_owned(),
-            PluginTool {
-                flow: Some(Row::new(flow_row(&definition, "Read Zeta"))),
+            Arc::new(PluginTool {
+                flow: Some(FlowForm::new(&definition, "Read Zeta".into())),
                 definition: Row::new(definition),
                 connection: "zeta".to_owned(),
                 action: "read".to_owned(),
                 advertised: true,
                 learning: AnswerLearning::Off,
                 hidden: None,
-            },
+            }),
         )]),
         ..PluginSnapshot::default()
     };

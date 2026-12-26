@@ -908,6 +908,7 @@ async fn answer_held_plugin_call_on(
     )
     .await;
     let request = json!({"name":tool,"arguments":{},"call_key":"fixture/held"});
+    let all_tools = Arc::downgrade(&state.runtime.plugin_tools.current_for_store(state.store()));
     let mut held = tokio::spawn({
         let (state, routes, request) = (state.clone(), routes.clone(), request.clone());
         async move { call_request(&state, &routes, &request).await }
@@ -928,6 +929,10 @@ async fn answer_held_plugin_call_on(
     assert_eq!(stored.call_key.as_deref(), Some("fixture/held"));
     assert!(!stored.scope.unwrap().delegates);
     assert!(transport.requests().is_empty());
+    // The answer can take minutes. Until then the call keeps its own tool, not
+    // the definitions of every plugin that was installed when it began.
+    state.runtime.plugin_tools.replace(state.store());
+    assert!(all_tools.upgrade().is_none());
     match change {
         ChangeWhileHeld::None => {}
         ChangeWhileHeld::RevokeGrant => {
