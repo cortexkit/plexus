@@ -415,9 +415,10 @@ fn per_call_refusals_have_invoke_members_and_are_delivered_once() {
             let (f, requester) = setup(tool);
             pending(&f, &requester, &args());
             requester.answer(0, answer_state, choice);
+            let said = crate::governance::stopped_by_the_person(code).unwrap();
             assert_eq!(
                 search(&f, &caller(), &args(), true).unwrap_err()["error"],
-                json!({"code":code,"message":code,"elicitation_id":"el_search_0","transmission":"not_sent"})
+                json!({"code":code,"message":said,"elicitation_id":"el_search_0","transmission":"not_sent"})
             );
             assert_eq!(state(&f, 0), terminal);
             assert_eq!(count(&f, "federated_rows"), 0);
