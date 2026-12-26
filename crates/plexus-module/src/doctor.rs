@@ -34,7 +34,7 @@ const JOURNAL_AFTER: &str = "Move that file away only if you haven't put back an
 // nothing here can tell which it was. Say both, with the way out.
 const STORE_IN_USE: &str = "Service Connections is running, or a crash left its database open, so this check skipped it. To check it, run `ck doctor --full`. If it isn't running, run `ck module start plexus`.";
 const STORE_NEWER_THAN_PROGRAM: &str = "Service Connections' store was upgraded by a newer build. This build still runs on it but may ignore what the newer build added. Run `ck upgrade` to install the newest release.";
-const STORE_AFTER: &str = "With a new database, plugins, keys and bots come back. Set again: Fonsos' access, \"Always allow\", limits, watches, code search, added servers, blocks for services you reconnect. Keep the old file.";
+const STORE_AFTER: &str = "With a new database, plugins, keys and bots come back. Set again: Fonsos' access, \"Always allow\", limits, watches, added servers, blocks for services you reconnect. Keep the old file.";
 
 fn store_corrupt() -> String {
     format!("Service Connections' database is damaged. Run `ck module stop plexus`, move store.db and any store.db-* files out of {}, then run `ck module start plexus`.", data_folder!())

@@ -2302,6 +2302,14 @@ CREATE TABLE access_refused_tools (
 );
 ",
     },
+    // Until now a connection that Plexus had finished by itself was noted in the journal like one
+    // that somebody removed, so a lost database never got it back. Those notes stay.
+    Migration {
+        version: 119,
+        statements: "
+ALTER TABLE built_in_connections ADD COLUMN finished INTEGER NOT NULL DEFAULT 0 CHECK(finished IN (0, 1));
+",
+    },
 ];
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

@@ -2,8 +2,9 @@
 //!
 //! Only public, credential-free services with a single reviewed read action
 //! belong here: nobody is asked before one is connected. What the person or an
-//! operator later does with the connection is final, so each entry is decided
-//! exactly once and the decision outlives the connection and the database.
+//! operator does with the connection is final, so their decision is kept beside
+//! the database and outlives the connection. That Plexus finished one is only
+//! noted in the database: when that is lost, the connection is made again.
 
 use super::*;
 use crate::label_journal::Narrowing;
@@ -50,6 +51,17 @@ fn decided(conn: &Connection, app_key: &str) -> rusqlite::Result<bool> {
         (OWNER, decision_id(app_key)),
         |row| row.get(0),
     )
+}
+
+/// Whether there is nothing left to do in this database, because somebody
+/// decided or because Plexus has finished.
+fn settled(conn: &Connection, app_key: &str) -> rusqlite::Result<bool> {
+    let finished = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM built_in_connections WHERE app_key=?1 AND finished=1)",
+        [app_key],
+        |row| row.get::<_, bool>(0),
+    )?;
+    Ok(finished || decided(conn, app_key)?)
 }
 
 /// The connection id Plexus started with, if it has started.
@@ -141,7 +153,7 @@ impl PlexusStore {
         built_in: &BuiltInConnection,
     ) -> Result<Option<BuiltInStep>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            if decided(conn, built_in.app_key)?
+            if settled(conn, built_in.app_key)?
                 || default_search::reviewed_search_action(conn, OWNER, built_in.app_key)?
                     != Some(built_in.action)
             {
@@ -163,20 +175,42 @@ impl PlexusStore {
         })
     }
 
-    /// Record a finished connection as decided, with its audit row. `false`
+    /// Keep the decision of whoever revoked or deleted this connection, so that
+    /// a store from before doesn't make it again.
+    pub(super) fn note_built_in_removal(
+        &self,
+        conn: &Connection,
+        principal: &str,
+        connection_id: &str,
+    ) -> rusqlite::Result<()> {
+        let ours = BUILT_IN_CONNECTIONS
+            .iter()
+            .find(|built_in| principal == OWNER && built_in.connection_id == connection_id);
+        match ours {
+            Some(built_in) if !decided(conn, built_in.app_key)? => {
+                self.decide_built_in_connection(conn, built_in.app_key)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Record a finished connection, with its audit row. `false`
     /// when it cannot serve yet: it isn't active, or its action isn't pinned.
     pub fn finish_built_in_connection(
         &self,
         built_in: &BuiltInConnection,
     ) -> Result<bool, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            if decided(conn, built_in.app_key)?
+            if settled(conn, built_in.app_key)?
                 || next_step(conn, built_in)? != Some(BuiltInStep::Discover)
                 || !action_pinned(conn, built_in.connection_id, built_in.action)?
             {
                 return Ok(false);
             }
-            self.decide_built_in_connection(conn, built_in.app_key)?;
+            conn.execute(
+                "UPDATE built_in_connections SET finished=1 WHERE app_key=?1",
+                [built_in.app_key],
+            )?;
             let mut audit = AuditRecord::ceremony(
                 OWNER,
                 Some(built_in.app_key),
@@ -209,7 +243,7 @@ impl PlexusStore {
             return Ok(false);
         };
         self.inner.with_read(|conn| {
-            if decided(conn, app_key)?
+            if settled(conn, app_key)?
                 || default_search::reviewed_search_action(conn, OWNER, app_key)?
                     != Some(built_in.action)
                 || next_step(conn, built_in)?.is_none()

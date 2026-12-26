@@ -844,6 +844,7 @@ impl PlexusStore {
             )?;
             if changed != 0 && status == "disabled" {
                 self.note_github_key_removal(conn, principal, connection_id, now)?;
+                self.note_built_in_removal(conn, principal, connection_id)?;
             }
             Ok(changed != 0)
         })
@@ -862,6 +863,7 @@ impl PlexusStore {
         self.inner.with_overview_write(|conn| {
             let revoked = revoke_connection_on_conn(conn, principal, connection_id, now)?;
             self.note_github_key_removal(conn, principal, connection_id, now)?;
+            self.note_built_in_removal(conn, principal, connection_id)?;
             Ok(revoked)
         })
     }
@@ -935,6 +937,7 @@ impl PlexusStore {
             }
             let revoked = revoke_connection_on_conn(conn, owner, connection_id, now)?;
             self.note_github_key_removal(conn, owner, connection_id, now)?;
+            self.note_built_in_removal(conn, owner, connection_id)?;
             Ok(Written(if revoked {
                 ConnectionAdminRevokeOutcome::Revoked
             } else {
@@ -1042,6 +1045,7 @@ impl PlexusStore {
         }
         if apply {
             self.note_github_key_removal(conn, principal, connection_id, now)?;
+            self.note_built_in_removal(conn, principal, connection_id)?;
             self.delete_federated_connection_on_conn(conn, principal, connection_id, now)?;
             restrictions::record(
                 self.restriction_journal().as_deref(),

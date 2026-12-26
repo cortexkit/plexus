@@ -188,6 +188,38 @@ fn a_restored_older_store_does_not_make_a_removed_connection_again() {
     assert!(!unfinished(&restored, None));
 }
 
+/// A damaged database is replaced by an empty one. The journal beside it says
+/// what somebody removed, and nobody removed this connection.
+#[test]
+fn a_lost_store_gets_its_connection_back_unless_somebody_removed_it() {
+    for removed in [false, true] {
+        let scratch = Scratch::directory("built-in-connection-lost-store");
+        let path = scratch.join("store.db");
+        let descriptor = plexus_store_descriptor(path.to_str().unwrap());
+        let store = PlexusStore::open(&descriptor).unwrap();
+        install_manifest(&store);
+        assert_eq!(step(&store), Some(BuiltInStep::Connect));
+        connection(&store, GREP.connection_id, "active");
+        seed_action(&store, serde_json::json!({"type":"object"}));
+        assert!(store.finish_built_in_connection(GREP).unwrap());
+        if removed {
+            store
+                .delete_connection(OWNER, GREP.connection_id, true)
+                .unwrap();
+        }
+        assert_eq!(step(&store), None);
+        drop(store);
+        for file in ["store.db", "store.db-wal", "store.db-shm"] {
+            let _ = std::fs::remove_file(scratch.join(file));
+        }
+
+        let empty = PlexusStore::open(&descriptor).unwrap();
+        install_manifest(&empty);
+        let expected = (!removed).then_some(BuiltInStep::Connect);
+        assert_eq!(step(&empty), expected, "removed: {removed}");
+    }
+}
+
 #[test]
 fn a_catalog_without_the_service_leaves_the_matter_open() {
     let store = crate::test_scratch::open_store(&plexus_store_descriptor(
