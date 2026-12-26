@@ -1195,6 +1195,32 @@ fn an_unchanged_listing_still_withdraws_reservations_of_tools_nobody_may_use() {
     }
 }
 
+#[test]
+fn one_active_tool_is_read_as_the_whole_list_shows_it() {
+    let service = Service::added_server();
+    service.lists(&[read("find"), read("open"), read("search")]);
+    service.lists(&[reshaped(read("find")), read("open"), read("search")]);
+    service.choose("open", Some(true), None);
+    let store = service.store();
+    let listed = store
+        .list_catalog_actions(OWNER, &service.connection)
+        .unwrap();
+    let names: Vec<_> = listed.iter().map(|action| action.name.as_str()).collect();
+    assert_eq!(names, ["search"]);
+    for name in ["find", "open", "search", "unknown"] {
+        assert_eq!(
+            store
+                .active_catalog_action(OWNER, &service.connection, name)
+                .unwrap()
+                .as_ref(),
+            listed.iter().find(|action| action.name == name),
+            "{name}"
+        );
+    }
+    let other = store.active_catalog_action("someone", &service.connection, "search");
+    assert_eq!(other.unwrap(), None);
+}
+
 /// A watch can be resumed while its tool is held. The next listing stops it
 /// again, although it finds the same tools.
 #[test]

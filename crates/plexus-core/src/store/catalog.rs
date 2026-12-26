@@ -807,6 +807,13 @@ pub(super) const CATALOG_ACTION_COLUMNS: &str = concat!(
     tool_off_predicate!()
 );
 
+/// Whether an action can be chosen for a call: neither held nor off, and its
+/// app is still in the catalog.
+fn active_action_predicate() -> String {
+    let tool_off = tool_off_predicate!();
+    format!("status = 'active' AND NOT {APP_RETIRED_PREDICATE} AND NOT {tool_off}")
+}
+
 /// Build a [`CatalogAction`] from a row selecting [`CATALOG_ACTION_COLUMNS`].
 ///
 /// Shared by the active-only list projection and the single-action accessor,
@@ -1165,6 +1172,29 @@ impl PlexusStore {
         self.list_catalog_actions_with_status(principal, connection_id, true)
     }
 
+    /// The one of [`Self::list_catalog_actions`] with this name. The others,
+    /// whose schemas can be long, are not read.
+    pub fn active_catalog_action(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        action: &str,
+    ) -> Result<Option<CatalogAction>, StoreError> {
+        self.inner.with_read(|conn| {
+            let active = active_action_predicate();
+            conn.query_row(
+                &format!(
+                    "SELECT {CATALOG_ACTION_COLUMNS}
+                     FROM catalog_actions
+                     WHERE principal = ?1 AND connection_id = ?2 AND name = ?3 AND {active}"
+                ),
+                (principal, connection_id, action),
+                map_catalog_action_row,
+            )
+            .optional()
+        })
+    }
+
     /// Return every observed action, including quarantined and disabled rows.
     /// The public catalog projection above remains active-only for callers that
     /// are selecting actions to invoke.
@@ -1183,12 +1213,11 @@ impl PlexusStore {
         active_only: bool,
     ) -> Result<Vec<CatalogAction>, StoreError> {
         self.inner.with_read(|conn| {
-            let tool_off = tool_off_predicate!();
+            let active = active_action_predicate();
             let mut statement = conn.prepare(&format!(
                 "SELECT {CATALOG_ACTION_COLUMNS}
                   FROM catalog_actions
-                  WHERE principal = ?1 AND connection_id = ?2
-                    AND (?3 = 0 OR (status = 'active' AND NOT {APP_RETIRED_PREDICATE} AND NOT {tool_off}))
+                  WHERE principal = ?1 AND connection_id = ?2 AND (?3 = 0 OR ({active}))
                   ORDER BY name"
             ))?;
             let rows = statement.query_map(
@@ -1407,6 +1436,7 @@ impl PlexusStore {
                     schema_version,
                     ingested_at_ms,
                     connection_count,
+                    takes_instance_url: manifest.transport.url_from_connection,
                 })
             })?;
             rows.collect()

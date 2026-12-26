@@ -339,6 +339,8 @@ pub struct ManifestSummary {
     /// can still serve. A revoked connection never becomes active again, so it
     /// is not counted.
     pub connection_count: i64,
+    /// Whether a connection needs the address of the person's own server.
+    pub takes_instance_url: bool,
 }
 
 /// A catalog action projection with no vendor credential state.

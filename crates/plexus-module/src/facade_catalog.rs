@@ -10,24 +10,11 @@ pub(super) fn facade_catalog_apps(call: &FacadeArguments<'_>) -> Result<Value, M
             Ok(apps) => {
                 let mut values = Vec::with_capacity(apps.len());
                 for app in apps {
-                    if call.federated_metadata() {
-                        values.push(json!({"key": app.key, "name": app.name, "tier": app.tier}));
-                        continue;
-                    }
-                    let takes_instance_url =
-                        match state.store().manifest_takes_instance_url(&app.key) {
-                            Ok(value) => value,
-                            Err(error) => {
-                                return Ok(crate::wire::store_failure(
-                                    "app catalog read",
-                                    "app catalog could not be read",
-                                    &error,
-                                ))
-                            }
-                        };
-                    let mut value = json!(app);
-                    value["takes_instance_url"] = json!(takes_instance_url);
-                    values.push(value);
+                    values.push(if call.federated_metadata() {
+                        json!({"key": app.key, "name": app.name, "tier": app.tier})
+                    } else {
+                        json!(app)
+                    });
                 }
                 json!({"result": {"apps": values}})
             }
@@ -68,10 +55,30 @@ pub(super) fn facade_catalog_list(call: &FacadeArguments<'_>) -> Result<Value, M
         } else {
             false
         };
+        let inspected = if op == Some("inspect") {
+            let Some(action) = arguments
+                .get("action")
+                .and_then(Value::as_str)
+                .filter(|action| !action.is_empty())
+            else {
+                return Ok(tool_error(
+                    "invalid_request",
+                    "catalog inspect requires action",
+                ));
+            };
+            Some(action)
+        } else {
+            None
+        };
         // A bot connection is undiscoverable to remote callers, including by
         // direct catalog queries. Keep the unknown-id response and validation.
         let actions = if hidden {
             Ok(Vec::new())
+        } else if let Some(action) = inspected {
+            state
+                .store()
+                .active_catalog_action(principal_key, connection_id, action)
+                .map(|row| row.into_iter().collect())
         } else {
             state
                 .store()
@@ -79,24 +86,6 @@ pub(super) fn facade_catalog_list(call: &FacadeArguments<'_>) -> Result<Value, M
         };
         match actions {
             Ok(actions) => {
-                let actions = if op == Some("inspect") {
-                    let Some(action) = arguments
-                        .get("action")
-                        .and_then(Value::as_str)
-                        .filter(|action| !action.is_empty())
-                    else {
-                        return Ok(tool_error(
-                            "invalid_request",
-                            "catalog inspect requires action",
-                        ));
-                    };
-                    actions
-                        .into_iter()
-                        .filter(|row| row.name == action)
-                        .collect::<Vec<_>>()
-                } else {
-                    actions
-                };
                 if call.federated_metadata() {
                     if hidden {
                         return Ok(json!({"result": {"actions": []}}));
