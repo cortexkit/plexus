@@ -16,7 +16,7 @@ pub enum BotStage {
     /// Not installed at GitHub, not looked at yet, or approved a moment ago.
     SettingUp,
     WaitingForApproval,
-    /// It may write in at least one repository.
+    /// It has a permission in at least one repository.
     Ready,
     /// Installed, but with nothing left to ask the person for.
     NoRepository,
@@ -48,7 +48,7 @@ pub struct Refused {
 pub struct BotState {
     pub stage: BotStage,
     pub slug: Option<String>,
-    /// The repositories the bot may write in, only when it is ready.
+    /// The repositories where the bot has at least one permission, only when it is ready.
     pub usable: Vec<String>,
     pub waiting: Option<Waiting>,
     pub refused: Vec<Refused>,
