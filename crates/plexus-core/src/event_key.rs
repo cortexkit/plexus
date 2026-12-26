@@ -40,6 +40,9 @@ pub struct PublishedEvent {
 }
 
 pub const PUBLISHED_EVENT_VERSIONS: &[u8] = &[1, 2];
+/// Version 2 always has this header. In version 1 only the notices for the
+/// second and further projects of an event have it, because their message id
+/// isn't the event's key.
 pub const V2_EVENT_KEY_HEADER: &str = "event_key";
 
 pub(crate) fn has_agent_header(event_name: &str) -> bool {
