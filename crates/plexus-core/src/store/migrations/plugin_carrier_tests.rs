@@ -127,15 +127,3 @@ fn revoked_plugin_grants_stay_revoked_when_upgrading_a_restored_backup() {
         assert!(store.catalog_plugin_grant_agents().unwrap().contains("A"));
     }
 }
-
-#[test]
-fn offline_import_moves_grants_from_a_pre_move_backup() {
-    let backup = pre_move_store();
-    let target = Scratch::directory("plugin-carrier-import");
-    let imported = target.join("store.db");
-    let source = Connection::open(backup.path()).unwrap();
-    let expected = migrated_grants(&source);
-    drop(source);
-    crate::import_store::import_store(backup.path(), &imported).unwrap();
-    assert_eq!(grants(&Connection::open(imported).unwrap()), expected);
-}

@@ -87,9 +87,7 @@ inside the same exclusive store write as the revoke, so no grant change can
 land between the two. An already-absent row is
 `not_found`; a newer grant is `kept_regranted`; otherwise Plexus records the
 journaled revoke as `reserved:cingulate` and reports `revoked`. It acknowledges
-each delivery only after publishing its confirmation. `import-store` caps a
-copied grant's timestamp at the destination's import time so a source clock
-that ran ahead cannot keep the grant past a local revoke.
+each delivery only after publishing its confirmation.
 
 ### Direct route
 

@@ -41,3 +41,29 @@ impl PlexusStore {
         Ok(accepted)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_role_generation_never_goes_back_after_a_reopen() {
+        let scratch = crate::test_scratch::Scratch::database("role-generation");
+        let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
+        let store = PlexusStore::open(&descriptor).unwrap();
+        assert!(store
+            .observe_role_generation("watch.github", u64::MAX - 1)
+            .unwrap());
+        drop(store);
+        let store = PlexusStore::open(&descriptor).unwrap();
+        assert!(!store.observe_role_generation("watch.github", 0).unwrap());
+        for generation in [u64::MAX - 1, u64::MAX] {
+            assert!(store
+                .observe_role_generation("watch.github", generation)
+                .unwrap());
+        }
+        assert!(!store
+            .observe_role_generation("watch.github", u64::MAX - 1)
+            .unwrap());
+    }
+}

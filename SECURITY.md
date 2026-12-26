@@ -126,8 +126,7 @@ connections and their audit/revocation snapshots without the retention floor,
 and restored the triggers. The sidecar revocation journal was not purged.
 Migrations may rebuild or delete data and are not generally reversible. A binary
 rollback cannot recover purged rows; destructive migrations require explicit
-operator approval and a retained backup. Import-store merges the source and
-destination sidecar journals before publishing the imported database. Restoring
+operator approval and a retained backup. Restoring
 both a database and its journal from an old snapshot still loses later revocations.
 
 ### Out of scope

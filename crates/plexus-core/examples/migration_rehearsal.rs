@@ -1230,7 +1230,7 @@ mod seeded_rehearsal_tests {
     }
 
     #[test]
-    fn seeded_allowlist_upgrade_rehearses_open_and_import_on_copies() {
+    fn seeded_allowlist_upgrade_rehearses_on_a_copy() {
         use plexus_core::test_scratch::Scratch;
         let source = Scratch::database("rehearsal-allowlist-source");
         let legacy =
@@ -1277,51 +1277,38 @@ mod seeded_rehearsal_tests {
         let copy = private_source_copy(source_path);
         let copy_descriptor = plexus_store_descriptor(copy.to_str().unwrap());
         drop(plexus_core::PlexusStore::open(&copy_descriptor).unwrap());
-        let imported = Scratch::database("rehearsal-allowlist-import");
-        plexus_core::import_store::import_store(source.path(), imported.path()).unwrap();
-
-        for (path, expired, withdrawals) in [(copy.path(), 2, 2), (imported.path(), 0, 0)] {
-            let conn = open_existing(path.to_str().unwrap()).unwrap();
-            assert_eq!(
-                count(
-                    &conn,
-                    "SELECT count(*) FROM sqlite_master WHERE name='recipient_allowlist'"
-                ),
-                0
-            );
-            let rules = count(
+        let conn = open_existing(copy.to_str().unwrap()).unwrap();
+        assert_eq!(
+            count(
                 &conn,
-                "SELECT count(*) FROM target_rules WHERE made_by='migration'",
-            );
-            let retired = count(
-                &conn,
-                "SELECT count(*) FROM federated_card_records WHERE state='retired'",
-            );
-            let expired_found = count(
-                &conn,
-                "SELECT count(*) FROM action_requests WHERE status='expired'",
-            );
-            let withdrawals_found = count(&conn, "SELECT count(*) FROM upgrade_card_withdrawals");
-            assert_eq!(
-                (rules, retired, expired_found, withdrawals_found),
-                (2, 1, expired, withdrawals)
-            );
-            assert_eq!(
-                count(&conn, "SELECT count(*) FROM action_requests"),
-                expired
-            );
-            assert_eq!(count(&conn, "SELECT count(*) FROM audit_journal WHERE reason_code='legacy_recipient_unparseable'"), 1);
-            let integrity: String = conn
-                .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-                .unwrap();
-            assert_eq!(integrity, "ok");
-            let route = if expired > 0 {
-                "in-place upgrade of copy"
-            } else {
-                "offline import from original"
-            };
-            println!("{route}: {legacy_recipients} recipients -> {rules} rules; {legacy_local} open local -> {expired_found} expired, {withdrawals_found} withdrawals; {legacy_paired} open paired -> {retired} retired; integrity: {integrity}");
-        }
+                "SELECT count(*) FROM sqlite_master WHERE name='recipient_allowlist'"
+            ),
+            0
+        );
+        let rules = count(
+            &conn,
+            "SELECT count(*) FROM target_rules WHERE made_by='migration'",
+        );
+        let retired = count(
+            &conn,
+            "SELECT count(*) FROM federated_card_records WHERE state='retired'",
+        );
+        let expired_found = count(
+            &conn,
+            "SELECT count(*) FROM action_requests WHERE status='expired'",
+        );
+        let withdrawals_found = count(&conn, "SELECT count(*) FROM upgrade_card_withdrawals");
+        assert_eq!(
+            (rules, retired, expired_found, withdrawals_found),
+            (2, 1, 2, 2)
+        );
+        assert_eq!(count(&conn, "SELECT count(*) FROM action_requests"), 2);
+        assert_eq!(count(&conn, "SELECT count(*) FROM audit_journal WHERE reason_code='legacy_recipient_unparseable'"), 1);
+        let integrity: String = conn
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        println!("{legacy_recipients} recipients -> {rules} rules; {legacy_local} open local -> {expired_found} expired, {withdrawals_found} withdrawals; {legacy_paired} open paired -> {retired} retired; integrity: {integrity}");
         assert_eq!(std::fs::read(source.path()).unwrap(), source_bytes);
     }
 

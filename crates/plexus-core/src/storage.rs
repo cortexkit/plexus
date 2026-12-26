@@ -174,8 +174,6 @@ const APP_RETIRED_PREDICATE: &str = app_retired_predicate!();
 #[path = "store/migrations.rs"]
 mod migrations_store;
 pub use migrations_store::MIGRATIONS;
-pub(crate) use migrations_store::PLUGIN_CARRIER_MOVE;
-pub(crate) use migrations_store::PREFRONTAL_GRANT_BACKFILL;
 use migrations_store::PREFRONTAL_GRANT_COPY_ID;
 
 #[path = "store/types.rs"]
@@ -191,7 +189,7 @@ use connections_store::{
 };
 #[cfg(test)]
 use connections_store::{decode_connection_binding, CONNECTION_KEYED_TABLES};
-pub(crate) use connections_store::{is_reference_binding, removed_binding_error};
+use connections_store::{is_reference_binding, removed_binding_error};
 
 #[path = "store/ceremony.rs"]
 mod ceremony_store;
@@ -315,6 +313,9 @@ mod allowlist_upgrade_tests;
 #[path = "store/recipients.rs"]
 mod recipients_store;
 
+#[cfg(test)]
+#[path = "store/grant_journal_tests.rs"]
+mod grant_journal_tests;
 #[cfg(test)]
 #[path = "store/rule_journal_tests.rs"]
 mod rule_journal_tests;

@@ -27,23 +27,8 @@ pub(crate) fn parse_record(line: &[u8]) -> Result<Revocation, String> {
     Ok(entry)
 }
 
-/// Replay grant revocations, rejecting any malformed newline-terminated record.
-/// Restoring a database must not make a revoked grant usable again. Skipping
-/// an unreadable revocation could do exactly that, so reject the file and
-/// prevent startup rather than silently omitting the revocation.
-///
-/// This strict reader relies on the writer encoding complete records. It puts
-/// each record and its newline in one buffer and passes it to `write_all` on
-/// a file opened for append. The revoking transaction holds the database write
-/// lock while appending. Writers must preserve these record boundaries or the
-/// reader could reject an otherwise valid journal at startup.
-///
-/// A crash or full disk can interrupt an append and leave a final line without
-/// a newline. The revoking transaction deletes the grant only after the append
-/// succeeds, so an incomplete record need not represent a completed revocation.
-/// Skip an unparseable final line with a warning. Apply a parseable final line
-/// because revoking an additional grant cannot restore revoked authority.
-/// Require every newline-terminated record to parse.
+/// Every record at once, for tests that check what was written.
+#[cfg(test)]
 pub(crate) fn read(path: &Path) -> Result<Vec<Revocation>, String> {
     let mut entries = Vec::new();
     scan(path, |entry| {
@@ -66,6 +51,24 @@ pub(crate) struct ScanError {
     pub(crate) message: String,
 }
 
+/// Visit each record of a revocation journal, rejecting any malformed
+/// newline-terminated one.
+/// Restoring a database must not make a revoked grant usable again. Skipping
+/// an unreadable revocation could do exactly that, so reject the file and
+/// prevent startup rather than silently omitting the revocation.
+///
+/// This strict reader relies on the writer encoding complete records. It puts
+/// each record and its newline in one buffer and passes it to `write_all` on
+/// a file opened for append. The revoking transaction holds the database write
+/// lock while appending. Writers must preserve these record boundaries or the
+/// reader could reject an otherwise valid journal at startup.
+///
+/// A crash or full disk can interrupt an append and leave a final line without
+/// a newline. The revoking transaction deletes the grant only after the append
+/// succeeds, so an incomplete record need not represent a completed revocation.
+/// Skip an unparseable final line with a warning. Apply a parseable final line
+/// because revoking an additional grant cannot restore revoked authority.
+/// Require every newline-terminated record to parse.
 pub(crate) fn scan_records<T>(
     path: &Path,
     parse: impl Fn(&[u8]) -> Result<T, String>,

@@ -18,7 +18,7 @@ pub(super) fn finish_open_upgrade(tx: &Transaction<'_>) -> rusqlite::Result<()> 
     if !has_allowlist(tx)? {
         return Ok(());
     }
-    convert_rules(tx, tx)?;
+    convert_rules(tx)?;
     tx.execute_batch(
         "INSERT INTO upgrade_card_withdrawals (request_id)
              SELECT DISTINCT request_id FROM action_requests WHERE elicitation_id IS NOT NULL
@@ -26,36 +26,19 @@ pub(super) fn finish_open_upgrade(tx: &Transaction<'_>) -> rusqlite::Result<()> 
          UPDATE action_requests SET status='expired'
              WHERE status='pending' OR (status='approved' AND claimed_request_id IS NULL);",
     )?;
-    retire_paired_cards(tx)?;
+    tx.execute(
+        "UPDATE federated_card_records SET state='retired' WHERE state='pending'",
+        [],
+    )?;
     // The table is the completion marker, not the SQL migration ledger. If
     // conversion rolls back, the next open can retry even at the new version.
     tx.execute_batch("DROP TABLE recipient_allowlist")
 }
 
-pub(crate) fn retire_paired_cards(tx: &Transaction<'_>) -> rusqlite::Result<()> {
-    tx.execute(
-        "UPDATE federated_card_records SET state='retired' WHERE state='pending'",
-        [],
+fn convert_rules(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    let mut statement = tx.prepare(
+        "SELECT principal, connection_id, agent_id, recipient FROM recipient_allowlist WHERE principal IS NOT NULL",
     )?;
-    Ok(())
-}
-
-/// Read from the legacy table, which is on the other connection during import.
-/// The destination transaction already has every connection the rules may use.
-pub(crate) fn convert_rules(source: &Connection, dest: &Transaction<'_>) -> rusqlite::Result<()> {
-    let has_owner: bool = source.query_row(
-        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('recipient_allowlist') WHERE name='principal')",
-        [],
-        |r| r.get(0),
-    )?;
-    let mut statement = source.prepare(if has_owner {
-        "SELECT principal, connection_id, agent_id, recipient FROM recipient_allowlist WHERE principal IS NOT NULL"
-    } else {
-        // Older lists had no owner: copy their entries to each owner of the
-        // connection id, as the schema upgrade did when it added ownership.
-        "SELECT c.principal, r.connection_id, r.agent_id, r.recipient
-         FROM recipient_allowlist r JOIN connections c ON c.connection_id=r.connection_id"
-    })?;
     let mut rows = statement.query([])?;
     let now = super::now_ms();
     while let Some(row) = rows.next()? {
@@ -64,7 +47,7 @@ pub(crate) fn convert_rules(source: &Connection, dest: &Transaction<'_>) -> rusq
         let agent: Option<String> = row.get(2)?;
         let recipient: String = row.get(3)?;
         let Some(value) = TargetKind::Email.normalize(&recipient) else {
-            dest.execute(
+            tx.execute(
                 "INSERT INTO audit_journal (principal,actor,acting_principal,connection_id,agent_id,action,risk,severity,decision,reason_code,gate,ts)
                  VALUES (?1,'direct','direct',?2,?3,'rule_add','write','S1','deny','legacy_recipient_unparseable','ceremony',?4)",
                 rusqlite::params![owner, connection, agent, now],
@@ -74,7 +57,7 @@ pub(crate) fn convert_rules(source: &Connection, dest: &Transaction<'_>) -> rusq
         // The regular insert merges equal live rules, checks the connection's
         // owner, and invalidates outstanding reservations when it adds a rule.
         add_target_rule_on_conn(
-            dest,
+            tx,
             &owner,
             &connection,
             &NewTargetRule {

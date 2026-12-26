@@ -796,28 +796,3 @@ fn a_lifted_no_does_not_come_back_when_the_group_is_gone() {
     assert!(rig.live_rules().is_empty());
     assert_eq!(rig.stops("search"), None);
 }
-
-/// Catches a store that moves to another folder without what its journal says, so that a later
-/// restore there allows it, or without the rules that count again after the group is gone.
-#[test]
-fn a_moved_store_takes_its_journal_and_its_origins_along() {
-    let mut rig = Rig::new();
-    let shared = rig.say_search();
-    drop(rig.store.take());
-    let folder = Scratch::directory("shared-denies-moved");
-    let moved = folder.path().join("store.db");
-    crate::import_store::import_store(&rig.scratch, &moved).unwrap();
-    let journal = moved.with_file_name(shared_deny_journal::NAME);
-    assert!(shared_deny_journal::read(&journal).unwrap()[&shared].is_some());
-    let store = PlexusStore::open(&plexus_store_descriptor(moved.to_string_lossy())).unwrap();
-    assert_eq!(
-        refuses(&store, &agent(CEDAR), "search", &[]),
-        Some(format!("fleet-deny:{shared}"))
-    );
-    let origins: i64 = store.sql_for_test(|conn| {
-        conn.query_row("SELECT count(*) FROM fleet_deny_origins", [], |row| {
-            row.get(0)
-        })
-    });
-    assert_eq!(origins, 1);
-}

@@ -6,9 +6,7 @@
 //! live on the module's ManagementSurface role instead, and this is the client
 //! that drives it.
 //!
-//! Ceremony commands use the running module's management surface. The offline
-//! `import-store` exception acquires the source store's exclusive lease, so the
-//! module must be stopped before durable state can cross to a fresh store.
+//! Every command uses the running module's management surface.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -150,13 +148,7 @@ const USAGE: &str = "
 Composite commands ask you to verify it's you once for the whole change.
 The single-step commands they combine stay available as the manual fallback.
 
-import-store --from <old.db> --to <new.db>
-    Stop the module first; the source lease enforces this. The destination must
-    not exist. Carries durable authority and undelivered work, rehashes under JCS,
-    and scrubs spent authority and audit history. Keep the old store as archive.
-    Vault references are carried unchanged; revoked legacy bindings are scrubbed.
-
-common flags (online commands):
+common flags:
   --subc <path>      daemon connection file (optional; discovered when omitted)
   --module <id>      plexus module id (default: plexus)
 
@@ -512,46 +504,6 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     } else {
         Flags::parse(&flag_arguments)?
     };
-    if command == "import-store" {
-        if let Some(flag) = flags.bare.first() {
-            return Err(Failure::usage(format!("unknown import-store flag {flag}")));
-        }
-        for (flag, _) in &flags.values {
-            if !matches!(flag.as_str(), "--from" | "--to") {
-                return Err(Failure::usage(format!("unknown import-store flag {flag}")));
-            }
-            if flags.values.iter().filter(|(name, _)| name == flag).count() != 1 {
-                return Err(Failure::usage(format!(
-                    "duplicate import-store flag {flag}"
-                )));
-            }
-        }
-        let summary = plexus_core::import_store::import_store(
-            Path::new(flags.required("--from")?),
-            Path::new(flags.required("--to")?),
-        )
-        .map_err(Failure::refused)?;
-        println!("table\tread\tcarried\tscrubbed\trecomputed (carried rows)");
-        let mut totals = [0_u64; 4];
-        for row in summary {
-            println!(
-                "{}\t{}\t{}\t{}\t{}",
-                row.table, row.read, row.carried, row.scrubbed, row.recomputed
-            );
-            for (total, count) in
-                totals
-                    .iter_mut()
-                    .zip([row.read, row.carried, row.scrubbed, row.recomputed])
-            {
-                *total += count;
-            }
-        }
-        println!(
-            "TOTAL\t{}\t{}\t{}\t{}",
-            totals[0], totals[1], totals[2], totals[3]
-        );
-        return Ok(());
-    }
     flags.refuse_unknown(spec.flags, repeatable_flags(command))?;
     if command == "issue-ticket" {
         validate_ticket_flags(&flags)?;
@@ -706,7 +658,7 @@ fn label_request(command: &str, flags: &Flags) -> Result<(&'static str, Value), 
     ))
 }
 
-/// Flags every online command accepts: the daemon connection file and the
+/// Flags every command accepts: the daemon connection file and the
 /// module to call.
 const COMMON_FLAGS: &[&str] = &["--subc", "--module"];
 
@@ -819,11 +771,6 @@ const COMMANDS: &[CommandSpec] = &[
             "--widen",
             "--dry-run"
         ]
-    ),
-    command!(
-        "import-store",
-        "offline cutover to a new store (no --subc required)",
-        ["--from", "--to"]
     ),
     command!(
         "issue-ticket",
@@ -1056,8 +1003,6 @@ fn option_description(flag: &str) -> &'static str {
     match flag {
         "--subc" => "Daemon connection file (optional; discovered when omitted)",
         "--module" => "Plexus module id (default: plexus)",
-        "--from" => "Source store path",
-        "--to" => "Destination store path",
         "--app" => "Catalog app key",
         "--actions" => "Comma-separated action selectors",
         "--action" => "Action selector",
@@ -1127,17 +1072,12 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
         }
     }
     println!("\noptions:\n  -h, --help           Show this help");
-    let common = if spec.name == "import-store" {
-        &[][..]
-    } else {
-        COMMON_FLAGS
-    };
     let flags = if spec.name == "github-watch" && child.is_some_and(|(name, _)| name == "export") {
         &[][..]
     } else {
         spec.flags
     };
-    for flag in flags.iter().chain(common) {
+    for flag in flags.iter().chain(COMMON_FLAGS) {
         let value = if BARE_FLAGS.contains(flag) {
             ""
         } else {
@@ -2901,24 +2841,6 @@ mod tests {
     }
 
     #[test]
-    fn import_store_refuses_unconsumed_bare_flags_before_opening_a_store() {
-        for bare in ["--all", "--apply"] {
-            let args = [
-                "import-store",
-                "--from",
-                "/absent/from",
-                "--to",
-                "/absent/to",
-                bare,
-            ]
-            .map(str::to_owned);
-            let error = super::run(&args).unwrap_err();
-            assert_eq!(error.code, super::EXIT_USAGE);
-            assert!(error.message.contains(bare), "{}", error.message);
-        }
-    }
-
-    #[test]
     fn consume_grants_require_an_explicit_grantee() {
         let error = super::grant_request(&flags(&[
             "--connection",
@@ -3031,84 +2953,6 @@ mod tests {
             Flags::parse(&["--reason".into(), "bootstrap".into(), "--apply".into()]).unwrap();
         assert_eq!(parsed.value("--reason"), Some("bootstrap"));
         assert!(parsed.has("--apply"));
-    }
-
-    #[test]
-    fn import_store_is_offline_and_requires_distinct_path_flags() {
-        let args = |values: &[&str]| values.iter().map(|v| v.to_string()).collect::<Vec<_>>();
-        let missing = run(&args(&["import-store"])).unwrap_err();
-        assert_eq!(missing.code, EXIT_USAGE);
-        assert!(missing.message.contains("--from"));
-        let missing = run(&args(&["import-store", "--from", "old.db"])).unwrap_err();
-        assert!(missing.message.contains("--to"));
-        let refused = run(&args(&[
-            "import-store",
-            "--from",
-            "nonexistent-import-source.db",
-            "--to",
-            "new.db",
-        ]))
-        .unwrap_err();
-        assert_eq!(refused.code, EXIT_REFUSED);
-        assert!(refused.message.contains("source"));
-        assert!(!refused.message.contains("--subc"));
-        let duplicate = run(&args(&[
-            "import-store",
-            "--from",
-            "a",
-            "--from",
-            "b",
-            "--to",
-            "c",
-        ]))
-        .unwrap_err();
-        assert!(duplicate.message.contains("duplicate"));
-        let online = run(&args(&["import-store", "--subc", "daemon"])).unwrap_err();
-        assert!(online.message.contains("unknown import-store flag"));
-    }
-
-    #[test]
-    fn import_store_shares_the_subc_writer_lease_and_owner() {
-        use plexus_core::{storage::plexus_store_descriptor, test_scratch::Scratch, PlexusStore};
-        use subc_daemon::daemon_config::StorageConfig;
-
-        let data = Scratch::directory("admin-import-owner");
-        let target = Scratch::database("admin-import-target");
-        let descriptor: cortexkit_store_types::StorageDescriptor = serde_json::from_value(
-            StorageConfig::Sqlite {
-                data_home: data.path().to_owned(),
-            }
-            .descriptor_for("plexus"),
-        )
-        .unwrap();
-        let cortexkit_store_types::StorageBackend::Sqlite { path } = &descriptor.backend else {
-            panic!("SUBC must provide SQLite storage");
-        };
-        let target_path = target.to_str().unwrap();
-        let args = ["import-store", "--from", path, "--to", target_path].map(str::to_owned);
-        let daemon_writer = PlexusStore::open(&descriptor).unwrap();
-        assert!(daemon_writer
-            .observe_role_generation("watch.github", 7)
-            .unwrap());
-        let error = run(&args).unwrap_err();
-        assert_eq!(error.code, EXIT_REFUSED);
-        assert!(
-            error.message.to_lowercase().contains("lease")
-                && error.message.contains("stop the plexus module"),
-            "{}",
-            error.message
-        );
-        assert!(!target.path().exists());
-
-        drop(daemon_writer);
-        run(&args).unwrap_or_else(|error| panic!("offline store import: {}", error.message));
-        let destination = PlexusStore::open(&plexus_store_descriptor(target_path)).unwrap();
-        assert!(!destination
-            .observe_role_generation("watch.github", 6)
-            .unwrap());
-        assert!(destination
-            .observe_role_generation("watch.github", 8)
-            .unwrap());
     }
 
     fn flags(pairs: &[&str]) -> Flags {

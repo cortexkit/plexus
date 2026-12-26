@@ -692,10 +692,9 @@ fn a_notice_nobody_can_take_ends_after_a_week() {
     assert_eq!(store.access_notices(101).unwrap(), []);
 }
 
-/// The step adds its tables beside existing connections, and an import carries
-/// an open request with everything that hangs on it.
+/// Migration 102 adds its tables beside existing connections.
 #[test]
-fn migration_102_starts_empty_and_an_import_keeps_the_open_request() {
+fn migration_102_starts_empty() {
     use crate::storage::MIGRATIONS;
     let scratch = Scratch::database("access-migration");
     let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
@@ -717,19 +716,4 @@ fn migration_102_starts_empty_and_an_import_keeps_the_open_request() {
         open_store(&descriptor).unwrap().access_requests().unwrap(),
         []
     );
-
-    let (source, store) = store("access-import-source");
-    ask(&store, "ada", &["a"], 1);
-    want(&store, "ada", "tool", 1);
-    listed(&store, 11, &["other"]);
-    let request = file(&store, "el_1");
-    assert!(request.listed_without);
-    drop(store);
-    let target = Scratch::directory("access-import-target");
-    let target = target.path().join("store.db");
-    crate::import_store::import_store(source.path(), &target).unwrap();
-    let imported = open_store(&plexus_store_descriptor(target.to_str().unwrap())).unwrap();
-    assert_eq!(open(&imported), Some(request));
-    let known = imported.known_sign_in(OWNER, ID).unwrap().unwrap();
-    assert_eq!(known.signed_in_at_ms, Some(11));
 }
