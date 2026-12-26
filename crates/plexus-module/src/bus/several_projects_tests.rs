@@ -1,8 +1,8 @@
 //! An event of a repository that several projects of the person have.
 
 use super::tests::{
-    insert_poll_event_at, insert_test_event, seed_connection_and_subscription, test_store,
-    MockPublisher,
+    insert_poll_event_at, insert_test_event, insert_test_event_at,
+    seed_connection_and_subscription, test_store, MockPublisher,
 };
 use super::*;
 use cortexkit_bus_trait::Message;
@@ -29,13 +29,16 @@ fn seen(message: &Message) -> (String, String, String, BTreeMap<String, String>)
 fn one_event(name: &str, others: Option<&str>) -> (Scratch, Arc<PlexusStore>) {
     let (scratch, store) = test_store(name);
     let sub = seed_connection_and_subscription(&store, "conn-1");
-    insert_test_event(
+    // The time is in the notice, so every store gets the same one.
+    static OBSERVED: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    insert_test_event_at(
         &store,
         &sub,
         &key(),
         EVENT,
         "example/app",
         &json!({"number": 7}),
+        *OBSERVED.get_or_init(plexus_core::now_ms),
     );
     set_others(&scratch, others);
     (scratch, store)

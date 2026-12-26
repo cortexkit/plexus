@@ -1060,6 +1060,10 @@ async fn inconclusive_public_check_pauses_then_resumes() {
     let set_public_check = |when| {
         db.execute("UPDATE github_outside_watches SET last_public_check_at_ms=?1,last_public_attempt_at_ms=?1", [when]).unwrap()
     };
+    // The poll below reads the real clock, so the last attempt goes back instead.
+    let an_hour_passes = || {
+        db.execute("UPDATE github_outside_watches SET last_public_attempt_at_ms=last_public_attempt_at_ms-?1", [hour]).unwrap()
+    };
     set_public_check(now - 2 * hour);
     let housekeep = |at| {
         plexus_core::github_watch::housekeeping_at_for_test(&f.runtime.runtime.engine, at).unwrap()
@@ -1107,7 +1111,8 @@ async fn inconclusive_public_check_pauses_then_resumes() {
         "",
         MockResponse::Success(json!({"issues":[]})),
     );
-    housekeep(now + hour);
+    an_hour_passes();
+    housekeep(now);
     assert!(matches!(
         poller.poll_once(OWNER, &sub.subscription_id),
         plexus_core::PollCycle::Completed { .. }
@@ -1139,7 +1144,8 @@ async fn inconclusive_public_check_pauses_then_resumes() {
         "",
         MockResponse::Success(json!({"private":false,"id":101})),
     );
-    housekeep(now + hour);
+    an_hour_passes();
+    housekeep(now);
     assert!(matches!(
         poller.poll_once(OWNER, &sub.subscription_id),
         plexus_core::PollCycle::Completed { .. }

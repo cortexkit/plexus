@@ -6,6 +6,7 @@ use serde_json::Value;
 use tokio::time::Instant;
 
 use super::INGEST;
+use crate::clock::is_due;
 use crate::github_identity::{ModuleCallError, SubcPrefrontalRoutePeer};
 use crate::storage::PlexusStore;
 
@@ -132,18 +133,23 @@ impl UsageDrain {
     }
 
     fn pass(&mut self, now_ms: &impl Fn() -> i64) -> Result<Option<Duration>, StoreError> {
-        self.store
-            .hasten_misdated_usage(LONGEST_RETRY_MS as i64, now_ms())?;
         let rows = self.store.pending_usage(BATCH)?;
         let Some(first) = rows.first() else {
             self.unreachable_failures = 0;
             return Ok(None);
         };
-        if first.next_attempt_at_ms > now_ms() {
-            // Every queued report waits for its own retry. A new one may wake
-            // the queue.
-            self.unreachable_failures = 0;
-            return Ok(Some(delay_until(first.next_attempt_at_ms, now_ms())));
+        let now = now_ms();
+        if first.next_attempt_at_ms > now {
+            if !is_due(first.next_attempt_at_ms, LONGEST_RETRY_MS as i64, now) {
+                // Every queued report waits for its own retry. A new one may wake
+                // the queue.
+                self.unreachable_failures = 0;
+                return Ok(Some(delay_until(first.next_attempt_at_ms, now)));
+            }
+            // Its time was set with a wrong clock.
+            self.store
+                .hasten_misdated_usage(LONGEST_RETRY_MS as i64, now)?;
+            return self.pass(now_ms);
         }
 
         // Do not wait on the owner while holding a store transaction. When no
@@ -233,8 +239,10 @@ impl UsageDrain {
     }
 }
 
+/// Never longer than a retry takes, so that a wrong time is found by the next pass.
 fn delay_until(at: i64, now: i64) -> Duration {
-    Duration::from_millis(at.saturating_sub(now).max(0) as u64)
+    let wait = at.saturating_sub(now).clamp(0, LONGEST_RETRY_MS as i64);
+    Duration::from_millis(wait as u64)
 }
 
 fn earlier(current: Option<i64>, at: i64) -> Option<i64> {

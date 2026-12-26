@@ -341,14 +341,18 @@ async fn a_declined_card_sends_the_service_no_answer() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_waiting_for_its_card_is_recalled_without_a_second_question() {
     let rig = rig("pending", vec![declared_question()]);
-    for _ in 0..2 {
+    for calls in 1..=2 {
         let reply = rig.search(scope(None)).await;
         assert_eq!(
             reply["structuredContent"]["code"], "access_pending",
             "{reply}"
         );
         assert_eq!(rig.received().len(), 1);
-        assert_eq!(rig.filed().len(), 1);
+        // Filed again under the same key, it is the same card: Approvals hears
+        // that a call waits for it again.
+        let filed = rig.filed();
+        assert_eq!(filed.len(), calls);
+        assert_eq!(filed[calls - 1]["dedup_key"], filed[0]["dedup_key"]);
     }
 }
 

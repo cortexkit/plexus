@@ -857,9 +857,8 @@ async fn a_rule_that_lost_its_connection_can_still_be_removed_but_not_set() {
         .unwrap();
     assert_eq!(set.err(), unknown);
 
-    let removed = f
-        .store
-        .remove_policy_audited("direct", &policy, None, &|_| {
+    let remove = |confirmed: Option<&plexus_core::PolicyRecord>| {
+        let audit = |_: &plexus_core::storage::PolicySummary| {
             plexus_core::AuditRecord::ceremony(
                 "direct",
                 None,
@@ -868,9 +867,18 @@ async fn a_rule_that_lost_its_connection_can_still_be_removed_but_not_set() {
                 "write",
                 None,
             )
-        })
-        .unwrap();
-    assert_eq!(removed, plexus_core::storage::LooseningWrite::Written(true));
+        };
+        f.store
+            .remove_policy_audited("direct", &policy, confirmed, &audit)
+            .unwrap()
+    };
+    let plexus_core::storage::LooseningWrite::NeedsCheck(stored) = remove(None) else {
+        panic!("an allow is only removed with the person");
+    };
+    assert_eq!(
+        remove(Some(&stored)),
+        plexus_core::storage::LooseningWrite::Written(true)
+    );
     assert!(f.store.list_policies("direct", None).unwrap().is_empty());
 }
 

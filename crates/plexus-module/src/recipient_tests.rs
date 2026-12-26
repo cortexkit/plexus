@@ -477,7 +477,7 @@ async fn target_rules_cover_recipients_under_default_ask_first() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn block_overrides_stored_approval_without_consuming_or_sending() {
+async fn a_block_ends_a_stored_approval_and_nothing_is_sent() {
     // A current block refuses even a call approved earlier, for every action;
     // an earlier approval must not bypass the operator's later restriction.
     for declared in [false, true] {
@@ -503,7 +503,7 @@ async fn block_overrides_stored_approval_without_consuming_or_sending() {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(status, "approved");
+        assert_eq!(status, "cancelled");
         assert!(f.transport.requests().is_empty());
         assert_eq!(f.count("reservations"), 0);
     }

@@ -2347,7 +2347,8 @@ mod tests {
                         "connection_id",
                         "subscription_id",
                         "project",
-                        "event_name"
+                        "event_name",
+                        "other_projects"
                     ],
                     "access metadata must never select payload"
                 );

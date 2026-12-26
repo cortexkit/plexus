@@ -660,7 +660,7 @@ pub fn insert_test_event(
     insert_test_event_at(store, sub_id, key, event_name, repo, payload, now_ms());
 }
 
-fn insert_test_event_at(
+pub(super) fn insert_test_event_at(
     store: &PlexusStore,
     sub_id: &str,
     key: &str,
