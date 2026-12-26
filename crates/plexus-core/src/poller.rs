@@ -1701,9 +1701,9 @@ fn retain_unstored_established_events<E>(
     )
 }
 
-/// A webhook can store this revision under its delivery id, so payload lookups
-/// by polling's vendor item id cannot find it. Mirror the subscription/key
-/// insert check before spending actor reads, keeping event/identity alignment.
+/// A webhook describes the same revision in another form than a list does, so a
+/// comparison of payloads cannot find it. Mirror the subscription/key insert
+/// check before spending actor reads, keeping event/identity alignment.
 fn retain_unstored_keyed_events<E>(
     events: &mut Vec<DerivedEvent>,
     identities: &mut Vec<Option<PollEventIdentity>>,

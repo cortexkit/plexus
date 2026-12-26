@@ -16,6 +16,48 @@ const RECORDED_CI_ATTEMPTS_SQL: &str = "SELECT o.repo_id, json_extract(e.payload
    AND s.action = 'list_workflow_runs' AND e.item_kind = 'ci_run'
    AND o.event_name = ?3";
 
+// Failed run attempts that only a webhook brought and of which no failed job is
+// stored. A poll stores a run as `run:<id>:<attempt>` and reads its jobs in the
+// same cycle; a webhook's row has the delivery's id there, also in the copy that
+// another computer gets. An attempt is due ?4 ms after it ended, or when it was
+// stored if that was later.
+//
+// Two bounds only keep the search short: ?2 for the runs, and the run's start
+// for its jobs, less an hour in case this computer's clock is wrong.
+const UNEXPLAINED_CI_FAILURES_SQL: &str =
+    "SELECT o.repo_id, json_extract(e.payload,'$.id'), json_extract(e.payload,'$.run_attempt'),
+        e.activity_at_ms
+ FROM trigger_subscriptions s
+ CROSS JOIN trigger_events e ON e.principal = s.principal
+      AND e.subscription_id = s.subscription_id AND e.created_at_ms >= ?2
+ CROSS JOIN event_outbox o ON o.event_key = e.event_key
+ WHERE lower(json_extract(s.fixed_args,'$.owner') || '/' ||
+             json_extract(s.fixed_args,'$.repo')) = ?1
+   AND s.action = 'list_workflow_runs' AND e.item_kind = 'ci_run'
+   AND e.vendor_event_id NOT LIKE 'run:%'
+   AND json_extract(e.payload,'$.conclusion') IN ('failure','timed_out')
+   AND max(e.created_at_ms, e.activity_at_ms + ?4) > ?3
+   AND max(e.created_at_ms, e.activity_at_ms + ?4) <= ?5
+   AND NOT EXISTS (SELECT 1 FROM trigger_events j
+       WHERE j.principal = s.principal AND j.subscription_id = s.subscription_id
+         AND j.created_at_ms >= coalesce(strftime('%s',
+             json_extract(e.payload,'$.run_started_at')) * 1000 - 3600000, 0)
+         AND j.item_kind = 'ci_job'
+         AND json_extract(j.payload,'$.conclusion') IN ('failure','timed_out')
+         AND coalesce(json_extract(j.payload,'$.run_id'),
+             json_extract(j.payload,'$.run.run_id')) = json_extract(e.payload,'$.id')
+         AND coalesce(json_extract(j.payload,'$.run_attempt'),
+             json_extract(j.payload,'$.run.run_attempt'))
+             = json_extract(e.payload,'$.run_attempt'))";
+
+/// A failed run attempt whose failed job this store doesn't have.
+pub(crate) struct UnexplainedCiFailure {
+    pub(crate) repo_id: i64,
+    pub(crate) run_id: i64,
+    pub(crate) run_attempt: i64,
+    pub(crate) ended_at_ms: i64,
+}
+
 struct EventsConsumeGrant {
     owner: String,
     connection_id: String,
@@ -97,9 +139,11 @@ fn insert_event_row(
 }
 
 /// How a polled issue or pull request moved between open and closed since the
-/// version this watch stored last. GitHub's issue list doesn't say when an issue
-/// was closed, so the item alone can't show it. `None` when nothing was stored
-/// before, or when the state is the same.
+/// newest version this watch has stored. GitHub's issue list doesn't say when an
+/// issue was closed, so the item alone can't show it. The item's own time
+/// decides which version is the newest: after an outage the relay delivers old
+/// versions when polling has stored a newer one already. `None` when nothing was
+/// stored before, or when the state is the same.
 fn polled_state_change(
     conn: &rusqlite::Connection,
     connection_id: &str,
@@ -115,7 +159,7 @@ fn polled_state_change(
             "SELECT json_extract(payload, '$.state') FROM trigger_events
              WHERE connection_id = ?1 AND subscription_id = ?2
                AND vendor_event_id = ?3 AND kind = 'event'
-             ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+             ORDER BY activity_at_ms DESC, created_at_ms DESC, rowid DESC LIMIT 1",
             (connection_id, subscription_id, vendor_event_id),
             |row| row.get(0),
         )
@@ -577,9 +621,9 @@ impl PlexusStore {
         })
     }
 
-    /// Identify keys already stored in this subscription, including webhook
-    /// deliveries whose vendor id differs from polling's item number. This is
-    /// the same subscription/key check used by insert-time deduplication.
+    /// Identify keys already stored in this subscription, including those of
+    /// webhooks, whose payload differs from the polled one. This is the same
+    /// subscription/key check used by insert-time deduplication.
     pub(crate) fn stored_event_keys(
         &self,
         subscription_id: &str,
@@ -623,6 +667,41 @@ impl PlexusStore {
                         .map(|(run, attempt)| (repo_id, run, attempt)))
                 },
             )?;
+            rows.filter_map(Result::transpose).collect()
+        })
+    }
+
+    /// Failed attempts of `repo` that a webhook brought without any failed job,
+    /// and that became due after `after_ms` and by `by_ms`. An attempt is due
+    /// `delay_ms` after it ended, or when it was stored if that was later. So
+    /// each one is named once while the caller asks for one span after the other.
+    pub(crate) fn unexplained_ci_failures(
+        &self,
+        repo: &str,
+        delay_ms: i64,
+        after_ms: i64,
+        by_ms: i64,
+    ) -> Result<Vec<UnexplainedCiFailure>, StoreError> {
+        // Nothing stored before this can still become due: a run is stored
+        // after it ended, if the clocks agree to within an hour.
+        let stored_since = after_ms.saturating_sub(delay_ms).saturating_sub(3_600_000);
+        self.inner.with_read(|conn| {
+            let mut query = conn.prepare(UNEXPLAINED_CI_FAILURES_SQL)?;
+            let rows = query.query_map((repo, stored_since, after_ms, delay_ms, by_ms), |row| {
+                // An event from another computer can lack its body, which was
+                // too large to send. Then it doesn't say which run it is.
+                let (Ok(run_id), Ok(run_attempt)) =
+                    (row.get_ref(1)?.as_i64(), row.get_ref(2)?.as_i64())
+                else {
+                    return Ok(None);
+                };
+                Ok(Some(UnexplainedCiFailure {
+                    repo_id: row.get(0)?,
+                    run_id,
+                    run_attempt,
+                    ended_at_ms: row.get(3)?,
+                }))
+            })?;
             rows.filter_map(Result::transpose).collect()
         })
     }

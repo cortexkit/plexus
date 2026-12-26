@@ -750,13 +750,16 @@ impl PlexusStore {
                         );
                     }
                 }
-                Some(Stub::Oversized) => {
-                    marker_reason = "oversized";
+                Some(stub @ (Stub::Oversized | Stub::RateLimited)) => {
+                    marker_reason = match stub {
+                        Stub::Oversized => "oversized",
+                        _ => "rate_limited",
+                    };
                     due_watches += reread(conn, event)?;
-                }
-                Some(Stub::RateLimited) => {
-                    marker_reason = "rate_limited";
-                    due_watches += reread(conn, event)?;
+                    if source == GITHUB_SOURCE && could_be_announced(event) {
+                        let named = repository(&event.body).map(|(_, id)| id);
+                        github_app::mark_gap(conn, named, received)?;
+                    }
                 }
                 Some(Stub::Overflow) if app.is_some() => {
                     marker_reason = "overflow";
@@ -962,6 +965,28 @@ pub(super) fn covers_poll_watch(
     Ok(watch(conn, repo, action)?.is_some_and(|target| {
         target.principal == principal && target.subscription == subscription_id
     }))
+}
+
+/// Whether a delivery that came without its content can have been one that
+/// would have become a notice. The relay keeps the event's name, and its action
+/// unless that was too long.
+fn could_be_announced<I>(event: &Event<I>) -> bool {
+    let action = |wanted: &str| {
+        event
+            .action
+            .as_deref()
+            .is_none_or(|action| action == wanted)
+    };
+    match event.event.as_str() {
+        "issues"
+        | "issue_comment"
+        | "pull_request"
+        | "pull_request_review"
+        | "pull_request_review_comment" => true,
+        "release" => action("published"),
+        "workflow_run" | "workflow_job" => action("completed"),
+        _ => false,
+    }
 }
 
 type EventShape = (
@@ -1255,21 +1280,36 @@ fn admit<I>(
     if on_pull_request {
         // A PR conversation comment contains an issue timestamp, not the PR's
         // canonical timestamp. Let the PR poll publish and enrich the change
-        // instead of emitting a second event under an issue key.
-        let queued = conn.execute("UPDATE trigger_subscriptions SET last_polled_at_ms=NULL, relay_poll_retry_s=0
-            WHERE status='active' AND action='list_pull_requests'
-            AND lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1)
-            AND EXISTS (SELECT 1 FROM connections c WHERE c.principal=trigger_subscriptions.principal
-                AND c.connection_id=trigger_subscriptions.connection_id AND c.status='active'
-                AND c.app_key IN ('github','github_actions'))", [&repo])?;
-        *due_watches += queued;
-        if queued > 0 {
+        // instead of emitting a second event under an issue key. A watch of
+        // single pull requests outside the projects is polled soon as well
+        // when it follows this one, but it speaks only to the flow that made
+        // it, so the project still needs its own notice.
+        let queued = conn
+            .prepare(
+                "UPDATE trigger_subscriptions SET last_polled_at_ms=NULL, relay_poll_retry_s=0
+                 WHERE status='active' AND action='list_pull_requests'
+                 AND lower(json_extract(fixed_args,'$.owner') || '/' || json_extract(fixed_args,'$.repo'))=lower(?1)
+                 AND (outside_github_watch=0 OR EXISTS (SELECT 1 FROM github_outside_watches w
+                     WHERE w.subscription_id=trigger_subscriptions.subscription_id
+                       AND w.number=?2 AND w.expires_at_ms>?3))
+                 AND EXISTS (SELECT 1 FROM connections c WHERE c.principal=trigger_subscriptions.principal
+                     AND c.connection_id=trigger_subscriptions.connection_id AND c.status='active'
+                     AND c.app_key IN ('github','github_actions'))
+                 RETURNING outside_github_watch=0",
+            )?
+            .query_map((&repo, event.body["issue"]["number"].as_i64(), now_ms()), |row| {
+                row.get(0)
+            })?
+            .collect::<rusqlite::Result<Vec<bool>>>()?;
+        *due_watches += queued.len();
+        if queued.contains(&true) || (app_watch.is_none() && !queued.is_empty()) {
             return Ok(Err(DropReason::PrCommentReread));
         }
         if app_watch.is_none() {
             return Ok(Err(DropReason::UnwatchedRepository));
         }
-        // Nobody polls the pull request, so the event itself has to do.
+        // Nobody polls the pull request for the project, so the event itself
+        // has to do.
     }
     let commented = on_pull_request.then(|| commented_pull_request(&event.body["issue"]));
     let shape = match &commented {
@@ -1390,6 +1430,15 @@ fn admit<I>(
     // the same second share a key: the second is treated as a duplicate and its
     // sender is lost. Polling behaves the same way, because a duplicate insert
     // never rewrites a stored row.
+    //
+    // Polling names an issue or a pull request by its number and compares each
+    // version with the one stored last. A webhook's version goes under the same
+    // name, so that it is part of that history; the delivery has a column of
+    // its own. A dequeue isn't a version of the pull request: it has no state,
+    // and its time is not the pull request's.
+    let item_number = (matches!(item_kind, "issue" | "pull_request") && !dequeued)
+        .then(|| payload["number"].to_string());
+    let vendor_event_id = item_number.as_deref().unwrap_or(&event.delivery_id);
     let mut inserted_any = false;
     let mut duplicate_event_id = None;
     let mut delivery_id = Some(event.delivery_id.as_str());
@@ -1412,7 +1461,7 @@ fn admit<I>(
             &target.subscription,
             &KeyedPollEventInput {
                 event: PollEventInput {
-                    vendor_event_id: &event.delivery_id,
+                    vendor_event_id,
                     payload,
                     observed_at_ms: received,
                     item_kind: Some(item_kind),
@@ -1623,6 +1672,9 @@ fn insert_review_notice<I>(
 mod tests {
     mod dequeue_tests {
         include!("relay_dequeue_tests.rs");
+    }
+    mod item_version_tests {
+        include!("relay_item_version_tests.rs");
     }
     use super::*;
 

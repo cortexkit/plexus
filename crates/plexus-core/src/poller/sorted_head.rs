@@ -1,5 +1,6 @@
 use super::{
-    read_i64, CursorAdvance, CursorError, PollShape, SortedHeadStrategy, WATERMARK_MS_KEY,
+    read_i64, CursorAdvance, CursorError, DropReason, PollShape, SortedHeadStrategy,
+    WATERMARK_MS_KEY,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -64,7 +65,15 @@ impl<'a> SortedHeadScan<'a> {
             self.strategy
                 .derive_items(self.prior, &items[..count], full, Some(&mut self.seen))?;
         self.remaining -= count;
-        let needs_more = page.coverage_gap.is_some() && self.remaining > 0;
+        // A row just below the watermark can have become visible only now, so
+        // the scan goes on until it meets a row that is too old for that. The
+        // gap keeps its own condition: it says that news past the watermark may
+        // be unread, and one row below the watermark rules that out.
+        let past_late_rows = page
+            .dropped
+            .iter()
+            .any(|(_, reason)| *reason == DropReason::OlderThanWatermark);
+        let needs_more = full && !past_late_rows && self.remaining > 0;
         if let Some(advance) = self.advance.as_mut() {
             // Freeze the watermark at page 1. An update can lift an unread item
             // to a page we already read. Its new timestamp is at or after the
@@ -75,7 +84,7 @@ impl<'a> SortedHeadScan<'a> {
             advance.events.extend(page.events);
             advance.dropped.extend(page.dropped);
             advance.items_examined += page.items_examined;
-            advance.coverage_gap = page.coverage_gap;
+            advance.coverage_gap = advance.coverage_gap.take().and(page.coverage_gap);
         } else {
             self.advance = Some(page);
         }

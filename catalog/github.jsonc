@@ -126,7 +126,8 @@
     // has still changed, and omitting it would silently drop exactly the updates
     // most worth seeing. The first poll reads the full depth in one call because
     // it emits every item it sees. Later polls read perPage items at a time: a
-    // short page or a timestamp strictly before the watermark ends the scan.
+    // short page or a timestamp more than a minute before the watermark ends the
+    // scan, because GitHub can show an item up to that much late.
     // A full scan of depth items ending at or after the watermark records a gap:
     // unseen changes may remain, including edits tied at the watermark.
     {

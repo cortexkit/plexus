@@ -101,21 +101,17 @@ pub(super) const WAITS_BESIDE_THE_APP: &str = "(EXISTS (SELECT 1 FROM github_app
         AND c.connection_id=s.connection_id AND c.status='auth_required'
         AND c.app_key IN ('github','github_actions')))";
 
-/// SQL for a repository, named by the column `$name`, that has an active
-/// watch of its own on a connection that works.
-macro_rules! polled {
-    ($name:literal) => {
-        concat!(
-            "EXISTS (SELECT 1 FROM trigger_subscriptions s JOIN connections c
-                ON c.principal=s.principal AND c.connection_id=s.connection_id
-                WHERE s.status='active' AND s.outside_github_watch=0 AND c.status='active'
-                  AND c.app_key IN ('github','github_actions')
-                  AND lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))=lower(",
-            $name,
-            "))"
-        )
-    };
-}
+/// SQL for an app watch `w` whose repository is polled in full: its issues and
+/// its pull requests are each read again by a working watch of the whole
+/// repository. A watch of one of them, of releases or of single items leaves
+/// changes that only the app brings.
+const POLLED_IN_FULL: &str = "NOT EXISTS (
+    SELECT 1 FROM (SELECT 'list_issues' AS action UNION ALL SELECT 'list_pull_requests') needed
+    WHERE NOT EXISTS (SELECT 1 FROM trigger_subscriptions s JOIN connections c
+        ON c.principal=s.principal AND c.connection_id=s.connection_id
+        WHERE s.action=needed.action AND s.status='active' AND s.outside_github_watch=0
+          AND c.status='active' AND c.app_key IN ('github','github_actions')
+          AND lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo'))=lower(w.repository)))";
 
 fn read_repositories(conn: &Connection) -> rusqlite::Result<Vec<AppRepository>> {
     conn.prepare(
@@ -324,9 +320,10 @@ pub(super) fn forget_unused_place(
     Ok(())
 }
 
-/// The relay lost events. A repository with a polled watch catches up by
-/// itself. For the others, remember it until an event can say it, and record
-/// the time that isn't covered. `repository` limits it to one of them.
+/// The relay lost events, or left out what one of them said. A repository that
+/// is polled in full catches up by itself. For the others, remember it until an
+/// event can say it, and record the time that isn't covered. `repository`
+/// limits it to one of them.
 pub(super) fn mark_gap(
     conn: &Connection,
     repository: Option<i64>,
@@ -334,10 +331,7 @@ pub(super) fn mark_gap(
 ) -> rusqlite::Result<()> {
     let watches = read_watches(
         conn,
-        concat!(
-            "(?1 IS NULL OR w.repo_id=?1) AND NOT ",
-            polled!("w.repository")
-        ),
+        &format!("(?1 IS NULL OR w.repo_id=?1) AND NOT ({POLLED_IN_FULL})"),
         [repository],
     )?;
     for watch in watches {
