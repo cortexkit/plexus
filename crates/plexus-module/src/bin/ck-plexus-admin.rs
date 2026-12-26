@@ -136,57 +136,17 @@ impl Failure {
     }
 }
 
-const USAGE: &str = "\
+/// The head of the help. The list of commands follows, from [`COMMANDS`].
+const USAGE_HEAD: &str = "\
 ck plexus-admin — manage Service Connections from the terminal
 
 usage: ck plexus-admin <command> [--subc <connection file>] [flags]
 
 commands:
-  label-add          add a label to a connection after you verify it's you (or --dry-run)
-  label-remove       remove a connection label without asking you to verify it's you
-  grant-label        grant a module named actions for a label after you verify it's you (or --dry-run)
-  import-store   offline cutover to a new store (no --subc required)
-  issue-ticket   place a vault credential reference and issue a binding ticket
-  rebind-credential replace a connection's credential reference (preview by default)
-  grant          mint authority for a connection, bounded by its ceiling
-  widen-ceiling  add reviewed actions to a connection ceiling (preview by default)
-  revoke-grant   remove a grant at once after you verify it's you (if found)
-  list-grants    show every grant held, with its vendor and state
-  set-policy     create or update a policy for matching actions
-  list-policies  show policies with their vendor and derived state
-  remove-policy  remove a policy (idempotent)
-  review-action  show the pinned and current schema, with property-level diff
-  repin-action   re-pin one action after reviewing its current schema
-  handle-grant   add write abilities, poll reads, or Fonso bot reads to imported
-                 GitHub handles
-  handle-unbind  remove one repository from a GitHub handle
-  handle-bind    bind more repositories to one imported GitHub handle
-  delete-connection
-                 delete a connection that has no live grants left
-  set-web-search-limit
-                  set a web search backend's calls per minute
-  set-web-search-order set the web search provider order
-  set-web-search-allowance set a provider's monthly search limit
-  add-web-search-provider
-                 connect a web search provider and grant its callers after you
-                 verify it's you once (preview by default)
-  add-write-connection
-                 enroll a write-capable connection and the authority its Fonsos
-                 use after you verify it's you once (preview by default)
-  add-poll-connection
-                 enroll a polled connection and its event consumers after you
-                 verify it's you once (preview by default)
-  widen-and-grant
-                 widen a connection ceiling and grant the added actions in one
-                 transaction after you verify it's you once (preview by default)
-  onboard-github-bot
-                 import, prove, bind and grant one GitHub App handle after you
-                 verify it's you once (preview by default)
-  github-watch export
-                 print a versioned plan for mirrored GitHub watches, without secrets
-  github-watch provision --plan <file> [--apply]
-                 preview local watch provisioning; --apply verifies it's you once
+";
 
+/// What follows the list of commands.
+const USAGE: &str = "
 Composite commands ask you to verify it's you once for the whole change.
 The single-step commands they combine stay available as the manual fallback.
 
@@ -456,11 +416,11 @@ onboard-github-bot --inventory <file> --actions a,b --carrier <principal>
 
 fn run(arguments: &[String]) -> Result<(), Failure> {
     let Some(command) = arguments.first() else {
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         return Err(Failure::usage("a command is required"));
     };
     if command == "--help" || command == "-h" || command == "help" {
-        println!("{USAGE}");
+        println!("{}", usage());
         return Ok(());
     }
     if command_spec(command).is_none()
@@ -468,7 +428,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             .iter()
             .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
     {
-        println!("{USAGE}");
+        println!("{}", usage());
         return Ok(());
     }
     if command == "--version" {
@@ -630,7 +590,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         "widen-and-grant" => widen_and_grant_request(&flags)?,
         "onboard-github-bot" => onboard_github_bot_request(&flags)?,
         other => {
-            eprintln!("{USAGE}");
+            eprintln!("{}", usage());
             return Err(Failure::usage(format!("unknown command '{other}'")));
         }
     };
@@ -821,6 +781,7 @@ mod github_watch_cli_tests {
 
 struct CommandSpec {
     name: &'static str,
+    /// What it does, for the list of commands and, as a sentence, for its own help.
     description: &'static str,
     flags: &'static [&'static str],
     subcommands: &'static [(&'static str, &'static str)],
@@ -836,15 +797,37 @@ macro_rules! command {
 }
 
 const COMMANDS: &[CommandSpec] = &[
-    command!("github-watch", "Provision another computer for mirrored GitHub watches", ["--plan", "--apply"], ["export" => "Print a secret-free JSON plan", "provision" => "Preview or apply a GitHub watch plan"]),
+    command!(
+        "label-add",
+        "add a label to a connection after you verify it's you (or --dry-run)",
+        ["--connection", "--label", "--dry-run"]
+    ),
+    command!(
+        "label-remove",
+        "remove a connection label without asking you to verify it's you",
+        ["--connection", "--label"]
+    ),
+    command!(
+        "grant-label",
+        "grant a module named actions for a label after you verify it's you (or --dry-run)",
+        [
+            "--grantee",
+            "--label",
+            "--kind",
+            "--actions",
+            "--label-connections",
+            "--widen",
+            "--dry-run"
+        ]
+    ),
     command!(
         "import-store",
-        "Import an old store offline",
+        "offline cutover to a new store (no --subc required)",
         ["--from", "--to"]
     ),
     command!(
         "issue-ticket",
-        "Issue a connection binding ticket",
+        "place a vault credential reference and issue a binding ticket",
         [
             "--app",
             "--actions",
@@ -857,31 +840,13 @@ const COMMANDS: &[CommandSpec] = &[
         ]
     ),
     command!(
-        "label-add",
-        "Add a label to a connection",
-        ["--connection", "--label", "--dry-run"]
-    ),
-    command!(
-        "label-remove",
-        "Remove a connection label",
-        ["--connection", "--label"]
-    ),
-    command!(
-        "grant-label",
-        "Grant authority for a label",
-        [
-            "--grantee",
-            "--label",
-            "--kind",
-            "--actions",
-            "--label-connections",
-            "--widen",
-            "--dry-run"
-        ]
+        "rebind-credential",
+        "replace a connection's credential reference (preview by default)",
+        ["--connection", "--credential-id", "--apply"]
     ),
     command!(
         "grant",
-        "Mint authority for a connection",
+        "mint authority for a connection, bounded by its ceiling",
         [
             "--connection",
             "--actions",
@@ -892,36 +857,44 @@ const COMMANDS: &[CommandSpec] = &[
         ]
     ),
     command!(
+        "widen-ceiling",
+        "add reviewed actions to a connection ceiling (preview by default)",
+        ["--connection", "--actions", "--apply"]
+    ),
+    command!(
         "revoke-grant",
-        "Remove a grant after you verify it's you",
+        "remove a grant at once after you verify it's you (if found)",
         ["--grant"]
     ),
     command!(
-        "widen-ceiling",
-        "Add actions to a connection ceiling",
-        ["--connection", "--actions", "--apply"]
+        "list-grants",
+        "show every grant held, with its vendor and state",
+        ["--connection", "--all"]
     ),
-    command!("list-grants", "List grants", ["--connection", "--all"]),
     command!(
         "set-policy",
-        "Create or update a policy",
+        "create or update a policy for matching actions",
         ["--connection", "--action", "--effect", "--expires-ms"]
     ),
-    command!("list-policies", "List policies", ["--connection", "--all"]),
-    command!("remove-policy", "Remove a policy", ["--policy"]),
+    command!(
+        "list-policies",
+        "show policies with their vendor and derived state",
+        ["--connection", "--all"]
+    ),
+    command!("remove-policy", "remove a policy (idempotent)", ["--policy"]),
     command!(
         "review-action",
-        "Review an action schema",
+        "show the pinned and current schema, with property-level diff",
         ["--connection", "--action"]
     ),
     command!(
         "repin-action",
-        "Repin a reviewed action schema",
+        "re-pin one action after reviewing its current schema",
         ["--connection", "--action", "--expected-hash"]
     ),
     command!(
         "handle-grant",
-        "Grant authority to GitHub handles",
+        "add write abilities, poll reads, or Fonso bot reads to imported GitHub handles",
         [
             "--handle",
             "--all-handles",
@@ -933,48 +906,43 @@ const COMMANDS: &[CommandSpec] = &[
         ]
     ),
     command!(
-        "handle-bind",
-        "Bind repositories to a GitHub handle",
-        ["--handle", "--repositories", "--apply"]
-    ),
-    command!(
         "handle-unbind",
-        "Unbind a repository from a GitHub handle",
+        "remove one repository from a GitHub handle",
         ["--handle", "--repo", "--apply"]
     ),
     command!(
+        "handle-bind",
+        "bind more repositories to one imported GitHub handle",
+        ["--handle", "--repositories", "--apply"]
+    ),
+    command!(
         "delete-connection",
-        "Delete a connection",
+        "delete a connection that has no live grants left",
         ["--connection", "--apply"]
     ),
     command!(
-        "rebind-credential",
-        "Replace a connection credential",
-        ["--connection", "--credential-id", "--apply"]
-    ),
-    command!(
         "set-web-search-limit",
-        "Set web search call limits",
+        "set a web search backend's calls per minute",
         ["--backend", "--per-caller", "--per-backend", "--apply"]
     ),
     command!(
         "set-web-search-order",
-        "Set web search provider order",
+        "set the web search provider order",
         ["--clear", "--apply"]
     ),
     command!(
         "set-web-search-allowance",
-        "Set a web search provider allowance",
+        "set a provider's monthly search limit",
         ["--clear", "--apply"]
     ),
     command!(
         "add-web-search-provider",
-        "Connect a web search provider",
+        "connect a web search provider and grant its callers after you verify it's you once (preview by default)",
         ["--grantee", "--instance-url", "--with-key", "--apply"]
     ),
     command!(
         "add-write-connection",
-        "Enroll a write-capable connection",
+        "enroll a write-capable connection and the authority its Fonsos use after you verify it's you once (preview by default)",
         [
             "--app",
             "--actions",
@@ -990,7 +958,7 @@ const COMMANDS: &[CommandSpec] = &[
     ),
     command!(
         "add-poll-connection",
-        "Enroll a polled connection",
+        "enroll a polled connection and its event consumers after you verify it's you once (preview by default)",
         [
             "--app",
             "--actions",
@@ -1003,7 +971,7 @@ const COMMANDS: &[CommandSpec] = &[
     ),
     command!(
         "widen-and-grant",
-        "Widen a ceiling and grant its actions",
+        "widen a connection ceiling and grant the added actions in one transaction after you verify it's you once (preview by default)",
         [
             "--connection",
             "--actions",
@@ -1015,7 +983,7 @@ const COMMANDS: &[CommandSpec] = &[
     ),
     command!(
         "onboard-github-bot",
-        "Import and grant a GitHub bot handle",
+        "import, prove, bind and grant one GitHub App handle after you verify it's you once (preview by default)",
         [
             "--inventory",
             "--actions",
@@ -1028,7 +996,52 @@ const COMMANDS: &[CommandSpec] = &[
             "--apply"
         ]
     ),
+    command!(
+        "github-watch",
+        "provision another computer for mirrored GitHub watches",
+        ["--plan", "--apply"],
+        [
+            "export" => "print a versioned plan for mirrored GitHub watches, without secrets",
+            "provision" => "preview local watch provisioning from the file --plan names; --apply verifies it's you once"
+        ]
+    ),
 ];
+
+/// The top-level help.
+fn usage() -> String {
+    let mut commands = String::new();
+    for spec in COMMANDS {
+        if spec.subcommands.is_empty() {
+            push_command(&mut commands, spec.name, spec.description);
+        }
+        for (name, description) in spec.subcommands {
+            push_command(&mut commands, &format!("{} {name}", spec.name), description);
+        }
+    }
+    format!("{USAGE_HEAD}{commands}{USAGE}")
+}
+
+/// One command of the list: its name, then its text in a column of its own that
+/// is wrapped at 80 characters. A long name stands on a line alone.
+fn push_command(list: &mut String, name: &str, description: &str) {
+    let mut line = format!("  {name:<15}");
+    let indent = " ".repeat(17);
+    if name.len() > 14 {
+        list.push_str(&format!("  {name}\n"));
+        line = indent.clone();
+    }
+    for word in description.split_whitespace() {
+        if line.len() + word.len() > 80 {
+            list.push_str(line.trim_end());
+            list.push('\n');
+            line = indent.clone();
+        }
+        line.push_str(word);
+        line.push(' ');
+    }
+    list.push_str(line.trim_end());
+    list.push('\n');
+}
 
 fn command_spec(name: &str) -> Option<&'static CommandSpec> {
     COMMANDS.iter().find(|spec| spec.name == name)
@@ -1105,12 +1118,12 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
     println!(
         "usage: ck plexus-admin {}{child_name}{positional} [options]\n\n{}",
         spec.name,
-        child.map_or(spec.description, |(_, description)| description)
+        as_sentence(child.map_or(spec.description, |(_, description)| description))
     );
     if child.is_none() && !spec.subcommands.is_empty() {
         println!("\nsubcommands:");
         for (name, description) in spec.subcommands {
-            println!("  {name:<20} {description}");
+            println!("  {name:<20} {}", as_sentence(description));
         }
     }
     println!("\noptions:\n  -h, --help           Show this help");
@@ -2265,8 +2278,9 @@ fn grants_summary(shown: usize, hidden: usize) -> String {
 /// an operator can tell a request the module refused on its merits (for
 /// example `risk_above_ceiling`, a grant asking for more risk than the
 /// connection allows) from a store that could not be reached.
-/// The core's sentences start in lower case and have no full stop, so that a
-/// prefix can stand before them. Printed alone, they need both.
+/// The core's sentences and the texts of the commands start in lower case and
+/// have no full stop, so that something can stand before them. Printed alone,
+/// they need both.
 fn as_sentence(text: &str) -> String {
     let mut rest = text.chars();
     let first = rest.next().map(char::to_uppercase);
@@ -2975,23 +2989,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn command_table_and_top_level_usage_list_the_same_commands() {
-        let listing = USAGE
-            .split_once("commands:\n")
-            .unwrap()
-            .1
-            .split("\n\n")
-            .next()
-            .unwrap();
-        let listed: BTreeSet<_> = listing
-            .lines()
-            .filter_map(|line| line.strip_prefix("  "))
-            .filter(|line| !line.starts_with(' '))
-            .filter_map(|line| line.split_whitespace().next())
-            .collect();
-        let registered: BTreeSet<_> = COMMANDS.iter().map(|spec| spec.name).collect();
-        assert_eq!(listed, registered);
-        assert_eq!(registered.len(), COMMANDS.len(), "duplicate command name");
+    fn each_command_is_in_the_table_once_and_every_option_is_described() {
+        let names: BTreeSet<_> = COMMANDS.iter().map(|spec| spec.name).collect();
+        assert_eq!(names.len(), COMMANDS.len(), "duplicate command name");
         for spec in COMMANDS {
             for flag in spec.flags {
                 assert!(
@@ -3000,6 +3000,20 @@ mod tests {
                     spec.name
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_help_lists_a_command_in_two_columns_and_wraps_its_text() {
+        let help = usage();
+        for lines in [
+            "\ncommands:\n  label-add      add a label",
+            "\n  handle-grant   add write abilities, poll reads, or Fonso bot reads to imported\n                 GitHub handles\n",
+            "\n  delete-connection\n                 delete a connection that has no live grants left\n",
+            "\n  github-watch export\n                 print a versioned plan",
+            " once\n\nComposite commands ask you",
+        ] {
+            assert!(help.contains(lines), "{lines}\n{help}");
         }
     }
 
