@@ -2451,6 +2451,10 @@ async fn gaining_the_role_wakes_the_standby_relay() {
         redialed.is_ok(),
         "gaining the role must wake the relay before the retry timer"
     );
+    assert!(
+        status.app().wants_the_list() && !status.app().watches_current(),
+        "the app's list on a computer that stood by can be an hour old"
+    );
 }
 
 #[tokio::test]
@@ -3906,6 +3910,92 @@ async fn an_event_about_the_apps_repositories_asks_for_the_list() {
         assert_eq!(failure, Failure::Reconnecting);
         assert_eq!(status.app().wants_the_list(), expected, "{name}");
     }
+}
+
+/// A change of an issue in a repository of CortexKit's app.
+fn app_change(seq: u64, repository: i64, name: &str) -> Message {
+    let mut event: Value = serde_json::from_str(&full_event()).unwrap();
+    event["seq"] = json!(seq);
+    event["delivery_id"] = json!(format!("change-{seq}"));
+    event["body"]["repository"] = json!({"id": repository, "full_name": name});
+    Message::Text(event.to_string().into())
+}
+
+/// A connection that begins with a change in `org/mine`.
+async fn connection_with_a_change(
+    store: &Arc<PlexusStore>,
+    health: &Arc<crate::health::HealthState>,
+) -> (
+    tokio::task::JoinHandle<Failure>,
+    WebSocketStream<tokio::io::DuplexStream>,
+) {
+    let (client, mut server) = memory_sockets().await;
+    let (store, health) = (store.clone(), health.clone());
+    let task = tokio::spawn(async move {
+        consume(client, store, &health.relay, &RoleLease::test_admitted()).await
+    });
+    server.send(Message::Text(hello().into())).await.unwrap();
+    server.send(app_change(1, 1, "org/mine")).await.unwrap();
+    (task, server)
+}
+
+/// A computer takes over while its list of the app's repositories is old. A
+/// change of a repository that it doesn't know yet waits at the relay until the
+/// new list is matched with the projects, and is then announced once.
+#[tokio::test(start_paused = true)]
+async fn a_change_waits_until_the_new_watcher_knows_the_apps_repositories() {
+    use crate::github_app::tests::{list, Rig, NOW};
+
+    async fn answered(mut rig: Rig, now: i64, names: &'static [&'static str]) -> Rig {
+        // Reading the list blocks.
+        let reading = tokio::task::spawn_blocking(move || {
+            rig.answered(now, list(names));
+            rig
+        });
+        reading.await.unwrap()
+    }
+    let position = |store: &PlexusStore| {
+        let cursor = store.relay_cursor(SOURCE).unwrap().unwrap();
+        cursor.committed_seq
+    };
+    let rig = answered(Rig::new(), NOW, &[]).await;
+    let store = rig.state.store().clone();
+    let health = rig.state.health.clone();
+    health.relay.app().took_over();
+
+    // The list doesn't come. The event stays at the relay.
+    let started = tokio::time::Instant::now();
+    let (task, mut server) = connection_with_a_change(&store, &health).await;
+    assert_eq!(task.await.unwrap(), Failure::Reconnecting);
+    assert!(started.elapsed() >= APP_WATCHES_BOUND);
+    assert_eq!(position(&store), 0);
+    while let Some(Ok(message)) = server.next().await {
+        assert!(!matches!(message, Message::Text(_)), "it was acknowledged");
+    }
+
+    // The next connection gets it again, and this time the list comes.
+    let (task, mut server) = connection_with_a_change(&store, &health).await;
+    let silence = tokio::time::timeout(Duration::from_secs(10), server.next()).await;
+    assert!(silence.is_err(), "{silence:?}");
+    let _rig = answered(rig, NOW + 60_000, &["org/mine", "org/other"]).await;
+    server.send(app_change(2, 2, "org/other")).await.unwrap();
+    for seq in [1, 2] {
+        let reply = bounded(server.next()).await.unwrap().unwrap();
+        assert_eq!(
+            reply,
+            Message::Text(format!("{{\"type\":\"ack\",\"through_seq\":{seq}}}").into())
+        );
+    }
+    // Nobody owns the second repository. That is certain now.
+    assert_eq!(position(&store), 2);
+    let announced = store.drain_event_outbox(10).unwrap();
+    let repositories: Vec<_> = announced
+        .iter()
+        .map(|event| event.headers.repo.as_str())
+        .collect();
+    assert_eq!(repositories, ["org/mine"]);
+    server.close(None).await.unwrap();
+    assert_eq!(bounded(task).await.unwrap(), Failure::Reconnecting);
 }
 
 /// A connection that uses a replaced or removed sign-in ends, and the next

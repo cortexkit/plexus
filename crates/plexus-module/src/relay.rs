@@ -68,6 +68,10 @@ const OPEN_BOUND: Duration = Duration::from_secs(25);
 // this is a conservative fallback threshold, not proof an event is lost forever.
 const POLL_MISS_GRACE_MS: i64 = 120_000;
 const SUMMARY_PERIOD: Duration = Duration::from_secs(3600);
+/// How long an event waits for the app's watches after this computer took over.
+/// It ends before the relay gives up on a silent connection. The next
+/// connection gets the event again.
+const APP_WATCHES_BOUND: Duration = Duration::from_secs(30);
 const SUPERSEDED_MESSAGE: &str =
     "The relay was superseded by another computer that also watches GitHub.";
 
@@ -819,20 +823,27 @@ impl Delivery {
         matches!(self, Self::Github(event) if changes_app_repositories(event))
     }
 
+    /// `None` leaves the event open, because this computer doesn't know yet
+    /// whether a project has its repository.
     fn commit(
-        self,
+        &self,
         db: &PlexusStore,
         stream: &str,
         metadata: &AppRelayMetadata,
-    ) -> Result<CommitOutcome, cortexkit_store::StoreError> {
+        app_watches_current: bool,
+    ) -> Result<Option<CommitOutcome>, cortexkit_store::StoreError> {
         match self {
-            Self::Github(event) => db.commit_relay_event_with_outcome(SOURCE, stream, &event),
-            Self::Apps(app) => db.commit_app_relay_event(
-                stream,
-                &app.event,
-                app.app_id.as_str().and_then(canonical_app_id),
-                metadata,
-            ),
+            Self::Github(event) => {
+                db.commit_relay_event_or_leave_open(SOURCE, stream, event, app_watches_current)
+            }
+            Self::Apps(app) => db
+                .commit_app_relay_event(
+                    stream,
+                    &app.event,
+                    app.app_id.as_str().and_then(canonical_app_id),
+                    metadata,
+                )
+                .map(Some),
         }
     }
 }
@@ -1103,25 +1114,41 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
                             Instant::now(),
                         );
                     }
-                    WireFrame::Event(event) if stream.is_some() => {
+                    WireFrame::Event(mut event) if stream.is_some() => {
                         let (seq, overflow, received, event_type) = event.fields();
                         let list_changed = event.changes_app_repositories();
                         if seq != next {
                             return protocol_error(&mut socket).await;
                         }
-                        let stream_id = stream.as_ref().unwrap().clone();
-                        let db = Arc::clone(&store);
-                        let metadata = Arc::clone(&status.2);
+                        let give_up = tokio::time::Instant::now() + APP_WATCHES_BOUND;
                         // One received frame at a time bounds our queue below the relay's 64-frame window.
-                        let committed = tokio::task::spawn_blocking(move || {
-                            event.commit(&db, &stream_id, &metadata)
-                        })
-                        .await;
-                        let outcome = match committed {
-                            Ok(Ok(outcome)) => outcome,
-                            failure => {
-                                local_store_failed("event commit", failure);
-                                return Failure::Reconnecting;
+                        let outcome = loop {
+                            let stream_id = stream.as_ref().unwrap().clone();
+                            let db = Arc::clone(&store);
+                            let metadata = Arc::clone(&status.2);
+                            let current = status.app().watches_current();
+                            let committed = tokio::task::spawn_blocking(move || {
+                                event
+                                    .commit(&db, &stream_id, &metadata, current)
+                                    .map(|outcome| (outcome, event))
+                            })
+                            .await;
+                            match committed {
+                                Ok(Ok((Some(outcome), _))) => break outcome,
+                                Ok(Ok((None, open))) => event = open,
+                                failure => {
+                                    local_store_failed("event commit", failure);
+                                    return Failure::Reconnecting;
+                                }
+                            }
+                            tokio::select! {
+                                _ = status.app().until_watches_current() => {}
+                                _ = async { let _ = claim.wait_for(|held| !*held).await; } => return Failure::NotHome,
+                                _ = sign_in.replaced() => return Failure::Reconnecting,
+                                _ = tokio::time::sleep_until(give_up) => {
+                                    log_event_left_open(seq);
+                                    return Failure::Reconnecting;
+                                }
                             }
                         };
                         // Count stored and dropped outcomes after commit, even if the acknowledgement fails.
@@ -1191,6 +1218,15 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
             _ => return Failure::Reconnecting,
         }
     }
+}
+
+// The generator that lists every log sentence can't see one inside `select!`.
+fn log_event_left_open(seq: u64) {
+    tracing::warn!(
+        target: "relay",
+        seq,
+        "the GitHub app's repositories aren't matched with the projects yet; the event waits at the relay"
+    );
 }
 
 async fn await_checkpoint(
@@ -1416,9 +1452,7 @@ async fn run_connections(
             continue;
         }
         if std::mem::take(&mut standing_by) && source == Source::Github {
-            // The app's list of repositories can be an hour old on a computer
-            // that stood by.
-            status.app().read_list();
+            status.app().took_over();
         }
         sign_in.borrow_and_update();
         let sign_in_use = status.app().sign_in_use(source.sign_in());

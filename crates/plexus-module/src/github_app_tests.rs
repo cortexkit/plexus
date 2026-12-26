@@ -6,7 +6,7 @@ use plexus_core::repository_ownership::{EntorhinalRepositoryRegistry, Repository
 use plexus_core::{MockTransport, PlexusStore, StubCredentialSource};
 use serde_json::json;
 
-const NOW: i64 = 1_800_000_000_000;
+pub(crate) const NOW: i64 = 1_800_000_000_000;
 const RELAY: &str = "relay:github";
 /// Nothing listens here, so a reading would leave an error behind.
 const NOWHERE: &str = "http://127.0.0.1:1/";
@@ -48,6 +48,15 @@ impl PrefrontalRoutePeer for Projects {
     }
 }
 
+/// A project registry that doesn't answer.
+struct Silent;
+
+impl PrefrontalRoutePeer for Silent {
+    fn call(&self, _operation: &str, _params: Value) -> Result<Value, PrefrontalRouteError> {
+        Err(PrefrontalRouteError::Transport)
+    }
+}
+
 pub(crate) fn registry(
     repositories: &[(&'static str, &'static str)],
 ) -> Arc<dyn RepositoryRegistry> {
@@ -56,15 +65,15 @@ pub(crate) fn registry(
     ))))
 }
 
-struct Rig {
-    state: ModuleState,
+pub(crate) struct Rig {
+    pub(crate) state: ModuleState,
     credentials: Arc<StubCredentialSource>,
     schedule: Schedule,
 }
 
 impl Rig {
     /// A computer that has been running for a minute, with a relay sign-in.
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let credentials = Arc::new(StubCredentialSource::default());
         credentials.set_success(RELAY.as_bytes(), b"ckwr_first".to_vec(), None, 1);
         let mut runtime = crate::ModuleRuntime::with_stub_credentials_and_mock_transport(
@@ -97,7 +106,7 @@ impl Rig {
     }
 
     /// One round in which the relay gets exactly one request.
-    fn answered(&mut self, now: i64, reply: String) {
+    pub(crate) fn answered(&mut self, now: i64, reply: String) {
         let (url, server) = FixedRequestServer::start(1, "relay list", move |_, _| reply.clone());
         self.schedule.round(&self.state, &url, now);
         server.join().unwrap();
@@ -133,7 +142,7 @@ fn http(status: &str, headers: &str, body: &str) -> String {
     )
 }
 
-fn list(names: &[&str]) -> String {
+pub(crate) fn list(names: &[&str]) -> String {
     let rows: Vec<_> = names
         .iter()
         .enumerate()
@@ -176,6 +185,38 @@ fn the_list_is_read_at_the_start_hourly_and_after_an_event() {
     rig.answered(now + PAUSE_MS, list(&[]));
     assert_eq!(rig.numbers(), (0, 0));
     rig.quiet(now + 2 * PAUSE_MS);
+}
+
+/// After a takeover the watches count as current only once a list that was read
+/// after it is matched with the projects.
+#[test]
+fn the_watches_are_current_after_a_new_list_and_its_match() {
+    let mut rig = Rig::new();
+    rig.answered(NOW, list(&["org/mine"]));
+    assert!(rig.app().watches_current());
+
+    rig.app().took_over();
+    assert!(!rig.app().watches_current());
+    // Neither a match with the older list nor a failed reading is enough.
+    rig.app().match_projects();
+    rig.quiet(NOW + 1);
+    let now = NOW + PAUSE_MS;
+    rig.answered(now, http("502 Bad Gateway", "", "{}"));
+    assert!(!rig.app().watches_current());
+
+    // The list is there, but nobody says whose the repositories are.
+    rig.state.runtime.repository_registry = Some(Arc::new(
+        plexus_core::repository_ownership::EntorhinalRepositoryRegistry::new(Arc::new(Silent)),
+    ));
+    let now = now + 60_000;
+    rig.answered(now, list(&["org/mine"]));
+    assert_eq!(rig.numbers(), (1, 1));
+    assert!(!rig.app().watches_current());
+
+    rig.state.runtime.repository_registry = Some(registry(&[("org", "mine")]));
+    rig.app().match_projects();
+    rig.quiet(now + 1);
+    assert!(rig.app().watches_current());
 }
 
 #[test]

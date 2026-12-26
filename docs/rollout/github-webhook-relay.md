@@ -37,7 +37,10 @@ App known here needs an enabled handle bound to the repository. An App without a
 handle here belongs to a Fonso on another computer; its events count when this
 computer watches the repository and has no bot of its own bound to it.
 Other refusals increment closed `relay_drop_*` counters in
-`event_outbox_counters`; they still advance the relay cursor and are acked.
+`event_outbox_counters`; they still advance the relay cursor and are acked. The
+one exception is a computer that has just taken over: until it has read the
+list of CortexKit's app again and matched it with the projects, an event of a
+repository without a watch stays unacknowledged at the relay.
 
 Oversized and rate-limited stubs never publish. They make existing watches for
 the repository due now; an absent repository conservatively makes the whole

@@ -315,6 +315,61 @@ fn a_repository_without_a_watch_is_not_heard() {
     assert_eq!(stored(&store), []);
 }
 
+/// Right after a takeover, "no watch" can mean "not matched yet". Then nothing
+/// may be decided about the event, because the relay forgets it afterwards.
+#[test]
+fn an_event_without_a_watch_is_left_open_until_the_watches_are_current() {
+    let commit_when = |store: &PlexusStore, event: &Event, current: bool| {
+        store
+            .commit_relay_event_or_leave_open("github", "stream", event, current)
+            .unwrap()
+    };
+    let position = |store: &PlexusStore| store.relay_cursor("github").unwrap().unwrap();
+    let store = store();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+        .unwrap();
+    // The number says that this is another repository than the one known by
+    // this name, which is the only thing the first event would write.
+    sql(
+        &store,
+        "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms) VALUES ('org/repo',3,1)",
+    );
+    poll(&store);
+    let known = "SELECT repo_id FROM github_repo_id_cache WHERE repo='org/repo'";
+    assert_eq!(commit_when(&store, &issue_event(1, 1), false), None);
+    assert_eq!(position(&store).committed_seq, 0);
+    assert_eq!(number(&store, known), 3);
+    assert_eq!(
+        number(
+            &store,
+            "SELECT coalesce(sum(value),0) FROM event_outbox_counters"
+        ),
+        0,
+        "it isn't counted as dropped"
+    );
+
+    store
+        .create_github_app_watch("org/repo", "project", 2)
+        .unwrap();
+    // An event that has a watch doesn't wait for the others.
+    assert_eq!(
+        commit_when(&store, &issue_event(1, 1), false),
+        Some(CommitOutcome::Stored)
+    );
+    assert_eq!(position(&store).committed_seq, 1);
+    assert_eq!(stored(&store).len(), 1);
+
+    store.clear_github_app().unwrap();
+    sql(&store, "UPDATE trigger_subscriptions SET status='retired'");
+    assert_eq!(commit_when(&store, &issue_event(2, 2), false), None);
+    assert_eq!(
+        commit_when(&store, &issue_event(2, 2), true),
+        Some(CommitOutcome::Dropped(DropReason::UnwatchedRepository))
+    );
+    assert_eq!(position(&store).committed_seq, 2);
+}
+
 /// A Fonso's bot can be installed where the person never connected the app, so
 /// its deliveries don't rest on the app's watch.
 #[test]
