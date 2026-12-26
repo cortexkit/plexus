@@ -20,24 +20,22 @@ SPEC.loader.exec_module(SHARD)
 
 class CiTestShardTests(unittest.TestCase):
     def test_library_and_release_commands_keep_their_original_single_target_shape(self):
-        self.assertEqual(SHARD.commands_for("core-lib"), [[
+        self.assertEqual(SHARD.command_for("core-lib"), [
             "cargo", "test", "--locked", "-p", "plexus-core",
             "--features", "plexus-core/test-support", "--lib", "--no-fail-fast",
-        ]])
-        self.assertEqual(SHARD.commands_for("module-lib"), [[
+        ])
+        self.assertEqual(SHARD.command_for("module-lib"), [
             "cargo", "test", "--locked", "-p", "plexus-module",
             "--features", "plexus-module/test-support", "--lib", "--no-fail-fast",
-        ]])
-        self.assertEqual(SHARD.commands_for("workspace"), [[
+        ])
+        self.assertEqual(SHARD.command_for("workspace"), [
             "cargo", "test", "--locked", "--workspace",
             "--features", "plexus-module/test-support", "--no-fail-fast",
-        ]])
+        ])
 
     def test_the_rest_is_one_build_of_the_whole_workspace(self):
-        commands = SHARD.commands_for("workspace-rest")
-        self.assertEqual(len(commands), 1)
-        command = commands[0]
-        workspace = SHARD.commands_for("workspace")[0]
+        command = SHARD.command_for("workspace-rest")
+        workspace = SHARD.command_for("workspace")
         # The same command as for all tests, apart from how programs start, so
         # no target can be missing from the selection.
         self.assertEqual(command[:2], ["cargo", "--config"])
@@ -49,9 +47,9 @@ class CiTestShardTests(unittest.TestCase):
             "plexus-core", "plexus-module", "--"])
 
     def test_the_rest_leaves_out_what_the_two_library_groups_run_and_nothing_else(self):
-        groups = [SHARD.commands_for(name)[0] for name in ("core-lib", "module-lib")]
+        groups = [SHARD.command_for(name) for name in ("core-lib", "module-lib")]
         self.assertEqual([group[group.index("-p") + 1] for group in groups], list(SHARD.SHARDED_PACKAGES))
-        runner = json.loads(SHARD.commands_for("workspace-rest")[0][2].split("=", 1)[1])
+        runner = json.loads(SHARD.command_for("workspace-rest")[2].split("=", 1)[1])
         with tempfile.TemporaryDirectory() as folder:
             for name, starts in [
                 ("plexus_core-0123456789abcdef", False),
@@ -114,13 +112,11 @@ class CiTestShardTests(unittest.TestCase):
             "--", "--list",
         ])
 
-    def test_one_failed_cargo_command_does_not_suppress_the_others(self):
-        commands = [["cargo", "one"], ["cargo", "two"], ["cargo", "three"]]
-        run = Mock(side_effect=[Mock(returncode=1), Mock(returncode=0), Mock(returncode=2)])
-        with patch.object(SHARD, "commands_for", return_value=commands), \
-                patch.object(SHARD.subprocess, "run", run):
+    def test_a_failed_cargo_command_fails_the_group(self):
+        run = Mock(return_value=Mock(returncode=101))
+        with patch.object(SHARD.subprocess, "run", run):
             self.assertEqual(SHARD.main(["workspace-rest"]), 1)
-        self.assertEqual(run.call_count, 3)
+        run.assert_called_once_with(SHARD.command_for("workspace-rest"))
 
 
 if __name__ == "__main__":
