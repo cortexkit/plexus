@@ -2142,9 +2142,9 @@ where
         self
     }
 
-    /// Close the cards of requests that the store ended by itself, for example
-    /// because the service changed the tool. Closing one also wakes the call
-    /// that waits for it.
+    /// Close the cards of requests that the store ended by itself, because the
+    /// service changed the tool or an approval ran out unused. Closing one also
+    /// wakes the call that waits for it.
     fn close_cards_of_ended_requests(&self, budget_expired: &impl Fn() -> bool) {
         if self.consent_cards.is_none() {
             return;

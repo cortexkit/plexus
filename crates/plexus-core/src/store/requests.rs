@@ -1510,7 +1510,8 @@ impl PlexusStore {
     /// closed. The table is named after its first use, a store upgrade.
     ///
     /// The entry is gone before the card is closed. The request can't run any
-    /// more, so a stop in between leaves only a card that ends by itself.
+    /// more, so a stop in between leaves only a card that ends by itself, or
+    /// one that doesn't say that its approved call wasn't sent.
     pub(crate) fn take_card_withdrawal(&self) -> Result<Option<ActionRequestRecord>, StoreError> {
         const NEXT: &str = "SELECT min(request_id) FROM upgrade_card_withdrawals";
         let next =

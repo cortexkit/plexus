@@ -308,6 +308,9 @@ impl Reconciler {
             let prior = recorded.iter().find(|row| row.key == *key);
             if prior.is_some_and(|row| row.revoked_at_ms.is_some() || row.appended_at_ms.is_some())
             {
+                // Nothing is left to try, so an earlier failure must not go on
+                // asking for the vault's list.
+                self.retries.remove(key);
                 continue;
             }
             if !notice && self.retries.get(key).is_some_and(|(next, _)| *next > now) {
@@ -417,11 +420,6 @@ fn spawn_with_reconnect_delay(
                         _ = tick.tick() => {
                             let now = plexus_core::storage::now_ms();
                             if reconcile.due(now) {
-                                if reconcile.relist.is_some() {
-                                    // The plugins' own list needs the same route
-                                    // and permissions, so it was refused as well.
-                                    state.runtime.catalog_plugin_wakes.vault.notify_one();
-                                }
                                 blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), now, false));
                             }
                             if reconcile.github.follow_up_due(now) {

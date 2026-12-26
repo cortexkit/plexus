@@ -96,6 +96,19 @@ impl ElicitationCallError {
     }
 }
 
+/// What one reading of a module's entry at the daemon says about its capabilities.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Declared {
+    /// Everything that the running, verified module declares.
+    Read(Vec<String>),
+    /// The daemon gave no answer, or has no running, verified entry of the
+    /// module. Nobody knows what the module can do, so this must never count as
+    /// "it can't do that" where a check of the person would be left out.
+    Unread,
+    /// The route can only answer the single questions of [`ElicitationRoute`].
+    Separately,
+}
+
 /// Calls Cingulate either under a held call's daemon scope or as Plexus itself.
 /// A failed scoped call must never fall back to the unscoped route.
 pub trait ElicitationRoute: Send + Sync {
@@ -121,10 +134,8 @@ pub trait ElicitationRoute: Send + Sync {
     }
 
     /// Everything the running, verified module declares now, in one reading.
-    /// Empty when the module can't be read. None for a route that can only
-    /// answer the single questions of this trait.
-    fn declared_by(&self, _module_id: &str) -> Option<Vec<String>> {
-        None
+    fn declared_by(&self, _module_id: &str) -> Declared {
+        Declared::Separately
     }
 
     /// Whether the running, verified module declares `capability` now. A route
@@ -357,24 +368,38 @@ type FleetLabels = dyn Fn(&[&str]) -> BTreeMap<String, String> + Send + Sync;
 
 /// What Approvals declares, for all questions of one step on the way to a card.
 /// It's read when the first question comes, and only once: every reading is a
-/// call to the daemon that the person's card waits for.
+/// call to the daemon that the person's card waits for. Only a reading that
+/// failed is repeated, and only once.
 ///
 /// Make a new one for each step. Approvals can be restarted or replaced between
 /// the offer, its card and the answer, so an older reading decides nothing.
 pub(crate) struct ApprovalsNow<'a> {
     route: &'a dyn ElicitationRoute,
-    declared: std::cell::OnceCell<Option<Vec<String>>>,
+    declared: std::cell::OnceCell<Declared>,
 }
 
 impl ApprovalsNow<'_> {
+    fn declared(&self) -> &Declared {
+        self.declared
+            .get_or_init(|| match self.route.declared_by("cingulate") {
+                Declared::Unread => self.route.declared_by("cingulate"),
+                read => read,
+            })
+    }
+
+    /// Without a reading every answer is no. That leaves out or refuses whatever
+    /// needs the capability. A caller for whom "no" loosens something asks
+    /// [`Self::unread`], too.
     fn answer(&self, capability: &str, ask: impl FnOnce(&dyn ElicitationRoute) -> bool) -> bool {
-        match self
-            .declared
-            .get_or_init(|| self.route.declared_by("cingulate"))
-        {
-            Some(declared) => declared.iter().any(|known| known == capability),
-            None => ask(self.route),
+        match self.declared() {
+            Declared::Read(declared) => declared.iter().any(|known| known == capability),
+            Declared::Unread => false,
+            Declared::Separately => ask(self.route),
         }
+    }
+
+    fn unread(&self) -> bool {
+        *self.declared() == Declared::Unread
     }
 
     fn provides(&self, capability: &str) -> bool {
@@ -715,8 +740,10 @@ fn add_card_check(approvals: &ApprovalsNow<'_>, body: &mut Value) {
     }
     if approvals.provides(EVERYDAY_CARD_CAPABILITY) {
         body["everyday"] = Value::Bool(true);
-    } else if approvals.supports_card_presence() {
+    } else if approvals.supports_card_presence() || approvals.unread() {
         // Older Approvals can't read the person's choice, so require a check.
+        // The same goes when nobody knows what Approvals can do: the person may
+        // have chosen a check, and every version takes this member.
         body["require_presence"] = Value::Bool(true);
     } else {
         static WARN_ONCE: std::sync::Once = std::sync::Once::new();

@@ -33,9 +33,11 @@ fn grant_containers(record: &Value) -> Vec<Vec<u8>> {
 pub(super) struct ApprovedDispatch {
     pub(super) result: Result<DispatchOutcome, Denial>,
     /// Whether the call has ended with this attempt. It hasn't while the
-    /// approval waits for the scheduler's retry, or when another attempt has
-    /// taken the approval. Then this attempt's result says nothing about
-    /// whether the call runs, and the person's card must not say so either.
+    /// approval can still be used, by the scheduler's retry or by a repeat of
+    /// the call, or when another attempt has taken it. Then this attempt's
+    /// result says nothing about whether the call runs, and the person's card
+    /// must not say so either. An approval that nobody uses is reported when it
+    /// runs out (`prune_ceremony_history`).
     pub(super) ended: bool,
 }
 
@@ -110,7 +112,6 @@ where
         decider: &str,
     ) -> ApprovedDispatch {
         let request_id = request.request_id.clone();
-        let waited = request.scope_outcome.as_deref() == Some(crate::scope::APPROVED_WAITING);
         let Ok(routing) = self
             .store
             .action_request_routing(&request.principal, &request_id)
@@ -167,13 +168,13 @@ where
         let reservation = match self.authorize(authorization) {
             Ok(reservation) => reservation,
             Err(denial) => {
-                let ended = if denial == Denial::RequestDeadlineExceeded {
+                let ended = if denial.clears_by_waiting() {
                     // A caller's deadline cannot recover in the scheduler.
-                    // Preserve the approval without queuing a send after the
-                    // caller has moved on.
-                    !waited
-                } else if denial.clears_by_waiting() {
-                    self.hold_approval_for_retry(&request.principal, &request_id, &attempt);
+                    // Preserve the approval for a repeat of the call without
+                    // queuing a send after the caller has moved on.
+                    if denial != Denial::RequestDeadlineExceeded {
+                        self.hold_approval_for_retry(&request.principal, &request_id, &attempt);
+                    }
                     false
                 } else {
                     denial != Denial::Policy(PolicyDenial::ApprovalConsumed)

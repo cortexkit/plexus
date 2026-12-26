@@ -9,6 +9,11 @@ use serde::Deserialize;
 use serde_json::Value;
 use subc_client_rs::CatalogEntry;
 
+use crate::consent_card::Declared;
+
+/// How long one reading of what a module declares may take.
+const DECLARATIONS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// Errors raised while carrying a prefrontal request over the subc route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrefrontalRouteError {
@@ -364,15 +369,18 @@ impl SubcPrefrontalRoutePeer {
     }
 
     /// What one module declares while it's present and verified, read without
-    /// the rest of the daemon's catalog, which is half a megabyte.
-    fn declared_by_module(&self, module_id: &str, timeout: std::time::Duration) -> Vec<String> {
+    /// the rest of the daemon's catalog, which is half a megabyte. None when the
+    /// daemon didn't answer or has no such entry.
+    fn declared_by_module(
+        &self,
+        module_id: &str,
+        timeout: std::time::Duration,
+    ) -> Option<Vec<String>> {
         let consumer = Arc::clone(&self.consumer);
         let connection_file = self.connection_file.clone();
         let asked = module_id.to_owned();
-        let Some(runtime) = self.runtime.as_ref() else {
-            return Vec::new();
-        };
-        blocking_route_call(|| {
+        let runtime = self.runtime.as_ref()?;
+        let entries = blocking_route_call(|| {
             run_on(runtime, async move {
                 let reply = tokio::time::timeout(timeout, consumer.catalog_snapshot(Some(&asked)))
                     .await
@@ -386,9 +394,8 @@ impl SubcPrefrontalRoutePeer {
                 );
                 Ok(Value::Array(entries))
             })
-        })
-        .map(|entries| declared(&entries, module_id))
-        .unwrap_or_default()
+        });
+        declared(&entries.ok()?, module_id)
     }
 
     pub(crate) fn catalog_for_discovery(
@@ -580,14 +587,14 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
         )
     }
 
-    /// Asked anew each time. An unreadable catalog, or an entry that is absent,
-    /// stopped or not nonce-verified, declares nothing.
-    fn declared_by(&self, module_id: &str) -> Option<Vec<String>> {
-        Some(self.declared_by_module(module_id, std::time::Duration::from_secs(2)))
+    /// Asked anew each time.
+    fn declared_by(&self, module_id: &str) -> Declared {
+        self.declared_by_module(module_id, DECLARATIONS_TIMEOUT)
+            .map_or(Declared::Unread, Declared::Read)
     }
 
     fn module_provides(&self, module_id: &str, capability: &str) -> bool {
-        self.declared_by(module_id)
+        self.declared_by_module(module_id, DECLARATIONS_TIMEOUT)
             .is_some_and(|declared| declared.iter().any(|known| known == capability))
     }
 
@@ -618,19 +625,21 @@ impl crate::consent_card::ElicitationRoute for SubcPrefrontalRoutePeer {
     }
 }
 
-/// What the entry of `module_id` declares, if it's present and verified.
-fn declared(modules: &Value, module_id: &str) -> Vec<String> {
-    let entries = modules.as_array().into_iter().flatten();
-    entries
-        .filter(|entry| {
-            CatalogEntry::deserialize(*entry).is_ok_and(|entry| entry.is_present())
-                && entry["module_id"] == module_id
-                && entry["nonce_verified"] == true
-        })
-        .filter_map(|entry| entry.pointer("/capabilities/provides")?.as_array())
-        .flatten()
-        .filter_map(|capability| capability.as_str().map(str::to_owned))
-        .collect()
+/// What the entry of `module_id` declares. None without an entry that is
+/// present and verified: nobody has declared anything then, not even nothing.
+fn declared(modules: &Value, module_id: &str) -> Option<Vec<String>> {
+    let entry = modules.as_array()?.iter().find(|entry| {
+        CatalogEntry::deserialize(*entry).is_ok_and(|entry| entry.is_present())
+            && entry["module_id"] == module_id
+            && entry["nonce_verified"] == true
+    })?;
+    let provides = entry.pointer("/capabilities/provides");
+    let capabilities = provides.and_then(Value::as_array).into_iter().flatten();
+    Some(
+        capabilities
+            .filter_map(|capability| capability.as_str().map(str::to_owned))
+            .collect(),
+    )
 }
 
 fn elicitation_result(
@@ -692,7 +701,8 @@ mod tests {
     use super::*;
 
     fn provides(modules: &Value, capability: &str) -> bool {
-        declared(modules, "cingulate").contains(&capability.to_owned())
+        declared(modules, "cingulate")
+            .is_some_and(|declared| declared.contains(&capability.to_owned()))
     }
 
     fn cingulate_supports_card_presence(modules: &Value) -> bool {
@@ -839,6 +849,25 @@ mod tests {
         let mut other = entry(None, true, &advertised);
         other["module_id"] = serde_json::json!("hippocampus");
         assert!(!reads(other));
+    }
+
+    /// Both give no capability, but only the first says that there is none.
+    #[test]
+    fn an_entry_that_declares_nothing_is_not_a_missing_one() {
+        let entry = |state: &str, verified: bool| {
+            serde_json::json!([{
+                "module_id": "cingulate", "roles": [], "control_ops": [],
+                "nonce_verified": verified, "state": state,
+            }])
+        };
+        assert_eq!(declared(&entry("running", true), "cingulate"), Some(vec![]));
+        for unknown in [
+            entry("running", false),
+            entry("stopped", true),
+            serde_json::json!([]),
+        ] {
+            assert_eq!(declared(&unknown, "cingulate"), None, "{unknown}");
+        }
     }
 
     #[test]
