@@ -201,7 +201,7 @@ fn terminal_binding_replay(
     if let Some(expect) = expect {
         expect.fingerprint(&mut mapped);
     }
-    if let Some(outcome) = super::vendor_band::recover_completed(&row, &mapped.request_kind) {
+    if let Some(outcome) = super::vendor_band::recover_completed(&row, mapped.kind) {
         row.state = "completed".into();
         row.outcome = Some(outcome);
     }
@@ -520,9 +520,7 @@ pub(super) fn run_scoped_mode(
             if moved.is_some() && existing.state == "pending_approval" {
                 return reply.refuse("G6", "consent_unavailable");
             }
-            if let Some(outcome) =
-                super::vendor_band::recover_completed(&existing, &mapped.request_kind)
-            {
+            if let Some(outcome) = super::vendor_band::recover_completed(&existing, mapped.kind) {
                 existing.state = "completed".into();
                 existing.outcome = Some(outcome);
             }
@@ -576,12 +574,13 @@ pub(super) fn run_scoped_mode(
     match vocabulary::parse(action_digest) {
         Ok(digest) => {
             let kinds = mapped
+                .description()
                 .reads
                 .iter()
                 .copied()
-                .chain(planned.iter().map(|(kind, _)| *kind))
+                .chain(planned.iter().map(|(leg, _)| leg.action))
                 .map(super::effects::vocabulary_kind);
-            match vocabulary::check(&mapped.request_kind, digest, kinds) {
+            match vocabulary::check(mapped.description().name, digest, kinds) {
                 Ok(binding) => reply.action_binding = Some(binding),
                 Err(code) if digest.is_some() => return reply.refuse("G3", code),
                 // The vault decides about a request without a released action.
@@ -611,7 +610,7 @@ pub(super) fn run_scoped_mode(
                         caller_principal,
                         "github",
                         Some(&handle.connection_id),
-                        mapped.action,
+                        mapped.description().write,
                     ),
                     crate::grant_refusal::Cause::Missing,
                 );
@@ -643,7 +642,7 @@ pub(super) fn run_scoped_mode(
                 caller_principal,
                 "github",
                 Some(&handle.connection_id),
-                mapped.action,
+                mapped.description().write,
             ),
             store.grant_cause(
                 &handle,
@@ -661,7 +660,7 @@ pub(super) fn run_scoped_mode(
                 &agent,
                 "github",
                 Some(&handle.connection_id),
-                mapped.action,
+                mapped.description().write,
             ),
             store.grant_cause(
                 &handle,
@@ -682,7 +681,7 @@ pub(super) fn run_scoped_mode(
                     &agent,
                     "github",
                     Some(&handle.connection_id),
-                    mapped.action,
+                    mapped.description().write,
                 ),
                 store.grant_cause(
                     &handle,
@@ -697,7 +696,7 @@ pub(super) fn run_scoped_mode(
             "G6",
             format!(
                 "agent_grant_excludes_request{{request_kind: {}, repository: {repository}}}",
-                mapped.request_kind
+                mapped.description().name
             ),
         );
     }
@@ -723,8 +722,8 @@ pub(super) fn run_scoped_mode(
     }
     let effects: Vec<Effect> = planned
         .into_iter()
-        .map(|(action, _)| Effect {
-            effect: action.into(),
+        .map(|(leg, _)| Effect {
+            effect: leg.action.into(),
             dispatch_attempted_at: None,
             request_id: None,
             outcome: None,

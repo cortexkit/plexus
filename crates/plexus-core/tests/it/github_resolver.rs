@@ -1,5 +1,6 @@
+use plexus_core::github::bot_action::BotAction;
 use plexus_core::github::resolver::{
-    filter_search_results, mapped_args, path_args, resolve, search_query, Binding, RequestKind,
+    filter_search_results, mapped_args, path_args, resolve, search_query, Binding,
     ResolvedRepositories,
 };
 use plexus_core::governance::ResolverDenial;
@@ -121,23 +122,14 @@ fn repository_names_match_in_any_case() {
 #[test]
 fn mapped_args_allowlist_drops_extra_fields_on_each_kind() {
     let resolved = bound(json!({"repository":"org/x"})).unwrap();
-    for (kind, name) in [
-        (RequestKind::Close, "close"),
-        (RequestKind::Reopen, "reopen"),
-        (RequestKind::Comment, "comment"),
-        (RequestKind::Reaction, "reaction"),
-        (RequestKind::IssueCreate, "issue_create"),
-        (RequestKind::IssueEdit, "issue_edit"),
-        (RequestKind::CommentEdit, "comment_edit"),
-        (RequestKind::PrReview, "pr_review"),
-        (RequestKind::PrCreate, "pr_create"),
-    ] {
+    for &kind in BotAction::ALL {
+        let name = kind.description().name;
         let request = json!({"repository":"org/x","unexpected":"leak","title":"wrong title","state":"closed","body":"words"});
         let args = mapped_args(&resolved, "org/x", &request, kind).unwrap();
         assert_eq!(args["owner"], "org", "{name}");
         assert_eq!(args["repo"], "x", "{name}");
         assert!(args.get("unexpected").is_none(), "{name}");
-        if matches!(kind, RequestKind::Close | RequestKind::Reopen) {
+        if matches!(kind, BotAction::Close | BotAction::Reopen) {
             assert!(args.get("title").is_none(), "{name}");
         }
     }

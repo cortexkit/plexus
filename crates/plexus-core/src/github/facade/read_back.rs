@@ -1,4 +1,5 @@
 //! State setters whose effect can be checked with one GET of the same target.
+use crate::github::bot_action::{LookUp, Number};
 use serde_json::{json, Value};
 
 pub(super) const STATE_NOT_OBSERVED: &str = "write_state_not_observed";
@@ -8,45 +9,28 @@ pub(super) enum Observation {
     NotObserved,
 }
 
-#[derive(Clone, Copy)]
-enum Change {
-    State,
-    Edit,
-    LabelsAdded,
-    LabelRemoved,
-    AssigneesAdded,
-    AssigneesRemoved,
-    Draft(bool),
-}
-
 pub(super) struct Target {
     pub action: &'static str,
     pub args: Value,
     number: u64,
-    change: Change,
+    change: LookUp,
 }
 
 impl Target {
     // Close/reopen use the issue endpoint even for a PR. Read that endpoint
     // back, since it is also where GitHub reports an issue's close reason.
-    pub fn for_write(action: &str, request_args: &Value) -> Option<Self> {
-        use Change::*;
-        let (change, pull) = match action {
-            "close_issue" | "reopen_issue" => (State, false),
-            "edit_issue" => (Edit, false),
-            "add_issue_labels" => (LabelsAdded, false),
-            "remove_issue_label" => (LabelRemoved, false),
-            "add_issue_assignees" => (AssigneesAdded, false),
-            "remove_issue_assignees" => (AssigneesRemoved, false),
-            "edit_pull_request" => (Edit, true),
-            "mark_pull_request_ready" => (Draft(false), true),
-            "convert_pull_request_to_draft" => (Draft(true), true),
-            _ => return None,
+    pub fn for_write(change: LookUp, request_args: &Value) -> Option<Self> {
+        use LookUp::*;
+        let target = match change {
+            IssueState | LabelsAdded | LabelRemoved | AssigneesAdded | AssigneesRemoved => {
+                Number::Issue
+            }
+            Edit(number) => number,
+            Draft(_) => Number::PullRequest,
         };
-        let (action, number_key) = if pull {
-            ("github.pull_request.get", "pull_number")
-        } else {
-            ("github.issue.get", "issue_number")
+        let (action, number_key) = match target {
+            Number::PullRequest => ("github.pull_request.get", "pull_number"),
+            Number::Issue => ("github.issue.get", "issue_number"),
         };
         let number = request_args[number_key].as_u64().filter(|n| *n > 0)?;
         Some(Self {
@@ -59,13 +43,13 @@ impl Target {
 
     // None means the response did not establish the requested target or state.
     pub fn observe(&self, write: &Value, current: Value) -> Option<Observation> {
-        use Change::*;
+        use LookUp::*;
         if current["number"].as_u64()? != self.number {
             return None;
         }
         let matches = match self.change {
-            State => state_matches(write, &current)?,
-            Edit => edit_matches(write, &current)?,
+            IssueState => state_matches(write, &current)?,
+            Edit(_) => edit_matches(write, &current)?,
             LabelsAdded => {
                 let actual = names(&current["labels"], "name")?;
                 strings(&write["labels"])?
@@ -102,7 +86,7 @@ impl Target {
                 json!({"url":current["html_url"].as_str()?, "number":self.number, "isDraft":current["draft"]})
             }
             LabelsAdded | LabelRemoved => current["labels"].clone(),
-            _ => current,
+            IssueState | Edit(_) | AssigneesAdded | AssigneesRemoved => current,
         };
         Some(Observation::Confirmed(response))
     }
@@ -179,7 +163,12 @@ mod tests {
     use super::*;
 
     fn observed(action: &str, write: Value, current: Value) -> Option<bool> {
-        Target::for_write(action, &json!({"issue_number":42,"pull_number":42}))?
+        let lookup = crate::github::bot_action::BotAction::ALL
+            .iter()
+            .flat_map(|kind| kind.description().writes)
+            .find(|leg| leg.action == action)?
+            .looked_up?;
+        Target::for_write(lookup, &json!({"issue_number":42,"pull_number":42}))?
             .observe(&write, current)
             .map(|outcome| matches!(outcome, Observation::Confirmed(_)))
     }

@@ -21,34 +21,6 @@ mod attested;
 pub(crate) use attested::VAULT_APP_IMPORT_ADDITIONAL_CARRIERS;
 pub use attested::{AttestedApp, AttestedImport, ExistingAttestedApp, REPROBE_INTERVAL_MS};
 
-const WRITES: &[&str] = &[
-    "add_issue_comment",
-    "add_pr_review",
-    "add_reaction",
-    "create_issue",
-    "create_pull_request",
-    "edit_issue",
-    "update_issue_comment",
-    "close_issue",
-    "reopen_issue",
-    "mark_pull_request_ready",
-    "convert_pull_request_to_draft",
-    "enqueue_pull_request",
-    "dequeue_pull_request",
-    "edit_pull_request",
-    "reply_to_review_comment",
-    "resolve_review_thread",
-    "unresolve_review_thread",
-    "create_pull_request_stack",
-    "add_to_pull_request_stack",
-    "unstack_pull_requests",
-    "cancel_workflow_run",
-    "force_cancel_workflow_run",
-    "rerun_workflow_run",
-    "rerun_failed_workflow_jobs",
-    "rerun_workflow_job",
-    "dispatch_workflow",
-];
 const READS: &[&str] = &[
     "github.issue.get",
     "github.issue_comment.get",
@@ -63,7 +35,7 @@ pub(crate) fn invoke_selectors<'a>(writes: impl IntoIterator<Item = &'a str>) ->
     let mut selectors = BTreeSet::new();
     for write in writes {
         selectors.insert(write);
-        selectors.extend(effects::implied_by_write(write, WRITES));
+        selectors.extend(effects::implied_by_write(write));
     }
     selectors
 }
@@ -192,7 +164,7 @@ fn validate(inventory: &Inventory) -> Result<(), String> {
         for grant in &row.grants {
             if grant.provenance.is_empty()
                 || !matches!(grant.policy.as_str(), "allow" | "block")
-                || !WRITES.contains(&grant.action.as_str())
+                || !effects::primary_writes().any(|write| write == grant.action)
                     && !READS.contains(&grant.action.as_str())
                 || !pairs.insert((&grant.action, &grant.repository))
                 || crate::github::resolver::split_repository(&grant.repository).is_err()
@@ -227,7 +199,7 @@ fn agent_grants(item: &InventoryHandle) -> Result<(Vec<GithubImportedGrant>, Vec
     // (implied action, repository) -> the allowed writes implying it there.
     let mut implied: BTreeMap<(&'static str, &str), BTreeSet<&str>> = BTreeMap::new();
     for row in item.grants.iter().filter(|row| row.policy == "allow") {
-        for action in effects::implied_by_write(&row.action, WRITES) {
+        for action in effects::implied_by_write(&row.action) {
             implied
                 .entry((action, row.repository.as_str()))
                 .or_default()
@@ -307,7 +279,7 @@ fn policies(item: &InventoryHandle, grants: &[GithubImportedGrant]) -> Vec<Githu
         agent.entry(action).or_insert("allow");
     }
     for row in item.grants.iter().filter(|row| row.policy == "block") {
-        for action in effects::implied_by_write(&row.action, WRITES) {
+        for action in effects::implied_by_write(&row.action) {
             if is_write(action) && !granted.contains(action) {
                 agent.entry(action).or_insert("block");
             }
@@ -526,7 +498,7 @@ pub fn grant_poll(
     }
     if let Some(action) = actions
         .iter()
-        .find(|action| WRITES.contains(&action.as_str()))
+        .find(|action| effects::primary_writes().any(|write| write == action.as_str()))
     {
         return Err(format!("poll_write_refused{{action: {action}}}"));
     }
@@ -630,7 +602,7 @@ fn grant_request(
     }
     if let Some(action) = actions
         .iter()
-        .find(|action| !WRITES.contains(&action.as_str()))
+        .find(|action| !effects::primary_writes().any(|write| write == action.as_str()))
     {
         return Err(format!("action_not_grantable{{action: {action}}}"));
     }
@@ -993,16 +965,14 @@ mod tests {
     use super::*;
 
     fn implied(write: &str) -> Vec<&'static str> {
-        effects::implied_by_write(write, WRITES)
-            .into_iter()
-            .collect()
+        effects::implied_by_write(write).into_iter().collect()
     }
 
     #[test]
     fn each_grantable_write_implies_exactly_its_reads_and_legs() {
         for write in ["enqueue_pull_request", "dequeue_pull_request"] {
             assert_eq!(
-                effects::implied_by_write(write, WRITES),
+                effects::implied_by_write(write),
                 BTreeSet::from(["github.pull_request.queue_state.get"]),
                 "{write}"
             );
@@ -1044,10 +1014,10 @@ mod tests {
 
     #[test]
     fn no_grantable_write_is_implied_by_another() {
-        for write in WRITES {
-            for other in WRITES {
+        for write in effects::primary_writes() {
+            for other in effects::primary_writes() {
                 assert!(
-                    !effects::implied_by_write(other, WRITES).contains(write),
+                    !effects::implied_by_write(other).contains(&write),
                     "{other} implies {write}"
                 );
             }
@@ -1059,12 +1029,16 @@ mod tests {
     /// granted the right writes is never refused a read or leg.
     #[test]
     fn every_request_kind_is_covered_by_its_write_and_the_grantable_writes() {
-        for kind in effects::REQUEST_KINDS {
-            let write = effects::primary_action(kind).unwrap();
-            assert!(WRITES.contains(&write), "{kind}: {write} is not grantable");
-            let covered = effects::implied_by_write(write, WRITES);
-            for read in effects::reads_for_kind(kind).unwrap() {
-                assert!(covered.contains(read), "{kind}: read {read} not implied");
+        for kind in crate::github::bot_action::BotAction::ALL {
+            let description = kind.description();
+            let write = description.write;
+            assert!(
+                description.writes.iter().any(|leg| leg.action == write),
+                "{kind:?}: missing primary write {write}"
+            );
+            let covered = effects::implied_by_write(write);
+            for read in description.reads {
+                assert!(covered.contains(read), "{kind:?}: read {read} not implied");
             }
         }
     }

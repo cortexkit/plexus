@@ -1,4 +1,5 @@
 use super::*;
+use plexus_core::github::bot_action::BotAction;
 use plexus_core::github::facade::{bot_request_scoped_with_preconditions, request_map};
 use plexus_core::github::resolver::{Binding, ResolvedRepositories};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,11 +27,11 @@ fn mapping(request: &Value) -> Result<request_map::MappedRequest, String> {
 fn record_mapping(mapped: &Result<request_map::MappedRequest, String>) -> Value {
     match mapped {
         Ok(mapped) => json!({
-            "kind": mapped.request_kind,
-            "action": mapped.action,
+            "kind": mapped.description().name,
+            "action": mapped.description().write,
             "canonical": mapped.canonical,
             "fingerprint": mapped.fingerprint,
-            "required_reads": mapped.reads,
+            "required_reads": mapped.description().reads,
             "mapped_args": mapped.args
         }),
         Err(code) => json!({"refusal_code": code}),
@@ -386,9 +387,9 @@ fn github_bot_action_recording_matches() {
     }
     assert_eq!(
         accepted,
-        plexus_core::github::facade::effects::REQUEST_KINDS
+        BotAction::ALL
             .iter()
-            .map(|name| (*name).to_owned())
+            .map(|kind| kind.description().name.to_owned())
             .collect()
     );
 

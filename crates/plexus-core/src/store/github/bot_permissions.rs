@@ -223,9 +223,9 @@ fn apply_agent(conn: &Connection, row: &AgentChange, now: i64) -> rusqlite::Resu
 /// couldn't name them, and nobody gives them by hand, so the vault's permission
 /// has to bring everything they need.
 fn is_run_write(action: &str) -> bool {
-    crate::github::facade::effects::is_workflow_run_kind(
-        crate::github::facade::effects::vocabulary_kind(action),
-    )
+    use crate::github::bot_action::{BotAction, Sent};
+    BotAction::named(crate::github::facade::effects::vocabulary_kind(action))
+        .is_some_and(|kind| kind.description().sent == Sent::Run)
 }
 
 /// Let AFT carry the workflow run requests of a bot that was imported before

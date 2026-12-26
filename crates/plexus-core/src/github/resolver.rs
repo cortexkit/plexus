@@ -1,5 +1,6 @@
 //! Repository-bound routing before a handle connection or credential is loaded.
 
+use crate::github::bot_action::BotAction;
 use crate::governance::{AuthorizationRequest, ResolverDenial};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -149,90 +150,18 @@ pub fn path_args(
     ]))
 }
 
-/// The closed field inventory for mapped GitHub operations. The caller does
-/// not get to provide a list of permissible JSON-body fields.
-#[derive(Debug, Clone, Copy)]
-pub enum RequestKind {
-    Close,
-    Reopen,
-    Comment,
-    Reaction,
-    IssueCreate,
-    IssueEdit,
-    CommentEdit,
-    PrReview,
-    PrCreate,
-    PrReady,
-    PrEdit,
-    PrEnqueue,
-    PrDequeue,
-    ReviewReply,
-    ReviewThread,
-    StackCreate,
-    StackAdd,
-    StackUnstack,
-    RunCancel,
-    RunRerun,
-    JobRerun,
-    WorkflowDispatch,
-}
-
-impl RequestKind {
-    fn body_fields(self) -> &'static [&'static str] {
-        match self {
-            Self::Close => &["issue_number", "state", "state_reason", "comment"],
-            Self::Reopen => &["issue_number", "state", "comment"],
-            Self::Comment => &["issue_number", "body"],
-            Self::CommentEdit => &["issue_number", "comment_id", "body"],
-            Self::Reaction => &["issue_number", "content"],
-            // A review lives on the pull request's own path, which names it
-            // pull_number, and without an event GitHub leaves it PENDING.
-            Self::PrReview => &["pull_number", "body", "event"],
-            Self::PrReady => &["pull_number"],
-            Self::PrEdit => &["pull_number", "title", "body", "base"],
-            Self::PrEnqueue => &["pull_number", "expected_head_sha"],
-            Self::PrDequeue => &["pull_number"],
-            Self::ReviewReply => &["pull_number", "comment_id", "body"],
-            Self::ReviewThread => &["thread_id"],
-            Self::StackCreate => &["pull_requests"],
-            Self::StackAdd => &["stack_number", "pull_requests"],
-            Self::StackUnstack => &["stack_number"],
-            Self::RunCancel => &["run_id"],
-            Self::RunRerun => &["run_id", "enable_debug_logging"],
-            Self::JobRerun => &["job_id", "enable_debug_logging"],
-            Self::WorkflowDispatch => &["workflow_id", "ref", "inputs"],
-            Self::IssueCreate => &["title", "body", "labels"],
-            // Owner and repo come from the repository the bot is bound to (see
-            // path_args), never from caller fields. GitHub's head_repo, maintainer_can_modify and issue are left out
-            // on purpose; see create_pull_request in catalog/github_rest.jsonc.
-            Self::PrCreate => &["title", "body", "base", "head", "draft"],
-            Self::IssueEdit => &[
-                "issue_number",
-                "title",
-                "body",
-                "labels",
-                "assignees",
-                "add_labels",
-                "remove_labels",
-                "add_assignees",
-                "remove_assignees",
-            ],
-        }
-    }
-}
-
-/// Copy only this operation's declared fields into its transport body.
+/// Keep only the mapped fields this action may use to build its reads and writes.
 pub fn mapped_args(
     resolved: &ResolvedRepositories,
     repository: &str,
     request: &Value,
-    kind: RequestKind,
+    kind: BotAction,
 ) -> Result<Value, ResolverDenial> {
     let mut args = path_args(resolved, repository)?;
     let fields = request
         .as_object()
         .ok_or(ResolverDenial::RepositoryUnbound)?;
-    for &field in kind.body_fields() {
+    for &field in kind.description().arguments {
         if let Some(value) = fields.get(field) {
             args.insert(field.into(), value.clone());
         }

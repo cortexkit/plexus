@@ -1,8 +1,7 @@
 //! The vault's released GitHub action definitions, independent of local grants.
+use super::bot_action::{BotAction, Description};
 use super::bot_permissions::{Action, Extractor, Leg, Rules};
-use super::facade::effects::{
-    effects_for_kind, optional_effect, reads_for_kind, vocabulary_kind, REQUEST_KINDS,
-};
+use super::facade::effects::vocabulary_kind;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -100,22 +99,26 @@ fn rules_of(release: usize) -> Rules {
     }
     let document: Document = serde_json::from_str(text).expect("pinned GitHub vocabulary parses");
     let version = &VERSIONS[release];
-    let actions = REQUEST_KINDS
+    let actions = BotAction::ALL
         .iter()
-        .filter(|action| {
-            let kinds = effects_for_kind(action)
-                .iter()
-                .chain(reads_for_kind(action).unwrap_or_default())
-                .map(|kind| vocabulary_kind(kind));
-            check_versions([version], action, None, kinds).is_ok()
+        .map(|action| action.description())
+        .filter(|description| {
+            check_versions(
+                [version],
+                description.name,
+                None,
+                definition_kinds(description),
+            )
+            .is_ok()
         })
-        .map(|action| Action {
-            action: (*action).to_owned(),
-            legs: effects_for_kind(action)
+        .map(|description| Action {
+            action: description.name.to_owned(),
+            legs: description
+                .writes
                 .iter()
-                .map(|kind| Leg {
-                    kind: vocabulary_kind(kind).to_owned(),
-                    optional: optional_effect(action, kind),
+                .map(|leg| Leg {
+                    kind: vocabulary_kind(leg.action).to_owned(),
+                    optional: leg.may_be_left_out,
                 })
                 .collect(),
         })
@@ -126,6 +129,15 @@ fn rules_of(release: usize) -> Rules {
         actions,
     )
     .expect("the pinned GitHub vocabulary is valid")
+}
+
+fn definition_kinds(description: &Description) -> impl Iterator<Item = &'static str> {
+    description
+        .writes
+        .iter()
+        .map(|leg| leg.action)
+        .chain(description.reads.iter().copied())
+        .map(vocabulary_kind)
 }
 
 /// The kinds of the newest carried vocabulary as it writes them.
@@ -238,13 +250,11 @@ fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
             gaps.entry(action).or_default().insert(kind);
         }
     };
-    use super::{facade::effects, reads::bot};
-    for action in effects::REQUEST_KINDS {
-        for kind in effects::effects_for_kind(action)
-            .iter()
-            .chain(effects::reads_for_kind(action).unwrap_or_default())
-        {
-            check(*action, vocabulary_kind(kind));
+    use super::reads::bot;
+    for action in BotAction::ALL {
+        let description = action.description();
+        for kind in definition_kinds(description) {
+            check(description.name, kind);
         }
     }
     for action in bot::ACTIONS.iter().chain(bot::BULK_ACTIONS) {
@@ -353,9 +363,9 @@ mod tests {
         use crate::github::bot_permissions::{check_github, SuffixMatch};
         let rules = rules();
         let checked = check_github(rules, &catalog());
-        let mut every: Vec<_> = REQUEST_KINDS
+        let mut every: Vec<_> = BotAction::ALL
             .iter()
-            .map(|kind| (*kind).to_string())
+            .map(|kind| kind.description().name.to_owned())
             .collect();
         every.sort_unstable();
         assert_eq!(checked.served, every, "{:?}", checked.unserved);

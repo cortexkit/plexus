@@ -5,9 +5,8 @@ use super::{
     CheckedGitHub,
 };
 use crate::github::{
-    canonical_repository,
-    control::invoke_selectors,
-    facade::effects::{primary_action, vocabulary_kind},
+    bot_action::BotAction, canonical_repository, control::invoke_selectors,
+    facade::effects::vocabulary_kind,
 };
 use crate::storage::github_store::GithubHandle;
 use serde::Serialize;
@@ -266,7 +265,8 @@ fn agent_selectors(checked: &CheckedGitHub) -> BTreeSet<String> {
         checked
             .served
             .iter()
-            .filter_map(|action| primary_action(action)),
+            .filter_map(|action| BotAction::named(action))
+            .map(|action| action.description().write),
     )
     .into_iter()
     .filter(|action| checked.served_kinds.contains(vocabulary_kind(action)))

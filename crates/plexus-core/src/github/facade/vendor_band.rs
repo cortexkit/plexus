@@ -2,6 +2,7 @@
 //! repository-bound mutation only after those reads complete.
 use super::{effects, gates, read_back, taxonomy};
 use crate::credentials::CredentialSource;
+use crate::github::bot_action::{Answer, BotAction, LegArgs, Owner, Sent};
 use crate::github::moved_bot::MovedBot;
 use crate::github::pagination::{self, WalkError};
 use crate::github::receipt::{Claim, Receipt};
@@ -73,7 +74,7 @@ fn stale(store: &PlexusStore, reply: &gates::GateReply, row: &Receipt) -> Result
                     &reply.caller_principal,
                     "github",
                     Some(&handle.connection_id),
-                    mapped.action,
+                    mapped.description().write,
                 ),
                 crate::grant_refusal::Cause::Missing,
             )
@@ -262,17 +263,9 @@ fn pick(body: &Value, fields: &[(&str, &str)]) -> Value {
 
 const URL_AND_ID: &[(&str, &str)] = &[("html_url", "url"), ("id", "id")];
 
-/// Write legs whose GitHub response is the issue itself. The label legs answer
-/// with the issue's label list instead, so they cannot name the issue.
-const ISSUE_RETURNING_LEGS: &[&str] = &[
-    "edit_issue",
-    "add_issue_assignees",
-    "remove_issue_assignees",
-];
-
 /// Recover a completed result using only durable write responses. Admission and
 /// ownership reads must not override a result whose writes already completed.
-pub(crate) fn recover_completed(row: &Receipt, kind: &str) -> Option<Value> {
+pub(crate) fn recover_completed(row: &Receipt, kind: BotAction) -> Option<Value> {
     if row.state != "pending"
         || row.effects.is_empty()
         || row.effects.iter().any(|effect| effect.outcome.is_none())
@@ -301,11 +294,13 @@ pub(crate) fn recover_completed(row: &Receipt, kind: &str) -> Option<Value> {
 /// the leg that defines the request's outcome. `legs` pairs each planned write
 /// with its GitHub response, in dispatch order; `issue_read` is the issue as
 /// read before an issue edit, used when no leg returned the issue.
-pub(crate) fn projection(kind: &str, legs: &[(&str, Value)], issue_read: Option<&Value>) -> Value {
+fn projection(kind: BotAction, legs: &[(&str, Value)], issue_read: Option<&Value>) -> Value {
     let last = legs.last().map(|(_, body)| body).unwrap_or(&Value::Null);
-    match kind {
-        "reaction" => pick(last, &[("id", "id"), ("content", "content")]),
-        "close" | "reopen" => {
+    let description = kind.description();
+    match description.answer {
+        Answer::UrlAndId => pick(last, URL_AND_ID),
+        Answer::Reaction => pick(last, &[("id", "id"), ("content", "content")]),
+        Answer::IssueState => {
             // The state change is always the final leg; a comment, when the
             // request carried one, was posted before it.
             let mut result = pick(
@@ -322,17 +317,28 @@ pub(crate) fn projection(kind: &str, legs: &[(&str, Value)], issue_read: Option<
             }
             result
         }
-        "issue_edit" => {
+        Answer::IssueEdit => {
+            // Label writes return a label list, so they cannot name the issue.
             let issue = legs
                 .iter()
                 .rev()
-                .find(|(action, _)| ISSUE_RETURNING_LEGS.contains(action))
+                .find(|(action, _)| {
+                    description.writes.iter().any(|leg| {
+                        leg.action == *action
+                            && matches!(
+                                leg.args,
+                                LegArgs::IssueEdit
+                                    | LegArgs::AddAssignees
+                                    | LegArgs::RemoveAssignees
+                            )
+                    })
+                })
                 .map(|(_, body)| body)
                 .or(issue_read)
                 .unwrap_or(&Value::Null);
             pick(issue, URL_AND_ID)
         }
-        "pr_create" => pick(
+        Answer::PullRequestCreated => pick(
             last,
             &[
                 ("number", "number"),
@@ -341,8 +347,8 @@ pub(crate) fn projection(kind: &str, legs: &[(&str, Value)], issue_read: Option<
                 ("draft", "draft"),
             ],
         ),
-        "pr_edit" => pick(last, &[("html_url", "url"), ("number", "number")]),
-        "pr_enqueue" | "pr_dequeue" => pick(
+        Answer::PullRequestEdited => pick(last, &[("html_url", "url"), ("number", "number")]),
+        Answer::MergeQueue => pick(
             legs.last()
                 .map(|(_, body)| body)
                 .or(issue_read)
@@ -354,16 +360,16 @@ pub(crate) fn projection(kind: &str, legs: &[(&str, Value)], issue_read: Option<
                 ("headRefOid", "head_sha"),
             ],
         ),
-        "resolve_thread" | "unresolve_thread" => {
+        Answer::ReviewThread => {
             json!({"id":last["id"], "resolved":last["isResolved"]})
         }
-        "stack_create" | "stack_add" => pick(last, &[("url", "url"), ("number", "number")]),
-        "stack_unstack" => {
+        Answer::Stack => pick(last, &[("url", "url"), ("number", "number")]),
+        Answer::Unstack => {
             let mut result = pick(last, &[("url", "url"), ("number", "number")]);
             result["dissolved"] = json!(last.is_null());
             result
         }
-        "pr_ready" | "pr_draft" => match legs.last() {
+        Answer::PullRequestState => match legs.last() {
             Some((_, body)) => pick(
                 body,
                 &[("url", "url"), ("number", "number"), ("isDraft", "draft")],
@@ -377,17 +383,16 @@ pub(crate) fn projection(kind: &str, legs: &[(&str, Value)], issue_read: Option<
                 ],
             ),
         },
-        kind if effects::is_workflow_run_kind(kind) => last.clone(),
-        _ => pick(last, URL_AND_ID),
+        Answer::RunAccepted | Answer::WorkflowDispatched => last.clone(),
     }
 }
 
 /// What a caller learns about a run request GitHub took. It has only accepted
 /// it: the run is cancelled or started later. A start names its run when
 /// GitHub does.
-fn accepted_run(kind: &str, body: &Value) -> Value {
+fn accepted_run(answer: Answer, body: &Value) -> Value {
     let mut accepted = json!({"accepted":true});
-    if kind == "github.actions.workflow.dispatch" {
+    if answer == Answer::WorkflowDispatched {
         let named = pick(
             body,
             &[("workflow_run_id", "run_id"), ("html_url", "html_url")],
@@ -517,8 +522,8 @@ const PR_EDIT_NOT_OWN_MESSAGE: &str = "'{verb}' changes only pull requests this 
 /// queue-shaped `gh pr merge`) becomes an operator command there. `pr edit`
 /// admits label changes only, and `pr dequeue` has no operator form, so the
 /// bypass sends those callers straight back to this refusal.
-fn pr_not_own_remedy(verb: &str) -> &'static str {
-    if verb == "pr enqueue" {
+fn pr_not_own_remedy(sent: Sent) -> &'static str {
+    if matches!(sent, Sent::MergeQueue { queued: true, .. }) {
         "Ask the author, or run it as the operator with GH_SHIM_BYPASS=operator."
     } else {
         "Ask the author."
@@ -554,7 +559,7 @@ const GRAPHQL_MESSAGE_CHARS: usize = 300;
 /// Only this projection is logged, never the reply itself. Like the REST and
 /// MCP vendor-error lines, it is emitted for refusals only: success bodies
 /// are vendor payload and may legitimately carry secret material.
-fn log_graphql_errors(kind: &str, action: &str, login: &str, repository: &str, value: &Value) {
+fn log_graphql_errors(kind: BotAction, action: &str, login: &str, repository: &str, value: &Value) {
     let Some(errors) = value.get("errors") else {
         return;
     };
@@ -563,6 +568,7 @@ fn log_graphql_errors(kind: &str, action: &str, login: &str, repository: &str, v
     for error in entries.iter().take(GRAPHQL_LOGGED_ERRORS) {
         rendered.push(logged_graphql_error(error));
     }
+    let kind = kind.description().name;
     tracing::warn!(
         target: "governance",
         kind,
@@ -660,7 +666,7 @@ fn scrub_signed_urls(text: &str) -> String {
 }
 
 fn graphql_errors(
-    kind: &str,
+    kind: BotAction,
     action: &str,
     login: &str,
     repository: &str,
@@ -681,10 +687,6 @@ fn graphql_errors(
         });
     }
     Ok(())
-}
-
-fn thread_kind(kind: &str) -> bool {
-    matches!(kind, "resolve_thread" | "unresolve_thread")
 }
 
 fn stack_shape(value: &Value, args: &Value) -> Result<(), String> {
@@ -739,17 +741,18 @@ fn stack_shape(value: &Value, args: &Value) -> Result<(), String> {
 }
 
 fn write_response(
-    kind: &str,
+    kind: BotAction,
     action: &str,
     login: &str,
     repository: &str,
     value: Value,
     args: &Value,
 ) -> Result<Value, String> {
-    if effects::is_workflow_run_kind(kind) {
-        return Ok(accepted_run(kind, &value));
-    }
-    if queue_kind(kind) || thread_kind(kind) {
+    let description = kind.description();
+    if matches!(
+        description.sent,
+        Sent::MergeQueue { .. } | Sent::ReviewThread { .. }
+    ) {
         if let Err(code) = graphql_errors(kind, action, login, repository, &value) {
             return Err(if value.get("data").is_some_and(|data| !data.is_null()) {
                 "outcome_unknown".into()
@@ -758,58 +761,44 @@ fn write_response(
             });
         }
     }
-    if queue_kind(kind) {
-        let mutation = if kind == "pr_enqueue" {
-            "enqueuePullRequest"
-        } else {
-            "dequeuePullRequest"
-        };
-        let pr = &value["data"][mutation]["mergeQueueEntry"]["pullRequest"];
-        if !queue_pr_shape(pr)
-            || pr["id"] != args["variables"]["pullRequestId"]
-            || pr["isInMergeQueue"].as_bool() != Some(kind == "pr_enqueue")
-            || (kind == "pr_enqueue"
-                && !pr["headRefOid"]
-                    .as_str()
-                    .zip(args["variables"]["expectedHeadOid"].as_str())
-                    .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected)))
-        {
-            return Err("outcome_unknown".into());
+    match description.sent {
+        Sent::Run => Ok(accepted_run(description.answer, &value)),
+        Sent::MergeQueue { mutation, queued } => {
+            let pr = &value["data"][mutation]["mergeQueueEntry"]["pullRequest"];
+            if !queue_pr_shape(pr)
+                || pr["id"] != args["variables"]["pullRequestId"]
+                || pr["isInMergeQueue"].as_bool() != Some(queued)
+                || (queued
+                    && !pr["headRefOid"]
+                        .as_str()
+                        .zip(args["variables"]["expectedHeadOid"].as_str())
+                        .is_some_and(|(actual, expected)| actual.eq_ignore_ascii_case(expected)))
+            {
+                return Err("outcome_unknown".into());
+            }
+            Ok(pr.clone())
         }
-        return Ok(pr.clone());
-    }
-    if pr_state_kind(kind) {
-        return pr_state_response(kind, action, login, repository, value);
-    }
-    if thread_kind(kind) {
-        let mutation = if kind == "resolve_thread" {
-            "resolveReviewThread"
-        } else {
-            "unresolveReviewThread"
-        };
-        let thread = &value["data"][mutation]["thread"];
-        if thread["id"] != args["variables"]["threadId"]
-            || thread["isResolved"].as_bool() != Some(kind == "resolve_thread")
-        {
-            return Err("outcome_unknown".into());
+        Sent::PullRequestState { mutation, .. } => {
+            pr_state_response(kind, action, login, repository, value, mutation)
         }
-        return Ok(thread.clone());
-    }
-    if matches!(kind, "stack_create" | "stack_add" | "stack_unstack") {
-        if kind == "stack_unstack" && value.is_null() {
-            return Ok(value);
+        Sent::ReviewThread { mutation, resolved } => {
+            let thread = &value["data"][mutation]["thread"];
+            if thread["id"] != args["variables"]["threadId"]
+                || thread["isResolved"].as_bool() != Some(resolved)
+            {
+                return Err("outcome_unknown".into());
+            }
+            Ok(thread.clone())
         }
-        stack_shape(&value, args).map_err(|_| "outcome_unknown".to_owned())?;
+        Sent::Rest => {
+            if matches!(description.answer, Answer::Stack | Answer::Unstack)
+                && !(description.answer == Answer::Unstack && value.is_null())
+            {
+                stack_shape(&value, args).map_err(|_| "outcome_unknown".to_owned())?;
+            }
+            Ok(value)
+        }
     }
-    Ok(value)
-}
-
-fn pr_state_kind(kind: &str) -> bool {
-    matches!(kind, "pr_ready" | "pr_draft")
-}
-
-fn queue_kind(kind: &str) -> bool {
-    matches!(kind, "pr_enqueue" | "pr_dequeue")
 }
 
 fn queue_pr_shape(pr: &Value) -> bool {
@@ -827,17 +816,13 @@ fn queue_pr_shape(pr: &Value) -> bool {
 /// The vendor's reason is kept in the operator log instead; the reply never
 /// carries it.
 fn pr_state_response(
-    kind: &str,
+    kind: BotAction,
     action: &str,
     login: &str,
     repository: &str,
     value: Value,
+    mutation: &str,
 ) -> Result<Value, String> {
-    let mutation = if kind == "pr_ready" {
-        "markPullRequestReadyForReview"
-    } else {
-        "convertPullRequestToDraft"
-    };
     if value.get("errors").is_some() && value.get("data").is_none_or(Value::is_null) {
         // The refusal below drops the vendor's reason by design; this line is
         // the only place it survives, for the operator only.
@@ -1082,6 +1067,8 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         return fail(reply, "G8", "store_failure".into());
     };
     let mapped = mapped.clone();
+    let kind = mapped.kind;
+    let description = kind.description();
     let Some(handle) = reply.handle.as_ref() else {
         return fail(reply, "G8", "store_failure".into());
     };
@@ -1094,7 +1081,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         crate::github::credential::bot_login(&handle.credential_reference).unwrap_or_default();
     let mut args = mapped.args.clone();
     let mut completed = Vec::new();
-    if mapped.request_kind == "comment_edit_last" {
+    if description.owner == Owner::OwnLastComment {
         let start = now;
         let mut read_error = None;
         let walk = pagination::walk_newest_bot_comment(slug, start, clock, |page| {
@@ -1148,7 +1135,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         completed.push("github.issue_comments.list");
     }
     let mut issue_read = None;
-    if matches!(mapped.request_kind.as_str(), "stack_create" | "stack_add") {
+    if description.owner == Owner::OwnPullRequests {
         for number in args["pull_requests"].as_array().expect("validated PR list") {
             let value = match read(
                 engine,
@@ -1169,17 +1156,15 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         }
         completed.push("github.pull_request.get");
     }
-    for &action in mapped.reads {
-        if action == "github.issue_comments.list"
-            || matches!(mapped.request_kind.as_str(), "stack_create" | "stack_add")
-        {
+    for &action in description.reads {
+        if action == "github.issue_comments.list" || description.owner == Owner::OwnPullRequests {
             continue;
         }
         let read_args = if action == "github.pull_request.queue_state.get" {
             json!({"owner":args["owner"], "repo":args["repo"], "variables":{"owner":args["owner"], "repo":args["repo"], "number":args["pull_number"]}})
         } else if action == "github.review_thread.get" {
             json!({"owner":args["owner"], "repo":args["repo"], "variables":{"threadId":args["thread_id"]}})
-        } else if mapped.request_kind == "resolve_thread" {
+        } else if description.owner == Owner::OwnThreadPullRequest {
             // The reviewed thread query has the PR number but not its author.
             // Use the same PR read and ownership check as PR edits and stacks.
             json!({"owner":args["owner"], "repo":args["repo"], "pull_number":args["pull_number"]})
@@ -1198,7 +1183,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         ) {
             Ok(value) => value,
             Err(code)
-                if mapped.request_kind == "issue_edit"
+                if description.owner == Owner::OwnIssue
                     && code.code == "vendor_rejected{status: 404}" =>
             {
                 return fail_read(reply, "G8", "not_present".into());
@@ -1206,15 +1191,13 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             Err(code) => return fail_read(reply, "G8", code),
         };
         completed.push(action);
-        let value = if queue_kind(&mapped.request_kind) {
+        let value = if matches!(description.sent, Sent::MergeQueue { .. }) {
             let repository = format!(
                 "{}/{}",
                 args["owner"].as_str().unwrap_or(""),
                 args["repo"].as_str().unwrap_or("")
             );
-            if let Err(code) =
-                graphql_errors(&mapped.request_kind, action, &login, &repository, &value)
-            {
+            if let Err(code) = graphql_errors(kind, action, &login, &repository, &value) {
                 return fail_read(reply, "G8", code.into());
             }
             let mut pr = value["data"]["repository"]["pullRequest"].clone();
@@ -1252,13 +1235,8 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 args["owner"].as_str().unwrap_or(""),
                 args["repo"].as_str().unwrap_or("")
             );
-            if let Err(code) = graphql_errors(
-                &mapped.request_kind,
-                mapped.action,
-                &login,
-                &repository,
-                &value,
-            ) {
+            if let Err(code) = graphql_errors(kind, description.write, &login, &repository, &value)
+            {
                 return fail_read(reply, "G8", code.into());
             }
             let node = &value["data"]["node"];
@@ -1279,7 +1257,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             if !repository.eq_ignore_ascii_case(&expected) {
                 return fail(reply, "G8", "agent_repository_conflict".into());
             }
-            if mapped.request_kind == "resolve_thread" {
+            if description.owner == Owner::OwnThreadPullRequest {
                 let Some(number) = node["pullRequest"]["number"].as_u64().filter(|n| *n > 0) else {
                     return fail_read(
                         reply,
@@ -1289,21 +1267,6 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 };
                 args["pull_number"] = json!(number);
             }
-        }
-        if mapped.request_kind == "resolve_thread"
-            && action == "github.pull_request.get"
-            && !owned(&value, &login)
-        {
-            let number = &args["pull_number"];
-            let author = value["user"]["login"].as_str().unwrap_or("unknown");
-            return fail(
-                reply,
-                "G8",
-                json!({"code":"review_thread_not_own", "detail":{
-                    "number":number, "author_login":author,
-                    "message":format!("'resolveReviewThread' works only on pull requests this repository's bot opened ({login}); #{number} was opened by {author}. Reply to the finding as the bot, then resolve the thread as the operator.")
-                }}).to_string().into(),
-            );
         }
         if action == "github.actions.job.get" {
             let Some(run_id) = run_of_job(&value, &args) else {
@@ -1324,52 +1287,84 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 }}).to_string().into(),
             );
         }
-        if mapped.request_kind == "stack_unstack" {
-            if let Err(code) = stack_shape(&value, &args) {
-                if code == "pre_dispatch_read_incomplete{reason: invalid_response}" {
-                    return fail_read(reply, "G8", code.into());
+        match description.owner {
+            Owner::Anybody | Owner::OwnPullRequests | Owner::ThreadInRepository => {}
+            Owner::OwnThreadPullRequest => {
+                if action == "github.pull_request.get" && !owned(&value, &login) {
+                    let number = &args["pull_number"];
+                    let author = value["user"]["login"].as_str().unwrap_or("unknown");
+                    return fail(
+                        reply,
+                        "G8",
+                        json!({"code":"review_thread_not_own", "detail":{
+                            "number":number, "author_login":author,
+                            "message":format!("'{}' works only on pull requests this repository's bot opened ({login}); #{number} was opened by {author}. Reply to the finding as the bot, then resolve the thread as the operator.", description.command)
+                        }}).to_string().into(),
+                    );
                 }
-                return fail(reply, "G8", code.into());
             }
-            if let Some(pr) = value["pull_requests"]
-                .as_array()
-                .expect("validated stack")
-                .iter()
-                .find(|pr| !owned(pr, &login))
-            {
-                return fail(reply, "G8", stack_not_own(pr, &pr["number"], &login));
+            Owner::OwnStackPullRequests => {
+                if let Err(code) = stack_shape(&value, &args) {
+                    if code == "pre_dispatch_read_incomplete{reason: invalid_response}" {
+                        return fail_read(reply, "G8", code.into());
+                    }
+                    return fail(reply, "G8", code.into());
+                }
+                if let Some(pr) = value["pull_requests"]
+                    .as_array()
+                    .expect("validated stack")
+                    .iter()
+                    .find(|pr| !owned(pr, &login))
+                {
+                    return fail(reply, "G8", stack_not_own(pr, &pr["number"], &login));
+                }
+            }
+            Owner::OwnPullRequest => {
+                if !owned(&value, &login) {
+                    if matches!(description.sent, Sent::PullRequestState { .. }) {
+                        return fail(reply, "G8", "pr_edit_not_own".into());
+                    }
+                    let message = PR_EDIT_NOT_OWN_MESSAGE
+                        .replace("{remedy}", pr_not_own_remedy(description.sent))
+                        .replace("{verb}", description.command)
+                        .replace("{bot}", &login)
+                        .replace("{number}", &args["pull_number"].to_string())
+                        .replace(
+                            "{author}",
+                            value["user"]["login"].as_str().unwrap_or("unknown"),
+                        );
+                    return fail(
+                        reply,
+                        "G8",
+                        json!({"code":"pr_edit_not_own", "detail":{"message":message}})
+                            .to_string()
+                            .into(),
+                    );
+                }
+            }
+            Owner::OwnLastComment | Owner::OwnComment => {
+                if description.owner == Owner::OwnLastComment && value["id"] != args["comment_id"] {
+                    return fail(reply, "G8", "not_present".into());
+                }
+                if !owned(&value, &login) {
+                    let author = value
+                        .pointer("/user/login")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    return fail(reply, "G8", format!("comment_author_mismatch{{expected_login: {login}, actual_login: {author}}}").into());
+                }
+            }
+            Owner::OwnIssue => {
+                if !owned(&value, &login) {
+                    return fail(reply, "G8", "issue_edit_not_own".into());
+                }
             }
         }
-        if (mapped.request_kind == "pr_edit" || queue_kind(&mapped.request_kind))
-            && !owned(&value, &login)
-        {
-            let verb = match mapped.request_kind.as_str() {
-                "pr_enqueue" => "pr enqueue",
-                "pr_dequeue" => "pr dequeue",
-                _ => "pr edit",
-            };
-            let message = PR_EDIT_NOT_OWN_MESSAGE
-                .replace("{remedy}", pr_not_own_remedy(verb))
-                .replace("{verb}", verb)
-                .replace("{bot}", &login)
-                .replace("{number}", &args["pull_number"].to_string())
-                .replace(
-                    "{author}",
-                    value["user"]["login"].as_str().unwrap_or("unknown"),
-                );
-            return fail(
-                reply,
-                "G8",
-                json!({"code":"pr_edit_not_own", "detail":{"message":message}})
-                    .to_string()
-                    .into(),
-            );
-        }
-        if queue_kind(&mapped.request_kind) {
+        if let Sent::MergeQueue { queued, .. } = description.sent {
             if value["state"] != "OPEN" {
                 return fail(reply, "G8", "pull_request_not_open".into());
             }
-            if mapped.request_kind == "pr_enqueue" {
+            if queued {
                 let expected = args["expected_head_sha"]
                     .as_str()
                     .expect("validated head SHA");
@@ -1383,98 +1378,66 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         if action == "github.issue.get" || action == "github.pull_request.get" {
             issue_read = Some(value.clone());
         }
-        if mapped.request_kind == "comment_edit_last" && value["id"] != args["comment_id"] {
-            return fail(reply, "G8", "not_present".into());
-        }
-        if pr_state_kind(&mapped.request_kind) && !owned(&value, &login) {
-            return fail(reply, "G8", "pr_edit_not_own".into());
-        }
-        if matches!(
-            mapped.request_kind.as_str(),
-            "comment_edit_last" | "comment_edit" | "issue_edit"
-        ) && !owned(&value, &login)
-        {
-            let code = if mapped.request_kind == "issue_edit" {
-                "issue_edit_not_own".into()
-            } else {
-                format!(
-                    "comment_author_mismatch{{expected_login: {login}, actual_login: {}}}",
-                    value
-                        .pointer("/user/login")
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                )
-            };
-            return fail(reply, "G8", code.into());
-        }
     }
     if let Err(code) = stale(store, reply, &row) {
         return fail(reply, "G9", code.into());
     }
-    let proof = effects::OwnershipProof::new(&mapped.request_kind, completed);
+    let proof = effects::OwnershipProof::new(kind, completed);
     let mut legs = effects::plan(&mapped);
-    if queue_kind(&mapped.request_kind) {
-        let pr = issue_read.as_ref().expect("queue read completed");
-        if pr["isInMergeQueue"].as_bool() == Some(mapped.request_kind == "pr_enqueue")
-            && row
-                .effects
-                .iter()
-                .all(|effect| effect.dispatch_attempted_at.is_none())
-        {
-            legs.clear();
-        } else {
-            let mut variables = json!({"pullRequestId":pr["id"]});
-            if mapped.request_kind == "pr_enqueue" {
-                variables["expectedHeadOid"] = args["expected_head_sha"].clone();
+    let never_attempted = row
+        .effects
+        .iter()
+        .all(|effect| effect.dispatch_attempted_at.is_none());
+    // Keep repository keys for the connection's resource filters. GitHub gets
+    // only the variables and the catalog's fixed GraphQL document.
+    let graphql_args =
+        |variables| json!({"owner":args["owner"], "repo":args["repo"], "variables":variables});
+    match description.sent {
+        Sent::Rest | Sent::Run => {}
+        Sent::MergeQueue { queued, .. } => {
+            let pr = issue_read.as_ref().expect("queue read completed");
+            if pr["isInMergeQueue"].as_bool() == Some(queued) && never_attempted {
+                legs.clear();
+            } else {
+                let mut variables = json!({"pullRequestId":pr["id"]});
+                if queued {
+                    variables["expectedHeadOid"] = args["expected_head_sha"].clone();
+                }
+                legs[0].1 = graphql_args(variables);
             }
-            legs = vec![(
-                mapped.action,
-                json!({"owner":args["owner"], "repo":args["repo"], "variables":variables}),
-            )];
+        }
+        Sent::ReviewThread { .. } => {
+            legs[0].1 = graphql_args(json!({"threadId":args["thread_id"]}));
+        }
+        Sent::PullRequestState {
+            draft: expected, ..
+        } => {
+            let pr = issue_read.as_ref().unwrap_or(&Value::Null);
+            let (Some(draft), Some(node_id)) = (
+                pr["draft"].as_bool(),
+                pr["node_id"].as_str().filter(|id| !id.is_empty()),
+            ) else {
+                return fail_read(
+                    reply,
+                    "G9",
+                    "pre_dispatch_read_incomplete{reason: invalid_response}".into(),
+                );
+            };
+            if !pr["number"].is_u64() || !pr["html_url"].is_string() {
+                return fail_read(
+                    reply,
+                    "G9",
+                    "pre_dispatch_read_incomplete{reason: invalid_response}".into(),
+                );
+            }
+            if draft == expected && never_attempted {
+                legs.clear();
+            } else {
+                legs[0].1 = graphql_args(json!({"pullRequestId":node_id}));
+            }
         }
     }
-    if thread_kind(&mapped.request_kind) {
-        legs = vec![(
-            mapped.action,
-            json!({"owner":args["owner"], "repo":args["repo"], "variables":{"threadId":args["thread_id"]}}),
-        )];
-    }
-    if pr_state_kind(&mapped.request_kind) {
-        let pr = issue_read.as_ref().unwrap_or(&Value::Null);
-        let (Some(draft), Some(node_id)) = (
-            pr["draft"].as_bool(),
-            pr["node_id"].as_str().filter(|id| !id.is_empty()),
-        ) else {
-            return fail_read(
-                reply,
-                "G9",
-                "pre_dispatch_read_incomplete{reason: invalid_response}".into(),
-            );
-        };
-        if !pr["number"].is_u64() || !pr["html_url"].is_string() {
-            return fail_read(
-                reply,
-                "G9",
-                "pre_dispatch_read_incomplete{reason: invalid_response}".into(),
-            );
-        }
-        if draft == (mapped.request_kind == "pr_draft")
-            && row
-                .effects
-                .iter()
-                .all(|effect| effect.dispatch_attempted_at.is_none())
-        {
-            legs.clear();
-        } else {
-            // Repository keys stay on the governed call for resource filtering;
-            // the REST transport sends only the GraphQL variables and fixed query.
-            legs = vec![(
-                mapped.action,
-                json!({"owner":args["owner"], "repo":args["repo"], "variables":{"pullRequestId":node_id}}),
-            )];
-        }
-    }
-    if mapped.request_kind == "comment_edit_last" {
+    if description.owner == Owner::OwnLastComment {
         for (_, leg) in &mut legs {
             leg["comment_id"] = args["comment_id"].clone();
         }
@@ -1483,7 +1446,8 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     // earlier owner of this receipt already finished contributes the response
     // recorded on its effect.
     let mut responses: Vec<(&str, Value)> = Vec::new();
-    for (index, (action, args)) in legs.into_iter().enumerate() {
+    for (index, (leg, args)) in legs.into_iter().enumerate() {
+        let action = leg.action;
         if let Some(outcome) = row
             .effects
             .get(index)
@@ -1617,15 +1581,8 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             );
         }
         let write_outcome = taxonomy::dispatched(dispatch).and_then(|value| {
-            write_response(
-                &mapped.request_kind,
-                action,
-                &login,
-                repository,
-                value,
-                &response_args,
-            )
-            .map_err(taxonomy::Failure::from)
+            write_response(kind, action, &login, repository, value, &response_args)
+                .map_err(taxonomy::Failure::from)
         });
         let mark_unknown = || {
             receipt_update(
@@ -1646,8 +1603,10 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             Err(code) if code.code == "outcome_unknown" => {
                 // Keep the claim and dispatch marker until the read decides
                 // the effect. The terminal unknown state cannot be reopened.
-                let observed =
-                    read_back::Target::for_write(action, &mapped.args).and_then(|target| {
+                let observed = leg
+                    .looked_up
+                    .and_then(|lookup| read_back::Target::for_write(lookup, &mapped.args))
+                    .and_then(|target| {
                         let current = read(
                             engine,
                             reply,
@@ -1684,9 +1643,9 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             }
             Err(code) => return fail(reply, "G10", code),
         };
-        let durable_value = if mapped.request_kind == "issue_edit" {
+        let durable_value = if description.answer == Answer::IssueEdit {
             json!({"__plexus_response":value,"__plexus_issue_read":issue_read})
-        } else if mapped.request_kind == "stack_unstack" && value.is_null() {
+        } else if description.answer == Answer::Unstack && value.is_null() {
             // An empty response means the stack dissolved, not that
             // the effect was left unfinished.
             json!({"__plexus_response":null})
@@ -1724,7 +1683,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     // returns exactly this reply without contacting GitHub again.
     let result = json!({
         "status":"completed",
-        "result": projection(&mapped.request_kind, &responses, issue_read.as_ref()),
+        "result": projection(kind, &responses, issue_read.as_ref()),
     });
     if store
         .finish_github_facade(
@@ -1806,7 +1765,7 @@ mod tests {
             // reply is the bare refusal while the reason goes to the log.
             assert_eq!(
                 graphql_errors(
-                    "resolve_thread",
+                    BotAction::ResolveThread,
                     "graphql resolvereviewthread",
                     "app-fixture[bot]",
                     "org/repo",

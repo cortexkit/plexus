@@ -676,7 +676,7 @@ fn pr_create_allowlist_matches_the_shipped_create_pull_request_schema() {
         },
     };
     let mapped = request_map::map(&request, &resolved, "org/repo").unwrap();
-    assert_eq!(mapped.action, "create_pull_request");
+    assert_eq!(mapped.description().write, "create_pull_request");
     let sent: std::collections::BTreeSet<&str> = mapped
         .args
         .as_object()
