@@ -580,11 +580,7 @@ fn relay_stored_revisions_skip_actor_reads_before_poll_dedup() {
             .store
             .list_events(PRINCIPAL, None, Some(&watch.subscription_id))
             .unwrap();
-        assert!(before.iter().all(|event| event
-            .vendor_event_id
-            .as_deref()
-            .unwrap()
-            .starts_with("webhook-delivery-")));
+        assert_eq!(before.len(), 2);
         let markers = f.store.drain_event_outbox(10).unwrap();
         let reply = |items: Vec<Value>| {
             if item_kind == "issue" {

@@ -580,9 +580,9 @@ async fn registry_wake_and_scheduler_share_one_ownership_resume_point() {
         *peer.calls.lock().unwrap(),
         [
             ("resolve_remote".into(), json!({"owner":"owner","repo":"a"})),
-            ("resolve_remote".into(), json!({"owner":"owner","repo":"b"})),
+            ("enumerate".into(), json!({})),
         ],
-        "the scheduler must start after the unanswered repository from the wake"
+        "after a stop at the watches, the scheduler begins with the projects' repositories"
     );
 
     bus.put("registry", vec![]).await.unwrap();
@@ -590,8 +590,8 @@ async fn registry_wake_and_scheduler_share_one_ownership_resume_point() {
     until(|| peer.calls.lock().unwrap().len() == 3).await;
     assert_eq!(
         peer.calls.lock().unwrap()[2],
-        ("resolve_remote".into(), json!({"owner":"owner","repo":"a"})),
-        "the next wake must resume after the scheduler's unanswered repository"
+        ("resolve_remote".into(), json!({"owner":"owner","repo":"b"})),
+        "the next wake must go on after the watch that the first one stopped at"
     );
     wake.abort();
     let _ = wake.await;
