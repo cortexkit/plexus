@@ -26,19 +26,18 @@ impl Reconciler {
         self.next_retry.is_some_and(|next| now >= next)
     }
 
-    pub(super) fn defer_retry(&mut self, now: i64) {
-        if self.due(now) {
-            self.next_retry = Some(now.saturating_add(MIN_RETRY_MS));
-        }
-    }
-
     pub(super) fn reconcile(
         &mut self,
         state: &ModuleState,
         reply: &Value,
         clock: &dyn Fn() -> i64,
     ) {
-        self.defer_retry(clock());
+        // For a reply without rows, which ends here: a time that has passed
+        // would have the list read again every second.
+        let now = clock();
+        if self.due(now) {
+            self.next_retry = Some(now.saturating_add(MIN_RETRY_MS));
+        }
         let Some(rows) = reply
             .pointer("/result/credentials")
             .and_then(Value::as_array)

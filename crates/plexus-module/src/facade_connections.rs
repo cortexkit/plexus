@@ -125,12 +125,14 @@ pub(super) fn connect_time_catalog(
         );
     }
     match blocking_section(|| {
-        state.runtime.reconciler.discover_for_connection(
-            principal_key,
-            connection_id,
-            state.runtime.credential_source().as_ref(),
-            state.runtime.endpoint_override.as_deref(),
-        )
+        crate::health_probes::read_tools(state, principal_key, connection_id, || {
+            state.runtime.reconciler.discover_for_connection(
+                principal_key,
+                connection_id,
+                state.runtime.credential_source().as_ref(),
+                state.runtime.endpoint_override.as_deref(),
+            )
+        })
     }) {
         Ok(_) => ("complete", None),
         Err(CatalogError::TransportUnavailable { kind }) => (

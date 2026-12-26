@@ -1188,6 +1188,85 @@ async fn plugins_find_their_sign_in_after_a_refused_first_list() {
     task.abort();
 }
 
+fn module_without_plugins() -> (Scratch, ModuleState) {
+    let (scratch, store) = fixture();
+    let mut runtime = crate::runtime_for_test(store);
+    runtime.offline_added_discovery = true;
+    runtime.without_a_role();
+    let state = ModuleState {
+        health: Arc::new(crate::health::HealthState::default()),
+        runtime,
+    };
+    (scratch, state)
+}
+
+/// Nothing tells the module about an install while the bus is away.
+#[tokio::test(start_paused = true)]
+async fn a_first_plugin_is_set_up_within_a_minute_without_the_bus() {
+    let id = "oauth:linear";
+    let (_scratch, mut state) = module_without_plugins();
+    state.runtime.vault_peer = Some(ChangingVault::new(vec![vault(vec![oauth(id, "active")]).0]));
+    let signed = Signed::new(PACKAGE, "1.0.0", AuthMode::Oauth);
+    let first = generation("first", "ready", 100, vec![signed.pin.clone()]);
+    let started = tokio::time::Instant::now();
+    let acks = std::sync::atomic::AtomicUsize::new(0);
+    let peer = |method: &'static str, params: Value| match method {
+        INSTALL_GENERATION if started.elapsed() < Duration::from_secs(1) => {
+            Ok(json!({"active":null,"ready":[]}))
+        }
+        INSTALL_GENERATION => Ok(json!({"active":null,"ready":[first]})),
+        ACK_ACTIVATION => {
+            acks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({"generation":first}))
+        }
+        "catalog.read_blob" | "catalog.read_member" => signed.folder.read(method, &params),
+        method => panic!("unexpected method: {method}"),
+    };
+    let (_running, stop) = mpsc::channel(1);
+    let minute = Duration::from_secs(61);
+    let ended = tokio::time::timeout(minute, run(&state, stop, || &peer)).await;
+    assert!(ended.is_err(), "the task goes on");
+    assert_eq!(acks.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_binding(&state, "active", Some(id), Some(id));
+    assert_eq!(state.runtime.probe_waits.asked_for_test(), [ID]);
+}
+
+/// A bus that is there sends a notice for each install, but only one. A step
+/// that fails after it has to be repeated without another.
+#[tokio::test(start_paused = true)]
+async fn a_failed_step_is_repeated_until_it_works_and_then_the_notices_suffice() {
+    let (_scratch, state) = module_without_plugins();
+    let started = tokio::time::Instant::now();
+    let away = std::sync::atomic::AtomicBool::new(true);
+    let reads = std::sync::Mutex::new(Vec::new());
+    let peer = |method: &'static str, _: Value| {
+        assert_eq!(method, INSTALL_GENERATION);
+        reads.lock().unwrap().push(started.elapsed().as_secs());
+        if away.load(std::sync::atomic::Ordering::SeqCst) {
+            Err(Refusal::new("catalog_read_failed", "restarting"))
+        } else {
+            Ok(json!({"active":null,"ready":[]}))
+        }
+    };
+    let watch = state.runtime.catalog_plugin_wakes.install_watches.open();
+    let (_running, stop) = mpsc::channel(1);
+    let task = run(&state, stop, || &peer);
+    tokio::pin!(task);
+    let mut read_until = async |seconds| {
+        let end = started + Duration::from_secs(seconds);
+        assert!(tokio::time::timeout_at(end, &mut task).await.is_err());
+        std::mem::take(&mut *reads.lock().unwrap())
+    };
+    assert_eq!(read_until(200).await, [0, 5, 20, 50, 110, 170]);
+    away.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(read_until(3_800).await, [230]);
+    assert_eq!(read_until(3_831).await, [3_830]);
+
+    // Without the bus the same task asks every minute.
+    drop(watch);
+    assert_eq!(read_until(3_960).await, [3_890, 3_950]);
+}
+
 struct AckRefusalPeer<'a> {
     signed: &'a Signed,
     generation: Value,

@@ -1,5 +1,6 @@
 use super::tool_changes::{record_tool_list_change, ToolNames};
 use super::*;
+use crate::storage::service_tool_lists::{access_on_conn, list_read_on_conn, ListAccess, ListRead};
 use std::collections::BTreeMap;
 
 const NEW_TOOL: &str = "new_tool_requires_approval";
@@ -374,7 +375,7 @@ fn follows_service_changes(conn: &rusqlite::Connection, principal: &str, connect
 
 /// An observation in the form that its row has. It is made before the writer is
 /// taken: a list can have thousands of tools with long schemas, it's read again
-/// each minute, and other writes must not wait while it's turned into text.
+/// and again, and other writes must not wait while it's turned into text.
 struct EncodedObservation<'a> {
     seen: &'a ServerObservation,
     /// Without the schema, which is in `schema`.
@@ -696,33 +697,56 @@ fn invalidate(
 }
 
 impl PlexusStore {
+    /// Mark a connection whose tools couldn't be read. A server with a list of
+    /// its own was asked at `address`, and `access` is what the reading began
+    /// with. A failure from another address or an earlier access says nothing
+    /// about the connection as it is now, so it changes nothing. Returns
+    /// whether the failure counts.
     pub(crate) fn mark_tool_listing_failed(
         &self,
         principal: &str,
         connection: &str,
-        address: &str,
+        address: Option<&str>,
+        access: Option<&ListAccess>,
         health: &Value,
-    ) -> Result<(), StoreError> {
+    ) -> Result<bool, StoreError> {
         self.inner.with_overview_write(|conn| {
-            if listing_address(conn, principal, connection)?.as_deref() != Ok(address) {
-                return Ok(());
+            if let Some(address) = address {
+                if listing_address(conn, principal, connection)?.as_deref() != Ok(address) {
+                    return Ok(false);
+                }
+            }
+            if let Some(access) = access {
+                if access_on_conn(conn, principal, connection)? != *access {
+                    return Ok(false);
+                }
             }
             conn.execute(
                 "UPDATE connections SET status='degraded', health_state=?3,
                     generation=generation+1, updated_at_ms=?4,
-                    tool_listing=CASE WHEN tool_listing='listed' THEN 'listed' ELSE 'failed' END
-                 WHERE principal=?1 AND connection_id=?2",
-                (principal, connection, health.to_string(), now_ms()),
+                    tool_listing=CASE WHEN ?5 AND tool_listing<>'listed'
+                        THEN 'failed' ELSE tool_listing END
+                 WHERE principal=?1 AND connection_id=?2 AND status<>'revoked'",
+                (
+                    principal,
+                    connection,
+                    health.to_string(),
+                    now_ms(),
+                    address.is_some(),
+                ),
             )?;
-            Ok(())
+            Ok(true)
         })
     }
 
+    /// Store a server's complete tool list. `read` is `None` for a server that
+    /// is used without any credential.
     pub(crate) fn reconcile_server_tools(
         &self,
         principal: &str,
         connection: &str,
         address: &str,
+        read: Option<&ListRead<'_>>,
         observations: &[ServerObservation],
         local_changed: bool,
     ) -> Result<(), StoreError> {
@@ -735,6 +759,13 @@ impl PlexusStore {
             // A response from the previous address cannot finish the new listing.
             if listing_address(conn, principal, connection)?.as_deref() != Ok(address) {
                 return Ok(None);
+            }
+            // Neither can one that was asked for with an earlier sign-in. It
+            // can come later than the list of the present one.
+            if let Some(read) = read {
+                if access_on_conn(conn, principal, connection)? != *read.access {
+                    return Ok(None);
+                }
             }
             // A changed program's list says nothing about the reviewed one.
             let reviewed_program = if local_changed {
@@ -820,6 +851,10 @@ impl PlexusStore {
             } else {
                 None
             };
+            if let Some(sign_in) = read.and_then(|read| read.sign_in) {
+                let listed = present.iter().map(|name| (*name).to_owned()).collect();
+                list_read_on_conn(conn, connection, address, sign_in, &listed)?;
+            }
             let listing = complete_listing_on_conn(conn, principal, connection, now)?;
             // Withdraw standing permissions last: each one is journaled
             // outside the database, so nothing after it should be able to
@@ -835,7 +870,8 @@ impl PlexusStore {
         })?;
         let Some((change, listing, tools_differ)) = accepted else {
             return Err(StoreError::Backend(
-                "server tool observation refused: address changed or observation was empty".into(),
+                "server tool observation refused: address or access changed, or observation was empty"
+                    .into(),
             ));
         };
         self.remember_listing(principal, connection, listing);

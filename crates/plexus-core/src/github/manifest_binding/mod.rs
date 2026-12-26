@@ -15,6 +15,7 @@ use crate::{
         github_manifest_binding::BindingRecord, github_store::GithubHandle, PlexusStore,
     },
 };
+use cortexkit_project_identity::EnumerateReply;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use wire::{BindingsProposal, Failure, GroupsProposal, GroupsStatus, RepositoryAnswer};
@@ -29,6 +30,7 @@ pub struct Progress {
     logged: BTreeSet<String>,
     ask_again_soon: bool,
     groups_status: Option<GroupsStatus>,
+    first: BTreeSet<String>,
 }
 
 impl Progress {
@@ -36,6 +38,13 @@ impl Progress {
     /// itself, so that the next one shouldn't wait for the regular interval.
     pub fn ask_again_soon(&self) -> bool {
         self.ask_again_soon
+    }
+
+    /// Bots whose card a person just answered. The next discovery begins with
+    /// them, because every bot takes a read of its installation and a question
+    /// to the vault, and one behind many others would wait for all of them.
+    pub fn look_first(&mut self, app_handle_ids: BTreeSet<String>) {
+        self.first = app_handle_ids;
     }
 }
 
@@ -196,18 +205,21 @@ impl DiscoveryPass<'_> {
     /// So a bot whose list can't be established gets no call at all.
     pub fn discover(&mut self, now: i64) -> Result<(), String> {
         self.progress.ask_again_soon = false;
-        for handle in self
+        let first = std::mem::take(&mut self.progress.first);
+        let mut handles = self
             .store
             .github_manifest_handles()
-            .map_err(|_| "store_error")?
-        {
+            .map_err(|_| "store_error")?;
+        handles.sort_by_key(|handle| !first.contains(&handle.app_handle_id));
+        let mut projects = None;
+        for handle in handles {
             if !self.view_is_current() {
                 break;
             }
             if !(self.lives_here)(&handle.agent_id) {
                 continue;
             }
-            let Some(requested) = self.repositories_to_ask_for(&handle, now)? else {
+            let Some(requested) = self.repositories_to_ask_for(&handle, &mut projects, now)? else {
                 continue;
             };
             let slug = handle
@@ -310,10 +322,12 @@ impl DiscoveryPass<'_> {
     /// The complete list for one bot: every repository its App can see that has
     /// no permission yet and isn't archived, or, for an App that can see all of
     /// an account's repositories, those of them in the Fonso's own projects.
-    /// `None` means that this can't be told now.
+    /// `None` means that this can't be told now. `projects` is what Agents and
+    /// Projects said about the repositories in this round.
     fn repositories_to_ask_for(
         &mut self,
         handle: &GithubHandle,
+        projects: &mut Option<EnumerateReply>,
         now: i64,
     ) -> Result<Option<Vec<String>>, String> {
         let listing = self.read_installation(handle, now).and_then(|listing| {
@@ -357,7 +371,7 @@ impl DiscoveryPass<'_> {
             // Nothing is left to choose from, or everything fits on the list.
             Some(BTreeSet::new())
         } else {
-            self.own_repositories(&handle.agent_id, &unbound)
+            self.own_repositories(&handle.agent_id, &unbound, projects)
         };
         let requested = match own {
             Some(own) if every => own.into_iter().take(MAX_ASKED).collect(),
@@ -373,15 +387,26 @@ impl DiscoveryPass<'_> {
 
     /// Which of `among` belong to the Fonso's own projects, or `None` if Agents
     /// and Projects can't be asked.
-    fn own_repositories(&self, agent: &str, among: &BTreeSet<String>) -> Option<BTreeSet<String>> {
+    fn own_repositories(
+        &self,
+        agent: &str,
+        among: &BTreeSet<String>,
+        listed: &mut Option<EnumerateReply>,
+    ) -> Option<BTreeSet<String>> {
         // A failure of this first question is logged where it is asked.
         let projects = self.agent_projects.of(agent).ok()?;
         if projects.is_empty() {
             return Some(BTreeSet::new());
         }
-        let own = self
-            .repository_registry
-            .and_then(|registry| repositories_of(registry, &projects, among));
+        // Without an answer the next bot asks again.
+        if listed.is_none() {
+            *listed = self
+                .repository_registry
+                .and_then(|registry| registry.enumerate());
+        }
+        let own = listed
+            .as_ref()
+            .and_then(|reply| repositories_of(reply, &projects, among));
         if own.is_none() {
             tracing::warn!(
                 target: "governance",

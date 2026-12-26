@@ -430,6 +430,9 @@ impl HealthState {
             .unwrap_or_else(|p| p.into_inner());
         let key = (principal.to_owned(), connection.to_owned());
         match result {
+            // The answer came for an earlier sign-in. The reading that follows
+            // says how the connection is.
+            Err(plexus_core::CatalogError::Superseded) => {}
             Err(error) => {
                 let reason = error.to_string();
                 if failures.get(&key) == Some(&reason) {

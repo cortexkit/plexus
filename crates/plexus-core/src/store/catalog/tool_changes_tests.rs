@@ -1331,7 +1331,14 @@ fn a_changed_local_server_is_marked_once() {
     let list = || {
         service
             .store()
-            .reconcile_server_tools(OWNER, &service.connection, ADDRESS, &observations, true)
+            .reconcile_server_tools(
+                OWNER,
+                &service.connection,
+                ADDRESS,
+                None,
+                &observations,
+                true,
+            )
             .unwrap()
     };
     list();

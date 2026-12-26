@@ -422,7 +422,9 @@ type LoggedLeftOut = Mutex<BTreeSet<(Option<String>, BTreeSet<String>)>>;
 
 #[derive(Default)]
 pub(super) struct PluginSnapshot {
-    tools: BTreeMap<String, PluginTool>,
+    /// Shared with the calls that are on their way, so that such a call keeps
+    /// its own tool and not all of them.
+    tools: BTreeMap<String, Arc<PluginTool>>,
     guides: BTreeMap<String, CapabilityGuide>,
     guide_limit_warned: OnceLock<()>,
     /// Shared by all snapshots, so a new one doesn't repeat the log line.
@@ -492,11 +494,56 @@ impl Row {
     }
 }
 
+/// The form of a tool in flows. It has the schema of the tool's definition, so
+/// only what differs is kept, and [`flow_row`] makes the row for a reply.
+struct FlowForm {
+    /// See [`access_line`].
+    access: String,
+    /// See [`Row::bytes`].
+    bytes: usize,
+}
+
+impl FlowForm {
+    fn new(definition: &CatalogTool, access: String) -> Self {
+        let bytes = row_bytes(&flow_row(definition, &access));
+        Self { access, bytes }
+    }
+}
+
+/// A row that a reply can list. It's made only when the reply does.
+#[derive(Clone, Copy)]
+struct ListedRow<'a> {
+    /// The tool itself, or for a flow the definition that the row is made from.
+    tool: &'a CatalogTool,
+    bytes: usize,
+    /// Only for a flow: the access line.
+    access: Option<&'a str>,
+}
+
+impl ListedRow<'_> {
+    fn make(&self) -> CatalogTool {
+        match self.access {
+            Some(access) => flow_row(self.tool, access),
+            None => self.tool.clone(),
+        }
+    }
+}
+
+impl Row {
+    fn listed(&self) -> ListedRow<'_> {
+        ListedRow {
+            tool: &self.tool,
+            bytes: self.bytes,
+            access: None,
+        }
+    }
+}
+
 pub(super) struct PluginTool {
     definition: Row,
-    /// The row the `flow` preset offers for this tool, present only when the
-    /// tool's effective label is `read`. See [`flow_row`].
-    flow: Option<Row>,
+    /// What the `flow` preset offers for this tool, present only when the
+    /// tool's effective label is `read`.
+    flow: Option<FlowForm>,
     pub(super) connection: String,
     pub(super) action: String,
     advertised: bool,
@@ -540,17 +587,22 @@ impl HiddenTool {
 
 impl PluginTool {
     /// The row a code program sees for this tool now, if any.
-    fn program_row(&self) -> Option<&Row> {
+    fn program_row(&self) -> Option<ListedRow<'_>> {
         match &self.hidden {
-            Some(hidden) => hidden.shown.then_some(&hidden.row),
-            None => self.advertised.then_some(&self.definition),
+            Some(hidden) => hidden.shown.then(|| hidden.row.listed()),
+            None => self.advertised.then(|| self.definition.listed()),
         }
     }
 
     /// The row a flow sees for this tool now, if any. Flows get no hidden
     /// tools: they run without a person who could be asked.
-    fn listed_flow_row(&self) -> Option<&Row> {
-        self.flow.as_ref().filter(|_| self.advertised)
+    fn listed_flow_row(&self) -> Option<ListedRow<'_>> {
+        let flow = self.flow.as_ref().filter(|_| self.advertised)?;
+        Some(ListedRow {
+            tool: &self.definition.tool,
+            bytes: flow.bytes,
+            access: Some(&flow.access),
+        })
     }
 
     /// The entry of our list for a tool that the service hides.
@@ -814,7 +866,7 @@ impl PluginSnapshot {
                 snapshot
                     .tools
                     .values()
-                    .filter_map(|tool| Some(tool.program_row()?.tool.clone())),
+                    .filter_map(|tool| Some(tool.program_row()?.make())),
             );
             let guides: Vec<_> = snapshot.guides.iter().collect();
             snapshot.generation = Some(
@@ -934,7 +986,7 @@ impl PluginSnapshot {
                 definition.description = Some(description);
                 let flow = (label == "read").then(|| {
                     let access = access_line(&manifest.name, action.title.as_deref(), &action.name);
-                    Row::new(flow_row(&definition, &access))
+                    FlowForm::new(&definition, access)
                 });
                 let hidden = hidden
                     .remove(action.name.as_str())
@@ -1002,16 +1054,13 @@ impl PluginSnapshot {
                 action.name.replace('_', " ")
             ));
             let flow = (action.risk == Risk::Read).then(|| {
-                Row::new(flow_row(
-                    &definition,
-                    &access_line(&manifest.name, None, &action.name),
-                ))
+                FlowForm::new(&definition, access_line(&manifest.name, None, &action.name))
             });
             if self
                 .tools
                 .insert(
                     name,
-                    PluginTool {
+                    Arc::new(PluginTool {
                         definition: Row::new(definition),
                         flow,
                         connection: install.connection_id.clone(),
@@ -1019,7 +1068,7 @@ impl PluginSnapshot {
                         advertised: true,
                         learning: AnswerLearning::Off,
                         hidden: None,
-                    },
+                    }),
                 )
                 .is_some()
             {
@@ -1058,7 +1107,7 @@ impl PluginSnapshot {
         for tool in BTreeMap::into_values(left_out) {
             self.leave_out(
                 &tool.connection,
-                tool.action,
+                tool.action.clone(),
                 tool.advertised,
                 NotOffered::TooLarge,
             );
@@ -1136,7 +1185,7 @@ impl PluginSnapshot {
             if revoked {
                 self.revoked_tools.insert(name, tool.connection);
             } else {
-                self.tools.insert(name, tool);
+                self.tools.insert(name, Arc::new(tool));
             }
         }
     }
@@ -1169,7 +1218,7 @@ impl PluginSnapshot {
             if revoked {
                 self.revoked_tools.insert(name, tool.connection);
             } else {
-                self.tools.insert(name, tool);
+                self.tools.insert(name, Arc::new(tool));
             }
         }
     }
@@ -1183,7 +1232,7 @@ impl PluginSnapshot {
                 offers
                     .get_mut(package)
                     .expect("server-listed install")
-                    .push(row.tool.clone());
+                    .push(row.make());
             }
         }
         self.server_offers = offers
@@ -1192,7 +1241,7 @@ impl PluginSnapshot {
             .collect();
     }
 
-    pub(super) fn tool(&self, name: &str) -> Option<&PluginTool> {
+    pub(super) fn tool(&self, name: &str) -> Option<&Arc<PluginTool>> {
         self.tools.get(name)
     }
 
@@ -1315,7 +1364,7 @@ pub(crate) fn serves_preset(preset: &str) -> bool {
 }
 
 /// A plugin tool's row, with the connection that it comes from.
-type PluginRow<'a> = (&'a str, &'a Row);
+type PluginRow<'a> = (&'a str, ListedRow<'a>);
 
 /// What a row takes in a reply, with the comma after it.
 fn row_bytes(row: &CatalogTool) -> usize {
@@ -1482,7 +1531,7 @@ fn select_with_plugin_tags<'a>(
         })
         .collect();
     let left_out = split_off_biggest(&mut rows);
-    tools.extend(rows.into_iter().map(|(_, row)| row.tool.clone()));
+    tools.extend(rows.into_iter().map(|(_, row)| row.make()));
     Ok(SelectedTools {
         tools,
         omitted,
@@ -1519,15 +1568,16 @@ enum PluginRows<'a> {
 }
 
 impl PluginRows<'_> {
-    fn row<'a>(&self, tool: &'a PluginTool) -> Option<&'a Row> {
+    /// Whether a tool that isn't listed now would be, if it were active.
+    fn covers(&self, tool: &PluginTool) -> bool {
         match self {
-            Self::Program(_) => Some(&tool.definition),
-            Self::Flow(_) => tool.flow.as_ref(),
+            Self::Program(_) => true,
+            Self::Flow(_) => tool.reads(),
         }
     }
 
     /// The row to list for this tool now.
-    fn offered<'a>(&self, tool: &'a PluginTool) -> Option<&'a Row> {
+    fn offered<'a>(&self, tool: &'a PluginTool) -> Option<ListedRow<'a>> {
         match self {
             Self::Program(_) => tool.program_row(),
             Self::Flow(_) => tool.listed_flow_row(),
@@ -1575,7 +1625,7 @@ fn append_plugin_rows<'a>(
     selection.left_out = split_off_biggest(&mut rows);
     selection
         .tools
-        .extend(rows.into_iter().map(|(_, row)| row.tool.clone()));
+        .extend(rows.into_iter().map(|(_, row)| row.make()));
     usable
 }
 
@@ -1645,13 +1695,12 @@ fn removal_candidates(
         .into_iter()
         .filter_map(|(connection, action, removal)| {
             let tool = tools.get(&(connection.as_str(), action.as_str()))?;
-            if rows.offered(tool).is_some() {
+            if rows.offered(tool).is_some() || !rows.covers(tool) {
                 return None;
             }
-            let row = rows.row(tool)?;
             let title = plugins.titles.get(&connection)?;
             Some(RemovedTool::new(
-                &row.tool.name,
+                &tool.definition.tool.name,
                 removed_tool_message(title, &removal.day)?,
             ))
         })

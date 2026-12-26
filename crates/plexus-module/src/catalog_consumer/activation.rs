@@ -7,7 +7,9 @@ use super::{
     claims::Claims,
     key_is_loaded, picks, skills, Package, Refusal,
 };
-use crate::{blocking_section, tool_provider::RevokedPlugins, ModuleState};
+use crate::{
+    blocking_section, health_probes::read_tools, tool_provider::RevokedPlugins, ModuleState,
+};
 use cortexkit_fleet_guard::{CarrierBook, Tap};
 use plexus_core::storage::catalog_plugins::{
     is_local_plugin, CatalogPluginApply, PluginPackageAccess, PluginPairChange, ReviewedPlugin,
@@ -26,13 +28,35 @@ use tokio::sync::{mpsc, Notify};
 
 pub(super) const INSTALL_GENERATION: &str = "catalog.install_generation";
 pub(super) const ACK_ACTIVATION: &str = "catalog.ack_activation";
+/// How often the install set is read, and the vault's list with it, while a
+/// watch would have said that something changed.
 const BACKSTOP: Duration = Duration::from_secs(3_600);
+/// The same for the install set while no watch is open.
+const UNWATCHED: Duration = Duration::from_secs(60);
+/// The waits after a failed step, one after the other. The last one stays until
+/// a step works: a person waits for the plugin, and nothing says when the other
+/// program or the store is back.
+const RETRIES: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+];
+
+fn read_again_after(failures: usize, watched: bool) -> Duration {
+    match failures.checked_sub(1) {
+        Some(earlier) => RETRIES[earlier.min(RETRIES.len() - 1)],
+        None if watched => BACKSTOP,
+        None => UNWATCHED,
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Wakes {
     pub(crate) install: Notify,
     pub(crate) vault: Notify,
     pub(crate) install_marker: crate::bus_wakes::InstallMarkerWake,
+    pub(crate) install_watches: crate::bus_wakes::InstallWatches,
     pub(crate) access_sink: OnceLock<Arc<dyn PluginAccessSink>>,
     pub(crate) skills_sink: OnceLock<crate::plugin_skills::Sink>,
     pub(crate) uses: super::uses::Wakes,
@@ -670,63 +694,92 @@ fn store_failure(error: cortexkit_store::StoreError) -> Refusal {
 
 pub(crate) fn spawn(
     state: Arc<ModuleState>,
-    mut stop: mpsc::Receiver<()>,
+    stop: mpsc::Receiver<()>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let Some(connection_file) = state.runtime.catalog_consumer_connection_file.as_deref()
-        else {
+        let Some(connection_file) = state.runtime.catalog_consumer_connection_file.clone() else {
             return;
         };
-        let mut activation = Activation::default();
-        let mut vault = vault::Reconcile::starting_at(tokio::time::Instant::now());
-        let mut tick = tokio::time::interval(BACKSTOP);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut last_error = None;
-        loop {
-            let vault_check = vault.next_check();
-            let install = tokio::select! {
-                // An installed or removed plugin goes first: reading tool lists
-                // after sign-ins can take a minute for each server.
-                biased;
-                _ = stop.recv() => return,
-                _ = tick.tick() => true,
-                _ = state.runtime.catalog_plugin_wakes.install.notified() => true,
-                _ = state.runtime.catalog_plugin_wakes.vault.notified() => false,
-                _ = tokio::time::sleep_until(vault_check.unwrap_or_else(tokio::time::Instant::now)), if vault_check.is_some() => false,
-            };
-            if install {
-                let peer = Entorhinal::new(Some(connection_file));
-                let result = activation
-                    .reconcile(
-                        state.store(),
-                        &peer,
-                        |ids, refresh| blocking_section(|| installs_applied(&state, ids, refresh)),
-                        &*state,
-                    )
-                    .await;
-                let error = result.err().map(|error| (error.code, error.detail));
-                if error != last_error {
-                    if let Some((code, detail)) = &error {
-                        tracing::warn!(
-                            target: "catalog",
-                            refusal_code = %code,
-                            error = ?detail,
-                            "plugin activation deferred"
-                        );
-                    }
-                    last_error = error;
-                }
-                if let Err(error) = skills::backfill(&state, &peer).await {
+        run(&state, stop, || Entorhinal::new(Some(&connection_file))).await;
+    })
+}
+
+/// `peer` opens a connection of its own for each pass.
+async fn run<P: CatalogPeer>(
+    state: &ModuleState,
+    mut stop: mpsc::Receiver<()>,
+    peer: impl Fn() -> P,
+) {
+    let wakes = &state.runtime.catalog_plugin_wakes;
+    let mut activation = Activation::default();
+    let started = tokio::time::Instant::now();
+    let mut vault = vault::Reconcile::starting_at(started);
+    let mut last_error = None;
+    let mut failures = 0;
+    let mut read_at = None;
+    let mut vault_read_at = None;
+    loop {
+        let vault_check = vault.next_check();
+        let next_read = read_at.map_or(started, |at: tokio::time::Instant| {
+            at + read_again_after(failures, wakes.install_watches.any())
+        });
+        let (install, told) = tokio::select! {
+            // An installed or removed plugin goes first: reading tool lists
+            // after sign-ins can take a minute for each server.
+            biased;
+            _ = stop.recv() => return,
+            _ = wakes.install.notified() => (true, true),
+            _ = tokio::time::sleep_until(next_read) => (true, false),
+            // The next reading is now due sooner.
+            _ = wakes.install_watches.last_closed() => continue,
+            _ = wakes.vault.notified() => (false, true),
+            _ = tokio::time::sleep_until(vault_check.unwrap_or(started)), if vault_check.is_some() => (false, true),
+        };
+        let mut changed = false;
+        if install {
+            let peer = peer();
+            let result = activation
+                .reconcile(
+                    state.store(),
+                    &peer,
+                    |ids, refresh| {
+                        changed |= !ids.is_empty();
+                        blocking_section(|| installs_applied(state, ids, refresh));
+                    },
+                    state,
+                )
+                .await;
+            failures = if result.is_ok() { 0 } else { failures + 1 };
+            let error = result.err().map(|error| (error.code, error.detail));
+            if error != last_error {
+                if let Some((code, detail)) = &error {
                     tracing::warn!(
                         target: "catalog",
-                        %error,
-                        "plugin skill inventory backfill deferred"
+                        refusal_code = %code,
+                        error = ?detail,
+                        "plugin activation deferred"
                     );
                 }
+                last_error = error;
             }
-            blocking_section(|| vault.apply(&state, tokio::time::Instant::now()));
+            if let Err(error) = skills::backfill(state, &peer).await {
+                tracing::warn!(
+                    target: "catalog",
+                    %error,
+                    "plugin skill inventory backfill deferred"
+                );
+            }
+            read_at = Some(tokio::time::Instant::now());
         }
-    })
+        // The vault has a watch of its own. A look at the install set that
+        // nobody asked for and that found nothing is no reason to list it.
+        let long_ago =
+            vault_read_at.is_none_or(|at: tokio::time::Instant| at.elapsed() >= BACKSTOP);
+        if told || changed || long_ago {
+            blocking_section(|| vault.apply(state, tokio::time::Instant::now()));
+            vault_read_at = Some(tokio::time::Instant::now());
+        }
+    }
 }
 
 fn unregister(state: &ModuleState, connection_id: &str) {
@@ -825,11 +878,13 @@ pub(crate) fn discover_added(state: &ModuleState, id: &str) {
     }) {
         return;
     }
-    let result = state.runtime.reconciler.health_probe_connection(
-        OWNER,
-        id,
-        state.runtime.credential_source().as_ref(),
-    );
+    let result = read_tools(state, OWNER, id, || {
+        state.runtime.reconciler.health_probe_connection(
+            OWNER,
+            id,
+            state.runtime.credential_source().as_ref(),
+        )
+    });
     state
         .health
         .log_connection_probe(OWNER, id, result.map(|_| ()));
@@ -848,11 +903,13 @@ pub(crate) fn discover_after_sign_in(
     }
     // A session at the service belongs to the sign-in it was opened with.
     refresh_connection(state, id);
-    let result = state.runtime.reconciler.discover_after_sign_in(
-        id,
-        state.runtime.credential_source().as_ref(),
-        sign_in,
-    );
+    let result = read_tools(state, OWNER, id, || {
+        state.runtime.reconciler.discover_after_sign_in(
+            id,
+            state.runtime.credential_source().as_ref(),
+            sign_in,
+        )
+    });
     let read = result.is_ok();
     state
         .health

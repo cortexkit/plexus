@@ -1,7 +1,11 @@
 //! Bus messages only wake authoritative reads. No body or key-value marker grants authority.
 
 use std::{
-    sync::{Arc, Mutex},
+    collections::BTreeSet,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
 
@@ -62,6 +66,41 @@ fn record_marker<T: PartialEq>(last: &Mutex<Option<T>>, current: T) -> bool {
     }
     *last = Some(current);
     true
+}
+
+/// The open watches of the bus keys that change with each install. Without one
+/// nothing tells this module about an install, so it has to ask. They are
+/// counted because a new watch can open before the one that it replaces is
+/// gone.
+#[derive(Default)]
+pub(crate) struct InstallWatches {
+    open: AtomicUsize,
+    last_closed: tokio::sync::Notify,
+}
+
+pub(crate) struct OpenWatch<'a>(&'a InstallWatches);
+
+impl InstallWatches {
+    pub(crate) fn open(&self) -> OpenWatch<'_> {
+        self.open.fetch_add(1, Ordering::SeqCst);
+        OpenWatch(self)
+    }
+
+    pub(crate) fn any(&self) -> bool {
+        self.open.load(Ordering::SeqCst) != 0
+    }
+
+    pub(crate) async fn last_closed(&self) {
+        self.last_closed.notified().await;
+    }
+}
+
+impl Drop for OpenWatch<'_> {
+    fn drop(&mut self) {
+        if self.0.open.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.last_closed.notify_one();
+        }
+    }
 }
 
 fn wake_install(state: &ModuleState, entry: &RegisterEntry) {
@@ -174,13 +213,18 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
     };
     let store = state.store().clone();
     let _sequence = pointer.seq;
-    let (pending, access, keep) = tokio::task::spawn_blocking(move || {
+    let (bots, access, keep) = tokio::task::spawn_blocking(move || {
         let card_id = pointer.elicitation_id.as_str();
-        let pending = store.github_manifest_bindings()?.into_iter().any(|row| {
-            row.present && row.state == "pending" && row.card_id.as_deref() == Some(card_id)
-        });
+        let bots: BTreeSet<_> = store
+            .github_manifest_bindings()?
+            .into_iter()
+            .filter(|row| {
+                row.present && row.state == "pending" && row.card_id.as_deref() == Some(card_id)
+            })
+            .map(|row| row.app_handle_id)
+            .collect();
         Ok::<_, cortexkit_store::StoreError>((
-            pending,
+            bots,
             store.is_access_card(card_id)?,
             store.is_keep_card(card_id)?,
         ))
@@ -188,8 +232,8 @@ async fn schedule_card_settled(state: &Arc<ModuleState>, body: &[u8]) -> Result<
     .await
     .map_err(|_| "manifest_card_lookup_join_failed")?
     .map_err(|_| "manifest_card_lookup_failed")?;
-    if pending {
-        state.runtime.manifest_binding_wake.notify_one();
+    if !bots.is_empty() {
+        state.runtime.manifest_binding_wake.card_settled(bots);
     } else if access {
         state.runtime.access_card_settled.notify_one();
     } else if keep {
@@ -334,6 +378,7 @@ async fn run_change_watch(state: Arc<ModuleState>, source: impl ChangesSource) {
     loop {
         let result = async {
             let mut watch = source.watch().await?;
+            let _open = state.runtime.catalog_plugin_wakes.install_watches.open();
             failures = 0;
             if watched_before {
                 // A replacement snapshot may omit marker keys. Fold it into

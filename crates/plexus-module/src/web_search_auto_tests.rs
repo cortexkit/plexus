@@ -948,6 +948,96 @@ async fn a_refused_list_is_asked_again_without_a_notice_or_a_restart() {
     assert!(!reconciler.due(i64::MAX));
 }
 
+/// A vault that answers with this list, or refuses.
+struct ChangingVault(Mutex<Option<Value>>);
+
+impl CkcredRoutePeer for ChangingVault {
+    fn call(&self, _method: &str, _params: Value) -> Result<Value, CkcredRouteError> {
+        let list = self.0.lock().unwrap().clone();
+        list.ok_or(CkcredRouteError::OutcomeUnknown)
+    }
+}
+
+/// A key that couldn't be set up waits for its next try. While the vault
+/// refuses its list, that try can't happen, so it mustn't ask for the list
+/// every second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_key_never_shortens_the_wait_for_a_refused_list() {
+    let mut search = only("exa");
+    search["result"]["credentials"][0]["provider"] = json!("zai");
+    search["result"]["credentials"][0]["id"] = json!("apikey:zai");
+    let mut github = empty_list(json!(["connector"]));
+    github["result"]["credentials"] = json!([{
+        "id":plexus_core::storage::github_key_auto::CREDENTIAL_ID,
+        "provider":"github","type":"apikey","state":"active","categories":["connector"],
+        "incarnation":"00000000000000000000000000000009","record_version":1
+    }]);
+    for list in [search, github] {
+        let vendor = RejectingVendor::start();
+        let state = with_endpoint(&fixture(false), &vendor.url);
+        let vault = ChangingVault(Mutex::new(Some(list.clone())));
+        let mut reconciler = Reconciler::default();
+        reconciler.list_and_reconcile(&state, &vault, 0, true);
+        assert!(!reconciler.due(59_999));
+        assert!(reconciler.due(60_000), "the key's own try");
+
+        *vault.0.lock().unwrap() = None;
+        reconciler.list_and_reconcile(&state, &vault, 60_000, false);
+        for now in [60_001, 61_000, 119_999] {
+            assert!(!reconciler.due(now), "{now}");
+        }
+        assert!(reconciler.due(120_000));
+        reconciler.list_and_reconcile(&state, &vault, 120_000, false);
+        assert!(!reconciler.due(239_999));
+        assert!(reconciler.due(240_000));
+
+        // The list is back, and the key's try, which is overdue, counts again.
+        *vault.0.lock().unwrap() = Some(list);
+        reconciler.list_and_reconcile(&state, &vault, 130_000, true);
+        assert!(reconciler.relist.is_none());
+        assert!(!reconciler.due(130_001));
+        assert!(reconciler.due(130_000 + MAX_RETRY_MS));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_search_key_that_the_store_could_not_take_is_tried_again() {
+    let db = Scratch::database("search-auto-store-failure");
+    let store = Arc::new(
+        plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(
+            db.path().to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    let state = fixture_with_store(store, false);
+    let sql = |statement: &str| {
+        rusqlite::Connection::open(db.path())
+            .unwrap()
+            .execute_batch(statement)
+            .unwrap();
+    };
+    let vault = ChangingVault(Mutex::new(Some(only("exa"))));
+    sql(
+        "CREATE TRIGGER refuse_for_test BEFORE UPDATE ON web_search_auto_connections
+         BEGIN SELECT RAISE(ABORT, 'test store failure'); END;",
+    );
+    let mut reconciler = Reconciler::default();
+    reconciler.list_and_reconcile(&state, &vault, 0, true);
+    let set_up = || {
+        state.store().auto_search_connections(OWNER).unwrap()[0]
+            .appended_at_ms
+            .is_some()
+    };
+    assert!(!set_up());
+    assert!(!reconciler.due(59_999));
+    assert!(reconciler.due(60_000), "without another notice");
+
+    sql("DROP TRIGGER refuse_for_test");
+    reconciler.list_and_reconcile(&state, &vault, 60_000, false);
+    assert!(set_up());
+    assert!(!reconciler.due(i64::MAX));
+}
+
 struct MockVault {
     reply: Mutex<Value>,
     calls: AtomicUsize,

@@ -124,9 +124,27 @@ impl Rig {
         self.sign_in(&["event:read", "org:read"]);
     }
 
-    /// The reading of every list that happens once a minute.
+    /// The probe of a pass, long after the last reading of the list.
     fn probe(&self) {
         blocking_section(|| crate::test_support::run_health_probes(&self.state));
+    }
+
+    /// The same, while the service takes its time: the probe has asked, and the
+    /// answer it will get is ready.
+    fn slow_probe(&self) -> (tokio::task::JoinHandle<()>, HeldAnswer) {
+        let (held, answers) = std::sync::mpsc::channel();
+        self.service.lock().unwrap().holds_list = Some(held);
+        let state = self.state.clone();
+        let probe =
+            tokio::task::spawn_blocking(move || crate::test_support::run_health_probes(&state));
+        let answer = blocking_section(|| answers.recv_timeout(crate::bounded::HANG_GUARD).unwrap());
+        (probe, answer)
+    }
+
+    /// The tools that a call can reach.
+    fn active_tools(&self) -> BTreeSet<String> {
+        let actions = self.state.store().list_catalog_actions(OWNER, SENTRY);
+        actions.unwrap().into_iter().map(|tool| tool.name).collect()
     }
 
     async fn catalog(&self, agent: &str) -> Value {
@@ -438,6 +456,62 @@ async fn a_failed_list_after_the_sign_in_never_says_not_ticked() {
         .prompt()
         .contains("“Triage Issues” isn't ticked there yet"));
     assert!(rig.marked().await.contains(&UPDATE.to_owned()));
+}
+
+/// The probe asked before the person signed in again, and its answer comes
+/// after the list of the new sign-in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_list_of_the_earlier_sign_in_takes_no_tool_away() {
+    let rig = Rig::sentry();
+    let (probe, late) = rig.slow_probe();
+    rig.sign_in_with(&["update_issue"]);
+    let now = set(&[&FEW[..], &["update_issue"][..]].concat());
+    assert_eq!(rig.active_tools(), now);
+    late.send();
+    probe.await.unwrap();
+    assert_eq!(rig.active_tools(), now);
+    assert_eq!(rig.overview_row()["state"], "active");
+    // The list of the new sign-in was read just now, so the next pass doesn't
+    // ask again.
+    let reads = rig.list_reads();
+    blocking_section(|| {
+        let principals = crate::health_probe_principals(&rig.state);
+        crate::health_probes::run_health_probes_for(&rig.state, &principals, false, || false);
+    });
+    assert_eq!(rig.list_reads(), reads);
+
+    // Its error doesn't make the new sign-in look broken either.
+    rig.service.lock().unwrap().list_fails = true;
+    let (probe, late) = rig.slow_probe();
+    rig.service.lock().unwrap().list_fails = false;
+    rig.sign_in_with(&["update_issue"]);
+    late.send();
+    probe.await.unwrap();
+    assert_eq!(rig.active_tools(), now);
+    assert_eq!(rig.overview_row()["state"], "active");
+}
+
+/// A plugin that is signed out waits for the person, whatever a server still
+/// answers to a question from before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_answer_leaves_a_signed_out_plugin_signed_out() {
+    for fails in [true, false] {
+        let rig = Rig::sentry();
+        rig.service.lock().unwrap().list_fails = fails;
+        let (probe, late) = rig.slow_probe();
+        let mut listing = rig.vault.0.lock().unwrap().clone();
+        listing["result"]["credentials"] = json!([]);
+        rig.set_vault(listing);
+        rig.list();
+        let status = || {
+            let row = rig.state.store().connection(OWNER, SENTRY).unwrap();
+            row.unwrap().status
+        };
+        assert_eq!(status(), "auth_required");
+        late.send();
+        probe.await.unwrap();
+        assert_eq!(status(), "auth_required", "list fails: {fails}");
+    }
 }
 
 /// The call falls between the person's sign-in and the reading of the list.

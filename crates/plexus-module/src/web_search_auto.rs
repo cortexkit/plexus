@@ -149,6 +149,8 @@ struct Reconciler {
     /// before that. A list that failed for a passing reason, such as a locked
     /// vault, changes nothing the vault would send a notice about.
     relist: Option<(i64, i64)>,
+    /// The same for the search keys, after the store failed them.
+    store_retry: Option<(i64, i64)>,
     warned_unsupported: bool,
     apps: app_import::Reconciler,
     github: crate::github_key_auto::Reconciler,
@@ -166,14 +168,21 @@ impl Reconciler {
     }
 
     /// Whether a re-list is due.
+    ///
+    /// Every retry here begins with the vault's list. While the vault refuses
+    /// it, only the list's own wait counts: a retry whose time has passed would
+    /// otherwise ask again every second. The same goes for single search keys
+    /// while the store fails them.
     fn due(&self, now: i64) -> bool {
-        self.apps.due(now)
-            || self.github.due(now)
-            || self
-                .retries
-                .values()
-                .chain(&self.relist)
-                .any(|(next, _)| *next <= now)
+        let over = |(next, _): &(i64, i64)| *next <= now;
+        if let Some(relist) = &self.relist {
+            return over(relist);
+        }
+        let search = match &self.store_retry {
+            Some(retry) => over(retry),
+            None => self.retries.values().any(over),
+        };
+        search || self.apps.due(now) || self.github.due(now)
     }
 
     fn list_and_reconcile(
@@ -196,8 +205,12 @@ impl Reconciler {
                         notice,
                         &plexus_core::storage::now_ms,
                     )
-                    .is_err()
+                    .is_ok()
                 {
+                    self.store_retry = None;
+                } else {
+                    let delay = retry_delay_ms(self.store_retry.map(|(_, delay)| delay));
+                    self.store_retry = Some((now.saturating_add(delay), delay));
                     tracing::warn!(
                         target: "search",
                         "search key reconciliation could not read or write its store; it will retry"
@@ -208,7 +221,6 @@ impl Reconciler {
                 self.github.reconcile(state, &reply, now, notice);
             }
             _ => {
-                self.apps.defer_retry(now);
                 let delay = retry_delay_ms(self.relist.map(|(_, delay)| delay));
                 self.relist = Some((now.saturating_add(delay), delay));
                 tracing::warn!(
@@ -252,6 +264,9 @@ impl Reconciler {
             Err(()) => {
                 // An unsupported listing cannot confirm that any key is still plan-covered.
                 state.runtime.web_search.replace_vault_charge_metadata([]);
+                // Trying again helps only once the vault lists more. The vault
+                // then sends a notice, which starts the next try.
+                self.retries.clear();
                 self.unsupported();
                 return Ok(());
             }

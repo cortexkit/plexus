@@ -792,11 +792,18 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     let tool = object.get("name").and_then(Value::as_str);
     // Plugin tools are named per install, so the reply's format depends on the
     // plugin snapshot, not on a fixed tool name.
-    let plugins = tool
-        .map(|_| blocking_section(|| state.runtime.plugin_tools.current_for_store(state.store())));
-    let plugin_named = tool
-        .zip(plugins.as_deref())
-        .is_some_and(|(name, plugins)| plugins.names_plugin_tool(name));
+    // The call below can wait for minutes, so only this tool is kept until then.
+    let (plugin_named, plugin_retired, plugin_tool) = tool
+        .map(|name| {
+            let plugins =
+                blocking_section(|| state.runtime.plugin_tools.current_for_store(state.store()));
+            (
+                plugins.names_plugin_tool(name),
+                plugins.retired(name),
+                plugins.tool(name).cloned(),
+            )
+        })
+        .unwrap_or_default();
     let search_started = tool
         .is_some_and(|name| matches!(name, manifest::WEB_SEARCH_TOOL | manifest::CODE_SEARCH_TOOL))
         .then(std::time::Instant::now);
@@ -812,11 +819,8 @@ pub(super) async fn handle_tool_request_with_reply_guard(
         .map(|query| crate::tool_display::with_reviewed_query(object, query));
     let reply = facade_reply.body;
     // A caller can still have a catalog row cached after the plugin is removed.
-    let plugin_named = plugin_named
-        || (reply["error"]["code"] == "plugin_tool_unavailable"
-            && tool
-                .zip(plugins.as_deref())
-                .is_some_and(|(name, plugins)| plugins.retired(name)));
+    let plugin_named =
+        plugin_named || (reply["error"]["code"] == "plugin_tool_unavailable" && plugin_retired);
     let produced_search = search_started.as_ref().map(|_| reply.clone());
     if federated::is_admission_refusal(&reply) {
         if let (Some(started), Some(produced)) = (search_started, produced_search) {
@@ -858,10 +862,7 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     let reads_tool_result_v1 = route_bindings
         .binding(channel, epoch)?
         .is_some_and(|binding| binding.reads_tool_result_v1);
-    if let Some(plugin) = tool
-        .zip(plugins.as_deref())
-        .and_then(|(name, plugins)| plugins.tool(name))
-    {
+    if let Some(plugin) = &plugin_tool {
         blocking_section(|| plugin_reply::learn(state, plugin, &reply));
     }
     let guarded_facade =

@@ -783,20 +783,19 @@ fn claimed_repositories(reply: &EnumerateReply) -> BTreeMap<(String, String), BT
 }
 
 /// Which of the repositories in `among` (lowercase `owner/name`) belong to one
-/// of `projects` and to no other project. `None` means that the registry didn't
-/// say, or couldn't read a folder of these projects. That must not look like
-/// "they have no repositories".
+/// of `projects` and to no other project, by one reply of the registry. `None`
+/// means that the registry couldn't read a folder of these projects. That must
+/// not look like "they have no repositories".
 pub fn repositories_of(
-    registry: &dyn RepositoryRegistry,
+    reply: &EnumerateReply,
     projects: &BTreeSet<String>,
     among: &BTreeSet<String>,
 ) -> Option<BTreeSet<String>> {
-    let reply = registry.enumerate()?;
-    if folders_unread(&reply, projects) {
+    if folders_unread(reply, projects) {
         return None;
     }
     Some(
-        claimed_repositories(&reply)
+        claimed_repositories(reply)
             .into_iter()
             .filter(|(_, claimants)| claimants.len() == 1 && claimants.is_subset(projects))
             .map(|((owner, repo), _)| format!("{owner}/{repo}"))

@@ -369,7 +369,10 @@ fn facade_tool_reply_inner(
     if plugins.revoked_tool(name) {
         return Ok(revoked_plugin_reply());
     }
-    let plugin_tool = plugins.tool(name);
+    // A call can wait minutes for a person's answer or the service. It keeps
+    // its own tool until the end, and not everything that was installed then.
+    let plugin_tool = plugins.tool(name).cloned();
+    let plugin_tool = plugin_tool.as_deref();
     if plugin_tool.is_none()
         && !matches!(
             name,
@@ -654,6 +657,7 @@ fn facade_tool_reply_inner(
         };
         return Ok(answer.unwrap_or_else(|error| json!({"error": error})));
     }
+    drop(plugins);
     if name == manifest::GITHUB_READ_TOOL
         && !bulk_read
         && arguments.get("action").and_then(Value::as_str)
