@@ -682,6 +682,56 @@ async fn outside_issue_history_balances_the_ledger_and_resumes_after_filtered_pa
     );
 }
 
+/// The flow made its watch while the clock was a day fast. What happens to the
+/// item after the next poll counts, not only what happens after tomorrow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flows_watch_made_with_a_fast_clock_starts_with_the_next_poll() {
+    let f = Fixture::new();
+    let now = plexus_core::now_ms();
+    let reply = f
+        .watch(
+            ensure("outside/repo", 7, now + 3 * DAY),
+            "flow-a",
+            Some("agent-x"),
+        )
+        .await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    f.set_watch_created_at("flow-a", now + DAY);
+    let sub = f
+        .store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
+    for (issues, read) in [
+        (json!([]), 0),
+        (
+            json!([{"number":7,"updated_at":iso_time(now + 300_000),"created_at":iso_time(now - DAY)}]),
+            1,
+        ),
+    ] {
+        f.mock.set_response_for_method(
+            "list_issues",
+            "",
+            MockResponse::Success(json!({"issues":issues})),
+        );
+        assert_eq!(
+            poller.poll_once(OWNER, &sub.subscription_id),
+            plexus_core::PollCycle::Completed {
+                inserted: read,
+                duplicates: 0
+            }
+        );
+    }
+    let event = f.store.drain_event_outbox(10).unwrap().pop().unwrap();
+    let args = json!({"event_key":event.event_key,"event_name":event.event_name,"version":2});
+    let visible = f
+        .call(manifest::EVENTS_GET_TOOL, args, "flow-a", Some("agent-x"))
+        .await;
+    assert!(visible.get("result").is_some(), "{visible}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn joining_watch_ignores_activity_before_its_own_creation() {
     let f = Fixture::new();

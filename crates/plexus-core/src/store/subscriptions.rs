@@ -1653,6 +1653,44 @@ impl PlexusStore {
         })
     }
 
+    /// Set each of the watch's starts that is later than `latest` to `now`, and
+    /// its position to `cursor` if there is one. A watch of single items has a
+    /// start for each item as well.
+    pub(crate) fn move_watch_back(
+        &self,
+        watch: &TriggerSubscription,
+        cursor: Option<&Value>,
+        latest: i64,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            // Another computer's position arrived since the watch was read.
+            // Then this poll can't store anything either.
+            if !fleet_watches::same_poll_revision(conn, &watch.subscription_id)? {
+                return Ok(());
+            }
+            conn.execute(
+                "UPDATE trigger_subscriptions
+                 SET created_at_ms = iif(created_at_ms > ?3, ?4, created_at_ms),
+                     cursor_state = coalesce(?5, cursor_state), generation = generation + 1
+                 WHERE subscription_id = ?1 AND principal = ?2 AND status = 'active'",
+                rusqlite::params![
+                    watch.subscription_id,
+                    watch.principal,
+                    latest,
+                    now,
+                    cursor.map(Value::to_string),
+                ],
+            )?;
+            conn.execute(
+                "UPDATE github_outside_watches SET created_at_ms = ?3
+                 WHERE subscription_id = ?1 AND created_at_ms > ?2",
+                (&watch.subscription_id, latest, now),
+            )?;
+            Ok(())
+        })
+    }
+
     /// Forget the last poll attempt, so that the watch is due again at once
     /// instead of after its cadence.
     pub(crate) fn clear_poll_attempt(

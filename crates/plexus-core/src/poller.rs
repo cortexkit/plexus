@@ -9,6 +9,7 @@
 //! module runs on a clock; a caller invokes [`Poller::poll_once`] once.
 
 mod accounting;
+mod ahead;
 mod budget;
 mod ci_runs;
 mod inconclusive;
@@ -1929,6 +1930,11 @@ where
         if subscription.cursor_kind == "ci_runs" {
             return self.poll_ci_runs(principal, subscription);
         }
+        let subscription = match self.not_ahead(subscription, now_ms()) {
+            Ok(subscription) => subscription,
+            Err(cycle) => return cycle,
+        };
+        let subscription = &*subscription;
         // The manifest declares the vendor's real response field names; a store
         // failure here would otherwise silently fall back to the reference
         // envelope and read zero events from a healthy vendor.

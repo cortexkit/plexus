@@ -1,0 +1,78 @@
+//! Watches with a time that lies ahead of this computer's clock.
+//!
+//! An automatic watch starts at the time it is made: a poll asks for nothing
+//! older and passes over what is. Made while the clock was a day fast, it would
+//! stay silent for a day. So such a time goes back to now before the poll.
+//! Reading a time span twice does no harm, because each event has a key.
+
+use std::borrow::Cow;
+
+use super::*;
+
+/// GitHub's clock and this computer's never agree exactly. A time further ahead
+/// than this was written while one of them was wrong.
+const CLOCK_TOLERANCE_MS: i64 = 10 * 60_000;
+
+/// The watch's position set to `now`, if it is later than `latest`. One that is
+/// no time at all stays, so that the poll refuses it.
+fn position_back_at(watch: &TriggerSubscription, latest: i64, now: i64) -> Option<Value> {
+    let position = match watch.cursor_kind.as_str() {
+        "ordered_timestamp" | "sorted_head" => WATERMARK_MS_KEY,
+        "ci_runs" => "scanned_through_ms",
+        _ => return None,
+    };
+    let at = watch.cursor_state.get(position)?.as_i64()?;
+    if at <= latest || at > MAX_WATERMARK_MS {
+        return None;
+    }
+    let mut cursor = watch.cursor_state.clone();
+    let state = cursor.as_object_mut()?;
+    state.insert(position.into(), json!(now));
+    // Both belong to the position that is gone: the item that set it, and the
+    // page at which a long reading of the time after it stopped.
+    state.remove(WATERMARK_ID_KEY);
+    state.remove(PAGE_RESUME_KEY);
+    Some(cursor)
+}
+
+impl<C, T> Poller<C, T>
+where
+    C: CredentialSource + ?Sized + 'static,
+    T: Transport + ?Sized + 'static,
+{
+    /// The watch as a poll at `now` may use it. A start or a position ahead of
+    /// the clock goes back to `now`, in the store as well: with a start that
+    /// moved along with every poll, whatever happens between two of them would
+    /// be too old.
+    pub(super) fn not_ahead<'a>(
+        &self,
+        watch: &'a TriggerSubscription,
+        now: i64,
+    ) -> Result<Cow<'a, TriggerSubscription>, PollCycle> {
+        let store = self.engine.store();
+        let failed = |error: cortexkit_store::StoreError| PollCycle::StoreFailed {
+            reason: error.to_string(),
+        };
+        let latest = now.saturating_add(CLOCK_TOLERANCE_MS);
+        let cursor = position_back_at(watch, latest, now);
+        if cursor.is_none()
+            && watch.created_at_ms <= latest
+            && !store
+                .outside_watch_starts_after(&watch.subscription_id, latest)
+                .map_err(failed)?
+        {
+            return Ok(Cow::Borrowed(watch));
+        }
+        store
+            .move_watch_back(watch, cursor.as_ref(), latest, now)
+            .map_err(failed)?;
+        let mut watch = watch.clone();
+        if watch.created_at_ms > latest {
+            watch.created_at_ms = now;
+        }
+        if let Some(cursor) = cursor {
+            watch.cursor_state = cursor;
+        }
+        Ok(Cow::Owned(watch))
+    }
+}

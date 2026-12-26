@@ -164,6 +164,22 @@ impl PlexusStore {
             .with_read(|conn| outside_watch_poll_on_conn(conn, subscription, now))
     }
 
+    /// Whether a flow began to follow one of the watch's items after `at`.
+    pub(crate) fn outside_watch_starts_after(
+        &self,
+        subscription: &str,
+        at: i64,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM github_outside_watches
+                 WHERE subscription_id=?1 AND created_at_ms>?2)",
+                (subscription, at),
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub(crate) fn fleet_has_github_watch(&self, key: &WatchKey) -> Result<bool, StoreError> {
         let (connection, action) = key.kind.poll();
         self.inner.with_read(|conn| conn.query_row("SELECT EXISTS (SELECT 1 FROM trigger_subscriptions s

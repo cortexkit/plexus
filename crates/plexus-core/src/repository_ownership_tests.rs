@@ -744,6 +744,48 @@ fn seeded_pair_real_poller_excludes_history_then_emits_later_activity() {
         .any(|r| r.action == "list_issues" && r.args.get("since").is_some()));
 }
 
+/// The clock was a day fast when the watches were made and is right now. The
+/// first poll brings them back, and later ones tell each change once.
+#[test]
+fn watches_made_with_a_fast_clock_hear_what_happens_after_the_first_poll() {
+    let (store, engine, github) = fixture();
+    bind(&store, "owner/repo");
+    let registry = Registry::empty();
+    registry.own("owner", "repo");
+    let now = crate::now_ms();
+    let tomorrow = now + 86_400_000;
+    reconcile(&store, &registry, tomorrow).unwrap();
+    let rows = store.list_subscriptions("direct", None, None).unwrap();
+    assert_eq!(rows.len(), 2);
+    let poller = Poller::new(engine);
+    let poll = |row: &TriggerSubscription| {
+        let cycle = poller.poll_once("direct", &row.subscription_id);
+        let PollCycle::Completed { inserted, .. } = cycle else {
+            panic!("{}: {cycle:?}", row.action);
+        };
+        inserted
+    };
+    for row in &rows {
+        assert_eq!(row.created_at_ms, tomorrow);
+        assert_eq!(poll(row), 0);
+        let row = store
+            .subscription("direct", &row.subscription_id)
+            .unwrap()
+            .unwrap();
+        for time in [
+            row.created_at_ms,
+            row.cursor_state["watermark_ms"].as_i64().unwrap(),
+        ] {
+            assert!((now..now + 600_000).contains(&time), "{row:?}");
+        }
+    }
+    *github.items.lock().unwrap() = vec![item(1, now + 300_000)];
+    for row in &rows {
+        assert_eq!(poll(row), 1, "{}", row.action);
+        assert_eq!(poll(row), 0, "{}", row.action);
+    }
+}
+
 type WireReply = Result<Value, crate::github_identity::PrefrontalRouteError>;
 
 struct EntorhinalPeer {

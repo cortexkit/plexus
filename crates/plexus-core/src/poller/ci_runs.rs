@@ -849,6 +849,11 @@ where
                 reason: "github_actions_quota".into(),
             };
         }
+        let sub = match self.not_ahead(sub, now) {
+            Ok(sub) => sub,
+            Err(cycle) => return cycle,
+        };
+        let sub = &*sub;
         let store = self.engine.store();
         let store_failed = |error: cortexkit_store::StoreError| PollCycle::StoreFailed {
             reason: error.to_string(),
@@ -2576,6 +2581,33 @@ mod tests {
                     .any(|m| m.event_name == crate::event_key::GITHUB_CI_JOB_FAILED));
                 assert_eq!(f.events().len(), 2);
             }
+        }
+    }
+
+    /// The watch was made while the clock was a day fast. Everything would have
+    /// ended before it for a day.
+    #[test]
+    fn a_watch_that_starts_tomorrow_hears_what_happens_today() {
+        const MINUTE: i64 = 60_000;
+        for (ahead, goes_back) in [(24 * 60 * MINUTE, true), (9 * MINUTE, false)] {
+            let f = Fixture::new();
+            let start = f.now + ahead;
+            f.set_created_at(start);
+            f.set_cursor(json!({"scanned_through_ms": start}));
+            assert_eq!(f.poll_checked(0), 0);
+            let expected = if goes_back { f.now } else { start };
+            assert_eq!(f.watch().created_at_ms, expected);
+            assert_eq!(f.cursor()["scanned_through_ms"], f.now);
+
+            // It ends a minute after `f.now`.
+            f.add(
+                run(1, 1, f.now, "completed", Some("failure")),
+                jobs(1, f.now + MINUTE),
+                true,
+            );
+            let read = f.poll_checked(1);
+            assert_eq!(read, if goes_back { 2 } else { 0 }, "{ahead} ms ahead");
+            assert_eq!(f.watch().created_at_ms, expected);
         }
     }
 
