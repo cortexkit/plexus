@@ -12,7 +12,7 @@
 use super::added::local_server_on_conn;
 use super::*;
 use crate::mcp_route::LocalServerSettings;
-use crate::storage::catalog_store::release_tools_held_for_change;
+use crate::storage::catalog_store::let_tools_return_with_accepted_program;
 use crate::storage::AuditActor;
 use serde_json::{json, Map, Value};
 
@@ -240,10 +240,11 @@ impl PlexusStore {
     }
 
     /// Accept a local server's changed program at the digest the person
-    /// confirmed. Each tool that was held only for the change is active again
-    /// in the form approved before. The tool list counts as not read until the
-    /// next one ends, so a page can tell an answer of the accepted program
-    /// from an earlier one.
+    /// confirmed. The permissions given for the program before end here. The
+    /// tools stay held until the accepted program's own list has been read;
+    /// that list brings back each one that was in use and is defined as
+    /// approved. The tool list counts as not read until then, so a page can tell
+    /// an answer of the accepted program from an earlier one.
     pub fn accept_local_server_change(
         &self,
         principal: &str,
@@ -264,7 +265,13 @@ impl PlexusStore {
                 return Ok(AcceptLocalChange::Unchanged);
             }
             let now = now_ms();
-            release_tools_held_for_change(conn, principal, connection_id)?;
+            let_tools_return_with_accepted_program(
+                conn,
+                principal,
+                connection_id,
+                &record.reviewed_digest,
+                &record.server_digest,
+            )?;
             accept_recorded_entry(conn, key)?;
             conn.execute(
                 "UPDATE connections SET tool_listing='pending', generation=generation+1,

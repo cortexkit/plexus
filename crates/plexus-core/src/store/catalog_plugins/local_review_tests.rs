@@ -16,6 +16,7 @@ use crate::test_scratch::Scratch;
 use crate::{
     AuthorizationRequest, GovernanceEngine, MockTransport, PolicyInput, StubCredentialSource,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 const SERVER: &str = "acme-files";
@@ -60,10 +61,19 @@ fn tool(name: &str) -> Value {
 struct Adapter {
     entry: Mutex<Value>,
     tools: Mutex<Vec<Value>>,
+    /// The program can't be started, so nothing is listed.
+    does_not_start: AtomicBool,
 }
 
 impl McpRoutePeer for Adapter {
     fn call(&self, _request: Value) -> Result<McpRouteFrame, McpRouteError> {
+        if self.does_not_start.load(Ordering::SeqCst) {
+            return Ok(McpRouteFrame::Error {
+                code: "spawn_failed".into(),
+                message: String::new(),
+                detail: Some(json!({"cause": "exec"})),
+            });
+        }
         Ok(McpRouteFrame::Success {
             served_from: McpRouteServedFrom::Live,
             observed_at_ms: 1,
@@ -149,7 +159,12 @@ impl Server {
         let adapter = Arc::new(Adapter {
             entry: Mutex::new(first()),
             tools: Mutex::new(tools.to_vec()),
+            does_not_start: AtomicBool::new(false),
         });
+        Self::over(scratch, store, adapter)
+    }
+
+    fn over(scratch: Scratch, store: Arc<PlexusStore>, adapter: Arc<Adapter>) -> Self {
         let route: Arc<LocalMcpTransport> = Arc::new(McpRouteTransport::new(
             Arc::clone(&adapter) as Arc<dyn McpRoutePeer>
         ));
@@ -170,6 +185,21 @@ impl Server {
             adapter,
             scratch,
         }
+    }
+
+    /// The same server after Plexus was started again.
+    fn restarted(self) -> Self {
+        let Self {
+            engine,
+            store,
+            reconciler,
+            adapter,
+            scratch,
+        } = self;
+        drop((engine, reconciler, store));
+        let descriptor = crate::storage::plexus_store_descriptor(scratch.path().to_str().unwrap());
+        let store = Arc::new(crate::test_scratch::open_store(&descriptor).unwrap());
+        Self::over(scratch, store, adapter)
     }
 
     fn listed(tools: &[Value]) -> Self {
@@ -339,12 +369,15 @@ fn accepting_brings_back_only_tools_in_the_form_approved_before() {
     assert!(server.list().is_err());
     assert_eq!(server.status("same"), "held");
 
+    // This adapter also listed the changed program before it was accepted. That
+    // list doesn't count: the one after the acceptance decides.
     assert_eq!(server.accept(&changed()), AcceptLocalChange::Accepted);
-    for list_again in [false, true] {
-        if list_again {
+    for listed in [false, true] {
+        if listed {
             server.list().unwrap();
         }
-        assert_eq!(server.status("same"), "active");
+        let same = if listed { "active" } else { "held" };
+        assert_eq!(server.status("same"), same);
         assert_eq!(server.status("off"), "off");
         for name in ["schema", "marks", "redefined", "waiting", "new"] {
             assert_eq!(server.status(name), "held", "{name}");
@@ -357,6 +390,49 @@ fn accepting_brings_back_only_tools_in_the_form_approved_before() {
     let audit =
         "SELECT actor || ' ' || decision FROM audit_journal WHERE action='accept_mcp_change'";
     assert_eq!(server.text(audit), "operator_app allow");
+}
+
+/// The accepted program's tools have the names of the earlier ones, but nobody
+/// knows what they do before the program lists them. Here the read tool `look`
+/// changes data in the accepted program: no call to it may be allowed at any
+/// moment, also when the list fails and after a restart.
+#[test]
+fn an_accepted_program_is_not_called_before_its_own_list_was_read() {
+    let mut look = tool("look");
+    look["annotations"]["readOnlyHint"] = json!(true);
+    let server = Server::listed(&[look, tool("same")]);
+    server.call("look").unwrap();
+    // As with an adapter that checks digests, the changed program isn't listed.
+    server.sees(&changed());
+    assert_eq!(server.accept(&changed()), AcceptLocalChange::Accepted);
+    assert!(server.call("look").is_err(), "before the list");
+    server.adapter.does_not_start.store(true, Ordering::SeqCst);
+    assert!(server.list().is_err());
+    assert_eq!(server.listing(), "failed");
+    assert!(server.call("look").is_err(), "after a failed list");
+    let server = server.restarted();
+    assert!(server.call("look").is_err(), "after a restart");
+    assert_eq!(server.status("look"), "held");
+    server.adapter.does_not_start.store(false, Ordering::SeqCst);
+    server.offers(&["look", "same"].map(tool));
+    server.list().unwrap();
+    assert!(server.call("look").is_err(), "it changes data now");
+    assert_eq!(server.status("look"), "held");
+    assert_eq!(server.status("same"), "active");
+}
+
+/// The accepted program is replaced before it listed anything, and comes back.
+/// Its tools are as unknown as before.
+#[test]
+fn a_program_that_never_listed_its_tools_brings_none_back() {
+    let server = Server::listed(&[tool("same")]);
+    server.sees(&changed());
+    assert_eq!(server.accept(&changed()), AcceptLocalChange::Accepted);
+    server.sees(&entry("/opt/npx", SECRETS[0]));
+    assert_eq!(server.sees(&changed()), LocalEntryObservation::Restored);
+    assert_eq!(server.status("same"), "held");
+    server.list().unwrap();
+    assert_eq!(server.status("same"), "active");
 }
 
 #[test]
@@ -421,6 +497,11 @@ fn the_reviewed_program_back_brings_back_its_tools_and_every_permission() {
     server.call("send").unwrap();
     assert_eq!(server.open_requests(), "1");
     assert!(server.row().get("change").is_none());
+    // `schema` was last seen as the changed program defines it. The reviewed
+    // program's list shows the approved form again.
+    server.offers(&["edit", "send", "other", "off", "schema"].map(tool));
+    server.list().unwrap();
+    assert_eq!(server.status("schema"), "active");
 }
 
 #[test]
@@ -434,6 +515,68 @@ fn approving_one_tool_leaves_the_others_held_at_every_later_list() {
         assert_eq!(server.status("edit"), "active");
         assert_eq!(server.status("other"), "held");
     }
+}
+
+/// The person approves one tool of a changed program and leaves the others held.
+/// Another change of the settings and the way back don't undo that, also not for
+/// a tool that the program doesn't offer at the moment.
+#[test]
+fn a_tool_left_held_stays_held_after_another_change_and_back() {
+    let tools = ["edit", "other", "away"].map(tool);
+    let server = Server::listed(&tools);
+    server.offers(&tools[..2]);
+    server.sees(&changed());
+    server.approve("edit");
+    server.list().unwrap();
+    server.sees(&entry("/opt/npx", SECRETS[0]));
+    assert_eq!(server.status("edit"), "held");
+    let server = server.restarted();
+    assert_eq!(server.sees(&changed()), LocalEntryObservation::Restored);
+    assert_eq!(server.status("edit"), "active");
+    assert_eq!(server.status("other"), "held");
+    server.offers(&tools);
+    server.list().unwrap();
+    assert_eq!(server.status("edit"), "active");
+    assert_eq!(server.status("other"), "held");
+    assert_eq!(server.status("away"), "held");
+}
+
+/// A changed program that hasn't listed its tools shows the ones of the program
+/// before. An approved one is active once the program lists it in that form.
+#[test]
+fn an_approved_tool_waits_for_the_list_of_an_unlisted_program() {
+    let server = Server::listed(&["edit", "send", "other"].map(tool));
+    server.sees(&changed());
+    // One after the other, as a person approves them on the page.
+    for name in ["edit", "send"] {
+        server.approve(name);
+        assert_eq!(server.listing(), "pending");
+        assert_eq!(server.status(name), "held");
+    }
+    let mut send = tool("send");
+    send["inputSchema"]["required"] = json!(["path"]);
+    server.offers(&[tool("edit"), send, tool("other")]);
+    server.list().unwrap();
+    assert_eq!(server.status("edit"), "active");
+    assert_eq!(server.status("send"), "held");
+    assert_eq!(server.status("other"), "held");
+    // The program is listed now, so an approval counts at once.
+    server.approve("send");
+    assert_eq!(server.status("send"), "active");
+}
+
+/// A server whose change an older version recorded: nothing says which of its
+/// tools the person had left held, so accepting the program frees none.
+#[test]
+fn tools_that_an_older_version_held_wait_for_an_approval() {
+    let server = Server::listed(&[tool("same")]);
+    server.sees(&changed());
+    server.store.sql_for_test(|conn| {
+        conn.execute("UPDATE catalog_actions SET tool_return_digest=NULL", [])
+    });
+    assert_eq!(server.accept(&changed()), AcceptLocalChange::Accepted);
+    server.list().unwrap();
+    assert_eq!(server.status("same"), "held");
 }
 
 /// "Always allow" was given for the earlier program. Both ways of accepting the
@@ -613,8 +756,9 @@ fn an_answer_from_before_the_acceptance_changes_nothing() {
         .reconcile_server_tools(OWNER, ID, &address, &[], true)
         .is_err());
     assert_eq!(server.listing(), "pending");
-    assert_eq!(server.status("same"), "active");
+    assert_eq!(server.status("same"), "held");
     assert_eq!(server.row()["state"], "active");
     server.list().unwrap();
     assert_eq!(server.listing(), "listed");
+    assert_eq!(server.status("same"), "active");
 }

@@ -187,7 +187,7 @@ impl Request {
 
     pub(super) async fn approve_tools(
         &self,
-        state: &ModuleState,
+        state: &Arc<ModuleState>,
         params: ApproveTools,
     ) -> Result<Value, ErrorBody> {
         let on_this_computer = self.on_this_computers_app()?;
@@ -268,24 +268,48 @@ impl Request {
         {
             return Ok(json!({"outcome":"declined"}));
         }
-        self.write(state.store(), Method::ApproveTools, move |store, _actor| {
-            store
-                .approve_server_tools_as(
-                    OPERATOR_OWNER,
-                    &params.connection_id,
-                    &params.tools,
-                    on_this_computer,
-                )
-                .map_err(|error| store_failure(&error))?
-                .map_err(refuse)?;
-            let names = params
-                .tools
-                .into_iter()
-                .map(|entry| entry.name)
-                .collect::<Vec<_>>();
-            Ok(json!({"outcome":"approved", "tools":names}))
-        })
-        .await
+        let connection_id = params.connection_id.clone();
+        let (reply, unlisted_program) = self
+            .write(state.store(), Method::ApproveTools, move |store, _actor| {
+                store
+                    .approve_server_tools_as(
+                        OPERATOR_OWNER,
+                        &params.connection_id,
+                        &params.tools,
+                        on_this_computer,
+                    )
+                    .map_err(|error| store_failure(&error))?
+                    .map_err(refuse)?;
+                // The approval is saved. If these reads fail, the next regular
+                // list decides about the tools.
+                let local = store.local_server(OPERATOR_OWNER, &params.connection_id);
+                let unlisted_program = matches!(local, Ok(LocalServer::Record(_)))
+                    && store
+                        .waits_for_first_tool_list(OPERATOR_OWNER, &params.connection_id)
+                        .unwrap_or(false);
+                let names = params
+                    .tools
+                    .into_iter()
+                    .map(|entry| entry.name)
+                    .collect::<Vec<_>>();
+                Ok((
+                    json!({"outcome":"approved", "tools":names}),
+                    unlisted_program,
+                ))
+            })
+            .await?;
+        if unlisted_program {
+            // The approved tools stay held until the program's own list has
+            // been read, so read it now. Each failed list makes the wait until
+            // the next one longer. The lists that failed before this approval
+            // must not delay the ones after it, so forget them.
+            state
+                .runtime
+                .probe_waits
+                .forget(OPERATOR_OWNER, &connection_id);
+            super::added_mcp::after_add(state, connection_id, false);
+        }
+        Ok(reply)
     }
 
     pub(super) async fn set_tool(

@@ -2,7 +2,7 @@ use super::*;
 use plexus_core::storage::OverviewChanges;
 use std::{
     collections::{hash_map::Entry, HashMap},
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, Weak},
     time::Duration,
 };
 use tokio::{
@@ -44,6 +44,9 @@ struct Reading {
     result: Result<String, ErrorBody>,
 }
 
+/// The digest that all open watches of one daemon connection share. The last
+/// watch to end drops it, and with it the timer that reads the adapter's list
+/// again: while nobody looks, nothing is read.
 struct Feed {
     current: watch::Receiver<Option<Reading>>,
     history: broadcast::Sender<Reading>,
@@ -58,7 +61,7 @@ impl Drop for Feed {
 
 #[derive(Default)]
 pub(crate) struct Watches {
-    feed: OnceLock<Feed>,
+    feed: Mutex<Weak<Feed>>,
     open: Mutex<HashMap<Key, Option<oneshot::Sender<()>>>>,
 }
 
@@ -123,16 +126,21 @@ impl Watches {
             slot.insert(Some(cancel));
         }
         let changes = *state.store().subscribe_connections_overview().borrow();
-        let feed = self.feed.get_or_init(|| {
-            let (publish, current) = watch::channel(None);
-            let (history, _) = broadcast::channel(64);
-            let upstream = tokio::spawn(observe(state.clone(), publish, history.clone()));
-            Feed {
-                current,
-                history,
-                upstream,
-            }
-        });
+        let feed = {
+            let mut shared = self.feed.lock().unwrap_or_else(|e| e.into_inner());
+            shared.upgrade().unwrap_or_else(|| {
+                let (publish, current) = watch::channel(None);
+                let (history, _) = broadcast::channel(64);
+                let upstream = tokio::spawn(observe(state.clone(), publish, history.clone()));
+                let feed = Arc::new(Feed {
+                    current,
+                    history,
+                    upstream,
+                });
+                *shared = Arc::downgrade(&feed);
+                feed
+            })
+        };
         let history = feed.history.subscribe();
         let current = feed.current.clone();
         let writer = writer.clone();
@@ -145,6 +153,7 @@ impl Watches {
                 _ = writer.closed() => Ok(()),
                 result = stream(&writer, &frame, &params.digest, changes, current, history) => result,
             };
+            drop(feed);
             let terminal = match result {
                 Ok(()) => {
                     write_frame_bytes(&writer, &frame, FrameType::StreamEnd, Vec::new()).await
@@ -235,8 +244,13 @@ async fn deadline(at: Option<Instant>) {
     }
 }
 
-/// One updater per daemon connection. Watches share its digest; a count-only
-/// wake is just a notice to re-read the overview and does not query SQLite.
+/// One updater per daemon connection, while it has an open watch. Watches share
+/// its digest; a count-only wake is just a notice to re-read the overview and
+/// does not query SQLite.
+///
+/// The adapter sends no notice when its settings change. So the overview is also
+/// read whenever the list of the adapter's servers gets too old to be reused; a
+/// list that the page has just read serves the first reading, too.
 async fn observe(
     state: Arc<ModuleState>,
     publish: watch::Sender<Option<Reading>>,
@@ -245,10 +259,6 @@ async fn observe(
     let mut store_changes = state.store().subscribe_connections_overview();
     let mut previous = *store_changes.borrow_and_update();
     let mut recompute = true;
-    // The adapter sends no notice when its settings change, so the list of
-    // its servers is read afresh on a timer rather than on store changes.
-    let mut fresh_list = true;
-    let list_interval = state.runtime.adapter_servers.refresh_interval();
     let mut count_changed = false;
     let mut counts = CountNotices::default();
     let mut next_structural_timer = None;
@@ -258,7 +268,6 @@ async fn observe(
         let mut structural_notice = false;
         if recompute {
             let state = state.clone();
-            let fresh = std::mem::take(&mut fresh_list);
             let read = tokio::task::spawn_blocking(move || {
                 let search = &state.runtime.web_search;
                 let facts = state
@@ -268,7 +277,8 @@ async fn observe(
                 let until_next_month = facts.month_starts_again_ms.saturating_sub(search.now_ms());
                 let mut reply =
                     serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
-                add_adapter_rows(&state, &facts.added_local_servers, &mut reply, fresh);
+                add_adapter_rows(&state, &facts.added_local_servers, &mut reply);
+                let list_expires = state.runtime.adapter_servers.expires_in();
                 let left_out = subtract_left_out_tools(&state, &mut reply);
                 Ok::<_, ErrorBody>((
                     digest(
@@ -278,17 +288,17 @@ async fn observe(
                         facts.shared_access_fingerprint.as_deref(),
                         left_out,
                     )?,
-                    Duration::from_millis(until_next_month.max(1) as u64),
+                    Duration::from_millis(until_next_month.max(1) as u64).min(list_expires),
                 ))
             })
             .await
             .map_err(|error| store_failure(&error))
             .and_then(|read| read);
             let (result, until_timer) = match read {
-                Ok((digest, until_next_month)) => (Ok(digest), until_next_month),
+                Ok((digest, until_timer)) => (Ok(digest), until_timer),
                 Err(error) => (Err(error), COUNT_INTERVAL),
             };
-            next_structural_timer = Some(Instant::now() + until_timer.min(list_interval));
+            next_structural_timer = Some(Instant::now() + until_timer);
             structural_notice = latest.as_ref() != Some(&result);
             latest = Some(result);
         }
@@ -323,7 +333,6 @@ async fn observe(
             }
             _ = deadline(next_structural_timer) => {
                 recompute = true;
-                fresh_list = true;
             }
             _ = deadline(counts.deadline()) => {},
         }
@@ -350,9 +359,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_matching_digest_waits_until_the_shared_read_catches_up() {
+        let changes = |structure| OverviewChanges {
+            structure,
+            ..Default::default()
+        };
         let reading = |sequence, structure, value: &str| Reading {
             sequence,
-            structure,
+            changes: changes(structure),
             result: Ok(value.into()),
         };
         let (publish, current) = watch::channel(Some(reading(1, 0, "stale")));
@@ -360,7 +373,14 @@ mod tests {
         let (writer, mut frames) = mpsc::channel(4);
         let frame =
             Frame::build(FrameType::Request, wire::control_flags(), 17, 3, 5, vec![]).unwrap();
-        let mut serving = std::pin::pin!(stream(&writer, &frame, "current", 1, current, history));
+        let mut serving = std::pin::pin!(stream(
+            &writer,
+            &frame,
+            "current",
+            changes(1),
+            current,
+            history
+        ));
         std::future::poll_fn(|cx| {
             assert!(serving.as_mut().poll(cx).is_pending());
             assert!(frames.try_recv().is_err());

@@ -1,7 +1,7 @@
 use super::*;
 use crate::manifest::{ingest_added_local_value, ingest_value, transport_url_is_acceptable};
 use crate::mcp_route::{LocalServerEntry, LocalServerSettings};
-use crate::storage::catalog_store::release_tools_held_for_change;
+use crate::storage::catalog_store::release_tools_of_returned_program;
 use serde_json::json;
 
 pub fn is_local_plugin(package: &str) -> bool {
@@ -195,8 +195,8 @@ pub enum LocalEntryObservation {
     Unchanged,
     /// The digest changed: every tool is held again for review.
     Changed,
-    /// The digest changed back to the reviewed one: each tool that was held
-    /// only for the change is active again.
+    /// The digest changed back to the reviewed one: each tool that was in use
+    /// with it is active again.
     Restored,
 }
 
@@ -511,8 +511,8 @@ impl PlexusStore {
     /// digest differs from the recorded one, the program the person reviewed
     /// has changed: every tool is held again, open reservations are dropped,
     /// and tool approvals for the old digest no longer match. When the entry
-    /// is the reviewed one again, the tools held only for the change are
-    /// active again.
+    /// is the reviewed one again, the tools that were in use with it are active
+    /// again.
     pub fn observe_local_server_entry(
         &self,
         principal: &str,
@@ -550,9 +550,12 @@ impl PlexusStore {
             hold_tools_for_url_change(conn, principal, connection_id, now)?;
             super::invalidate_plugin_reservations(conn, connection_id)?;
             if next.reviewed() {
-                // Only in this step: a list of the reviewed program that comes
-                // later must not release a tool that the person left held.
-                release_tools_held_for_change(conn, principal, connection_id)?;
+                release_tools_of_returned_program(
+                    conn,
+                    principal,
+                    connection_id,
+                    &next.reviewed_digest,
+                )?;
                 return Ok(LocalEntryObservation::Restored);
             }
             Ok(LocalEntryObservation::Changed)

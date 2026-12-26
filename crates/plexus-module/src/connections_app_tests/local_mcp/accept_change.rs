@@ -1,5 +1,5 @@
 //! `connections.accept_mcp_change`: one presence check accepts the changed
-//! program of a local server, its tools come back, and its list is read.
+//! program of a local server, its list is read, and its tools come back.
 
 use super::*;
 
@@ -125,6 +125,12 @@ pub(super) async fn samples() -> Value {
     let unchanged = rig.call(ACCEPT, request.clone()).await;
     let unchanged = sample(ACCEPT, request, &unchanged);
 
+    // One tool of a changed program is approved before anything listed it.
+    let (_adapter, _scratch, mut rig) = changed_to(&corrected).await;
+    let approval = approve_write_note(&mut rig).await;
+    let approving_one_tool =
+        json!({"approval": approval, "tools_while_reading": tools(&mut rig).await});
+
     // The accepted program doesn't start.
     let broken = program("npxx");
     let (adapter, _scratch, mut rig) = changed_to(&broken).await;
@@ -170,6 +176,7 @@ pub(super) async fn samples() -> Value {
         "corrected_after_tools_were_listed": after_tools_were_listed,
         "corrected_before_the_first_list": never_started,
         "accepted_program_does_not_start": start_failed,
+        "approving_one_tool": approving_one_tool,
         "declined": declined,
         "unchanged": unchanged,
         "refusals": refusals().await,
@@ -179,6 +186,22 @@ pub(super) async fn samples() -> Value {
             "changed_under_an_older_version": changed_under_older_version,
         },
     })
+}
+
+/// Approve `write_note` as the page shows it: the request and its reply.
+async fn approve_write_note(rig: &mut Rig) -> Value {
+    let revision = tool(&tools(rig).await, "write_note")["revision"].clone();
+    let request =
+        json!({"connection_id":CONNECTION,"tools":[{"name":"write_note","revision":revision}]});
+    let (id, check, _) = begin_check(rig, APPROVE, request.clone()).await;
+    let reply = answer_check(rig, id, &check, None).await;
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    sample(APPROVE, request, &reply)
+}
+
+/// The status of the two fixture tools, `read_note` first.
+fn statuses(tools: &Value) -> [&str; 2] {
+    ["read_note", "write_note"].map(|name| tool(tools, name)["status"].as_str().unwrap())
 }
 
 async fn refusals() -> Value {
@@ -397,13 +420,61 @@ async fn calls_carry_the_new_digest_only_after_the_acceptance() {
     assert!(expected("tools/list").iter().all(|digest| *digest == old));
 
     accepted(&mut rig, &changed_entry()).await;
-    let page = page(&mut rig).await;
-    assert_eq!(tool(&page["tools"], "read_note")["status"], "active");
-    assert_eq!(dispatch(&transport).response, Some(json!({"ok":true})));
     let new = json!(digest(&changed_entry()));
-    assert_eq!(expected("tools/call").last(), Some(&new));
     probe(&rig).unwrap();
     assert_eq!(expected("tools/list").last(), Some(&new));
+    assert_eq!(statuses(&tools(&mut rig).await), ["active"; 2]);
+    assert_eq!(dispatch(&transport).response, Some(json!({"ok":true})));
+    assert_eq!(expected("tools/call").last(), Some(&new));
+}
+
+/// Until the accepted program's own list is read, its tools are only known from
+/// the program before, so they stay held: while the list is read, and also when
+/// it can't be. This holds for both ways of accepting a program.
+#[tokio::test]
+async fn an_accepted_program_has_no_usable_tool_before_its_own_list() {
+    for whole_program in [true, false] {
+        let (adapter, _scratch, mut rig) = changed_to(&changed_entry()).await;
+        if whole_program {
+            accepted(&mut rig, &changed_entry()).await;
+        } else {
+            let approval = approve_write_note(&mut rig).await;
+            assert_eq!(approval["reply"]["body"]["outcome"], "approved");
+        }
+        assert_eq!(reviewed(&rig), digest(&changed_entry()));
+        let reading = tools(&mut rig).await;
+        assert_eq!(reading["listing"], "pending", "{whole_program}");
+        assert_eq!(statuses(&reading), ["held"; 2], "{whole_program}");
+        does_not_start(&adapter, true);
+        assert!(probe(&rig).is_err());
+        let failed = tools(&mut rig).await;
+        assert_eq!(failed["listing"], "failed", "{whole_program}");
+        assert_eq!(statuses(&failed), ["held"; 2], "{whole_program}");
+        does_not_start(&adapter, false);
+        probe(&rig).unwrap();
+        let expected = if whole_program { "active" } else { "held" };
+        assert_eq!(statuses(&tools(&mut rig).await), [expected, "active"]);
+    }
+}
+
+/// Approving a tool of a program that hasn't listed anything reads its list
+/// right away, so the person doesn't wait for the next regular one.
+#[tokio::test]
+async fn approving_one_tool_of_an_unlisted_program_reads_its_list() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    adapter.expect_digest.store(true, Ordering::SeqCst);
+    let (_scratch, mut rig) = local_rig(&adapter, true);
+    rig.bind(Some("alfonso-desktop")).await;
+    let reply = rig
+        .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
+        .await;
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    read_to_the_end(&mut rig, "listed").await;
+    adapter.set_entry(SERVER, changed_entry());
+    assert!(probe(&rig).is_err());
+    approve_write_note(&mut rig).await;
+    read_to_the_end(&mut rig, "listed").await;
+    assert_eq!(statuses(&tools(&mut rig).await), ["held", "active"]);
 }
 
 /// A mistyped program never listed a tool. Once the person has corrected and
@@ -488,7 +559,9 @@ async fn an_app_can_tell_when_the_list_after_an_acceptance_was_read() {
         for name in ["read_note", "write_note"] {
             let (old, new) = (tool(&old_tools, name), tool(&page["tools"], name));
             assert_eq!(old["revision"], new["revision"]);
-            assert_eq!(new["status"], "active", "{ending}");
+            let usable = ending == "same list";
+            let status = if usable { "active" } else { "held" };
+            assert_eq!(new["status"], status, "{ending}");
         }
         assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
     }
