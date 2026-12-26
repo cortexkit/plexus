@@ -74,8 +74,8 @@ async fn github_read_returns_the_governed_envelope_for_all_three_actions() {
             "github.issue.search",
             json!(["o/x"]),
             json!({"terms":"bug"}),
-            json!({"items":[{"repository":{"full_name":"o/x"}},{"repository":{"full_name":"o/unbound"}}]}),
-            json!({"items":[{"repository":{"full_name":"o/x"}}],"total_count":1,"incomplete":true,"incomplete_results":true}),
+            json!({"items":[{"repository_url":"https://api.github.com/repos/o/x"},{"repository_url":"https://api.github.com/repos/o/unbound"}]}),
+            json!({"items":[{"repository_url":"https://api.github.com/repos/o/x"}],"total_count":1,"incomplete":true,"incomplete_results":true}),
         ),
     ] {
         let (runtime, _store, transport, _scratch) = imported_runtime();
@@ -455,7 +455,7 @@ async fn prefrontal_read_frame_returns_only_bound_search_hits() {
     let reply = send_github_read_frame(runtime, "github.issue.search").await;
     assert_eq!(
         reply["result"]["items"],
-        json!([{"repository":{"full_name":"o/x"}}]),
+        json!([{"repository_url":"https://api.github.com/repos/o/x"}]),
         "{reply}"
     );
     let requests = transport.requests();

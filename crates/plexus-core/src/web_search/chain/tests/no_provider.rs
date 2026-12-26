@@ -43,7 +43,7 @@ fn flow_scope() -> CallScope {
 #[test]
 fn a_permitted_caller_reads_that_no_provider_is_connected() {
     let (engine, _path) = engine_without_provider("no-provider");
-    let refusal = search(&service(), &engine, PERMITTED).unwrap_err();
+    let refusal = search(&service(ALL), &engine, PERMITTED).unwrap_err();
     assert_eq!(refusal.code(), "web_search_not_granted");
     assert_eq!(
         message(&refusal),
@@ -58,7 +58,7 @@ fn a_permitted_caller_reads_that_no_provider_is_connected() {
 #[test]
 fn a_permitted_flow_reads_the_same_and_still_names_its_grant() {
     let (engine, _path) = engine_without_provider("no-provider-flow");
-    let refusal = service()
+    let refusal = service(ALL)
         .search_scoped(
             &engine,
             PERMITTED,
@@ -82,7 +82,7 @@ fn a_permitted_flow_reads_the_same_and_still_names_its_grant() {
 fn a_caller_without_permission_keeps_its_refusal() {
     let (engine, _path) = engine_without_provider("no-provider-stranger");
     assert_eq!(
-        search(&service(), &engine, "reserved:stranger"),
+        search(&service(ALL), &engine, "reserved:stranger"),
         Err(WebSearchRefusal::NotGranted)
     );
     // Its permission was taken away, which connecting a provider can't repair.
@@ -95,7 +95,7 @@ fn a_caller_without_permission_keeps_its_refusal() {
         )
         .unwrap());
     assert_eq!(
-        search(&service(), &engine, PERMITTED),
+        search(&service(ALL), &engine, PERMITTED),
         Err(WebSearchRefusal::NotGranted)
     );
 }
@@ -104,7 +104,7 @@ fn a_caller_without_permission_keeps_its_refusal() {
 fn a_usable_provider_of_which_the_caller_holds_no_grant_stays_a_missing_grant() {
     let (engine, _) = super::super::super::tests::granted_exa_engine("provider-but-no-grant");
     assert_eq!(
-        search(&service(), &engine, "reserved:stranger"),
+        search(&service(ALL), &engine, "reserved:stranger"),
         Err(WebSearchRefusal::NotGranted)
     );
 }
@@ -115,7 +115,7 @@ fn a_usable_provider_of_which_the_caller_holds_no_grant_stays_a_missing_grant() 
 fn a_connected_provider_that_search_cannot_use_is_named() {
     let (engine, _path) = engine_without_provider("unusable-provider");
     add_connection(&engine, "kagi", "kagi", None);
-    let refusal = search(&service(), &engine, PERMITTED).unwrap_err();
+    let refusal = search(&service(ALL), &engine, PERMITTED).unwrap_err();
     assert_eq!(refusal.code(), "web_search_not_granted");
     let text = message(&refusal);
     assert!(
@@ -128,7 +128,7 @@ fn a_connected_provider_that_search_cannot_use_is_named() {
     assert!(text.contains(NAMES), "{text}");
 
     add_connection(&engine, "jina", "jina", None);
-    let text = message(&search(&service(), &engine, PERMITTED).unwrap_err());
+    let text = message(&search(&service(ALL), &engine, PERMITTED).unwrap_err());
     assert!(
         text.starts_with("Web search can't use the connected providers yet (Jina, Kagi)."),
         "{text}"

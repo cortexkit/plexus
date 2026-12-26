@@ -1,7 +1,6 @@
 use super::*;
 use plexus_core::web_search::providers::PROVIDER_NAMES;
 
-const ORDER: &str = manifest::ADMIN_SET_WEB_SEARCH_ORDER_OP;
 const ALLOWANCE: &str = manifest::ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP;
 
 async fn command(fixture: &Fixture, op: &str, params: Value) -> Value {
@@ -24,42 +23,6 @@ fn changes(fixture: &Fixture, action: &str) -> Vec<Value> {
         .unwrap()
         .map(|row| serde_json::from_str(&row.unwrap()).unwrap())
         .collect()
-}
-
-/// Routing now chooses each search's provider, so the order command is
-/// refused by name whatever it is asked, and the stored order row is kept
-/// untouched for a rollback to read.
-#[tokio::test]
-async fn order_command_is_retired_by_name_and_leaves_the_stored_order() {
-    let fixture = Fixture::new("order-retired");
-    fixture
-        .store
-        .set_web_search_order(&["tavily".into(), "exa".into()])
-        .unwrap();
-    for params in [
-        json!({"providers": ["exa", "tavily"]}),
-        json!({"providers": ["exa"], "dry_run": false}),
-        json!({"clear": true, "dry_run": false}),
-        json!({"providers": "malformed"}),
-        json!({}),
-    ] {
-        let reply = command(&fixture, ORDER, params.clone()).await;
-        assert_eq!(
-            code(&reply),
-            "web_search_order_retired",
-            "{params}: {reply}"
-        );
-        let message = reply["error"]["message"].as_str().unwrap();
-        assert!(
-            message.contains("set_web_search_order") && message.contains("routing"),
-            "{reply}"
-        );
-    }
-    assert_eq!(
-        fixture.store.web_search_order().unwrap(),
-        Some(vec!["tavily".into(), "exa".into()])
-    );
-    assert!(changes(&fixture, "set_web_search_order").is_empty());
 }
 
 #[tokio::test]
@@ -140,7 +103,6 @@ async fn allowance_previews_applies_and_clears_only_the_named_provider() {
         fixture.store.web_search_allowance("tavily").unwrap(),
         Some(2)
     );
-    assert_eq!(fixture.store.web_search_order().unwrap(), None);
     assert_eq!(
         changes(&fixture, "set_web_search_allowance"),
         vec![

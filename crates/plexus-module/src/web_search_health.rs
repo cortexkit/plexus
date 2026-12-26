@@ -3,9 +3,6 @@
 //! per search provider (one per connection when a provider has more than one,
 //! across every owning principal).
 //!
-//! Routing chooses each search's provider, so the stored provider order is
-//! not reported: nothing reads it any more.
-//!
 //! The store facts (which connections exist, allowance limits and this
 //! month's counts) are read on the scheduler task with the rest of the store
 //! snapshot, because answering a health check does no store IO.

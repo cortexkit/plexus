@@ -109,7 +109,6 @@ pub const ADMIN_REBIND_CREDENTIAL_OP: &str = "plexus.admin.rebind_credential";
 /// Set the per-caller and per-backend per-minute limits of one web search
 /// backend.
 pub const ADMIN_SET_WEB_SEARCH_LIMIT_OP: &str = "plexus.admin.set_web_search_limit";
-pub const ADMIN_SET_WEB_SEARCH_ORDER_OP: &str = "plexus.admin.set_web_search_order";
 pub const ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP: &str = "plexus.admin.set_web_search_allowance";
 /// Enroll one web search provider and grant its search action to its callers
 /// under a single operator confirmation: ticket, connect and grants together.
@@ -514,11 +513,6 @@ pub fn build_with_launch_nonce_source(
                     name: ADMIN_SET_WEB_SEARCH_LIMIT_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
                     description: Some("Set one web search backend's per-caller and per-backend calls per minute".to_string()),
-                },
-                ManagementOperation {
-                    name: ADMIN_SET_WEB_SEARCH_ORDER_OP.to_string(),
-                    kind: ManagementOperationKind::Mutate,
-                    description: Some("Retired: refuses by name, since routing now chooses each web search's provider".to_string()),
                 },
                 ManagementOperation {
                     name: ADMIN_SET_WEB_SEARCH_ALLOWANCE_OP.to_string(),

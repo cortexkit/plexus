@@ -77,7 +77,6 @@ async fn searxng_connect_stores_private_instance_and_allows_anonymous_or_named_b
         let rejected = ceremony::issue_ticket(&state, "direct", &params);
         assert_eq!(rejected["error"]["code"], "invalid_request");
     }
-    store.set_web_search_order(&["searxng".into()]).unwrap();
     refresh_store_health(&state, &health_probe_principals(&state));
     let health = serde_json::to_value(health_report(&state))
         .unwrap()

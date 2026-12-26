@@ -1,6 +1,7 @@
 use super::*;
 use crate::governance::CatalogDenial;
 use crate::storage::{CatalogActionInput, GrantInput};
+use crate::web_search::routing::fake::FakeRouter;
 use crate::{MockTransport, StubCredentialSource};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -64,28 +65,34 @@ impl WebSearchBackend for TestBackend {
     }
 }
 
-fn service() -> WebSearchService {
-    let mut service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test();
+/// Every provider that [`service`] can search.
+const ALL: &[&str] = &["exa", "tavily", "deepseek"];
+
+/// A service that searches `names` out of [`ALL`]; see [`searching`].
+fn service(names: &[&str]) -> WebSearchService {
+    let mut service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW));
     for name in ["tavily", "deepseek"] {
         service = service.with_chain_backend(Arc::new(TestBackend {
             name,
             preparations: Arc::new(AtomicUsize::new(0)),
         }));
     }
-    service
+    searching(service, names)
 }
 
-fn order(engine: &Engine, names: &[&str]) {
-    engine
-        .store()
-        .set_web_search_order(
-            &names
-                .iter()
-                .map(|name| name.to_string())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
+/// Leave `service` only the providers in `names`, which routing prefers in
+/// this order.
+fn searching(mut service: WebSearchService, names: &[&str]) -> WebSearchService {
+    for name in names {
+        assert!(
+            service.chain_backends.contains_key(*name),
+            "{name} has no backend"
+        );
+    }
+    service
+        .chain_backends
+        .retain(|name, _| names.contains(name));
+    service.with_router(FakeRouter::preferring(names))
 }
 
 fn add_connection(engine: &Engine, id: &str, provider: &str, caller: Option<&str>) {
@@ -197,8 +204,7 @@ fn unavailable(names: &[(&str, SkipReason)]) -> WebSearchRefusal {
 #[test]
 fn capability_precedes_grant_but_every_check_two_counts() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-capability-order");
-    order(&engine, &["deepseek", "exa"]);
-    let service = service();
+    let service = service(&["deepseek", "exa"]);
     let args = json!({"query":"x".repeat(200)});
     assert_eq!(
         service.search(&engine, "stranger", args.as_object().unwrap()),
@@ -230,7 +236,6 @@ fn all_ungranted_flow_names_the_module_capability_with_the_first_providers_cause
         [],
     )
     .unwrap();
-    order(&engine, &["exa", "deepseek"]);
     let scope = CallScope {
         flow_id: Some("flow".into()),
         owner: "direct".into(),
@@ -243,7 +248,7 @@ fn all_ungranted_flow_names_the_module_capability_with_the_first_providers_cause
         delegates: false,
         owner_authorized: true,
     };
-    let result = service().search_scoped(
+    let result = service(&["exa", "deepseek"]).search_scoped(
         &engine,
         "direct",
         json!({"query":"x".repeat(200)}).as_object().unwrap(),
@@ -267,12 +272,11 @@ fn all_ungranted_flow_names_the_module_capability_with_the_first_providers_cause
 fn ambiguous_alone_and_mixed_with_not_granted_are_unavailable() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-ambiguous");
     add_connection(&engine, "exa-two", "exa", Some("direct"));
-    let service = service();
     for name in ["exa", "tavily"] {
         engine.store().set_web_search_allowance(name, 1).unwrap();
     }
     for names in [&["exa"][..], &["exa", "tavily"][..]] {
-        order(&engine, names);
+        let service = service(names);
         let mut expected = vec![("exa", SkipReason::Ambiguous)];
         if names.len() == 2 {
             expected.push(("tavily", SkipReason::NotGranted));
@@ -298,8 +302,7 @@ fn ambiguous_alone_and_mixed_with_not_granted_are_unavailable() {
 fn grant_before_charge_preserves_every_provider_bucket() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-grant-before-charge");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
-    let service = service();
+    let service = service(&["exa", "tavily"]);
     for name in ["exa", "tavily"] {
         engine
             .store()
@@ -341,8 +344,7 @@ fn connection_status_policy_cooldown_then_rate_is_the_failure_order() {
     let (engine, transport, path) =
         super::super::tests::granted_exa_engine_with_path("chain-check-order");
     let sql = rusqlite::Connection::open(&*path).unwrap();
-    order(&engine, &["exa"]);
-    let service = service();
+    let service = service(&["exa"]);
     let key = CallerKey {
         principal: "direct".into(),
         agent_id: None,
@@ -429,8 +431,7 @@ fn connection_status_policy_cooldown_then_rate_is_the_failure_order() {
 fn all_rate_limited_returns_smallest_retry() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-rate-terminal");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
-    let service = service();
+    let service = service(&["exa", "tavily"]);
     let key = CallerKey {
         principal: "direct".into(),
         agent_id: None,
@@ -455,7 +456,6 @@ fn all_rate_limited_returns_smallest_retry() {
 #[test]
 fn a_dispatch_guard_refusal_is_authorize_unavailable_without_dispatch() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-home");
-    order(&engine, &["exa"]);
     let checks = Arc::new(AtomicUsize::new(0));
     let observed = checks.clone();
     let engine = engine.with_dispatch_guard(Arc::new(move |_| {
@@ -464,7 +464,7 @@ fn a_dispatch_guard_refusal_is_authorize_unavailable_without_dispatch() {
             state: json!({"secret":"not held"}),
         })
     }));
-    let refusal = search(&service(), &engine, "direct").unwrap_err();
+    let refusal = search(&service(&["exa"]), &engine, "direct").unwrap_err();
     assert_eq!(refusal, unavailable(&[("exa", SkipReason::Unavailable)]));
     assert_eq!(
         refusal.to_wire()["error"]["detail"],
@@ -481,9 +481,8 @@ fn a_dispatch_guard_refusal_is_authorize_unavailable_without_dispatch() {
 #[test]
 fn validation_and_code_lookup_precede_all_provider_work() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-once-only");
-    order(&engine, &["exa", "tavily"]);
     let count = Arc::new(AtomicUsize::new(0));
-    let service = service()
+    let service = service(&["exa", "tavily"])
         .with_chain_backend(Arc::new(TestBackend {
             name: "exa",
             preparations: count.clone(),
@@ -513,7 +512,7 @@ fn validation_and_code_lookup_precede_all_provider_work() {
 #[test]
 fn authorize_denial_reasons_follow_legacy_mapping() {
     use crate::governance::{GrantDenial, PolicyDenial};
-    let service = service();
+    let service = service(ALL);
     for (denial, reason) in [
         (Denial::Grant(GrantDenial::Missing), SkipReason::NotGranted),
         (Denial::Policy(PolicyDenial::AskFirst), SkipReason::Policy),
@@ -540,12 +539,11 @@ fn authorize_denial_reasons_follow_legacy_mapping() {
 fn first_serving_provider_stops_the_walk_even_when_empty() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-first-serve");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
     transport.set_response(crate::transport::MockResponse::Success(
         json!({"results":[]}),
     ));
     assert_eq!(
-        search(&service(), &engine, "direct"),
+        search(&service(&["exa", "tavily"]), &engine, "direct"),
         Ok(WebSearchResponse {
             results: vec![],
             backend: "exa".into(),
@@ -569,11 +567,10 @@ fn first_serving_provider_stops_the_walk_even_when_empty() {
 fn connection_resolution_is_per_caller_not_per_provider() {
     let (engine, transport) = super::super::tests::granted_exa_engine("chain-per-caller");
     add_connection(&engine, "exa-two", "exa", Some("other"));
-    order(&engine, &["exa"]);
     transport.set_response(crate::transport::MockResponse::Success(
         json!({"results":[]}),
     ));
-    let service = service();
+    let service = service(&["exa"]);
     assert!(search(&service, &engine, "direct").is_ok());
     // A different query: chain results are shared across callers, so the same
     // query would be a cache hit and never reach the second connection.

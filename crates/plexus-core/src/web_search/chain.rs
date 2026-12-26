@@ -218,7 +218,7 @@ impl SkipReason {
 }
 
 impl WebSearchService {
-    /// Register an implemented backend for ordered searches, leaving the
+    /// Register an implemented backend for routed searches, leaving the
     /// compatibility backend unchanged. A name alone never enables dispatch.
     pub fn with_chain_backend(mut self, backend: Arc<dyn WebSearchBackend>) -> Self {
         self.chain_backends.insert(backend.name(), backend);
@@ -277,22 +277,20 @@ impl WebSearchService {
     /// no report, and still answer while routing is unreachable.
     ///
     /// The entry was served by one provider, and a hit is used only if this
-    /// caller could be served by that same provider now: it is still a search
-    /// candidate, the caller resolves exactly one connection for it, that
-    /// connection passes policy, action status and health and the cached-read
-    /// policy, and for a per-connection instance the instance matches.
-    /// Cooldown and allowance limit vendor contact, not cached reads, so they
-    /// do not block a hit, and a hit counts no allowance.
+    /// caller could be served by that same provider now: the caller resolves
+    /// exactly one connection for it, that connection passes policy, action
+    /// status and health and the cached-read policy, and for a per-connection
+    /// instance the instance matches. Cooldown and allowance limit vendor
+    /// contact, not cached reads, so they do not block a hit, and a hit counts
+    /// no allowance.
     ///
     /// The provider's rate buckets are charged last, only once every other
     /// condition passed. A failed condition or a rate refusal is a miss, and
     /// the walk that follows charges each provider at most once, so a miss
     /// costs no more than if the cache had held nothing.
-    #[allow(clippy::too_many_arguments)]
     fn chain_cache_hit(
         &self,
         store: &PlexusStore,
-        candidates: &[String],
         key: &CacheKey,
         caller_key: &CallerKey,
         is_flow: bool,
@@ -301,9 +299,6 @@ impl WebSearchService {
     ) -> Option<WebSearchResponse> {
         let entry = self.cache.get_served(key, now_ms)?;
         let name = entry.served.provider.as_str();
-        if !candidates.iter().any(|candidate| candidate == name) {
-            return None;
-        }
         let provider = providers::provider_named(name)?;
         let backend = self.chain_backends.get(provider.name)?;
         let identity = BackendIdentity {
@@ -490,7 +485,6 @@ impl WebSearchService {
                 agent_id: audit.search.agent_id.clone(),
             }
         };
-        let candidates = self.search_candidates(engine.store());
         let cache_key = CacheKey::new(cache::CHAIN_CACHE_BACKEND, query);
         if let Some(hit) = audit
             .federated
@@ -498,7 +492,6 @@ impl WebSearchService {
             .then(|| {
                 self.chain_cache_hit(
                     engine.store(),
-                    &candidates,
                     &cache_key,
                     &caller_key,
                     is_flow,
@@ -526,17 +519,8 @@ impl WebSearchService {
         // action status, policy, this process's cooldowns and any monthly
         // allowance the operator set. Only these are offered to routing.
         let mut eligible = Vec::<Candidate>::new();
-        for (position, name) in candidates.iter().enumerate() {
-            let Some(provider) = providers::provider_named(name) else {
-                // Every candidate is a provider-table name; fail closed if a
-                // damaged store ever supplies another.
-                all_not_granted = false;
-                audit.chain.as_mut().unwrap().skipped.push(ProviderSkip {
-                    provider: name.clone(),
-                    reason: SkipReason::Unavailable,
-                });
-                continue;
-            };
+        for (position, provider) in self.search_candidates().into_iter().enumerate() {
+            let name = provider.name;
             let identity = BackendIdentity {
                 app_key: provider.app_key,
                 action: provider.action,
@@ -596,7 +580,7 @@ impl WebSearchService {
                     self.chain_checks(engine.store(), &connection, &action, now_ms)?;
                 }
                 let (Some(backend), Some(prepared), Some(route)) =
-                    (backend, prepared, self.route_of(name))
+                    (backend, prepared, route_of(name))
                 else {
                     return Err(SkipReason::Unavailable);
                 };
@@ -632,7 +616,7 @@ impl WebSearchService {
                     }
                 }
                 Ok(Candidate {
-                    name: name.clone(),
+                    name: name.to_owned(),
                     provider,
                     identity,
                     route,
@@ -645,7 +629,7 @@ impl WebSearchService {
             match checked {
                 Ok(candidate) => eligible.push(candidate),
                 Err(reason) => audit.chain.as_mut().unwrap().skipped.push(ProviderSkip {
-                    provider: name.clone(),
+                    provider: name.to_owned(),
                     reason,
                 }),
             }
@@ -666,8 +650,8 @@ impl WebSearchService {
         let peer = if eligible.is_empty() {
             None
         } else {
-            match self.routing_peer(&candidates) {
-                Some(peer) => Some(peer),
+            match &self.router {
+                Some(peer) => Some(Arc::clone(peer)),
                 None => {
                     tracing::warn!(
                         target: "search",
@@ -1167,9 +1151,14 @@ impl WebSearchService {
             match attempt {
                 Ok((response, instance)) => {
                     audit.chain.as_mut().unwrap().served_by = Some(name.clone());
+                    // A search from a paired computer looks into the cache
+                    // only after its checks above, so its cache hits end here
+                    // too. Storing one again would restart its age, and
+                    // repeated hits could keep an old answer alive for ever.
+                    //
                     // An instance address that cannot be told apart from
                     // another instance's is served but never cached.
-                    if let Ok(instance_digest) = instance {
+                    if let (false, Ok(instance_digest)) = (response.cached, instance) {
                         self.cache.put_served(
                             cache_key,
                             response.results.clone(),
@@ -1277,8 +1266,7 @@ impl WebSearchService {
         let mut transmission = TransmissionState::NotSent;
         let result = (|| {
             let now = self.now_ms();
-            let candidates = self.search_candidates(store);
-            if !candidates.contains(name) || self.route_of(name).as_ref() != Some(&stored.route) {
+            if route_of(name).as_ref() != Some(&stored.route) {
                 return Err(unavailable());
             }
             let provider = providers::provider_named(name).ok_or_else(unavailable)?;
@@ -1487,7 +1475,7 @@ impl WebSearchService {
             );
             if transmission != TransmissionState::NotSent {
                 allowance.keep();
-                if let Some(peer) = self.routing_peer(&candidates) {
+                if let Some(peer) = &self.router {
                     self.report_attempt(
                         store,
                         peer.as_ref(),
@@ -1637,7 +1625,7 @@ impl WebSearchService {
             WebSearchRefusal::Grant(refusal) => Some(Box::new(refusal.clone())),
             _ => return refusal,
         };
-        match store.web_search_without_provider(&self.search_candidates(store), caller, now_ms) {
+        match store.web_search_without_provider(&self.search_candidates(), caller, now_ms) {
             Ok(Some(unusable)) => WebSearchRefusal::NoProvider { unusable, flow },
             Ok(None) => refusal,
             Err(error) => {
@@ -1652,58 +1640,19 @@ impl WebSearchService {
     }
 
     /// The providers a search may use, in the order their skips are recorded:
-    /// every provider-table name with a routing route and a registered backend.
-    pub(super) fn search_candidates(&self, store: &PlexusStore) -> Vec<String> {
-        // Test services may take their candidates from a stored order.
-        #[cfg(any(test, feature = "test-support"))]
-        if self.stored_order_router {
-            if let Ok(Some(order)) = store.web_search_order() {
-                return order;
-            }
-        }
-        let _ = store;
+    /// every provider with a routing route and a registered backend.
+    pub(super) fn search_candidates(&self) -> Vec<&'static providers::ProviderName> {
         providers::SEARCH_ROUTES
             .iter()
-            .map(|(name, _, _)| *name)
-            .filter(|name| self.chain_backends.contains_key(name))
-            .map(str::to_owned)
+            .filter(|(name, _, _)| self.chain_backends.contains_key(name))
+            .filter_map(|(name, _, _)| providers::provider_named(name))
             .collect()
     }
+}
 
-    /// The routing route that names provider `name`.
-    fn route_of(&self, name: &str) -> Option<RouteRef> {
-        if let Some((provider, model)) = providers::search_route(name) {
-            return Some(RouteRef::new(provider, model));
-        }
-        // Test services may search providers that have no catalog row yet.
-        // Their usage reports name the backend and `search`, which match no
-        // catalog rate; such a provider joins SEARCH_ROUTES, and reports the
-        // catalog's ids, once the Model Catalog adds its row.
-        #[cfg(any(test, feature = "test-support"))]
-        if self.stored_order_router && providers::provider_named(name).is_some() {
-            return Some(RouteRef::new(name, "search"));
-        }
-        None
-    }
-
-    /// The route plexus asks to choose a provider over.
-    fn routing_peer(&self, candidates: &[String]) -> Option<Arc<dyn RoutingPeer>> {
-        if let Some(router) = &self.router {
-            return Some(Arc::clone(router));
-        }
-        // Test services without a router rank their candidates in order.
-        #[cfg(any(test, feature = "test-support"))]
-        if self.stored_order_router {
-            return Some(Arc::new(routing::fake::FakeRouter::ranked(
-                candidates
-                    .iter()
-                    .filter_map(|name| self.route_of(name))
-                    .collect(),
-            )));
-        }
-        let _ = candidates;
-        None
-    }
+/// The routing route that names provider `name`.
+fn route_of(name: &str) -> Option<RouteRef> {
+    providers::search_route(name).map(|(provider, model)| RouteRef::new(provider, model))
 }
 
 impl WebSearchService {

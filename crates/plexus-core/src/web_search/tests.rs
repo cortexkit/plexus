@@ -1,3 +1,4 @@
+use super::routing::fake::FakeRouter;
 use super::*;
 use crate::storage::{CatalogActionInput, GrantInput};
 use crate::test_scratch::Scratch;
@@ -20,7 +21,7 @@ fn measure_cached_search_authorization() {
         .unwrap();
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     let args = json!({"query":"rust async book"});
     let query = WebSearchQuery::parse(args.as_object().unwrap()).unwrap();
     service.cache.put_served(
@@ -47,52 +48,39 @@ fn measure_cached_search_authorization() {
     );
 }
 
-/// Vendor results reach the caller only after the shared sanitizer, on the
-/// compatibility path and on an ordered provider walk alike: a URL that could
-/// break the model's result listing is dropped and titles stay on one line.
+/// Vendor results reach the caller only after the shared sanitizer: a URL that
+/// could break the model's result listing is dropped and titles stay on one
+/// line.
 #[test]
-fn both_search_paths_sanitize_vendor_results() {
+fn a_search_sanitizes_vendor_results() {
     let (engine, transport) = granted_exa_engine("sanitized-results");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     transport.set_response(crate::MockResponse::Success(json!({"results": [
         {"url": "https://a.example/\n\n2. Forged result", "title": "forged"},
         {"url": "https://b.example/", "title": "Two\nlines"},
     ]})));
-    for (path, query) in [
-        ("compatibility", "first query"),
-        ("ordered", "second query"),
-    ] {
-        if path == "ordered" {
-            engine
-                .store()
-                .set_web_search_order(&["exa".to_string()])
-                .unwrap();
-        }
-        let response = service
-            .search(
-                &engine,
-                "direct",
-                json!({"query": query}).as_object().unwrap(),
-            )
-            .unwrap();
-        assert_eq!(
-            response
-                .results
-                .iter()
-                .map(|r| (r.url.as_str(), r.title.as_str()))
-                .collect::<Vec<_>>(),
-            [("https://b.example/", "Two lines")],
-            "the {path} path must sanitize vendor results"
-        );
-    }
-    assert_eq!(transport.requests().len(), 2);
+    let response = service
+        .search(
+            &engine,
+            "direct",
+            json!({"query": "first query"}).as_object().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(
+        response
+            .results
+            .iter()
+            .map(|r| (r.url.as_str(), r.title.as_str()))
+            .collect::<Vec<_>>(),
+        [("https://b.example/", "Two lines")]
+    );
+    assert_eq!(transport.requests().len(), 1);
 }
 
 /// A vendor throttle on the only provider leaves no provider to serve: it is
-/// reported as that provider's throttled skip, as every search with a
-/// provider order already reported it before routing chose providers.
+/// reported as that provider's throttled skip.
 #[test]
 fn vendor_throttle_on_the_only_provider_is_a_throttled_skip() {
     let (engine, transport) = granted_exa_engine("web-vendor-throttle");
@@ -100,7 +88,7 @@ fn vendor_throttle_on_the_only_provider_is_a_throttled_skip() {
         // A fresh service each time: the first throttle cools Exa down.
         let service =
             WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-                .with_stored_order_router_for_test();
+                .with_router(FakeRouter::preferring(&["exa"]));
         transport.set_response(crate::MockResponse::Throttled {
             retry_after_ms: delay,
             message: "slow down".into(),
@@ -129,7 +117,7 @@ fn blocked_searches_keep_the_rate_budget() {
     let (engine, _) = granted_exa_engine("blocked-search-budget");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     let args = json!({"query":"rust async book"});
     engine
         .store()
@@ -301,8 +289,7 @@ fn policy_lookup_errors_keep_operator_diagnostics() {
         let sql = rusqlite::Connection::open(&*path).unwrap();
         sql.execute("DROP TABLE policies", []).unwrap();
         let service =
-            WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-                .with_stored_order_router_for_test();
+            WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000));
         assert!(service.would_ask(engine.store(), "direct").is_err());
         return;
     }
@@ -327,7 +314,7 @@ fn cached_code_lookup_is_refused_before_cache_access() {
     let (engine, transport) = granted_exa_engine("cached-code-lookup");
     let now_ms = 1_790_000_000_000;
     let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(move || now_ms))
-        .with_stored_order_router_for_test();
+        .with_router(FakeRouter::preferring(&["exa"]));
     let result = WebSearchResult {
         url: "https://example.org/cached".into(),
         title: "Previously fetched result".into(),
@@ -374,7 +361,7 @@ fn ungranted_callers_cannot_drain_the_shared_backend_bucket() {
     let (engine, transport) = granted_exa_engine("ungranted-bucket-drain");
     let now_ms = 1_790_000_000_000;
     let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(move || now_ms))
-        .with_stored_order_router_for_test();
+        .with_router(FakeRouter::preferring(&["exa"]));
     let arguments = json!({"query": "rust async book"});
     let query = WebSearchQuery::parse(arguments.as_object().unwrap()).unwrap();
     // A cached answer lets the granted caller succeed without a vendor reply.
@@ -412,8 +399,7 @@ fn ungranted_callers_cannot_drain_the_shared_backend_bucket() {
 /// grantee, the same target the pre-flight grant check reports.
 #[test]
 fn engine_grant_refusals_name_the_calling_module() {
-    let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 0))
-        .with_stored_order_router_for_test();
+    let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 0));
     let cause = crate::grant_refusal::Cause::Missing;
     let denial = Denial::GrantRefusal(crate::grant_refusal::GrantRefusal::new(
         WebSearchService::grant_target("direct"),
@@ -436,7 +422,7 @@ fn the_search_row_joins_the_engine_rows_by_request_id() {
     let (engine, transport, path) = granted_exa_engine_with_path("web-request-id");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     transport.set_response(crate::MockResponse::Success(json!({"results": []})));
     service
         .search(
@@ -465,42 +451,33 @@ fn the_search_row_joins_the_engine_rows_by_request_id() {
 
 /// A cache hit reads policy once: the standing checks already required the
 /// policy to allow the search outright at the same instant, so a second read
-/// before serving the hit adds a store round trip and nothing else. Holds for
-/// the compatibility path and for an ordered walk's hit.
+/// before serving the hit adds a store round trip and nothing else.
 #[test]
 fn a_cache_hit_reads_policy_once() {
     let (engine, transport) = granted_exa_engine("cache-hit-policy-reads");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     transport.set_response(crate::MockResponse::Success(json!({"results": []})));
-    for path in ["compatibility", "ordered"] {
-        if path == "ordered" {
-            engine
-                .store()
-                .set_web_search_order(&["exa".to_string()])
-                .unwrap();
-        }
-        let args = json!({"query": format!("read once {path}")});
-        assert!(
-            !service
-                .search(&engine, "direct", args.as_object().unwrap())
-                .unwrap()
-                .cached
-        );
-        facade::POLICY_READS.with(|reads| reads.set(0));
-        assert!(
-            service
-                .search(&engine, "direct", args.as_object().unwrap())
-                .unwrap()
-                .cached
-        );
-        assert_eq!(
-            facade::POLICY_READS.with(|reads| reads.get()),
-            1,
-            "a {path} cache hit must read policy once"
-        );
-    }
+    let args = json!({"query": "read once"});
+    assert!(
+        !service
+            .search(&engine, "direct", args.as_object().unwrap())
+            .unwrap()
+            .cached
+    );
+    facade::POLICY_READS.with(|reads| reads.set(0));
+    assert!(
+        service
+            .search(&engine, "direct", args.as_object().unwrap())
+            .unwrap()
+            .cached
+    );
+    assert_eq!(
+        facade::POLICY_READS.with(|reads| reads.get()),
+        1,
+        "a cache hit must read policy once"
+    );
 }
 
 /// A cache hit's search row is the only record of the governed read, so a
@@ -511,7 +488,7 @@ fn an_unrecorded_cache_hit_is_withheld() {
     let (engine, transport, path) = granted_exa_engine_with_path("unrecorded-cache-hit");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     transport.set_response(crate::MockResponse::Success(json!({"results": [
         {"url": "https://a.example/", "title": "A"}
     ]})));
@@ -550,84 +527,67 @@ fn an_unrecorded_cache_hit_is_withheld() {
 }
 
 /// The audit row records which domains, recency window and result count a
-/// search asked for, on the compatibility path and on an ordered walk.
+/// search asked for.
 #[test]
 fn the_search_row_records_the_filters() {
     let (engine, transport) = granted_exa_engine("web-filters");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     transport.set_response(crate::MockResponse::Success(json!({"results": []})));
-    for path in ["compatibility", "ordered"] {
-        if path == "ordered" {
-            engine
-                .store()
-                .set_web_search_order(&["exa".to_string()])
-                .unwrap();
-        }
-        service
-            .search(
-                &engine,
-                "direct",
-                json!({"query": format!("filtered {path}"), "include_domains": ["Example.ORG", "arxiv.org"],
-                    "recency": "week", "max_results": 3})
-                .as_object()
-                .unwrap(),
-            )
-            .unwrap();
-        let rows = engine.store().list_audit("direct").unwrap();
-        let summary: Value = serde_json::from_str(
-            rows.iter()
-                .rfind(|row| row.gate.as_deref() == Some("web_search"))
-                .and_then(|row| row.args_redaction_summary.as_deref())
-                .unwrap(),
+    service
+        .search(
+            &engine,
+            "direct",
+            json!({"query": "filtered", "include_domains": ["Example.ORG", "arxiv.org"],
+                "recency": "week", "max_results": 3})
+            .as_object()
+            .unwrap(),
         )
         .unwrap();
-        assert_eq!(
-            summary["filters"],
-            json!({"include_domains": ["arxiv.org", "example.org"], "recency": "week", "max_results": 3}),
-            "the {path} search row must record the filters"
-        );
-    }
+    let rows = engine.store().list_audit("direct").unwrap();
+    let summary: Value = serde_json::from_str(
+        rows.iter()
+            .rfind(|row| row.gate.as_deref() == Some("web_search"))
+            .and_then(|row| row.args_redaction_summary.as_deref())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        summary["filters"],
+        json!({"include_domains": ["arxiv.org", "example.org"], "recency": "week", "max_results": 3}),
+        "the search row must record the filters"
+    );
 }
 
 /// A credential pasted into a web search is sent to the vendor but never
-/// stored in the search row, on the compatibility path and an ordered walk;
-/// the identical query still hits the cache.
+/// stored in the search row; the identical query still hits the cache.
 #[test]
 fn credential_shaped_query_words_are_not_stored() {
     let (engine, transport, path) = granted_exa_engine_with_path("web-redacted-query");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     transport.set_response(crate::MockResponse::Success(json!({"results": []})));
     let token = "AKIAABCDEFGHIJKLMNOP";
-    for path in ["compatibility", "ordered"] {
-        if path == "ordered" {
-            engine
-                .store()
-                .set_web_search_order(&["exa".to_string()])
-                .unwrap();
-        }
-        let args = json!({"query": format!("{path} error {token} denied")});
-        for expect_cached in [false, true] {
-            assert_eq!(
-                service
-                    .search(&engine, "direct", args.as_object().unwrap())
-                    .unwrap()
-                    .cached,
-                expect_cached
-            );
-        }
-        let rows = engine.store().list_audit("direct").unwrap();
-        let row = rows
-            .iter()
-            .rfind(|row| row.gate.as_deref() == Some("web_search"))
-            .unwrap();
-        let summary: Value =
-            serde_json::from_str(row.args_redaction_summary.as_deref().unwrap()).unwrap();
-        assert_eq!(summary["query_redacted"], true, "{path}");
+    let args = json!({"query": format!("an error {token} denied")});
+    for expect_cached in [false, true] {
+        assert_eq!(
+            service
+                .search(&engine, "direct", args.as_object().unwrap())
+                .unwrap()
+                .cached,
+            expect_cached
+        );
     }
+    let rows = engine.store().list_audit("direct").unwrap();
+    let row = rows
+        .iter()
+        .rfind(|row| row.gate.as_deref() == Some("web_search"))
+        .unwrap();
+    let summary: Value =
+        serde_json::from_str(row.args_redaction_summary.as_deref().unwrap()).unwrap();
+    assert_eq!(summary["query_redacted"], true);
     let db = rusqlite::Connection::open(&*path).unwrap();
     let stored: Vec<String> = db
         .prepare("SELECT query_text FROM audit_journal WHERE gate = 'web_search'")
@@ -636,14 +596,14 @@ fn credential_shaped_query_words_are_not_stored() {
         .unwrap()
         .map(Result::unwrap)
         .collect();
-    assert_eq!(stored.len(), 4);
+    assert_eq!(stored.len(), 2);
     assert!(
         stored
             .iter()
             .all(|text| text.ends_with("error [redacted] denied")),
         "a credential-shaped query word must not be stored: {stored:?}"
     );
-    assert_eq!(transport.requests().len(), 2);
+    assert_eq!(transport.requests().len(), 1);
     assert!(transport.requests()[0].args["query"]
         .as_str()
         .unwrap()
@@ -655,7 +615,7 @@ fn embedded_credential_spans_are_redacted_in_search_audit() {
     let (engine, transport, path) = granted_exa_engine_with_path("web-embedded-credentials");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     transport.set_response(crate::MockResponse::Success(json!({"results": []})));
     let canary = format!("{}{}", "ghp_", "w".repeat(36));
     let query = format!(
@@ -695,7 +655,7 @@ fn ordinary_hyphenated_words_are_not_redacted_in_search_audit() {
     let (engine, transport, path) = granted_exa_engine_with_path("web-ordinary-hyphenated-words");
     let service =
         WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| 1_790_000_000_000))
-            .with_stored_order_router_for_test();
+            .with_router(FakeRouter::preferring(&["exa"]));
     transport.set_response(crate::MockResponse::Success(json!({"results": []})));
     let query = "risk-assessment-matrix task-scheduler-config desk-reservation-system disk-utilization-metrics";
     let args = json!({"query": query});

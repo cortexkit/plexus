@@ -4,12 +4,13 @@
 //! the exact params and scope plexus sent.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::scope::CallScope;
+use crate::web_search::providers::search_route;
 
 use super::{Discovery, RouteRef, RoutingCallError, RoutingPeer};
 
@@ -53,6 +54,24 @@ impl FakeRouter {
             decisions: AtomicUsize::new(0),
             discovery: Mutex::new(None),
         }
+    }
+
+    /// A router preferring plexus's providers in the order of `names`.
+    pub fn preferring(names: &[&str]) -> Arc<Self> {
+        Arc::new(Self::ranked(
+            names
+                .iter()
+                .map(|name| {
+                    let (provider, model) = search_route(name).expect("a searchable provider");
+                    RouteRef::new(provider, model)
+                })
+                .collect(),
+        ))
+    }
+
+    /// A router preferring providers in the order of plexus's own table.
+    pub fn in_table_order() -> Arc<Self> {
+        Arc::new(Self::ranked(super::table_routes()))
     }
 
     /// The `role.describe` answer of a router that serves search selection

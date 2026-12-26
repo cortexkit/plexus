@@ -85,10 +85,12 @@ fn connect(
         .unwrap();
 }
 
-fn service() -> WebSearchService {
-    WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(SearxngRestBackend))
+fn service(names: &[&str]) -> WebSearchService {
+    searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(SearxngRestBackend)),
+        names,
+    )
 }
 
 #[test]
@@ -201,7 +203,6 @@ fn recorded(record: &str, bearer: bool) -> Recorded {
         &format!("{endpoint}/private-base"),
         bearer,
     );
-    order(&fixture, &["searxng"]);
     let rest = Arc::new(RestTransport::default());
     let vault = Arc::new(Vault::default());
     let reconciler = CatalogReconciler::new(
@@ -215,7 +216,7 @@ fn recorded(record: &str, bearer: bool) -> Recorded {
         .discover_for_connection("direct", CONNECTION, vault.as_ref(), None)
         .unwrap();
     let engine = GovernanceEngine::new(fixture.store().clone(), vault.clone(), rest);
-    let service = service();
+    let service = service(&["searxng"]);
     let result = service.search(
         &engine,
         "direct",
@@ -351,11 +352,10 @@ fn production_backend_cache_is_separated_by_stored_instance_digest() {
         "https://private-b.invalid/base",
         false,
     );
-    order(&engine, &["searxng"]);
     transport.set_response(crate::transport::MockResponse::Success(
         json!({"results":[]}),
     ));
-    let service = service();
+    let service = service(&["searxng"]);
     let args = json!({"query":"weather"});
     assert!(
         !service

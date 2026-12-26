@@ -87,6 +87,38 @@ pub(super) fn shape_tail(action: &str, mut reply: Value) -> Value {
     reply
 }
 
+/// The exact size of the reply `{"result": [...]}` while the pages of its list
+/// arrive, so that reading can stop at the page that no longer fits.
+pub(super) struct ListReplySize {
+    bytes: usize,
+    is_empty: bool,
+}
+
+impl ListReplySize {
+    pub(super) fn new() -> Self {
+        Self {
+            bytes: reply_guard::legacy_body_bytes(&json!({"result": []})),
+            is_empty: true,
+        }
+    }
+
+    /// Count one page and say whether the list still fits. Anything but a list
+    /// is left to the reader, which refuses it as an invalid answer.
+    pub(super) fn add(&mut self, page: &Value) -> bool {
+        if page.as_array().is_some_and(|items| !items.is_empty()) {
+            // The page's own brackets go, and a comma joins it to the last one.
+            let joined = reply_guard::legacy_body_bytes(page) - 2;
+            self.bytes += joined + usize::from(!self.is_empty);
+            self.is_empty = false;
+        }
+        self.bytes <= DATA_REPLY_LIMIT_BYTES
+    }
+
+    pub(super) fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
 /// Measure the exact lean legacy body. Keep refusals' execution state rather
 /// than implying that a read which was already sent is safe to retry.
 pub(super) fn guard(action: &str, reply: Value, _reads_tool_result_v1: bool) -> Value {
@@ -97,12 +129,6 @@ pub(super) fn guard(action: &str, reply: Value, _reads_tool_result_v1: bool) -> 
         return reply;
     }
     let size = format.model_visible_bytes(&reply).expect("legacy body");
-    tracing::warn!(
-        target: "wire",
-        action = %super::diagnostic_label(action),
-        reply_bytes = size,
-        "github_read reply is too large; refusing it"
-    );
     let transmission = reply
         .pointer("/error/transmission")
         .or_else(|| reply.pointer("/error/outcome/transmission"))
@@ -119,8 +145,19 @@ pub(super) fn guard(action: &str, reply: Value, _reads_tool_result_v1: bool) -> 
                 "sent"
             }
         });
+    refuse_too_large(action, size, transmission)
+}
+
+/// The refusal of a reply of at least `reply_bytes`.
+pub(super) fn refuse_too_large(action: &str, reply_bytes: usize, transmission: &str) -> Value {
+    tracing::warn!(
+        target: "wire",
+        action = %super::diagnostic_label(action),
+        reply_bytes,
+        "github_read reply is too large; refusing it"
+    );
     reply_guard::fallback(
-        format,
+        EffectiveFormat::Legacy,
         "GitHub read reply exceeds the tool's 65536-byte limit and was not returned; narrow the request with a smaller path, per_page, or page",
         ExecutionState { transmission },
     )

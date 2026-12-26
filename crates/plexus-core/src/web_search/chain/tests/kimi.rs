@@ -92,9 +92,11 @@ fn connect(store: &PlexusStore, schema: Value) {
 }
 
 fn kimi_service() -> WebSearchService {
-    WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(KimiRestBackend))
+    searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(KimiRestBackend)),
+        &["kimi"],
+    )
 }
 
 struct Recorded {
@@ -132,7 +134,6 @@ fn recorded_success() -> Recorded {
             .args_schema
             .clone(),
     );
-    order(&fixture, &["kimi"]);
     // Complete durable setup first. Admission then follows the server's lifetime,
     // so preparation before dispatch cannot expire its listener.
     let received = Arc::new(Mutex::new(String::new()));

@@ -31,17 +31,17 @@ fn search_query(
     )
 }
 
-fn clocked_service(now: &Arc<AtomicI64>) -> WebSearchService {
+fn clocked_service(now: &Arc<AtomicI64>, names: &[&str]) -> WebSearchService {
     let clock = now.clone();
-    WebSearchService::with_clock(
+    let service = WebSearchService::with_clock(
         Arc::new(ExaRestBackend),
         Arc::new(move || clock.load(Ordering::SeqCst)),
     )
-    .with_stored_order_router_for_test()
     .with_chain_backend(Arc::new(TestBackend {
         name: "tavily",
         preparations: Arc::new(AtomicUsize::new(0)),
-    }))
+    }));
+    searching(service, names)
 }
 
 fn connection_ids(transport: &MockTransport) -> Vec<String> {
@@ -56,10 +56,9 @@ fn connection_ids(transport: &MockTransport) -> Vec<String> {
 fn third_distinct_query_moves_past_a_used_up_allowance() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-third");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
     engine.store().set_web_search_allowance("exa", 2).unwrap();
     transport.set_response(MockResponse::Success(json!({"results":[]})));
-    let service = service();
+    let service = service(&["exa", "tavily"]);
     let backends = ["first query", "second query", "third query"]
         .map(|query| search_query(&service, &engine, query).unwrap().backend);
     assert_eq!(
@@ -89,9 +88,8 @@ fn third_distinct_query_moves_past_a_used_up_allowance() {
 #[test]
 fn unlimited_dispatch_increases_overview_count_but_cache_hit_does_not() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-overview");
-    order(&engine, &["exa"]);
     transport.set_response(MockResponse::Success(json!({"results":[]})));
-    let service = service();
+    let service = service(&["exa"]);
     let overview_count = || {
         let overview = engine.store().connections_overview(NOW, true).unwrap();
         let overview = serde_json::to_value(overview).unwrap();
@@ -116,9 +114,8 @@ fn unlimited_dispatch_increases_overview_count_but_cache_hit_does_not() {
 #[test]
 fn adding_a_limit_refuses_at_the_same_total_including_unlimited_dispatches() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-new-limit");
-    order(&engine, &["exa"]);
     transport.set_response(MockResponse::Success(json!({"results":[]})));
-    let service = service();
+    let service = service(&["exa"]);
     assert_eq!(
         search_query(&service, &engine, "first").unwrap().backend,
         "exa"
@@ -139,11 +136,10 @@ fn adding_a_limit_refuses_at_the_same_total_including_unlimited_dispatches() {
 #[test]
 fn used_up_allowance_is_a_skip_until_the_utc_month_rolls_over() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-month");
-    order(&engine, &["exa"]);
     engine.store().set_web_search_allowance("exa", 1).unwrap();
     transport.set_response(MockResponse::Success(json!({"results":[]})));
     let now = Arc::new(AtomicI64::new(OCTOBER - 1_000));
-    let service = clocked_service(&now);
+    let service = clocked_service(&now, &["exa"]);
     assert_eq!(
         search_query(&service, &engine, "first").unwrap().backend,
         "exa"
@@ -166,12 +162,11 @@ fn used_up_allowance_is_a_skip_until_the_utc_month_rolls_over() {
 #[test]
 fn not_sent_dispatch_releases_its_count() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-not-sent");
-    order(&engine, &["exa"]);
     engine.store().set_web_search_allowance("exa", 1).unwrap();
     transport.set_response(MockResponse::TransientNotSent {
         message: "connection refused".into(),
     });
-    let service = service();
+    let service = service(&["exa"]);
     assert_eq!(
         search_query(&service, &engine, "first"),
         Err(unavailable(&[("exa", SkipReason::Unavailable)]))
@@ -196,14 +191,13 @@ fn not_sent_dispatch_releases_its_count() {
 fn unlimited_not_sent_dispatch_hands_back_its_reservation() {
     let (engine, transport) =
         super::super::super::tests::granted_exa_engine("allowance-unlimited-not-sent");
-    order(&engine, &["exa"]);
     transport.set_response(MockResponse::TransientNotSent {
         message: "connection refused".into(),
     });
     let mut changes = engine.store().subscribe_connections_overview();
     let before = *changes.borrow_and_update();
     assert_eq!(
-        search_query(&service(), &engine, "weather"),
+        search_query(&service(&["exa"]), &engine, "weather"),
         Err(unavailable(&[("exa", SkipReason::Unavailable)]))
     );
     assert_eq!(transport.requests().len(), 1);
@@ -215,9 +209,8 @@ fn unlimited_not_sent_dispatch_hands_back_its_reservation() {
 #[test]
 fn sent_and_outcome_unknown_dispatches_keep_their_count() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-kept");
-    order(&engine, &["exa"]);
     engine.store().set_web_search_allowance("exa", 5).unwrap();
-    let service = service();
+    let service = service(&["exa"]);
     for (expected, response) in [
         (1, MockResponse::OutcomeUnknown),
         (
@@ -245,7 +238,6 @@ fn sent_and_outcome_unknown_dispatches_keep_their_count() {
 fn authorize_and_revalidate_denials_release_their_count() {
     let (engine, transport) =
         super::super::super::tests::granted_exa_engine("allowance-authorize-denial");
-    order(&engine, &["exa"]);
     engine.store().set_web_search_allowance("exa", 1).unwrap();
     // The dispatch guard runs in authorize and again in revalidate. Let
     // the first check pass, so the first search is refused at revalidation,
@@ -256,7 +248,7 @@ fn authorize_and_revalidate_denials_release_their_count() {
         (observed.fetch_add(1, Ordering::SeqCst) > 0)
             .then_some(crate::governance::Denial::RequestDeadlineExceeded)
     }));
-    let service = service();
+    let service = service(&["exa"]);
     for query in ["revalidate denial", "authorize denial"] {
         // A revalidation refusal is NotSent and cools the connection; clear
         // it so the next search reaches authorize.
@@ -279,7 +271,6 @@ fn authorize_and_revalidate_denials_release_their_count() {
 #[test]
 fn rate_limited_skips_release_until_the_bucket_refills() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("allowance-rate");
-    order(&engine, &["exa"]);
     engine.store().set_web_search_allowance("exa", 2).unwrap();
     let held = engine
         .store()
@@ -293,7 +284,7 @@ fn rate_limited_skips_release_until_the_bucket_refills() {
     engine.store().set_web_search_limits("exa", limits).unwrap();
     transport.set_response(MockResponse::Success(json!({"results":[]})));
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = clocked_service(&now);
+    let service = clocked_service(&now, &["exa"]);
     let key = CallerKey {
         principal: "direct".into(),
         agent_id: None,
@@ -363,7 +354,6 @@ fn concurrent_searches_at_the_last_unit_do_not_both_reach_exa() {
     let (fixture, _, _path) =
         super::super::super::tests::granted_exa_engine_with_path("allowance-concurrent");
     add_connection(&fixture, "tavily", "tavily", Some("direct"));
-    order(&fixture, &["exa", "tavily"]);
     fixture.store().set_web_search_allowance("exa", 2).unwrap();
     let held = fixture
         .store()
@@ -384,7 +374,7 @@ fn concurrent_searches_at_the_last_unit_do_not_both_reach_exa() {
         )),
         transport.clone(),
     );
-    let service = service();
+    let service = service(&["exa", "tavily"]);
     let mut backends = std::thread::scope(|scope| {
         let searches = ["first concurrent", "second concurrent"].map(|query| {
             let (engine, service, finished) = (&engine, &service, &finished);

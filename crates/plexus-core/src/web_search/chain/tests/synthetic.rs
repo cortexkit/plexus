@@ -93,13 +93,14 @@ fn connect(engine: &Engine) {
             expires_at: None,
         })
         .unwrap();
-    order(engine, &["synthetic", "exa"]);
 }
 
-fn service() -> WebSearchService {
-    WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(SyntheticRestBackend))
+fn service(names: &[&str]) -> WebSearchService {
+    searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(SyntheticRestBackend)),
+        names,
+    )
 }
 
 struct Recorded {
@@ -116,10 +117,6 @@ fn recorded_search(record: &str) -> Recorded {
     let (fixture, _) =
         super::super::super::tests::granted_exa_engine(&format!("chain-synthetic-{record}"));
     connect(&fixture);
-    fixture
-        .store()
-        .set_web_search_order(&["synthetic".into()])
-        .unwrap();
     let received = Arc::new(Mutex::new(String::new()));
     let (endpoint, server) = crate::test_http::FixedRequestServer::start_with_deadline(
         1,
@@ -143,7 +140,7 @@ fn recorded_search(record: &str) -> Recorded {
         vault.clone(),
         Arc::new(RestTransport::new(config)),
     );
-    let service = service();
+    let service = service(&["synthetic"]);
     let result = service.search(
         &engine,
         "direct",
@@ -198,16 +195,12 @@ fn full_tool_boundary_dispatches_and_uses_one_allowance() {
     connect(&engine);
     engine
         .store()
-        .set_web_search_order(&["synthetic".into()])
-        .unwrap();
-    engine
-        .store()
         .set_web_search_allowance("synthetic", 5)
         .unwrap();
     transport.set_response(crate::transport::MockResponse::Success(
         json!({"results": []}),
     ));
-    let service = service();
+    let service = service(&["synthetic"]);
     let response = service
         .search(
             &engine,
@@ -262,7 +255,7 @@ fn authorization_denial_does_not_dispatch_or_cool_synthetic() {
         dispatched: Mutex::new(Vec::new()),
     });
     let engine = GovernanceEngine::new(fixture.store().clone(), vault.clone(), transport.clone());
-    let service = service();
+    let service = service(&["synthetic", "exa"]);
     let result = service.search(
         &engine,
         "ungranted-caller",

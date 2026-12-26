@@ -529,7 +529,6 @@ fn privileged_ops_are_absent_from_the_tool_surface() {
             "repin_action",
             "delete_connection",
             "set_web_search_limit",
-            "set_web_search_order",
             "set_web_search_allowance",
             "handle.import",
             "handle.probe",

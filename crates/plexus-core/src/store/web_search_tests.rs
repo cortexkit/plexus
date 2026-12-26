@@ -28,10 +28,6 @@ fn store() -> PlexusStore {
     crate::test_scratch::open_store(&descriptor()).unwrap()
 }
 
-fn names(names: &[&str]) -> Vec<String> {
-    names.iter().map(|name| (*name).to_owned()).collect()
-}
-
 fn reserve(
     store: &PlexusStore,
     provider: &str,
@@ -45,37 +41,6 @@ fn reserve(
         panic!("expected a counted reservation");
     };
     receipt
-}
-
-#[test]
-fn order_round_trips_replaces_and_clears_to_none() {
-    let store = store();
-    let first = names(&["tavily", "exa", "brave"]);
-    let second = names(&["exa"]);
-    assert_eq!(store.web_search_order().unwrap(), None);
-    assert_eq!(store.clear_web_search_order().unwrap(), None);
-    assert_eq!(store.set_web_search_order(&first).unwrap(), None);
-    assert_eq!(store.web_search_order().unwrap(), Some(first.clone()));
-    assert_eq!(store.set_web_search_order(&second).unwrap(), Some(first));
-    assert_eq!(store.clear_web_search_order().unwrap(), Some(second));
-    assert_eq!(store.web_search_order().unwrap(), None);
-}
-
-#[test]
-fn order_rejects_empty_unknown_and_duplicate_names_without_writing() {
-    let store = store();
-    let valid = names(&["exa", "tavily"]);
-    store.set_web_search_order(&valid).unwrap();
-    for invalid in [
-        names(&[]),
-        names(&["EXA"]),
-        names(&["exa_rest"]),
-        names(&["exa", "exa"]),
-        names(&["exa", "unknown"]),
-    ] {
-        assert!(store.set_web_search_order(&invalid).is_err(), "{invalid:?}");
-        assert_eq!(store.web_search_order().unwrap(), Some(valid.clone()));
-    }
 }
 
 #[test]
@@ -107,12 +72,6 @@ fn allowances_and_limits_support_every_provider_name() {
         assert_eq!(store.set_web_search_limits(name, limits).unwrap(), None);
         assert_eq!(store.web_search_limits(name).unwrap(), Some(limits));
     }
-    let order = crate::web_search::providers::PROVIDER_NAMES
-        .iter()
-        .map(|provider| provider.name.to_owned())
-        .collect::<Vec<_>>();
-    store.set_web_search_order(&order).unwrap();
-    assert_eq!(store.web_search_order().unwrap(), Some(order));
 }
 
 #[test]
@@ -245,7 +204,6 @@ fn clearing_and_resetting_allowance_keeps_usage_and_does_not_affect_other_provid
         4
     );
     assert_eq!(store.web_search_allowance("tavily").unwrap(), Some(7));
-    assert_eq!(store.web_search_order().unwrap(), None);
 }
 
 #[test]
@@ -548,7 +506,6 @@ fn migration_53_is_additive_and_preserves_existing_limits_and_rows() {
             per_backend_per_minute: 70
         })
     );
-    assert_eq!(store.web_search_order().unwrap(), None);
     assert_eq!(store.web_search_allowance("exa").unwrap(), None);
     assert_eq!(
         store

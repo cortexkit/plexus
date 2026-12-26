@@ -4,17 +4,17 @@ use crate::transport::{MockResponse, TransportRequest, TransportResponse};
 use std::sync::atomic::AtomicI64;
 use std::sync::Mutex;
 
-fn clocked_service(now: &Arc<AtomicI64>) -> WebSearchService {
+fn clocked_service(now: &Arc<AtomicI64>, names: &[&str]) -> WebSearchService {
     let clock = now.clone();
-    WebSearchService::with_clock(
+    let service = WebSearchService::with_clock(
         Arc::new(ExaRestBackend),
         Arc::new(move || clock.load(Ordering::SeqCst)),
     )
-    .with_stored_order_router_for_test()
     .with_chain_backend(Arc::new(TestBackend {
         name: "tavily",
         preparations: Arc::new(AtomicUsize::new(0)),
-    }))
+    }));
+    searching(service, names)
 }
 
 #[test]
@@ -22,12 +22,11 @@ fn request_rejected_is_audited_without_retry_or_vendor_text() {
     for status in [400, 422] {
         let (engine, transport) = super::super::super::tests::granted_exa_engine("chain-rejected");
         add_connection(&engine, "tavily", "tavily", Some("direct"));
-        order(&engine, &["exa", "tavily"]);
         transport.set_response(MockResponse::VendorError {
             code: format!("http_{status}"),
             message: "quota secret-vendor-body".into(),
         });
-        let service = service();
+        let service = service(&["exa", "tavily"]);
         let refusal = search(&service, &engine, "direct").unwrap_err();
         assert_eq!(
             refusal.to_wire(),
@@ -53,9 +52,8 @@ fn request_rejected_is_audited_without_retry_or_vendor_text() {
 #[test]
 fn unavailable_cooldown_expires_and_restart_resets_memory() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("chain-expiry");
-    order(&engine, &["exa"]);
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = clocked_service(&now);
+    let service = clocked_service(&now, &["exa"]);
     transport.set_response(MockResponse::VendorError {
         code: "http_503".into(),
         message: "quota is not meaningful in a 5xx".into(),
@@ -72,7 +70,7 @@ fn unavailable_cooldown_expires_and_restart_resets_memory() {
     );
     assert_eq!(transport.requests().len(), 1);
     assert!(
-        search(&clocked_service(&now), &engine, "direct").is_ok(),
+        search(&clocked_service(&now, &["exa"]), &engine, "direct").is_ok(),
         "a restarted service has no in-memory cooldown"
     );
     now.store(NOW + 60_000, Ordering::SeqCst);
@@ -85,9 +83,8 @@ fn unavailable_cooldown_expires_and_restart_resets_memory() {
 #[test]
 fn a_provider_behind_a_failing_proxy_is_refused_with_the_cause() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("chain-proxy");
-    order(&engine, &["exa"]);
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = clocked_service(&now);
+    let service = clocked_service(&now, &["exa"]);
     let problem = ConnectProblem::ProxyRefused;
     transport.set_response(MockResponse::NoConnection(problem));
     for reason in [SkipReason::Unavailable, SkipReason::Cooldown] {
@@ -120,8 +117,7 @@ fn quota_cooldown_is_connection_local() {
     let (engine, transport) =
         super::super::super::tests::granted_exa_engine("chain-local-cooldown");
     add_connection(&engine, "exa-two", "exa", Some("other"));
-    order(&engine, &["exa"]);
-    let service = service();
+    let service = service(&["exa"]);
     transport.set_response(MockResponse::VendorError {
         code: "http_402".into(),
         message: "payment".into(),
@@ -177,7 +173,6 @@ fn credential_cooldown_and_vault_reporting_exclude_forbidden() {
         (403, SkipReason::Unavailable),
     ] {
         let (fixture, _) = super::super::super::tests::granted_exa_engine("chain-auth-cooldown");
-        order(&fixture, &["exa"]);
         let credentials = Arc::new(ReportingCredentials::default());
         let engine = GovernanceEngine::new(
             fixture.store().clone(),
@@ -187,7 +182,7 @@ fn credential_cooldown_and_vault_reporting_exclude_forbidden() {
             )))),
         );
         let now = Arc::new(AtomicI64::new(NOW));
-        let service = clocked_service(&now);
+        let service = clocked_service(&now, &["exa"]);
         let args = json!({"query":"weather report"});
         assert_eq!(
             service.search(&engine, "direct", args.as_object().unwrap()),
@@ -232,7 +227,6 @@ fn recorded_rest_attempt(record: &str, reason: SkipReason, cooldown_ms: i64) {
     assert!(response.is_object(), "missing recorded response {record}");
     let (fixture, _) = super::super::super::tests::granted_exa_engine("chain-recorded-rest");
     add_connection(&fixture, "tavily", "tavily", Some("direct"));
-    order(&fixture, &["exa", "tavily"]);
     // Complete durable setup first. Admission then follows the server's lifetime,
     // so preparation before dispatch cannot expire its listener.
     let (endpoint, server) = crate::test_http::FixedRequestServer::start_with_deadline(
@@ -283,7 +277,7 @@ fn recorded_rest_attempt(record: &str, reason: SkipReason, cooldown_ms: i64) {
         )),
         Arc::new(transport),
     );
-    let service = service();
+    let service = service(&["exa", "tavily"]);
     let result = service
         .search(
             &engine,

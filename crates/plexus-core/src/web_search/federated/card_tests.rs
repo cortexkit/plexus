@@ -141,7 +141,7 @@ fn state(f: &Fixture, index: usize) -> String {
 
 #[test]
 fn federated_search_leaves_select_and_report_unscoped() {
-    let mut f = Fixture::new(Tool::OrderedWeb);
+    let mut f = Fixture::new(Tool::Web);
     f.allow();
     let router = Arc::new(FakeRouter::ranked(vec![RouteRef::new("exa", "search")]));
     f.web = f.web.with_router(router.clone());
@@ -154,7 +154,7 @@ fn federated_search_leaves_select_and_report_unscoped() {
 
 #[test]
 fn first_search_cards_use_tool_inputs_and_allow_one_dispatch_or_cached_result() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         for cached in [false, true] {
             if cached && matches!(tool, Tool::Code) {
                 continue;
@@ -207,7 +207,7 @@ fn first_search_cards_use_tool_inputs_and_allow_one_dispatch_or_cached_result() 
 
 #[test]
 fn always_allow_commits_the_read_search_subject_then_never_reads_a_card() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let (f, requester) = setup(tool);
         pending(&f, &requester, &args());
         requester.answer(0, "answered", Some("allow_always"));
@@ -237,45 +237,69 @@ fn always_allow_commits_the_read_search_subject_then_never_reads_a_card() {
 
 #[test]
 fn a_cached_allow_charges_the_federated_rate_bucket_once_and_rate_limited_keeps_the_next_answer() {
-    for tool in [Tool::Web, Tool::OrderedWeb] {
-        let (mut f, requester) = setup(tool);
-        let clock = Arc::new(std::sync::atomic::AtomicI64::new(NOW));
-        let service_clock = clock.clone();
-        f.web = WebSearchService::with_clock(
-            Arc::new(ExaRestBackend),
-            Arc::new(move || service_clock.load(std::sync::atomic::Ordering::SeqCst)),
-        )
-        .with_stored_order_router_for_test();
-        f.cache();
-        f.limits(2, 100);
-        pending(&f, &requester, &args());
-        requester.answer(0, "answered", Some("allow_once"));
-        assert_eq!(search(&f, &caller(), &args(), true), Ok(true));
-        pending(&f, &requester, &args());
-        requester.answer(1, "answered", Some("allow_once"));
-        assert_eq!(
-            search(&f, &caller(), &args(), true),
-            Ok(true),
-            "the first cache hit charged only once"
-        );
-        pending(&f, &requester, &args());
-        requester.answer(2, "answered", Some("allow_once"));
-        assert_eq!(
-            search(&f, &caller(), &args(), true).unwrap_err()["error"]["code"],
-            "rate_limited"
-        );
-        assert_eq!(state(&f, 2), "pending");
-        clock.store(NOW + 60_000, std::sync::atomic::Ordering::SeqCst);
-        f.cache();
-        assert_eq!(search(&f, &caller(), &args(), true), Ok(true));
-        assert_eq!(state(&f, 2), "consumed");
-        assert!(f.engine.transport().requests().is_empty());
-    }
+    let (mut f, requester) = setup(Tool::Web);
+    let clock = Arc::new(std::sync::atomic::AtomicI64::new(NOW));
+    let service_clock = clock.clone();
+    f.web = WebSearchService::with_clock(
+        Arc::new(ExaRestBackend),
+        Arc::new(move || service_clock.load(std::sync::atomic::Ordering::SeqCst)),
+    )
+    .with_router(FakeRouter::preferring(&["exa"]));
+    f.cache();
+    f.limits(2, 100);
+    pending(&f, &requester, &args());
+    requester.answer(0, "answered", Some("allow_once"));
+    assert_eq!(search(&f, &caller(), &args(), true), Ok(true));
+    pending(&f, &requester, &args());
+    requester.answer(1, "answered", Some("allow_once"));
+    assert_eq!(
+        search(&f, &caller(), &args(), true),
+        Ok(true),
+        "the first cache hit charged only once"
+    );
+    pending(&f, &requester, &args());
+    requester.answer(2, "answered", Some("allow_once"));
+    assert_eq!(
+        search(&f, &caller(), &args(), true).unwrap_err()["error"]["code"],
+        "rate_limited"
+    );
+    assert_eq!(state(&f, 2), "pending");
+    clock.store(NOW + 60_000, std::sync::atomic::Ordering::SeqCst);
+    f.cache();
+    assert_eq!(search(&f, &caller(), &args(), true), Ok(true));
+    assert_eq!(state(&f, 2), "consumed");
+    assert!(f.engine.transport().requests().is_empty());
+}
+
+#[test]
+fn a_paired_hit_leaves_the_age_of_the_cached_answer_unchanged() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    const MINUTE: i64 = 60_000;
+    let mut f = Fixture::new(Tool::Web);
+    let clock = Arc::new(AtomicI64::new(NOW));
+    let service_clock = clock.clone();
+    f.web = WebSearchService::with_clock(
+        Arc::new(ExaRestBackend),
+        Arc::new(move || service_clock.load(Ordering::SeqCst)),
+    )
+    .with_router(FakeRouter::preferring(&["exa"]));
+    f.allow();
+
+    assert_eq!(f.search(&caller()), Ok(false));
+    clock.store(NOW + 9 * MINUTE, Ordering::SeqCst);
+    assert_eq!(f.search(&caller()), Ok(true));
+    clock.store(NOW + 11 * MINUTE, Ordering::SeqCst);
+    assert_eq!(
+        f.search(&caller()),
+        Ok(false),
+        "an answer older than ten minutes is fetched again"
+    );
+    assert_eq!(f.engine.transport().requests().len(), 2);
 }
 
 #[test]
 fn cannot_wait_files_no_search_card_for_either_tool() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         for (declared, claim) in [
             (false, None),
             (true, Some(json!({"kind":"run","agent_id":"run"}))),
@@ -302,7 +326,7 @@ fn cannot_wait_files_no_search_card_for_either_tool() {
 
 #[test]
 fn per_call_refusals_have_invoke_members_and_are_delivered_once() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         for (answer_state, choice, code, terminal) in [
             ("answered", Some("deny_once"), "consent_denied", "declined"),
             ("expired", None, "consent_expired", "expired"),
@@ -325,7 +349,7 @@ fn per_call_refusals_have_invoke_members_and_are_delivered_once() {
 
 #[test]
 fn different_arguments_never_collect_or_consume_another_search_answer() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let (f, requester) = setup(tool);
         pending(&f, &requester, &args());
         requester.answer(0, "answered", Some("allow_once"));
@@ -350,7 +374,7 @@ fn no_non_grant_refusal_files_a_card_or_consumes_an_answer_or_rate_token() {
         ("UPDATE connections SET resource_filters='{\"required\":[\"missing\"]}'", "UPDATE connections SET resource_filters='{}'", "resource_filter_missing"),
         ("UPDATE catalog_actions SET schema_json='{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}'", "UPDATE catalog_actions SET schema_json='{\"type\":\"object\"}'", "argument_undeclared"),
     ];
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         for (mutation, reset, code) in cases {
             let (f, requester) = setup(tool);
             f.cache();
@@ -396,7 +420,7 @@ fn no_non_grant_refusal_files_a_card_or_consumes_an_answer_or_rate_token() {
 
 #[test]
 fn a_provider_failure_does_not_restore_a_consumed_search_answer() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let (f, requester) = setup(tool);
         pending(&f, &requester, &args());
         requester.answer(0, "answered", Some("allow_once"));
@@ -413,7 +437,7 @@ fn a_provider_failure_does_not_restore_a_consumed_search_answer() {
 
 #[test]
 fn non_live_search_answers_keep_the_answer_and_invoke_liveness_members() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         for (status, synced, configured, code, retryable) in [
             (
                 ScopeStatus::Ended,
@@ -468,7 +492,7 @@ fn non_live_search_answers_keep_the_answer_and_invoke_liveness_members() {
 
 #[test]
 fn consumed_search_use_authorizes_vendor_arguments_without_reading_the_card_again() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let (f, requester) = setup(tool);
         pending(&f, &requester, &args());
         requester.answer(0, "answered", Some("allow_once"));
@@ -516,7 +540,7 @@ fn consumed_search_use_authorizes_vendor_arguments_without_reading_the_card_agai
 
 #[test]
 fn one_call_allow_covers_all_backends_tried_but_not_the_next_call() {
-    let (mut f, requester) = setup(Tool::OrderedWeb);
+    let (mut f, requester) = setup(Tool::Web);
     let mut manifest: Value = serde_json::from_str(
         &subc_jsonc::jsonc_to_json(include_str!("../../../../../catalog/tavily_rest.jsonc"))
             .unwrap(),
@@ -562,11 +586,8 @@ fn one_call_allow_covers_all_backends_tried_but_not_the_next_call() {
     .unwrap();
     f.web = f
         .web
-        .with_chain_backend(Arc::new(crate::web_search::TavilyRestBackend));
-    f.engine
-        .store()
-        .set_web_search_order(&["exa".into(), "tavily".into()])
-        .unwrap();
+        .with_chain_backend(Arc::new(crate::web_search::TavilyRestBackend))
+        .with_router(FakeRouter::preferring(&["exa", "tavily"]));
     f.engine.transport().set_response_sequence_for_method(
         "search",
         "",
@@ -622,7 +643,7 @@ fn searches_hold_on_the_requester_and_serve_an_answer_received_during_the_wait()
             self.0.call_scoped(scope, op, params, timeout)
         }
     }
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let (mut f, requester) = setup(tool);
         f.engine = f
             .engine

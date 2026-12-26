@@ -614,27 +614,12 @@ pub(super) fn search_content_result(
     code_search_repo: Option<&str>,
     format: reply_guard::EffectiveFormat,
 ) -> Value {
-    use cortexkit_role_tool_provider::result::{
-        model_visible_bytes, model_visible_lines, validate, ToolResult,
-    };
-    const BYTE_BUDGET: usize = 48 * 1024;
-    const LINE_BUDGET: usize = 1900;
     let found = legacy
         .pointer("/result/results")
         .and_then(Value::as_array)
         .map(Vec::len);
     loop {
-        let body =
-            search_content_result_unbounded(tool, legacy.clone(), code_search_repo, format, found);
-        let typed = serde_json::from_value::<ToolResult>(body.clone()).ok();
-        if reply_guard::legacy_body_bytes(&body) <= BYTE_BUDGET
-            && reply_guard::legacy_body_lines(&body) <= LINE_BUDGET
-            && typed.as_ref().is_some_and(|result| {
-                validate(result).is_ok()
-                    && model_visible_bytes(result) <= BYTE_BUDGET
-                    && model_visible_lines(result) <= LINE_BUDGET
-            })
-        {
+        if let Some(body) = fitting_search_content(tool, &legacy, code_search_repo, format, found) {
             return body;
         }
         if tool == manifest::WEB_SEARCH_TOOL {
@@ -651,23 +636,13 @@ pub(super) fn search_content_result(
                     continue;
                 }
             }
-        } else if let Some(matches) = legacy
-            .pointer_mut("/result/matches")
-            .and_then(Value::as_array_mut)
-        {
-            if let Some(last) = matches.last_mut() {
-                if let Some(lines) = last.get_mut("lines").and_then(Value::as_array_mut) {
-                    lines.pop();
-                    if lines.is_empty() {
-                        matches.pop();
-                    }
-                    legacy["result"]["truncated"] = json!(true);
-                    continue;
-                }
-            }
+        } else if let Some(body) = longest_fitting_code_search(&legacy, |shorter| {
+            fitting_search_content(tool, shorter, code_search_repo, format, found)
+        }) {
+            return body;
         }
         let message = "plexus could not produce a valid tool-result/v1 result";
-        use cortexkit_role_tool_provider::result::ContentPart;
+        use cortexkit_role_tool_provider::result::{ContentPart, ToolResult};
         let error = tool_error("invalid_answer", message);
         let mut result =
             ToolResult::new(vec![ContentPart::text(message)]).with_error("invalid_answer");
@@ -682,6 +657,83 @@ pub(super) fn search_content_result(
         }
         return body;
     }
+}
+
+/// The finished search reply, if it is valid and within the limits.
+pub(super) fn fitting_search_content(
+    tool: &str,
+    legacy: &Value,
+    code_search_repo: Option<&str>,
+    format: reply_guard::EffectiveFormat,
+    found: Option<usize>,
+) -> Option<Value> {
+    use cortexkit_role_tool_provider::result::{
+        model_visible_bytes, model_visible_lines, validate, ToolResult,
+    };
+    const BYTE_BUDGET: usize = 48 * 1024;
+    const LINE_BUDGET: usize = 1900;
+    let body =
+        search_content_result_unbounded(tool, legacy.clone(), code_search_repo, format, found);
+    let typed = serde_json::from_value::<ToolResult>(body.clone()).ok();
+    let fits = reply_guard::legacy_body_bytes(&body) <= BYTE_BUDGET
+        && reply_guard::legacy_body_lines(&body) <= LINE_BUDGET
+        && typed.as_ref().is_some_and(|result| {
+            validate(result).is_ok()
+                && model_visible_bytes(result) <= BYTE_BUDGET
+                && model_visible_lines(result) <= LINE_BUDGET
+        });
+    fits.then_some(body)
+}
+
+/// Shorten a code search that doesn't fit to as many of its first lines as
+/// `fitting` takes. A further line only makes the reply larger, so the place
+/// to cut is found by halving instead of building the reply once for each line.
+fn longest_fitting_code_search(
+    legacy: &Value,
+    fitting: impl Fn(&Value) -> Option<Value>,
+) -> Option<Value> {
+    let total: usize = legacy
+        .pointer("/result/matches")?
+        .as_array()?
+        .iter()
+        .filter_map(|hit| hit.get("lines")?.as_array())
+        .map(Vec::len)
+        .sum();
+    let mut longest = None;
+    // Every count below `untried` fits; `too_long` and every count above don't.
+    let (mut untried, mut too_long) = (0, total);
+    while untried < too_long {
+        let kept = untried + (too_long - untried) / 2;
+        match fitting(&first_code_lines(legacy, kept)) {
+            Some(body) => {
+                longest = Some(body);
+                untried = kept + 1;
+            }
+            None => too_long = kept,
+        }
+    }
+    longest
+}
+
+/// A code search with only its first `kept` lines, marked as truncated. A
+/// match without a line left says nothing, so it goes.
+fn first_code_lines(legacy: &Value, mut kept: usize) -> Value {
+    let mut shorter = legacy.clone();
+    shorter["result"]["truncated"] = json!(true);
+    if let Some(matches) = shorter
+        .pointer_mut("/result/matches")
+        .and_then(Value::as_array_mut)
+    {
+        matches.retain_mut(|hit| {
+            let Some(lines) = hit.get_mut("lines").and_then(Value::as_array_mut) else {
+                return false;
+            };
+            lines.truncate(kept);
+            kept -= lines.len();
+            !lines.is_empty()
+        });
+    }
+    shorter
 }
 
 fn search_content_result_unbounded(

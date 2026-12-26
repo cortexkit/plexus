@@ -3,7 +3,7 @@
 > **Superseded for provider choice.** Routing (the `routing/v1` provider in the
 > daemon catalog) now chooses each web search's provider; see
 > `web-search-routing.md`. The stored order and `set-web-search-order` are
-> retired (the command is refused as `web_search_order_retired`), and there is
+> gone, so the steps below that use them no longer run, and there is
 > no compatibility mode. Connections, allowances and limits below still
 > apply. The per-caller grant steps are only for callers not covered by the
 > built-in search permissions documented in `web-search-routing.md`.

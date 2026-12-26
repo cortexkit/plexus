@@ -60,18 +60,6 @@ fn provider_column(health: &Value, provider: &str, name: &str) -> Vec<Value> {
         .collect()
 }
 
-fn order(fixture: &Fixture, names: &[&str]) {
-    fixture
-        .store
-        .set_web_search_order(
-            &names
-                .iter()
-                .map(|name| name.to_string())
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
-}
-
 /// A live connection to `app_key` owned by `owner`, with an active `search`
 /// action and no grant to anyone. `resource_filters` is stored as given.
 fn add_owned_connection(
@@ -135,8 +123,6 @@ async fn health_lists_every_routed_provider_with_its_route_presence_and_connecti
     let fixture = Fixture::new("health-rows");
     add_owned_connection(&fixture, "other", "conn-exa-other", "exa_rest", json!({}));
     add_owned_connection(&fixture, "direct", "conn-jina", "jina_rest", json!({}));
-    // A stored order changes nothing and is not reported.
-    order(&fixture, &["tavily", "exa"]);
     let health = web_search_health(&state_of(fixture.runtime()));
 
     assert!(health.get("order").is_none(), "{health}");
@@ -449,9 +435,9 @@ async fn failing_searxng_search(label: &str) -> (Value, Value) {
     logging::init_child();
     let mut fixture = Fixture::new(label);
     fixture.web_search = Arc::new(
-        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW_MS))
-            .with_stored_order_router_for_test()
-            .with_chain_backend(Arc::new(SearxngBackend)),
+        WebSearchService::with_clock(Arc::new(SearxngBackend), Arc::new(|| NOW_MS)).with_router(
+            plexus_core::web_search::routing::fake::FakeRouter::preferring(&["searxng"]),
+        ),
     );
     add_owned_connection(
         &fixture,
@@ -461,7 +447,6 @@ async fn failing_searxng_search(label: &str) -> (Value, Value) {
         json!({"required": [], "optional": [], "write_enabling": [], "instance": INSTANCE}),
     );
     fixture.grant("grant-searxng", "conn-searxng", &Principal::Direct);
-    order(&fixture, &["searxng"]);
     fixture.transport.set_response(MockResponse::VendorError {
         code: "http_502".to_string(),
         message: format!("{INSTANCE}search?q=leak answered: {VENDOR_TEXT}"),

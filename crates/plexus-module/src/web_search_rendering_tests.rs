@@ -82,6 +82,91 @@ fn search_budgets_include_legacy_copies_and_count_lines_with_the_provider() {
     }
 }
 
+/// Shorten a code search one line at a time and return the first reply that
+/// fits. It is slow, but it obviously keeps as many lines as possible.
+fn code_search_cut_line_by_line(mut legacy: Value, format: reply_guard::EffectiveFormat) -> Value {
+    loop {
+        if let Some(body) = crate::replies::fitting_search_content(
+            crate::manifest::CODE_SEARCH_TOOL,
+            &legacy,
+            Some("o/r"),
+            format,
+            None,
+        ) {
+            return body;
+        }
+        let matches = legacy["result"]["matches"].as_array_mut().unwrap();
+        let lines = matches.last_mut().unwrap()["lines"].as_array_mut().unwrap();
+        lines.pop();
+        if lines.is_empty() {
+            matches.pop();
+        }
+        legacy["result"]["truncated"] = json!(true);
+    }
+}
+
+#[test]
+fn a_large_code_search_keeps_as_many_lines_as_fit() {
+    let found = |files: usize, lines: usize, text: &str| {
+        let matches: Vec<_> = (0..files)
+            .map(|file| {
+                json!({"repo":"o/r", "path":format!("{file}.rs"), "lines": (0..lines)
+                    .map(|line| json!({"number":line + 1,"text":text}))
+                    .collect::<Vec<_>>()})
+            })
+            .collect();
+        json!({"result":{"matches":matches, "truncated":false}})
+    };
+    let kept = |reply: &Value| -> usize {
+        reply["structuredContent"]["matches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| hit["lines"].as_array().unwrap().len())
+            .sum()
+    };
+    let mut fits_whole = 0;
+    let mut cut = 0;
+    let just_fitting = (1..=4).map(|line| (1, line, "x".repeat(12_100)));
+    for (files, lines, text) in [
+        (18, 100, "0123456789".to_owned()),
+        (18, 100, "\"\\\u{0001}\t".to_owned()),
+        (20, 90, "🦀é".to_owned()),
+        (7, 13, "x".repeat(500)),
+        (3, 1, "x".repeat(60_000)),
+        (0, 0, String::new()),
+    ]
+    .into_iter()
+    .chain(just_fitting)
+    {
+        let legacy = found(files, lines, &text);
+        for format in [
+            reply_guard::EffectiveFormat::Legacy,
+            reply_guard::EffectiveFormat::ToolResultV1,
+        ] {
+            let reply = crate::replies::search_content_result(
+                crate::manifest::CODE_SEARCH_TOOL,
+                legacy.clone(),
+                Some("o/r"),
+                format,
+            );
+            assert_eq!(
+                reply,
+                code_search_cut_line_by_line(legacy.clone(), format),
+                "{files} files with {lines} lines of {} bytes",
+                text.len()
+            );
+            if kept(&reply) == files * lines {
+                fits_whole += 1;
+            } else {
+                cut += 1;
+                assert_eq!(reply["structuredContent"]["truncated"], true);
+            }
+        }
+    }
+    assert!(fits_whole > 0 && cut > 0, "{fits_whole} whole, {cut} cut");
+}
+
 // These inputs and expected strings are the web search text models already
 // receive, copied from the tests of Prefrontal (the agent runtime), which
 // rendered it before plexus served the tool itself. They keep the text from

@@ -92,13 +92,14 @@ fn connect(engine: &Engine) {
             expires_at: None,
         })
         .unwrap();
-    order(engine, &["parallel", "exa"]);
 }
 
-fn service() -> WebSearchService {
-    WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(ParallelRestBackend))
+fn service(names: &[&str]) -> WebSearchService {
+    searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(ParallelRestBackend)),
+        names,
+    )
 }
 
 struct Recorded {
@@ -115,10 +116,6 @@ fn recorded_search(record: &str) -> Recorded {
     let (fixture, _) =
         super::super::super::tests::granted_exa_engine(&format!("chain-parallel-{record}"));
     connect(&fixture);
-    fixture
-        .store()
-        .set_web_search_order(&["parallel".into()])
-        .unwrap();
     let received = Arc::new(Mutex::new(String::new()));
     let (endpoint, server) = crate::test_http::FixedRequestServer::start_with_deadline(
         1,
@@ -142,7 +139,7 @@ fn recorded_search(record: &str) -> Recorded {
         vault.clone(),
         Arc::new(RestTransport::new(config)),
     );
-    let service = service();
+    let service = service(&["parallel"]);
     let result = service.search(
         &engine,
         "direct",
@@ -203,13 +200,9 @@ fn capability_skip_has_no_dispatch_count_or_cooldown_and_boundary_is_served() {
     connect(&engine);
     engine
         .store()
-        .set_web_search_order(&["parallel".into()])
-        .unwrap();
-    engine
-        .store()
         .set_web_search_allowance("parallel", 5)
         .unwrap();
-    let service = service();
+    let service = service(&["parallel"]);
     let records: Value =
         serde_json::from_str(include_str!("../../backend/parallel/fixtures.json")).unwrap();
     let too_long = records["capability_skip"]["query_chars"].as_u64().unwrap() as usize;

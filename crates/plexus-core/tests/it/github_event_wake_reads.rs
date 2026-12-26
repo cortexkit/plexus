@@ -34,8 +34,8 @@ impl Transport for Wire {
         let answer = match request.action.as_str() {
             "github.issue.get" => json!({"number":7}),
             "github.issue.search" => json!({"items":[
-                {"repository":{"full_name":"o/x"}},
-                {"repository":{"full_name":"o/unbound"}}],"total_count":2}),
+                {"repository_url":"https://api.github.com/repos/o/x"},
+                {"repository_url":"https://api.github.com/repos/o/unbound"}],"total_count":2}),
             "github.issue_comments.list" => {
                 if request.args["page"] == 1 {
                     json!((0..100).map(|n| json!({"id":n})).collect::<Vec<_>>())
@@ -243,7 +243,10 @@ fn search_qualifies_server_side_filters_unbound_hits_and_uses_one_reservation() 
         &json!({"terms":"bug"}),
     )
     .unwrap();
-    assert_eq!(answer["items"], json!([{"repository":{"full_name":"o/x"}}]));
+    assert_eq!(
+        answer["items"],
+        json!([{"repository_url":"https://api.github.com/repos/o/x"}])
+    );
     let requests = wire.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0].args["q"], "bug repo:o/x");

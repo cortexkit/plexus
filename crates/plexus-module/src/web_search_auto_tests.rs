@@ -248,7 +248,6 @@ fn fixture_with_store(store: Arc<PlexusStore>, seed_callers: bool) -> Arc<Module
             })
             .unwrap()
             .unwrap();
-        store.set_web_search_order(&["tavily".into()]).unwrap();
     }
     state
 }
@@ -299,7 +298,7 @@ async fn later_auto_connection_inherits_default_search_without_confirmation() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn active_exa_connects_once_with_grants_order_and_no_confirmation() {
+async fn active_exa_connects_once_with_grants_and_no_confirmation() {
     let state = fixture(true);
     let mut reconciler = Reconciler::default();
     let before = crate::operator_confirmation::test_confirmation_calls();
@@ -335,10 +334,6 @@ async fn active_exa_connects_once_with_grants_order_and_no_confirmation() {
         ("reserved:broca", "invoke", "read")
     );
     assert_eq!(grant.action_selectors, ["search"]);
-    assert_eq!(
-        store.web_search_order().unwrap().unwrap(),
-        ["tavily", "exa"]
-    );
     let audit = store.list_audit(OWNER).unwrap();
     for action in ["issue_ticket", "grant", "auto_connected"] {
         assert!(
@@ -476,8 +471,41 @@ async fn older_or_incomplete_vault_never_guesses_names_or_provider_ids() {
     assert!(unknown_method(&vault_case("older_vault_unknown_method")));
 }
 
+/// Earlier versions stored an order of providers in a table that is still in
+/// the database.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn leaving_active_revokes_normally_and_keeps_order_and_same_consent_revoked() {
+async fn an_old_stored_order_neither_stops_a_connection_nor_changes() {
+    let db = Scratch::database("old-search-order");
+    let store = Arc::new(
+        plexus_core::test_scratch::open_store(&plexus_core::storage::plexus_store_descriptor(
+            db.path().to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    let old = rusqlite::Connection::open(db.path()).unwrap();
+    old.execute(
+        "INSERT INTO web_search_order (singleton, providers) VALUES (1, '[1]')",
+        [],
+    )
+    .unwrap();
+    let state = fixture_with_store(store, false);
+    Reconciler::default()
+        .reconcile(&state, &only("exa"), 0, true)
+        .unwrap();
+    assert_eq!(connections(state.store(), "exa_rest")[0].status, "active");
+    assert!(state.store().auto_search_connections(OWNER).unwrap()[0]
+        .appended_at_ms
+        .is_some());
+    let kept: String = old
+        .query_row("SELECT providers FROM web_search_order", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(kept, "[1]");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn leaving_active_revokes_normally_and_keeps_same_consent_revoked() {
     for state_name in [
         "needs_reauth",
         "retired",
@@ -502,10 +530,6 @@ async fn leaving_active_revokes_normally_and_keeps_order_and_same_consent_revoke
             "{state_name}"
         );
         assert!(!state.runtime.rest_transport.has_connection("conn-exa-rest"));
-        assert_eq!(
-            state.store().web_search_order().unwrap().unwrap(),
-            ["tavily", "exa"]
-        );
         assert!(state.store().auto_search_connections(OWNER).unwrap()[0]
             .revoked_at_ms
             .is_some());
@@ -599,36 +623,6 @@ async fn person_revoke_is_sticky_across_restart_but_new_incarnation_or_version_c
             .status,
         "active"
     );
-    assert_eq!(
-        state.store().web_search_order().unwrap().unwrap(),
-        ["tavily", "exa"]
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn dropped_order_entry_stays_dropped_until_a_new_key() {
-    let state = fixture(true);
-    let active = only("exa");
-    Reconciler::default()
-        .reconcile(&state, &active, 0, true)
-        .unwrap();
-    state
-        .store()
-        .set_web_search_order(&["tavily".into()])
-        .unwrap();
-    let mut restarted = Reconciler::default();
-    restarted.reconcile(&state, &active, 1, true).unwrap();
-    assert_eq!(
-        state.store().web_search_order().unwrap().unwrap(),
-        ["tavily"]
-    );
-    let mut new = active;
-    new["result"]["credentials"][0]["record_version"] = json!(2);
-    restarted.reconcile(&state, &new, 2, true).unwrap();
-    assert_eq!(
-        state.store().web_search_order().unwrap().unwrap(),
-        ["tavily", "exa"]
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -672,7 +666,6 @@ async fn auto_connect_with_zero_default_callers_is_allowed() {
         .unwrap();
     assert_eq!(connections(state.store(), "exa_rest")[0].status, "active");
     assert_eq!(grant_count(state.store(), "conn-exa-rest"), 0);
-    assert_eq!(state.store().web_search_order().unwrap().unwrap(), ["exa"]);
     state
         .store()
         .revoke_connection(OWNER, "conn-exa-rest")
@@ -757,10 +750,6 @@ async fn discovery_failure_keeps_connection_inert_then_next_notice_completes_it(
         "manual connect semantics keep an inert connection"
     );
     assert_eq!(grant_count(state.store(), "conn-web-search-zai"), 0);
-    assert_eq!(
-        state.store().web_search_order().unwrap().unwrap(),
-        ["tavily"]
-    );
     assert!(state.store().auto_search_connections(OWNER).unwrap()[0]
         .appended_at_ms
         .is_none());
@@ -799,11 +788,10 @@ async fn discovery_failure_keeps_connection_inert_then_next_notice_completes_it(
         1,
         "notice bypasses remaining backoff"
     );
-    assert_eq!(
-        state.store().web_search_order().unwrap().unwrap(),
-        ["tavily", "zai"]
-    );
     assert_eq!(connections(state.store(), "zai").len(), 1);
+    assert!(state.store().auto_search_connections(OWNER).unwrap()[0]
+        .appended_at_ms
+        .is_some());
     assert!(reconciler.retries.is_empty());
 }
 
@@ -1031,7 +1019,6 @@ async fn paid_search_checks_the_basis_from_the_latest_vault_listing_without_repo
     let calls = Arc::new(Mutex::new(Vec::new()));
     let captured = calls.clone();
     let service = WebSearchService::exa()
-        .with_stored_order_router_for_test()
         .with_router(Arc::new(PricedExa(FakeRouter::ranked(vec![RouteRef::new("exa", "search")]))))
         .with_budget_peer(CatalogBudgetPeer::stand_in_for_test(false, Arc::new(move |bytes| {
             captured.lock().unwrap().push(serde_json::from_slice::<Value>(bytes).unwrap());
