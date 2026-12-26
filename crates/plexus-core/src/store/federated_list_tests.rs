@@ -274,6 +274,7 @@ fn silent_pairings_share_one_wait_and_are_asked_a_few_at_a_time() {
             scope_ref: &str,
             deadline: Instant,
         ) -> Result<ScopeDescription, ScopeReadError> {
+            assert!(crate::thread_protection::current_thread_is_protected());
             self.calls.fetch_add(1, Ordering::SeqCst);
             let open = 1 + self.open.fetch_add(1, Ordering::SeqCst);
             self.most.fetch_max(open, Ordering::SeqCst);
@@ -298,7 +299,8 @@ fn silent_pairings_share_one_wait_and_are_asked_a_few_at_a_time() {
     let read = Silent::default();
     let budget = Duration::from_millis(300);
     let started = Instant::now();
-    let (ended, unavailable) = ended_pairings(Some(&read), pairings, budget);
+    let (ended, unavailable) =
+        ended_pairings(Some(&read), pairings, budget, protect_current_thread);
     // One after the other, the silent ones would take eight times the budget.
     assert!(started.elapsed() < 4 * budget, "{:?}", started.elapsed());
     assert_eq!(ended, BTreeSet::from([pairing("a-ended")]));
@@ -308,8 +310,19 @@ fn silent_pairings_share_one_wait_and_are_asked_a_few_at_a_time() {
     assert_eq!(read.calls.load(Ordering::SeqCst), 2 + PAIRINGS_AT_ONCE);
 
     let known = BTreeSet::from([pairing("a-ended"), pairing("b-live")]);
-    let (ended, unavailable) = ended_pairings(Some(&read), known, budget);
+    let (ended, unavailable) =
+        ended_pairings(Some(&read), known.clone(), budget, protect_current_thread);
     assert_eq!((ended.len(), unavailable), (1, false));
+
+    // A thread that can't be protected asks nothing, and what nobody asked
+    // about isn't known.
+    let asked = read.calls.load(Ordering::SeqCst);
+    fn refused() -> std::io::Result<()> {
+        Err(std::io::Error::other("access denied"))
+    }
+    let (ended, unavailable) = ended_pairings(Some(&read), known, budget, refused);
+    assert_eq!((ended.len(), unavailable), (0, true));
+    assert_eq!(read.calls.load(Ordering::SeqCst), asked);
 }
 
 #[test]

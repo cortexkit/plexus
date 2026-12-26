@@ -2,6 +2,7 @@ use crate::federated::canonicalize_claim;
 use crate::permissions::ListError;
 use crate::scope::{ScopeReader, ScopeStatus};
 use crate::storage::{parse_json_column, PlexusStore};
+use crate::thread_protection::protect_current_thread;
 use cortexkit_store::StoreError;
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
@@ -19,11 +20,13 @@ const PAIRINGS_BUDGET: Duration = Duration::from_secs(5);
 type Pairing = (String, String);
 
 /// Which pairings have surely ended, and whether the state of any other is
-/// unknown, because the daemon didn't answer in time or doesn't know it.
+/// unknown, because the daemon didn't answer in time or doesn't know it, or
+/// because no thread could ask about it.
 fn ended_pairings(
     reader: Option<&dyn ScopeReader>,
     pairings: BTreeSet<Pairing>,
     budget: Duration,
+    protect: fn() -> std::io::Result<()>,
 ) -> (BTreeSet<Pairing>, bool) {
     let Some(reader) = reader else {
         return (BTreeSet::new(), !pairings.is_empty());
@@ -32,6 +35,9 @@ fn ended_pairings(
     let workers = pairings.len().min(PAIRINGS_AT_ONCE);
     let waiting = Mutex::new(pairings.into_iter());
     let result = Mutex::new((BTreeSet::new(), false));
+    let not_started = |error: std::io::Error| {
+        tracing::warn!(target: "governance", %error, "a thread that asks about pairings could not start");
+    };
     let work = || loop {
         let next = waiting.lock().expect("pairings to ask about").next();
         let Some(pairing) = next else {
@@ -60,10 +66,20 @@ fn ended_pairings(
     };
     std::thread::scope(|scope| {
         for _ in 0..workers {
-            scope.spawn(work);
+            let started = std::thread::Builder::new()
+                .name("plexus-pairings".into())
+                .spawn_scoped(scope, || match protect() {
+                    Ok(()) => work(),
+                    Err(error) => not_started(error),
+                });
+            if let Err(error) = started {
+                not_started(error);
+            }
         }
     });
-    result.into_inner().expect("answers about pairings")
+    let (ended, unknown) = result.into_inner().expect("answers about pairings");
+    let mut waiting = waiting.into_inner().expect("pairings to ask about");
+    (ended, unknown || waiting.next().is_some())
 }
 
 struct Row {
@@ -138,7 +154,8 @@ impl PlexusStore {
             .iter()
             .map(|row| (row.fingerprint.clone(), row.pairing.clone()))
             .collect();
-        let (ended, unavailable) = ended_pairings(reader, pairings, PAIRINGS_BUDGET);
+        let (ended, unavailable) =
+            ended_pairings(reader, pairings, PAIRINGS_BUDGET, protect_current_thread);
         // Check every pairing before deciding the result. Confirmed-ended
         // rows must be journaled even if a different pairing is indeterminate.
         for row in &rows {
