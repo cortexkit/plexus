@@ -881,6 +881,23 @@ async fn safety_repeat_choices_skips_only_the_stored_search_key() {
         (manifest::ADMIN_GRANT_OP, true),
     ] {
         let case = Case::new(method).with_preview().await;
+        if !still_prompts {
+            // The caller searches with another provider already, so only the
+            // provider is new to it.
+            case.state
+                .store()
+                .insert_grant(&plexus_core::storage::GrantInput {
+                    grant_id: "searches-already".into(),
+                    principal: "direct".into(),
+                    connection_id: CONNECTION.into(),
+                    grantee_principal: "reserved:basal".into(),
+                    risk_ceiling: "read".into(),
+                    action_selectors: vec!["search".into()],
+                    authority_kind: "invoke".into(),
+                    expires_at: None,
+                })
+                .unwrap();
+        }
         let before = case.snapshot(false);
         case.state.runtime.engine.safety_settings().apply(
             plexus_core::safety_settings::SafetyChoices {

@@ -997,11 +997,71 @@ async fn searxng_requires_an_instance_and_names_only_its_host() {
     }
 }
 
+/// The stored key says which provider, not who may spend on it. So the setting
+/// that skips repeated choices doesn't cover a caller that can't search yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn giving_search_to_a_new_caller_is_confirmed_even_when_repeated_choices_are_not() {
+    let fixture = fixture("add-provider-newcomer-asks");
+    seed_exa_callers(&fixture);
+    fixture.state.runtime.engine.safety_settings().apply(
+        plexus_core::safety_settings::SafetyChoices {
+            skip_repeat_choices: true,
+            ..Default::default()
+        },
+    );
+    // Tavily is new here at first and connected already the second time.
+    for named in [json!(CALLERS), json!(["reserved:basal"])] {
+        let known = add(
+            &fixture.state,
+            &fixture.path,
+            json!({"provider":"tavily","grantees":named,"dry_run":false}),
+            Ok(()),
+        )
+        .await;
+        assert_eq!(known.reply["result"]["applied"], true, "{}", known.reply);
+        assert!(known.prompts.is_empty(), "{:?}", known.prompts);
+    }
+
+    let grants = "SELECT COUNT(*) FROM grants";
+    let before = count(&fixture.path, grants);
+    for named in [json!(["direct"]), json!(["reserved:basal", "direct"])] {
+        let refused = add(
+            &fixture.state,
+            &fixture.path,
+            json!({"provider":"tavily","grantees":named,"dry_run":false}),
+            Err(subc_protocol::error_codes::OPERATOR_DECLINED),
+        )
+        .await;
+        assert_eq!(refused.prompts.len(), 1, "{}", refused.reply);
+        assert!(
+            refused.prompts[0].contains("direct"),
+            "{}",
+            refused.prompts[0]
+        );
+        assert_eq!(count(&fixture.path, grants), before);
+    }
+
+    // Once the person has said yes, the same request repeats their choice.
+    for prompts in [1, 0] {
+        let given = add(
+            &fixture.state,
+            &fixture.path,
+            json!({"provider":"tavily","grantees":["direct"],"dry_run":false}),
+            Ok(()),
+        )
+        .await;
+        assert_eq!(given.reply["result"]["applied"], true, "{}", given.reply);
+        assert_eq!(given.prompts.len(), prompts, "{:?}", given.prompts);
+    }
+}
+
 /// A program can supply any address. The setting that skips repeated choices
 /// covers a key the person stored, which says nothing about where searches go.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_supplied_address_is_confirmed_even_when_repeated_choices_are_not() {
     let fixture = fixture("add-provider-address-asks");
+    // The callers search already, so the stored key is all that is new.
+    seed_exa_callers(&fixture);
     fixture.state.runtime.engine.safety_settings().apply(
         plexus_core::safety_settings::SafetyChoices {
             skip_repeat_choices: true,

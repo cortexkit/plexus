@@ -279,7 +279,8 @@ anonymous unless `--with-key` binds `apikey:searxng`; every other provider
 refuses `--with-key`. The address is stored on the connection and is never
 logged. The preview and the Verify it's you prompt name its host, because that is
 where every search goes, but not its path. With an address the command always
-asks, also with `/confirm/repeat_choices` set to `false`.
+asks, also with `/confirm/repeat_choices` set to `false`. It also always asks
+when it gives search to a caller that can't search with any provider yet.
 
 ### Manual fallback: ticket and connect
 

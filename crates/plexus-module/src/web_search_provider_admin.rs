@@ -100,6 +100,8 @@ struct Plan {
     built_in: BTreeSet<String>,
     /// Grantees that already hold the grant on this connection.
     present: BTreeSet<String>,
+    /// Grantees that can't search with any provider yet.
+    newcomers: Vec<String>,
     dry_run: bool,
 }
 
@@ -227,6 +229,12 @@ fn plan_with_credential(
         }
     };
     present.extend(built_in.iter().cloned());
+    let searchers = live_searchers(state, principal)?;
+    let newcomers = grantees
+        .iter()
+        .filter(|grantee| !present.contains(*grantee) && !searchers.contains(*grantee))
+        .cloned()
+        .collect();
     Ok(Plan {
         provider,
         credential: credential.map(str::to_owned),
@@ -237,6 +245,7 @@ fn plan_with_credential(
         grantees_source,
         built_in,
         present,
+        newcomers,
         dry_run: request.dry_run,
     })
 }
@@ -415,11 +424,32 @@ fn live_search_grant(grant: &plexus_core::storage::GrantSummary, action: &str) -
             .any(|selector| selector == action || selector == "*")
 }
 
-/// With no grantees named, the callers that already search: every grantee
-/// holding a live invoke grant on its provider's search action on one of the
-/// operator's web search provider connections that is not revoked. A wildcard
-/// grantee is never carried over.
+/// With no grantees named, the callers that already search, except those whose
+/// search comes with the module by default.
 fn default_grantees(state: &Arc<ModuleState>, principal: &str) -> Result<Vec<String>, Value> {
+    let mut grantees = Vec::new();
+    for grantee in live_searchers(state, principal)? {
+        let by_default = state
+            .store()
+            .has_default_search_history(principal, &grantee)
+            .map_err(|error| {
+                crate::wire::store_failure(
+                    "search grant read",
+                    "existing search grants could not be read",
+                    &error.to_string(),
+                )
+            })?;
+        if !by_default {
+            grantees.push(grantee);
+        }
+    }
+    Ok(grantees)
+}
+
+/// Every grantee holding a live invoke grant on its provider's search action on
+/// one of the operator's web search provider connections that is not revoked. A
+/// wildcard grantee is never among them.
+fn live_searchers(state: &Arc<ModuleState>, principal: &str) -> Result<BTreeSet<String>, Value> {
     let failure = |error: &dyn std::fmt::Display| {
         crate::wire::store_failure(
             "search grant read",
@@ -452,15 +482,11 @@ fn default_grantees(state: &Arc<ModuleState>, principal: &str) -> Result<Vec<Str
         if connection.status != "revoked"
             && live_search_grant(grant, provider.action)
             && !grant.grantee_principal.contains('*')
-            && !state
-                .store()
-                .has_default_search_history(principal, &grant.grantee_principal)
-                .map_err(|error| failure(&error))?
         {
             grantees.insert(grant.grantee_principal.clone());
         }
     }
-    Ok(grantees.into_iter().collect())
+    Ok(grantees)
 }
 
 fn built_in_grantees(
@@ -620,9 +646,12 @@ impl Composite for Plan {
     }
 
     /// Storing a provider's key was the choice to use that provider. It says
-    /// nothing about an address, so a supplied one is always confirmed.
+    /// nothing about an address, so a supplied one is always confirmed. Nor does
+    /// it say who may search and spend: giving search to a caller that doesn't
+    /// have it is a new permission.
     fn repeats_choice(&self, state: &ModuleState) -> bool {
         self.instance.is_none()
+            && self.newcomers.is_empty()
             && self
                 .credential
                 .as_deref()

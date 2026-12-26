@@ -112,7 +112,7 @@ A relative path is resolved from Service Connections' data folder, so the defaul
 
 ### `/confirm/repeat_choices`
 
-Whether adding a web search provider whose key is stored asks you to verify it's you, although you already chose it. Default: `true`. Everything else asks as before, also with `false`. A search provider that needs an address, such as SearXNG, always asks and names the address's host.
+Whether adding a web search provider whose key is stored asks you to verify it's you, although you already chose it. Default: `true`. Everything else asks as before, also with `false`. A search provider that needs an address, such as SearXNG, always asks and names the address's host. So does an add that lets something search that couldn't before.
 
 ### `/approvals/ask_first_writes`
 
