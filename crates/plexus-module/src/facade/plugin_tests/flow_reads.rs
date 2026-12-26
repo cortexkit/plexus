@@ -785,11 +785,11 @@ fn a_timed_out_read_is_safe_to_repeat() {
     assert_eq!(error["retryable"], true, "{reply}");
     assert_eq!(error["transmission"], "failed", "{reply}");
 
-    // A vendor leg cut off at the deadline reports an unknown outcome; a
-    // flow's read answers that it ran out of time instead.
+    // An answer that never came has another reason while there is time left.
     transport.set_response(MockResponse::OutcomeUnknown);
     let unknown = call_with_budget(&state, RequestBudget::new());
-    let error = plugin_error(&unknown, "request_deadline_exceeded");
+    let error = plugin_error(&unknown, "read_interrupted");
+    assert_eq!(error["retryable"], true, "{unknown}");
     assert_eq!(error["transmission"], "failed", "{unknown}");
     pinned_in(
         VERSION,

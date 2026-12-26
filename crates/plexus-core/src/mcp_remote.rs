@@ -1460,8 +1460,9 @@ fn call_error_response(error: McpCallError) -> TransportResponse {
     }
 }
 
-pub(crate) fn json_rpc_error_response(error: &Value) -> TransportResponse {
-    call_error_response(McpCallError::Remote(classify_json_rpc_error(error)))
+/// The response for a JSON-RPC error of a program on this computer.
+pub(crate) fn local_rpc_error_response(error: &Value) -> TransportResponse {
+    call_error_response(McpCallError::Remote(classify_local_rpc_error(error)))
 }
 
 #[derive(Clone)]
@@ -2073,10 +2074,29 @@ fn classify_reply(
     Ok(reply.body)
 }
 
-pub(crate) fn classify_json_rpc_error(error: &Value) -> McpRemoteError {
-    if error.get("code").and_then(Value::as_i64) == Some(-32001) {
-        // MCP Request Timeout can arrive after the tool has acted. Treat it
-        // like a network timeout so writes can be reconciled, never resent.
+/// MCP Request Timeout can arrive after the tool has acted. Treat it like a
+/// network timeout so writes can be reconciled, never resent.
+fn is_request_timeout(error: &Value) -> bool {
+    error.get("code").and_then(Value::as_i64) == Some(-32001)
+}
+
+/// A local program's text can repeat its environment, so the log gets the code
+/// and only the size of the text.
+pub(crate) fn classify_local_rpc_error(error: &Value) -> McpRemoteError {
+    if is_request_timeout(error) {
+        return McpRemoteError::Timeout;
+    }
+    tracing::warn!(
+        target: "transport",
+        rpc_code = error.get("code").and_then(Value::as_i64),
+        unlogged_error_bytes = serde_json::to_vec(error).map_or(0, |bytes| bytes.len()),
+        "local MCP program answered with an rpc error"
+    );
+    McpRemoteError::Vendor
+}
+
+fn classify_json_rpc_error(error: &Value) -> McpRemoteError {
+    if is_request_timeout(error) {
         return McpRemoteError::Timeout;
     }
     // Only the operator log gets the server's code and message. The caller

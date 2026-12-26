@@ -54,7 +54,9 @@ declare it. A failure has `isError: true` and an `errorCode`;
   limit: `request_deadline_exceeded`, `retryable: true`, and `transmission`
   `failed` once the request was handed to the vendor (`not_sent` before). A
   read never answers `outcome_unknown`. The test shortens the request's
-  deadline and records the rendered reply.
+  deadline and records the rendered reply. When the answer was lost before the
+  deadline, because the connection broke or a program on this computer ended,
+  the code is `read_interrupted`, with the same members.
 - `cancelled.json`: CANCEL arrived while the vendor was working. The reply is
   sent at once: `cancelled`, `retryable: true`, with `transmission` as above.
   The test cancels the request's budget directly and records the rendered

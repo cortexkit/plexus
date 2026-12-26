@@ -1057,7 +1057,6 @@ fn option_description(flag: &str) -> &'static str {
         "--read-actions" => "Comma-separated read actions",
         "--poll-actions" => "Comma-separated poll actions",
         "--shim-manifest-maps-repo" => "Assert that the shim manifest maps repositories",
-        "--agent" => "Fonso id (omit for the module-only key)",
         _ => "",
     }
 }

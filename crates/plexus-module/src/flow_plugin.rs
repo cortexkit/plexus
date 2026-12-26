@@ -86,6 +86,9 @@ pub(super) fn admit(
     Ok(())
 }
 
+/// A leg that is cut off at the deadline can end a moment before it.
+const NEAR_THE_LIMIT: Duration = Duration::from_millis(250);
+
 /// How a read ended. The large ones are boxed so the channel's messages stay
 /// small.
 enum Finish {
@@ -114,6 +117,17 @@ fn timed_out(left: bool) -> Value {
         "request_deadline_exceeded",
         "The read ran past its 25-second limit and was stopped. Reads change nothing, so it is safe to run again.",
         left,
+    )
+}
+
+/// The request was handed over, and the answer never came. `cause` says why, if
+/// a program on this computer was asked.
+fn interrupted(cause: Option<&str>) -> Value {
+    let cause = cause.unwrap_or("The connection to the service ended before the answer came.");
+    stopped(
+        "read_interrupted",
+        &format!("{cause} Reads change nothing, so it is safe to run again."),
+        true,
     )
 }
 
@@ -243,6 +257,9 @@ pub(super) fn dispatch(
                 }
                 // Only a vendor leg cut off at the deadline, or a lost
                 // connection, leaves a read's outcome open. Nothing changed.
+                TransportOutcome::OutcomeUnknown if Instant::now() + NEAR_THE_LIMIT < deadline => {
+                    interrupted(outcome.unknown_cause)
+                }
                 TransportOutcome::OutcomeUnknown => timed_out(true),
                 // A flow has nobody to ask and nobody to tell, so no Fonso is
                 // named.

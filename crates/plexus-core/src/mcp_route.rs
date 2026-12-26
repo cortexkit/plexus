@@ -14,7 +14,7 @@ use crate::mcp_payload::{
     collect_tool_pages, decode_tool_result, tools_call_params, ToolPage, ToolPagesError,
     TOOL_LIST_LIMIT,
 };
-use crate::mcp_remote::{classify_json_rpc_error, json_rpc_error_response, DiscoveredAction};
+use crate::mcp_remote::{classify_local_rpc_error, local_rpc_error_response, DiscoveredAction};
 use crate::transport::{
     Retryability, TransmissionState, Transport, TransportRequest, TransportResponse,
 };
@@ -443,7 +443,7 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
                 McpRouteFrame::RpcError { error, .. } => {
                     // Report the child error to the operator without treating it
                     // as an adapter refusal or exposing its details to callers.
-                    let _ = classify_json_rpc_error(&error);
+                    let _ = classify_local_rpc_error(&error);
                     Err(RouteDiscoveryError::Route(McpRouteError::Transport))
                 }
                 McpRouteFrame::Error {
@@ -860,7 +860,11 @@ fn adapter_response(frame: McpRouteFrame) -> TransportResponse {
             observed_at_ms,
             error,
             ..
-        } => with_provenance(json_rpc_error_response(&error), served_from, observed_at_ms),
+        } => with_provenance(
+            local_rpc_error_response(&error),
+            served_from,
+            observed_at_ms,
+        ),
         McpRouteFrame::Success {
             served_from,
             observed_at_ms,
@@ -1653,6 +1657,19 @@ mod tests {
         assert!(line.contains(&leaked.len().to_string()), "{line}");
         assert!(
             !line.contains("ghs_CANARY") && !line.contains(".npm"),
+            "{line}"
+        );
+    }
+
+    #[test]
+    fn a_programs_rpc_error_is_logged_without_its_text() {
+        let leaked = "could not log in with ghs_CANARY";
+        let error = json!({"code": -32603, "message": leaked, "data": {"env": leaked}});
+        let line = crate::test_log_capture::capture_logs(|| {
+            let _ = classify_local_rpc_error(&error);
+        });
+        assert!(
+            line.contains("-32603") && !line.contains("ghs_CANARY"),
             "{line}"
         );
     }
