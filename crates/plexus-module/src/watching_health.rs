@@ -71,7 +71,13 @@ pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
             .map(|tools| {
                 tools
                     .iter()
-                    .map(|tool| json!({"app": tool.app_key, "tool": tool.action}))
+                    .map(|tool| {
+                        let mut row = json!({"app": tool.app_key, "tool": tool.action});
+                        if tool.missing {
+                            row["missing"] = json!(true);
+                        }
+                        row
+                    })
                     .collect()
             })
             .map_err(|error| error.to_string()),
@@ -239,20 +245,20 @@ fn connection_problems(problems: &Value) -> Vec<String> {
         .collect()
 }
 
-/// One sentence per service, naming what a person misses. The tool names stand
-/// at the end for whoever has to look into it.
+/// Explain both missing and changed tools when a service has some of each.
 fn held_tools(tools: &Value) -> Vec<String> {
-    let mut held = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    let mut held = BTreeMap::<(&str, bool), Vec<&str>>::new();
     for tool in tools.as_array().into_iter().flatten() {
+        let tool_missing = tool["missing"] == true;
         if let (Some(app), Some(tool)) = (tool["app"].as_str(), tool["tool"].as_str()) {
-            let tools = held.entry(app).or_default();
+            let tools = held.entry((app, tool_missing)).or_default();
             if !tools.contains(&tool) {
                 tools.push(tool);
             }
         }
     }
     held.into_iter()
-        .map(|(app, tools)| {
+        .map(|((app, tool_missing), tools)| {
             let missing = match app {
                 "github" => github_loss(&tools),
                 "grep_app" => "code search doesn't work".into(),
@@ -264,6 +270,14 @@ fn held_tools(tools: &Value) -> Vec<String> {
                 "zai" => "Z.AI",
                 other => other,
             };
+            if tool_missing {
+                let advice = if app == "github" {
+                    ". If you use a key, check that it may read the repositories."
+                } else {
+                    ""
+                };
+                return format!("{service} didn't list tools that Service Connections needs, so {missing} until it lists them again ({}){advice}", tools.join(", "));
+            }
             format!(
                 "{service} changed what it expects, so {missing} until Service Connections \
                  is updated ({})",
@@ -444,5 +458,12 @@ mod tests {
               Service Connections is updated (issue_read)"
             ]
         );
+    }
+
+    #[test]
+    fn an_omitted_own_tool_explains_that_the_next_list_can_restore_it() {
+        assert_eq!(notes(&json!({"heldTools":[
+            {"app":"github","tool":"list_issues","missing":true}
+        ]})), ["GitHub didn't list tools that Service Connections needs, so there are no notices about issues until it lists them again (list_issues). If you use a key, check that it may read the repositories."]);
     }
 }
