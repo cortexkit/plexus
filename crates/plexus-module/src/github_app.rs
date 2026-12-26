@@ -257,6 +257,16 @@ impl GithubApp {
     }
 }
 
+/// `at`, or now if it's further ahead than any pause is long. Then it was set
+/// while the clock was fast, and waiting for it could take days.
+fn within(longest_ms: i64, at: i64, now: i64) -> i64 {
+    if at > now.saturating_add(longest_ms) {
+        now
+    } else {
+        at
+    }
+}
+
 /// When to do what next. All times are wall-clock milliseconds.
 struct Schedule {
     started: Instant,
@@ -294,6 +304,10 @@ impl Schedule {
 
     /// It asks the vault, the relay and the project registry, so it blocks.
     fn round(&mut self, state: &ModuleState, url: &str, now: i64) {
+        let longest = HOUR_MS + i64::from(SPREAD_MS);
+        self.earliest_read = within(longest, self.earliest_read, now);
+        self.next_read = within(longest, self.next_read, now);
+        self.next_match = within(longest, self.next_match, now);
         let app = state.health.relay.app();
         let (read, matching, takeovers, unusable) = {
             let mut requests = app.requests();

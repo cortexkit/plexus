@@ -523,6 +523,35 @@ fn hourly_throttle_runs_on_scheduler_pass_and_defers_unanswered() {
     assert_eq!(registry.calls.lock().unwrap().len(), 2);
 }
 
+/// The clock was a day fast at the last pass. The next one doesn't wait for that
+/// day to go by, neither the hourly pass nor the one that is due a minute after
+/// a pass that ran out of time.
+#[test]
+fn a_pass_from_the_future_counts_as_long_ago() {
+    let (store, engine, _) = fixture();
+    let registry = Arc::new(Registry::empty());
+    for repo in ["a", "z"] {
+        watch(&store, "owner", repo);
+        registry.answer("owner", repo, RemoteResolution::None);
+    }
+    let resume = Arc::new(OwnershipResume::default());
+    let scheduler = crate::scheduler::Scheduler::new(engine, 604_800_000)
+        .with_repository_registry(registry.clone())
+        .with_ownership_resume(resume.clone());
+    let tomorrow = 24 * RECONCILE_INTERVAL_MS;
+    scheduler.run_pass(&[], tomorrow);
+    assert_eq!(asked(&registry), ["a", "z"]);
+    scheduler.run_pass(&[], 1_000);
+    assert_eq!(asked(&registry), ["a", "z"]);
+    scheduler.run_pass(&[], 2_000);
+    assert_eq!(asked(&registry), Vec::<String>::new());
+
+    slow_pass(&store, &registry, tomorrow, &resume);
+    assert_eq!(asked(&registry), ["a"]);
+    scheduler.run_pass(&[], 3_000);
+    assert_eq!(asked(&registry), ["z", "a"]);
+}
+
 /// The pass in the middle is one that a change of the projects started.
 #[test]
 fn a_pass_that_ran_out_of_time_goes_on_after_a_minute() {
@@ -611,8 +640,8 @@ fn a_round_over_several_passes_ends() {
 fn the_answers_of_a_round_count_until_the_projects_change_or_for_half_an_hour() {
     let half_an_hour = 31 * MINUTE;
     for (now, changed, expected) in [
-        (half_an_hour, false, vec!["b", "c", "d"]),
-        (half_an_hour + 1, false, vec!["b", "c", "d", "a"]),
+        (half_an_hour - 1, false, vec!["b", "c", "d"]),
+        (half_an_hour, false, vec!["b", "c", "d", "a"]),
         (2 * MINUTE, true, vec!["b", "c", "d", "a"]),
         // The clock was set back.
         (0, false, vec!["b", "c", "d", "a"]),

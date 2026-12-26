@@ -334,16 +334,22 @@ fn the_vaults_list_drives_the_sign_in() {
 }
 
 /// The relay asks for a pause, or the clock was set back after a reading. That
-/// is no reason to go on showing an app that the person disconnected.
+/// is no reason to go on showing an app that the person disconnected. Another
+/// sign-in waits for the end of the pause, but not until the clock is again
+/// where it was.
 #[test]
 fn a_removed_sign_in_ends_the_watches_during_a_pause_of_the_relay() {
-    for now in [NOW + PAUSE_MS + 1_000, NOW - 24 * HOUR_MS] {
+    let end_of_pause = NOW + PAUSE_MS + 120_000;
+    let set_back = NOW - 24 * HOUR_MS;
+    for (now, read_again) in [
+        (NOW + PAUSE_MS + 1_000, end_of_pause),
+        (set_back, set_back + 2),
+    ] {
         let mut rig = Rig::new();
         rig.app()
             .observe_vault_list(&vault(json!([row("active", 1)])));
         rig.answered(NOW, list(&["org/mine"]));
         rig.app().read_list();
-        let until = NOW + PAUSE_MS + 120_000;
         rig.answered(
             NOW + PAUSE_MS,
             http("429 Too Many Requests", "Retry-After: 120\r\n", "{}"),
@@ -363,14 +369,35 @@ fn a_removed_sign_in_ends_the_watches_during_a_pause_of_the_relay() {
         assert_eq!(rig.store().github_app_sign_in(), None);
         assert_eq!(rig.error(), None, "the relay was asked");
 
-        // Another sign-in waits for the end of the pause.
         rig.app()
             .observe_vault_list(&vault(json!([row("active", 2)])));
-        rig.quiet(until - 1);
-        assert_eq!(rig.wait_ms(until - 1), 1);
-        rig.answered(until, list(&["org/mine"]));
+        if read_again == end_of_pause {
+            rig.quiet(end_of_pause - 1);
+            assert_eq!(rig.wait_ms(end_of_pause - 1), 1);
+        }
+        rig.answered(read_again, list(&["org/mine"]));
         assert_eq!(rig.numbers(), (1, 1));
     }
+}
+
+/// The list was read and matched while the clock was a day fast. Nothing waits
+/// for that day to go by.
+#[test]
+fn a_reading_from_the_future_counts_as_long_ago() {
+    let mut rig = Rig::new();
+    let names = ["org/mine", "org/other"];
+    rig.answered(NOW + 24 * HOUR_MS, list(&names));
+    assert_eq!(rig.numbers(), (2, 1));
+
+    // The list is the same, so only the time makes the match due.
+    rig.state.runtime.repository_registry = Some(registry(&[("org", "mine"), ("org", "other")]));
+    rig.answered(NOW, list(&names));
+    assert_eq!(rig.numbers(), (2, 2));
+    assert!(rig.wait_ms(NOW) >= HOUR_MS);
+
+    rig.app().took_over();
+    rig.answered(NOW + PAUSE_MS, list(&names));
+    assert!(rig.app().watches_current());
 }
 
 /// With many repositories the answers can take longer than a pass may. The rest
