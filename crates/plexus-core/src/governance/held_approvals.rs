@@ -954,12 +954,12 @@ where
                         return Err(denial);
                     }
                 }
-                let email_rule_sign_ins = (choice == ALWAYS_EXACT
+                let email_rule_sign_ins = choice == ALWAYS_EXACT
                     && record["presence"] == "verified"
                     && request
                         .rule_offer
                         .as_ref()
-                        .is_some_and(|offer| offer.email_rule().is_some()));
+                        .is_some_and(|offer| offer.email_rule().is_some());
                 let email_rule_sign_ins = if email_rule_sign_ins {
                     match self.credential_source.email_sign_ins() {
                         Ok(sign_ins) => Some(sign_ins),
